@@ -204,8 +204,8 @@ pub fn installed(group: &Group) -> bool {
     })
 }
 
-use crate::base::install::record::write_record;
-pub use crate::base::install::record::{InstallRecord, read_record, record_path};
+use vendetta_base::install::record::write_record;
+use vendetta_base::install::record::{InstallRecord, read_record, record_path};
 
 /// `names` as groups, in the list's order, with every group they need: `(groups, added)`,
 /// `added` naming each pulled in and what needed it.

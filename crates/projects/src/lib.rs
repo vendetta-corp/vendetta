@@ -7,11 +7,6 @@ pub mod projects;
 pub mod scheduling;
 pub mod workflows;
 
-use vendetta_agents::{agents, terminals};
-use vendetta_base as base;
-use vendetta_base::config;
-use vendetta_people::{git_proxy, people, secrets};
-
 #[cfg(test)]
 pub(crate) mod test_support {
     /// A temporary directory with a short, canonical path. On macOS the usual

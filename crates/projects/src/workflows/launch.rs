@@ -33,7 +33,7 @@ pub fn with_base(project: &str, mut roles: Vec<Role>, named: Option<&str>) -> Ve
 /// The roles of the conversation `key` by its teams alone: the Master is
 /// never launched this way.
 pub fn roles_of(key: &str) -> Vec<Role> {
-    let teams = crate::agents::teams::current();
+    let teams = vendetta_agents::agents::teams::current();
     let mut roles = Vec::new();
     if teams.is_manager(key) {
         roles.push(Role::Manager);
@@ -56,7 +56,7 @@ pub fn arguments(
     roles: &[Role],
     named: Option<&str>,
 ) -> Option<(Vec<String>, String)> {
-    if !crate::agents::harness::capabilities(provider).launch_instructions {
+    if !vendetta_agents::agents::harness::capabilities(provider).launch_instructions {
         return None;
     }
     let roles = with_base(project, roles.to_vec(), named);
@@ -65,9 +65,10 @@ pub fn arguments(
     if effective.text.is_empty() || effective.text.len() > MAX {
         return None;
     }
-    let arguments = crate::agents::harnesses::instructions_arguments(provider, &effective.text)
-        .inspect_err(|error| eprintln!("{provider} took no workflows at launch: {error:#}"))
-        .ok()?;
+    let arguments =
+        vendetta_agents::agents::harnesses::instructions_arguments(provider, &effective.text)
+            .inspect_err(|error| eprintln!("{provider} took no workflows at launch: {error:#}"))
+            .ok()?;
     Some((arguments, effective.digest))
 }
 

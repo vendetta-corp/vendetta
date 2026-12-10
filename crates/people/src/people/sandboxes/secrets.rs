@@ -46,7 +46,7 @@ static WAITING: AtomicUsize = AtomicUsize::new(0);
 /// Whether this worker hands `method` to its host: every secret method,
 /// inside a sandbox.
 pub fn forwards(method: &str) -> bool {
-    method.starts_with("secret_") && super::inside::inside()
+    method.starts_with("secret_") && vendetta_base::settings::sandboxes::inside()
 }
 
 /// How long the sandbox waits for its host's answer: the owner's wait the

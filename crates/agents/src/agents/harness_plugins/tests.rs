@@ -92,7 +92,7 @@ fn detection_another_harness_claims_is_named() {
 #[test]
 fn set_harness_refuses_what_another_harness_holds() {
     vendetta_layers_testing::serve();
-    let built_in = &crate::agents::harness::registry::all()[0].declaration;
+    let built_in = &vendetta_base::harnesses::all()[0].declaration;
     let empty = registry(Vec::new());
     assert_eq!(
         refusal(

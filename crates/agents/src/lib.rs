@@ -6,10 +6,6 @@
 pub mod agents;
 pub mod terminals;
 
-use vendetta_base as base;
-use vendetta_base::{config, listing};
-use vendetta_media as media;
-
 #[cfg(test)]
 pub(crate) mod test_support {
     /// A temporary directory with a short, canonical path. On macOS the usual

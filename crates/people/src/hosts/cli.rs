@@ -253,7 +253,7 @@ pub fn command(config: Option<std::path::PathBuf>, command: Command) -> Result<(
 
 fn list(json_output: bool, at: Option<&str>) -> Result<()> {
     let hosts = worker()?.call("host_list", with_at(json!({}), at))?;
-    let mut config = crate::config::load_current()?;
+    let mut config = vendetta_base::config::load_current()?;
     // Another worker's SSH hosts are its own config's.
     if at.is_some() {
         config.hosts.clear();

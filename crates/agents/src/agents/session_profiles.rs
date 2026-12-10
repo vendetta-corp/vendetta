@@ -14,7 +14,7 @@ pub(super) const MARKER: &str = "VENDETTA_SESSION_PROFILE";
 const LIMIT: usize = 4096;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
-use crate::agents::harness::registry::{self, Harness};
+use vendetta_base::harnesses::{self as registry, Harness};
 pub use vendetta_protocol::Profile;
 
 /// `profile`, checked as text and against its harness's declaration: a

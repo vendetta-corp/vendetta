@@ -8,7 +8,6 @@
 //! question, or an error a manager was told of and has not acted on since is
 //! told again once, `[teams] remind_after` later.
 
-pub use crate::base::settings::teams::{Settings, remind_after_ms};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -20,6 +19,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_base::settings::teams::{Settings, remind_after_ms};
 use vendetta_protocol::reference;
 
 /// How long a manager's first event waits for others to share its notice.
@@ -1186,7 +1186,7 @@ pub fn observe_quiet(agents: &mut [serde_json::Value], now_ms: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::settings::teams::validate;
+    use vendetta_base::settings::teams::validate;
 
     fn event(kind: Kind, title: &str, text: &str) -> Event<()> {
         Event {

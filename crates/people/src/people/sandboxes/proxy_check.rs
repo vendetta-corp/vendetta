@@ -233,7 +233,7 @@ impl Stand {
         // Claude's socket, and Codex's that a sandbox's login bridge pipes to.
         for name in [
             crate::claude_proxy::SOCKET,
-            crate::base::proxies::CODEX_SOCKET,
+            vendetta_base::proxies::CODEX_SOCKET,
         ] {
             let socket = scratch.join(name);
             let _ = std::fs::remove_file(&socket);
@@ -296,7 +296,7 @@ impl Stand {
     /// (`claude_login_environment`), against the stand-in in `scratch`.
     pub fn check_omp(&self, runtime: &Runtime, tag: &str, scratch: &Path) -> Result<()> {
         use super::provisioner::{VENDETTA, check_binds};
-        let socket = Path::new(crate::claude_proxy::LINK).join(crate::claude_proxy::SOCKET);
+        let socket = Path::new(vendetta_base::proxies::LINK).join(crate::claude_proxy::SOCKET);
         let environment = crate::claude_proxy::claude_login_environment("omp", &socket);
         let script = format!(
             "{VENDETTA} install omp >/dev/null && exec env {} omp --model {OMP_MODEL} -p ok",
@@ -340,7 +340,8 @@ impl Stand {
             codex_key: CODEX_KEY.into(),
             agy_key: String::new(),
         };
-        let socket = Path::new(crate::claude_proxy::LINK).join(crate::base::proxies::CODEX_SOCKET);
+        let socket =
+            Path::new(vendetta_base::proxies::LINK).join(vendetta_base::proxies::CODEX_SOCKET);
         let relay = format!(
             "import socket, threading\n\
              def pipe(a, b):\n\

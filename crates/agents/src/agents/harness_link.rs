@@ -130,10 +130,10 @@ fn held_within(id: &str, wait: Duration) -> Result<HarnessLink> {
 /// worker started, while the enabled plugin has kept no declaration: the
 /// kept declarations are read again before each try.
 pub fn while_starting<T>(id: &str, mut attempt: impl FnMut() -> Result<T>) -> Result<T> {
-    if crate::base::in_worker() {
+    if vendetta_base::in_worker() {
         return hold(STARTING, attempt, || super::harness_plugins::starting(id));
     }
-    let Ok(config) = crate::config::load_current() else {
+    let Ok(config) = vendetta_base::config::load_current() else {
         return attempt();
     };
     hold_until_kept(
@@ -171,15 +171,15 @@ fn hold_until_kept<T>(
 /// plugin has kept no declaration), then `harness_unavailable`.
 pub fn first_launchable() -> Result<vendetta_protocol::ProviderId> {
     let first = || {
-        super::harness::registry::launchable()
+        vendetta_base::harnesses::launchable()
             .next()
             .map(|harness| harness.id().clone())
             .context("harness_unavailable: no harness plugin has declared a harness")
     };
-    if crate::base::in_worker() {
+    if vendetta_base::in_worker() {
         return hold(STARTING, first, super::harness_plugins::any_starting);
     }
-    let Ok(config) = crate::config::load_current() else {
+    let Ok(config) = vendetta_base::config::load_current() else {
         return first();
     };
     let directory = vendetta_protocol::state_directory().join("harnesses");
@@ -223,19 +223,19 @@ fn hold<T>(
 /// Harness `id` as the worker calls it; `harness_unavailable` while the
 /// plugin that serves it is not running.
 pub fn link(id: &str) -> Result<HarnessLink> {
-    if let Some(index) = super::harness::registry::all()
+    if let Some(index) = vendetta_base::harnesses::all()
         .iter()
         .position(|harness| harness.declaration.id == id)
     {
         ensure!(
-            crate::base::harnesses::in_process(),
+            vendetta_base::harnesses::in_process(),
             "{id} has no harness to call"
         );
         return Ok(HarnessLink::Remote(loopback::remote(index)?));
     }
-    if !crate::base::in_worker() {
+    if !vendetta_base::in_worker() {
         ensure!(
-            super::harness::registry::get(id).is_some(),
+            vendetta_base::harnesses::get(id).is_some(),
             "Unknown harness: {id}"
         );
         return Ok(HarnessLink::Relayed(Through(Relay(id.to_owned()))));
@@ -265,7 +265,7 @@ mod loopback {
         if let Some(remote) = &served[index] {
             return Ok(remote.clone());
         }
-        let harness = super::super::harness::registry::all()[index].plugin;
+        let harness = vendetta_base::harnesses::all()[index].plugin;
         let id = harness.declaration().id;
         let directory =
             std::env::temp_dir().join(format!("vendetta-loopback-{}", std::process::id()));

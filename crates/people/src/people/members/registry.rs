@@ -79,7 +79,7 @@ impl Store {
     }
 
     pub fn save(&self, registry: &Registry) -> Result<()> {
-        crate::base::files::write_replacing(
+        vendetta_base::files::write_replacing(
             &self.directory.join("instances.json"),
             &format!("{}\n", serde_json::to_string_pretty(registry)?),
             0o600,

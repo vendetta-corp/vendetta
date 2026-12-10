@@ -410,9 +410,9 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream, socket: &str) -> Result<()
     )?;
     let context = &peers.context;
     let control = crate::people::handle::open(
-        crate::terminals::terminal::open(Some(context.tmux_socket.clone()))?,
-        crate::agents::handle::Open {
-            owner: Some(crate::agents::owner::Owner::Always),
+        vendetta_agents::terminals::terminal::open(Some(context.tmux_socket.clone()))?,
+        vendetta_agents::agents::handle::Open {
+            owner: Some(vendetta_agents::agents::owner::Owner::Always),
             without_peers: true,
             // Shares are sandbox projects: nothing of this host's own is theirs.
             sandboxes_only: true,
@@ -563,8 +563,8 @@ fn share_json(share: &Share) -> Value {
 
 /// A person's `via`: what of theirs sent a prompt, said by their worker,
 /// shown and never trusted. Anything malformed is left out.
-fn via(value: Option<Value>) -> Option<crate::agents::prompts::Via> {
-    let via: crate::agents::prompts::Via = serde_json::from_value(value?).ok()?;
+fn via(value: Option<Value>) -> Option<vendetta_agents::agents::prompts::Via> {
+    let via: vendetta_agents::agents::prompts::Via = serde_json::from_value(value?).ok()?;
     let name_ok = via
         .name
         .as_ref()
@@ -675,7 +675,7 @@ impl Session {
                     "admin_only: only the admin shares its services"
                 );
                 let (person, watched) = (&self.person, &self.watched);
-                crate::base::peer::while_connected(watched, &AtomicBool::new(false), |stop| {
+                vendetta_base::peer::while_connected(watched, &AtomicBool::new(false), |stop| {
                     crate::people::shared_services::serve(person, method, params, stop)
                 })
                 .expect("a method for people's services")
@@ -686,13 +686,17 @@ impl Session {
                     self.person.admin && !self.directory().me.admin,
                     "admin_only: only the admin calls a person's services"
                 );
-                crate::base::peer::while_connected(&self.watched, &AtomicBool::new(false), |stop| {
-                    crate::people::remote_services::serve(
-                        vendetta_protocol::Remote::Admin,
-                        params,
-                        stop,
-                    )
-                })
+                vendetta_base::peer::while_connected(
+                    &self.watched,
+                    &AtomicBool::new(false),
+                    |stop| {
+                        crate::people::remote_services::serve(
+                            vendetta_protocol::Remote::Admin,
+                            params,
+                            stop,
+                        )
+                    },
+                )
             }
             // A person's agents on vaults the admin shares with them.
             method if crate::people::secrets::METHODS.contains(&method) => {
@@ -701,7 +705,7 @@ impl Session {
                     "admin_only: only the admin shares its vaults"
                 );
                 let (person, watched) = (&self.person, &self.watched);
-                crate::base::peer::while_connected(watched, &AtomicBool::new(false), |stop| {
+                vendetta_base::peer::while_connected(watched, &AtomicBool::new(false), |stop| {
                     crate::people::secrets::admin::serve(person, method, params, stop)
                 })
                 .expect("a method for people's secrets")
@@ -734,7 +738,7 @@ impl Session {
         } else {
             json!({})
         };
-        let listed = crate::agents::handle::read(&mut *self.control, |control| {
+        let listed = vendetta_agents::agents::handle::read(&mut *self.control, |control| {
             control.call(method, params)
         })?;
         let shares = self.shares();
@@ -772,7 +776,7 @@ impl Session {
     }
 
     fn overview(&mut self) -> Result<Value> {
-        let overview = crate::agents::handle::read(&mut *self.control, |control| {
+        let overview = vendetta_agents::agents::handle::read(&mut *self.control, |control| {
             control.call("overview", json!({}))
         })?;
         let shares = self.shares();
@@ -791,7 +795,7 @@ impl Session {
     }
 
     fn teams(&mut self) -> Result<Value> {
-        let teams = crate::agents::handle::read(&mut *self.control, |control| {
+        let teams = vendetta_agents::agents::handle::read(&mut *self.control, |control| {
             control.call("teams", json!({}))
         })?;
         Ok(shared_teams(&self.shares(), &self.person.name, &teams))
@@ -877,7 +881,7 @@ impl Session {
         } else {
             ("list_agents", "agents", json!({}))
         };
-        let listed = crate::agents::handle::read(&mut *self.control, |control| {
+        let listed = vendetta_agents::agents::handle::read(&mut *self.control, |control| {
             control.call(method, params)
         })?;
         let current = listed[list]
@@ -942,21 +946,21 @@ impl Session {
                 || !shown
                     .keys
                     .iter()
-                    .any(|key| crate::agents::bindings::is_declared(key, "")),
+                    .any(|key| vendetta_agents::agents::bindings::is_declared(key, "")),
             "sharer_only: its project's vendetta.toml runs it; only the person who shares it starts it"
         );
         if matches!(method, "send_message" | "send_image") {
             let text = params["text"].as_str().unwrap_or_default();
             ensure!(
-                !crate::agents::handle::quits(text),
+                !vendetta_agents::agents::handle::quits(text),
                 "sharer_only: only the person who shares it stops an agent"
             );
             ensure!(
                 prompt_allowed(text),
                 "sharer_only: across a share, only /compact, /context, /cost, and /usage are sent; other slash commands are the sharer's"
             );
-            let origin = crate::agents::prompts::Origin {
-                kind: crate::agents::prompts::OriginKind::Person,
+            let origin = vendetta_agents::agents::prompts::Origin {
+                kind: vendetta_agents::agents::prompts::OriginKind::Person,
                 conversation_key: None,
                 name: Some(self.person.display_name.clone()),
                 via,

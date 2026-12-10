@@ -1,8 +1,8 @@
 //! Agent discovery from `/proc`, placement into panes, logical projects, transcript fallback, and shared live ranking.
 
 use crate::agents::harness::detect::{self, needs_command_line};
-use crate::agents::harness::registry;
 use crate::terminals::terminal::Pane;
+use vendetta_base::harnesses as registry;
 use vendetta_protocol::Runtime;
 
 use std::{

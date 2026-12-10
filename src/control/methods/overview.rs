@@ -83,25 +83,25 @@ fn build_overview(control: &mut Control) -> Result<Dashboard> {
     // The tasks plugin's tasks, when one serves them.
     let tasks = match tasks_projection() {
         Err(error) if error.to_string().starts_with("service_unknown") => {
-            crate::agents::overview::no_tasks(None)
+            vendetta_agents::agents::overview::no_tasks(None)
         }
         result => result
             .map_err(|error| error.to_string())
             .and_then(|snapshot| vendetta_ui_common::tasks::TaskList::parse(&snapshot))
             .map_or_else(
-                |error| crate::agents::overview::no_tasks(Some(error)),
+                |error| vendetta_agents::agents::overview::no_tasks(Some(error)),
                 |list| list.today(now),
             ),
     };
     let mut overview =
-        crate::agents::overview::build(&agents, &history, schedules.as_ref(), tasks, now);
+        vendetta_agents::agents::overview::build(&agents, &history, schedules.as_ref(), tasks, now);
     control.peek([
         &mut overview.attention,
         &mut overview.running,
         &mut overview.ready,
     ]);
     scheduled_by(&mut overview, &agents);
-    overview.project_files = crate::projects::file::overview();
+    overview.project_files = vendetta_projects::projects::file::overview();
     overview.replaced_binary = replaced_binary();
     Ok(overview)
 }
@@ -109,11 +109,10 @@ fn build_overview(control: &mut Control) -> Result<Dashboard> {
 /// This worker's binary, when an install has since replaced it. A person's
 /// worker is the admin's to restart (`people update`): never said there.
 fn replaced_binary() -> Option<String> {
-    if crate::people::person::is_person() {
+    if vendetta_base::settings::person::is_person() {
         return None;
     }
-    crate::worker::notifications::replaced_binary(std::process::id())
-        .map(|path| path.display().to_string())
+    vendetta_base::files::replaced_binary(std::process::id()).map(|path| path.display().to_string())
 }
 
 /// Whether an install has replaced the binary this worker runs: the apps'
@@ -149,7 +148,9 @@ fn scheduled_by(overview: &mut Dashboard, agents: &Value) {
                 continue;
             };
             let server = servers.get(process_key).copied().unwrap_or_default();
-            if let Some(schedule) = crate::agents::launch::origin(server, pid, start).schedule {
+            if let Some(schedule) =
+                vendetta_agents::agents::launch::origin(server, pid, start).schedule
+            {
                 agent.schedule = Some(schedule);
             }
         }
@@ -164,14 +165,17 @@ fn project_colors(control: &mut Control, name: &str, arguments: Value) -> Result
     let agents = control.one_scan(recent_read(), |this| this.call("list_agents", json!({})))?;
     let mut live: Vec<String> = Vec::new();
     for project in std::iter::once(vendetta_protocol::CHATS.to_owned())
-        .chain(crate::agents::overview::live_projects(&agents))
+        .chain(vendetta_agents::agents::overview::live_projects(&agents))
     {
         if !project.is_empty() && !live.contains(&project) {
             live.push(project);
         }
     }
     Ok(serde_json::to_value(vendetta_app_wire::ProjectColors {
-        colors: crate::projects::colors::colors(&live, chrono::Utc::now().timestamp_millis())?,
+        colors: vendetta_projects::projects::colors::colors(
+            &live,
+            chrono::Utc::now().timestamp_millis(),
+        )?,
     })?)
 }
 
@@ -184,11 +188,15 @@ fn canvas_color(control: &mut Control, name: &str, arguments: Value) -> Result<V
                 vendetta_protocol::valid_person_name(person),
                 "Invalid person name"
             );
-            crate::projects::colors::shared_project(person, &args.project)
+            vendetta_projects::projects::colors::shared_project(person, &args.project)
         }
         None => args.project.clone(),
     };
-    crate::projects::colors::recolor(&project, args.color, chrono::Utc::now().timestamp_millis())?;
+    vendetta_projects::projects::colors::recolor(
+        &project,
+        args.color,
+        chrono::Utc::now().timestamp_millis(),
+    )?;
     Ok(json!({}))
 }
 

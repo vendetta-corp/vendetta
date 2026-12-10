@@ -44,7 +44,7 @@ pub fn call(
     args: Value,
     deadline: Option<Duration>,
 ) -> Result<Value> {
-    from_here(crate::people::sandboxes::inside::inside())?;
+    from_here(vendetta_base::settings::sandboxes::inside())?;
     ensure!(
         args.is_null() || args.is_object(),
         "service_call args are an object"

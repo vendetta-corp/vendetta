@@ -16,8 +16,8 @@ use std::{
 };
 use vendetta_protocol::rpc::deletions::{AutoDeleted, AutoDeletion};
 
-use crate::base::settings::auto_delete::MINUTE_MS;
-pub use crate::base::settings::auto_delete::{Policy, Settings, duration_ms};
+use vendetta_base::settings::auto_delete::MINUTE_MS;
+use vendetta_base::settings::auto_delete::{Policy, Settings};
 
 /// The most conversations one pass deletes; the next pass takes the rest.
 const PER_PASS: usize = 16;
@@ -44,7 +44,7 @@ type Stamp = Option<(SystemTime, u64)>;
 
 /// The configuration file and when it last changed, as far as it tells.
 pub fn stamp() -> Result<(Option<PathBuf>, Stamp), String> {
-    let path = crate::config::path(crate::config::running().map(ToOwned::to_owned))
+    let path = vendetta_base::config::path(vendetta_base::config::running().map(ToOwned::to_owned))
         .map_err(|error| format!("{error:#}"))?;
     let stamp = path.as_ref().and_then(|path| {
         let meta = std::fs::metadata(path).ok()?;
@@ -82,7 +82,7 @@ pub(super) fn configured() -> Result<(bool, Arc<Policy>), String> {
     {
         return policy.clone();
     }
-    let policy = crate::config::Config::load(path.clone())
+    let policy = vendetta_base::config::Config::load(path.clone())
         .and_then(|config| {
             let policy = config.auto_delete.policy()?;
             Ok((config.auto_delete.enabled, Arc::new(policy)))
@@ -726,7 +726,8 @@ pub fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::settings::auto_delete::{DAY_MS, HOUR_MS, validate};
+    use vendetta_base::settings::auto_delete::duration_ms;
+    use vendetta_base::settings::auto_delete::{DAY_MS, HOUR_MS, validate};
 
     #[test]
     fn durations_take_days_hours_and_minutes_largest_first() {
@@ -779,7 +780,7 @@ mod tests {
             "[auto_delete]\nenabled = true\nafter = \"3d\"\nprojects = [\"^work\"]\nskip_projects = [\"coach\"]\n",
         )
         .unwrap();
-        let config = crate::config::Config::load(Some(file.path().into())).unwrap();
+        let config = vendetta_base::config::Config::load(Some(file.path().into())).unwrap();
         assert!(config.auto_delete.enabled);
         assert_eq!(config.auto_delete.policy().unwrap().after_ms, 3 * DAY_MS);
         for (source, why) in [
@@ -793,7 +794,7 @@ mod tests {
             std::fs::write(file.path(), source).unwrap();
             let error = format!(
                 "{:#}",
-                crate::config::Config::load(Some(file.path().into()))
+                vendetta_base::config::Config::load(Some(file.path().into()))
                     .err()
                     .unwrap()
             );

@@ -27,8 +27,8 @@ fn wrong_saved_header_is_rejected_before_tmux_creation() {
     }))
     .unwrap();
     let socket = directory.path().join("absent.sock");
-    let host = crate::terminals::terminal::at(&socket);
-    let error = crate::scheduling::dispatch::dispatch(&host, &schedule).unwrap_err();
+    let host = vendetta_agents::terminals::terminal::at(&socket);
+    let error = vendetta_projects::scheduling::dispatch::dispatch(&host, &schedule).unwrap_err();
     assert!(
         error
             .to_string()
@@ -37,7 +37,7 @@ fn wrong_saved_header_is_rejected_before_tmux_creation() {
     );
     assert!(!socket.exists());
     std::fs::remove_file(saved).unwrap();
-    let error = crate::scheduling::dispatch::dispatch(&host, &schedule).unwrap_err();
+    let error = vendetta_projects::scheduling::dispatch::dispatch(&host, &schedule).unwrap_err();
     assert!(error.to_string().contains("Transcript file is unavailable"));
     assert!(!socket.exists());
 }

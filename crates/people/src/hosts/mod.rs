@@ -71,14 +71,14 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 struct Context {
-    config: crate::config::Config,
+    config: vendetta_base::config::Config,
     state: PathBuf,
 }
 
 impl Context {
     fn load() -> Result<Self> {
         Ok(Self {
-            config: crate::config::load_current()?,
+            config: vendetta_base::config::load_current()?,
             state: vendetta_protocol::state_directory(),
         })
     }
@@ -91,7 +91,7 @@ impl Context {
 /// Only the admin makes hosts: a person's worker runs in the admin's account.
 fn require_admin(name: &str) -> Result<()> {
     ensure!(
-        !crate::base::settings::person::is_person(),
+        !vendetta_base::settings::person::is_person(),
         "admin_only: {name}: a person's Vendetta makes no hosts"
     );
     Ok(())
@@ -101,8 +101,8 @@ fn require_admin(name: &str) -> Result<()> {
 /// link is down.
 fn coordinator() -> Result<String> {
     parent(
-        crate::base::enrollment::worker_id(),
-        crate::base::link::linked(),
+        vendetta_base::enrollment::worker_id(),
+        vendetta_base::link::linked(),
     )
 }
 
@@ -123,10 +123,10 @@ fn parent(enrolled: Option<String>, linked: bool) -> Result<String> {
 
 /// The workers this one made, as the coordinator says; none while unlinked.
 fn provisioned() -> Vec<ProvisionedWorker> {
-    if !crate::base::link::linked() {
+    if !vendetta_base::link::linked() {
         return Vec::new();
     }
-    crate::base::link::coordinator_call(
+    vendetta_base::link::coordinator_call(
         "coordinator_provisioned",
         serde_json::to_value(CoordinatorProvisioned {}).unwrap_or_default(),
     )
@@ -138,7 +138,7 @@ fn provisioned() -> Vec<ProvisionedWorker> {
 /// `host_options`.
 pub fn options() -> Result<HostOptionList> {
     let context = Context::load()?;
-    let person = crate::base::settings::person::is_person();
+    let person = vendetta_base::settings::person::is_person();
     let mut kinds = vms::kinds(context.vms());
     if person {
         for kind in &mut kinds {
@@ -150,8 +150,8 @@ pub fn options() -> Result<HostOptionList> {
         kinds,
         budget: vms::budget(context.vms()),
         can_enroll: !person
-            && crate::base::enrollment::worker_id().is_some()
-            && crate::base::link::linked(),
+            && vendetta_base::enrollment::worker_id().is_some()
+            && vendetta_base::link::linked(),
     })
 }
 
@@ -260,7 +260,7 @@ fn sizes(
     let cpus = size.cpus.unwrap_or(vms.cpus);
     let memory = size.memory.clone().unwrap_or_else(|| vms.memory.clone());
     let disk = size.disk.clone().unwrap_or_else(|| vms.disk.clone());
-    crate::base::settings::sandboxes::validate_size(
+    vendetta_base::settings::sandboxes::validate_size(
         "host",
         Some(cpus),
         Some(&memory),
@@ -304,7 +304,7 @@ fn run_job(
 }
 
 /// The host image: the `host` target, as this install's sandbox images are got.
-fn host_image(config: &crate::config::Config, kind: &str) -> Result<String> {
+fn host_image(config: &vendetta_base::config::Config, kind: &str) -> Result<String> {
     crate::people::sandboxes::cli::host_image(config, kind)
 }
 
@@ -320,7 +320,7 @@ pub fn create(args: HostCreate) -> Result<Job> {
         "A host is a vm or a microvm, not {}",
         args.kind
     );
-    crate::base::settings::sandboxes::validate_tags("tags", &args.tags)?;
+    vendetta_base::settings::sandboxes::validate_tags("tags", &args.tags)?;
     let context = Context::load()?;
     let (cpus, memory, disk) = sizes(context.vms(), &args.size)?;
     let parent = coordinator()?;
@@ -441,7 +441,7 @@ fn make(
             .and_then(default_gateway),
     )?;
     let invitation: vendetta_protocol::rpc::coordinator::Invitation = serde_json::from_value(
-        crate::base::link::coordinator_call(
+        vendetta_base::link::coordinator_call(
             "coordinator_invite_for",
             serde_json::to_value(CoordinatorInviteFor {
                 name: name.to_owned(),
@@ -522,13 +522,13 @@ pub fn elsewhere(at: &str, method: &str, mut params: Value) -> Result<Value> {
     if let Some(params) = params.as_object_mut() {
         params.remove("at");
     }
-    crate::base::link::ask_coordinator(
+    vendetta_base::link::ask_coordinator(
         "fleet_host",
         json!({"worker": at, "method": method, "params": params}),
         FLEET_TIME,
     )
     .map_err(|error| {
-        if crate::base::link::linked() {
+        if vendetta_base::link::linked() {
             error
         } else {
             anyhow::anyhow!(
@@ -601,7 +601,7 @@ pub fn start(name: &str) -> Result<Job> {
         step("start");
         vms::driver(context.vms(), &made.kind)?
             .host::<Value>(HostRequest::Start { name: host.clone() }, CREATE_DEADLINE)?;
-        if made.worker_id.is_some() && crate::base::link::linked() {
+        if made.worker_id.is_some() && vendetta_base::link::linked() {
             linked(&host, step)?;
         }
         Ok(None)
@@ -628,10 +628,10 @@ pub fn stop(name: &str) -> Result<Job> {
 /// The agents that run on worker `id` now, by title: none while it is not
 /// linked.
 fn agents_on(id: &str) -> Result<Vec<String>> {
-    if !crate::base::link::linked() {
+    if !vendetta_base::link::linked() {
         return Ok(Vec::new());
     }
-    let answer = crate::base::link::coordinator_call(
+    let answer = vendetta_base::link::coordinator_call(
         "fleet_list",
         json!({"method": "list_agents", "params": {}}),
     )?;
@@ -731,7 +731,7 @@ pub fn destroy(name: &str) -> Result<Job> {
         if let Some(id) = &made.worker_id
             && provisioned().iter().any(|worker| &worker.id == id)
         {
-            crate::base::link::coordinator_call(
+            vendetta_base::link::coordinator_call(
                 "coordinator_remove_provisioned",
                 serde_json::to_value(CoordinatorRemoveProvisioned { id: id.clone() })?,
             )
@@ -757,7 +757,7 @@ pub fn shell_argv(
     command: Vec<String>,
 ) -> Result<Vec<String>> {
     let context = Context {
-        config: crate::config::Config::load(config)?,
+        config: vendetta_base::config::Config::load(config)?,
         state: vendetta_protocol::state_directory(),
     };
     let made = made::read(&context.state)?

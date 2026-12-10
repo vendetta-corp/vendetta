@@ -129,7 +129,7 @@ pub fn platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-pub(crate) use crate::base::source::inside;
+use vendetta_base::source::inside;
 
 fn word_list(what: &str, items: &[String]) -> Result<()> {
     ensure!(items.len() <= 32, "{what}: at most 32");
@@ -374,7 +374,7 @@ pub fn manifest_key(key: &str) -> bool {
     RESERVED.contains(&key) && key != "enabled"
 }
 
-pub use crate::base::install::shell_words;
+use vendetta_base::install::shell_words;
 
 /// Fails unless `sha256` is `bytes`'s.
 pub fn check_digest(bytes: &[u8], sha256: &str) -> Result<()> {

@@ -23,13 +23,13 @@ pub trait Handle: crate::people::handle::Handle {
     fn one_moment(&mut self, read: &mut dyn FnMut(&mut dyn Handle));
     fn agent_caller(&mut self) -> bool;
     fn worker_caller(&self) -> bool;
-    fn carry_out_deletion(&self, plan: &crate::agents::deletion::Deletion) -> Result<()>;
+    fn carry_out_deletion(&self, plan: &vendetta_agents::agents::deletion::Deletion) -> Result<()>;
     fn create_manager(&mut self, args: &Value) -> Result<Option<String>>;
     fn creator(&mut self) -> Option<String>;
     fn team_creator(&mut self) -> Option<String>;
     fn tell_new_member(&mut self, manager: &str, key: &str, caller: Option<&str>);
     fn forget_scan(&mut self);
-    fn host_panes(&mut self) -> Result<Vec<crate::terminals::terminal::Pane>>;
+    fn host_panes(&mut self) -> Result<Vec<vendetta_agents::terminals::terminal::Pane>>;
     fn scanned_processes(&self) -> Option<Arc<std::collections::HashMap<u32, (u32, String)>>>;
     fn is_sandboxes_only(&self) -> bool;
     fn sandbox_handle(&mut self, target: Target) -> String;
@@ -216,7 +216,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
                 crate::people::peers::notes::forget(key);
                 // A declared agent the owner deleted is paused, and starts
                 // fresh when they start it again.
-                let _ = crate::agents::bindings::forget_conversations(&[key.to_owned()]);
+                let _ = vendetta_agents::agents::bindings::forget_conversations(&[key.to_owned()]);
             }
             return result;
         }
@@ -241,7 +241,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         "read_final" => return read_final(&links, args),
         "cancel_prompt" => return cancel_prompt(control, &links, args),
         "create_agent" => return create(control, &links, args),
-        "start_master" if crate::people::person::is_person() => {
+        "start_master" if vendetta_base::settings::person::is_person() => {
             let wire::StartMaster {} = serde_json::from_value(args.clone())?;
             Ok(serde_json::to_value(start_master(control, &links)?)?)
         }
@@ -318,7 +318,7 @@ fn by_id(
         && let Some((name, inner)) = sandbox_identity(key)
     {
         ensure!(
-            method != "rename_agent" || !crate::agents::bindings::is_declared(key, ""),
+            method != "rename_agent" || !vendetta_agents::agents::bindings::is_declared(key, ""),
             "named_in_file: its project's vendetta.toml names it; rename it there"
         );
         let mut args = args.clone();
@@ -381,7 +381,7 @@ fn by_id(
 /// some agent of that sandbox is muted: no other read can be a member's.
 fn note_read(control: &mut dyn Handle, target: &Target, method: &str, result: &Value) {
     let anchors = read_anchors(method, result);
-    let muted = crate::agents::mutes::current()
+    let muted = vendetta_agents::agents::mutes::current()
         .iter()
         .any(|key| sandbox_identity(key).is_some_and(|(name, _)| name == target.sandbox));
     if anchors.is_empty() || !muted {
@@ -468,7 +468,7 @@ fn declared_guard(
     let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
     if !keys
         .iter()
-        .any(|key| crate::agents::bindings::is_declared(key, ""))
+        .any(|key| vendetta_agents::agents::bindings::is_declared(key, ""))
     {
         return Ok(None);
     }
@@ -493,7 +493,7 @@ fn declared_guard(
             },
         )?)),
         "close_agent" => {
-            let paused = crate::agents::bindings::pause(&refs)?;
+            let paused = vendetta_agents::agents::bindings::pause(&refs)?;
             let result = forward(links, target, method, args.clone());
             // Not stopped after all: not paused either. One still stopping
             // got the SIGTERM, and may be force stopped: it stays paused.
@@ -501,11 +501,11 @@ fn declared_guard(
                 .as_ref()
                 .is_ok_and(|result| result["terminated"] == true || result["stopping"] == true)
             {
-                let _ = crate::agents::bindings::unpause(&paused, &keys);
+                let _ = vendetta_agents::agents::bindings::unpause(&paused, &keys);
             }
             result.map(Some)
         }
-        "send_message" if !owner && crate::agents::handle::quits(text(args, "text")) => {
+        "send_message" if !owner && vendetta_agents::agents::handle::quits(text(args, "text")) => {
             use vendetta_protocol::rpc::conversation::{SendRefusal, Sent};
             Ok(Some(serde_json::to_value(Sent {
                 reason: Some(SendRefusal::Other(KEPT.into())),
@@ -519,14 +519,14 @@ fn declared_guard(
             control.require_owner(method).context(
                 "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared)",
             )?;
-            let claim = crate::agents::bindings::claim_owner_resume(&refs)?;
+            let claim = vendetta_agents::agents::bindings::claim_owner_resume(&refs)?;
             let result = resume(control, links, target, args);
             if let Some(claim) = &claim {
                 let failed = result
                     .as_ref()
                     .err()
                     .map(|error| format!("the owner's resume may have started it ({error:#})"));
-                let _ = crate::agents::bindings::settle_owner_resume(claim, failed);
+                let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
             }
             result.map(Some)
         }
@@ -683,10 +683,14 @@ fn forward_keys(
 /// from one or from every team when the host leads them, setting host
 /// managers, and muting host-led members.
 fn host_team_call(method: &str, args: &Value) -> bool {
-    host_team_call_in(&crate::agents::teams::current(), method, args)
+    host_team_call_in(&vendetta_agents::agents::teams::current(), method, args)
 }
 
-fn host_team_call_in(teams: &crate::agents::teams::Teams, method: &str, args: &Value) -> bool {
+fn host_team_call_in(
+    teams: &vendetta_agents::agents::teams::Teams,
+    method: &str,
+    args: &Value,
+) -> bool {
     let led = |key: &str| sandbox_identity(key).is_some() && !teams.managers_of(key).is_empty();
     let keys = |field: &str| -> Vec<&str> {
         match &args[field] {
@@ -724,7 +728,7 @@ fn delete_member(
     fields: &[&str],
 ) -> Result<Option<Value>> {
     let key = args["agent"].as_str().unwrap_or_default().to_owned();
-    let managers: Vec<String> = crate::agents::teams::current()
+    let managers: Vec<String> = vendetta_agents::agents::teams::current()
         .managers_of(&key)
         .into_iter()
         .map(str::to_owned)
@@ -744,12 +748,12 @@ fn delete_member(
         && deleted["deleted"] == true
     {
         let gone = |stored: &str| stored == key;
-        let _ = crate::agents::teams::update(|teams| Ok(teams.forget(gone)));
-        let _ = crate::agents::mutes::update(|mutes| {
-            crate::agents::mutes::forget(mutes, gone);
+        let _ = vendetta_agents::agents::teams::update(|teams| Ok(teams.forget(gone)));
+        let _ = vendetta_agents::agents::mutes::update(|mutes| {
+            vendetta_agents::agents::kept::forget(mutes, gone);
             Ok(())
         });
-        crate::agents::relay::acted(None, std::slice::from_ref(&key));
+        vendetta_agents::agents::relay::acted(None, std::slice::from_ref(&key));
     }
     Ok(result)
 }
@@ -893,7 +897,7 @@ fn list_sandboxes(links: &Links) -> Result<wire::SandboxList> {
         })
         .collect();
     // This worker itself, the place `host`.
-    let tags = crate::config::load_current()
+    let tags = vendetta_base::config::load_current()
         .map(|config| config.worker.tags)
         .unwrap_or_default();
     Ok(wire::SandboxList {
@@ -907,7 +911,7 @@ fn list_sandboxes(links: &Links) -> Result<wire::SandboxList> {
 
 /// A sandbox's owner tags, from the settings now.
 pub fn tags_of(sandbox: &super::Sandbox) -> Vec<String> {
-    super::settings(crate::config::running().map(ToOwned::to_owned))
+    super::settings(vendetta_base::config::running().map(ToOwned::to_owned))
         .map(|settings| sandbox_tags(&settings, sandbox))
         .unwrap_or_default()
 }
@@ -938,7 +942,7 @@ pub(super) fn sandbox_tags(settings: &super::Settings, sandbox: &super::Sandbox)
 fn attach_panes(
     control: &mut dyn Handle,
     link: &Link,
-) -> Vec<(crate::terminals::terminal::Pane, String)> {
+) -> Vec<(vendetta_agents::terminals::terminal::Pane, String)> {
     let container = link.sandbox.container.as_bytes();
     // The provisioner keeps the tag as the end of one argument (docs/plugins.md).
     let marker = format!("{}=", super::ATTACH_ENV);
@@ -993,7 +997,10 @@ fn after<'a>(argument: &'a [u8], marker: &[u8]) -> Option<&'a [u8]> {
         .map(|at| &argument[at + marker.len()..])
 }
 
-fn attach_pane(control: &mut dyn Handle, link: &Link) -> Option<crate::terminals::terminal::Pane> {
+fn attach_pane(
+    control: &mut dyn Handle,
+    link: &Link,
+) -> Option<vendetta_agents::terminals::terminal::Pane> {
     // A person's link sees no host pane, so it never scans the terminals for one.
     if control.is_sandboxes_only() {
         return None;
@@ -1023,7 +1030,7 @@ fn ensure_attach(
     control: &mut dyn Handle,
     links: &Links,
     link: &Link,
-) -> Result<(crate::terminals::terminal::Pane, bool)> {
+) -> Result<(vendetta_agents::terminals::terminal::Pane, bool)> {
     if let Some(pane) = attach_pane(control, link) {
         return Ok((pane, false));
     }
@@ -1161,7 +1168,7 @@ fn agent_entry(
 fn chats_marks(sandbox: &super::Sandbox, cwd: &str, entry: &mut Value) {
     marks(
         super::is_chats(&sandbox.name),
-        crate::agents::master_start::on(),
+        vendetta_agents::agents::master_start::on(),
         &sandbox.clone,
         cwd,
         entry,
@@ -1187,7 +1194,10 @@ fn marks(chats: bool, on: bool, clone: &std::path::Path, cwd: &str, entry: &mut 
     map.insert("project".into(), json!(vendetta_protocol::CHATS));
     if on && is_master_folder(clone, cwd) {
         map.insert("master".into(), json!(true));
-        map.insert("title".into(), json!(crate::agents::handle::MASTER));
+        map.insert(
+            "title".into(),
+            json!(vendetta_agents::agents::handle::MASTER),
+        );
     }
 }
 
@@ -1238,21 +1248,21 @@ fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
             (process != conversation).then(|| (process.to_owned(), conversation.to_owned()))
         })
         .collect();
-    crate::agents::joining::rename(&named);
-    let teams = crate::agents::teams::current();
-    let mutes = crate::agents::mutes::current();
+    vendetta_agents::agents::joining::rename(&named);
+    let teams = vendetta_agents::agents::teams::current();
+    let mutes = vendetta_agents::agents::mutes::current();
     let stored = |key: &str| !teams.managers_of(key).is_empty() || teams.is_manager(key);
     let (teams, mutes) = if named.iter().any(|(process, _)| stored(process))
         || named.iter().any(|(process, _)| mutes.contains(process))
     {
-        let _ = crate::agents::teams::update(|teams| Ok(teams.rename(&named)));
-        let _ = crate::agents::mutes::update(|mutes| {
-            crate::agents::mutes::rename(mutes, &named);
+        let _ = vendetta_agents::agents::teams::update(|teams| Ok(teams.rename(&named)));
+        let _ = vendetta_agents::agents::mutes::update(|mutes| {
+            vendetta_agents::agents::kept::rename(mutes, &named);
             Ok(())
         });
         (
-            crate::agents::teams::current(),
-            crate::agents::mutes::current(),
+            vendetta_agents::agents::teams::current(),
+            vendetta_agents::agents::mutes::current(),
         )
     } else {
         (teams, mutes)
@@ -1262,8 +1272,9 @@ fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
         let conversation = text(agent, "conversation_key").to_owned();
         let process = text(agent, "process_key").to_owned();
         // One starting for a host manager, before the sandbox answered.
-        let joining = sandbox_identity(&process)
-            .and_then(|(sandbox, _)| crate::agents::joining::sandbox_member(sandbox, &process));
+        let joining = sandbox_identity(&process).and_then(|(sandbox, _)| {
+            vendetta_agents::agents::joining::sandbox_member(sandbox, &process)
+        });
         let mut host = teams.managers_of(&conversation);
         if host.is_empty() {
             host = teams.managers_of(&process);
@@ -1283,7 +1294,7 @@ fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
             }
         }
         agent["managers"] = Value::Array(managers);
-        if crate::agents::mutes::muted(&mutes, &conversation, &process) {
+        if vendetta_agents::agents::mutes::muted(&mutes, &conversation, &process) {
             agent["muted"] = json!(true);
         }
     }
@@ -1296,10 +1307,10 @@ fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
     let working: std::collections::HashSet<String> = host
         .iter()
         .chain(added.iter())
-        .filter(|agent| crate::agents::teams::works(agent))
+        .filter(|agent| vendetta_agents::agents::teams::works(agent))
         .filter_map(|agent| agent["conversation_key"].as_str().map(str::to_owned))
         .collect();
-    crate::agents::teams::mark_team_working(&teams, host, &working);
+    vendetta_agents::agents::teams::mark_team_working(&teams, host, &working);
 }
 
 /// Which sandbox agents a project file declares is the host's to say: a
@@ -1310,7 +1321,7 @@ fn marked(entries: &mut [Value]) {
             map.remove("declared");
         }
     }
-    crate::agents::bindings::mark(entries);
+    vendetta_agents::agents::bindings::mark(entries);
 }
 
 /// A sandbox's history: the link's snapshot, or the host's last copy before
@@ -1671,11 +1682,11 @@ fn chats_cwd(clone: &std::path::Path, cwd: &str, name: Option<&str>) -> Result<S
     if super::in_chat_folder(clone, path) && path.is_dir() {
         return Ok(cwd.to_owned());
     }
-    crate::agents::chats::new_folder_in(&super::chats_folder(clone), name)
+    vendetta_agents::agents::chats::new_folder_in(&super::chats_folder(clone), name)
 }
 
 fn create(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<Option<Value>> {
-    let args = &chats_target(args, crate::people::person::is_person());
+    let args = &chats_target(args, vendetta_base::settings::person::is_person());
     let Some(link) = sandbox_project(links, args) else {
         ensure!(
             text(args, "project") != super::CHATS_SANDBOX,
@@ -1689,7 +1700,7 @@ fn create(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<
     // The Master starts in its folder only while they have one, and once.
     if chats && is_master_folder(&link.sandbox.clone, text(args, "cwd")) {
         ensure!(
-            crate::agents::master_start::on(),
+            vendetta_agents::agents::master_start::on(),
             "Your Master is off: nothing starts in its folder"
         );
         ensure!(args["ephemeral"] != true, "The Master is never ephemeral");
@@ -1716,7 +1727,7 @@ fn create(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<
     // Unnamed: the default when the image runs it in sandboxes, else the
     // image's first harness made for sandboxes, else the default.
     let fallback = || -> Result<String> {
-        let default = crate::agents::harnesses::default_provider()?.to_string();
+        let default = vendetta_agents::agents::harnesses::default_provider()?.to_string();
         Ok(link.sandbox_provider(&default).unwrap_or(default))
     };
     let provider = &match args["provider"].as_str() {
@@ -1750,12 +1761,12 @@ fn create(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<
         _ => None,
     };
     if let Some(manager) = &manager {
-        let chosen = crate::agents::harnesses::Choice {
+        let chosen = vendetta_agents::agents::harnesses::Choice {
             model: forwarded["model"].as_str().map(str::to_owned),
             effort: forwarded["effort"].as_str().map(str::to_owned),
         };
-        let teams = crate::agents::teams::current();
-        let choice = crate::agents::harnesses::team_choice(
+        let teams = vendetta_agents::agents::teams::current();
+        let choice = vendetta_agents::agents::harnesses::team_choice(
             provider,
             chosen,
             teams.choice(manager, provider),
@@ -1797,7 +1808,7 @@ fn create(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<
             .iter()
             .filter_map(|agent| agent["process_key"].as_str().map(str::to_owned))
             .collect();
-        crate::agents::joining::begin_in_sandbox(manager, &name, before)
+        vendetta_agents::agents::joining::begin_in_sandbox(manager, &name, before)
     });
     let mut receipt = link.call(
         "create_agent",
@@ -1832,10 +1843,12 @@ fn host_key(key: &str) -> bool {
 /// `receipt`, as the fleet's route does for another worker's agent.
 fn join_host_team(manager: &str, key: &str, receipt: &mut Value) {
     let key = [key.to_owned()];
-    let joined = crate::agents::teams::update(|teams| teams.assign(manager, &key));
+    let joined = vendetta_agents::agents::teams::update(|teams| teams.assign(manager, &key));
     let muted = joined.is_ok()
-        && crate::agents::mutes::update(|mutes| crate::agents::mutes::set(mutes, &key, true))
-            .is_ok();
+        && vendetta_agents::agents::mutes::update(|mutes| {
+            vendetta_agents::agents::mutes::set(mutes, &key, true)
+        })
+        .is_ok();
     receipt["team"] = json!(joined.is_ok());
     receipt["muted"] = json!(muted);
     if let Err(error) = joined {
@@ -1846,7 +1859,7 @@ fn join_host_team(manager: &str, key: &str, receipt: &mut Value) {
 /// A person's `start_master`: their Master, in its folder in their Chats
 /// sandbox, with `[master.start]`'s harness.
 fn start_master(control: &mut dyn Handle, links: &Arc<Links>) -> Result<wire::MasterStarted> {
-    let start = crate::agents::master_start::start()?;
+    let start = vendetta_agents::agents::master_start::start()?;
     ensure!(
         start.command.is_empty() && start.arguments.is_empty(),
         "sandbox_unsupported: a person's Master starts with a harness, not a command or arguments"
@@ -1856,7 +1869,7 @@ fn start_master(control: &mut dyn Handle, links: &Arc<Links>) -> Result<wire::Ma
     let args = json!({
         "project": super::CHATS_SANDBOX,
         "cwd": folder,
-        "name": crate::agents::handle::MASTER,
+        "name": vendetta_agents::agents::handle::MASTER,
         "provider": start.harness,
     });
     let mut receipt =
@@ -1906,7 +1919,7 @@ fn host_receipt(control: &mut dyn Handle, links: &Links, link: &Link, receipt: &
 
 /// A Master that is off is never resumed: its conversations stay history.
 fn refuse_master_off(links: &Arc<Links>, target: &Target) -> Result<()> {
-    if !super::is_chats(&target.sandbox) || crate::agents::master_start::on() {
+    if !super::is_chats(&target.sandbox) || vendetta_agents::agents::master_start::on() {
         return Ok(());
     }
     let Some(link) = links.get(&target.sandbox) else {
@@ -1983,7 +1996,7 @@ fn plan_deletion(
     wrap(&target.sandbox, &mut inner);
     inner["plan"] = inner_plan;
     let entry = sandbox_entry(&target.sandbox, &inner["plan"]["entries"][0][0])?;
-    let host = crate::agents::deletion::exited(&control.server_key()?, entry)?;
+    let host = vendetta_agents::agents::deletion::exited(&control.server_key()?, entry)?;
     let topics: Vec<_> = host.entries[0]
         .1
         .iter()
@@ -2005,8 +2018,8 @@ fn plan_deletion(
 /// The sandbox's history entry as the host's deletion path takes it: its
 /// `server` marks the sandbox, so its keys are wrapped and its process is
 /// never looked for in the host's /proc.
-fn sandbox_entry(name: &str, entry: &Value) -> Result<crate::agents::history::Entry> {
-    let mut entry: crate::agents::history::Entry = serde_json::from_value(entry.clone())
+fn sandbox_entry(name: &str, entry: &Value) -> Result<vendetta_agents::agents::history::Entry> {
+    let mut entry: vendetta_agents::agents::history::Entry = serde_json::from_value(entry.clone())
         .context("The sandbox's history entry is malformed")?;
     entry.server = format!("{ENTRY_SERVER}{name}");
     entry.exited = true;
@@ -2023,7 +2036,7 @@ fn delete_history(
         return Ok(None);
     };
     control.require_owner("delete_history")?;
-    let host: crate::agents::deletion::Deletion =
+    let host: vendetta_agents::agents::deletion::Deletion =
         serde_json::from_value(args.plan["host"].clone()).context("Invalid deletion plan")?;
     ensure!(
         host.only_one_conversation(),
@@ -2036,7 +2049,7 @@ fn delete_history(
     );
     // The host's part must still be what the owner confirmed before the
     // sandbox deletes anything.
-    let fresh = crate::agents::deletion::exited(&control.server_key()?, entry)?;
+    let fresh = vendetta_agents::agents::deletion::exited(&control.server_key()?, entry)?;
     ensure!(
         serde_json::to_value(&fresh)? == serde_json::to_value(&host)?,
         "This conversation or its chats changed; review the deletion again"
@@ -2066,7 +2079,7 @@ mod tests {
         let inner = |pid| vendetta_protocol::process_key("inside", "claude", pid, "200");
         let member = sandbox_key("demo", &inner(20)).unwrap();
         let other = sandbox_key("demo", &inner(21)).unwrap();
-        let mut teams = crate::agents::teams::Teams::default();
+        let mut teams = vendetta_agents::agents::teams::Teams::default();
         teams.assign(&host, std::slice::from_ref(&member)).unwrap();
         let call = |method, args: Value| host_team_call_in(&teams, method, &args);
         assert!(call(
@@ -2130,7 +2143,7 @@ mod tests {
         let master = listed(true, true, "/s/sandboxes/chats/chats/master/");
         assert_eq!(master["project"], vendetta_protocol::CHATS);
         assert_eq!(master["master"], true);
-        assert_eq!(master["title"], crate::agents::handle::MASTER);
+        assert_eq!(master["title"], vendetta_agents::agents::handle::MASTER);
         // Every other agent there is a chat.
         let chat = listed(true, true, "/s/sandboxes/chats/chats/chats/2026-11-25-k3f9");
         assert_eq!(chat["project"], vendetta_protocol::CHATS);

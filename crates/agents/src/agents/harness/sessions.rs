@@ -9,7 +9,7 @@ use vendetta_harness::wire::{Located, SessionRef};
 /// directory a conversation resumes in (`transcript_cwd`) needs that exact
 /// transcript and directory; others fill in what the entry lacks.
 pub fn recover_metadata(entry: &mut crate::agents::history::Entry) -> Result<()> {
-    let provider = crate::agents::harness::registry::id_of(&entry.provider);
+    let provider = vendetta_base::harnesses::id_of(&entry.provider);
     let Some(provider) = provider.filter(|provider| registry::capabilities(provider).transcripts)
     else {
         return Ok(());

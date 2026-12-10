@@ -155,8 +155,8 @@ edge gone), then cut crates. The bottom layer is `crates/base/src/` (`core` clas
    that reaches a registered trait calls `vendetta_projects::above::install` first.
 6. Done: the layers are crates, `vendetta-base`, `-agents`, `-people`, `-projects`,
    `-coordinator` (`crates/NAME/src`), each keeping its modules' paths (`agents::relay` is
-   `crates/agents/src/agents/relay.rs`); the binary names them as before (`use
-   vendetta_agents::{agents, terminals}`). No behaviour depends on a feature: a test that
+   `crates/agents/src/agents/relay.rs`); code names another layer's items by its crate
+   (`vendetta_agents::agents::relay`), with no crate-root aliases or re-exports. No behaviour depends on a feature: a test that
    reaches a harness, tmux, or the plugins first calls `vendetta_layers_testing::serve()`
    (`crates/layers-testing`, a dev-dependency only), which serves the fixture harnesses over
    loopback sockets and keeps terminals to in-process tmux. A lower crate's own tests

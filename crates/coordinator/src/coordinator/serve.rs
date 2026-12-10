@@ -154,7 +154,7 @@ pub fn run() -> Result<()> {
     let coordinator = Arc::new(Coordinator {
         registry: Registry::open(
             state.join("workers.json"),
-            crate::people::sharing::build_info(),
+            vendetta_people::people::sharing::build_info(),
             {
                 let subscribers = subscribers.clone();
                 Box::new(move |event| subscribers.publish(event))
@@ -349,7 +349,7 @@ fn control_connection(
     ensure!(uid == unsafe { libc::getuid() }, "A client of another user");
     // The coordinator's own app or ntfy: relayed to a worker.
     if let Some(plugin) = coordinator.supervision.plugin(peer)
-        && crate::base::link::wire::relayed(&plugin).is_some()
+        && vendetta_base::link::wire::relayed(&plugin).is_some()
     {
         return super::plugins::relay(stream, &plugin, coordinator);
     }
@@ -360,7 +360,7 @@ fn control_connection(
         return super::proxies::serve(stream, &plugin, coordinator);
     }
     let connection = Connection::new(&stream)?;
-    let gate = crate::agents::owner::Gate::new(peer);
+    let gate = vendetta_agents::agents::owner::Gate::new(peer);
     let mut reader = BufReader::new(stream);
     while let Some(frame) = vendetta_protocol::read_frame(&mut reader)? {
         let Frame::Request { id, method, params } = frame else {
@@ -485,7 +485,7 @@ fn linked_sandboxes(
 }
 
 /// The owner, on a coordinator: a caller no agent runs (docs/dev/coordinator.md).
-fn owner(gate: &crate::agents::owner::Gate, method: &str) -> Result<()> {
+fn owner(gate: &vendetta_agents::agents::owner::Gate, method: &str) -> Result<()> {
     gate.not_agent()
         .map_err(|refusal| anyhow::anyhow!("{method} is the owner's: {refusal}"))
 }

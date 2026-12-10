@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn the_proxies_name_the_folders_served_here() {
-        assert_eq!(crate::claude_proxy::LINK, format!("{ROOT}/claude"));
+        assert_eq!(vendetta_base::proxies::LINK, format!("{ROOT}/claude"));
         assert_eq!(crate::git_proxy::LINK, format!("{ROOT}/git"));
         assert_eq!(
             crate::people::connections::LINK,

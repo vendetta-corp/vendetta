@@ -136,7 +136,7 @@ pub fn own_program() -> std::path::PathBuf {
 /// The worker's own program, as it runs, and its configuration.
 pub fn vendetta(arguments: &[&str]) -> Vec<OsString> {
     let mut argv: Vec<OsString> = vec![own_program().into()];
-    if let Some(config) = crate::config::running() {
+    if let Some(config) = vendetta_base::config::running() {
         argv.push("--config".into());
         argv.push(config.into());
     }

@@ -17,7 +17,7 @@ fn sandbox_stats(control: &mut Control, name: &str, arguments: Value) -> Result<
     control.require_not_agent(name)?;
     let args: vendetta_protocol::rpc::people::SandboxStats = serde_json::from_value(arguments)?;
     Ok(serde_json::to_value(
-        crate::people::sandboxes::stats::sandbox_stats(args.disk)?,
+        vendetta_people::people::sandboxes::stats::sandbox_stats(args.disk)?,
     )?)
 }
 
@@ -53,7 +53,7 @@ fn resources_snapshot(control: &mut Control, name: &str, arguments: Value) -> Re
 fn fleet_resources(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
     let _: FleetResources = serde_json::from_value(arguments)?;
-    let asked = match crate::base::link::link() {
+    let asked = match vendetta_base::link::link() {
         Some(link) => crate::worker::fleet::asked(&link, "resources_snapshot", &json!({})),
         None => crate::worker::fleet::Asked {
             answered: Vec::new(),

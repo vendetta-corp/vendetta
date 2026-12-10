@@ -2,16 +2,13 @@
 //! worker's records in one `projects.json`, each checkout named by its
 //! worker and that worker's place, each worker's places with their os and
 //! tags, and project-file trust by project id. Workers keep a cache
-//! (`crate::projects::registry`): each sync files the caller's own checkouts
+//! (`vendetta_projects::projects::registry`): each sync files the caller's own checkouts
 //! and answers every record as the caller names places, its own `host` and
 //! sandboxes, another's `WORKER` and `WORKER/SANDBOX` by name.
 //!
 //! Ids come from content (the origin's URL), so the union of what workers
 //! report is safe: a record new to one is the same record on another.
 
-use crate::projects::registry::{
-    Change, change_in, chats_record, free_name_in, taken_over, unused,
-};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -19,6 +16,9 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::Mutex,
+};
+use vendetta_projects::projects::registry::{
+    Change, change_in, chats_record, free_name_in, taken_over, unused,
 };
 use vendetta_protocol::rpc::{
     coordinator::{
@@ -34,7 +34,7 @@ const MAX_CHECKOUTS: usize = 64;
 const MAX_PLACES: usize = 64;
 const MAX_TRUSTED: usize = 256;
 const MAX_BINDINGS: usize = 128;
-const MAX_WORKFLOWS: usize = crate::workflows::resolve::MAX_APPLIED;
+const MAX_WORKFLOWS: usize = vendetta_projects::workflows::resolve::MAX_APPLIED;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct File {
@@ -266,7 +266,7 @@ impl Projects {
                         && set
                             .workflows
                             .iter()
-                            .all(|name| crate::workflows::manifest::valid_name(name)),
+                            .all(|name| vendetta_base::settings::workflows::valid_name(name)),
                     "At most {MAX_WORKFLOWS} workflow names a project"
                 );
                 if set.workflows.is_empty() {

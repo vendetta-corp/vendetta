@@ -17,7 +17,6 @@
 //! in that worker's own target's folder only ([`socket`]).
 
 use super::serve::Coordinator;
-pub use crate::base::link::wire::{File, Folder};
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -36,12 +35,13 @@ use std::{
     thread,
     time::Duration,
 };
+use vendetta_base::link::wire::{File, Folder};
 use vendetta_protocol::{Event, Frame, Welcome, rpc::coordinator::Proxies};
 
 pub const CLAUDE: &str = "claude-proxy";
 pub const GIT: &str = "git-proxy";
 pub const TOOLS: &str = "tools";
-pub use crate::base::proxies::HOST;
+use vendetta_base::proxies::HOST;
 
 /// How often a proxy plugin hears that the workers or their targets changed.
 const WATCH: Duration = Duration::from_millis(500);

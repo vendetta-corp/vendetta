@@ -113,7 +113,7 @@ pub fn gets(target: &To, what: &What) -> bool {
 }
 
 /// The source `target`'s Claude names, if any level of it does.
-pub fn claude_source(items: &[Resolved]) -> Option<super::store::Login> {
+pub fn claude_source(items: &[Resolved]) -> Option<vendetta_base::logins::Login> {
     items.iter().find_map(|item| match item.what {
         What::Claude(source) => source,
         _ => None,
@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn claudes_source_is_the_narrowest_named_and_your_own_take_only_theirs() {
-        use super::super::store::Login;
+        use vendetta_base::logins::Login;
         let store = store(&[
             ("everyone", "claude@coordinator"),
             ("person:ana", "claude"),

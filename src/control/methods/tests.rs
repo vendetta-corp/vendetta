@@ -14,10 +14,10 @@ fn a_key_names_one_conversation_and_listings_say_whether_it_is_muted() {
         "two conversations"
     );
     assert!(conversation_of("absent", &entries).is_none());
-    let mut teams = crate::agents::teams::Teams::default();
+    let mut teams = vendetta_agents::agents::teams::Teams::default();
     teams.assign("c1", &["c2".to_owned()]).unwrap();
-    let mutes = crate::agents::mutes::Mutes::from(["p2".to_owned()]);
-    let kept = crate::agents::kept::Kept::from(["c1".to_owned()]);
+    let mutes = vendetta_agents::agents::mutes::Mutes::from(["p2".to_owned()]);
+    let kept = vendetta_agents::agents::kept::Kept::from(["c1".to_owned()]);
     let mut member = json!({"process_key": "p2", "conversation_key": "c2"});
     place(&teams, &mutes, &kept, &mut member);
     assert_eq!(member["muted"], true);
@@ -133,7 +133,8 @@ fn scan_at(at: std::time::Instant, server: &str) -> Arc<Scan> {
 fn reads_reuse_the_workers_newest_scan_while_it_is_recent() {
     vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
-    let host = crate::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
     let shared = SharedScan::default();
     let mut reader = Control::new(host.clone()).sharing_scans(shared.clone());
     let mut watcher = Control::new(host).publishing_scans(shared.clone());
@@ -155,15 +156,17 @@ fn reads_reuse_the_workers_newest_scan_while_it_is_recent() {
     assert!(reader.recent_scan(recent_read()).is_none());
     // Too old to reuse.
     let old = now - recent_read() - std::time::Duration::from_millis(10);
-    let mut late =
-        Control::new(crate::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap())
-            .sharing_scans(SharedScan::default());
+    let mut late = Control::new(
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap(),
+    )
+    .sharing_scans(SharedScan::default());
     late.shared.as_ref().unwrap().offer(&scan_at(old, "stale"));
     assert!(late.recent_scan(recent_read()).is_none());
     // A change to agents makes every earlier scan stale, however young.
-    let mut fresh =
-        Control::new(crate::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap())
-            .sharing_scans(SharedScan::default());
+    let mut fresh = Control::new(
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap(),
+    )
+    .sharing_scans(SharedScan::default());
     fresh
         .shared
         .as_ref()
@@ -176,7 +179,8 @@ fn reads_reuse_the_workers_newest_scan_while_it_is_recent() {
 
 fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
     let dir = crate::test_support::tempdir().unwrap();
-    let host = crate::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
     (dir, Control::new(host).supervised(move || supervised))
 }
 
@@ -184,7 +188,8 @@ fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
 fn the_coordinators_link_is_no_sandboxes_link() {
     vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
-    let host = crate::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
     let mut control = Control::new(host).coordinator_link(true);
     assert!(control.coordinator_link && !control.sandbox_link);
     // Only a sandbox's host tells it which of its agents a project file declares.
@@ -225,7 +230,8 @@ fn a_relayed_prompt_to_a_sandbox_keeps_the_origin_its_relay_decided() {
     // send_message takes it for this host's own agents: the owner's prompt,
     // relayed to a sandbox on a host, stays the owner's.
     let dir = crate::test_support::tempdir().unwrap();
-    let host = crate::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
     let mut control = Control::new(host).coordinator_link(true);
     for claim in [json!({"kind": "owner"}), json!({"kind": "worker"})] {
         assert_eq!(
@@ -233,7 +239,8 @@ fn a_relayed_prompt_to_a_sandbox_keeps_the_origin_its_relay_decided() {
             claim
         );
     }
-    let host = crate::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
     let mut control = Control::new(host).sandbox_link(true);
     assert_eq!(
         control
@@ -253,7 +260,7 @@ fn a_relayed_prompt_to_a_sandbox_keeps_the_origin_its_relay_decided() {
 #[test]
 fn only_a_schedule_or_dictation_says_it_sent_a_prompt_for_the_owner() {
     vendetta_layers_testing::serve();
-    use crate::agents::prompts::{Origin, OriginKind};
+    use vendetta_agents::agents::prompts::{Origin, OriginKind};
     assert!(claimed_origin(&Origin::of(OriginKind::Schedule, Some("daily".into()))).is_ok());
     assert!(claimed_origin(&Origin::of(OriginKind::Dictation, None)).is_ok());
     for kind in [
@@ -286,8 +293,8 @@ fn a_plugin_prompts_under_its_label_and_the_origin_ends_with_the_send() {
     // No such agent: nothing is sent, and the plugin's name goes with the call.
     let _ = control.send_as_plugin("agent-1", "hi", "Changes", true);
     assert!(control.sending_as.is_none());
-    control.sending_as = Some(crate::agents::prompts::Origin::of(
-        crate::agents::prompts::OriginKind::Plugin,
+    control.sending_as = Some(vendetta_agents::agents::prompts::Origin::of(
+        vendetta_agents::agents::prompts::OriginKind::Plugin,
         Some("Changes".into()),
     ));
     assert_eq!(
@@ -301,7 +308,7 @@ fn a_prompt_record_names_its_conversation_hash_and_origin() {
     vendetta_layers_testing::serve();
     let (_dir, control) = plugin_control(true);
     let prompts = std::sync::Arc::new(std::sync::Mutex::new(
-        crate::agents::prompts::Prompts::default(),
+        vendetta_agents::agents::prompts::Prompts::default(),
     ));
     let mut control = control.prompts(prompts.clone());
     let hash = vendetta_protocol::reference::prompt_hash("Daily run");
@@ -346,9 +353,10 @@ fn plugin_state_methods_require_a_supervised_caller() {
 fn history_deletion_is_for_owners_and_one_exited_conversation() {
     vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
-    let host = crate::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
     let mut stranger = Control::new(host);
-    let empty = crate::agents::deletion::Deletion {
+    let empty = vendetta_agents::agents::deletion::Deletion {
         targets: Vec::new(),
         panes: Vec::new(),
         entries: Vec::new(),
@@ -373,7 +381,7 @@ fn history_deletion_is_for_owners_and_one_exited_conversation() {
     // Nothing but one conversation: no terminals, and never none or several.
     let mut closing = empty.clone();
     closing.targets.push((
-        crate::agents::deletion::Kind::Pane,
+        vendetta_agents::agents::deletion::Kind::Pane,
         TerminalRef {
             server: "s".into(),
             target: "$1:@1.%1".into(),
@@ -472,7 +480,7 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
         vendetta_ui_common::process::boot_id(),
         "claude",
         std::process::id(),
-        &crate::agents::discovery::process_start(std::process::id()),
+        &vendetta_agents::agents::discovery::process_start(std::process::id()),
     );
     assert_eq!(
         control
@@ -582,7 +590,7 @@ fn agent_info_reads_an_exact_listed_conversation() {
     entry.provider = "fixture".into();
     entry.session_id = id.into();
     entry.session_file = transcript.to_string_lossy().into_owned();
-    let key = crate::agents::lifecycle::conversation(&entry);
+    let key = vendetta_agents::agents::lifecycle::conversation(&entry);
     control.archives.insert("history-1".into(), entry);
     let info = control
         .call("agent_info", json!({"id":"history-1"}))
@@ -616,7 +624,7 @@ fn agent_commands_lists_a_recorded_conversations_provider_commands() {
     let (dir, mut control) = plugin_control(false);
     let mut entry = crate::test_support::exited_entry(dir.path());
     entry.provider = "fixture".into();
-    let key = crate::agents::lifecycle::conversation(&entry);
+    let key = vendetta_agents::agents::lifecycle::conversation(&entry);
     control.archives.insert("history-1".into(), entry);
     let listed = control
         .call("agent_commands", json!({"id":"history-1"}))
@@ -667,7 +675,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
     };
     let mut recorded = crate::test_support::exited_entry(dir.path());
     recorded.session_file = "/saved/rollout.jsonl".into();
-    let live_key = crate::agents::names::key(&live.provider, live.pid, &live.session_id);
+    let live_key = vendetta_agents::agents::names::key(&live.provider, live.pid, &live.session_id);
     let hint = |_: &Agent| Some(PathBuf::from("/live/transcript.jsonl"));
     assert_eq!(
         conversation_target(&live_key, [&live].into_iter(), hint, || {
@@ -679,7 +687,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
             Some("/live/transcript.jsonl".into())
         ))
     );
-    let recorded_key = crate::agents::lifecycle::conversation(&recorded);
+    let recorded_key = vendetta_agents::agents::lifecycle::conversation(&recorded);
     assert_eq!(
         conversation_target(&recorded_key, [&live].into_iter(), hint, || vec![
             recorded.clone()
@@ -790,7 +798,7 @@ fn deliver_first_checks_its_bounds_and_says_when_the_agent_is_gone() {
         vendetta_ui_common::process::boot_id(),
         "claude",
         std::process::id(),
-        &crate::agents::discovery::process_start(std::process::id()),
+        &vendetta_agents::agents::discovery::process_start(std::process::id()),
     );
     let waiting = control
         .call("deliver_first", json!({"agent": own, "wait_ms": 10}))

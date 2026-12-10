@@ -176,7 +176,7 @@ pub fn update<T: Shared, R>(
     name: &'static str,
     mut change: impl FnMut(&mut T) -> Result<R>,
 ) -> Result<R> {
-    let Some(id) = crate::base::enrollment::worker_id() else {
+    let Some(id) = vendetta_base::enrollment::worker_id() else {
         return store.update(change);
     };
     for _ in 0..TRIES {
@@ -192,7 +192,7 @@ pub fn update<T: Shared, R>(
             return Ok(result);
         }
         let shared = value.mapped(&|key| up(&id, key));
-        let answer = crate::base::link::ask_coordinator(
+        let answer = vendetta_base::link::ask_coordinator(
             "shared_set",
             json!({"store": name, "base": base, "value": shared}),
             CALL,
@@ -218,7 +218,7 @@ pub fn update<T: Shared, R>(
 
 /// The coordinator's copy of `name`, version `version`, as the link brought it.
 pub fn received(name: &str, version: u64, value: &Value) {
-    let Some(id) = crate::base::enrollment::worker_id() else {
+    let Some(id) = vendetta_base::enrollment::worker_id() else {
         return;
     };
     let parsed = match name {
@@ -277,7 +277,7 @@ pub fn unlinked() {
 /// What this worker held before it ever linked, its keys the coordinator's
 /// form: sent once, on its first link, to be merged.
 pub fn first_upload() -> Option<Vec<(&'static str, Value)>> {
-    let id = crate::base::enrollment::worker_id()?;
+    let id = vendetta_base::enrollment::worker_id()?;
     let marker = vendetta_protocol::state_directory().join("coordinator/shared-merged");
     if marker.exists() {
         return None;
@@ -300,7 +300,7 @@ pub fn first_upload() -> Option<Vec<(&'static str, Value)>> {
 /// Sends what [`first_upload`] gave, once the link answers calls.
 pub fn merge(upload: Vec<(&'static str, Value)>) {
     for (name, value) in upload {
-        if let Err(error) = crate::base::link::ask_coordinator(
+        if let Err(error) = vendetta_base::link::ask_coordinator(
             "shared_merge",
             json!({"store": name, "value": value}),
             CALL,

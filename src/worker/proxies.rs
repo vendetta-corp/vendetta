@@ -18,12 +18,6 @@
 //! whose coordinator runs no proxy, mirrors nothing and keeps its own
 //! proxies as before.
 
-use crate::base::proxies::{
-    AGY_SOCKET, CLAUDE_PLUGIN, CLAUDE_SOCKET, CODEX_SOCKET, GIT_PLUGIN, GITCONFIG, claude, dir,
-    git, joined, offered, told,
-};
-use crate::base::proxies::{FILE, coordinator_dir};
-use crate::coordinator::proxies::{Folder, HOST, is_git, valid_file, valid_socket};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
 use serde_json::Value;
@@ -41,6 +35,14 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_base::link::wire::Folder;
+use vendetta_base::proxies::HOST;
+use vendetta_base::proxies::{
+    AGY_SOCKET, CLAUDE_PLUGIN, CLAUDE_SOCKET, CODEX_SOCKET, GIT_PLUGIN, GITCONFIG, claude, dir,
+    git, joined, offered, told,
+};
+use vendetta_base::proxies::{FILE, coordinator_dir};
+use vendetta_coordinator::coordinator::proxies::{is_git, valid_file, valid_socket};
 use vendetta_protocol::rpc::coordinator::Proxies;
 
 /// The mirrored sockets, kept so they stay across a restart while unlinked.
@@ -54,7 +56,7 @@ const MAX_SOCKETS: usize = 1024;
 /// this worker, and, for the Claude proxy, no target takes this worker's own
 /// login (`[claude] login`, `claude@own`).
 pub fn elsewhere(name: &str) -> bool {
-    offered(name) && (name != CLAUDE_PLUGIN || !crate::claude_proxy::own_targets())
+    offered(name) && (name != CLAUDE_PLUGIN || !vendetta_people::claude_proxy::own_targets())
 }
 
 /// Whether a proxy's report counts: the coordinator's for a proxy it runs
@@ -108,14 +110,14 @@ pub fn remember(proxies: &Proxies) {
 fn local_folders() -> BTreeMap<String, [Option<PathBuf>; 2]> {
     let mut folders: BTreeMap<String, [Option<PathBuf>; 2]> = BTreeMap::new();
     if claude() {
-        for target in crate::claude_proxy::current_targets().unwrap_or_default() {
-            if target.login == crate::claude_proxy::Login::Coordinator {
+        for target in vendetta_people::claude_proxy::current_targets().unwrap_or_default() {
+            if target.login == vendetta_base::logins::Login::Coordinator {
                 folders.entry(target.id).or_default()[0] = Some(target.dir);
             }
         }
     }
     if git() {
-        for target in crate::git_proxy::current_targets().unwrap_or_default() {
+        for target in vendetta_people::git_proxy::current_targets().unwrap_or_default() {
             folders.entry(target.id).or_default()[1] = Some(target.dir);
         }
     }
@@ -177,10 +179,7 @@ fn folder(path: &Path) -> Result<()> {
 /// Brings this side's folders to `files`: the git proxy's `gitconfig`,
 /// written whole when it differs, through a temporary file beside it, and
 /// removed when not told. Sockets stay: they are [`sync`]'s.
-fn mirror(
-    places: &[Option<PathBuf>; 2],
-    files: &[crate::coordinator::proxies::File],
-) -> Result<()> {
+fn mirror(places: &[Option<PathBuf>; 2], files: &[vendetta_base::link::wire::File]) -> Result<()> {
     let mut kept = BTreeSet::new();
     for file in files.iter().filter(|file| valid_file(&file.path)) {
         let Some(path) = place(places, &file.path) else {
@@ -236,17 +235,17 @@ static CLAUDE_SOCKETS: Mutex<Option<Wanted>> = Mutex::new(None);
 /// Every couple of seconds: which targets take the coordinator's Claude
 /// login, their sockets served here. Joined or not.
 pub fn watch() {
-    if crate::people::person::is_person() {
+    if vendetta_base::settings::person::is_person() {
         return;
     }
     let _ = thread::Builder::new()
         .name("claude-sources".into())
         .spawn(|| {
             loop {
-                let wanted: Wanted = crate::claude_proxy::current_targets()
+                let wanted: Wanted = vendetta_people::claude_proxy::current_targets()
                     .unwrap_or_default()
                     .into_iter()
-                    .filter(|target| target.login == crate::claude_proxy::Login::Coordinator)
+                    .filter(|target| target.login == vendetta_base::logins::Login::Coordinator)
                     .flat_map(|target| {
                         // Codex's and agy's logins come from Claude's source, to
                         // the targets granted them (#298, #299, #341).
@@ -272,10 +271,10 @@ pub fn watch() {
                 // agy run by hand here signs in on its own again, unless agy's
                 // agents take the coordinator's Google login by default: on
                 // the host, or in a sandbox granted it.
-                let agy = crate::agents::logins::defaults("agy")
+                let agy = vendetta_agents::agents::logins::defaults("agy")
                     .get(&vendetta_protocol::LoginProvider::Google)
-                    == Some(&crate::claude_proxy::Login::Coordinator);
-                if !(agy && (host || crate::base::settings::sandboxes::inside())) {
+                    == Some(&vendetta_base::logins::Login::Coordinator);
+                if !(agy && (host || vendetta_base::settings::sandboxes::inside())) {
                     vendetta_people::login_bridge::clear_agy();
                 }
                 *CLAUDE_SOCKETS.lock().unwrap() = Some(wanted);
@@ -325,10 +324,10 @@ pub fn sync() {
         // whichever ran it go, and the other's come.
         let mut mirrored = MIRRORED.lock().unwrap();
         if mirrored.0 != claude {
-            crate::claude_proxy::forget_coordinator();
+            vendetta_people::claude_proxy::forget_coordinator();
         }
         if mirrored.1 != git {
-            crate::git_proxy::forget();
+            vendetta_people::git_proxy::forget();
         }
         *mirrored = (claude, git);
     }
@@ -339,7 +338,7 @@ pub fn sync() {
     };
     // Claude's: once the coordinator serves the target, so the first
     // connection goes through; at once while it cannot, refused with why.
-    let serving = claude && crate::base::link::link().is_some_and(|link| !link.closed());
+    let serving = claude && vendetta_base::link::link().is_some_and(|link| !link.closed());
     let mut wanted: Wanted = told
         .iter()
         .filter(|((_, socket), _)| git && is_git(socket))
@@ -456,7 +455,7 @@ fn accept(target: &str, socket: &str, listener: &UnixListener, stop: &AtomicBool
         if !vendetta_protocol::process::peer(&stream).is_ok_and(|(_, uid)| uid == me) {
             continue;
         }
-        let link = crate::base::link::link().filter(|link| !link.closed());
+        let link = vendetta_base::link::link().filter(|link| !link.closed());
         let login_socket = !is_git(socket);
         let why = match &link {
             _ if !login_socket => None,
@@ -546,18 +545,18 @@ mod tests {
     }
 
     use super::*;
-    use crate::base::proxies::granted;
-    use crate::coordinator::proxies::File;
+    use vendetta_base::link::wire::File;
+    use vendetta_base::proxies::granted;
 
     #[test]
     fn a_launch_takes_the_environment_before_its_command() {
         let environment = vec!["A=1".to_owned()];
         assert_eq!(
-            crate::agents::launch::launch_command(&environment, &["claude", "--x"]),
+            vendetta_agents::agents::launch::launch_command(&environment, &["claude", "--x"]),
             ["env", "--", "A=1", "claude", "--x"]
         );
         assert_eq!(
-            crate::agents::launch::launch_command(&[], &["claude"]),
+            vendetta_agents::agents::launch::launch_command(&[], &["claude"]),
             ["claude"]
         );
     }
@@ -565,10 +564,10 @@ mod tests {
     #[test]
     fn claude_and_omp_reach_the_login_only_through_the_socket() {
         let socket = Path::new("/run/x/claude.sock");
-        let claude = crate::claude_proxy::claude_login_environment("claude", socket);
+        let claude = vendetta_people::claude_proxy::claude_login_environment("claude", socket);
         assert!(claude.contains(&"ANTHROPIC_UNIX_SOCKET=/run/x/claude.sock".to_owned()));
         // omp's own base URL; Claude's socket mode kept for a `claude` omp runs.
-        let omp = crate::claude_proxy::claude_login_environment("omp", socket);
+        let omp = vendetta_people::claude_proxy::claude_login_environment("omp", socket);
         assert_eq!(
             omp,
             [
@@ -579,7 +578,9 @@ mod tests {
                 "VENDETTA_ANTHROPIC_UNIX_SOCKET=/run/x/claude.sock",
             ]
         );
-        assert!(crate::claude_proxy::claude_login_environment("codex", socket).is_empty());
+        assert!(
+            vendetta_people::claude_proxy::claude_login_environment("codex", socket).is_empty()
+        );
     }
 
     #[test]

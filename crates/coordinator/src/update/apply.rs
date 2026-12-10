@@ -47,7 +47,7 @@ struct Absent {
 
 pub(super) fn apply(config: Option<PathBuf>, release: &Path) -> Result<()> {
     let layout = layout::Layout::new()?;
-    let settings = crate::config::Config::load(config.clone())?;
+    let settings = vendetta_base::config::Config::load(config.clone())?;
     let (release_value, archive) = check(release, &settings.updates.release_keys, true)?;
     let manifest = &release_value.manifest;
     let revision = manifest.revision.clone().expect("checked");

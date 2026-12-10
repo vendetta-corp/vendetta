@@ -149,7 +149,7 @@ pub fn serve(config: Option<PathBuf>, command: AttachedCommand) -> Result<()> {
 /// once its host says it has one.
 pub fn attach(config: Option<PathBuf>, on_host: &str, name: &str) -> Result<()> {
     ensure!(
-        !crate::people::person::is_person(),
+        !vendetta_base::settings::person::is_person(),
         "A person's sandboxes run on this host"
     );
     let mut settings = super::settings(config)?;

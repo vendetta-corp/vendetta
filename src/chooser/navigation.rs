@@ -1,8 +1,8 @@
 //! Navigation that needs agents, for the CLI and the keys the terminals bind:
 //! the worker names the Master's pane, an agent's, the previously focused
 //! agent's, or a project header's session, and the command shows it here.
-use crate::terminals::terminal::{Pane, TerminalRef, Terminals};
 use anyhow::{Context, Result, ensure};
+use vendetta_agents::terminals::terminal::{Pane, TerminalRef, Terminals};
 use vendetta_protocol::rpc::desktop::{
     AgentLocation, ChooserFocusMaster, MasterLocation, PreviousAgent,
 };
@@ -53,7 +53,7 @@ pub(crate) fn master_target(panes: &[Pane], project: &str) -> Result<TerminalRef
         .filter(|pane| {
             !pane.dead
                 && !pane.agents.is_empty()
-                && crate::agents::launch::master_pane(project, pane)
+                && vendetta_agents::agents::launch::master_pane(project, pane)
         })
         .collect();
     let first = candidates
@@ -132,7 +132,7 @@ pub(crate) fn previous_agent(panes: &[Pane], recent: &str, current: &str) -> Opt
                 .find(|pane| pane.id == id && !pane.dead && !pane.agents.is_empty())
         })
         .or_else(|| {
-            crate::agents::discovery::ranked_agents(panes, usize::MAX)
+            vendetta_agents::agents::discovery::ranked_agents(panes, usize::MAX)
                 .into_iter()
                 .map(|item| item.pane)
                 .find(|pane| pane.id != current)
@@ -192,7 +192,7 @@ fn agents_layout<A>(
 /// resumes one of its conversations.
 pub(crate) fn open_project(
     terminals: &vendetta_terminal::client::Terminals,
-    entry: &crate::agents::history::Entry,
+    entry: &vendetta_agents::agents::history::Entry,
 ) -> Result<TerminalRef> {
     let project = &entry.project;
     ensure!(
@@ -212,15 +212,15 @@ pub(crate) fn open_project(
     let server = backend.server_key()?;
     ensure!(
         entry.server.is_empty()
-            || crate::agents::history::server_namespace(&server)
-                == crate::agents::history::server_namespace(&entry.server),
+            || vendetta_agents::agents::history::server_namespace(&server)
+                == vendetta_agents::agents::history::server_namespace(&entry.server),
         "This history belongs to a different terminal"
     );
     if let Some(id) = existing {
         return Ok(TerminalRef::new(server, id));
     }
     let mut entry = entry.clone();
-    crate::agents::harness::recover_metadata(&mut entry)?;
+    vendetta_agents::agents::harness::recover_metadata(&mut entry)?;
     let cwd = entry.cwd;
     ensure!(
         !cwd.is_empty()
@@ -229,8 +229,8 @@ pub(crate) fn open_project(
             && std::path::Path::new(&cwd).is_dir(),
         "The saved working directory is missing or unavailable: {cwd}"
     );
-    crate::people::person::refuse_host("a terminal session")?;
-    crate::people::sandboxes::refuse_clone(&cwd)?;
+    vendetta_base::settings::person::refuse_host("a terminal session")?;
+    vendetta_base::settings::sandboxes::refuse_clone(&cwd)?;
     // A project header opens an ordinary session, not one of its archived
     // conversations. Leave provider/session IDs out of the launch path.
     backend.create_session(project, &cwd)
@@ -270,8 +270,8 @@ pub(crate) fn chooser_command(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::discovery::Agent;
     use crate::test_support::master_pane;
+    use vendetta_agents::agents::discovery::Agent;
 
     #[test]
     fn master_focus_targets_the_master_agent_not_the_selected_terminal() {
@@ -280,7 +280,7 @@ mod tests {
             title: "Existing Master".into(),
             pid: 100,
             session_id: "master-thread".into(),
-            state: crate::agents::discovery::State::Running,
+            state: vendetta_agents::agents::discovery::State::Running,
             detail: String::new(),
             updated_ms: 1,
             source: "hook".into(),
@@ -375,7 +375,7 @@ mod tests {
             title: "agent".into(),
             pid: 100,
             session_id: "thread".into(),
-            state: crate::agents::discovery::State::Idle,
+            state: vendetta_agents::agents::discovery::State::Idle,
             detail: String::new(),
             updated_ms: 1,
             source: "hook".into(),

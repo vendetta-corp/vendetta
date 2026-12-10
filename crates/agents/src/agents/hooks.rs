@@ -3,13 +3,13 @@
 //! process.
 
 use crate::agents::discovery::State;
-use crate::agents::harness::registry;
 use std::{
     collections::HashMap,
     fs,
     path::PathBuf,
     sync::{Mutex, mpsc},
 };
+use vendetta_base::harnesses as registry;
 use vendetta_harness::status::HookRecord;
 
 pub fn directory() -> PathBuf {
@@ -21,7 +21,7 @@ pub fn directory() -> PathBuf {
 /// ones among them.
 pub(super) fn load() -> HashMap<u32, Vec<HookRecord>> {
     // Only the worker keeps the history; a command that lists agents reads it.
-    let worker = crate::base::in_worker();
+    let worker = vendetta_base::in_worker();
     let (agents, observed) = load_from(&directory(), worker);
     if worker {
         journal(observed);
@@ -40,7 +40,7 @@ fn load_from(
     // A record renamed over during the listing is still read by its path:
     // missing it would drop a live native-bridged agent's session for that scan.
     let json = |path: &std::path::Path| path.extension().is_some_and(|s| s == "json");
-    let paths = crate::listing::list(dir, json).unwrap_or_default();
+    let paths = vendetta_base::listing::list(dir, json).unwrap_or_default();
     load_paths(paths.into_iter().map(|(path, _)| path), clear)
 }
 

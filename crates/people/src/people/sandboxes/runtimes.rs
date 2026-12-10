@@ -7,7 +7,7 @@ use anyhow::Result;
 use vendetta_protocol::rpc::hosts::{SandboxRuntime, SandboxRuntimeList};
 
 pub fn list() -> Result<SandboxRuntimeList> {
-    let settings = super::settings(crate::config::running().map(ToOwned::to_owned))?;
+    let settings = super::settings(vendetta_base::config::running().map(ToOwned::to_owned))?;
     Ok(listed(&settings, |name| {
         Runtime::named(&settings, name).and_then(|runtime| runtime.describe())
     }))
@@ -19,7 +19,7 @@ pub(super) fn listed(
     settings: &super::Settings,
     describe: impl Fn(&str) -> Result<vendetta_provision::Description>,
 ) -> SandboxRuntimeList {
-    let person = crate::people::person::is_person();
+    let person = vendetta_base::settings::person::is_person();
     let container = if person {
         super::provisioner::PEOPLE.to_owned()
     } else {

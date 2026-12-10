@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use vendetta_protocol::rpc::workflows::{Manager, NamedRole, Param, Part, Role, Team};
 
-pub use crate::base::settings::workflows::{
+use vendetta_base::settings::workflows::{
     check_manager, check_params, check_team, line, valid_name,
 };
 

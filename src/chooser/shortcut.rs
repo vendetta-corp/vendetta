@@ -3,9 +3,10 @@
 //! the key as its own, as Kitty's mapping would; a multiplexer's client inside
 //! it acts as that multiplexer's binding would; anywhere else the chooser floats
 //! over the window, and the agent it opens comes forward wherever it runs.
-use crate::{chooser::navigation, terminals::terminal::Terminals};
+use crate::chooser::navigation;
 use anyhow::{Context, Result};
 use std::path::Path;
+use vendetta_agents::terminals::terminal::Terminals;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum Action {

@@ -149,7 +149,7 @@ pub fn forget_public(connection: u64) -> bool {
 
 /// The plugins the exposing plugin serves publicly: its table's `public`.
 fn public_allowed() -> Vec<String> {
-    let Ok(config) = crate::config::load_current() else {
+    let Ok(config) = vendetta_base::config::load_current() else {
         return Vec::new();
     };
     vendetta_plugins::enabled_plugins(&config.plugins)
@@ -259,7 +259,7 @@ pub fn write_moved(state: &Path, moved: &Moved) -> Result<()> {
         "An app address is a wss:// URL"
     );
     vendetta_protocol::private_state_directory(state)?;
-    crate::base::files::write_replacing(&state.join(MOVED), &serde_json::to_string(moved)?, 0o600)
+    vendetta_base::files::write_replacing(&state.join(MOVED), &serde_json::to_string(moved)?, 0o600)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -308,7 +308,7 @@ pub(super) fn endpoint() -> Option<Endpoint> {
                     let saved = match &served {
                         Some(served) => vendetta_protocol::private_state_directory(&state)
                             .and_then(|()| {
-                                crate::base::files::write_replacing(
+                                vendetta_base::files::write_replacing(
                                     &path,
                                     &serde_json::to_string(served)?,
                                     0o600,
@@ -332,7 +332,7 @@ pub(super) fn endpoint() -> Option<Endpoint> {
         }
     }
     let kept = kept?;
-    let config = crate::config::load_current().ok()?;
+    let config = vendetta_base::config::load_current().ok()?;
     vendetta_plugins::enabled_plugins(&config.plugins)
         .any(|(name, _)| *name == kept.plugin)
         .then_some(kept.endpoint)
@@ -405,7 +405,7 @@ pub(super) fn current_targets() -> Result<Vec<Target>> {
 /// published with Funnel, when it runs them and that plugin's `public`
 /// names `webhooks`.
 fn coordinator_targets() -> Vec<Target> {
-    let Ok(config) = crate::config::load_current() else {
+    let Ok(config) = vendetta_base::config::load_current() else {
         return Vec::new();
     };
     let named = vendetta_plugins::enabled_plugins(&config.plugins).any(|(name, plugin)| {
@@ -414,11 +414,11 @@ fn coordinator_targets() -> Vec<Target> {
                 .settings::<toml::Table>()
                 .is_ok_and(|table| table.contains_key("coordinator"))
     });
-    let path = crate::base::settings::coordinator_file::config_path();
+    let path = vendetta_base::settings::coordinator_file::config_path();
     if !named || !path.exists() {
         return Vec::new();
     }
-    let coordinator = match crate::base::settings::coordinator_file::Config::load(&path) {
+    let coordinator = match vendetta_base::settings::coordinator_file::Config::load(&path) {
         Ok(coordinator) => coordinator,
         Err(error) => {
             eprintln!("Tailnet: the coordinator is not served: {error:#}");

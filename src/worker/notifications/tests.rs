@@ -1,5 +1,5 @@
 use super::*;
-use crate::agents::discovery::State;
+use vendetta_agents::agents::discovery::State;
 
 fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
     Entry {
@@ -257,7 +257,7 @@ fn an_agent_exits_when_it_leaves_the_listing_and_its_process_is_gone() {
         boot,
         "fixture",
         me,
-        &crate::agents::discovery::process_start(me),
+        &vendetta_agents::agents::discovery::process_start(me),
     );
     let mut transitions = Transitions::default();
     let now = Instant::now();
@@ -376,7 +376,7 @@ fn a_restarted_worker_tells_of_turns_that_ended_while_it_was_down() {
         boot,
         "fixture",
         me,
-        &crate::agents::discovery::process_start(me),
+        &vendetta_agents::agents::discovery::process_start(me),
     );
     let kept = || Running {
         saved_ms: now_ms - 2_000,

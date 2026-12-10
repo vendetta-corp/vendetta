@@ -96,7 +96,7 @@ pub fn build(
             // A pane title's own glyphs read without them.
             let title = entry["provider"]
                 .as_str()
-                .and_then(crate::agents::harness::registry::get)
+                .and_then(vendetta_base::harnesses::get)
                 .filter(|harness| harness.capabilities.titles_pane)
                 .map_or_else(
                     || title.to_owned(),

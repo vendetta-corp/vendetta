@@ -7,7 +7,7 @@ pub mod detect;
 pub mod info;
 pub mod sessions;
 
-pub use crate::base::harnesses as registry;
+use vendetta_base::harnesses as registry;
 #[cfg(test)]
 mod registry_tests;
 
@@ -24,7 +24,7 @@ use std::path::Path;
 pub(super) fn resume_arguments(entry: &crate::agents::history::Entry) -> Result<Vec<String>> {
     ensure!(entry.exited, "Only exited history can be restored");
     ensure!(entry.process_exited(), "This agent is still running");
-    let provider = crate::agents::harness::registry::id_of(&entry.provider)
+    let provider = vendetta_base::harnesses::id_of(&entry.provider)
         .filter(|provider| capabilities(provider).launchable);
     let Some(provider) = provider else {
         bail!("Cannot restore unknown provider: {}", entry.provider);

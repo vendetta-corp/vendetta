@@ -10,7 +10,6 @@
 //! worker wrote them, keys wrapped.
 
 use super::link::Link;
-use crate::people::remote::{Bounds, Wrapping};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
@@ -18,6 +17,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use vendetta_people::people::remote::{Bounds, Wrapping};
 use vendetta_protocol::{Event, worker_identity, worker_key};
 
 /// The listings a worker may ask the fleet's of.
@@ -154,7 +154,7 @@ impl Router {
             },
             // The coordinator's proxies' own to hear (`proxies.rs`).
             Event::ProxyTargets => return,
-            event if crate::base::link::wire::passed_on(&event) => event,
+            event if vendetta_base::link::wire::passed_on(&event) => event,
             _ => return,
         };
         for (_, _, link) in self.others(from) {
@@ -248,7 +248,7 @@ impl Router {
         let link = self.link(id)?;
         let mut lease = link.lease()?;
         if args.get("id").is_some() {
-            let id = crate::people::remote::inner_handle(
+            let id = vendetta_people::people::remote::inner_handle(
                 |method, params| lease.call(method, params, Duration::from_secs(30)),
                 inner,
                 history,

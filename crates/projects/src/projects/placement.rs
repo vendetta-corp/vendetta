@@ -3,9 +3,9 @@
 //! project's default place. A choice sticks across restarts until its place is
 //! gone or the selector no longer matches it.
 
-use crate::agents::bindings::Placed;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+use vendetta_agents::agents::bindings::Placed;
 
 /// What an agent's `on` asks of a place: every key given must match.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

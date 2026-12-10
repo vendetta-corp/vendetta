@@ -2,8 +2,6 @@
 //! URL and this worker's enrollment, one WebSocket exchange, and the
 //! releases `vendetta update` uploads, fetches, and reports on.
 
-use crate::base::enrollment::{Enrollment, enrollment};
-use crate::base::settings::coordinator::Settings;
 use crate::coordinator::{Line, Own, endpoint, serve};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -12,6 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tungstenite::{WebSocket, stream::MaybeTlsStream};
+use vendetta_base::enrollment::{Enrollment, enrollment};
+use vendetta_base::settings::coordinator::Settings;
 
 /// The `[coordinator]` table of the config at `path`, read alone and often:
 /// the link follows a `join` or `leave` without a restart.
@@ -23,7 +23,7 @@ pub fn settings(path: &Path) -> Option<Settings> {
 
 pub fn config_file(config: Option<PathBuf>) -> Result<PathBuf> {
     Ok(std::path::absolute(
-        config.unwrap_or_else(crate::config::default_path),
+        config.unwrap_or_else(vendetta_base::config::default_path),
     )?)
 }
 

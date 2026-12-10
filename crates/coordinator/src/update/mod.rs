@@ -91,7 +91,7 @@ pub fn release(config: Option<PathBuf>, command: Release) -> Result<()> {
         Release::Describe => {
             println!(
                 "{}",
-                serde_json::to_string(&crate::people::sharing::build_info())?
+                serde_json::to_string(&vendetta_people::people::sharing::build_info())?
             );
             Ok(())
         }

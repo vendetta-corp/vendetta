@@ -253,7 +253,7 @@ impl Runtime {
     /// What the runtime needs once per project.
     pub fn setup(&self) -> Result<()> {
         self.unit(Request::Setup {
-            person: crate::people::person::is_person(),
+            person: vendetta_base::settings::person::is_person(),
         })
     }
 
@@ -699,7 +699,7 @@ fn attach_env(tag: &str) -> Vec<(String, String)> {
 /// A person's worker runs with their own `XDG_CONFIG_HOME`; the runtime is
 /// the admin's, with the admin's configuration and storage.
 fn environment() -> Vec<(OsString, Option<OsString>)> {
-    if !crate::people::person::is_person() {
+    if !vendetta_base::settings::person::is_person() {
         return Vec::new();
     }
     match std::env::var_os(crate::people::person::ADMIN_CONFIG_HOME) {
@@ -734,7 +734,7 @@ pub fn spec(sandbox: &Sandbox, image: &str, instance: &str) -> Spec {
         (LABEL_SANDBOX.to_owned(), sandbox.name.clone()),
         (LABEL_INSTANCE.to_owned(), instance.to_owned()),
     ];
-    if let Some(person) = crate::people::person::current() {
+    if let Some(person) = vendetta_base::settings::person::current() {
         labels.push((LABEL_PERSON.into(), person.name.clone()));
     }
     let volumes = [
@@ -827,7 +827,7 @@ pub fn spec(sandbox: &Sandbox, image: &str, instance: &str) -> Spec {
 /// The Claude proxy check's mount: its socket folder `scratch` where a
 /// sandbox's link serves the Claude socket.
 pub fn check_binds(scratch: &Path) -> Vec<Bind> {
-    vec![bind(scratch, crate::claude_proxy::LINK, true)]
+    vec![bind(scratch, vendetta_base::proxies::LINK, true)]
 }
 
 /// The image's build arguments beyond its user: a pinned Claude, and token mode.
@@ -890,7 +890,7 @@ mod tests {
     fn the_proxy_check_mounts_its_socket_where_a_sandboxes_link_serves_it() {
         let binds = check_binds(Path::new("/s/.check"));
         assert_eq!(binds.len(), 1);
-        assert_eq!(binds[0].path, Path::new(crate::claude_proxy::LINK));
+        assert_eq!(binds[0].path, Path::new(vendetta_base::proxies::LINK));
         assert!(binds[0].read_only);
     }
 

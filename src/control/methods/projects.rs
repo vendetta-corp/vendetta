@@ -1,7 +1,7 @@
 //! Projects as records (docs/protocol.md, "Projects"): `list_projects` and
-//! `project_set` over `crate::projects::registry`'s store (this worker's, or
+//! `project_set` over `vendetta_projects::projects::registry`'s store (this worker's, or
 //! its coordinator's), each project's places as
-//! `crate::projects::placing` decides them. A launch by record or place is
+//! `vendetta_projects::projects::placing` decides them. A launch by record or place is
 //! placed before it is routed (`Control::call_local`); one that comes here
 //! by another way is refused.
 
@@ -21,7 +21,7 @@ pub(super) const METHODS: &[Method] = &[
 /// A `vendetta.toml` as an agent just wrote it: `{error}`, null when it checks.
 fn check_project_file(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let CheckProjectFile { path } = serde_json::from_value(arguments)?;
-    let error = crate::projects::file::check_written(
+    let error = vendetta_projects::projects::file::check_written(
         std::path::Path::new(&path),
         control.master_project(),
     )?;
@@ -71,7 +71,7 @@ fn file_sessions(control: &mut Control) {
         return;
     };
     for session in &sessions {
-        crate::projects::registry::locate(&session.cwd);
+        vendetta_projects::projects::registry::locate(&session.cwd);
     }
     let ids = sessions.into_iter().map(|session| session.id).collect();
     *filed = Some((std::time::Instant::now(), server, ids));
@@ -80,15 +80,15 @@ fn file_sessions(control: &mut Control) {
 fn listing(control: &mut Control) -> Result<Value> {
     // Inside a sandbox, its clone is always a checkout of its project, agents
     // in it or not: what the host files as the sandbox's place.
-    let inside = std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_some();
+    let inside = std::env::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_some();
     if inside && let Some(clone) = std::env::var_os("VENDETTA_PROJECT_DIR") {
-        crate::projects::registry::locate(&clone.to_string_lossy());
+        vendetta_projects::projects::registry::locate(&clone.to_string_lossy());
     }
     // A sandbox's is its clone, filed above, and its host's read of it stays quick.
     if !inside {
         file_sessions(control);
     }
-    let records = crate::projects::registry::records()?;
+    let records = vendetta_projects::projects::registry::records()?;
     // Live agents by project, as `list_agents` files them.
     let listed = control.call("list_agents", json!({}))?;
     let mut agents: BTreeMap<String, u32> = BTreeMap::new();
@@ -98,21 +98,22 @@ fn listing(control: &mut Control) -> Result<Value> {
         }
     }
     let names: Vec<String> = records.iter().map(|record| record.name.clone()).collect();
-    let colors = crate::projects::colors::colors(&names, chrono::Utc::now().timestamp_millis())?;
+    let colors =
+        vendetta_projects::projects::colors::colors(&names, chrono::Utc::now().timestamp_millis())?;
     let color_of = |name: &str| {
         colors
             .iter()
             .find(|c| c.project == name && c.person.is_none())
             .map_or(0, |c| c.color)
     };
-    let known = crate::projects::placing::Known::read();
+    let known = vendetta_projects::projects::placing::Known::read();
     let projects = records
         .into_iter()
         .map(|mut record| {
             record.color = color_of(&record.name);
             ListedProject {
                 agents: agents.get(&record.id).copied().unwrap_or(0),
-                places: crate::projects::placing::places(&record, &known),
+                places: vendetta_projects::projects::placing::places(&record, &known),
                 record,
             }
         })
@@ -123,17 +124,17 @@ fn listing(control: &mut Control) -> Result<Value> {
 fn project_set(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
     let args: ProjectSet = serde_json::from_value(arguments)?;
-    let store = crate::projects::registry::store();
+    let store = vendetta_projects::projects::registry::store();
     store.writable()?;
     if let Some(place) = &args.default_place {
         store.check_place(place)?;
     }
-    let before = crate::projects::registry::records()?
+    let before = vendetta_projects::projects::registry::records()?
         .into_iter()
         .find(|record| record.id == args.id);
     let record = store.set(
         &args.id,
-        &crate::projects::registry::Change {
+        &vendetta_projects::projects::registry::Change {
             name: args.name.as_deref(),
             default_place: args.default_place.as_deref(),
         },
@@ -141,16 +142,17 @@ fn project_set(control: &mut Control, name: &str, arguments: Value) -> Result<Va
     let now = chrono::Utc::now().timestamp_millis();
     // Its colour is kept by name: a renamed project keeps its own.
     if let Some(before) = before.filter(|before| before.name != record.name) {
-        let kept = crate::projects::colors::colors(std::slice::from_ref(&before.name), now)?
-            .into_iter()
-            .find(|c| c.project == before.name && c.person.is_none())
-            .map(|c| c.color);
+        let kept =
+            vendetta_projects::projects::colors::colors(std::slice::from_ref(&before.name), now)?
+                .into_iter()
+                .find(|c| c.project == before.name && c.person.is_none())
+                .map(|c| c.color);
         if let Some(color) = kept {
-            crate::projects::colors::recolor(&record.name, color, now)?;
+            vendetta_projects::projects::colors::recolor(&record.name, color, now)?;
         }
     }
     if let Some(color) = args.color {
-        crate::projects::colors::recolor(&record.name, color, now)?;
+        vendetta_projects::projects::colors::recolor(&record.name, color, now)?;
     }
     Ok(serde_json::to_value(record)?)
 }

@@ -402,7 +402,7 @@ fn ask_services_for(conversation: &str, process: Option<&str>) -> Result<Vec<Bou
     };
     let mut topics = Vec::new();
     let serving = serving(&vendetta_plugins::services::list());
-    if serving.is_empty() && crate::base::harnesses::in_process() {
+    if serving.is_empty() && vendetta_base::harnesses::in_process() {
         // Tests have no plugins, and keep out of the state folder.
         return Ok(topics);
     }
@@ -432,7 +432,7 @@ fn binders_running(serving: &[(String, String)]) -> Result<()> {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    let config = crate::config::load_current()?;
+    let config = vendetta_base::config::load_current()?;
     let enabled: Vec<&String> = vendetta_plugins::enabled_plugins(&config.plugins)
         .map(|(name, _)| name)
         .collect();
@@ -450,7 +450,7 @@ fn binders_running(serving: &[(String, String)]) -> Result<()> {
     known.extend(serving.iter().map(|(_, plugin)| plugin.clone()));
     if known.len() != before || !path.exists() {
         vendetta_protocol::private_state_directory(path.parent().context("state folder")?)?;
-        crate::base::files::write_replacing(&path, &serde_json::to_string(&known)?, 0o600)?;
+        vendetta_base::files::write_replacing(&path, &serde_json::to_string(&known)?, 0o600)?;
     }
     Ok(())
 }

@@ -94,7 +94,7 @@ pub fn changed() {
 
 /// Discovery identifies the agents of what `registry` holds now.
 fn identify(registry: &Registry) {
-    crate::agents::harness::registry::declared(
+    vendetta_base::harnesses::declared(
         registry
             .ordered()
             .into_iter()
@@ -392,7 +392,7 @@ pub fn set(
 fn check(registry: &Registry, plugin: &str, declaration: &Declaration) -> Result<()> {
     let id = &declaration.id;
     vendetta_harness::check(declaration)?;
-    let built_in = crate::agents::harness::registry::all();
+    let built_in = vendetta_base::harnesses::all();
     if built_in.iter().any(|harness| harness.declaration.id == *id) {
         bail!("{id} is built in");
     }
@@ -462,7 +462,7 @@ pub fn kept_pending(directory: &Path, plugins: &[String], id: &str) -> bool {
 /// Whether an enabled harness plugin has yet to declare its harness: it is
 /// starting, or no run has declared it.
 pub fn any_starting() -> bool {
-    crate::config::load_current().is_ok_and(|config| {
+    vendetta_base::config::load_current().is_ok_and(|config| {
         vendetta_plugins::harness_plugin_names(&config.plugins)
             .iter()
             .filter_map(|plugin| plugin.strip_prefix("harness-"))
@@ -480,7 +480,7 @@ pub fn starting(id: &str) -> bool {
     // One no run has declared yet starts with its enabled plugin.
     known.unwrap_or_else(|| {
         let plugin = format!("harness-{id}");
-        crate::config::load_current().is_ok_and(|config| {
+        vendetta_base::config::load_current().is_ok_and(|config| {
             vendetta_plugins::harness_plugin_names(&config.plugins).contains(&plugin)
         })
     })
@@ -500,7 +500,7 @@ pub fn remote(id: &str) -> Option<Result<Arc<Remote>>> {
 
 /// Outside the worker: identifies the agents of the enabled harness plugins'
 /// kept declarations.
-pub fn identify_kept_harnesses(config: &crate::config::Config) {
+pub fn identify_kept_harnesses(config: &vendetta_base::config::Config) {
     identify_kept(
         &vendetta_protocol::state_directory().join("harnesses"),
         &vendetta_plugins::harness_plugins(&config.plugins),

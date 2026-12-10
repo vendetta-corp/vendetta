@@ -1,18 +1,18 @@
 //! Installed workflows: each pinned commit's files under
 //! `<data>/workflows/NAME/COMMIT/` with `install.json` beside them, and the
 //! owner's `[workflows.NAME]` table. Fetching and config edits are the
-//! plugin installer's (`crate::base::install`).
+//! plugin installer's (`vendetta_base::install`).
 
 use super::Configured;
 use super::manifest::{self, Workflow};
-use crate::base::install::{
-    config::{self as edits, Section},
-    fetch,
-    source::Source,
-};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use vendetta_base::install::{
+    config::{self as edits, Section},
+    fetch,
+};
+use vendetta_base::source::Source;
 
 pub const SECTION: Section = Section {
     name: "workflows",
@@ -69,7 +69,10 @@ pub fn review(source: &Source) -> Result<Review> {
 }
 
 pub fn record(name: &str) -> Result<Option<Record>> {
-    ensure!(manifest::valid_name(name), "{name}: not a workflow name");
+    ensure!(
+        vendetta_base::settings::workflows::valid_name(name),
+        "{name}: not a workflow name"
+    );
     let path = root().join(name).join(RECORD);
     match std::fs::read(&path) {
         Ok(bytes) => Ok(Some(
@@ -95,7 +98,7 @@ pub fn installed(name: &str) -> Result<(Record, Workflow)> {
 fn write_files(folder: &Path, files: &[(String, String)]) -> Result<()> {
     let parent = folder.parent().context("A workflow folder has no parent")?;
     std::fs::create_dir_all(parent)?;
-    let partial = crate::base::install::tempfile_in(&root().join(STAGING), "files")?;
+    let partial = vendetta_base::install::tempfile_in(&root().join(STAGING), "files")?;
     std::fs::create_dir_all(&partial)?;
     for (path, text) in files {
         let at = partial.join(path);
@@ -160,7 +163,7 @@ pub fn install(
         );
     }
     ensure!(
-        name != super::resolve::DEFAULT,
+        name != vendetta_base::settings::workflows::DEFAULT,
         "default is Vendetta's own workflow: name yours another way"
     );
     let before = record(&name)?;
@@ -222,7 +225,7 @@ pub fn install_live(
     let workflow = manifest::load(&folder)?;
     let name = workflow.manifest.name.clone();
     ensure!(
-        name != super::resolve::DEFAULT,
+        name != vendetta_base::settings::workflows::DEFAULT,
         "default is Vendetta's own workflow: name yours another way"
     );
     ensure!(
@@ -242,9 +245,12 @@ pub fn install_live(
 
 /// Removes a workflow: its files and its table.
 pub fn remove(name: &str, config_path: &Path) -> Result<()> {
-    ensure!(manifest::valid_name(name), "{name}: not a workflow name");
     ensure!(
-        name != super::resolve::DEFAULT,
+        vendetta_base::settings::workflows::valid_name(name),
+        "{name}: not a workflow name"
+    );
+    ensure!(
+        name != vendetta_base::settings::workflows::DEFAULT,
         "default ships with Vendetta: turn it off with `vendetta workflow disable default`"
     );
     let had_table = edits::table_in(SECTION, config_path, name)?.is_some();
@@ -269,7 +275,7 @@ pub fn change(
     let mut table = match configured(config_path, name)? {
         Some(table) => table,
         // Vendetta's own has a table once the owner sets something of it.
-        None if name == super::resolve::DEFAULT => Configured::default(),
+        None if name == vendetta_base::settings::workflows::DEFAULT => Configured::default(),
         None => bail!("No [workflows.{name}]"),
     };
     change(&mut table)?;
@@ -282,7 +288,7 @@ pub fn change(
 /// live, from now on: the whole of it the owner's to edit.
 pub fn fork(name: &str, folder: &Path, config_path: &Path) -> Result<()> {
     ensure!(
-        name != super::resolve::DEFAULT,
+        name != vendetta_base::settings::workflows::DEFAULT,
         "default ships with Vendetta: add your text to it (`vendetta workflow add default`), or \
          turn it off and install a workflow of yours"
     );
@@ -375,7 +381,7 @@ pub fn installed_files(name: &str) -> Option<Vec<(String, String)>> {
 /// Reads `name`'s table as written, so a change shows before the config
 /// reload follows.
 pub fn reload(name: &str, config_path: &Path) {
-    let table = crate::base::install::config::table_in(SECTION, config_path, name)
+    let table = vendetta_base::install::config::table_in(SECTION, config_path, name)
         .ok()
         .flatten()
         .and_then(|table| toml::Value::Table(table).try_into().ok());

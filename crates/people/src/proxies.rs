@@ -30,8 +30,8 @@ impl Proxy {
     pub fn person_sandbox_dir(self, person: &str, sandbox: &str) -> PathBuf {
         let root = crate::people::person::root(&vendetta_protocol::state_directory(), person);
         match self {
-            Self::Claude => crate::people::person::sandbox_target(&root, sandbox),
-            Self::Git => crate::people::person::git_target(&root, sandbox),
+            Self::Claude => vendetta_base::settings::person::sandbox_target(&root, sandbox),
+            Self::Git => vendetta_base::settings::person::git_target(&root, sandbox),
         }
     }
 
@@ -39,7 +39,7 @@ impl Proxy {
     /// folder; a person's in their folder, always, served what the admin's
     /// resolver gives it.
     pub fn sandbox_target_dir(self, sandbox_directory: &Path, sandbox: &str) -> Option<PathBuf> {
-        Some(match (crate::people::person::current(), self) {
+        Some(match (vendetta_base::settings::person::current(), self) {
             (Some(person), Self::Claude) => person.sandbox_target(sandbox),
             (Some(person), Self::Git) => person.git_target(sandbox),
             (None, _) => self.sandbox_dir(sandbox_directory),
@@ -234,10 +234,12 @@ pub fn request_instance_sandbox(person: &str, sandbox: &str) -> Result<bool> {
 
 // ---------------------------------------------- launches on this worker
 
-use crate::base::proxies::{AGY_SOCKET, CLAUDE_SOCKET, CODEX_SOCKET, GITCONFIG, dir, git, granted};
 use crate::claude_proxy::claude_login_environment;
 use crate::login_bridge::{
     Bridge, agy_login_environment, codex_login_arguments, codex_login_environment,
+};
+use vendetta_base::proxies::{
+    AGY_SOCKET, CLAUDE_SOCKET, CODEX_SOCKET, GITCONFIG, dir, git, granted,
 };
 
 /// What an agent this worker starts on its host runs with: each provider's
@@ -245,10 +247,12 @@ use crate::login_bridge::{
 /// and git to its hosts through the coordinator's, by an include of this
 /// worker's `gitconfig`. Sandboxes take theirs from the image, but for
 /// omp's login (`sandbox_login_environment`).
-pub fn launch_environment(provider: &str, logins: &crate::agents::logins::Logins) -> Vec<String> {
+pub fn launch_environment(provider: &str, logins: &vendetta_base::logins::Logins) -> Vec<String> {
     use vendetta_protocol::LoginProvider;
-    let mut environment: Vec<String> = crate::agents::logins::marker(logins).into_iter().collect();
-    if crate::people::sandboxes::inside::inside() {
+    let mut environment: Vec<String> = vendetta_agents::agents::logins::marker(logins)
+        .into_iter()
+        .collect();
+    if vendetta_base::settings::sandboxes::inside() {
         let proxy = std::env::var("VENDETTA_CLAUDE_PROXY").unwrap_or_default();
         environment.extend(sandbox_login_environment(provider, &proxy));
         return environment;
@@ -259,7 +263,8 @@ pub fn launch_environment(provider: &str, logins: &crate::agents::logins::Logins
         environment.push(format!("CLAUDE_CODE_PLUGIN_DIRS={}", plugin.display()));
     }
     let dir = dir();
-    let coordinator = |login| logins.get(&login) == Some(&crate::claude_proxy::Login::Coordinator);
+    let coordinator =
+        |login| logins.get(&login) == Some(&vendetta_base::logins::Login::Coordinator);
     // The coordinator's login, when this agent takes it: a refusal naming
     // why while it cannot serve them.
     if coordinator(LoginProvider::Claude) {
@@ -301,8 +306,8 @@ pub fn launch_environment(provider: &str, logins: &crate::agents::logins::Logins
 /// omp, which reads no variable for it, loads the plugin of the skills and
 /// tools the owner picked for this worker's agents with `--plugin-dir`, as
 /// Claude does through `CLAUDE_CODE_PLUGIN_DIRS`.
-pub fn launch_arguments(provider: &str, logins: &crate::agents::logins::Logins) -> Vec<String> {
-    if crate::people::sandboxes::inside::inside() {
+pub fn launch_arguments(provider: &str, logins: &vendetta_base::logins::Logins) -> Vec<String> {
+    if vendetta_base::settings::sandboxes::inside() {
         return match sandbox_bridge(provider) {
             Some(bridge) if provider == "codex" => codex_login_arguments(&bridge),
             _ => Vec::new(),
@@ -310,7 +315,7 @@ pub fn launch_arguments(provider: &str, logins: &crate::agents::logins::Logins) 
     }
     if provider == "codex"
         && logins.get(&vendetta_protocol::LoginProvider::Codex)
-            == Some(&crate::claude_proxy::Login::Coordinator)
+            == Some(&vendetta_base::logins::Login::Coordinator)
         && let Some(bridge) = crate::login_bridge::ensure()
     {
         return codex_login_arguments(&bridge);
@@ -347,7 +352,7 @@ pub fn omp_codex_environment(socket: &Path) -> Vec<String> {
 fn sandbox_login_environment(provider: &str, proxy: &str) -> Vec<String> {
     match provider {
         "omp" => {
-            let link = Path::new(crate::claude_proxy::LINK);
+            let link = Path::new(vendetta_base::proxies::LINK);
             let mut environment = if proxy == "own" {
                 Vec::new()
             } else {
@@ -385,13 +390,13 @@ fn sandbox_bridge(provider: &str) -> Option<Bridge> {
         "agy" => AGY_SOCKET,
         _ => return None,
     };
-    granted(&Path::new(crate::claude_proxy::LINK).join(socket))
+    granted(&Path::new(vendetta_base::proxies::LINK).join(socket))
         .then(crate::login_bridge::ensure)
         .flatten()
 }
 
 /// Where the agents this worker starts on its host take their Claude login.
-pub fn host_login() -> crate::claude_proxy::Login {
+pub fn host_login() -> vendetta_base::logins::Login {
     let store = crate::people::sharing::store::read(&vendetta_protocol::state_directory())
         .unwrap_or_default();
     let items =
@@ -425,7 +430,7 @@ mod tests {
         // Claude's come with the image.
         assert!(sandbox_login_environment("claude", "socket").is_empty());
         // Codex takes the admin's login only while the link serves codex.sock.
-        if !granted(&Path::new(crate::claude_proxy::LINK).join(CODEX_SOCKET)) {
+        if !granted(&Path::new(vendetta_base::proxies::LINK).join(CODEX_SOCKET)) {
             assert!(sandbox_login_environment("codex", "socket").is_empty());
             assert!(sandbox_bridge("codex").is_none());
         }

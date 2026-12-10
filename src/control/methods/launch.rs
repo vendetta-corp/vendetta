@@ -31,16 +31,18 @@ fn harness_call(control: &mut Control, name: &str, arguments: Value) -> Result<V
         serde_json::from_value(call.request).context("Invalid harness request")?;
     // A headless answer runs the program this worker runs the harness through.
     if let vendetta_harness::rpc::Request::CompleteCommand(complete) = &mut request
-        && crate::agents::harnesses::configured(harness)
+        && vendetta_agents::agents::harnesses::configured(harness)
     {
-        complete.program = crate::agents::harnesses::program(harness, std::path::Path::new("/"))?;
+        complete.program =
+            vendetta_agents::agents::harnesses::program(harness, std::path::Path::new("/"))?;
     }
     if let vendetta_harness::rpc::Request::TalkCommand(talk) = &mut request
-        && crate::agents::harnesses::configured(harness)
+        && vendetta_agents::agents::harnesses::configured(harness)
     {
-        talk.program = crate::agents::harnesses::program(harness, std::path::Path::new("/"))?;
+        talk.program =
+            vendetta_agents::agents::harnesses::program(harness, std::path::Path::new("/"))?;
     }
-    let link = crate::agents::harness_link::held(harness)?;
+    let link = vendetta_agents::agents::harness_link::held(harness)?;
     let answer = HarnessAnswer(vendetta_harness::rpc::answer(link.get(), request)?);
     Ok(serde_json::to_value(answer)?)
 }
@@ -52,22 +54,22 @@ fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<
 
 fn master_started(control: &mut Control) -> Result<MasterStarted> {
     // Another worker runs the Master: it starts there, through the coordinator.
-    if let crate::base::enrollment::MasterPlace::Elsewhere(_) =
-        crate::base::enrollment::master_place()
+    if let vendetta_base::enrollment::MasterPlace::Elsewhere(_) =
+        vendetta_base::enrollment::master_place()
     {
         let started = crate::worker::fleet::master_call("start_master", json!({}))?;
         return Ok(serde_json::from_value(started)?);
     }
-    if let Some(why) = crate::agents::master_start::elsewhere() {
+    if let Some(why) = vendetta_agents::agents::master_start::elsewhere() {
         anyhow::bail!(why);
     }
-    let (project, folder, settings) = crate::agents::master_start::settings()?;
+    let (project, folder, settings) = vendetta_agents::agents::master_start::settings()?;
     // Another start, or this worker's scan confirming one, may hold the
     // lock: this one waits for it and then answers the Master it finds.
-    let guard = crate::agents::master_start::Guard::wait(
+    let guard = vendetta_agents::agents::master_start::Guard::wait(
         control.terminals.socket(),
         &project,
-        crate::agents::master_start::START_WAIT,
+        vendetta_agents::agents::master_start::START_WAIT,
     )?;
     if let Some((_, pane)) = control.master_candidate(&project)? {
         return Control::master_result(&project, &pane, false);
@@ -90,7 +92,7 @@ fn master_started(control: &mut Control) -> Result<MasterStarted> {
         None => LaunchDestination::New { name: &project },
     };
     let cwd = folder.to_str().context("Invalid Master cwd")?;
-    let command = crate::agents::master_start::command(&settings, &folder, None)?;
+    let command = vendetta_agents::agents::master_start::command(&settings, &folder, None)?;
     let command: Vec<&str> = command.iter().map(String::as_str).collect();
     let receipt =
         control
@@ -120,7 +122,7 @@ fn master_feed(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     );
     let feed: MasterFeed = serde_json::from_value(arguments)?;
     anyhow::ensure!(
-        feed.name == crate::agents::command_feed::NAME,
+        feed.name == vendetta_agents::agents::command_feed::NAME,
         "Not the command feed: {}",
         feed.name
     );
@@ -131,8 +133,10 @@ fn master_feed(control: &mut Control, _name: &str, arguments: Value) -> Result<V
 
 fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ConfirmMasterStart = serde_json::from_value(arguments)?;
-    let guard =
-        crate::agents::master_start::Guard::acquire(control.terminals.socket(), &args.project)?;
+    let guard = vendetta_agents::agents::master_start::Guard::acquire(
+        control.terminals.socket(),
+        &args.project,
+    )?;
     // Most sends find their Master's start long settled: nothing to confirm, and
     // `send_message` makes its own checks.
     if guard.settled()? {
@@ -147,7 +151,7 @@ fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) ->
     );
     let (_, agent) = control.resolve(&id)?;
     ensure!(
-        !crate::agents::harness::capabilities(agent.provider.as_str()).transcripts
+        !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).transcripts
             || !agent.session_id.is_empty(),
         "Master conversation is unknown"
     );
@@ -163,8 +167,8 @@ fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) ->
 fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let mut args: CreateAgent = serde_json::from_value(arguments)?;
     super::projects::refuse_unplaced(&args)?;
-    crate::people::person::refuse_host("an agent")?;
-    crate::people::sandboxes::refuse_clone(&args.cwd)?;
+    vendetta_base::settings::person::refuse_host("an agent")?;
+    vendetta_base::settings::sandboxes::refuse_clone(&args.cwd)?;
     // An agent's create runs under the workflows of its own project: their
     // default harness, team settings, and limits.
     let team_creator = control.team_creator().is_some();
@@ -181,7 +185,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let workflow = workflow_project
         .as_deref()
         .filter(|_| team_creator)
-        .map(crate::workflows::resolve::team_settings)
+        .map(vendetta_projects::workflows::resolve::team_settings)
         .unwrap_or_default();
     if creator.is_some() {
         super::workflows::check_create(control, &workflow, args.manager)?;
@@ -190,7 +194,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let role = match args.role.as_deref().map(str::trim) {
         Some(name) => {
             let project = workflow_project.as_deref().unwrap_or_default();
-            let (_, role) = crate::workflows::resolve::named_role(project, name).with_context(|| {
+            let (_, role) = vendetta_projects::workflows::resolve::named_role(project, name).with_context(|| {
                 format!("No workflow applying in {project} declares the role {name}; `vendetta workflow list` shows yours")
             })?;
             Some((name.to_owned(), role))
@@ -207,20 +211,21 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             .or_else(|| workflow.harness.as_ref().map(|origin| origin.value.clone()))
         {
             Some(harness)
-                if crate::agents::harness::registry::id_of(&harness)
-                    .is_some_and(|id| crate::agents::harness::capabilities(id).launchable) =>
+                if vendetta_base::harnesses::id_of(&harness).is_some_and(|id| {
+                    vendetta_agents::agents::harness::capabilities(id).launchable
+                }) =>
             {
                 harness
             }
-            _ => crate::agents::harnesses::default_provider()?.to_string(),
+            _ => vendetta_agents::agents::harnesses::default_provider()?.to_string(),
         },
     };
     // A harness whose plugin is starting is waited for, as its launch is.
-    if crate::agents::harness::registry::get(&provider).is_none() {
-        let _ = crate::agents::harness_link::held(&provider);
+    if vendetta_base::harnesses::get(&provider).is_none() {
+        let _ = vendetta_agents::agents::harness_link::held(&provider);
     }
-    let Some(provider) = crate::agents::harness::registry::id_of(&provider)
-        .filter(|p| crate::agents::harness::capabilities(p).launchable)
+    let Some(provider) = vendetta_base::harnesses::id_of(&provider)
+        .filter(|p| vendetta_agents::agents::harness::capabilities(p).launchable)
     else {
         bail!("Unsupported provider");
     };
@@ -231,7 +236,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "Session capability profile provider does not match launch provider"
     );
     if let Some(profile) = &args.session_profile {
-        crate::agents::session_profiles::validate(profile)?;
+        vendetta_agents::agents::session_profiles::validate(profile)?;
     }
     let named = name_arguments(provider, args.name.as_deref())?;
     let named: Vec<&str> = named.iter().map(String::as_str).collect();
@@ -257,7 +262,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         control.listed(&args.members)?;
         // Refuses the members a team cannot take before anything
         // starts: an agent's new manager joins its team.
-        let mut trial = crate::agents::teams::current().as_ref().clone();
+        let mut trial = vendetta_agents::agents::teams::current().as_ref().clone();
         if let Some(launcher) = &manager {
             trial.assign(launcher, &["\0new manager".to_owned()])?;
         }
@@ -305,8 +310,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "An ephemeral agent starts in its project's Agents tab, not a terminal window"
     );
     for (name, choice) in &args.team {
-        let team_provider = crate::agents::harnesses::launchable(Some(name))?;
-        crate::agents::harnesses::arguments(&team_provider, choice)?;
+        let team_provider = vendetta_agents::agents::harnesses::launchable(Some(name))?;
+        vendetta_agents::agents::harnesses::arguments(&team_provider, choice)?;
     }
     // Without a project or cwd, a chat: in Chats, in a folder of its own,
     // made only once everything else is checked, and never for a check.
@@ -317,24 +322,24 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         }
     } else if args.placement == Placement::Terminal {
         if args.cwd.is_empty() {
-            args.cwd = crate::agents::chats::new_folder(args.name.as_deref())?;
+            args.cwd = vendetta_agents::agents::chats::new_folder(args.name.as_deref())?;
         }
     } else {
         let named = !args.project.is_empty();
         (args.project, args.cwd) =
-            crate::agents::chats::place(&args.project, &args.cwd, args.name.as_deref())?;
+            vendetta_agents::agents::chats::place(&args.project, &args.cwd, args.name.as_deref())?;
         // Started by its folder alone, it opens in its project record's
         // session, which the repository's worktrees share.
         if !named
             && args.project != vendetta_protocol::CHATS
-            && let Some(name) = crate::projects::registry::shown_name(&args.cwd)
+            && let Some(name) = vendetta_projects::projects::registry::shown_name(&args.cwd)
         {
             args.project = name;
         }
     }
     ensure!(
         !args.ephemeral
-            || !crate::agents::master_start::is_master(
+            || !vendetta_agents::agents::master_start::is_master(
                 control.master_project(),
                 &args.project,
                 &args.cwd,
@@ -354,7 +359,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         .and_then(|(_, role)| role.team.providers.get(provider))
         .cloned()
         .unwrap_or_default();
-    let chosen = crate::agents::harnesses::Choice {
+    let chosen = vendetta_agents::agents::harnesses::Choice {
         model: args.model.take().or(of_role.model),
         effort: args.effort.take().or(of_role.effort),
     };
@@ -362,8 +367,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // teams, but for what its profile names.
     let choice = match &manager {
         Some(launcher) => {
-            let teams = crate::agents::teams::current();
-            let mut choice = crate::agents::harnesses::team_choice(
+            let teams = vendetta_agents::agents::teams::current();
+            let mut choice = vendetta_agents::agents::harnesses::team_choice(
                 provider,
                 chosen.clone(),
                 teams.choice(launcher, provider),
@@ -380,8 +385,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         }
         _ => chosen,
     };
-    crate::agents::harnesses::arguments(provider, &choice)?;
-    let logins = crate::agents::logins::resolve(provider, &args.logins)?;
+    vendetta_agents::agents::harnesses::arguments(provider, &choice)?;
+    let logins = vendetta_agents::agents::logins::resolve(provider, &args.logins)?;
     if args.check_only {
         ensure!(
             args.placement == Placement::Terminal
@@ -399,8 +404,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             args.project.is_empty(),
             "Terminal placement takes its project from cwd; omit project"
         );
-        let launch_token = crate::agents::logins::with(logins, || {
-            crate::agents::terminal::launch(
+        let launch_token = vendetta_agents::agents::logins::with(logins, || {
+            vendetta_agents::agents::terminal::launch(
                 provider,
                 &args.cwd,
                 args.session_profile.as_ref(),
@@ -431,7 +436,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         (false, true) => vec![Role::Member],
         (false, false) => vec![Role::Agent],
     };
-    let carried = crate::workflows::launch::arguments(
+    let carried = vendetta_projects::workflows::launch::arguments(
         provider,
         &args.project,
         &new_roles,
@@ -454,8 +459,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // while its team and mute are saved.
     let joining = manager
         .as_deref()
-        .map(|manager| crate::agents::joining::begin(manager, true));
-    let receipt = crate::agents::logins::with(logins, || match &args.session_profile {
+        .map(|manager| vendetta_agents::agents::joining::begin(manager, true));
+    let receipt = vendetta_agents::agents::logins::with(logins, || match &args.session_profile {
         Some(profile) => {
             terminals.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)
         }
@@ -463,11 +468,12 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     })?;
     // What launched it is not worth failing a launch.
     if let Some(launcher) = &launcher {
-        let origin = crate::agents::launch::Origin {
+        let origin = vendetta_agents::agents::launch::Origin {
             agent: Some(launcher.clone()),
             schedule: None,
         };
-        let _ = crate::agents::launch::record_origin(&*control.terminals, &receipt, &origin);
+        let _ =
+            vendetta_agents::agents::launch::record_origin(&*control.terminals, &receipt, &origin);
     }
     // The agent is the pane's process until discovery says otherwise.
     let started = control
@@ -486,11 +492,11 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         joining.test_hold();
     }
     if let (Some((_, digest)), Ok(key)) = (&carried, &started) {
-        crate::workflows::launch::carried(key, digest);
+        vendetta_projects::workflows::launch::carried(key, digest);
     }
     // Its named role, before its first message reads it.
     let role_error = match (&role, &started) {
-        (Some((name, _)), Ok(key)) => crate::workflows::assigned::set(key, name)
+        (Some((name, _)), Ok(key)) => vendetta_projects::workflows::assigned::set(key, name)
             .err()
             .map(|error| format!("{error:#}")),
         (Some(_), Err(_)) => {
@@ -510,7 +516,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             })?;
         // An agent's new manager joins its team, muted, as members do.
         let above = manager.as_ref();
-        crate::agents::teams::update(|teams| {
+        vendetta_agents::agents::teams::update(|teams| {
                 teams.assign(key, &args.members)?;
                 for (name, choice) in &args.team {
                     teams.set_choice(key, name, choice.clone())?;
@@ -533,8 +539,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             if !control.is_coordinator_link() {
                 control.tell_new_member(above, key, launcher.as_deref());
             }
-            muted = crate::agents::mutes::update(|mutes| {
-                crate::agents::mutes::set(mutes, std::slice::from_ref(key), true)
+            muted = vendetta_agents::agents::mutes::update(|mutes| {
+                vendetta_agents::agents::mutes::set(mutes, std::slice::from_ref(key), true)
             })
             .is_ok();
         }
@@ -553,11 +559,13 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         // An agent its manager starts joins the team, muted: the
         // manager relays what matters. Not worth failing the launch.
         let keys = std::slice::from_ref(key);
-        let change = crate::agents::teams::update(|teams| teams.assign(team_manager, keys));
+        let change =
+            vendetta_agents::agents::teams::update(|teams| teams.assign(team_manager, keys));
         if let Ok(change) = &change {
-            muted =
-                crate::agents::mutes::update(|mutes| crate::agents::mutes::set(mutes, keys, true))
-                    .is_ok();
+            muted = vendetta_agents::agents::mutes::update(|mutes| {
+                vendetta_agents::agents::mutes::set(mutes, keys, true)
+            })
+            .is_ok();
             // A manager the call named, not the caller, hears of it; the
             // worker that asked through the coordinator tells its own.
             if launcher.as_deref() != Some(team_manager.as_str()) && !control.is_coordinator_link()
@@ -572,9 +580,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // Ephemeral from its start, before anything it is sent.
     let ephemeral = args.ephemeral
         && match &started {
-            Ok(key) => crate::agents::kept::EPHEMERAL
+            Ok(key) => vendetta_agents::agents::kept::EPHEMERAL
                 .update(|ephemeral| {
-                    crate::agents::kept::set(ephemeral, std::slice::from_ref(key), true)
+                    vendetta_agents::agents::kept::set(ephemeral, std::slice::from_ref(key), true)
                 })
                 .is_ok(),
             Err(_) => false,
@@ -672,7 +680,7 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // Every journal of the conversation, of any age, not only the newest
     // week a listing reads, as its handle may have come from a
     // `conversation_key` listing.
-    let key = crate::agents::lifecycle::conversation(&entry);
+    let key = vendetta_agents::agents::lifecycle::conversation(&entry);
     let current = history::refresh_conversations(&panes, &control.unplaced, &[key.as_str()])
         .into_iter()
         .find(|current| {
@@ -707,15 +715,19 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         &current.process_start,
     );
     // One stopped while idle starts again for anyone who prompts it.
-    let declared = if crate::agents::bindings::is_declared(&conversation, &process) {
+    let declared = if vendetta_agents::agents::bindings::is_declared(&conversation, &process) {
         match control.owner_check() {
-            Ok(()) => crate::agents::bindings::claim_owner_resume(&[&conversation, &process])?,
-            Err(why) => match crate::agents::bindings::claim_wake(&[&conversation, &process])? {
-                Some(claim) => Some(claim),
-                None => bail!(
-                    "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared): {why}"
-                ),
-            },
+            Ok(()) => {
+                vendetta_agents::agents::bindings::claim_owner_resume(&[&conversation, &process])?
+            }
+            Err(why) => {
+                match vendetta_agents::agents::bindings::claim_wake(&[&conversation, &process])? {
+                    Some(claim) => Some(claim),
+                    None => bail!(
+                        "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared): {why}"
+                    ),
+                }
+            }
         }
     } else {
         None
@@ -728,7 +740,7 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             .as_ref()
             .err()
             .map(|error| format!("the owner's resume may have started it ({error:#})"));
-        let _ = crate::agents::bindings::settle_owner_resume(claim, failed);
+        let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
     }
     let receipt = receipt?;
     Ok(serde_json::to_value(Resumed {

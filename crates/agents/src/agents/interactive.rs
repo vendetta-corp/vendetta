@@ -3,7 +3,6 @@
 use crate::agents::prompts::Delivery;
 use crate::{
     agents::discovery::Agent, agents::harness::commands::Reported, agents::transcripts::ToolCall,
-    media::Image,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine;
@@ -19,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub use vendetta_harness::native::{connect, directory};
+use vendetta_media::Image;
 use vendetta_protocol::{
     Answer, InputBlockReason, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, valid_nonce,
 };

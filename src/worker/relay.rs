@@ -6,8 +6,6 @@
 //! carry the plugin's rights, never the owner's, and it sees the fleet as the
 //! worker's own plugins do (`control::server`).
 
-pub(crate) use crate::base::link::wire::relayed;
-
 /// What a relayed plugin is named on this worker, apart from its own of that name.
 pub(crate) fn name(plugin: &str) -> String {
     format!("coordinator-{plugin}")

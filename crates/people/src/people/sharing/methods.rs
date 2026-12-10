@@ -159,12 +159,12 @@ fn set_login(control: &mut dyn Handle, to: To, login: String) -> Result<Value> {
     allowed(control, &What::Claude(None))?;
     let source = match login.as_str() {
         "default" => None,
-        other => Some(super::Login::parse(other)?),
+        other => Some(vendetta_base::logins::Login::parse(other)?),
     };
     // Your own agents and projects take a source only: check one.
     check(
         &to,
-        &What::Claude(Some(source.unwrap_or(super::Login::Own))),
+        &What::Claude(Some(source.unwrap_or(vendetta_base::logins::Login::Own))),
     )?;
     let what = What::Claude(source);
     let changed = store::change(&super::admin_state(), |store| {

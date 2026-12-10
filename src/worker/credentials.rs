@@ -84,8 +84,8 @@ impl vendetta_secrets::Synced for Page {
     }
 }
 
-fn link() -> Result<std::sync::Arc<crate::coordinator::link::Link>> {
-    crate::base::link::link().context("coordinator_unreachable: the coordinator's link is down")
+fn link() -> Result<std::sync::Arc<vendetta_base::link::Link>> {
+    vendetta_base::link::link().context("coordinator_unreachable: the coordinator's link is down")
 }
 
 fn ask(method: &str, params: Value) -> Result<Value> {

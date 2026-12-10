@@ -29,8 +29,8 @@ pub struct Context {
     pub tmux_socket: PathBuf,
     pub subscribe: Subscribe,
     pub publish: Publish,
-    pub prompts: Arc<Mutex<crate::agents::prompts::Prompts>>,
-    pub scans: crate::agents::handle::SharedScan,
+    pub prompts: Arc<Mutex<vendetta_agents::agents::prompts::Prompts>>,
+    pub scans: vendetta_agents::agents::handle::SharedScan,
 }
 
 /// The worker's people: its directory, and its links to the others.
@@ -97,14 +97,14 @@ impl Peers {
 
 /// `[instances] display_name`, the admin's own, from the configuration.
 fn display_name_setting() -> Option<String> {
-    let path = crate::config::running().map(std::path::Path::to_path_buf);
-    let config = crate::config::Config::load(path).ok()?;
+    let path = vendetta_base::config::running().map(std::path::Path::to_path_buf);
+    let config = vendetta_base::config::Config::load(path).ok()?;
     config.instances.display_name
 }
 
 /// Starts listening and linking. Inside a sandbox there are no people.
 pub fn start(context: Context) -> Option<Arc<Peers>> {
-    if std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_some() {
+    if std::env::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_some() {
         return None;
     }
     let state = vendetta_protocol::state_directory();

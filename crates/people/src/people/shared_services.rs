@@ -182,7 +182,7 @@ fn call_for(
 /// the admin answers only those it gives Voice (`service_refused`, which is
 /// none here).
 pub(super) fn takes() -> bool {
-    crate::people::person::is_person()
+    vendetta_base::settings::person::is_person()
 }
 
 /// The admin's link, if it is linked now: a person's calls never wait for it.

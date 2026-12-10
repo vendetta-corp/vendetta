@@ -1,15 +1,6 @@
 //! The resident worker: what each alert pushes, and plugin lifetime and status.
 
-pub(crate) use crate::base::files::replaced_binary;
-use crate::base::settings::notifications::visible;
-pub(crate) use crate::base::settings::notifications::{Settings, validate};
-use crate::base::worker_state::{Paths, WorkerState, stop};
-use crate::{
-    agents::history::{self, Activity, Entry},
-    agents::relay::{self, Relay},
-    config::Config,
-    control::server::Server,
-};
+use crate::control::server::Server;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -26,6 +17,13 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_agents::agents::history::{self, Activity, Entry};
+use vendetta_agents::agents::relay::{self, Relay};
+use vendetta_base::config::Config;
+pub(crate) use vendetta_base::files::replaced_binary;
+use vendetta_base::settings::notifications::visible;
+pub(crate) use vendetta_base::settings::notifications::{Settings, validate};
+use vendetta_base::worker_state::{Paths, WorkerState, stop};
 use vendetta_plugins::Supervisor;
 
 const POLL: Duration = Duration::from_secs(1);
@@ -84,7 +82,7 @@ pub(crate) fn command(
             vendetta_protocol::exit_on_panic();
             let settings = Config::load(config.clone())?;
             ensure_worker_enabled(&settings)?;
-            run(&paths, crate::config::path(config)?, startup_id)
+            run(&paths, vendetta_base::config::path(config)?, startup_id)
         }
         Command::Test => {
             let config = Config::load(config)?;
@@ -260,7 +258,7 @@ fn status(paths: &Paths) -> Result<()> {
                 installed.display()
             );
         }
-        let stale = crate::people::sandboxes::attach::stale_panes();
+        let stale = vendetta_people::people::sandboxes::attach::stale_panes();
         if !stale.is_empty() {
             let pids: Vec<String> = stale.iter().map(|(pid, _)| pid.to_string()).collect();
             println!(
@@ -297,7 +295,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     // The file it watches: the one it loaded, else where one would be.
     let watched = match &config_path {
         Some(path) => path.clone(),
-        None => std::path::absolute(crate::config::default_path())?,
+        None => std::path::absolute(vendetta_base::config::default_path())?,
     };
     let mut current = crate::worker::config_reload::Loaded::read(&watched)?;
     let triggers = crate::worker::config_reload::start(watched.clone())?;
@@ -335,15 +333,18 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         Ok(server) => {
             server.offer_actions(crate::chooser::shortcut::actions(config_path.as_deref())?);
             // Project sandboxes: linked here, listed and reached through this socket.
-            if std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_none() {
-                crate::people::sandboxes::link::start(config_path.clone(), server.publisher());
+            if std::env::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_none() {
+                vendetta_people::people::sandboxes::link::start(
+                    config_path.clone(),
+                    server.publisher(),
+                );
                 // People on this host: links to their workers, and theirs to this one.
-                crate::people::peers::start(server.peer_context(config.tmux_socket()));
+                vendetta_people::people::peers::start(server.peer_context(config.tmux_socket()));
                 // Jobs the apps start: instances and sandbox projects.
-                crate::people::admin::start(server.publisher());
+                vendetta_people::people::admin::start(server.publisher());
                 // The coordinator this worker joined, if any.
                 crate::worker::credentials::install(server.publisher());
-                crate::secrets::worker()
+                vendetta_people::secrets::worker()
                     .install_synced(std::sync::Arc::new(crate::worker::credentials::Page));
                 crate::worker::coordinator::start(
                     config_path.clone(),
@@ -352,13 +353,13 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                 );
             }
             // [owner] agents_may, confirmed on a card in an agent's chat.
-            crate::secrets::worker()
+            vendetta_people::secrets::worker()
                 .install_owner_agents(std::sync::Arc::new(crate::control::delegated::Card));
             // What the admin gives this person, on their Connections.
             crate::worker::own_ui::start(server.publisher());
-            crate::base::serving();
+            vendetta_base::serving();
             // The sharing store, whoever wrote it: `sharing` when it changed.
-            crate::people::sharing::watch(server.publisher());
+            vendetta_people::people::sharing::watch(server.publisher());
             // Which targets take the coordinator's Claude login: their sockets here.
             crate::worker::proxies::watch();
             Some(server)
@@ -404,35 +405,41 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     };
     // While a device is in command mode, the Master hears of the owner's agents.
     let feed = match &control {
-        Some(_) => Some(crate::agents::command_feed::Feed::start(
+        Some(_) => Some(vendetta_agents::agents::command_feed::Feed::start(
             config.tmux_socket(),
         )?),
         None => None,
     };
     // The owner's `[auto_delete]`, reread each pass: a pass deletes nothing while it is off.
-    crate::agents::auto_delete::start(config.tmux_socket())?;
+    vendetta_agents::agents::auto_delete::start(config.tmux_socket())?;
     // `[harnesses] resume_after_limit`, reread each check.
-    crate::agents::limit_resume::start(config.tmux_socket(), control.as_ref().map(Server::scans))?;
+    vendetta_agents::agents::limit_resume::start(
+        config.tmux_socket(),
+        control.as_ref().map(Server::scans),
+    )?;
     // A refused login renewed since, and `[harnesses] restart_stale_when_idle`.
-    crate::agents::restarts::start(config.tmux_socket(), control.as_ref().map(Server::scans))?;
+    vendetta_agents::agents::restarts::start(
+        config.tmux_socket(),
+        control.as_ref().map(Server::scans),
+    )?;
     // First messages and briefs the last worker held and never sent.
-    crate::agents::held::recover();
+    vendetta_agents::agents::held::recover();
     // Private folders `vendetta secret exec` left when killed.
     vendetta_secrets::sweep::start()?;
     // Project files' declared agents and schedules, kept running and in step.
     if let Some(server) = &control {
-        crate::projects::reconcile::start(
+        vendetta_projects::projects::reconcile::start(
             config.tmux_socket(),
             server.agent_watcher(),
             server.owner_alert(),
         )?;
-        crate::secrets::start(server.owner_alert(), config.tmux_socket())?;
-        crate::agents::annotations::publish_with(server.publisher());
+        vendetta_people::secrets::start(server.owner_alert(), config.tmux_socket())?;
+        vendetta_agents::agents::annotations::publish_with(server.publisher());
         // The Secrets settings page; a sandbox's agents use their host's.
-        if std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_none() {
+        if std::env::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_none() {
             let supervision = supervision.clone();
             let publish = server.publisher();
-            crate::secrets::start_page(
+            vendetta_people::secrets::start_page(
                 move || supervision.chat_approvers(),
                 move || crate::worker::own_ui::republished(&publish),
             );
@@ -442,10 +449,10 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     // The loop wakes with every change in the state folder, many a second
     // while agents work; the history folder's ~1,400 journals are listed
     // again only once it changed (a hook journal unchanged is skipped anyway).
-    let mut history_changes = crate::base::file_wake::Changes::default();
-    crate::agents::harness_link::forbid_calls_on_this_thread();
+    let mut history_changes = vendetta_base::file_wake::Changes::default();
+    vendetta_agents::agents::harness_link::forbid_calls_on_this_thread();
     // `vendetta notify stop` is answered at once, not at the loop's next tick.
-    let mut stopping = crate::base::file_wake::Wake::named("stop.json");
+    let mut stopping = vendetta_base::file_wake::Wake::named("stop.json");
     let state_dir = std::collections::HashSet::from([paths.dir.clone()]);
     stopping.watch(&state_dir);
     let heartbeat =
@@ -523,7 +530,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                         &entry.session_id,
                     );
                     // Named by its project's record, which a worktree shares.
-                    let shown = crate::projects::registry::shown_name(&entry.cwd)
+                    let shown = vendetta_projects::projects::registry::shown_name(&entry.cwd)
                         .unwrap_or_else(|| entry.project.clone());
                     let happened = Happened {
                         process: vendetta_protocol::process_key(
@@ -537,7 +544,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                         activity,
                         title: &entry.title,
                         project: &shown,
-                        master: crate::agents::master_start::is_master(
+                        master: vendetta_agents::agents::master_start::is_master(
                             router.master,
                             &entry.project,
                             &entry.cwd,
@@ -569,7 +576,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         }
         // Sandboxes' agents, as their own workers saw them: routed here, as
         // hook records are, so a turn shorter than a listing is not missed.
-        for entry in crate::people::sandboxes::link::take_activity() {
+        for entry in vendetta_people::people::sandboxes::link::take_activity() {
             // As the host lists it: whether it is a person's Master, its pane.
             let listed = transitions.listed.get(&entry.process_key);
             let (master, pane) = listed.map_or((false, String::new()), |listed| {
@@ -704,24 +711,24 @@ fn reload(
     }
     // What can fail comes first, so a failure leaves everything as it was.
     if plan.master {
-        crate::agents::master_start::configure(
+        vendetta_agents::agents::master_start::configure(
             &new.config.master,
             new.config.terminal_tmux().socket.as_deref(),
-            crate::config::running().map(Path::to_path_buf),
+            vendetta_base::config::running().map(Path::to_path_buf),
         )?;
     }
     if plan.harnesses {
-        crate::agents::harnesses::configure(&new.config.harnesses);
+        vendetta_agents::agents::harnesses::configure(&new.config.harnesses);
     }
     // Cheap, and read as each reminder is set or due.
-    crate::agents::relay::configure(&new.config.teams);
+    vendetta_agents::agents::relay::configure(&new.config.teams);
     if plan.sections.contains("workflows") {
-        crate::workflows::configure(&new.config.workflows);
+        vendetta_projects::workflows::configure(&new.config.workflows);
     }
-    crate::agents::terminal::configure_plugins(&new.config.plugins);
-    crate::claude_proxy::configure(&new.config.claude);
+    vendetta_agents::agents::terminal::configure_plugins(&new.config.plugins);
+    vendetta_people::claude_proxy::configure(&new.config.claude);
     if plan.launch {
-        crate::agents::terminal::configure(&new.config.launch);
+        vendetta_agents::agents::terminal::configure(&new.config.launch);
     }
     if plan.shared || plan.sections.contains("plugins") {
         match supervisor {
@@ -819,7 +826,7 @@ impl Scanner {
         {
             return None;
         }
-        if !crate::agents::harness::capabilities(&entry.provider).launchable {
+        if !vendetta_agents::agents::harness::capabilities(&entry.provider).launchable {
             return None;
         }
         let bytes = [
@@ -1113,7 +1120,7 @@ impl Transitions {
             ) else {
                 continue;
             };
-            if !crate::agents::harness::capabilities(provider).launchable {
+            if !vendetta_agents::agents::harness::capabilities(provider).launchable {
                 continue;
             }
             // Another worker's agent, listed with a coordinator: its own worker
@@ -1311,7 +1318,7 @@ impl Message {
             &entry.title,
             &key,
             reply.as_deref(),
-            crate::agents::master_start::is_master(master, &entry.project, &entry.cwd),
+            vendetta_agents::agents::master_start::is_master(master, &entry.project, &entry.cwd),
             settings,
         )
     }
@@ -1384,7 +1391,7 @@ impl Message {
 }
 
 fn provider_label(provider: &str) -> Option<&'static str> {
-    let harness = crate::agents::harness::registry::get(provider)?;
+    let harness = vendetta_base::harnesses::get(provider)?;
     harness
         .capabilities
         .launchable
@@ -1438,8 +1445,14 @@ fn last_final(provider: &str, session_id: &str, hint: Option<&Path>) -> Option<(
         session_id.to_owned(),
         hint.map(Path::to_path_buf),
     );
-    let entries = crate::agents::harness_link::within(REPLY_WAIT, move || {
-        crate::agents::transcripts::history(&provider, &session_id, hint.as_deref(), 1, false)
+    let entries = vendetta_agents::agents::harness_link::within(REPLY_WAIT, move || {
+        vendetta_agents::agents::transcripts::history(
+            &provider,
+            &session_id,
+            hint.as_deref(),
+            1,
+            false,
+        )
     })?
     .ok()??;
     let last = entries.last().filter(|entry| !entry.owner)?;
@@ -1558,7 +1571,7 @@ fn sandbox_activity(kind: vendetta_protocol::rpc::activity::ActivityKind) -> Act
 fn process_gone(process: &str) -> bool {
     vendetta_protocol::process_identity(process).is_some_and(|(boot, _, pid, start)| {
         boot != vendetta_ui_common::process::boot_id()
-            || crate::agents::discovery::process_start(pid) != start
+            || vendetta_agents::agents::discovery::process_start(pid) != start
     })
 }
 
@@ -1601,7 +1614,7 @@ struct Happened<'a> {
 
 /// The members an exited manager leaves in its team.
 fn members_left(happened: &Happened) -> usize {
-    let teams = crate::agents::teams::current();
+    let teams = vendetta_agents::agents::teams::current();
     [&happened.key, &happened.process]
         .iter()
         .map(|key| teams.members(key).len())
@@ -1658,7 +1671,7 @@ struct Router<'a> {
     master: Option<&'static str>,
     control: Option<&'a Server>,
     relay: Option<&'a Relay<Alert>>,
-    feed: Option<&'a crate::agents::command_feed::Feed>,
+    feed: Option<&'a vendetta_agents::agents::command_feed::Feed>,
 }
 
 impl Router<'_> {
@@ -1680,11 +1693,11 @@ impl Router<'_> {
         {
             return false;
         }
-        let mutes = crate::agents::mutes::current();
-        let muted =
-            happened.muted || crate::agents::mutes::muted(&mutes, &happened.key, &happened.process);
+        let mutes = vendetta_agents::agents::mutes::current();
+        let muted = happened.muted
+            || vendetta_agents::agents::mutes::muted(&mutes, &happened.key, &happened.process);
         let managers: Vec<String> = if muted {
-            let teams = crate::agents::teams::current();
+            let teams = vendetta_agents::agents::teams::current();
             let mut managers = teams.managers_of(&happened.key);
             if managers.is_empty() {
                 managers = teams.managers_of(&happened.process);
@@ -1702,11 +1715,11 @@ impl Router<'_> {
         }
         let master = happened.master;
         let activity = self.control.filter(|control| control.activity_wanted());
-        let devices = crate::agents::command_feed::devices() > 0;
+        let devices = vendetta_agents::agents::command_feed::devices() > 0;
         let scope = (activity.is_some() || devices).then(|| {
-            let teams = crate::agents::teams::current();
+            let teams = vendetta_agents::agents::teams::current();
             let keys = [happened.key.as_str(), happened.process.as_str()];
-            crate::agents::command_feed::Scope {
+            vendetta_agents::agents::command_feed::Scope {
                 master,
                 member: keys.iter().any(|key| !teams.managers_of(key).is_empty()),
                 manager: keys.iter().any(|key| teams.is_manager(key)),
@@ -1715,11 +1728,11 @@ impl Router<'_> {
         });
         // While a device is in command mode, the Master hears of it too.
         let feed = self.feed.filter(|_| devices && !early).filter(|_| {
-            scope.is_some_and(|scope| crate::agents::command_feed::covered(kind, scope))
+            scope.is_some_and(|scope| vendetta_agents::agents::command_feed::covered(kind, scope))
         });
         // A manager's reply to a team update alerts nobody unless it flagged it.
-        let quiet =
-            happened.activity == Activity::Completed && crate::agents::relay::quiet(&happened.key);
+        let quiet = happened.activity == Activity::Completed
+            && vendetta_agents::agents::relay::quiet(&happened.key);
         // A manager that exits with members left, in no team itself, tells
         // the owner: nobody else hears of them now.
         if exited && manager.is_none() && !muted && !master {
@@ -1745,7 +1758,7 @@ impl Router<'_> {
             .then(
                 || match vendetta_protocol::sandbox_identity(&happened.process) {
                     // A sandbox's transcript is read through its link.
-                    Some(_) => crate::people::sandboxes::route::last_reply(
+                    Some(_) => vendetta_people::people::sandboxes::route::last_reply(
                         &happened.process,
                         SANDBOX_REPLY_WAIT,
                     ),
@@ -1936,7 +1949,7 @@ fn activity_entry(
     kind: relay::Kind,
     text: &str,
     anchor: &str,
-    scope: crate::agents::command_feed::Scope,
+    scope: vendetta_agents::agents::command_feed::Scope,
 ) -> vendetta_protocol::rpc::activity::ActivityEntry {
     use vendetta_protocol::rpc::activity::{ActivityEntry, ActivityKind, ActivityRoute};
     ActivityEntry {

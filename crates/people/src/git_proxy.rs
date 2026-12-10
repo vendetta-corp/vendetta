@@ -60,7 +60,7 @@ pub fn targets(
 
 /// The worker's current targets: none on a person's.
 pub fn current_targets() -> Result<Vec<Target>> {
-    if crate::base::settings::person::is_person() {
+    if vendetta_base::settings::person::is_person() {
         return Ok(Vec::new());
     }
     let state = vendetta_protocol::state_directory();
@@ -72,10 +72,10 @@ pub fn current_targets() -> Result<Vec<Target>> {
     );
     // A joined worker's coordinator runs the proxy for all of them, and for
     // its host's agents (`worker::proxies`).
-    if crate::base::proxies::git() {
-        let dir = crate::base::proxies::dir();
+    if vendetta_base::proxies::git() {
+        let dir = vendetta_base::proxies::dir();
         targets.push(Target {
-            id: crate::base::proxies::HOST.into(),
+            id: vendetta_base::proxies::HOST.into(),
             kind: "worker",
             instance: None,
             sandbox: None,

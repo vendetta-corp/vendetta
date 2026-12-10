@@ -99,7 +99,7 @@ impl fmt::Display for To {
     }
 }
 
-pub use crate::base::logins::Login;
+use vendetta_base::logins::Login;
 
 /// What an entry gives.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -522,7 +522,7 @@ pub fn change<T>(state: &Path, edit: impl FnOnce(&mut Store) -> Result<T>) -> Re
     let result = edit(&mut store)?;
     if store != before {
         let text = format!("{}\n", serde_json::to_string_pretty(&store.to_raw())?);
-        crate::base::files::write_replacing(&file, &text, 0o600)?;
+        vendetta_base::files::write_replacing(&file, &text, 0o600)?;
     }
     Ok(result)
 }

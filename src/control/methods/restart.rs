@@ -49,7 +49,7 @@ impl Control {
             .get(id)
             .context("Agent identity unavailable")?
             .clone();
-        let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
+        let capabilities = vendetta_agents::agents::harness::capabilities(agent.provider.as_str());
         if identity.executable.as_os_str().is_empty()
             || agent.session_id.is_empty()
             || !capabilities.transcripts
@@ -60,8 +60,8 @@ impl Control {
             ));
         }
         if let Some(pane) = &pane
-            && crate::agents::master_start::is_master(
-                crate::agents::master_start::project(self.terminals.socket())?,
+            && vendetta_agents::agents::master_start::is_master(
+                vendetta_agents::agents::master_start::project(self.terminals.socket())?,
                 pane.project(),
                 &agent.cwd,
             )
@@ -99,7 +99,7 @@ impl Control {
             &identity.start,
             &identity.session_id,
         );
-        let Some(file) = crate::agents::harness::resolve_session_file(
+        let Some(file) = vendetta_agents::agents::harness::resolve_session_file(
             &agent.provider,
             &agent.session_id,
             hint.as_deref(),
@@ -111,8 +111,8 @@ impl Control {
             ));
         };
         entry.session_file = file.to_str().context("non-UTF8 transcript")?.into();
-        if let Some(provider) = crate::agents::harness::registry::id_of(&entry.provider) {
-            crate::agents::harnesses::verify_resume(
+        if let Some(provider) = vendetta_base::harnesses::id_of(&entry.provider) {
+            vendetta_agents::agents::harnesses::verify_resume(
                 provider,
                 &entry.session_id,
                 &entry.session_file,
@@ -141,14 +141,17 @@ impl Control {
         let keys = [conversation.as_str(), process_key.as_str()];
         // A declared agent is paused while it stops, so its project file's
         // reconciler starts none beside the resume.
-        let declared = crate::agents::bindings::is_declared(keys[0], keys[1]);
+        let declared = vendetta_agents::agents::bindings::is_declared(keys[0], keys[1]);
         let paused = if declared {
-            crate::agents::bindings::pause(&keys)?
+            vendetta_agents::agents::bindings::pause(&keys)?
         } else {
             Vec::new()
         };
         if let Err(error) = process.terminate() {
-            let _ = crate::agents::bindings::unpause(&paused, &[keys[0].into(), keys[1].into()]);
+            let _ = vendetta_agents::agents::bindings::unpause(
+                &paused,
+                &[keys[0].into(), keys[1].into()],
+            );
             return Err(error);
         }
         if !process.exited(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))? {
@@ -156,7 +159,7 @@ impl Control {
             process.wait_for_exit(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))?;
         }
         let claim = if declared {
-            crate::agents::bindings::claim_owner_resume(&keys)?
+            vendetta_agents::agents::bindings::claim_owner_resume(&keys)?
         } else {
             None
         };
@@ -189,7 +192,7 @@ impl Control {
                 .as_ref()
                 .err()
                 .map(|error| format!("the restart's resume may have started it ({error:#})"));
-            let _ = crate::agents::bindings::settle_owner_resume(claim, failed);
+            let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
         }
         let receipt = receipt.map_err(|error| {
             error.context(
@@ -199,7 +202,7 @@ impl Control {
         invalidate_scans();
         let resent = resend.len();
         if !resend.is_empty() {
-            crate::agents::restarts::resend(
+            vendetta_agents::agents::restarts::resend(
                 self.terminals.socket().to_owned(),
                 conversation.clone(),
                 agent.pid,
@@ -229,14 +232,14 @@ impl Control {
         else {
             return false;
         };
-        let capabilities = crate::agents::harness::capabilities(provider.as_str());
+        let capabilities = vendetta_agents::agents::harness::capabilities(provider.as_str());
         if capabilities.has_mod || !capabilities.native_interaction {
             return false;
         }
         let Ok((_, agent)) = self.resolve(id) else {
             return false;
         };
-        crate::agents::interactive::inspect(&agent, &start)
+        vendetta_agents::agents::interactive::inspect(&agent, &start)
             .ok()
             .flatten()
             .is_some_and(|inspection| inspection.replaced)
@@ -248,7 +251,7 @@ impl Control {
         &mut self,
         id: &str,
         failed_since: Option<i64>,
-    ) -> Vec<crate::agents::prompts::Held> {
+    ) -> Vec<vendetta_agents::agents::prompts::Held> {
         let (Some(prompts), Some(target)) = (self.prompts.clone(), self.prompt_target(id)) else {
             return Vec::new();
         };
@@ -266,7 +269,7 @@ impl Control {
         }
         for held in held {
             // One the bridge no longer holds reached the agent, or is going.
-            if crate::agents::prompts::withdraw(&target, &held.command).is_ok() {
+            if vendetta_agents::agents::prompts::withdraw(&target, &held.command).is_ok() {
                 prompts
                     .lock()
                     .unwrap()
@@ -283,7 +286,7 @@ impl Control {
         &mut self,
         id: &str,
         text: &str,
-        origin: crate::agents::prompts::Origin,
+        origin: vendetta_agents::agents::prompts::Origin,
     ) -> Result<Value> {
         self.sending_as = Some(origin);
         let sent = self.call(

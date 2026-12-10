@@ -8,7 +8,6 @@
 //! is built again (`people::connections::start`).
 
 use super::store;
-use crate::base::install::{index::Entry, source::Source};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
 use std::{
@@ -16,6 +15,8 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
+use vendetta_base::install::index::Entry;
+use vendetta_base::source::Source;
 use vendetta_protocol::rpc::workflows::{Part, Role, WorkflowEntry};
 
 pub const PAGE: &str = "workflows";
@@ -101,8 +102,8 @@ pub fn opened() {
     let _ = std::thread::Builder::new()
         .name("workflow-index".into())
         .spawn(|| {
-            let location = crate::base::install::index::location();
-            let read = crate::base::install::index::load(&location)
+            let location = vendetta_base::install::index::location();
+            let read = vendetta_base::install::index::load(&location)
                 .map(|listing| listing.workflows)
                 .map_err(|e| format!("{e:#}"));
             *INDEX.lock().unwrap() = Some((Instant::now(), read));
@@ -111,7 +112,7 @@ pub fn opened() {
 }
 
 fn config_path() -> std::path::PathBuf {
-    crate::secrets::config_path()
+    vendetta_people::secrets::config_path()
 }
 
 /// What applies where: every project, then each project a workflow names.
@@ -140,7 +141,7 @@ fn applies(installed: &[WorkflowEntry]) -> Vec<Applies> {
 
 /// The Settings row and the page, on the admin's worker.
 pub fn published() -> Option<(Value, (String, Value))> {
-    if crate::people::person::is_person() {
+    if vendetta_base::settings::person::is_person() {
         return None;
     }
     let installed = super::resolve::entries();
@@ -151,7 +152,7 @@ pub fn published() -> Option<(Value, (String, Value))> {
         installed,
         jobs,
         index,
-        index_location: crate::base::install::index::location(),
+        index_location: vendetta_base::install::index::location(),
     };
     Some((contribution(), (PAGE.to_owned(), page(&input))))
 }
@@ -731,7 +732,7 @@ pub fn act(action: &str, args: &Value, fields: &Value) -> Result<Value> {
                 .with_context(|| format!("{name} is not installed from a repository"))?;
             let mut source = record.source.clone();
             if let Some(table) =
-                crate::base::install::config::table_in(store::SECTION, &path, name)?
+                vendetta_base::install::config::table_in(store::SECTION, &path, name)?
             {
                 source.git_ref = table
                     .get("ref")

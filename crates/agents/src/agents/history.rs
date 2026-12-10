@@ -52,7 +52,7 @@ impl Recorded for Entry {
     /// its directory (`transcript_cwd`): one opened and closed before its
     /// first message leaves nothing to restore.
     fn recover_title(&mut self) -> bool {
-        let Some(provider) = crate::agents::harness::registry::id_of(&self.provider)
+        let Some(provider) = vendetta_base::harnesses::id_of(&self.provider)
             .filter(|p| crate::agents::harness::capabilities(p).transcripts)
         else {
             return true;
@@ -114,7 +114,7 @@ impl Recorded for Entry {
     /// Whether its harness keeps transcripts and says this one's is gone. A
     /// sandbox's is its sandbox's to find; an unreachable harness says nothing.
     fn transcript_gone(&self) -> bool {
-        let Some(provider) = crate::agents::harness::registry::id_of(&self.provider)
+        let Some(provider) = vendetta_base::harnesses::id_of(&self.provider)
             .filter(|p| crate::agents::harness::capabilities(p).transcripts)
         else {
             return false;
@@ -212,7 +212,7 @@ impl Recovered {
         }
         let path = fs::canonicalize(hint).ok()?;
         let metadata = fs::metadata(&path).ok().filter(fs::Metadata::is_file)?;
-        let provider = crate::agents::harness::registry::id_of(provider)?;
+        let provider = vendetta_base::harnesses::id_of(provider)?;
         Some(((provider, session_id.to_owned(), path), stamp(&metadata)))
     }
 
@@ -403,7 +403,7 @@ fn record_hook_in(dir: &Path, signal: &HookRecord) -> Result<()> {
         pid: signal.pid,
         process_start: signal.process_start.clone(),
         session_id: signal.session_id.clone(),
-        session_profile_id: crate::agents::harness::registry::id_of(&signal.provider)
+        session_profile_id: vendetta_base::harnesses::id_of(&signal.provider)
             .is_some_and(|provider| crate::agents::harness::capabilities(provider).session_profiles)
             .then(|| {
                 crate::agents::session_profiles::process_marker(signal.pid, &signal.process_start)
@@ -878,7 +878,7 @@ fn journal_files(dir: &Path) -> Option<Vec<(PathBuf, fs::Metadata)>> {
                 .extension()
                 .is_some_and(|extension| extension == "json" || extension == "lock")
     };
-    crate::listing::list_reusing(dir, "history journals", journal)
+    vendetta_base::listing::list_reusing(dir, "history journals", journal)
 }
 
 fn load_newest(dir: &Path, now: i64, journals: usize, window: Window) -> Vec<Entry> {

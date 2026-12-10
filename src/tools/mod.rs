@@ -1,11 +1,11 @@
 //! The worker's half of the tools plugin (plugins/tools/AGENTS.md): the
 //! targets it serves, each with the skills and MCP tools the resolver gives
-//! it (`crate::claude_proxy::current_targets`, the same targets the Claude
+//! it (`vendetta_people::claude_proxy::current_targets`, the same targets the Claude
 //! proxy serves the login to), and its report: each target's state and the
 //! sessions using each server, counts only.
 pub(crate) mod fleet;
 pub(crate) mod page;
-pub(crate) use crate::people::sharing::reported as shared;
+use vendetta_people::people::sharing::reported as shared;
 
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -13,16 +13,16 @@ use vendetta_protocol::rpc::ui::{
     PluginState, ProxyTarget, ToolsReport, ToolsState, ToolsTargetList, ToolsTargetState,
 };
 
-static REPORT: crate::proxies::Report = crate::proxies::Report::new();
+static REPORT: vendetta_people::proxies::Report = vendetta_people::proxies::Report::new();
 
 /// The tools plugin's targets: every one that takes tools; and while a
 /// picker is open in the apps, the other gateways it shows, everything
 /// listed (`browse`).
 pub fn targets_value() -> Result<ToolsTargetList> {
-    let targets = crate::claude_proxy::current_targets()?
+    let targets = vendetta_people::claude_proxy::current_targets()?
         .iter()
         .filter(|target| target.bridge.is_some())
-        .map(crate::claude_proxy::Target::wire)
+        .map(vendetta_people::claude_proxy::Target::wire)
         .collect();
     let browse = page::browsing();
     let providers = if browse {

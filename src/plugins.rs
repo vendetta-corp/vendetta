@@ -5,23 +5,22 @@
 
 pub(crate) mod install;
 pub(crate) mod page_letters;
-pub(crate) use crate::people::tailnet;
 
-use crate::config::Config;
 use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
+use vendetta_base::config::Config;
 
 /// The worker's supervision: a harness plugin's start and end reach the
 /// harness registry, a leased plugin runs under its coordinator lease, and
 /// a proxy the coordinator runs for this worker waits in standby.
 pub(crate) fn supervision() -> vendetta_plugins::Supervision {
     vendetta_plugins::Supervision::new(vendetta_plugins::HarnessHooks {
-        spawned: Box::new(crate::agents::harness_plugins::spawned),
-        exited: Box::new(crate::agents::harness_plugins::exited),
+        spawned: Box::new(vendetta_agents::agents::harness_plugins::spawned),
+        exited: Box::new(vendetta_agents::agents::harness_plugins::exited),
     })
     .with_leases(std::sync::Arc::new(crate::worker::leases::gate))
     .with_elsewhere(
-        crate::base::proxies::PLUGINS,
+        vendetta_base::proxies::PLUGINS,
         std::sync::Arc::new(crate::worker::proxies::elsewhere),
     )
 }
@@ -45,12 +44,10 @@ pub(crate) fn install_harness(config: Option<PathBuf>, id: &str, uninstall: bool
     Err(error).with_context(|| format!("Run {program}"))
 }
 
-pub(crate) use crate::agents::harness_plugins::identify_kept_harnesses;
-
 /// Keeps the declarations of the enabled harness plugins and forgets the
 /// rest. The worker calls it as it starts its plugins and on each reload.
 pub(crate) fn configure_harnesses(config: &Config) {
-    crate::agents::harness_plugins::configure(
+    vendetta_agents::agents::harness_plugins::configure(
         &vendetta_protocol::state_directory().join("harnesses"),
         &vendetta_plugins::harness_plugins(&config.plugins),
     );

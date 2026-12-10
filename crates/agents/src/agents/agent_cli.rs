@@ -821,7 +821,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                 .map(|path| {
                     let bytes = std::fs::read(path)
                         .with_context(|| format!("Cannot read {}", path.display()))?;
-                    let image = crate::media::Image::from_bytes(bytes)
+                    let image = vendetta_media::Image::from_bytes(bytes)
                         .with_context(|| format!("{} is not a supported image", path.display()))?;
                     Ok(json!({"mime_type": image.mime(), "data": STANDARD.encode(image.bytes())}))
                 })

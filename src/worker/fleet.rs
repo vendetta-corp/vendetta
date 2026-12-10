@@ -10,9 +10,7 @@
 //! This worker checks its caller's rights before forwarding, as for its
 //! sandboxes' agents; the other worker runs the call as its owner's.
 
-use crate::base::link::{Link, SCHEDULE_TIME, ask, link};
 use crate::control::methods::Control;
-use crate::people::remote::{SECTIONS, extend, restore_id, sort_overview, text};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
@@ -20,6 +18,8 @@ use std::{
     sync::{Arc, Mutex, mpsc::Receiver},
     time::Duration,
 };
+use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
+use vendetta_people::people::remote::{SECTIONS, extend, restore_id, sort_overview, text};
 use vendetta_protocol::{Event, worker_identity};
 
 /// What the coordinator's link needs of the control server.
@@ -33,7 +33,7 @@ pub struct Hooks {
     pub deliver: Box<dyn Fn(&Event) + Send + Sync>,
 }
 
-pub use crate::base::link::wire::passed_on;
+use vendetta_base::link::wire::passed_on;
 
 /// What a handle for another worker's agent or entry names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -44,11 +44,11 @@ pub struct Target {
     pub history: bool,
 }
 
-impl crate::people::remote::Target for Target {
+impl vendetta_people::people::remote::Target for Target {
     const PREFIX: &'static str = "worker";
 }
 
-pub type Handles = crate::people::remote::Handles<Target>;
+pub type Handles = vendetta_people::people::remote::Handles<Target>;
 
 const LISTING_TIME: Duration = Duration::from_secs(20);
 const CALL_TIME: Duration = Duration::from_secs(660);
@@ -89,12 +89,12 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
     let Some(link) = link() else {
         // Joined but unlinked: the other workers still show where a project
         // can start, each unreachable.
-        if name == "list_projects" && crate::projects::registry::coordinated() {
+        if name == "list_projects" && vendetta_projects::projects::registry::coordinated() {
             let mut listing = control.call_inner(name, args.clone())?;
             missing_places(
                 &mut listing,
                 &unlinked(),
-                &crate::projects::registry::fleet_places(),
+                &vendetta_projects::projects::registry::fleet_places(),
             );
             return Ok(Some(listing));
         }
@@ -197,7 +197,9 @@ fn alert_id(worker: &str, id: u64) -> u64 {
 /// reference: read on that worker. A reference of this worker's own is
 /// read here.
 fn final_text(link: &Arc<Link>, args: &Value) -> Result<Option<Value>> {
-    let Some((worker, args)) = crate::coordinator::route::WRAPPING.final_reference(args) else {
+    let Some((worker, args)) =
+        vendetta_coordinator::coordinator::route::WRAPPING.final_reference(args)
+    else {
         return Ok(None);
     };
     ask(
@@ -331,7 +333,7 @@ fn listed(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
 /// Every other enrolled worker, `(id, name)`, as the coordinator last named
 /// their places: none while this worker is alone.
 pub(crate) fn enrolled() -> Vec<(String, String)> {
-    let mut workers: Vec<(String, String)> = crate::projects::registry::fleet_places()
+    let mut workers: Vec<(String, String)> = vendetta_projects::projects::registry::fleet_places()
         .into_iter()
         .filter(|place| !place.worker.is_empty() && !place.place.contains('/'))
         .map(|place| (place.worker, place.place))
@@ -534,7 +536,7 @@ fn projects(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
     missing_places(
         &mut listing,
         &missing,
-        &crate::projects::registry::fleet_places(),
+        &vendetta_projects::projects::registry::fleet_places(),
     );
     Ok(listing)
 }
@@ -644,7 +646,7 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             let Some(id) = args["project_id"].as_str().filter(|id| !id.is_empty()) else {
                 return Ok(None);
             };
-            let known = crate::projects::registry::records()?
+            let known = vendetta_projects::projects::registry::records()?
                 .into_iter()
                 .find(|record| record.id == id)
                 .map(|record| record.default_place);
@@ -671,13 +673,13 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
     // Another worker's place goes there; this worker's own, and its
     // sandboxes', stay here (`coordinator/places.rs`).
     let workers = vendetta_projects::places::worker_names(
-        crate::projects::registry::fleet_places()
+        vendetta_projects::projects::registry::fleet_places()
             .iter()
             .map(|place| place.place.as_str()),
     );
     // This worker's own name, or `NAME/SANDBOX`: its host or that sandbox,
     // as it names them itself.
-    let me = crate::projects::registry::me();
+    let me = vendetta_projects::projects::registry::me();
     if let (head, there) = vendetta_projects::places::split(&place)
         && !me.is_empty()
         && head == me
@@ -691,7 +693,7 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             vendetta_projects::places::Place::Worker { worker, place } => (worker, place),
             vendetta_projects::places::Place::Own(own)
                 if own == vendetta_protocol::rpc::projects::HOST
-                    || crate::people::sandboxes::link::links()
+                    || vendetta_people::people::sandboxes::link::links()
                         .is_some_and(|links| links.get(own).is_some()) =>
             {
                 return Ok(None);
@@ -711,13 +713,14 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
     // starts here does: decided here, where the team is, and named there.
     if let Some(manager) = &manager {
         let provider =
-            crate::agents::harnesses::launchable(forwarded["provider"].as_str())?.to_string();
-        let chosen = crate::agents::harnesses::Choice {
+            vendetta_agents::agents::harnesses::launchable(forwarded["provider"].as_str())?
+                .to_string();
+        let chosen = vendetta_agents::agents::harnesses::Choice {
             model: forwarded["model"].as_str().map(str::to_owned),
             effort: forwarded["effort"].as_str().map(str::to_owned),
         };
-        let teams = crate::agents::teams::current();
-        let choice = crate::agents::harnesses::team_choice(
+        let teams = vendetta_agents::agents::teams::current();
+        let choice = vendetta_agents::agents::harnesses::team_choice(
             &provider,
             chosen,
             teams.choice(manager, &provider),
@@ -731,9 +734,9 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
     // That worker puts it in the team as it starts it, so no listing there
     // shows it without its manager: the coordinator holds the one copy.
     if let Some(manager) = &manager {
-        let me = crate::base::enrollment::worker_id()
+        let me = vendetta_base::enrollment::worker_id()
             .context("This worker has no id with the coordinator yet")?;
-        forwarded["managed_by"] = json!(crate::agents::shared::up(&me, manager));
+        forwarded["managed_by"] = json!(vendetta_agents::agents::shared::up(&me, manager));
     }
     let result = ask(
         link,
@@ -746,8 +749,10 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
     {
         // This worker's copy has it before the caller hears of it.
         let key = [key.to_owned()];
-        let _ = crate::agents::teams::update(|teams| teams.assign(manager, &key));
-        let _ = crate::agents::mutes::update(|mutes| crate::agents::mutes::set(mutes, &key, true));
+        let _ = vendetta_agents::agents::teams::update(|teams| teams.assign(manager, &key));
+        let _ = vendetta_agents::agents::mutes::update(|mutes| {
+            vendetta_agents::agents::mutes::set(mutes, &key, true)
+        });
         control.tell_new_member(manager, &key[0], caller.as_deref());
     }
     Ok(Some(result))
@@ -867,7 +872,7 @@ pub fn delivered(hooks: &Hooks, event: Event) {
     *ALONE.lock().unwrap() = None;
     // Another worker's projects changed, or the coordinator's: synced again.
     if event == Event::Projects {
-        crate::projects::registry::want_sync();
+        vendetta_projects::projects::registry::want_sync();
     }
     if passed_on(&event) {
         (hooks.deliver)(&event);

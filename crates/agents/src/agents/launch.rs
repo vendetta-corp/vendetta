@@ -492,7 +492,7 @@ pub fn validate_idle_restore(
         safe_session_id(&entry.session_id),
         "missing durable session identity"
     );
-    if let Some(provider) = crate::agents::harness::registry::id_of(&entry.provider) {
+    if let Some(provider) = vendetta_base::harnesses::id_of(&entry.provider) {
         crate::agents::harnesses::verify_resume(
             provider,
             &entry.session_id,
@@ -588,7 +588,7 @@ pub fn restore<H: Terminal + ?Sized>(
         return Ok(receipt);
     }
     let resume = resume_arguments(&entry)?;
-    let provider = crate::agents::harness::registry::id_of(&entry.provider)
+    let provider = vendetta_base::harnesses::id_of(&entry.provider)
         .with_context(|| format!("Cannot restore unknown provider: {}", entry.provider))?;
     let policy = crate::agents::harnesses::policy(provider)?;
     let program = crate::agents::harnesses::program(provider, Path::new(&entry.cwd))?;

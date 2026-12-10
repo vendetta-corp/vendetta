@@ -282,9 +282,9 @@ fn via(control: &mut dyn Handle, args: &Value) -> Result<Value> {
         .get("origin")
         .filter(|origin| !origin.is_null())
         .cloned();
-    let origin: crate::agents::prompts::Origin =
+    let origin: vendetta_agents::agents::prompts::Origin =
         serde_json::from_value(control.origin_for_sandbox(claimed)?)?;
-    use crate::agents::prompts::OriginKind;
+    use vendetta_agents::agents::prompts::OriginKind;
     Ok(match origin.kind {
         OriginKind::Agent => json!({"kind": "agent", "name": origin.name}),
         OriginKind::Schedule => json!({"kind": "schedule"}),
@@ -400,8 +400,8 @@ fn peer_entry(
     if let Some(sandbox) = entry.get_mut("sandbox").and_then(Value::as_object_mut) {
         sandbox.insert("host_pane".into(), Value::Null);
     }
-    let mutes = crate::agents::mutes::current();
-    let muted = crate::agents::mutes::muted(
+    let mutes = vendetta_agents::agents::mutes::current();
+    let muted = vendetta_agents::agents::mutes::muted(
         &mutes,
         text(&entry, "conversation_key"),
         text(&entry, "process_key"),
@@ -622,7 +622,9 @@ fn mute(control: &mut dyn Handle, args: &Value) -> Result<Value> {
         keys.iter().all(|key| known(key)),
         "Unknown agent key; list_agents first"
     );
-    crate::agents::mutes::update(|mutes| crate::agents::mutes::set(mutes, &keys, muted))?;
+    vendetta_agents::agents::mutes::update(|mutes| {
+        vendetta_agents::agents::mutes::set(mutes, &keys, muted)
+    })?;
     if let Some(peers) = super::peers() {
         (peers.context.publish)(&Event::Agents);
         (peers.context.publish)(&Event::History);

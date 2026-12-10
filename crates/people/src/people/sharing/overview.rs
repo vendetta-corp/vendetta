@@ -122,10 +122,10 @@ fn own_source(to: &To) -> Source {
     }
 }
 
-fn login_source(login: super::Login) -> wire::LoginSource {
+fn login_source(login: vendetta_base::logins::Login) -> wire::LoginSource {
     match login {
-        super::Login::Own => wire::LoginSource::Own,
-        super::Login::Coordinator => wire::LoginSource::Coordinator,
+        vendetta_base::logins::Login::Own => wire::LoginSource::Own,
+        vendetta_base::logins::Login::Coordinator => wire::LoginSource::Coordinator,
     }
 }
 
@@ -161,7 +161,7 @@ fn login(store: &Store, to: &To) -> wire::SharingLogin {
         uses: login_source(named.unwrap_or(default)),
         here: here.map(login_source),
         default: login_source(default),
-        choose: crate::base::proxies::joined() || named.is_some(),
+        choose: vendetta_base::proxies::joined() || named.is_some(),
     }
 }
 
@@ -173,8 +173,8 @@ fn always_claude(store: &Store, to: &To) -> Option<wire::SharingItem> {
         return None;
     }
     let uses = match login.uses {
-        wire::LoginSource::Coordinator => super::Login::Coordinator,
-        wire::LoginSource::Own => super::Login::Own,
+        wire::LoginSource::Coordinator => vendetta_base::logins::Login::Coordinator,
+        wire::LoginSource::Own => vendetta_base::logins::Login::Own,
     };
     let shown = catalog::shown(&super::What::Claude(Some(uses)), to);
     Some(wire::SharingItem {

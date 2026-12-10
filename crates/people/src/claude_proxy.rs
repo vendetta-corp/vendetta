@@ -7,12 +7,12 @@
 //! The same targets, with what the admin shares besides the login, are the
 //! tools plugin's (`src/tools`).
 
-pub use crate::base::settings::claude::{Default, Settings};
-pub use crate::people::sharing::Login;
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use vendetta_base::logins::Login;
+use vendetta_base::settings::claude::{Default, Settings};
 use vendetta_protocol::rpc::ui::{
     ClaudeDefault, ClaudeSources, ClaudeStatus, ClaudeTargetLogin, ClaudeTargetState,
     CoordinatorProxy, LoginSetting, LoginSource, PluginState, ProxyReport, ProxyTargetList,
@@ -35,10 +35,10 @@ pub fn admin_name() -> String {
 
 /// Where a sandbox sees its target's folder: what the admin shares.
 pub const MOUNT: &str = "/run/vendetta-claude";
-pub use crate::base::proxies::LINK;
+use vendetta_base::proxies::LINK;
 /// The `vendetta` a sandbox's processes run, which runs the MCP bridge there.
 pub const SANDBOX_BRIDGE: &str = "/usr/local/bin/vendetta";
-pub const SOCKET: &str = crate::base::proxies::CLAUDE_SOCKET;
+pub const SOCKET: &str = vendetta_base::proxies::CLAUDE_SOCKET;
 /// What Claude runs with in a target: its native socket mode.
 pub const PLACEHOLDER: &str = "ssh-placeholder";
 /// Token mode: the forwarder's loopback address inside a sandbox, and the
@@ -81,7 +81,7 @@ pub fn forward(listen: &str, socket: &Path) -> Result<()> {
     Ok(())
 }
 
-static CONFIGURATION: crate::config::Live<Settings> = crate::config::Live::new();
+static CONFIGURATION: vendetta_base::config::Live<Settings> = vendetta_base::config::Live::new();
 
 /// Configure from the config the worker runs with, and again on each reload.
 pub fn configure(settings: &Settings) {
@@ -92,7 +92,7 @@ fn settings() -> Settings {
     match CONFIGURATION.get() {
         Some(settings) => settings.clone(),
         // A command outside the worker reads the config itself.
-        None => crate::config::load_current()
+        None => vendetta_base::config::load_current()
             .map(|config| config.claude)
             .unwrap_or_default(),
     }
@@ -106,7 +106,7 @@ pub fn default_setting() -> Default {
 /// The source a target whose entry names none takes now.
 pub fn default_login() -> Login {
     match default_setting() {
-        Default::Auto if crate::base::proxies::claude() => Login::Coordinator,
+        Default::Auto if vendetta_base::proxies::claude() => Login::Coordinator,
         Default::Auto | Default::Own => Login::Own,
         Default::Coordinator => Login::Coordinator,
     }
@@ -251,7 +251,7 @@ pub fn targets(
 
 /// The worker's current targets: none on a person's.
 pub fn current_targets() -> Result<Vec<Target>> {
-    if crate::base::settings::person::is_person() {
+    if vendetta_base::settings::person::is_person() {
         return Ok(Vec::new());
     }
     let state = vendetta_protocol::state_directory();
@@ -284,10 +284,10 @@ pub fn current_targets() -> Result<Vec<Target>> {
     // coordinator's logins through sockets of their own (`worker::proxies`),
     // there while joined so any one agent may (`agents::logins`); with this
     // worker's, their own Claude's login as it is.
-    if host_login == Login::Coordinator || crate::base::proxies::joined() {
-        let dir = crate::base::proxies::dir();
+    if host_login == Login::Coordinator || vendetta_base::proxies::joined() {
+        let dir = vendetta_base::proxies::dir();
         targets.push(Target {
-            id: crate::base::proxies::HOST.into(),
+            id: vendetta_base::proxies::HOST.into(),
             kind: "worker",
             instance: None,
             sandbox: None,
@@ -483,11 +483,11 @@ pub fn forget_coordinator() {
 /// The coordinator's side now: `serving`, `unreachable` (joined, its link
 /// down), `no_proxy` (it runs none), or `off` (not joined).
 fn coordinator_state() -> CoordinatorProxy {
-    if !crate::base::proxies::joined() {
+    if !vendetta_base::proxies::joined() {
         CoordinatorProxy::Off
-    } else if crate::base::link::link().is_none_or(|link| link.closed()) {
+    } else if vendetta_base::link::link().is_none_or(|link| link.closed()) {
         CoordinatorProxy::Unreachable
-    } else if !crate::base::proxies::claude() {
+    } else if !vendetta_base::proxies::claude() {
         CoordinatorProxy::NoProxy
     } else {
         CoordinatorProxy::Serving
@@ -532,19 +532,19 @@ fn unserved(login: Login, coordinator: CoordinatorProxy) -> Option<&'static str>
 pub fn status_answer() -> ClaudeStatus {
     let own = kept(&REPORT);
     let coordinator_state = coordinator_state();
-    let coordinator = kept(&COORDINATOR).filter(|_| crate::base::proxies::claude());
+    let coordinator = kept(&COORDINATOR).filter(|_| vendetta_base::proxies::claude());
     let mut targets = Vec::new();
     let listed = current_targets().unwrap_or_default();
     // Joined, this worker's own agents on their own login: no proxy, but a row.
     if coordinator_state != CoordinatorProxy::Off
         && !listed
             .iter()
-            .any(|target| target.id == crate::base::proxies::HOST)
-        && !crate::base::settings::person::is_person()
+            .any(|target| target.id == vendetta_base::proxies::HOST)
+        && !vendetta_base::settings::person::is_person()
     {
         targets.push(ClaudeTargetLogin {
             state: ClaudeTargetState {
-                id: crate::base::proxies::HOST.into(),
+                id: vendetta_base::proxies::HOST.into(),
                 kind: "worker".into(),
                 state: "ready".into(),
                 ..std::default::Default::default()

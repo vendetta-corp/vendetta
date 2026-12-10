@@ -351,7 +351,7 @@ pub const SOURCES: Option<&str> = option_env!("VENDETTA_IMAGE_SOURCES");
 /// Where this worker's sandboxes' image is recorded: the admin's own in
 /// `sandboxes/image.json`; a person's, the admin's `people/image.json`.
 pub fn built_file(state: &Path) -> PathBuf {
-    match crate::people::person::current() {
+    match vendetta_base::settings::person::current() {
         Some(person) => person
             .root
             .parent()
@@ -365,7 +365,7 @@ pub fn built_file(state: &Path) -> PathBuf {
 /// the `guest` target, in `sandboxes/image-guest.json`; a container
 /// runtime's as [`built_file`].
 pub fn built_file_for(state: &Path, runtime: &str) -> PathBuf {
-    if super::is_vm(runtime) && !crate::people::person::is_person() {
+    if super::is_vm(runtime) && !vendetta_base::settings::person::is_person() {
         return state.join("sandboxes").join(GUEST_BUILT);
     }
     built_file(state)
@@ -381,9 +381,9 @@ pub const HOST_SUFFIX: &str = "-host";
 /// The image hosts of `kind` boot, got as the sandbox image is: built by
 /// that kind's provisioner through the host contract, pulled and kept
 /// through its sandbox calls, recorded in `hosts/image.json`: its tag.
-pub fn host_image(config: &crate::config::Config, kind: &str) -> Result<String> {
+pub fn host_image(config: &vendetta_base::config::Config, kind: &str) -> Result<String> {
     ensure!(
-        !crate::people::person::is_person(),
+        !vendetta_base::settings::person::is_person(),
         "image_unavailable: only the admin makes hosts"
     );
     let state = vendetta_protocol::state_directory();
@@ -869,7 +869,7 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
                 super::validate_tags("--tags", tags)?;
             }
             let state = vendetta_protocol::state_directory();
-            let loaded = crate::config::Config::load(config.clone())?;
+            let loaded = vendetta_base::config::Config::load(config.clone())?;
             let settings = &loaded.sandboxes;
             super::projects::update(&state, |projects| {
                 let entry = projects
@@ -1206,7 +1206,7 @@ pub fn image_current(context: &Sandboxes) -> Result<bool> {
     let Some(built) = context.built()? else {
         return Ok(false);
     };
-    let ours = crate::people::person::is_person() || built_is_current(context, &built)?;
+    let ours = vendetta_base::settings::person::is_person() || built_is_current(context, &built)?;
     Ok(ours && context.runtime.image_id(&built.tag)?.is_some())
 }
 
@@ -1292,7 +1292,7 @@ pub fn current_images(
             continue;
         }
         let family = context.for_runtime(&runtime)?;
-        if !crate::people::person::is_person() && !image_current(&family)? {
+        if !vendetta_base::settings::person::is_person() && !image_current(&family)? {
             let pinned = family
                 .built()?
                 .and_then(|built| pinned_claude(&built.tag).map(str::to_owned));
@@ -1347,7 +1347,7 @@ pub fn obtain_for_people(context: &Sandboxes) -> Result<()> {
 /// Pulls CI's `:latest` and uses it only when it was built from this
 /// install's image sources: the same commit, or one that changed none of them.
 fn pull(context: &Sandboxes) -> Result<()> {
-    if crate::people::person::is_person() {
+    if vendetta_base::settings::person::is_person() {
         bail!("image_unavailable: the admin gets people's sandbox image: vendetta people update");
     }
     let local = "vendetta sandbox image build --local";
@@ -1420,7 +1420,7 @@ fn build_context(directory: &Path, target: Target, compiled: Option<&Path>) -> R
 }
 
 pub fn build(context: &Sandboxes, claude: Option<&str>) -> Result<()> {
-    if crate::people::person::is_person() {
+    if vendetta_base::settings::person::is_person() {
         bail!("image_unavailable: the admin builds people's sandbox image: vendetta people update");
     }
     let error = match build_with(context, claude, None) {
@@ -1455,8 +1455,9 @@ fn install_source() -> Result<Option<PathBuf>> {
     let Some(revision) = REVISION else {
         return Ok(None);
     };
-    let record =
-        crate::base::install::record::read_record(&crate::base::install::record::record_path())?;
+    let record = vendetta_base::install::record::read_record(
+        &vendetta_base::install::record::record_path(),
+    )?;
     let Some(source) = record
         .source
         .filter(|_| record.revision.as_deref() == Some(revision))
@@ -1921,7 +1922,7 @@ fn origin_url(sandbox: &Sandbox) -> Option<String> {
     }
     // The target's gitconfig may not be written yet: the hosts the admin's
     // git proxy serves say the same.
-    let host = crate::base::project_identity::normalize(&url)?
+    let host = vendetta_base::project_identity::normalize(&url)?
         .split_once('/')
         .map(|(host, _)| host.to_owned())?;
     let served = vendetta_protocol::socket_path()
@@ -2013,7 +2014,7 @@ pub fn proxies_ready(sandbox: &Sandbox) -> Result<bool> {
     let mut own_claude = sandbox.own_claude;
     // Its parent, the sandbox's own folder, is private before anything is made in it.
     private_directory(&sandbox.directory)?;
-    let admin = !crate::people::person::is_person();
+    let admin = !vendetta_base::settings::person::is_person();
     let wait = std::time::Duration::from_secs(if admin { 5 } else { 10 });
     let missing = |dir: &Option<PathBuf>| dir.as_ref().is_some_and(|dir| !dir.is_dir());
     let mut git_wanted;

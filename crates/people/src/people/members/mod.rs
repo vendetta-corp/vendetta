@@ -107,8 +107,8 @@ pub enum Command {
 /// What the admin's own configuration gives people.
 struct Admin {
     config: Option<PathBuf>,
-    sandboxes: crate::people::sandboxes::Settings,
-    people: crate::people::person::Limits,
+    sandboxes: vendetta_base::settings::sandboxes::Settings,
+    people: vendetta_base::settings::person::Limits,
     /// What people's copies of the admin's plugins take, as they declare it.
     inherited: toml::Table,
     /// The plugin serving the apps, whose `app` table holds a person's endpoint.
@@ -117,7 +117,7 @@ struct Admin {
 
 impl Admin {
     fn load(config: Option<PathBuf>) -> Result<Admin> {
-        let loaded = crate::config::Config::load(config.clone())?;
+        let loaded = vendetta_base::config::Config::load(config.clone())?;
         ensure!(
             loaded.person.is_none(),
             "A person's Vendetta has no people of its own"
@@ -352,7 +352,7 @@ fn units_current() -> bool {
 
 fn write_units() -> Result<()> {
     for (name, text) in unit_texts()? {
-        setup::write_replacing(&units_folder().join(name), &text, 0o644)?;
+        vendetta_base::files::write_replacing(&units_folder().join(name), &text, 0o644)?;
     }
     Ok(())
 }

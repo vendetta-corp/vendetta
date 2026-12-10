@@ -131,7 +131,7 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
     fs::write(&native, serde_json::to_vec(&record).unwrap()).unwrap();
     let mut seen = std::collections::HashSet::new();
     let listed = |paths: Vec<PathBuf>, seen: &mut std::collections::HashSet<PathBuf>| {
-        let found = crate::listing::complete(paths, seen, |_: &std::path::Path| true);
+        let found = vendetta_base::listing::complete(paths, seen, |_: &std::path::Path| true);
         load_paths(found.into_iter().map(|(path, _)| path), true).0
     };
     assert_eq!(

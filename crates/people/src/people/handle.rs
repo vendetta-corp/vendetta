@@ -1,20 +1,20 @@
 //! What people call on the worker's control handle, beyond agents' own
-//! ([`crate::agents::handle`]).
+//! ([`vendetta_agents::agents::handle`]).
 
-use crate::agents::handle::Open;
-use crate::terminals::terminal::Terminals;
 use anyhow::Result;
 use serde_json::Value;
 use std::sync::{Arc, OnceLock};
+use vendetta_agents::agents::handle::Open;
+use vendetta_agents::terminals::terminal::Terminals;
 
 /// What people's areas share of a control handle: the caller's standing,
 /// and calls on this host alone. The sandbox and peer routes ask more
 /// (`people::sandboxes::route::Handle`, `people::peers::route::Handle`).
-pub trait Handle: crate::agents::handle::Handle {
+pub trait Handle: vendetta_agents::agents::handle::Handle {
     fn call_local(&mut self, name: &str, arguments: Value) -> Result<Value>;
     fn origin_for_sandbox(&mut self, claimed: Option<Value>) -> Result<Value>;
     /// Who a shared agent's prompts are from, for a peer's calls.
-    fn speak_for(&mut self, person: Option<crate::agents::prompts::Origin>);
+    fn speak_for(&mut self, person: Option<vendetta_agents::agents::prompts::Origin>);
     fn require_not_agent(&self, name: &str) -> Result<()>;
     fn require_owner(&self, name: &str) -> Result<()>;
     fn require_owner_or_worker(&self, name: &str) -> Result<()>;

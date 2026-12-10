@@ -147,13 +147,13 @@ fn runs(pid: u32, program: &str, argument: &str) -> bool {
 /// its worker, just started, may not have declared yet: of these, one known
 /// not to launch is left out.
 fn providers() -> Vec<String> {
-    use crate::agents::harness::registry;
+    use vendetta_base::harnesses as registry;
     let mut ids: Vec<String> = registry::launchable()
         .map(|harness| harness.id().to_string())
         .collect();
-    let config = crate::config::Config::load(None).ok();
+    let config = vendetta_base::config::Config::load(None).ok();
     if let Some(config) = &config {
-        crate::agents::harness_plugins::identify_kept_harnesses(config);
+        vendetta_agents::agents::harness_plugins::identify_kept_harnesses(config);
         for id in vendetta_plugins::installed_harness_ids(&config.plugins) {
             let launches = registry::get(&id).is_none_or(|harness| harness.capabilities.launchable);
             if launches && !ids.contains(&id) {
@@ -169,7 +169,10 @@ fn providers() -> Vec<String> {
         configured.map_or_else(
             || vendetta_harness::find_executable(id, std::path::Path::new("/")).is_ok(),
             |program| {
-                crate::agents::harnesses::program_resolves(program, std::path::Path::new("/"))
+                vendetta_agents::agents::harnesses::program_resolves(
+                    program,
+                    std::path::Path::new("/"),
+                )
             },
         )
     });

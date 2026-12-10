@@ -12,7 +12,6 @@
 //!
 //! Opening any of them has the tools plugin list every server once, and ask
 //! the other workers for theirs (`browsing`).
-use crate::people::sharing::{Entry, Store, To, What, resolve::resolve_in, store};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -22,6 +21,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
+use vendetta_people::people::sharing::{Entry, Store, To, What, resolve::resolve_in, store};
 
 /// The settings page and its contribution.
 pub const PAGE: &str = "mcp-gateway";
@@ -71,7 +71,7 @@ fn plugin_running() -> bool {
 /// The contribution: Settings' MCP gateway. The apps open a target's picker
 /// from its MCP tools row on its Sharing list.
 pub fn contributions() -> Vec<Value> {
-    if crate::people::person::is_person() {
+    if vendetta_base::settings::person::is_person() {
         return Vec::new();
     }
     vec![
@@ -82,7 +82,7 @@ pub fn contributions() -> Vec<Value> {
 
 /// The pages to publish now: the gateway's, and each picker opened lately.
 pub fn pages() -> Vec<(String, Value)> {
-    if crate::people::person::is_person() {
+    if vendetta_base::settings::person::is_person() {
         return Vec::new();
     }
     let input = Input::now();
@@ -230,12 +230,13 @@ impl Input {
     pub fn now() -> Self {
         Self {
             running: plugin_running(),
-            enrolled: crate::base::enrollment::enrolled(),
+            enrolled: vendetta_base::enrollment::enrolled(),
             locals: locals(),
             remotes: remotes(),
             targets: targets(),
             skills: super::shared::reported("skills").unwrap_or_default(),
-            store: store::read(&crate::people::sharing::admin_state()).unwrap_or_default(),
+            store: store::read(&vendetta_people::people::sharing::admin_state())
+                .unwrap_or_default(),
         }
     }
 }
@@ -266,8 +267,8 @@ fn targets() -> Vec<(String, String, To)> {
             To::Host,
         ),
     ];
-    let state = crate::people::sharing::admin_state();
-    if let Ok(registry) = crate::people::members::registry::Store::peek(&state) {
+    let state = vendetta_people::people::sharing::admin_state();
+    if let Ok(registry) = vendetta_people::people::members::registry::Store::peek(&state) {
         for instance in registry.instances {
             let title = instance
                 .display_name
@@ -281,7 +282,7 @@ fn targets() -> Vec<(String, String, To)> {
             ));
         }
     }
-    for project in crate::people::sharing::admin_projects() {
+    for project in vendetta_people::people::sharing::admin_projects() {
         targets.push((
             format!("{PREFIX}_project-{project}"),
             project.clone(),
@@ -714,9 +715,9 @@ pub fn act(
             let to = args["to"].as_str().context("toggle names to")?;
             let what = args["what"].as_str().context("toggle names what")?;
             let entry = Entry::parse(to, what)?;
-            let store = store::read(&crate::people::sharing::admin_state())?;
+            let store = store::read(&vendetta_people::people::sharing::admin_state())?;
             let on = !store.has(&entry);
-            crate::people::sharing::route(
+            vendetta_people::people::sharing::route(
                 control,
                 "sharing_set",
                 &json!({"to": to, "what": what, "on": on}),
@@ -727,14 +728,14 @@ pub fn act(
         "add_server" => {
             let field = |id: &str| fields[id].as_str().map(str::trim).unwrap_or_default();
             let (name, url, token) = (field("name"), field("url"), field("token"));
-            add_server(&crate::secrets::config_path(), name, url, token)?;
+            add_server(&vendetta_people::secrets::config_path(), name, url, token)?;
             Ok(json!({"notice": format!("Added {name}. Confirm its token in Settings → Secrets.")}))
         }
         "remove_server" => {
             let name = args["name"]
                 .as_str()
                 .context("remove_server names a server")?;
-            remove_server(&crate::secrets::config_path(), name)?;
+            remove_server(&vendetta_people::secrets::config_path(), name)?;
             Ok(json!({"notice": format!("Removed {name}.")}))
         }
         _ => bail!("ui_unknown: no action {action}"),

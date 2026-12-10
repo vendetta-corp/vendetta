@@ -65,7 +65,7 @@ pub fn update<T>(state: &Path, change: impl FnOnce(&mut Records) -> Result<T>) -
             records.len() <= LIMIT,
             "This worker makes at most {LIMIT} hosts"
         );
-        crate::base::files::write_replacing(
+        vendetta_base::files::write_replacing(
             &directory.join(FILE),
             &format!("{}\n", serde_json::to_string_pretty(&records)?),
             0o600,

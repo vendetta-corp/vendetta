@@ -11,7 +11,7 @@ use vendetta_provision::vm_settings::VmSettings;
 use vendetta_vm::{budget::Budget, layout::Layout};
 
 /// The VM kinds, each its provisioner's name.
-pub const KINDS: [&str; 2] = crate::base::settings::sandboxes::VM_RUNTIMES;
+pub const KINDS: [&str; 2] = vendetta_base::settings::sandboxes::VM_RUNTIMES;
 
 /// How long a quick host call may take: below the worker's heartbeat limit.
 pub const QUICK: std::time::Duration = std::time::Duration::from_secs(30);
@@ -104,7 +104,7 @@ pub fn prune(settings: &VmSettings) -> Result<u64> {
 
 /// `vendetta vm prune`.
 pub fn prune_command(config: Option<std::path::PathBuf>) -> Result<()> {
-    let config = crate::config::Config::load(config)?;
+    let config = vendetta_base::config::Config::load(config)?;
     let freed = prune(&config.vms)?;
     println!("Freed {} MiB of VM bases nothing uses", freed >> 20);
     let budget = budget(&config.vms);

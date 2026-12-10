@@ -6,7 +6,7 @@ pub mod config;
 pub mod fetch;
 pub mod index;
 pub mod record;
-pub use crate::source;
+use crate::source;
 
 use anyhow::{Context, Result, bail};
 use std::{

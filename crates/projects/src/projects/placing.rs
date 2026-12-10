@@ -45,10 +45,10 @@ pub enum Decision {
 /// sandboxes' links, and, when asked, the git hosts
 /// sandboxes reach and each record's clone URL.
 pub struct Known {
-    settings: Result<crate::people::sandboxes::Settings, String>,
+    settings: Result<vendetta_base::settings::sandboxes::Settings, String>,
     sandboxes: Vec<String>,
     worker_tags: Vec<String>,
-    links: Vec<std::sync::Arc<crate::people::sandboxes::link::Link>>,
+    links: Vec<std::sync::Arc<vendetta_people::people::sandboxes::link::Link>>,
     /// Each linked sandbox's clone, by its name.
     clones: std::collections::HashMap<String, String>,
     served: std::cell::OnceCell<Vec<String>>,
@@ -57,10 +57,11 @@ pub struct Known {
 
 impl Known {
     pub fn read() -> Self {
-        let settings =
-            crate::people::sandboxes::settings(crate::config::running().map(ToOwned::to_owned))
-                .map_err(|error| format!("{error:#}"));
-        let links = crate::people::sandboxes::link::links()
+        let settings = vendetta_people::people::sandboxes::settings(
+            vendetta_base::config::running().map(ToOwned::to_owned),
+        )
+        .map_err(|error| format!("{error:#}"));
+        let links = vendetta_people::people::sandboxes::link::links()
             .map(|links| links.all())
             .unwrap_or_default();
         Self {
@@ -71,7 +72,7 @@ impl Known {
                 .map(|settings| settings.projects.keys().cloned().collect())
                 .unwrap_or_default(),
             settings,
-            worker_tags: crate::config::load_current()
+            worker_tags: vendetta_base::config::load_current()
                 .map(|config| config.worker.tags)
                 .unwrap_or_default(),
             clones: links
@@ -116,7 +117,7 @@ impl Known {
                     .iter()
                     .map(|(name, project)| (name.clone(), project.on_host.clone()))
                     .collect();
-                (crate::people::sandboxes::box_names(settings), on)
+                (vendetta_people::people::sandboxes::box_names(settings), on)
             })
             .unwrap_or_default()
     }
@@ -193,14 +194,14 @@ fn host_of(url: &str) -> Option<String> {
 /// The git hosts a sandbox reaches: the admin's git proxy's and the
 /// providers' (GitHub and the like).
 fn served_hosts() -> Vec<String> {
-    let mut hosts: Vec<String> = crate::git_proxy::status()["source"]["hosts"]
+    let mut hosts: Vec<String> = vendetta_people::git_proxy::status()["source"]["hosts"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|host| host.as_str().map(str::to_ascii_lowercase))
         .collect();
     hosts.extend(
-        crate::people::connections::git_hosts()
+        vendetta_people::people::connections::git_hosts()
             .into_iter()
             .flat_map(|(_, hosts)| hosts)
             .map(|host| host.to_ascii_lowercase()),
@@ -273,7 +274,7 @@ pub fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Result<Deci
         let checkouts = known
             .settings
             .as_ref()
-            .map(crate::people::sandboxes::checkouts_folder)
+            .map(vendetta_people::people::sandboxes::checkouts_folder)
             .map_err(|error| anyhow::anyhow!("{error}"))
             .context("Reading [sandboxes] checkouts")?;
         return Ok(Decision::CloneHost {
@@ -339,8 +340,10 @@ pub fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> {
                 (
                     link.and_then(|link| link.platform())
                         .map_or_else(|| "linux".to_owned(), |platform| platform.os),
-                    link.map(|link| crate::people::sandboxes::route::tags_of(&link.sandbox))
-                        .unwrap_or_default(),
+                    link.map(|link| {
+                        vendetta_people::people::sandboxes::route::tags_of(&link.sandbox)
+                    })
+                    .unwrap_or_default(),
                 )
             };
             let mut choice = PlaceChoice {
@@ -402,7 +405,7 @@ fn reachable(url: &str) -> Result<()> {
         .env("GIT_TERMINAL_PROMPT", "0")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE");
-    let ran = crate::people::sandboxes::provisioner::bounded(command, REACH)
+    let ran = vendetta_people::people::sandboxes::provisioner::bounded(command, REACH)
         .map_err(|error| refused(refusals::UNREACHABLE, format!("{url}: {error:#}")))?;
     if !ran.success() {
         return Err(refused(
@@ -569,7 +572,8 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
                 ));
             }
             reachable(&url)?;
-            let job = crate::people::admin::clone_container(&url, &name, on_host, CONTAINER)?;
+            let job =
+                vendetta_people::people::admin::clone_container(&url, &name, on_host, CONTAINER)?;
             Ok(Placed::Answer(
                 json!({"job": job, "place": place, "clone": clone}),
             ))
@@ -581,7 +585,7 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
 /// folder filed as the project's checkout once it is there, and nothing left
 /// of a clone that failed.
 fn clone_on_host(record: &ProjectRecord, url: &str, into: &Path) -> Result<Value> {
-    use crate::people::admin::jobs;
+    use vendetta_people::people::admin::jobs;
     if let Some(parent) = into.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("Making {}", parent.display()))?;
     }

@@ -95,7 +95,7 @@ pub fn people_path(state: &Path) -> PathBuf {
 /// This worker's directory: a person's from their `[person]` and the
 /// admin's last directory, else the admin's from the registry.
 pub fn directory(state: &Path, display_name: Option<&str>) -> Result<Directory> {
-    if let Some(settings) = crate::people::person::current() {
+    if let Some(settings) = vendetta_base::settings::person::current() {
         return Ok(person_directory(state, settings));
     }
     let name = own_name();
@@ -134,7 +134,10 @@ pub fn directory(state: &Path, display_name: Option<&str>) -> Result<Directory> 
     })
 }
 
-fn person_directory(state: &Path, settings: &crate::people::person::Settings) -> Directory {
+fn person_directory(
+    state: &Path,
+    settings: &vendetta_base::settings::person::Settings,
+) -> Directory {
     let me = &settings.name;
     let mut people = vec![Person {
         name: settings.admin.clone(),
@@ -193,7 +196,7 @@ fn merge_sent(people: &mut Vec<Person>, me_display: &mut String, me: &str, sent:
 
 /// Saves the directory the admin's link sent, for the next start.
 pub fn save_sent(state: &Path, sent: &[Person]) -> Result<()> {
-    crate::base::files::write_replacing(&people_path(state), &serde_json::to_string(sent)?, 0o600)
+    vendetta_base::files::write_replacing(&people_path(state), &serde_json::to_string(sent)?, 0o600)
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ pub(crate) fn republish() -> Result<bool> {
         pages.push(page);
     }
     // Logins: where each target's logins come from.
-    if let Some((contribution, page)) = crate::claude_login::published() {
+    if let Some((contribution, page)) = vendetta_people::claude_login::published() {
         contributions.push(contribution);
         pages.push(page);
     }
@@ -30,7 +30,7 @@ pub(crate) fn republish() -> Result<bool> {
         pages.push(page);
     }
     // Workflows: installed, waiting for the owner, what applies, the index's.
-    if let Some((contribution, page)) = crate::workflows::page::published() {
+    if let Some((contribution, page)) = vendetta_projects::workflows::page::published() {
         contributions.push(contribution);
         pages.push(page);
     }

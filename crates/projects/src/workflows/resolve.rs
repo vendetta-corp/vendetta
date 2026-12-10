@@ -7,11 +7,11 @@
 use super::Configured;
 use super::manifest::{self, Workflow};
 use super::store::{self, Record};
-pub use crate::base::settings::workflows::DEFAULT;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use vendetta_base::settings::workflows::DEFAULT;
 use vendetta_protocol::rpc::workflows::{
     Effective, Manager, Origin, Part, Role, Section, Settings, Team, WorkflowEntry,
 };
@@ -540,7 +540,7 @@ fn compose(applied: &[&Loaded], sections: &[Section], roles: &[Role]) -> String 
 
 /// The team settings that apply in `project`.
 pub fn team_settings(project: &str) -> Settings {
-    if crate::people::sandboxes::inside::inside() {
+    if vendetta_base::settings::sandboxes::inside() {
         return super::host::team_settings();
     }
     let loaded = loaded();
@@ -554,7 +554,7 @@ pub fn named_role(
     name: &str,
 ) -> Option<(String, vendetta_protocol::rpc::workflows::NamedRole)> {
     // In a sandbox, the host's workflows apply.
-    if crate::people::sandboxes::inside::inside() {
+    if vendetta_base::settings::sandboxes::inside() {
         return super::host::named_role(name);
     }
     let loaded = loaded();

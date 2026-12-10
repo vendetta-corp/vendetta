@@ -320,7 +320,7 @@ pub fn forget(gone: &[String], processes: &[String]) {
         eprintln!("Teams: {dropped}: its conversation was deleted");
     }
     let _ = crate::agents::mutes::update(|mutes| {
-        crate::agents::mutes::forget(mutes, |key| gone.iter().any(|deleted| deleted == key));
+        crate::agents::kept::forget(mutes, |key| gone.iter().any(|deleted| deleted == key));
         Ok(())
     });
     for store in [&crate::agents::kept::KEPT, &crate::agents::kept::EPHEMERAL] {

@@ -194,7 +194,7 @@ fn observe_in(dir: &Path, cwd: &str, now: i64) -> Result<(Located, bool)> {
         return Ok((Located::chats(), false));
     };
     // A sandbox's repository here is its sandbox's own project.
-    let id = crate::people::sandboxes::places::own_id_of_repository(&root.main_top())
+    let id = vendetta_people::people::sandboxes::places::own_id_of_repository(&root.main_top())
         .unwrap_or_else(|| identity::id(&root, HOST));
     let top = root.top.to_string_lossy().into_owned();
     let base = root
@@ -582,10 +582,11 @@ fn drop_shadowed(records: &mut [ProjectRecord]) -> bool {
 /// Every record, Chats first, after a sweep of gone checkouts.
 pub fn records() -> Result<Vec<ProjectRecord>> {
     // The places a checkout can be on: this worker and its configured sandboxes.
-    let places =
-        crate::people::sandboxes::settings(crate::config::running().map(ToOwned::to_owned))
-            .ok()
-            .map(|settings| settings.projects.keys().cloned().collect::<Vec<_>>());
+    let places = vendetta_people::people::sandboxes::settings(
+        vendetta_base::config::running().map(ToOwned::to_owned),
+    )
+    .ok()
+    .map(|settings| settings.projects.keys().cloned().collect::<Vec<_>>());
     records_in(
         &vendetta_protocol::state_directory(),
         now_ms(),
@@ -924,8 +925,8 @@ fn check_own_place(place: &str) -> Result<()> {
     if place == HOST {
         return Ok(());
     }
-    let known =
-        crate::people::sandboxes::link::links().is_some_and(|links| links.get(place).is_some());
+    let known = vendetta_people::people::sandboxes::link::links()
+        .is_some_and(|links| links.get(place).is_some());
     if !known {
         bail!(
             "{}: no place is named {place}",
@@ -937,7 +938,7 @@ fn check_own_place(place: &str) -> Result<()> {
 
 /// Whether this worker joined a coordinator, which then holds the records.
 pub fn coordinated() -> bool {
-    crate::base::enrollment::enrolled()
+    vendetta_base::enrollment::enrolled()
 }
 
 /// Where the records are held. Both keep `projects.json` here and read it;
@@ -997,7 +998,7 @@ impl Projects for Coordinated {
             default_place: change.default_place.map(str::to_owned),
         };
         let answer =
-            crate::base::link::coordinator_call("projects_set", serde_json::to_value(request)?)?;
+            vendetta_base::link::coordinator_call("projects_set", serde_json::to_value(request)?)?;
         let record: ProjectRecord = serde_json::from_value(answer)?;
         update_in(&vendetta_protocol::state_directory(), |saved| {
             match saved
@@ -1043,7 +1044,7 @@ impl Projects for Coordinated {
 
     fn writable(&self) -> Result<()> {
         ensure!(
-            crate::base::link::linked(),
+            vendetta_base::link::linked(),
             "{COORDINATOR_UNREACHABLE}: the coordinator holds the projects and cannot be reached"
         );
         Ok(())
@@ -1053,9 +1054,9 @@ impl Projects for Coordinated {
         let Ok(saved) = read(&vendetta_protocol::state_directory()) else {
             return false;
         };
-        let master = match crate::base::enrollment::master_place() {
-            crate::base::enrollment::MasterPlace::Here => Some(saved.me.clone()),
-            crate::base::enrollment::MasterPlace::Elsewhere(name) => Some(name),
+        let master = match vendetta_base::enrollment::master_place() {
+            vendetta_base::enrollment::MasterPlace::Here => Some(saved.me.clone()),
+            vendetta_base::enrollment::MasterPlace::Elsewhere(name) => Some(name),
             _ => None,
         };
         runs_declared_in(&saved, id, master.as_deref())
@@ -1136,7 +1137,7 @@ pub fn share_workflows(id: &str, workflows: Vec<String>) -> Result<()> {
         id: id.into(),
         workflows: workflows.clone(),
     };
-    crate::base::link::coordinator_call("projects_workflows", serde_json::to_value(request)?)?;
+    vendetta_base::link::coordinator_call("projects_workflows", serde_json::to_value(request)?)?;
     update_in(&vendetta_protocol::state_directory(), |saved| {
         if workflows.is_empty() {
             saved.workflows.remove(id);
@@ -1161,7 +1162,7 @@ pub fn share_bindings(id: &str, agents: Vec<serde_json::Value>) -> Result<()> {
         id: id.into(),
         agents: agents.clone(),
     };
-    crate::base::link::coordinator_call("projects_bindings", serde_json::to_value(request)?)?;
+    vendetta_base::link::coordinator_call("projects_bindings", serde_json::to_value(request)?)?;
     update_in(&vendetta_protocol::state_directory(), |saved| {
         if agents.is_empty() {
             saved.bindings.remove(id);
@@ -1194,12 +1195,12 @@ fn own_places() -> Vec<WorkerPlace> {
         place: HOST.into(),
         worker: String::new(),
         os: std::env::consts::OS.into(),
-        tags: crate::config::load_current()
+        tags: vendetta_base::config::load_current()
             .map(|config| config.worker.tags)
             .unwrap_or_default(),
     }];
     places.extend(
-        crate::people::sandboxes::project_file::places()
+        vendetta_people::people::sandboxes::project_file::places()
             .into_iter()
             .map(|sandbox| WorkerPlace {
                 place: sandbox.name,

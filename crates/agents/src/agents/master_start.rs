@@ -28,7 +28,8 @@ impl Configuration {
     }
 }
 
-static CONFIGURATION: crate::config::Live<Configuration> = crate::config::Live::new();
+static CONFIGURATION: vendetta_base::config::Live<Configuration> =
+    vendetta_base::config::Live::new();
 
 /// `socket` is the tmux server set in `[plugins.terminal-tmux]`; the agent in the
 /// Master's folder is the Master only there.
@@ -38,7 +39,7 @@ pub fn configure(
     path: Option<PathBuf>,
 ) -> Result<()> {
     let socket = socket.map(absolute).transpose()?;
-    crate::config::set_running(path.as_deref().map(absolute).transpose()?);
+    vendetta_base::config::set_running(path.as_deref().map(absolute).transpose()?);
     CONFIGURATION.set(Configuration {
         socket,
         start: settings.start.clone(),
@@ -57,14 +58,14 @@ pub fn on() -> bool {
 /// is a Master and this worker runs it. A worker joined to a coordinator that
 /// chose another worker runs none, even while the coordinator is down.
 pub fn project(socket: &Path) -> Result<Option<&'static str>> {
-    Ok(configured(socket)?.filter(|_| crate::base::enrollment::runs_master()))
+    Ok(configured(socket)?.filter(|_| vendetta_base::enrollment::runs_master()))
 }
 
 /// The project that would hold the Master on this tmux server had the
 /// coordinator not chosen another worker: where a Master left from before
 /// the move runs.
 pub fn moved(socket: &Path) -> Result<Option<&'static str>> {
-    Ok(configured(socket)?.filter(|_| !crate::base::enrollment::runs_master()))
+    Ok(configured(socket)?.filter(|_| !vendetta_base::enrollment::runs_master()))
 }
 
 fn configured(socket: &Path) -> Result<Option<&'static str>> {
@@ -79,8 +80,8 @@ fn configured(socket: &Path) -> Result<Option<&'static str>> {
 /// Why this worker starts no Master, when another runs it: `master_elsewhere`
 /// with that worker's name, or `master_unknown` before the coordinator said.
 pub fn elsewhere() -> Option<String> {
-    use crate::base::enrollment::MasterPlace;
-    match crate::base::enrollment::master_place() {
+    use vendetta_base::enrollment::MasterPlace;
+    match vendetta_base::enrollment::master_place() {
         MasterPlace::Alone | MasterPlace::Here => None,
         MasterPlace::Elsewhere(name) => Some(format!(
             "master_elsewhere: the Master runs on worker {name}, which starts it"

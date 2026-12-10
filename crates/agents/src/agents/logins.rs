@@ -4,10 +4,10 @@
 //! one left out following the host's Claude login; a create may name
 //! another, kept with its launch so a resume takes the same. A sandbox's
 //! agents take what its Sharing grants.
-pub use crate::base::logins::{Login, Logins};
-use crate::base::logins::{source_named, used};
 use anyhow::{Result, ensure};
 use std::cell::RefCell;
+use vendetta_base::logins::{Login, Logins};
+use vendetta_base::logins::{source_named, used};
 use vendetta_protocol::LoginProvider;
 use vendetta_protocol::rpc::ui::{AgentLogin, LaunchLogin, LoginSource};
 
@@ -17,7 +17,7 @@ pub const MARKER: &str = "VENDETTA_LOGINS";
 
 /// The providers harness `provider` runs on.
 pub fn uses(provider: &str) -> Vec<LoginProvider> {
-    crate::agents::harness::registry::get(provider)
+    vendetta_base::harnesses::get(provider)
         .map(|harness| harness.declaration.logins.clone())
         .unwrap_or_default()
 }
@@ -29,7 +29,7 @@ fn in_sandbox(provider: LoginProvider) -> Login {
         LoginProvider::Claude => {
             std::env::var("VENDETTA_CLAUDE_PROXY").unwrap_or_default() != "own"
         }
-        _ => crate::base::proxies::sandbox_granted(provider),
+        _ => vendetta_base::proxies::sandbox_granted(provider),
     };
     if granted {
         Login::Coordinator
@@ -40,7 +40,7 @@ fn in_sandbox(provider: LoginProvider) -> Login {
 
 /// Where `provider`'s agents take their logins unless a create names others.
 pub fn defaults(provider: &str) -> Logins {
-    let inside = crate::base::settings::sandboxes::inside();
+    let inside = vendetta_base::settings::sandboxes::inside();
     let configured = crate::agents::harnesses::configured_logins(provider);
     let host = (!inside).then(|| crate::agents::above::above().host_login());
     uses(provider)
@@ -58,7 +58,8 @@ pub fn defaults(provider: &str) -> Logins {
 /// Whether a create may name where a login comes from: on the host, while
 /// the coordinator serves its proxy.
 fn choosable() -> bool {
-    !crate::base::settings::sandboxes::inside() && crate::agents::above::above().coordinator_login()
+    !vendetta_base::settings::sandboxes::inside()
+        && crate::agents::above::above().coordinator_login()
 }
 
 /// `provider`'s agents' logins in `launch_choices`.
@@ -90,7 +91,7 @@ pub fn resolve(provider: &str, requested: &[AgentLogin]) -> Result<Logins> {
             continue;
         }
         ensure!(
-            !crate::base::settings::sandboxes::inside(),
+            !vendetta_base::settings::sandboxes::inside(),
             "login_sandbox: a sandbox's agents take the logins its Sharing grants"
         );
         ensure!(
@@ -108,7 +109,7 @@ pub fn resolve(provider: &str, requested: &[AgentLogin]) -> Result<Logins> {
 /// its requests saying why.
 pub fn overlay(provider: &str, saved: &[AgentLogin]) -> Logins {
     let mut logins = defaults(provider);
-    if crate::base::settings::sandboxes::inside() {
+    if vendetta_base::settings::sandboxes::inside() {
         return logins;
     }
     for kept in saved {
@@ -214,8 +215,8 @@ pub fn of_process(provider: &str, pid: u32) -> Logins {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::logins::{check_uses, parse};
     use std::collections::BTreeMap;
+    use vendetta_base::logins::{check_uses, parse};
 
     #[test]
     fn config_names_known_logins_and_sources() {

@@ -3,16 +3,14 @@
 //! input, and the viewport a popup started from. They go with their
 //! connection. Desktop panels hide by them (`window_viewports`), and the
 //! Master key in a viewport where one shows is the chooser's to act on.
-use crate::{
-    agents::discovery::process_start,
-    terminals::terminal::{Terminals, Viewport},
-};
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Mutex,
 };
+use vendetta_agents::agents::discovery::process_start;
+use vendetta_agents::terminals::terminal::{Terminals, Viewport};
 
 /// A chooser that shows, as the worker saw its process when it announced.
 #[derive(Clone, Debug, PartialEq, Eq)]

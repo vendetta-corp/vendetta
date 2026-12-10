@@ -3,7 +3,6 @@
 //! `notifications::run` applies the plan; `vendetta config reload` asks for a
 //! pass through the control socket (`config_reload`).
 
-use crate::config::Config;
 use anyhow::{Context, Result};
 use serde_json::json;
 use std::{
@@ -16,6 +15,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_base::config::Config;
 
 /// A burst of writes ends when the file stays quiet this long.
 const DEBOUNCE: Duration = Duration::from_secs(1);
@@ -44,7 +44,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Check => {
             let path = match config {
                 Some(path) => path,
-                None => crate::config::default_path(),
+                None => vendetta_base::config::default_path(),
             };
             let loaded = Loaded::read(&path)?;
             vendetta_plugins::commands::report(&loaded.config.plugins, &crate::builtin_commands());
@@ -290,7 +290,7 @@ fn watch(path: &Path, sender: &Sender<Trigger>) {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut wake = crate::base::file_wake::Wake::named(&name);
+    let mut wake = vendetta_base::file_wake::Wake::named(&name);
     let mut last = std::fs::read(path).ok();
     loop {
         wake.watch(&HashSet::from([directory.clone()]));
@@ -367,8 +367,12 @@ mod tests {
             let plan = Plan::new(from, to);
             assert!(plan.master && plan.shared && plan.restart.is_none());
             // What the worker's reload does with it: the only test that sets it.
-            crate::agents::master_start::configure(&to.config.master, None, None).unwrap();
-            assert_eq!(crate::agents::master_start::on(), to.config.master.on());
+            vendetta_agents::agents::master_start::configure(&to.config.master, None, None)
+                .unwrap();
+            assert_eq!(
+                vendetta_agents::agents::master_start::on(),
+                to.config.master.on()
+            );
         }
     }
 

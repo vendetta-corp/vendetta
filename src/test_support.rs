@@ -1,7 +1,9 @@
 //! What the binary's unit tests share.
 
-use crate::{agents::history::Entry, terminals::terminal::Pane};
+use vendetta_agents::agents::history::Entry;
+
 use std::path::Path;
+use vendetta_agents::terminals::terminal::Pane;
 
 /// A temporary directory with a short, canonical path. On macOS the usual
 /// one lies behind the `/var` symlink and is long for a socket's path.
@@ -33,7 +35,7 @@ pub(crate) fn exited_entry(cwd: &Path) -> Entry {
         cwd: cwd.to_string_lossy().into_owned(),
         session_file: String::new(),
         exited: true,
-        state: crate::agents::discovery::State::Idle,
+        state: vendetta_agents::agents::discovery::State::Idle,
         activity: None,
         detail: String::new(),
         updated_ms: 0,

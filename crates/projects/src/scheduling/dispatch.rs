@@ -2,9 +2,7 @@
 //! A live exact match always stays in place. Launch/submit errors are deliberately
 //! propagated: the durable scheduler must retain its claim and never replay them.
 
-use crate::agents::handle::Open;
 use crate::projects::handle::Handle;
-use crate::terminals::terminal::{LaunchDestination, LaunchReceipt, Terminal, TerminalRef};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -13,6 +11,10 @@ use std::{
     sync::Arc,
     thread,
     time::{Duration, Instant},
+};
+use vendetta_agents::agents::handle::Open;
+use vendetta_agents::terminals::terminal::{
+    LaunchDestination, LaunchReceipt, Terminal, TerminalRef,
 };
 use vendetta_protocol::rpc::conversation::{Origin, OriginKind, SendMessage};
 use vendetta_scheduler::{DispatchUncertain, Placement, Schedule, uncertain, validate_prompt};
@@ -83,7 +85,7 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
 }
 
 /// The project that holds the Master, or empty with none.
-fn master_of(config: &crate::config::Config) -> &'static str {
+fn master_of(config: &vendetta_base::config::Config) -> &'static str {
     if config.master.on() {
         vendetta_protocol::CHATS
     } else {
@@ -135,17 +137,20 @@ fn master_resume(schedule: &Schedule) -> Result<Schedule> {
         .session_id
         .as_deref()
         .context("A Master schedule names the Master's conversation")?;
-    let Some(kind) = crate::agents::harness::registry::id_of(&schedule.provider)
-        .filter(|p| crate::agents::harness::capabilities(p).transcripts)
+    let Some(kind) = vendetta_base::harnesses::id_of(&schedule.provider)
+        .filter(|p| vendetta_agents::agents::harness::capabilities(p).transcripts)
     else {
         return Ok(schedule.clone());
     };
-    let vendetta_harness::wire::Located { path, cwd } = crate::agents::harness::sessions::locate(
-        kind,
-        session_id,
-        schedule.session_file.as_deref().map(Path::new),
-    )?
-    .context("Exact master transcript is not available; refusing an unresumable Master schedule")?;
+    let vendetta_harness::wire::Located { path, cwd } =
+        vendetta_agents::agents::harness::sessions::locate(
+            kind,
+            session_id,
+            schedule.session_file.as_deref().map(Path::new),
+        )?
+        .context(
+            "Exact master transcript is not available; refusing an unresumable Master schedule",
+        )?;
     let mut resolved = schedule.clone();
     resolved.session_file = Some(
         path.to_str()
@@ -161,7 +166,7 @@ fn master_resume(schedule: &Schedule) -> Result<Schedule> {
 /// plugin, asked through the worker.
 fn guard(schedule: &Schedule) -> Result<bool> {
     if schedule.master {
-        let config = crate::config::load_current()?;
+        let config = vendetta_base::config::load_current()?;
         if !config.master.on()
             || schedule.tmux_session != vendetta_protocol::CHATS
             || !vendetta_protocol::is_master_directory(&schedule.cwd)
@@ -200,15 +205,15 @@ fn guard(schedule: &Schedule) -> Result<bool> {
 }
 
 fn launch_master(
-    host: &Arc<crate::terminals::terminal::Terminals>,
+    host: &Arc<vendetta_agents::terminals::terminal::Terminals>,
     schedule: &Schedule,
     saved: &Path,
 ) -> Result<LaunchReceipt> {
-    let config = crate::config::load_current()?;
+    let config = vendetta_base::config::load_current()?;
     let settings = config.master.start.as_ref()
         .context("A Master schedule's resume requires a configured master.start to preserve the master profile")?;
     ensure!(
-        crate::agents::harness::capabilities(&schedule.provider).resumes_from_file,
+        vendetta_agents::agents::harness::capabilities(&schedule.provider).resumes_from_file,
         "Managed master resume requires a harness that resumes exactly from its transcript file"
     );
     ensure!(
@@ -228,8 +233,11 @@ fn launch_master(
                 session_id: &session.id,
             },
         );
-    let command =
-        crate::agents::master_start::command(settings, Path::new(&schedule.cwd), Some(saved))?;
+    let command = vendetta_agents::agents::master_start::command(
+        settings,
+        Path::new(&schedule.cwd),
+        Some(saved),
+    )?;
     let command: Vec<&str> = command.iter().map(String::as_str).collect();
     host.launch_command(&schedule.cwd, destination, &command)
 }
@@ -249,7 +257,7 @@ fn submit(
     mode: &str,
 ) -> Result<Value> {
     if schedule.master {
-        let config = crate::config::load_current()?;
+        let config = vendetta_base::config::load_current()?;
         let current = agents(control)?;
         let master = unique_master(&current, master_of(&config))?
             .context("Configured master disappeared before submission")?;
@@ -266,7 +274,7 @@ fn submit(
     let id = field(agent, "id")?;
     let mut result = receipt(schedule, agent, mode)?;
     let text = submitted_text(schedule);
-    let submitted = crate::agents::handle::request(
+    let submitted = vendetta_agents::agents::handle::request(
         control,
         &SendMessage {
             id: id.to_owned(),
@@ -291,21 +299,21 @@ fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
     let Some(id) = &schedule.session_id else {
         return Ok(None);
     };
-    let provider = crate::agents::harness::registry::id_of(&schedule.provider)
-        .filter(|p| crate::agents::harness::capabilities(p).transcripts);
+    let provider = vendetta_base::harnesses::id_of(&schedule.provider)
+        .filter(|p| vendetta_agents::agents::harness::capabilities(p).transcripts);
     let Some(provider) = provider else {
         bail!(
             "Cannot safely validate saved {} metadata; only exact live dispatch is supported for existing sessions",
             schedule.provider
         );
     };
-    let path = crate::agents::harness::resolve_session_file(
+    let path = vendetta_agents::agents::harness::resolve_session_file(
         provider,
         id,
         schedule.session_file.as_deref().map(Path::new),
     )?
     .context("The exact saved conversation is unavailable; refusing to create a replacement")?;
-    crate::agents::harnesses::verify_resume(
+    vendetta_agents::agents::harnesses::verify_resume(
         provider,
         id,
         path.to_str().context("Non-UTF8 session file")?,
@@ -329,11 +337,11 @@ fn may_already_run(schedule: &Schedule, before: &[Value]) -> bool {
 /// owner deleted it from the history, or its provider no longer has it, where
 /// it was (`hint`) or anywhere the provider keeps conversations.
 fn gone(provider: &str, session_id: &str, hint: Option<&Path>) -> Result<Option<&'static str>> {
-    if crate::agents::history::conversation_deleted(provider, session_id)? {
+    if vendetta_agents::agents::history::conversation_deleted(provider, session_id)? {
         return Ok(Some("deleted"));
     }
     Ok(
-        crate::agents::harness::resolve_session_file(provider, session_id, hint)?
+        vendetta_agents::agents::harness::resolve_session_file(provider, session_id, hint)?
             .is_none()
             .then_some("missing"),
     )
@@ -347,15 +355,15 @@ pub fn reusable(
     session_id: &str,
     hint: Option<&Path>,
 ) -> Result<Option<std::path::PathBuf>> {
-    let provider = crate::agents::harness::registry::id_of(&schedule.provider)
-        .filter(|provider| crate::agents::harness::capabilities(provider).transcripts)
+    let provider = vendetta_base::harnesses::id_of(&schedule.provider)
+        .filter(|provider| vendetta_agents::agents::harness::capabilities(provider).transcripts)
         .with_context(|| format!("Cannot reuse a {} conversation", schedule.provider))?;
-    if crate::agents::history::conversation_deleted(provider, session_id)? {
+    if vendetta_agents::agents::history::conversation_deleted(provider, session_id)? {
         return Ok(None);
     }
     let hint = hint.filter(|file| file.is_file());
     Ok(
-        crate::agents::harness::sessions::locate(provider, session_id, hint)?
+        vendetta_agents::agents::harness::sessions::locate(provider, session_id, hint)?
             .filter(|found| Path::new(&found.cwd) == Path::new(&schedule.cwd))
             .map(|found| found.path),
     )
@@ -366,14 +374,14 @@ pub fn reusable(
 /// that exited is resumed, and one that is gone is replaced by a new agent; the
 /// receipt says which it replaced as `replaced: {session_id, reason}`.
 pub fn dispatch(
-    host: &Arc<crate::terminals::terminal::Terminals>,
+    host: &Arc<vendetta_agents::terminals::terminal::Terminals>,
     schedule: &Schedule,
 ) -> Result<Value> {
     let schedule = &renamed(schedule);
     // A harness its plugin declared since this scheduler started, as on a
     // sandbox's first start, is known to the run; any other says so below.
-    let _ = crate::agents::harness_link::while_starting(&schedule.provider, || {
-        crate::agents::harness::registry::id_of(&schedule.provider)
+    let _ = vendetta_agents::agents::harness_link::while_starting(&schedule.provider, || {
+        vendetta_base::harnesses::id_of(&schedule.provider)
             .map(|_| ())
             .context("unknown harness")
     });
@@ -394,8 +402,8 @@ pub fn dispatch(
     let (Some(id), true) = (&schedule.session_id, schedule.reuse) else {
         return dispatch_target(host, schedule);
     };
-    let provider = crate::agents::harness::registry::id_of(&schedule.provider)
-        .filter(|provider| crate::agents::harness::capabilities(provider).transcripts)
+    let provider = vendetta_base::harnesses::id_of(&schedule.provider)
+        .filter(|provider| vendetta_agents::agents::harness::capabilities(provider).transcripts)
         .with_context(|| format!("Cannot reuse a {} conversation", schedule.provider))?;
     // A transcript that moved is looked for where the provider keeps them.
     let mut target = schedule.clone();
@@ -446,7 +454,7 @@ pub fn dispatch(
 /// record, then run in the checkout it found, here or in its sandbox. With
 /// none there yet, the run clones one first, as a job, and waits for it.
 fn dispatch_placed(
-    host: &Arc<crate::terminals::terminal::Terminals>,
+    host: &Arc<vendetta_agents::terminals::terminal::Terminals>,
     schedule: &Schedule,
     placement: &Placement,
 ) -> Result<Value> {
@@ -561,7 +569,7 @@ fn cloning(client: &vendetta_protocol::Client, id: &str) -> Result<Option<String
 /// conversation while it runs, else a certain failure. It never launches:
 /// starting declared agents is the worker's.
 fn dispatch_declared(
-    host: &Arc<crate::terminals::terminal::Terminals>,
+    host: &Arc<vendetta_agents::terminals::terminal::Terminals>,
     schedule: &Schedule,
     folder: &str,
     id: &str,
@@ -585,7 +593,7 @@ fn dispatch_declared(
     let found = exact_match(&listed, &schedule.provider, session)?;
     if found.is_none() && declared.idle_stopped && !declared.paused && declared.failed.is_none() {
         if quiet && let Some(key) = declared.conversation_key() {
-            crate::agents::relay::begin_quiet(key, chrono::Utc::now().timestamp_millis());
+            vendetta_agents::agents::relay::begin_quiet(key, chrono::Utc::now().timestamp_millis());
         }
         return wake_declared(&mut *control, schedule, &declared, session, &listed);
     }
@@ -596,7 +604,7 @@ fn dispatch_declared(
         && agent["state"] != "running"
         && let Some(key) = agent["conversation_key"].as_str()
     {
-        crate::agents::relay::begin_quiet(key, chrono::Utc::now().timestamp_millis());
+        vendetta_agents::agents::relay::begin_quiet(key, chrono::Utc::now().timestamp_millis());
     }
     submit(&mut *control, schedule, agent, "live")
 }
@@ -606,9 +614,9 @@ fn declared_agent(
     schedule: &Schedule,
     folder: &str,
     id: &str,
-) -> Result<crate::agents::bindings::Declared> {
+) -> Result<vendetta_agents::agents::bindings::Declared> {
     validate_prompt(&schedule.prompt)?;
-    crate::agents::bindings::store()?
+    vendetta_agents::agents::bindings::store()?
         .agents
         .into_iter()
         .find(|agent| agent.folder == folder && agent.id == id && agent.active())
@@ -616,7 +624,7 @@ fn declared_agent(
 }
 
 /// Why a declared agent's run found nothing running it.
-fn not_running(declared: &crate::agents::bindings::Declared) -> String {
+fn not_running(declared: &vendetta_agents::agents::bindings::Declared) -> String {
     format!(
         "declared_not_running: {} is {}",
         declared.id,
@@ -635,7 +643,7 @@ fn not_running(declared: &crate::agents::bindings::Declared) -> String {
 fn wake_declared(
     control: &mut dyn Handle,
     schedule: &Schedule,
-    declared: &crate::agents::bindings::Declared,
+    declared: &vendetta_agents::agents::bindings::Declared,
     session: &str,
     before: &[Value],
 ) -> Result<Value> {
@@ -700,10 +708,12 @@ fn renamed(schedule: &Schedule) -> Schedule {
 
 /// The sandbox a schedule's project runs in, if it is a sandbox project.
 fn sandbox_project(schedule: &Schedule) -> Option<String> {
-    let settings =
-        crate::people::sandboxes::settings(crate::config::running().map(ToOwned::to_owned)).ok()?;
+    let settings = vendetta_people::people::sandboxes::settings(
+        vendetta_base::config::running().map(ToOwned::to_owned),
+    )
+    .ok()?;
     let state = vendetta_protocol::state_directory();
-    crate::people::sandboxes::configured(&settings, &state)
+    vendetta_people::people::sandboxes::configured(&settings, &state)
         .into_iter()
         .find(|sandbox| {
             sandbox.name == schedule.tmux_session
@@ -943,19 +953,19 @@ fn dispatch_declared_sandbox(
 }
 
 fn dispatch_target(
-    host: &Arc<crate::terminals::terminal::Terminals>,
+    host: &Arc<vendetta_agents::terminals::terminal::Terminals>,
     schedule: &Schedule,
 ) -> Result<Value> {
     if !guard(schedule)? {
         return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
     }
     validate_prompt(&schedule.prompt)?;
-    let Some(provider) = crate::agents::harness::registry::id_of(&schedule.provider) else {
+    let Some(provider) = vendetta_base::harnesses::id_of(&schedule.provider) else {
         bail!("Unknown schedule provider: {}", schedule.provider);
     };
     if let Some(id) = &schedule.session_id {
         ensure!(
-            crate::agents::harness::safe_session_id(id),
+            vendetta_agents::agents::harness::safe_session_id(id),
             "Existing mode requires a safe, nonempty exact session ID"
         );
     } else {
@@ -967,7 +977,7 @@ fn dispatch_target(
     let mut control = crate::projects::handle::open(host.clone(), Open::default());
     let before = agents(&mut *control)?;
     if schedule.master {
-        let config = crate::config::load_current()?;
+        let config = vendetta_base::config::load_current()?;
         if let Some(master) = unique_master(&before, master_of(&config))? {
             ensure!(
                 master["provider"].as_str() == Some(schedule.provider.as_str())
@@ -999,7 +1009,7 @@ fn dispatch_target(
         schedule.provider
     );
     ensure!(
-        crate::agents::harness::capabilities(provider).launchable,
+        vendetta_agents::agents::harness::capabilities(provider).launchable,
         "Provider {} is supported only for an exact live session, not scheduled startup",
         schedule.provider
     );
@@ -1022,7 +1032,7 @@ fn dispatch_target(
     // is allowed in existing mode: a harness resumes the exact validated file.
     let saved = saved_session(schedule)?;
     let arguments = match (&saved, schedule.session_id.as_deref()) {
-        (Some(file), Some(id)) => crate::agents::harnesses::resume(
+        (Some(file), Some(id)) => vendetta_agents::agents::harnesses::resume(
             provider,
             id,
             file.to_str().context("Non-UTF8 session file")?,
@@ -1053,11 +1063,11 @@ fn dispatch_target(
     }
     .map_err(|error| uncertain(error, startup_receipt.clone()))?;
     // What started it is not worth failing the run.
-    let origin = crate::agents::launch::Origin {
+    let origin = vendetta_agents::agents::launch::Origin {
         agent: None,
         schedule: Some(schedule.id.clone()),
     };
-    let _ = crate::agents::launch::record_origin(&**host, &launch, &origin);
+    let _ = vendetta_agents::agents::launch::record_origin(&**host, &launch, &origin);
     startup_receipt["target"] = json!(launch.target);
     startup_receipt["server_key"] = json!(launch.server_key);
     startup_receipt["launch_token"] = json!(launch.launch_token);
@@ -1151,7 +1161,7 @@ fn await_startup(
                     // or gone: nothing was sent, so list again.
                     Err(error)
                         if error
-                            .downcast_ref::<crate::agents::handle::Stale>()
+                            .downcast_ref::<vendetta_agents::agents::handle::Stale>()
                             .is_some() =>
                     {
                         last_reason = "the launched process changed before it took input".into();

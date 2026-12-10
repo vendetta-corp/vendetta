@@ -6,7 +6,7 @@
 use anyhow::{Result, ensure};
 use std::path::PathBuf;
 
-pub(crate) use crate::base::settings::owner::DELEGABLE;
+use vendetta_base::settings::owner::DELEGABLE;
 use vendetta_protocol::rpc::owner::OwnerAgentsState;
 
 /// What `name` lets agents do in the owner's place, in one plain line.
@@ -69,7 +69,7 @@ fn state(configured: Vec<String>, confirmed: Vec<String>) -> OwnerAgentsState {
 }
 
 fn configured() -> Result<Vec<String>> {
-    Ok(crate::config::load_current()?.owner.agents_may)
+    Ok(vendetta_base::config::load_current()?.owner.agents_may)
 }
 
 /// The confirmed names still configured, dropping the rest from the owner's
@@ -177,7 +177,7 @@ pub(crate) fn allows(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::settings::owner::{Settings, validate};
+    use vendetta_base::settings::owner::{Settings, validate};
 
     #[test]
     fn only_delegable_names_once_each() {

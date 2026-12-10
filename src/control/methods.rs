@@ -1,12 +1,13 @@
 //! Exact agent control: the worker's agent, history, schedule, team, and overview methods.
 
-use crate::{
-    agents::discovery::{self, Agent, Discovered, Monitor, State},
-    agents::history,
-    agents::owner::{Owner, Refusal},
-    agents::transcripts,
-    terminals::terminal::{Input, LaunchDestination, Pane, Terminal, TerminalRef},
-};
+use vendetta_agents::agents::discovery::{self, Agent, Discovered, Monitor, State};
+
+use vendetta_agents::agents::history;
+
+use vendetta_agents::agents::owner::{Owner, Refusal};
+
+use vendetta_agents::agents::transcripts;
+
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -17,8 +18,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_agents::terminals::terminal::{Input, LaunchDestination, Pane, Terminal, TerminalRef};
 
-pub(crate) use crate::agents::handle::{MASTER, SharedScan, Stale, quits};
+use vendetta_agents::agents::handle::{MASTER, SharedScan, Stale, quits};
 pub(crate) use vendetta_protocol::{
     InputBlockReason, conversation_key, process_identity, process_key, serialized_key,
 };
@@ -47,7 +49,8 @@ struct Identity {
 pub(super) fn process_gone(key: &str) -> Result<(bool, bool)> {
     if let Some((sandbox, _)) = vendetta_protocol::sandbox_identity(key) {
         let state = vendetta_protocol::state_directory();
-        let recorded = crate::people::sandboxes::projects::read(&state)?.contains_key(sandbox);
+        let recorded =
+            vendetta_people::people::sandboxes::projects::read(&state)?.contains_key(sandbox);
         return Ok((!recorded, !recorded));
     }
     let Some((boot, _, pid, start)) = process_identity(key) else {
@@ -230,7 +233,7 @@ impl Scans for SharedScan {
     }
 }
 pub(crate) struct Control {
-    terminals: Arc<crate::terminals::terminal::Terminals>,
+    terminals: Arc<vendetta_agents::terminals::terminal::Terminals>,
     monitor: Monitor,
     /// Agents of the last snapshot that no pane holds.
     unplaced: Vec<Discovered>,
@@ -262,23 +265,23 @@ pub(crate) struct Control {
     /// Whether the supervised caller relays the owner's own decisions
     /// (`approves_secrets`: the app, Telegram, Discord), checked per call.
     relays_owner: Option<std::sync::Arc<dyn Fn() -> bool + std::marker::Send + Sync>>,
-    /// Who the owner is on this control (`crate::agents::owner`).
+    /// Who the owner is on this control (`vendetta_agents::agents::owner`).
     owner: Option<Owner>,
     /// The connected process, for a socket client.
     peer: Option<u32>,
     /// The worker's manager relay, whose team updates keep a turn quiet.
     relay: bool,
     /// Where accepted prompts are tracked until read or dropped.
-    prompts: Option<std::sync::Arc<std::sync::Mutex<crate::agents::prompts::Prompts>>>,
+    prompts: Option<std::sync::Arc<std::sync::Mutex<vendetta_agents::agents::prompts::Prompts>>>,
     /// What Vendetta sends in its own name (a brief, a team change or
     /// update), while it sends it.
-    sending_as: Option<crate::agents::prompts::Origin>,
+    sending_as: Option<vendetta_agents::agents::prompts::Origin>,
     /// The manager the worker's reconciler starts an agent for.
     creating_for: Option<String>,
     /// How what Vendetta sends in its own name names its session.
     naming: Option<vendetta_harness::native::Naming>,
     /// This connection's handles for sandbox agents and entries.
-    sandbox_handles: crate::people::sandboxes::route::Handles,
+    sandbox_handles: vendetta_people::people::sandboxes::route::Handles,
     /// How deep in its own calls this control is: only a caller's own call,
     /// at depth 0, reaches sandboxes; the host's calls for it stay local.
     depth: u32,
@@ -289,9 +292,9 @@ pub(crate) struct Control {
     sandbox_link: bool,
     /// The person another worker's link speaks for, while it sends a prompt
     /// across a share: every prompt it sends is theirs.
-    person: Option<crate::agents::prompts::Origin>,
+    person: Option<vendetta_agents::agents::prompts::Origin>,
     /// This connection's handles for what other people share.
-    peer_handles: crate::people::peers::route::Handles,
+    peer_handles: vendetta_people::people::peers::route::Handles,
     /// Handles for other workers' agents and entries, through the coordinator.
     fleet_handles: crate::worker::fleet::Handles,
     /// Never reach other people: a link's own control, which answers them.
@@ -328,8 +331,8 @@ pub(crate) fn decode_image(mime_type: &str, data: &str) -> Result<vendetta_media
 
 /// Who may say they sent a prompt in the owner's place, and what they may
 /// call themselves: a schedule or dictation, a short single-line name.
-fn claimed_origin(origin: &crate::agents::prompts::Origin) -> Result<()> {
-    use crate::agents::prompts::OriginKind;
+fn claimed_origin(origin: &vendetta_agents::agents::prompts::Origin) -> Result<()> {
+    use vendetta_agents::agents::prompts::OriginKind;
     ensure!(
         matches!(origin.kind, OriginKind::Schedule | OriginKind::Dictation)
             && origin.conversation_key.is_none()
@@ -366,7 +369,7 @@ struct Ended(u64);
 
 impl Drop for Ended {
     fn drop(&mut self) {
-        crate::agents::held::end(self.0);
+        vendetta_agents::agents::held::end(self.0);
     }
 }
 
@@ -384,7 +387,7 @@ struct HeldBrief {
 }
 
 /// A launch's server key and pane, where its agent is listed.
-fn launch_pane(receipt: &crate::terminals::terminal::LaunchReceipt) -> (String, String) {
+fn launch_pane(receipt: &vendetta_agents::terminals::terminal::LaunchReceipt) -> (String, String) {
     let location = receipt.location();
     let pane = location
         .target
@@ -418,7 +421,11 @@ fn unlisted<'a>(keys: &'a [String], live: &Value, history: &Value) -> Option<&'a
 
 /// Each conversation as a manager's brief lists it, from `list_agents` and
 /// `list_history` results; `unknown` when neither has it.
-fn known(keys: &[String], live: &Value, history: &Value) -> Vec<crate::agents::teams::Listed> {
+fn known(
+    keys: &[String],
+    live: &Value,
+    history: &Value,
+) -> Vec<vendetta_agents::agents::teams::Listed> {
     let known = listings(live, history);
     keys.iter()
         .map(|key| {
@@ -431,7 +438,7 @@ fn known(keys: &[String], live: &Value, history: &Value) -> Vec<crate::agents::t
                     .unwrap_or_default()
                     .to_owned()
             };
-            crate::agents::teams::Listed {
+            vendetta_agents::agents::teams::Listed {
                 key: key.clone(),
                 title: text("title"),
                 project: text("project"),
@@ -473,9 +480,9 @@ fn conversation_of(key: &str, entries: &Value) -> Option<Result<String>> {
 /// An agent's or a history entry's place in a team, by its conversation,
 /// and whether it is muted or kept.
 fn place(
-    teams: &crate::agents::teams::Teams,
-    mutes: &crate::agents::mutes::Mutes,
-    kept: &crate::agents::kept::Kept,
+    teams: &vendetta_agents::agents::teams::Teams,
+    mutes: &vendetta_agents::agents::mutes::Mutes,
+    kept: &vendetta_agents::agents::kept::Kept,
     value: &mut Value,
 ) {
     let key = value["conversation_key"]
@@ -483,11 +490,11 @@ fn place(
         .unwrap_or_default()
         .to_owned();
     let process = value["process_key"].as_str().unwrap_or_default().to_owned();
-    let muted = crate::agents::mutes::muted(mutes, &key, &process);
+    let muted = vendetta_agents::agents::mutes::muted(mutes, &key, &process);
     value["manager"] = json!(teams.is_manager(&key));
     value["managers"] = json!(teams.managers_of(&key));
     value["muted"] = json!(muted);
-    value["kept"] = json!(crate::agents::kept::is_kept(kept, &key, &process));
+    value["kept"] = json!(vendetta_agents::agents::kept::is_kept(kept, &key, &process));
 }
 
 /// The longest display name `create_agent` passes to a harness at launch.
@@ -500,7 +507,7 @@ fn name_arguments(provider: &str, name: Option<&str>) -> Result<Vec<String>> {
         return Ok(Vec::new());
     };
     ensure!(
-        crate::agents::harness::capabilities(provider).names_at_launch,
+        vendetta_agents::agents::harness::capabilities(provider).names_at_launch,
         "{provider} takes no name at launch"
     );
     ensure!(
@@ -510,11 +517,11 @@ fn name_arguments(provider: &str, name: Option<&str>) -> Result<Vec<String>> {
             && !name.chars().any(char::is_control),
         "name must be 1 to {MAX_AGENT_NAME} characters on one line"
     );
-    crate::agents::harnesses::name_arguments(provider, name)
+    vendetta_agents::agents::harnesses::name_arguments(provider, name)
 }
 
 impl Control {
-    pub(crate) fn new(terminals: Arc<crate::terminals::terminal::Terminals>) -> Self {
+    pub(crate) fn new(terminals: Arc<vendetta_agents::terminals::terminal::Terminals>) -> Self {
         let namespace = format!(
             "{}-{}",
             std::process::id(),
@@ -547,7 +554,7 @@ impl Control {
             owner: None,
             peer: None,
             relay: false,
-            prompts: crate::agents::prompts::installed(),
+            prompts: vendetta_agents::agents::prompts::installed(),
             sending_as: None,
             creating_for: None,
             naming: None,
@@ -599,7 +606,8 @@ impl Control {
     pub(crate) fn origin_for_sandbox(&mut self, claimed: Option<Value>) -> Result<Value> {
         let claimed = match claimed.filter(|claim| !claim.is_null()) {
             Some(claim) => {
-                let origin: crate::agents::prompts::Origin = serde_json::from_value(claim)?;
+                let origin: vendetta_agents::agents::prompts::Origin =
+                    serde_json::from_value(claim)?;
                 if !self.relays_decided_origins() {
                     claimed_origin(&origin)?;
                 }
@@ -638,7 +646,7 @@ impl Control {
 
     /// Who the prompts this control sends from now on come from: a person
     /// across a share, as the link's uid names them; `None` again after.
-    pub(crate) fn speak_for(&mut self, person: Option<crate::agents::prompts::Origin>) {
+    pub(crate) fn speak_for(&mut self, person: Option<vendetta_agents::agents::prompts::Origin>) {
         self.person = person;
     }
 
@@ -666,19 +674,22 @@ impl Control {
         self.peer.is_some() && !self.supervised_caller() && self.launcher().is_some()
     }
 
-    pub(crate) fn sandbox_handles(&self) -> &crate::people::sandboxes::route::Handles {
+    pub(crate) fn sandbox_handles(&self) -> &vendetta_people::people::sandboxes::route::Handles {
         &self.sandbox_handles
     }
 
     pub(crate) fn sandbox_handle(
         &mut self,
-        target: crate::people::sandboxes::route::Target,
+        target: vendetta_people::people::sandboxes::route::Target,
     ) -> String {
         let namespace = self.namespace.clone();
         self.sandbox_handles.handle(&namespace, target)
     }
 
-    pub(crate) fn peer_handle(&mut self, target: crate::people::peers::route::Target) -> String {
+    pub(crate) fn peer_handle(
+        &mut self,
+        target: vendetta_people::people::peers::route::Target,
+    ) -> String {
         let namespace = self.namespace.clone();
         self.peer_handles.handle(&namespace, target)
     }
@@ -691,7 +702,7 @@ impl Control {
         self.fleet_handles.get(id).cloned()
     }
 
-    pub(crate) fn peer_handles(&self) -> &crate::people::peers::route::Handles {
+    pub(crate) fn peer_handles(&self) -> &vendetta_people::people::peers::route::Handles {
         &self.peer_handles
     }
 
@@ -724,7 +735,7 @@ impl Control {
         self.recent.as_ref().map(|scan| scan.processes.clone())
     }
 
-    /// See [`crate::agents::discovery::Monitor::reuse_table`]: for the
+    /// See [`vendetta_agents::agents::discovery::Monitor::reuse_table`]: for the
     /// watcher's passes that a changed status record alone asked for.
     pub(crate) fn reuse_process_table(&mut self, within: Option<std::time::Duration>) {
         self.monitor.reuse_table(within);
@@ -747,7 +758,7 @@ impl Control {
         self.terminals
             .place(
                 cwd,
-                crate::terminals::terminal::LaunchDestination::New { name: project },
+                vendetta_agents::terminals::terminal::LaunchDestination::New { name: project },
                 command,
             )
             .map(drop)
@@ -755,9 +766,9 @@ impl Control {
 
     pub(crate) fn carry_out_deletion(
         &self,
-        plan: &crate::agents::deletion::Deletion,
+        plan: &vendetta_agents::agents::deletion::Deletion,
     ) -> Result<()> {
-        crate::agents::deletion::carry_out(plan, &self.terminals, self.caller())
+        vendetta_agents::agents::deletion::carry_out(plan, &self.terminals, self.caller())
     }
 
     /// Let plugin processes supervised by this worker use the plugin-only
@@ -799,7 +810,7 @@ impl Control {
         if !self.relay
             && let Ok((_, _, conversation, _)) = self.message_target(id)
         {
-            crate::agents::relay::end_quiet(&conversation);
+            vendetta_agents::agents::relay::end_quiet(&conversation);
         }
     }
 
@@ -812,16 +823,16 @@ impl Control {
     /// Track what becomes of the prompts `send_message` accepts.
     pub(crate) fn prompts(
         mut self,
-        prompts: std::sync::Arc<std::sync::Mutex<crate::agents::prompts::Prompts>>,
+        prompts: std::sync::Arc<std::sync::Mutex<vendetta_agents::agents::prompts::Prompts>>,
     ) -> Self {
         self.prompts = Some(prompts);
         self
     }
 
     /// The agent an accepted prompt went to.
-    fn prompt_target(&self, id: &str) -> Option<crate::agents::prompts::Target> {
+    fn prompt_target(&self, id: &str) -> Option<vendetta_agents::agents::prompts::Target> {
         let identity = self.agents.get(id)?;
-        Some(crate::agents::prompts::Target {
+        Some(vendetta_agents::agents::prompts::Target {
             boot: identity.boot.clone(),
             provider: identity.provider.clone(),
             pid: identity.pid,
@@ -844,23 +855,28 @@ impl Control {
         &self,
         receipt: &mut vendetta_protocol::rpc::conversation::Sent,
         sent: Option<(
-            crate::agents::prompts::Target,
-            crate::agents::prompts::Origin,
+            vendetta_agents::agents::prompts::Target,
+            vendetta_agents::agents::prompts::Origin,
         )>,
         text: &str,
-        delivery: crate::agents::prompts::Delivery,
-        watch: Option<crate::agents::prompts::Watch>,
+        delivery: vendetta_agents::agents::prompts::Delivery,
+        watch: Option<vendetta_agents::agents::prompts::Watch>,
     ) {
         let Some((target, origin)) = sent else {
             return;
         };
         let Some(prompts) = &self.prompts else {
-            if origin.kind != crate::agents::prompts::OriginKind::Owner {
-                crate::agents::prompts::record_elsewhere(&target.conversation_key, text, &origin);
+            if origin.kind != vendetta_agents::agents::prompts::OriginKind::Owner {
+                vendetta_agents::agents::prompts::record_elsewhere(
+                    &target.conversation_key,
+                    text,
+                    &origin,
+                );
             }
             return;
         };
-        let followed = delivery != crate::agents::prompts::Delivery::Waiting || watch.is_some();
+        let followed =
+            delivery != vendetta_agents::agents::prompts::Delivery::Waiting || watch.is_some();
         let id = prompts.lock().unwrap().track(
             target,
             followed.then_some(delivery),
@@ -880,9 +896,9 @@ impl Control {
     /// is, else the owner.
     fn prompt_origin(
         &mut self,
-        claimed: Option<crate::agents::prompts::Origin>,
-    ) -> crate::agents::prompts::Origin {
-        use crate::agents::prompts::{Origin, OriginKind};
+        claimed: Option<vendetta_agents::agents::prompts::Origin>,
+    ) -> vendetta_agents::agents::prompts::Origin {
+        use vendetta_agents::agents::prompts::{Origin, OriginKind};
         if let Some(origin) = &self.person {
             return origin.clone();
         }
@@ -1022,7 +1038,7 @@ impl Control {
         eprintln!(
             "Owner: {title} ({key}) called {name} in the owner's place, as [owner] agents_may lets it"
         );
-        crate::agents::annotations::worker_note(
+        vendetta_agents::agents::annotations::worker_note(
             key,
             &format!("Called {name} in your place, as [owner] agents_may lets agents"),
         );
@@ -1040,13 +1056,13 @@ impl Control {
     fn require_kept_deletion(
         &self,
         name: &str,
-        plan: &crate::agents::deletion::Deletion,
+        plan: &vendetta_agents::agents::deletion::Deletion,
     ) -> Result<()> {
         if !self.supervised_caller() || self.relays_owner.as_ref().is_some_and(|check| check()) {
             return Ok(());
         }
         ensure!(
-            !crate::agents::deletion::holds_kept(plan)?,
+            !vendetta_agents::agents::deletion::holds_kept(plan)?,
             "owner_only: {name}: the owner keeps this conversation; only they delete it, \
              from the chooser or the Vendetta app, Telegram, or Discord"
         );
@@ -1078,10 +1094,10 @@ impl Control {
         self.terminals.observe_master_start(&server, &panes);
         let master = self.master_project();
         for pane in &mut panes {
-            crate::agents::screen_prompts::apply(pane, &*self.terminals);
+            vendetta_agents::agents::screen_prompts::apply(pane, &*self.terminals);
             let project = pane.project().to_owned();
             for agent in &mut pane.agents {
-                if crate::agents::master_start::is_master(master, &project, &agent.cwd) {
+                if vendetta_agents::agents::master_start::is_master(master, &project, &agent.cwd) {
                     agent.title = MASTER.into();
                 }
             }
@@ -1103,7 +1119,7 @@ impl Control {
 
     /// The project that holds the Master on this tmux server, if one does.
     pub(crate) fn master_project(&self) -> Option<&'static str> {
-        crate::agents::master_start::project(self.terminals.socket())
+        vendetta_agents::agents::master_start::project(self.terminals.socket())
             .ok()
             .flatten()
     }
@@ -1122,24 +1138,28 @@ impl Control {
             .flat_map(|pane| &pane.agents)
             .any(|agent| {
                 vendetta_protocol::is_master_directory(&agent.cwd)
-                    && crate::agents::names::key(&agent.provider, agent.pid, &agent.session_id)
-                        == key
+                    && vendetta_agents::agents::names::key(
+                        &agent.provider,
+                        agent.pid,
+                        &agent.session_id,
+                    ) == key
             });
         let of_master = |entry: &history::Entry| {
-            crate::agents::master_start::is_master(master, &entry.project, &entry.cwd)
+            vendetta_agents::agents::master_start::is_master(master, &entry.project, &entry.cwd)
         };
         Ok(live
             || history::refresh(&panes, &self.unplaced, 2000)
                 .iter()
                 .any(|entry| {
-                    of_master(entry) && crate::agents::lifecycle::conversation(entry) == key
+                    of_master(entry)
+                        && vendetta_agents::agents::lifecycle::conversation(entry) == key
                 })
             || history::recorded(key).iter().any(of_master))
     }
 
     /// Each conversation as a manager's brief lists it, from the live agents
     /// and the history; refuses one Vendetta does not know.
-    fn listed(&mut self, keys: &[String]) -> Result<Vec<crate::agents::teams::Listed>> {
+    fn listed(&mut self, keys: &[String]) -> Result<Vec<vendetta_agents::agents::teams::Listed>> {
         let live = self.listed_with_fleet("list_agents", json!({}))?;
         let history = self.listed_with_fleet("list_history", json!({"limit": 2000}))?;
         if let Some(unknown) = unlisted(keys, &live, &history) {
@@ -1150,7 +1170,7 @@ impl Control {
 
     /// Each conversation as a manager's brief lists it; `unknown` when
     /// neither the live agents nor the history has it, or they cannot be read.
-    fn known(&mut self, keys: &[String]) -> Vec<crate::agents::teams::Listed> {
+    fn known(&mut self, keys: &[String]) -> Vec<vendetta_agents::agents::teams::Listed> {
         let live = self
             .listed_with_fleet("list_agents", json!({}))
             .unwrap_or_default();
@@ -1162,8 +1182,8 @@ impl Control {
 
     /// The managers whose teams `key` is in, as a brief names them, and
     /// whether `key` is muted: then its replies reach them, not the owner.
-    fn above(&mut self, key: &str) -> Option<(Vec<crate::agents::teams::Listed>, bool)> {
-        let managers: Vec<String> = crate::agents::teams::current()
+    fn above(&mut self, key: &str) -> Option<(Vec<vendetta_agents::agents::teams::Listed>, bool)> {
+        let managers: Vec<String> = vendetta_agents::agents::teams::current()
             .managers_of(key)
             .into_iter()
             .map(str::to_owned)
@@ -1171,7 +1191,7 @@ impl Control {
         if managers.is_empty() {
             return None;
         }
-        let muted = crate::agents::mutes::current().contains(key);
+        let muted = vendetta_agents::agents::mutes::current().contains(key);
         Some((self.known(&managers), muted))
     }
 
@@ -1274,7 +1294,7 @@ impl Control {
         if caller == Some(manager) {
             return;
         }
-        let change = crate::agents::teams::Change::started(manager, key);
+        let change = vendetta_agents::agents::teams::Change::started(manager, key);
         let listed = self.known(&[manager.to_owned(), key.to_owned()]);
         let _ = self.joined(manager, listed, &change, caller);
     }
@@ -1292,8 +1312,8 @@ impl Control {
     /// Sends `text` to the listed agent `id` as the worker, named `name`,
     /// through `send_message`'s guards: a project file agent's brief.
     pub(crate) fn send_as_worker(&mut self, id: &str, text: &str, name: &str) -> Result<Value> {
-        self.sending_as = Some(crate::agents::prompts::Origin::of(
-            crate::agents::prompts::OriginKind::Worker,
+        self.sending_as = Some(vendetta_agents::agents::prompts::Origin::of(
+            vendetta_agents::agents::prompts::OriginKind::Worker,
             Some(name.to_owned()),
         ));
         let sent = self.call(
@@ -1313,8 +1333,8 @@ impl Control {
         label: &str,
         require_idle: bool,
     ) -> Result<Value> {
-        self.sending_as = Some(crate::agents::prompts::Origin::of(
-            crate::agents::prompts::OriginKind::Plugin,
+        self.sending_as = Some(vendetta_agents::agents::prompts::Origin::of(
+            vendetta_agents::agents::prompts::OriginKind::Plugin,
             Some(label.to_owned()),
         ));
         let sent = self.call(
@@ -1329,8 +1349,8 @@ impl Control {
     /// `send_message`'s guards: the reason it was not taken, or `None`.
     pub(crate) fn tell_master(&mut self, text: &str, name: &str) -> Option<String> {
         // Another worker runs the Master: the prompt goes there.
-        if let crate::base::enrollment::MasterPlace::Elsewhere(_) =
-            crate::base::enrollment::master_place()
+        if let vendetta_base::enrollment::MasterPlace::Elsewhere(_) =
+            vendetta_base::enrollment::master_place()
         {
             return match crate::worker::fleet::master_call(
                 "master_feed",
@@ -1376,7 +1396,7 @@ impl Control {
     ) -> Option<String> {
         // A manager on another worker: that worker tells it, as its own.
         if vendetta_protocol::worker_identity(manager).is_some() {
-            return match crate::base::link::ask_coordinator(
+            return match vendetta_base::link::ask_coordinator(
                 "fleet_call",
                 json!({"key": manager, "history": false, "method": "team_update",
                        "params": {"manager": manager, "text": text, "update": update,
@@ -1396,8 +1416,8 @@ impl Control {
                     vendetta_harness::native::Naming::From(request.to_owned())
                 }),
         );
-        self.sending_as = Some(crate::agents::prompts::Origin::of(
-            crate::agents::prompts::OriginKind::Worker,
+        self.sending_as = Some(vendetta_agents::agents::prompts::Origin::of(
+            vendetta_agents::agents::prompts::OriginKind::Worker,
             Some(name.to_owned()),
         ));
         let result = (|| -> Result<Option<String>> {
@@ -1410,7 +1430,7 @@ impl Control {
             else {
                 // An idle-stopped declared manager starts again for its
                 // team's update, and gets it once it takes input.
-                if update && crate::agents::bindings::hold_for_wake(manager, text)? {
+                if update && vendetta_agents::agents::bindings::hold_for_wake(manager, text)? {
                     return Ok(None);
                 }
                 return Ok(Some("The manager is not running".into()));
@@ -1419,7 +1439,10 @@ impl Control {
             // Marked before sending, so the turn it starts cannot outrun it.
             if update && agent["state"] != "running" {
                 quiet = true;
-                crate::agents::relay::begin_quiet(manager, chrono::Utc::now().timestamp_millis());
+                vendetta_agents::agents::relay::begin_quiet(
+                    manager,
+                    chrono::Utc::now().timestamp_millis(),
+                );
             }
             let sent = self.call(
                 "send_message",
@@ -1436,7 +1459,7 @@ impl Control {
         self.naming = None;
         let refused = result.unwrap_or_else(|error| Some(format!("{error:#}")));
         if quiet && refused.is_some() {
-            crate::agents::relay::end_quiet(manager);
+            vendetta_agents::agents::relay::end_quiet(manager);
         }
         refused
     }
@@ -1448,11 +1471,13 @@ impl Control {
         use vendetta_harness::native::Naming;
         let conversation = self.message_target(id).ok()?.2;
         let waited = self.naming.is_none();
-        if waited && !crate::agents::teams::current().is_unnamed(&conversation) {
+        if waited && !vendetta_agents::agents::teams::current().is_unnamed(&conversation) {
             return None;
         }
         let naming = match self.naming.clone() {
-            _ if crate::agents::names::owner().contains_key(&conversation) => Naming::None,
+            _ if vendetta_agents::agents::names::owner().contains_key(&conversation) => {
+                Naming::None
+            }
             Some(naming) => naming,
             None => Naming::From(text.to_owned()),
         };
@@ -1470,18 +1495,18 @@ impl Control {
             return;
         };
         if named.waited {
-            let _ = crate::agents::teams::update(|teams| {
+            let _ = vendetta_agents::agents::teams::update(|teams| {
                 teams.set_unnamed(&named.conversation, false);
                 Ok(())
             });
         }
-        if !crate::agents::harness::capabilities(provider).has_mod
+        if !vendetta_agents::agents::harness::capabilities(provider).has_mod
             && let vendetta_harness::native::Naming::From(text) = &named.naming
         {
             let text = vendetta_protocol::sharing::without_sender(text);
-            let _ = crate::agents::names::request(
+            let _ = vendetta_agents::agents::names::request(
                 &named.conversation,
-                &crate::agents::names::from_request(text),
+                &vendetta_agents::agents::names::from_request(text),
             );
         }
     }
@@ -1489,14 +1514,14 @@ impl Control {
     /// Notes final replies of a muted member one of its managers read, so
     /// the relay does not tell that manager of them again.
     fn read_by_manager(&mut self, member: &str, anchors: impl Iterator<Item = String>) {
-        if !crate::agents::mutes::current().contains(member) {
+        if !vendetta_agents::agents::mutes::current().contains(member) {
             return;
         }
         let Some(caller) = self.launcher() else {
             return;
         };
-        if crate::agents::teams::current().manages(&caller, member) {
-            crate::agents::relay::read(&caller, member, anchors);
+        if vendetta_agents::agents::teams::current().manages(&caller, member) {
+            vendetta_agents::agents::relay::read(&caller, member, anchors);
         }
     }
 
@@ -1518,7 +1543,7 @@ impl Control {
         let Some(member) = member(agents) else {
             return;
         };
-        if !crate::agents::mutes::current().contains(&member) {
+        if !vendetta_agents::agents::mutes::current().contains(&member) {
             return;
         }
         let Some(launcher) = crate::worker::alerts::caller(
@@ -1529,8 +1554,8 @@ impl Control {
         ) else {
             return;
         };
-        if crate::agents::teams::current().manages(&launcher, &member) {
-            crate::agents::relay::read(&launcher, &member, anchors);
+        if vendetta_agents::agents::teams::current().manages(&launcher, &member) {
+            vendetta_agents::agents::relay::read(&launcher, &member, anchors);
         }
     }
 
@@ -1563,7 +1588,9 @@ impl Control {
                 let conversation = agent["conversation_key"].as_str().unwrap_or_default();
                 if !conversation.is_empty() && conversation != key {
                     let pair = [(key.clone(), conversation.to_owned())];
-                    if crate::agents::teams::update(|teams| Ok(teams.rename(&pair))).is_ok() {
+                    if vendetta_agents::agents::teams::update(|teams| Ok(teams.rename(&pair)))
+                        .is_ok()
+                    {
                         key = conversation.to_owned();
                     }
                 }
@@ -1606,7 +1633,7 @@ impl Control {
     /// the agent the pane shows.
     fn brief_manager(
         &mut self,
-        receipt: &crate::terminals::terminal::LaunchReceipt,
+        receipt: &vendetta_agents::terminals::terminal::LaunchReceipt,
         started: &str,
         project: &str,
         members: &[String],
@@ -1650,7 +1677,7 @@ impl Control {
     ) -> std::result::Result<(), String> {
         let above = self.above(key);
         let brief = self.listed(members).map(|listed| {
-            crate::agents::teams::brief(
+            vendetta_agents::agents::teams::brief(
                 project,
                 &listed,
                 task,
@@ -1665,7 +1692,7 @@ impl Control {
         if told.is_ok() {
             // With no request, the owner's first prompt names it.
             let unnamed = task.is_none_or(|task| task.trim().is_empty());
-            let _ = crate::agents::teams::update(|teams| {
+            let _ = vendetta_agents::agents::teams::update(|teams| {
                 teams.mark_briefed(key);
                 teams.set_unnamed(key, unnamed);
                 Ok(())
@@ -1681,7 +1708,10 @@ impl Control {
     /// refuses it, gets a note saying it was not sent.
     fn hold_brief(&mut self, mut brief: HeldBrief) {
         let terminals = self.terminals.clone();
-        let hold = crate::agents::held::begin(crate::agents::held::Kind::Brief, &brief.key);
+        let hold = vendetta_agents::agents::held::begin(
+            vendetta_agents::agents::held::Kind::Brief,
+            &brief.key,
+        );
         let spawned = thread::Builder::new()
             .name("held-brief".into())
             .spawn(move || {
@@ -1694,7 +1724,7 @@ impl Control {
                     let at = (brief.at.0.as_str(), brief.at.1.as_str());
                     let (key, ready) =
                         control.await_input(at, &brief.key, "manager", Duration::ZERO);
-                    crate::agents::held::rekey(hold, &key);
+                    vendetta_agents::agents::held::rekey(hold, &key);
                     brief.key = key;
                     if ready.is_err() {
                         thread::sleep(HELD_CHECK);
@@ -1711,13 +1741,13 @@ impl Control {
                     }
                 };
                 eprintln!("A new manager's brief was not sent: {why}");
-                crate::agents::annotations::worker_note(
+                vendetta_agents::agents::annotations::worker_note(
                     &brief.key,
                     &format!("Its brief was not sent: {why}"),
                 );
             });
         if let Err(error) = spawned {
-            crate::agents::held::end(hold);
+            vendetta_agents::agents::held::end(hold);
             eprintln!("A new manager's brief was not held: {error}");
         }
     }
@@ -1729,7 +1759,7 @@ impl Control {
     /// Its conversation key, and what became of the prompt. Never sent twice.
     fn first_prompt(
         &mut self,
-        receipt: &crate::terminals::terminal::LaunchReceipt,
+        receipt: &vendetta_agents::terminals::terminal::LaunchReceipt,
         started: &str,
         prompt: &str,
         provider: &str,
@@ -1774,7 +1804,8 @@ impl Control {
         let terminals = self.terminals.clone();
         let key = started.to_owned();
         let prompt = prompt.to_owned();
-        let hold = crate::agents::held::begin(crate::agents::held::Kind::Prompt, &key);
+        let hold =
+            vendetta_agents::agents::held::begin(vendetta_agents::agents::held::Kind::Prompt, &key);
         let spawned = thread::Builder::new()
             .name("first-prompt".into())
             .spawn(move || {
@@ -1788,7 +1819,7 @@ impl Control {
                     let delivered =
                         control.deliver_first(&key, pane, Some(&prompt), &images, Duration::ZERO);
                     if let Some(conversation) = &delivered.conversation_key {
-                        crate::agents::held::rekey(hold, conversation);
+                        vendetta_agents::agents::held::rekey(hold, conversation);
                     }
                     let why = match delivered.outcome {
                         FirstOutcome::Sent | FirstOutcome::Ready => return,
@@ -1802,7 +1833,7 @@ impl Control {
                     };
                     let conversation = delivered.conversation_key.unwrap_or(key);
                     eprintln!("A new agent's first message was not sent: {why}");
-                    crate::agents::annotations::worker_note(
+                    vendetta_agents::agents::annotations::worker_note(
                         &conversation,
                         &format!("Its first message was not sent: {why}"),
                     );
@@ -1810,7 +1841,7 @@ impl Control {
                 }
             });
         if let Err(error) = spawned {
-            crate::agents::held::end(hold);
+            vendetta_agents::agents::held::end(hold);
             eprintln!("A new agent's first message was not held: {error}");
         }
     }
@@ -1826,24 +1857,27 @@ impl Control {
         images: &[vendetta_media::Image],
     ) -> std::result::Result<(), String> {
         let prompt = &workflows::with_preamble(self, id, prompt);
-        let sent =
-            if images.is_empty() || crate::agents::harness::capabilities(provider).native_images {
-                if images.is_empty() {
-                    self.call(
-                        "send_message",
-                        json!({"id": id, "text": prompt, "require_idle": false}),
-                    )
-                } else {
-                    self.send_image(id, images, prompt)
-                }
+        let sent = if images.is_empty()
+            || vendetta_agents::agents::harness::capabilities(provider).native_images
+        {
+            if images.is_empty() {
+                self.call(
+                    "send_message",
+                    json!({"id": id, "text": prompt, "require_idle": false}),
+                )
             } else {
-                crate::people::sandboxes::inside::photo_prompt(images, prompt).and_then(|prompt| {
+                self.send_image(id, images, prompt)
+            }
+        } else {
+            vendetta_people::people::sandboxes::inside::photo_prompt(images, prompt).and_then(
+                |prompt| {
                     self.call(
                         "send_message",
                         json!({"id": id, "text": prompt, "require_idle": false}),
                     )
-                })
-            };
+                },
+            )
+        };
         sent.map_err(|error| format!("{error:#}")).and_then(|sent| {
             if sent["submitted"] == true {
                 Ok(())
@@ -1929,23 +1963,25 @@ impl Control {
                             let default;
                             let provider = match agent["provider"]
                                 .as_str()
-                                .and_then(crate::agents::harness::registry::id_of)
+                                .and_then(vendetta_base::harnesses::id_of)
                             {
                                 Some(provider) => provider,
-                                None => match crate::agents::harnesses::default_provider() {
-                                    Ok(provider) => {
-                                        default = provider;
-                                        &default
+                                None => {
+                                    match vendetta_agents::agents::harnesses::default_provider() {
+                                        Ok(provider) => {
+                                            default = provider;
+                                            &default
+                                        }
+                                        Err(why) => {
+                                            let why = format!("{why:#}");
+                                            return done(
+                                                FirstOutcome::Refused,
+                                                Some(why),
+                                                conversation,
+                                            );
+                                        }
                                     }
-                                    Err(why) => {
-                                        let why = format!("{why:#}");
-                                        return done(
-                                            FirstOutcome::Refused,
-                                            Some(why),
-                                            conversation,
-                                        );
-                                    }
-                                },
+                                }
                             };
                             let text = prompt.unwrap_or_default();
                             if text.is_empty() && images.is_empty() {
@@ -1995,7 +2031,7 @@ impl Control {
 
     /// A manager's team as `vendetta agent team` shows it.
     fn team(&mut self, manager: &str) -> Result<vendetta_protocol::rpc::teams::TeamView> {
-        let teams = crate::agents::teams::current();
+        let teams = vendetta_agents::agents::teams::current();
         // A process key its team moved on from, once the provider named the
         // conversation, still names the same manager.
         let current = (!teams.is_manager(manager))
@@ -2025,9 +2061,9 @@ impl Control {
                     json!({"conversation_key": key, "state": "unknown",
                         "manager": teams.is_manager(key),
                         "managers": teams.managers_of(key),
-                        "muted": crate::agents::mutes::current().contains(key),
-                        "kept": crate::agents::kept::current().contains(key),
-                        "ephemeral": crate::agents::kept::EPHEMERAL.current().contains(key)})
+                        "muted": vendetta_agents::agents::mutes::current().contains(key),
+                        "kept": vendetta_agents::agents::kept::current().contains(key),
+                        "ephemeral": vendetta_agents::agents::kept::EPHEMERAL.current().contains(key)})
                 })
         };
         Ok(vendetta_protocol::rpc::teams::TeamView {
@@ -2049,7 +2085,8 @@ impl Control {
         everyone.extend(members.iter().cloned());
         self.check_team_call(&everyone)?;
         let listed = self.listed(&everyone)?;
-        let change = crate::agents::teams::update(|teams| teams.assign(manager, members))?;
+        let change =
+            vendetta_agents::agents::teams::update(|teams| teams.assign(manager, members))?;
         self.joined(manager, listed, &change, caller)
     }
 
@@ -2059,12 +2096,12 @@ impl Control {
     fn joined(
         &mut self,
         manager: &str,
-        mut listed: Vec<crate::agents::teams::Listed>,
-        change: &crate::agents::teams::Change,
+        mut listed: Vec<vendetta_agents::agents::teams::Listed>,
+        change: &vendetta_agents::agents::teams::Change,
         caller: Option<&str>,
     ) -> Result<Value> {
         let lead = listed.remove(0);
-        let joined: Vec<crate::agents::teams::Listed> = listed
+        let joined: Vec<vendetta_agents::agents::teams::Listed> = listed
             .into_iter()
             .filter(|member| change.joined.contains(&member.key))
             .collect();
@@ -2075,21 +2112,23 @@ impl Control {
         });
         // A briefed manager that joined is told who leads it now.
         let keys: Vec<String> = joined.iter().map(|member| member.key.clone()).collect();
-        let teams = crate::agents::teams::current();
+        let teams = vendetta_agents::agents::teams::current();
         self.tell_members(&mut result, &keys, caller, |key, muted| {
-            crate::agents::teams::joined(&lead, muted, teams.managers_of(key).len() > 1)
+            vendetta_agents::agents::teams::joined(&lead, muted, teams.managers_of(key).len() > 1)
         });
         if caller == Some(manager) || joined.is_empty() {
             return Ok(result);
         }
         // A manager that never took its brief gets it now, with its whole team.
         let text = if change.briefed {
-            crate::agents::teams::notice(&joined, &[])?
+            vendetta_agents::agents::teams::notice(&joined, &[])?
         } else {
-            let team = crate::agents::teams::current().members(manager).to_vec();
+            let team = vendetta_agents::agents::teams::current()
+                .members(manager)
+                .to_vec();
             let project = self.known(&[manager.to_owned()]).remove(0).project;
             let above = self.above(manager);
-            crate::agents::teams::brief(
+            vendetta_agents::agents::teams::brief(
                 &project,
                 &self.known(&team),
                 None,
@@ -2107,7 +2146,7 @@ impl Control {
             None => {
                 result["notified"] = json!(true);
                 if !change.briefed {
-                    let _ = crate::agents::teams::update(|teams| {
+                    let _ = vendetta_agents::agents::teams::update(|teams| {
                         teams.mark_briefed(manager);
                         Ok(())
                     });
@@ -2129,8 +2168,8 @@ impl Control {
         caller: Option<&str>,
         text: impl Fn(&str, bool) -> String,
     ) {
-        let teams = crate::agents::teams::current();
-        let mutes = crate::agents::mutes::current();
+        let teams = vendetta_agents::agents::teams::current();
+        let mutes = vendetta_agents::agents::mutes::current();
         let mut told = Vec::new();
         let mut errors = Vec::new();
         for key in keys {
@@ -2179,7 +2218,7 @@ impl Control {
             (None, Some(caller)) if !owner => Some(caller),
             (manager, _) => manager,
         };
-        let change = crate::agents::teams::update(|teams| {
+        let change = vendetta_agents::agents::teams::update(|teams| {
             if !owner && let Some(manager) = manager {
                 for key in keys {
                     ensure!(
@@ -2210,12 +2249,12 @@ impl Control {
     fn left(
         &mut self,
         result: &mut Value,
-        change: &crate::agents::teams::Change,
+        change: &vendetta_agents::agents::teams::Change,
         caller: Option<&str>,
     ) -> Result<()> {
         // A briefed manager that left a team is told where it reports now.
-        let teams = crate::agents::teams::current();
-        let mut formers: HashMap<String, crate::agents::teams::Listed> = HashMap::new();
+        let teams = vendetta_agents::agents::teams::current();
+        let mut formers: HashMap<String, vendetta_agents::agents::teams::Listed> = HashMap::new();
         for (key, former) in &change.left {
             if !teams.managers.get(key).is_some_and(|team| team.briefed) {
                 continue;
@@ -2228,7 +2267,7 @@ impl Control {
             let others = !teams.managers_of(key).is_empty();
             let mut told = json!({});
             self.tell_members(&mut told, std::slice::from_ref(key), caller, |_, muted| {
-                crate::agents::teams::left(&former, muted, others)
+                vendetta_agents::agents::teams::left(&former, muted, others)
             });
             for field in ["members_notified", "member_notice_error"] {
                 match (&mut result[field], told[field].take()) {
@@ -2264,7 +2303,10 @@ impl Control {
                 .map(|(key, _)| key.clone())
                 .collect();
             let left = self.known(&left);
-            match self.tell_manager(manager, &crate::agents::teams::notice(&[], &left)?) {
+            match self.tell_manager(
+                manager,
+                &vendetta_agents::agents::teams::notice(&[], &left)?,
+            ) {
                 None => told = true,
                 Some(reason) => errors.push(reason),
             }
@@ -2295,7 +2337,7 @@ impl Control {
         let mut listed = self.listed(&everyone)?;
         let member = listed.remove(0);
         let agent = vec![agent.to_owned()];
-        let (added, removed, changes) = crate::agents::teams::update(|teams| {
+        let (added, removed, changes) = vendetta_agents::agents::teams::update(|teams| {
             let had: Vec<String> = teams
                 .managers_of(&agent[0])
                 .into_iter()
@@ -2311,7 +2353,7 @@ impl Control {
                 .filter(|manager| !had.contains(manager))
                 .cloned()
                 .collect();
-            let mut left = crate::agents::teams::Change::default();
+            let mut left = vendetta_agents::agents::teams::Change::default();
             for manager in &removed {
                 left.left.extend(teams.release(&agent, Some(manager)).left);
             }
@@ -2324,7 +2366,7 @@ impl Control {
         let (left, joined) = changes;
         let mut result = json!({
             "agent": agent[0],
-            "managers": crate::agents::teams::current().managers_of(&agent[0]),
+            "managers": vendetta_agents::agents::teams::current().managers_of(&agent[0]),
             "added": added,
             "removed": removed,
             "notified": true,
@@ -2386,7 +2428,7 @@ impl Control {
             }
         }
         if let Some(caller) = self.launcher().filter(|_| !self.supervised_caller()) {
-            let teams = crate::agents::teams::current();
+            let teams = vendetta_agents::agents::teams::current();
             for key in &conversations {
                 ensure!(
                     teams.manages(&caller, key),
@@ -2396,8 +2438,8 @@ impl Control {
         } else {
             self.require_owner_or_worker("mute_agents")?;
         }
-        crate::agents::mutes::update(|mutes| {
-            crate::agents::mutes::set(mutes, &conversations, muted)
+        vendetta_agents::agents::mutes::update(|mutes| {
+            vendetta_agents::agents::mutes::set(mutes, &conversations, muted)
         })?;
         Ok(serde_json::to_value(
             vendetta_protocol::rpc::teams::Muted {
@@ -2434,7 +2476,7 @@ impl Control {
         };
         let live = self.call("list_agents", json!({}))?;
         let history = self.call("list_history", json!({"limit": 2000}))?;
-        let teams = crate::agents::teams::current();
+        let teams = vendetta_agents::agents::teams::current();
         // A conversation that never took a prompt is in no listing once it
         // ended, only in its team; one whose history entry is gone, only in
         // its chats.
@@ -2447,7 +2489,9 @@ impl Control {
             });
         let conversation = match conversation {
             Some(conversation) => conversation,
-            None if !crate::agents::lifecycle::orphaned(key)?.is_empty() => key.to_owned(),
+            None if !vendetta_agents::agents::lifecycle::orphaned(key)?.is_empty() => {
+                key.to_owned()
+            }
             None => bail!("Unknown agent {key}"),
         };
         if let Some(caller) = &caller {
@@ -2459,7 +2503,7 @@ impl Control {
                     "Another manager leads it too; release it from your team instead",
                 ));
             }
-            if crate::agents::bindings::is_declared(&conversation, "") {
+            if vendetta_agents::agents::bindings::is_declared(&conversation, "") {
                 return Ok(rejected(
                     "Its project's vendetta.toml declares it; only the owner deletes it",
                 ));
@@ -2474,7 +2518,7 @@ impl Control {
                 "It manages a team that still has members; delete or release them first"
             }));
         }
-        let kept = crate::agents::kept::checked().map_err(anyhow::Error::msg)?;
+        let kept = vendetta_agents::agents::kept::checked().map_err(anyhow::Error::msg)?;
         let mut processes = live["agents"]
             .as_array()
             .into_iter()
@@ -2482,7 +2526,7 @@ impl Control {
             .flatten()
             .filter(|entry| entry["conversation_key"] == conversation.as_str())
             .filter_map(|entry| entry["process_key"].as_str());
-        if crate::agents::kept::is_kept(&kept, &conversation, "")
+        if vendetta_agents::agents::kept::is_kept(&kept, &conversation, "")
             || processes.any(|process| kept.contains(process))
         {
             return Ok(rejected(if caller.is_some() {
@@ -2556,10 +2600,12 @@ impl Control {
         let entry = loop {
             let (entries, _, _) = self.auto_delete_view()?;
             let live = entries.iter().any(|entry| {
-                !entry.exited && crate::agents::lifecycle::conversation(entry) == conversation
+                !entry.exited
+                    && vendetta_agents::agents::lifecycle::conversation(entry) == conversation
             });
             let exited = entries.into_iter().find(|entry| {
-                entry.exited && crate::agents::lifecycle::conversation(entry) == conversation
+                entry.exited
+                    && vendetta_agents::agents::lifecycle::conversation(entry) == conversation
             });
             let mut found = exited.filter(|_| !live);
             if found.is_none() && !live {
@@ -2574,16 +2620,20 @@ impl Control {
                     // Its history entry is gone, aged out or deleted, but
                     // chats are still bound to it: they go as an exited
                     // conversation's do.
-                    let orphaned = crate::agents::lifecycle::orphaned(conversation)?;
+                    let orphaned = vendetta_agents::agents::lifecycle::orphaned(conversation)?;
                     if !orphaned.is_empty() {
-                        let plan = crate::agents::deletion::planned(
+                        let plan = vendetta_agents::agents::deletion::planned(
                             &self.terminals.server_key()?,
                             Vec::new(),
                             &[],
                             orphaned,
                         )?;
                         let topics = plan.entries.iter().map(|(_, bound)| bound.len()).sum();
-                        crate::agents::deletion::carry_out(&plan, &self.terminals, self.caller())?;
+                        vendetta_agents::agents::deletion::carry_out(
+                            &plan,
+                            &self.terminals,
+                            self.caller(),
+                        )?;
                         return Ok(Ok(topics));
                     }
                     let processes: Vec<String> = running
@@ -2591,7 +2641,10 @@ impl Control {
                         .filter_map(|agent| agent["process_key"].as_str())
                         .map(str::to_owned)
                         .collect();
-                    crate::agents::deletion::forget(&[conversation.to_owned()], &processes);
+                    vendetta_agents::agents::deletion::forget(
+                        &[conversation.to_owned()],
+                        &processes,
+                    );
                     return Ok(Ok(0));
                 }
                 if recorded.iter().all(|entry| entry.exited) {
@@ -2608,9 +2661,9 @@ impl Control {
             }
             std::thread::sleep(Duration::from_millis(250));
         };
-        let plan = crate::agents::deletion::exited(&self.terminals.server_key()?, entry)?;
+        let plan = vendetta_agents::agents::deletion::exited(&self.terminals.server_key()?, entry)?;
         let topics = plan.entries[0].1.len();
-        crate::agents::deletion::carry_out(&plan, &self.terminals, self.caller())?;
+        vendetta_agents::agents::deletion::carry_out(&plan, &self.terminals, self.caller())?;
         Ok(Ok(topics))
     }
 
@@ -2622,8 +2675,8 @@ impl Control {
     /// being ephemeral.
     fn keep(&mut self, keys: &[String], kept: bool) -> Result<Value> {
         let conversations = self.mark_owned(
-            &crate::agents::kept::KEPT,
-            &crate::agents::kept::EPHEMERAL,
+            &vendetta_agents::agents::kept::KEPT,
+            &vendetta_agents::agents::kept::EPHEMERAL,
             keys,
             kept,
             "keeps conversations",
@@ -2639,8 +2692,8 @@ impl Control {
     /// as `keep`, and making one ephemeral stops keeping it. Refuses the Master.
     fn ephemeral(&mut self, keys: &[String], ephemeral: bool) -> Result<Value> {
         let conversations = self.mark_owned(
-            &crate::agents::kept::EPHEMERAL,
-            &crate::agents::kept::KEPT,
+            &vendetta_agents::agents::kept::EPHEMERAL,
+            &vendetta_agents::agents::kept::KEPT,
             keys,
             ephemeral,
             "makes conversations ephemeral",
@@ -2659,8 +2712,8 @@ impl Control {
     /// their conversation keys.
     fn mark_owned(
         &mut self,
-        store: &crate::agents::kept::Store,
-        other: &crate::agents::kept::Store,
+        store: &vendetta_agents::agents::kept::Store,
+        other: &vendetta_agents::agents::kept::Store,
         keys: &[String],
         on: bool,
         what: &str,
@@ -2701,7 +2754,7 @@ impl Control {
                     .chain(history["entries"].as_array().into_iter().flatten())
                     .any(|entry| {
                         entry["conversation_key"] == conversation.as_str()
-                            && crate::agents::master_start::is_master(
+                            && vendetta_agents::agents::master_start::is_master(
                                 master,
                                 entry["project"].as_str().unwrap_or_default(),
                                 entry["cwd"].as_str().unwrap_or_default(),
@@ -2728,16 +2781,16 @@ impl Control {
             .filter_map(|value| value["process_key"].as_str().map(str::to_owned))
             .collect();
         store.update(|keys| {
-            crate::agents::kept::set(keys, &conversations, on)?;
+            vendetta_agents::agents::kept::set(keys, &conversations, on)?;
             if !on {
-                crate::agents::kept::set(keys, &processes, false)?;
+                vendetta_agents::agents::kept::set(keys, &processes, false)?;
             }
             Ok(())
         })?;
         if on {
             other.update(|keys| {
-                crate::agents::kept::set(keys, &conversations, false)?;
-                crate::agents::kept::set(keys, &processes, false)
+                vendetta_agents::agents::kept::set(keys, &conversations, false)?;
+                vendetta_agents::agents::kept::set(keys, &processes, false)
             })?;
         }
         Ok(conversations)
@@ -2756,7 +2809,7 @@ impl Control {
         ))
     }
 
-    pub(crate) fn terminals(&self) -> &crate::terminals::terminal::Terminals {
+    pub(crate) fn terminals(&self) -> &vendetta_agents::terminals::terminal::Terminals {
         &self.terminals
     }
 
@@ -2824,13 +2877,13 @@ impl Control {
             &identity.start,
             &identity.session_id,
         );
-        let located = crate::projects::registry::locate(&agent.cwd);
-        let project_name = crate::projects::registry::name_of(&located.id);
+        let located = vendetta_projects::projects::registry::locate(&agent.cwd);
+        let project_name = vendetta_projects::projects::registry::name_of(&located.id);
         let mut project = discovery::project(&agent.cwd);
         // Its folder removed, it stays in the project it was in.
         if let Some(name) = &project_name
             && located.id != vendetta_protocol::rpc::projects::CHATS_ID
-            && crate::projects::registry::gone(&agent.cwd)
+            && vendetta_projects::projects::registry::gone(&agent.cwd)
         {
             project = name.clone();
         }
@@ -2841,7 +2894,7 @@ impl Control {
             state: agent.state,
             pid: agent.pid,
             session_id: agent.session_id.clone(),
-            stopping_ms: crate::agents::stopping::since(&process_key),
+            stopping_ms: vendetta_agents::agents::stopping::since(&process_key),
             conversation_key,
             process_key,
             project,
@@ -2857,7 +2910,7 @@ impl Control {
             tmux_session_id: String::new(),
             tmux_session_name: String::new(),
             managed: false,
-            launch_token: crate::agents::session_profiles::process_marker(
+            launch_token: vendetta_agents::agents::session_profiles::process_marker(
                 agent.pid,
                 &identity.start,
             ),
@@ -2871,7 +2924,7 @@ impl Control {
             bridge_stale_ms: agent.bridge_stale_ms,
             limit_resets_ms: agent.limit_resets_ms,
             auth_failed: agent.auth_failed,
-            stale_build: crate::agents::builds::stale(
+            stale_build: vendetta_agents::agents::builds::stale(
                 agent.provider.as_str(),
                 &agent.cwd,
                 &identity.executable,
@@ -2947,13 +3000,14 @@ impl Control {
             .flat_map(|pane| &pane.agents)
             .chain(self.unplaced.iter().map(|found| &found.agent));
         if live.any(|agent| {
-            crate::agents::names::key(&agent.provider, agent.pid, &agent.session_id) == key
+            vendetta_agents::agents::names::key(&agent.provider, agent.pid, &agent.session_id)
+                == key
         }) {
             return Ok(true);
         }
         Ok(history::refresh(&panes, &self.unplaced, 2000)
             .iter()
-            .any(|entry| crate::agents::lifecycle::conversation(entry) == key)
+            .any(|entry| vendetta_agents::agents::lifecycle::conversation(entry) == key)
             || !history::recorded(key).is_empty())
     }
 
@@ -2992,8 +3046,8 @@ impl Control {
         &mut self,
         key: &str,
         recorded: Option<history::Entry>,
-    ) -> Result<crate::agents::harness::commands::Commands> {
-        use crate::agents::harness::commands;
+    ) -> Result<vendetta_agents::agents::harness::commands::Commands> {
+        use vendetta_agents::agents::harness::commands;
         let (_, panes) = self.snapshot()?;
         let placed = panes
             .iter()
@@ -3002,12 +3056,13 @@ impl Control {
         let live = placed
             .chain(self.unplaced.iter().map(|found| (&found.agent, None)))
             .find(|(agent, _)| {
-                crate::agents::names::key(&agent.provider, agent.pid, &agent.session_id) == key
+                vendetta_agents::agents::names::key(&agent.provider, agent.pid, &agent.session_id)
+                    == key
             });
         if let Some((agent, pane)) = live {
             let start = discovery::process_start(agent.pid);
             // A bridge that cannot answer leaves the vendored list.
-            let reported = crate::agents::interactive::read_commands(agent, &start)
+            let reported = vendetta_agents::agents::interactive::read_commands(agent, &start)
                 .ok()
                 .flatten();
             let cwd = if agent.cwd.is_empty() {
@@ -3026,11 +3081,11 @@ impl Control {
             Some(entry) => entry,
             None => history::refresh(&panes, &self.unplaced, 2000)
                 .into_iter()
-                .find(|entry| crate::agents::lifecycle::conversation(entry) == key)
+                .find(|entry| vendetta_agents::agents::lifecycle::conversation(entry) == key)
                 .context("Unknown conversation")?,
         };
         let provider =
-            crate::agents::harness::registry::id_of(&entry.provider).context("Unknown provider")?;
+            vendetta_base::harnesses::id_of(&entry.provider).context("Unknown provider")?;
         Ok(commands::list(commands::Agent {
             provider,
             reported: None,
@@ -3044,14 +3099,16 @@ impl Control {
     /// reading there is: its harness's cache on disk, which it refreshes only now
     /// and then, and each of the account's live sessions' Mod, which reads them
     /// from every response. Best effort.
-    fn live_usage(&mut self, id: &str, info: &mut crate::agents::harness::info::Info) {
+    fn live_usage(&mut self, id: &str, info: &mut vendetta_agents::agents::harness::info::Info) {
         let Ok((_, agent)) = self.resolve(id) else {
             return;
         };
         let Some(start) = self.agents.get(id).map(|identity| identity.start.clone()) else {
             return;
         };
-        let Ok(Some((own, config))) = crate::agents::interactive::read_usage(&agent, &start) else {
+        let Ok(Some((own, config))) =
+            vendetta_agents::agents::interactive::read_usage(&agent, &start)
+        else {
             return;
         };
         if let (Some(session), Some(cost)) = (info.session.as_mut(), own.cost_usd) {
@@ -3089,13 +3146,13 @@ impl Control {
             .flat_map(|pane| pane.agents.iter().map(move |other| (Some(pane), other)))
             .chain(self.unplaced.iter().map(|found| (None, &found.agent)))
             .filter(|(_, other)| {
-                crate::agents::harness::capabilities(other.provider.as_str()).has_mod
+                vendetta_agents::agents::harness::capabilities(other.provider.as_str()).has_mod
                     && Some(other.pid) != except
             });
         for (pane, other) in others {
             let start = Self::identity(pane, other).start;
             if let Ok(Some((usage, Some(theirs)))) =
-                crate::agents::interactive::read_usage(other, &start)
+                vendetta_agents::agents::interactive::read_usage(other, &start)
                 && same(&theirs)
             {
                 readings.push(usage);
@@ -3310,7 +3367,7 @@ impl Control {
         ensure!(
             processes
                 .get(&agent.pid)
-                .is_some_and(|(_, name)| !crate::terminals::terminal::is_shell(name)),
+                .is_some_and(|(_, name)| !vendetta_agents::terminals::terminal::is_shell(name)),
             "Agent has exited into a shell"
         );
         let mut parent = self.caller();
@@ -3374,7 +3431,7 @@ impl Control {
             .get(id)
             .ok_or(InputBlockReason::Unavailable)?
             .start;
-        let inspection = crate::agents::interactive::inspect(&agent, start)
+        let inspection = vendetta_agents::agents::interactive::inspect(&agent, start)
             .map_err(|_| InputBlockReason::NativeInspection)?;
         if inspection
             .as_ref()
@@ -3387,7 +3444,7 @@ impl Control {
         }) {
             return Err(InputBlockReason::TerminalPrompt);
         }
-        if crate::agents::harness::capabilities(agent.provider.as_str()).has_mod
+        if vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod
             && !inspection
                 .as_ref()
                 .is_some_and(|inspection| inspection.can_submit == Some(true))
@@ -3396,7 +3453,8 @@ impl Control {
         }
         // Pin the terminal, then repeat identity, foreground and state guards.
         // Native bridges queue text themselves; other agents need a terminal.
-        let native = crate::agents::harness::capabilities(agent.provider.as_str()).has_mod
+        let native = vendetta_agents::agents::harness::capabilities(agent.provider.as_str())
+            .has_mod
             || (!command
                 && inspection
                     .as_ref()
@@ -3404,8 +3462,12 @@ impl Control {
         // Typed input with a picker or dialog on screen would go to it, the
         // Enter picking (Codex's model picker, omp's /tree); native input goes.
         if !native
-            && crate::agents::dialogs::pane_blocker(&agent, pane.as_ref(), &*self.terminals)
-                .is_some()
+            && vendetta_agents::agents::dialogs::pane_blocker(
+                &agent,
+                pane.as_ref(),
+                &*self.terminals,
+            )
+            .is_some()
         {
             return Err(InputBlockReason::TerminalPrompt);
         }
@@ -3438,7 +3500,7 @@ impl Control {
             .get(id)
             .context("Agent identity unavailable")?
             .start;
-        let inspection = crate::agents::interactive::inspect(&agent, start)?;
+        let inspection = vendetta_agents::agents::interactive::inspect(&agent, start)?;
         ensure!(
             !inspection.is_some_and(|inspection| inspection.question.is_some()),
             InputBlockReason::QuestionPending
@@ -3491,7 +3553,7 @@ impl Control {
         }
         // A declared agent the owner stops is paused; nobody else stops one.
         let keys = self.identity_keys(id)?;
-        if crate::agents::bindings::is_declared(&keys.0, &keys.1) {
+        if vendetta_agents::agents::bindings::is_declared(&keys.0, &keys.1) {
             // A schedule or a shell is no owner either.
             if !self.is_owner() {
                 return Ok(Closed {
@@ -3502,17 +3564,19 @@ impl Control {
                     ..rejected()
                 });
             }
-            let paused = crate::agents::bindings::pause(&[&keys.0, &keys.1])?;
+            let paused = vendetta_agents::agents::bindings::pause(&[&keys.0, &keys.1])?;
             // Not stopped after all: not paused either.
             if let Err(error) = process.terminate() {
-                let _ =
-                    crate::agents::bindings::unpause(&paused, &[keys.0.clone(), keys.1.clone()]);
+                let _ = vendetta_agents::agents::bindings::unpause(
+                    &paused,
+                    &[keys.0.clone(), keys.1.clone()],
+                );
                 return Err(error);
             }
         } else {
             process.terminate()?;
         }
-        crate::agents::stopping::record(&key, pid, &start);
+        vendetta_agents::agents::stopping::record(&key, pid, &start);
         // Still running past the wait: it is stopping, and may be force stopped.
         if !process.exited(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))? {
             return Ok(Closed {
@@ -3520,7 +3584,7 @@ impl Control {
                 ..closed(false)
             });
         }
-        crate::agents::stopping::forget(&key);
+        vendetta_agents::agents::stopping::forget(&key);
         Ok(closed(true))
     }
 
@@ -3548,7 +3612,7 @@ impl Control {
         );
         if identity.executable.as_os_str().is_empty()
             || agent.pid != identity.pid
-            || crate::agents::stopping::since(&key).is_none()
+            || vendetta_agents::agents::stopping::since(&key).is_none()
         {
             return Ok(rejected(
                 "not_stopping: Force stop ends only an agent a Stop did not end; stop it first.",
@@ -3560,14 +3624,16 @@ impl Control {
             ));
         };
         // The pidfd pins a process: check that it is still the stopped one.
-        if self.controllable(id).is_err() || crate::agents::stopping::since(&key).is_none() {
+        if self.controllable(id).is_err()
+            || vendetta_agents::agents::stopping::since(&key).is_none()
+        {
             return Ok(rejected(
                 "It is no longer running; nothing was force stopped.",
             ));
         }
         process.kill()?;
         process.wait_for_exit(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))?;
-        crate::agents::stopping::forget(&key);
+        vendetta_agents::agents::stopping::forget(&key);
         Ok(Killed {
             id: id.to_owned(),
             killed: true,
@@ -3583,15 +3649,15 @@ impl Control {
         let pane = pane.context(InputBlockReason::NoTerminal)?;
         ensure!(pane.managed_project.is_some(), "unmanaged agent");
         ensure!(
-            !crate::agents::master_start::is_master(
-                crate::agents::master_start::project(self.terminals.socket())?,
+            !vendetta_agents::agents::master_start::is_master(
+                vendetta_agents::agents::master_start::project(self.terminals.socket())?,
                 pane.project(),
                 &agent.cwd,
             ),
             "protected master"
         );
         ensure!(
-            crate::agents::harness::capabilities(agent.provider.as_str()).transcripts,
+            vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).transcripts,
             "unsupported provider"
         );
         let identity = self
@@ -3621,12 +3687,13 @@ impl Control {
                     && other.session_id == agent.session_id),
             "conversation has multiple live processes"
         );
-        let inspection = match crate::agents::interactive::inspect(&agent, &identity.start) {
-            Ok(inspection) => inspection,
-            // A stale Mod's helper may be gone or hung: what it last knew stands in.
-            Err(_) if stale => None,
-            Err(error) => return Err(error),
-        };
+        let inspection =
+            match vendetta_agents::agents::interactive::inspect(&agent, &identity.start) {
+                Ok(inspection) => inspection,
+                // A stale Mod's helper may be gone or hung: what it last knew stands in.
+                Err(_) if stale => None,
+                Err(error) => return Err(error),
+            };
         ensure!(
             !inspection
                 .as_ref()
@@ -3634,7 +3701,7 @@ impl Control {
             "native question pending"
         );
         ensure!(
-            !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod
+            !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod
                 || stale
                 || inspection
                     .as_ref()
@@ -3653,7 +3720,7 @@ impl Control {
             &identity.start,
             &identity.session_id,
         );
-        let file = crate::agents::harness::resolve_session_file(
+        let file = vendetta_agents::agents::harness::resolve_session_file(
             &agent.provider,
             &agent.session_id,
             hint.as_deref(),
@@ -3673,11 +3740,11 @@ impl Control {
     /// A bridged agent's composer shows no unsent text, which is activity;
     /// with its bridge stale, nothing else vouches that it shows at all.
     fn composer_empty(&self, agent: &Agent, pane: &Pane, stale: bool) -> Result<()> {
-        if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
+        if !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod {
             return Ok(());
         }
         let composer = self.terminals.screen(pane).ok().and_then(|screen| {
-            crate::agents::harness_link::link(agent.provider.as_str())
+            vendetta_agents::agents::harness_link::link(agent.provider.as_str())
                 .ok()?
                 .get()
                 .composer(&screen.text)
@@ -3784,7 +3851,7 @@ impl Control {
             .identity_keys(id)
             .ok()
             .filter(|(conversation, process)| {
-                crate::agents::bindings::is_declared(conversation, process)
+                vendetta_agents::agents::bindings::is_declared(conversation, process)
             });
         if declared.is_some() != declared_stop {
             return Ok(rejected());
@@ -3821,18 +3888,21 @@ impl Control {
         };
         let start = &self.agents.get(id).context("missing identity")?.start;
         let (_, _, stale) = idle_state(&inspected, start);
-        match crate::agents::interactive::inspect(&inspected, start) {
+        match vendetta_agents::agents::interactive::inspect(&inspected, start) {
             Ok(Some(inspection))
                 if inspection.question.is_some()
-                    || (crate::agents::harness::capabilities(inspected.provider.as_str())
-                        .has_mod
+                    || (vendetta_agents::agents::harness::capabilities(
+                        inspected.provider.as_str(),
+                    )
+                    .has_mod
                         && !stale
                         && inspection.can_submit != Some(true)) =>
             {
                 return Ok(rejected());
             }
             Ok(None)
-                if crate::agents::harness::capabilities(inspected.provider.as_str()).has_mod
+                if vendetta_agents::agents::harness::capabilities(inspected.provider.as_str())
+                    .has_mod
                     && !stale =>
             {
                 return Ok(rejected());
@@ -3867,7 +3937,8 @@ impl Control {
         }
         let marked = match &declared {
             Some((conversation, process)) => {
-                let marked = crate::agents::bindings::idle_stopping(&[conversation, process])?;
+                let marked =
+                    vendetta_agents::agents::bindings::idle_stopping(&[conversation, process])?;
                 if marked.is_empty() {
                     return Ok(rejected());
                 }
@@ -3876,7 +3947,7 @@ impl Control {
             None => Vec::new(),
         };
         if let Err(error) = process.terminate() {
-            let _ = crate::agents::bindings::idle_unstop(&marked);
+            let _ = vendetta_agents::agents::bindings::idle_unstop(&marked);
             return Err(error);
         }
         process.wait_for_exit(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))?;
@@ -3907,10 +3978,11 @@ impl Control {
         }
         // In a sandbox, a provider with no native images gets them as files
         // written here, as a local agent gets them: the host has no path in it.
-        if crate::people::sandboxes::inside::inside()
-            && !crate::agents::harness::capabilities(agent.provider.as_str()).native_images
+        if vendetta_base::settings::sandboxes::inside()
+            && !vendetta_agents::agents::harness::capabilities(agent.provider.as_str())
+                .native_images
         {
-            let prompt = crate::people::sandboxes::inside::photo_prompt(images, text)?;
+            let prompt = vendetta_people::people::sandboxes::inside::photo_prompt(images, text)?;
             return self.call("send_message", json!({"id": id, "text": prompt}));
         }
         let start = &self
@@ -3918,12 +3990,14 @@ impl Control {
             .get(id)
             .context("Agent identity unavailable")?
             .start;
-        match crate::agents::interactive::send_image(&agent, start, images, text) {
+        match vendetta_agents::agents::interactive::send_image(&agent, start, images, text) {
             Ok(()) => {
                 self.prompted(id);
                 Ok(receipt(true)?)
             }
-            Err(error) if crate::agents::interactive::rejected(&error) => Ok(receipt(false)?),
+            Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
+                Ok(receipt(false)?)
+            }
             Err(error) => Err(error),
         }
     }
@@ -4016,14 +4090,14 @@ impl Control {
                 .collect(),
             Err(_) => Vec::new(),
         };
-        found.extend(crate::projects::file::folders());
+        found.extend(vendetta_projects::projects::file::folders());
         found.retain(|(name, folder)| !name.is_empty() && !Path::new(folder).starts_with(&state));
         let seen: Vec<(String, String)> = open.iter().chain(&found).cloned().collect();
         let now = chrono::Utc::now().timestamp_millis();
-        if let Err(error) = crate::projects::colors::remember(&seen, now) {
+        if let Err(error) = vendetta_projects::projects::colors::remember(&seen, now) {
             eprintln!("vendetta: project folders not kept: {error:#}");
         }
-        let kept = crate::projects::colors::folders().unwrap_or_default();
+        let kept = vendetta_projects::projects::colors::folders().unwrap_or_default();
         agents::offered(open, &found, &kept, |folder| Path::new(folder).is_dir())
     }
 
@@ -4087,7 +4161,9 @@ impl Control {
                     None if !vendetta_protocol::process::alive(pid) => continue,
                     None => bail!("A pane process is unreadable during scheduling discovery"),
                 };
-                if let Some(harness) = crate::agents::harness::detect::harness(name, &command) {
+                if let Some(harness) =
+                    vendetta_agents::agents::harness::detect::harness(name, &command)
+                {
                     ensure!(
                         agents.iter().any(|agent| {
                             agent["pid"].as_u64() == Some(u64::from(pid))
@@ -4218,7 +4294,7 @@ impl Control {
             processes.contains_key(&std::process::id()),
             "Master process discovery unavailable"
         );
-        crate::agents::launch::ensure_master_panes_absent(
+        vendetta_agents::agents::launch::ensure_master_panes_absent(
             project,
             panes
                 .iter()
@@ -4277,7 +4353,7 @@ impl Control {
     fn master_receipt(
         &mut self,
         location: &TerminalRef,
-    ) -> Result<crate::agents::master_start::Receipt> {
+    ) -> Result<vendetta_agents::agents::master_start::Receipt> {
         self.terminals.master_receipt(location)
     }
 
@@ -4315,7 +4391,7 @@ impl Control {
     pub(crate) fn call_inner(&mut self, name: &str, arguments: Value) -> Result<Value> {
         self.depth += 1;
         let result = if self.depth == 1 && !self.local_only && !self.without_peers {
-            match crate::people::peers::route::route(self, name, &arguments) {
+            match vendetta_people::people::peers::route::route(self, name, &arguments) {
                 Ok(Some(result)) => Ok(result),
                 Ok(None) => self.call_local(name, arguments),
                 Err(error) => Err(error),
@@ -4336,12 +4412,12 @@ impl Control {
     /// what the peers route builds on.
     pub(crate) fn call_local(&mut self, name: &str, arguments: Value) -> Result<Value> {
         if !self.local_only {
-            match crate::people::admin::route(self, name, &arguments) {
+            match vendetta_people::people::admin::route(self, name, &arguments) {
                 Ok(Some(result)) => return Ok(result),
                 Ok(None) => {}
                 Err(error) => return Err(error),
             }
-            match crate::people::sharing::route(self, name, &arguments) {
+            match vendetta_people::people::sharing::route(self, name, &arguments) {
                 Ok(Some(result)) => return Ok(result),
                 Ok(None) => {}
                 Err(error) => return Err(error),
@@ -4350,10 +4426,15 @@ impl Control {
             if name == "create_agent"
                 && (arguments.get("project_id").is_some() || arguments.get("place").is_some())
             {
-                let (arguments, extra) = match crate::projects::placing::place_launch(arguments)? {
-                    crate::projects::placing::Placed::Answer(answer) => return Ok(answer),
-                    crate::projects::placing::Placed::Launch { args, extra } => (args, extra),
-                };
+                let (arguments, extra) =
+                    match vendetta_projects::projects::placing::place_launch(arguments)? {
+                        vendetta_projects::projects::placing::Placed::Answer(answer) => {
+                            return Ok(answer);
+                        }
+                        vendetta_projects::projects::placing::Placed::Launch { args, extra } => {
+                            (args, extra)
+                        }
+                    };
                 // Placed in a checkout here: this host's, never a sandbox
                 // that shares the project's name.
                 let here = extra["place"] == vendetta_protocol::rpc::projects::HOST
@@ -4370,7 +4451,7 @@ impl Control {
                 }
                 return Ok(result);
             }
-            match crate::people::sandboxes::route::route(self, name, &arguments) {
+            match vendetta_people::people::sandboxes::route::route(self, name, &arguments) {
                 Ok(Some(result)) => {
                     // A manager's act on a sandbox member settles its reminder too.
                     if ACTS.contains(&name) && !self.relay {
@@ -4414,7 +4495,7 @@ impl Control {
             "list_history" => json!({"entries": []}),
             "overview" => {
                 let mut board = json!({"as_of_ms": chrono::Utc::now().timestamp_millis()});
-                for section in crate::people::remote::SECTIONS {
+                for section in vendetta_people::people::remote::SECTIONS {
                     board[section] = json!([]);
                 }
                 board
@@ -4451,9 +4532,9 @@ impl Control {
             return;
         }
         if let Some(caller) = self.launcher().filter(|_| !self.supervised_caller()) {
-            crate::agents::relay::acted(Some(&caller), &members);
+            vendetta_agents::agents::relay::acted(Some(&caller), &members);
         } else if self.is_owner() {
-            crate::agents::relay::acted(None, &members);
+            vendetta_agents::agents::relay::acted(None, &members);
         }
     }
 }
@@ -4485,7 +4566,7 @@ fn conversation_target<'a>(
     recorded: impl FnOnce() -> Vec<history::Entry>,
 ) -> Option<(String, String, Option<PathBuf>)> {
     if let Some(agent) = live.find(|agent| {
-        crate::agents::names::key(&agent.provider, agent.pid, &agent.session_id) == key
+        vendetta_agents::agents::names::key(&agent.provider, agent.pid, &agent.session_id) == key
     }) {
         return Some((
             agent.provider.to_string(),
@@ -4495,7 +4576,7 @@ fn conversation_target<'a>(
     }
     recorded()
         .into_iter()
-        .find(|entry| crate::agents::lifecycle::conversation(entry) == key)
+        .find(|entry| vendetta_agents::agents::lifecycle::conversation(entry) == key)
         .map(|entry| {
             let hint = (!entry.session_file.is_empty()).then(|| entry.session_file.into());
             (entry.provider, entry.session_id, hint)
@@ -4568,10 +4649,11 @@ fn activity_len_cached(provider: &str, path: &Path, file: (u64, u64), len: u64) 
 /// native bridge went stale: an unknown agent whose bridge stopped reporting
 /// is judged by the state it last knew.
 fn idle_state(agent: &Agent, start: &str) -> (State, bool, bool) {
-    if crate::agents::harness::capabilities(agent.provider.as_str()).has_mod
+    if vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod
         && agent.state == State::Unknown
         && agent.bridge_stale_ms.is_some()
-        && let Some(stale) = crate::agents::native::stale(&agent.provider, agent.pid, start)
+        && let Some(stale) =
+            vendetta_agents::agents::native::stale(&agent.provider, agent.pid, start)
         && stale.session_id == agent.session_id
     {
         return (stale.state, stale.question, true);
@@ -4580,7 +4662,7 @@ fn idle_state(agent: &Agent, start: &str) -> (State, bool, bool) {
 }
 
 fn idle_bookkeeping(provider: &str) -> bool {
-    crate::agents::harness::capabilities(provider).idle_bookkeeping
+    vendetta_agents::agents::harness::capabilities(provider).idle_bookkeeping
 }
 
 /// The transcript length through its last turn record. Idle, some providers
@@ -4717,7 +4799,7 @@ mod tests;
 /// sessions; unchanged when the harness cannot.
 pub(crate) fn merge_live_limits(
     provider: &str,
-    info: &mut crate::agents::harness::info::Info,
+    info: &mut vendetta_agents::agents::harness::info::Info,
     config: Option<std::path::PathBuf>,
     readings: Vec<vendetta_harness::native::Usage>,
 ) {
@@ -4730,8 +4812,8 @@ pub(crate) fn merge_live_limits(
         config,
         readings,
     };
-    let merged =
-        crate::agents::harness_link::link(provider).and_then(|link| link.get().live_limits(&live));
+    let merged = vendetta_agents::agents::harness_link::link(provider)
+        .and_then(|link| link.get().live_limits(&live));
     if let Ok(merged) = merged {
         info.plan = merged.plan;
         info.limits = merged.limits;

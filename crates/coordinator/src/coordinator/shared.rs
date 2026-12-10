@@ -7,8 +7,6 @@
 //! worker's first link folds in what it held alone (`shared_merge`). Every
 //! link hears each store whole at its welcome and whenever its version rises.
 
-use crate::agents::shared::{MUTES, Shared, TEAMS};
-use crate::agents::{mutes::Mutes, teams::Teams};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -16,6 +14,8 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+use vendetta_agents::agents::shared::{MUTES, Shared, TEAMS};
+use vendetta_agents::agents::{mutes::Mutes, teams::Teams};
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

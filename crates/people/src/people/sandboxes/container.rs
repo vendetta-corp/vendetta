@@ -65,7 +65,7 @@ pub struct Plan {
 
 /// This person's home: a person's own folder under the admin's, else `HOME`.
 fn home() -> Result<PathBuf> {
-    if let Some(person) = crate::people::person::current() {
+    if let Some(person) = vendetta_base::settings::person::current() {
         return Ok(person.root.join("home"));
     }
     Ok(PathBuf::from(
@@ -181,7 +181,7 @@ pub fn resolve(
         "sandbox_unsupported: a sandbox has no sandbox projects of its own"
     );
     let home = home()?;
-    let config_loaded = crate::config::Config::load(config.clone())?;
+    let config_loaded = vendetta_base::config::Config::load(config.clone())?;
     let projects = super::expand_home(&config_loaded.sandboxes.checkouts);
     let (typed, name, repo, origin, make_git) = match &source {
         Source::Existing(folder) => {
@@ -856,7 +856,7 @@ fn clone_warning(changes: usize, unfetched: &[String]) -> String {
 pub fn conversations(
     sandbox: &super::Sandbox,
     running: bool,
-) -> Vec<crate::agents::history::Entry> {
+) -> Vec<vendetta_agents::agents::history::Entry> {
     let entries = std::fs::read(sandbox.history_cache())
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
@@ -867,10 +867,11 @@ pub fn conversations(
         .into_iter()
         .filter_map(|value| {
             let live = running && !value["exited"].as_bool().unwrap_or(true);
-            let mut entry: crate::agents::history::Entry = serde_json::from_value(value).ok()?;
+            let mut entry: vendetta_agents::agents::history::Entry =
+                serde_json::from_value(value).ok()?;
             entry.server = format!("{}{}", super::route::ENTRY_SERVER, sandbox.name);
             entry.exited = !live;
-            seen.insert(crate::agents::lifecycle::conversation(&entry))
+            seen.insert(vendetta_agents::agents::lifecycle::conversation(&entry))
                 .then_some(entry)
         })
         .collect()
@@ -938,7 +939,7 @@ pub fn remove(config: Option<PathBuf>, expected: &str) -> Result<()> {
     })?;
     // The admin's own project's sharing goes with it; a person's goes when
     // the admin's link no longer lists it.
-    if !crate::people::person::is_person() {
+    if !vendetta_base::settings::person::is_person() {
         crate::people::sharing::store::change(&state, |sharing| {
             Ok(sharing.forget_project(None, &name))
         })?;
@@ -974,8 +975,8 @@ pub fn listing(
     use vendetta_protocol::rpc::people as wire;
     let state = vendetta_protocol::state_directory();
     let shares = crate::people::peers::shares::current();
-    let settings =
-        super::settings(crate::config::running().map(ToOwned::to_owned)).unwrap_or_default();
+    let settings = super::settings(vendetta_base::config::running().map(ToOwned::to_owned))
+        .unwrap_or_default();
     let projects: Vec<wire::SandboxProject> = projects::read(&state)?
         .into_iter()
         // An attached sandbox is its host's to manage; the apps list its agents.
@@ -1097,7 +1098,9 @@ mod tests {
         );
         // Each is the sandbox's, so its keys are wrapped and no host process is looked for.
         assert!(running.iter().all(|e| e.sandbox() == Some("groceries")));
-        assert!(crate::agents::lifecycle::conversation(&running[0]).contains("groceries"));
+        assert!(
+            vendetta_agents::agents::lifecycle::conversation(&running[0]).contains("groceries")
+        );
         // A sandbox that is not running runs none of them.
         assert!(conversations(&sandbox, false).iter().all(|e| e.exited));
         let _ = std::fs::remove_dir_all(&state);

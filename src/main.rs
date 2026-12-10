@@ -1,13 +1,7 @@
 //! The `vendetta` binary: the CLI, and the worker and scheduler it starts. The
 //! chooser is `vendetta tui` (`apps/tui`), a command its plugin registers.
 
-use vendetta_agents::{agents, terminals};
-use vendetta_base as base;
-use vendetta_coordinator::{coordinator, update};
-use vendetta_people::{claude_login, claude_proxy, git_proxy, hosts, people, proxies, secrets};
-use vendetta_projects::{projects, scheduling, workflows};
 mod chooser;
-use vendetta_base::config;
 #[cfg(test)]
 mod config_keys;
 mod control;
@@ -70,15 +64,15 @@ enum ApiCommand {
 enum Action {
     /// Print a live snapshot as JSON.
     Snapshot,
-    #[command(about = agents::agent_cli::ABOUT, long_about = agents::agent_cli::LONG_ABOUT)]
+    #[command(about = vendetta_agents::agents::agent_cli::ABOUT, long_about = vendetta_agents::agents::agent_cli::LONG_ABOUT)]
     Agent {
         #[command(subcommand)]
-        command: agents::agent_cli::Command,
+        command: vendetta_agents::agents::agent_cli::Command,
     },
     /// Services plugins serve: list them, or call one's method through the worker.
     Service {
         #[command(subcommand)]
-        command: agents::agent_cli::ServiceCommand,
+        command: vendetta_agents::agents::agent_cli::ServiceCommand,
     },
     /// Start the configured Master through the shared guarded managed launcher.
     MasterStart,
@@ -120,7 +114,7 @@ enum Action {
     /// Project files (vendetta.toml): see and start their agents; trust a project from the chooser or app.
     Project {
         #[command(subcommand)]
-        command: projects::file::Command,
+        command: vendetta_projects::projects::file::Command,
     },
     /// Manage native cron and one-time schedules and their Vendetta worker.
     Schedule {
@@ -130,12 +124,12 @@ enum Action {
     /// Tools for the pages agents write for the Vendetta app.
     Page {
         #[command(subcommand)]
-        command: agents::pages::Command,
+        command: vendetta_agents::agents::pages::Command,
     },
     /// Add, connect, update, and remove people: a Vendetta each under your account, their agents in sandboxes.
     People {
         #[command(subcommand)]
-        command: people::members::Command,
+        command: vendetta_people::people::members::Command,
     },
     /// A one-time pairing code for a new app device, from the plugin that
     /// pairs them; what `vendetta people connect` runs as the person.
@@ -155,26 +149,26 @@ enum Action {
     /// Sandboxes: a project's own isolated place (a container or a VM) that runs its agents on a private clone.
     Sandbox {
         #[command(subcommand)]
-        command: people::sandboxes::cli::Command,
+        command: vendetta_people::people::sandboxes::cli::Command,
     },
     /// Hosts this worker makes as VMs, each with a worker that joins your
     /// coordinator.
     Host {
         #[command(subcommand)]
-        command: hosts::cli::Command,
+        command: vendetta_people::hosts::cli::Command,
     },
     /// The VM folder that VM sandboxes and hosts share.
     Vm {
         #[command(subcommand)]
-        command: hosts::cli::VmCommand,
+        command: vendetta_people::hosts::cli::VmCommand,
     },
     /// What people and projects get from you (Claude, Git, Voice, skills, MCP
     /// servers, passwords), and sandbox projects shared with a person.
-    Share(people::sharing::cli::Share),
+    Share(vendetta_people::people::sharing::cli::Share),
     /// What you can connect or are given (GitHub and the like): list, connect, disconnect.
     Providers {
         #[command(subcommand)]
-        command: Option<people::connections::Command>,
+        command: Option<vendetta_people::people::connections::Command>,
     },
     /// Your skills and MCP tools for projects and people (the tools plugin).
     Tools {
@@ -184,7 +178,7 @@ enum Action {
     /// Inside a sandbox in token mode: relay a loopback port to the Claude proxy's socket.
     #[command(hide = true)]
     ClaudeForward {
-        #[arg(long, default_value = claude_proxy::FORWARD)]
+        #[arg(long, default_value = vendetta_people::claude_proxy::FORWARD)]
         listen: String,
         #[arg(long, default_value = "/run/vendetta-link/claude/claude.sock")]
         socket: PathBuf,
@@ -249,7 +243,7 @@ enum Action {
     /// A coordinator: what one owner's workers share, and the link between them.
     Coordinator {
         #[command(subcommand)]
-        command: coordinator::Command,
+        command: vendetta_coordinator::coordinator::Command,
     },
     /// Inside a sandbox: the host worker's link to this sandbox's worker.
     #[command(hide = true)]
@@ -274,12 +268,12 @@ enum Action {
     /// Publish this install as a signed release, or show this worker's release key.
     Release {
         #[command(subcommand)]
-        command: update::Release,
+        command: vendetta_coordinator::update::Release,
     },
     /// Install a release, or return to what the last one replaced.
     Update {
         #[command(subcommand)]
-        command: update::Update,
+        command: vendetta_coordinator::update::Update,
     },
     /// The control socket's and app protocol's machine-readable schemas.
     Api {
@@ -297,7 +291,7 @@ enum Action {
     /// and team settings, from a repository; install, scope, and edit them.
     Workflow {
         #[command(subcommand)]
-        command: workflows::cli::Command,
+        command: vendetta_projects::workflows::cli::Command,
     },
     /// What agents may do in your place ([owner] agents_may), and your confirm of it.
     Owner {
@@ -400,11 +394,11 @@ fn own_config(arguments: &[String]) -> Option<PathBuf> {
 
 /// The commands enabled plugins register, from the config on disk.
 fn plugin_commands(config: Option<PathBuf>) -> Result<vendetta_plugins::commands::Commands> {
-    let mut config = config::Config::load(config)?;
+    let mut config = vendetta_base::config::Config::load(config)?;
     // A proxy this worker's coordinator runs for it keeps its status
     // command with no table here.
-    for name in base::proxies::PLUGINS {
-        if base::proxies::offered(name) && !config.plugins.contains_key(*name) {
+    for name in vendetta_base::proxies::PLUGINS {
+        if vendetta_base::proxies::offered(name) && !config.plugins.contains_key(*name) {
             config
                 .plugins
                 .insert((*name).to_owned(), toml::from_str("")?);
@@ -432,7 +426,7 @@ fn main() -> Result<()> {
     if words.first().is_some_and(|word| word == "agent")
         && std::env::args().any(|argument| argument == "--help" || argument == "help")
     {
-        command = command.mut_subcommand("agent", agents::agent_cli::with_outputs);
+        command = command.mut_subcommand("agent", vendetta_agents::agents::agent_cli::with_outputs);
     }
     let cli = match Cli::from_arg_matches(&command.clone().get_matches()) {
         Ok(cli) => cli,
@@ -480,13 +474,13 @@ fn main() -> Result<()> {
         return plugins::install::cli::run(command, cli.config);
     }
     if let Some(Action::Workflow { command }) = cli.command {
-        return workflows::cli::run(command, cli.config);
+        return vendetta_projects::workflows::cli::run(command, cli.config);
     }
     if let Some(Action::Owner { command }) = cli.command {
         return control::delegated_cli::run(command);
     }
     if matches!(cli.command, Some(Action::SandboxReport)) {
-        return people::sandboxes::report::run();
+        return vendetta_people::people::sandboxes::report::run();
     }
     if let Some(Action::ProcessIdentity { pids }) = &cli.command {
         println!("{}", vendetta_protocol::process::identity(pids));
@@ -528,48 +522,51 @@ fn main() -> Result<()> {
         return worker::live::command(command);
     }
     if let Some(Action::Person { name, command }) = &cli.command {
-        return people::person::run(name, command);
+        return vendetta_people::people::person::run(name, command);
     }
     if let Some(Action::People { command }) = cli.command {
-        return people::members::command(cli.config, command);
+        return vendetta_people::people::members::command(cli.config, command);
     }
     if let Some(Action::Coordinator { command }) = cli.command {
         return match command {
-            coordinator::Command::Join {
+            vendetta_coordinator::coordinator::Command::Join {
                 url,
                 code,
                 name,
                 tags,
             } => {
-                let code = coordinator::invite_code(code, std::io::stdin().lock())?;
+                let code =
+                    vendetta_coordinator::coordinator::invite_code(code, std::io::stdin().lock())?;
                 worker::coordinator::join(cli.config, &url, &code, name, tags)
             }
-            coordinator::Command::Leave => worker::coordinator::leave(cli.config),
-            command => coordinator::command(command),
+            vendetta_coordinator::coordinator::Command::Leave => {
+                worker::coordinator::leave(cli.config)
+            }
+            command => vendetta_coordinator::coordinator::command(command),
         };
     }
     if let Some(Action::Host { command }) = cli.command {
-        return hosts::cli::command(cli.config, command);
+        return vendetta_people::hosts::cli::command(cli.config, command);
     }
     if let Some(Action::Vm { command }) = cli.command {
-        return hosts::cli::vm_command(cli.config, command);
+        return vendetta_people::hosts::cli::vm_command(cli.config, command);
     }
     if let Some(Action::Sandbox { command }) = cli.command {
-        return people::sandboxes::cli::command(cli.config, command);
+        return vendetta_people::people::sandboxes::cli::command(cli.config, command);
     }
     if let Some(Action::Secret { command }) = cli.command {
         return vendetta_secrets::cli::command(command);
     }
     if let Some(Action::Share(args)) = cli.command {
-        return people::sharing::cli::share(args);
+        return vendetta_people::people::sharing::cli::share(args);
     }
     if let Some(Action::Providers { command }) = cli.command {
-        return people::connections::command(
-            command.unwrap_or(people::connections::Command::List { json: false }),
+        return vendetta_people::people::connections::command(
+            command.unwrap_or(vendetta_people::people::connections::Command::List { json: false }),
         );
     }
     if let Some(Action::ClaudeForward { listen, socket }) = &cli.command {
-        return claude_proxy::forward(listen, socket);
+        return vendetta_people::claude_proxy::forward(listen, socket);
     }
     if let Some(Action::Tools {
         command: ToolsCommand::Status { json },
@@ -584,16 +581,19 @@ fn main() -> Result<()> {
         return api_schema(*app, *json);
     }
     if let Some(Action::McpBridge { socket }) = &cli.command {
-        return vendetta_tools::mcp_bridge::run(socket, claude_proxy::admin_name());
+        return vendetta_tools::mcp_bridge::run(
+            socket,
+            vendetta_people::claude_proxy::admin_name(),
+        );
     }
     if let Some(Action::Project { command }) = cli.command {
-        return projects::file::command(command);
+        return vendetta_projects::projects::file::command(command);
     }
     if let Some(Action::Agent { command }) = cli.command {
-        return agents::agent_cli::command(command);
+        return vendetta_agents::agents::agent_cli::command(command);
     }
     if let Some(Action::Service { command }) = cli.command {
-        return agents::agent_cli::service(command);
+        return vendetta_agents::agents::agent_cli::service(command);
     }
     if let Some(Action::Install { id }) = &cli.command {
         return plugins::install_harness(cli.config.clone(), id, false);
@@ -602,29 +602,29 @@ fn main() -> Result<()> {
         return plugins::install_harness(cli.config.clone(), id, true);
     }
     if let Some(Action::Release { command }) = cli.command {
-        return update::release(cli.config, command);
+        return vendetta_coordinator::update::release(cli.config, command);
     }
     if let Some(Action::Update { command }) = cli.command {
-        return update::update(cli.config, command);
+        return vendetta_coordinator::update::update(cli.config, command);
     }
     if let Some(Action::Config { command }) = cli.command {
         return worker::config_reload::command(cli.config, command);
     }
-    let config = config::Config::load(cli.config.clone())?;
+    let config = vendetta_base::config::Config::load(cli.config.clone())?;
     // Plugins' harnesses are known by what their plugins last declared; the
     // worker follows them as they change.
-    plugins::identify_kept_harnesses(&config);
-    agents::master_start::configure(
+    vendetta_agents::agents::harness_plugins::identify_kept_harnesses(&config);
+    vendetta_agents::agents::master_start::configure(
         &config.master,
         config.terminal_tmux().socket.as_deref(),
         cli.config.clone(),
     )?;
-    agents::harnesses::configure(&config.harnesses);
-    agents::terminal::configure(&config.launch);
-    agents::terminal::configure_plugins(&config.plugins);
-    claude_proxy::configure(&config.claude);
-    agents::relay::configure(&config.teams);
-    workflows::configure(&config.workflows);
+    vendetta_agents::agents::harnesses::configure(&config.harnesses);
+    vendetta_agents::agents::terminal::configure(&config.launch);
+    vendetta_agents::agents::terminal::configure_plugins(&config.plugins);
+    vendetta_people::claude_proxy::configure(&config.claude);
+    vendetta_agents::agents::relay::configure(&config.teams);
+    vendetta_projects::workflows::configure(&config.workflows);
     if let Some(Action::Pair { json }) = cli.command {
         use std::os::unix::process::CommandExt;
         let argv = vendetta_plugins::pairing(&config.plugins, cli.config.as_deref(), json)?;
@@ -632,12 +632,16 @@ fn main() -> Result<()> {
         return Err(error).with_context(|| format!("Run {}", argv[0]));
     }
     if let Some(Action::Page { command }) = cli.command {
-        return agents::pages::command(command);
+        return vendetta_agents::agents::pages::command(command);
     }
     if let Some(Action::Schedule { command }) = cli.command {
-        plugins::identify_kept_harnesses(&config);
+        vendetta_agents::agents::harness_plugins::identify_kept_harnesses(&config);
         let socket = cli.socket.unwrap_or_else(|| config.tmux_socket());
-        return vendetta_scheduler::command(&scheduling::Worker, Some(socket), *command);
+        return vendetta_scheduler::command(
+            &vendetta_projects::scheduling::Worker,
+            Some(socket),
+            *command,
+        );
     }
     if let Some(Action::Notify { command }) = cli.command {
         return worker::notifications::command(cli.config, cli.socket, command);
@@ -648,11 +652,12 @@ fn main() -> Result<()> {
             .is_none()
             .then(|| config.tmux_socket())
     });
-    let terminals = terminals::terminal::open(socket)?;
+    let terminals = vendetta_agents::terminals::terminal::open(socket)?;
     match cli.command {
         Some(Action::Snapshot) => {
-            let mut monitor = agents::discovery::Monitor::default();
-            let mut panes = terminals::terminal::Terminal::panes(terminals.as_ref())?;
+            let mut monitor = vendetta_agents::agents::discovery::Monitor::default();
+            let mut panes =
+                vendetta_agents::terminals::terminal::Terminal::panes(terminals.as_ref())?;
             monitor.refresh(&mut panes);
             println!("{}", serde_json::to_string_pretty(&panes)?);
             Ok(())
@@ -678,14 +683,14 @@ fn main() -> Result<()> {
         }
         Some(Action::MasterStart) => {
             // Another worker runs the Master: this one's autostart starts none.
-            if let Some(why) = agents::master_start::elsewhere() {
+            if let Some(why) = vendetta_agents::agents::master_start::elsewhere() {
                 println!("{why}");
                 return Ok(());
             }
             anyhow::ensure!(
-                agents::master_start::project(terminals::terminal::Terminal::socket(
-                    terminals.as_ref()
-                ))?
+                vendetta_agents::agents::master_start::project(
+                    vendetta_agents::terminals::terminal::Terminal::socket(terminals.as_ref())
+                )?
                 .is_some(),
                 "Master startup requires [master.start] and the configured master socket"
             );

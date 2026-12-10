@@ -42,7 +42,7 @@ pub(super) fn update_sandboxes(wait: bool) -> Sandboxes {
 }
 
 fn follow(wait: bool) -> Result<Sandboxes> {
-    let client = crate::people::sandboxes::updates::worker()?;
+    let client = vendetta_people::people::sandboxes::updates::worker()?;
     let started = client.call("sandboxes_update_all", json!({}))?;
     let id = started["job"]["id"]
         .as_str()

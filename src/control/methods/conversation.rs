@@ -137,7 +137,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
         })
         .collect();
     let local_root = result.local_root.clone();
-    if crate::people::sandboxes::inside::inside() {
+    if vendetta_base::settings::sandboxes::inside() {
         // In a sandbox, its own images go out as bytes: the host
         // never opens a path of the sandbox's.
         let cwd = control
@@ -149,7 +149,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
                 continue;
             }
             shown.image_refs.clear();
-            match crate::people::sandboxes::inside::load_references(
+            match vendetta_people::people::sandboxes::inside::load_references(
                 &message.image_refs,
                 &message.images,
                 &cwd,
@@ -175,14 +175,14 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
 fn read_agent_file(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     use vendetta_protocol::rpc::people as wire;
     ensure!(
-        crate::people::sandboxes::inside::inside(),
+        vendetta_base::settings::sandboxes::inside(),
         "{name} is for a sandbox agent"
     );
     if name == "read_agent_file_image" {
         let args: wire::ReadAgentFileImage = serde_json::from_value(arguments)?;
         control.resolve_recent(&args.id)?;
         control.still(&args.id)?;
-        let image = crate::people::sandboxes::inside::file_image(&args.path)?;
+        let image = vendetta_people::people::sandboxes::inside::file_image(&args.path)?;
         Ok(serde_json::to_value(wire::AgentFileImage {
             id: args.id,
             image,
@@ -191,7 +191,7 @@ fn read_agent_file(control: &mut Control, name: &str, arguments: Value) -> Resul
         let args: wire::ReadAgentPage = serde_json::from_value(arguments)?;
         control.resolve_recent(&args.id)?;
         control.still(&args.id)?;
-        let data = crate::people::sandboxes::inside::page(&args.page)?;
+        let data = vendetta_people::people::sandboxes::inside::page(&args.page)?;
         Ok(serde_json::to_value(wire::AgentPage {
             id: args.id,
             page: args.page,
@@ -222,13 +222,14 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
     // Mod tells them and their calls, omp's extension its task jobs. Progress
     // never waits on them, nor on a fresh scan: the exchange checks the
     // process itself.
-    let capabilities = crate::agents::harness::capabilities(&provider);
+    let capabilities = vendetta_agents::agents::harness::capabilities(&provider);
     if (capabilities.has_mod || capabilities.native_reports)
         && let Ok((_, agent)) = control.resolve_recent(&args.id)
         && let Some(identity) = control.agents.get(&args.id)
     {
         let (calls, listed) =
-            crate::agents::interactive::read_tools(&agent, &identity.start).unwrap_or_default();
+            vendetta_agents::agents::interactive::read_tools(&agent, &identity.start)
+                .unwrap_or_default();
         if capabilities.has_mod {
             tools = transcripts::with_subagent_tools(tools, calls);
         }
@@ -263,10 +264,11 @@ fn todos(control: &mut Control, id: String) -> Result<AgentTodos> {
         .get(&args.id)
         .context("Agent identity unavailable")?
         .clone();
-    let harness = crate::agents::interactive::read_todos(&agent, &identity.start);
+    let harness = vendetta_agents::agents::interactive::read_todos(&agent, &identity.start);
     control.still(&args.id)?;
     let (conversation, process) = plan_keys(&identity);
-    let (supported, todos) = crate::agents::plans::shown(&conversation, &process, harness)?;
+    let (supported, todos) =
+        vendetta_agents::agents::plans::shown(&conversation, &process, harness)?;
     Ok(AgentTodos {
         id: args.id,
         supported,
@@ -316,12 +318,12 @@ fn set_agent_plan(control: &mut Control, _name: &str, arguments: Value) -> Resul
         .get(&id)
         .context("Agent identity unavailable")?
         .clone();
-    let harness = crate::agents::interactive::read_todos(&agent, &identity.start)
+    let harness = vendetta_agents::agents::interactive::read_todos(&agent, &identity.start)
         .ok()
         .map(|(_, todos)| todos);
     let (_, process) = plan_keys(&identity);
     let todos = args.todos.filter(|todos| !todos.is_empty());
-    crate::agents::plans::set(&conversation, &process, todos.clone(), harness, |key| {
+    vendetta_agents::agents::plans::set(&conversation, &process, todos.clone(), harness, |key| {
         vendetta_protocol::process_identity(key)
             .is_some_and(|(_, _, pid, start)| discovery::process_start(pid) == start)
     });
@@ -351,7 +353,7 @@ fn read_agent_question(control: &mut Control, _name: &str, arguments: Value) -> 
         .get(&args.id)
         .context("Agent identity unavailable")?
         .start;
-    let inspection = crate::agents::interactive::inspect(&agent, start)?;
+    let inspection = vendetta_agents::agents::interactive::inspect(&agent, start)?;
     control.still(&args.id)?;
     let images_supported = inspection
         .as_ref()
@@ -376,7 +378,7 @@ fn read_agent_approval(control: &mut Control, _name: &str, arguments: Value) -> 
         .start
         .clone();
     let approval = if agent.state == State::Approval {
-        crate::agents::interactive::read_approval(&agent, &start)?
+        vendetta_agents::agents::interactive::read_approval(&agent, &start)?
     } else {
         None
     };
@@ -401,11 +403,11 @@ fn read_agent_dialog(control: &mut Control, _name: &str, arguments: Value) -> Re
         .start
         .clone();
     // A harness with no Mod tells of none: its screen alone shows one.
-    let bridged = crate::agents::harness::capabilities(agent.provider.as_str()).has_mod;
+    let bridged = vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod;
     // A permission prompt stays the terminal's, as it was. A harness whose
     // messages go natively (omp) is held only by what typed input meets.
     let typed = args.screen
-        || !crate::agents::interactive::inspect(&agent, &start)
+        || !vendetta_agents::agents::interactive::inspect(&agent, &start)
             .ok()
             .flatten()
             .is_some_and(|inspection| inspection.text_supported);
@@ -415,10 +417,20 @@ fn read_agent_dialog(control: &mut Control, _name: &str, arguments: Value) -> Re
         agent.state != State::Approval && typed
     };
     let dialog = if open && !agent.question_pending {
-        crate::agents::dialogs::open_dialog(&agent, &start, pane.as_ref(), &*control.terminals)?
-            .map(|dialog| {
-                crate::agents::dialogs::shown(dialog, &agent, pane.as_ref(), &*control.terminals)
-            })
+        vendetta_agents::agents::dialogs::open_dialog(
+            &agent,
+            &start,
+            pane.as_ref(),
+            &*control.terminals,
+        )?
+        .map(|dialog| {
+            vendetta_agents::agents::dialogs::shown(
+                dialog,
+                &agent,
+                pane.as_ref(),
+                &*control.terminals,
+            )
+        })
     } else {
         None
     };
@@ -453,7 +465,7 @@ fn answer_agent_dialog(control: &mut Control, name: &str, arguments: Value) -> R
     let Ok((pane, agent)) = control.controllable(&args.id) else {
         return refused("unavailable");
     };
-    let bridged = crate::agents::harness::capabilities(agent.provider.as_str()).has_mod;
+    let bridged = vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod;
     if (bridged && agent.state != State::Input)
         || (!bridged && agent.state == State::Approval)
         || agent.question_pending
@@ -466,7 +478,7 @@ fn answer_agent_dialog(control: &mut Control, name: &str, arguments: Value) -> R
         .context("Agent identity unavailable")?
         .start
         .clone();
-    use crate::agents::dialogs::{Outcome, answer};
+    use vendetta_agents::agents::dialogs::{Outcome, answer};
     match answer(
         &agent,
         &start,
@@ -508,15 +520,21 @@ fn answer_agent_approval(control: &mut Control, name: &str, arguments: Value) ->
         .context("Agent identity unavailable")?
         .start
         .clone();
-    match crate::agents::interactive::approve(&agent, &start, &args.approval_id, args.allow) {
+    match vendetta_agents::agents::interactive::approve(
+        &agent,
+        &start,
+        &args.approval_id,
+        args.allow,
+    ) {
         Ok(()) => Ok(serde_json::to_value(ApprovalAnswered {
             id: args.id.clone(),
             answered: true,
             allow: Some(args.allow),
             ..ApprovalAnswered::default()
         })?),
-        Err(error) if crate::agents::interactive::rejected(&error) => refused(
-            crate::agents::interactive::refusal_of(&error).map_or("unreachable", |why| why.code()),
+        Err(error) if vendetta_agents::agents::interactive::rejected(&error) => refused(
+            vendetta_agents::agents::interactive::refusal_of(&error)
+                .map_or("unreachable", |why| why.code()),
         ),
         Err(error) => Err(error),
     }
@@ -542,7 +560,7 @@ fn answer_agent_question(control: &mut Control, _name: &str, arguments: Value) -
         .get(&args.id)
         .context("Agent identity unavailable")?
         .start;
-    match crate::agents::interactive::answer(
+    match vendetta_agents::agents::interactive::answer(
         &agent,
         start,
         &args.question_id,
@@ -554,8 +572,9 @@ fn answer_agent_question(control: &mut Control, _name: &str, arguments: Value) -
             submitted: true,
             ..QuestionAnswered::default()
         })?),
-        Err(error) if crate::agents::interactive::rejected(&error) => refused(
-            crate::agents::interactive::refusal_of(&error).map_or("unreachable", |why| why.code()),
+        Err(error) if vendetta_agents::agents::interactive::rejected(&error) => refused(
+            vendetta_agents::agents::interactive::refusal_of(&error)
+                .map_or("unreachable", |why| why.code()),
         ),
         Err(error) => Err(error),
     }
@@ -583,8 +602,12 @@ fn send_message(control: &mut Control, name: &str, arguments: Value) -> Result<V
     else {
         return Ok(sent);
     };
-    let Some(panel) =
-        crate::agents::dialogs::close_panel(&agent, &start, pane.as_ref(), &*control.terminals)?
+    let Some(panel) = vendetta_agents::agents::dialogs::close_panel(
+        &agent,
+        &start,
+        pane.as_ref(),
+        &*control.terminals,
+    )?
     else {
         return Ok(sent);
     };
@@ -606,7 +629,7 @@ fn send_once(control: &mut Control, _name: &str, arguments: Value) -> Result<Val
     if quits(&args.text)
         && !control.is_owner()
         && let Ok((conversation, process)) = control.identity_keys(&args.id)
-        && crate::agents::bindings::is_declared(&conversation, &process)
+        && vendetta_agents::agents::bindings::is_declared(&conversation, &process)
     {
         return Ok(serde_json::to_value(Sent {
             reason: Some(SendRefusal::Other(
@@ -649,7 +672,7 @@ fn send_once(control: &mut Control, _name: &str, arguments: Value) -> Result<Val
     let watch = tracked
         .as_ref()
         .filter(|_| control.prompts.is_some() && !slash)
-        .and_then(|target| crate::agents::prompts::Watch::transcript(target, &args.text));
+        .and_then(|target| vendetta_agents::agents::prompts::Watch::transcript(target, &args.text));
     // Only a prompt someone records needs its sender found.
     let tracked = match tracked {
         Some(target) if control.prompts.is_some() || args.origin.is_some() => {
@@ -663,7 +686,7 @@ fn send_once(control: &mut Control, _name: &str, arguments: Value) -> Result<Val
             .get(&args.id)
             .context("Agent identity unavailable")?
             .start;
-        return match crate::agents::interactive::send_text(
+        return match vendetta_agents::agents::interactive::send_text(
             &agent,
             start,
             &args.text,
@@ -682,14 +705,15 @@ fn send_once(control: &mut Control, _name: &str, arguments: Value) -> Result<Val
                 match submitted.prompt {
                     // A slash command the Mod holds behind its turn waits as a prompt does.
                     Some((command, delivery))
-                        if !slash || delivery == crate::agents::prompts::Delivery::Waiting =>
+                        if !slash
+                            || delivery == vendetta_agents::agents::prompts::Delivery::Waiting =>
                     {
                         control.track_prompt(
                             &mut receipt,
                             tracked,
                             &args.text,
                             delivery,
-                            Some(crate::agents::prompts::Watch::Bridge { command }),
+                            Some(vendetta_agents::agents::prompts::Watch::Bridge { command }),
                         )
                     }
                     Some(_) => {}
@@ -698,15 +722,15 @@ fn send_once(control: &mut Control, _name: &str, arguments: Value) -> Result<Val
                         &mut receipt,
                         tracked,
                         &args.text,
-                        crate::agents::prompts::Delivery::Waiting,
+                        vendetta_agents::agents::prompts::Delivery::Waiting,
                         watch,
                     ),
                 }
                 Ok(serde_json::to_value(receipt)?)
             }
-            Err(error) if crate::agents::interactive::rejected(&error) => {
+            Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
                 // Escape in its terminal: the harness itself dropped the prompt.
-                let stopped = crate::agents::interactive::inspect(&agent, start)
+                let stopped = vendetta_agents::agents::interactive::inspect(&agent, start)
                     .ok()
                     .flatten()
                     .is_some_and(|inspection| inspection.stopped);
@@ -716,7 +740,7 @@ fn send_once(control: &mut Control, _name: &str, arguments: Value) -> Result<Val
                 })?)
             }
             // A command that opens a panel only its terminal shows: never run.
-            Err(error) if error.is::<crate::agents::interactive::TerminalOnly>() => {
+            Err(error) if error.is::<vendetta_agents::agents::interactive::TerminalOnly>() => {
                 Ok(serde_json::to_value(Sent {
                     reason: Some(SendRefusal::Blocked(InputBlockReason::TerminalOnly)),
                     message: Some(error.to_string()),
@@ -744,7 +768,7 @@ fn send_once(control: &mut Control, _name: &str, arguments: Value) -> Result<Val
             &mut receipt,
             tracked,
             &args.text,
-            crate::agents::prompts::Delivery::Waiting,
+            vendetta_agents::agents::prompts::Delivery::Waiting,
             watch,
         );
     }
@@ -766,12 +790,12 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
             .context(InputBlockReason::NotRunning)?,
         _ => bail!("Give either id or conversation_key"),
     };
-    let choice = crate::agents::harnesses::Choice {
+    let choice = vendetta_agents::agents::harnesses::Choice {
         model: args.model,
         effort: args.effort,
     };
     let (_, agent) = control.resolve(&id)?;
-    let commands = crate::agents::harnesses::live_commands(&agent.provider, &choice)?;
+    let commands = vendetta_agents::agents::harnesses::live_commands(&agent.provider, &choice)?;
     let reject = |reason: InputBlockReason| {
         Ok(serde_json::to_value(ChoiceSet {
             id: id.clone(),
@@ -792,10 +816,10 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
         .context("Agent identity unavailable")?
         .start
         .clone();
-    let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
+    let capabilities = vendetta_agents::agents::harness::capabilities(agent.provider.as_str());
     if !capabilities.has_mod
         && capabilities.native_interaction
-        && crate::agents::interactive::inspect(&agent, &start)
+        && vendetta_agents::agents::interactive::inspect(&agent, &start)
             .ok()
             .flatten()
             .is_some_and(|inspection| inspection.choice_supported)
@@ -803,13 +827,13 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
         if agent.question_pending || agent.state == State::Approval {
             return reject(InputBlockReason::QuestionPending);
         }
-        if let Err(error) = crate::agents::interactive::choose(
+        if let Err(error) = vendetta_agents::agents::interactive::choose(
             &agent,
             &start,
             choice.model.as_deref(),
             choice.effort.as_deref(),
         ) {
-            if crate::agents::interactive::rejected(&error) {
+            if vendetta_agents::agents::interactive::rejected(&error) {
                 return reject(InputBlockReason::Unavailable);
             }
             return Err(error);
@@ -824,7 +848,7 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
     for command in &commands {
         let target = match control.prompt_preflight(
             &id,
-            crate::agents::harness::capabilities(agent.provider.as_str()).has_mod,
+            vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).has_mod,
             true,
         ) {
             Ok(target) => target,
@@ -840,14 +864,16 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
         match target {
             Some(target) => target.submit(command)?,
             None => {
-                match crate::agents::interactive::send_text(&current, &start, command, false, None)
-                {
+                match vendetta_agents::agents::interactive::send_text(
+                    &current, &start, command, false, None,
+                ) {
                     Ok(_) => {}
-                    Err(error) if crate::agents::interactive::rejected(&error) => {
-                        let stopped = crate::agents::interactive::inspect(&current, &start)
-                            .ok()
-                            .flatten()
-                            .is_some_and(|inspection| inspection.stopped);
+                    Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
+                        let stopped =
+                            vendetta_agents::agents::interactive::inspect(&current, &start)
+                                .ok()
+                                .flatten()
+                                .is_some_and(|inspection| inspection.stopped);
                         return reject(if stopped {
                             InputBlockReason::Stopped
                         } else {
@@ -873,7 +899,7 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
 fn chosen(
     control: &mut Control,
     id: String,
-    choice: crate::agents::harnesses::Choice,
+    choice: vendetta_agents::agents::harnesses::Choice,
     queued: bool,
 ) -> Result<Value> {
     control.prompted(&id);
@@ -883,7 +909,7 @@ fn chosen(
         .context("Agent identity unavailable")?;
     // The change reached the agent: a launch that cannot be updated keeps
     // the agent's new model all the same, and says so.
-    let saved = crate::agents::launch::rechoose(
+    let saved = vendetta_agents::agents::launch::rechoose(
         &identity.server,
         identity.pane_pid,
         &identity.pane_start,
@@ -928,15 +954,15 @@ fn interrupt_agent(control: &mut Control, _name: &str, arguments: Value) -> Resu
     }
     // A native bridge ends the turn as Escape does, with or without
     // a terminal; others take Ctrl+C in their pinned pane.
-    if crate::agents::harness::capabilities(agent.provider.as_str()).native_interaction {
+    if vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).native_interaction {
         let start = &control
             .agents
             .get(&args.id)
             .context("Agent identity unavailable")?
             .start;
-        match crate::agents::interactive::interrupt(&agent, start) {
+        match vendetta_agents::agents::interactive::interrupt(&agent, start) {
             Ok(()) => {}
-            Err(error) if crate::agents::interactive::rejected(&error) => {
+            Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
                 return reject(InputBlockReason::Unavailable);
             }
             Err(error) => {
@@ -954,7 +980,7 @@ fn interrupt_agent(control: &mut Control, _name: &str, arguments: Value) -> Resu
         control
             .terminals
             .pin(&pane)?
-            .key(crate::terminals::terminal::KeyPress::ctrl('c'))?;
+            .key(vendetta_agents::terminals::terminal::KeyPress::ctrl('c'))?;
     }
     Ok(serde_json::to_value(Interrupted {
         id: args.id,
@@ -1021,10 +1047,10 @@ fn cancel_prompt(control: &mut Control, name: &str, arguments: Value) -> Result<
         Err(why) => return refused(why.reason()),
     };
     // Only the exact process it went to can still hold it.
-    if crate::agents::discovery::process_start(target.pid) != target.start {
+    if vendetta_agents::agents::discovery::process_start(target.pid) != target.start {
         return refused("gone");
     }
-    match crate::agents::prompts::withdraw(&target, &command) {
+    match vendetta_agents::agents::prompts::withdraw(&target, &command) {
         Ok(()) => {
             prompts
                 .lock()
@@ -1037,7 +1063,9 @@ fn cancel_prompt(control: &mut Control, name: &str, arguments: Value) -> Result<
             })?)
         }
         // No longer held: it went to the agent, or is going.
-        Err(error) if crate::agents::interactive::rejected(&error) => refused("delivered"),
+        Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
+            refused("delivered")
+        }
         Err(error) => {
             eprintln!(
                 "vendetta: withdrawing prompt {} is uncertain: {error:#}",
@@ -1060,7 +1088,9 @@ fn agent_place(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         .map(|identity| identity.pid)
         .context("Unknown agent handle; call list_agents first")?;
     let cwd = vendetta_protocol::process::cwd(pid).context("Its working directory is gone")?;
-    let place = crate::people::sandboxes::inside::with_place(json!({"cwd": cwd.to_string_lossy()}));
+    let place = vendetta_people::people::sandboxes::inside::with_place(
+        json!({"cwd": cwd.to_string_lossy()}),
+    );
     let text = |key: &str| place[key].as_str().map(str::to_owned);
     Ok(serde_json::to_value(WorkTree {
         top: text("top"),
@@ -1094,14 +1124,14 @@ fn acknowledge_members(control: &mut Control, _name: &str, arguments: Value) -> 
     ensure!(!request.agents.is_empty(), "Name a member to acknowledge");
     // A key as a reminder named it, and as this worker holds it: one of its own
     // agents wrapped in its own worker id is that agent.
-    let own = crate::base::enrollment::worker_id();
+    let own = vendetta_base::enrollment::worker_id();
     let mut keys = request.agents.clone();
     keys.extend(request.agents.iter().filter_map(|key| {
-        let down = crate::agents::shared::down(own.as_deref()?, key);
+        let down = vendetta_agents::agents::shared::down(own.as_deref()?, key);
         (down != *key).then_some(down)
     }));
     if control.is_owner() {
-        crate::agents::relay::acted(None, &keys);
+        vendetta_agents::agents::relay::acted(None, &keys);
         return Ok(serde_json::to_value(Acknowledged {
             agents: request.agents,
             ..Acknowledged::default()
@@ -1110,15 +1140,15 @@ fn acknowledge_members(control: &mut Control, _name: &str, arguments: Value) -> 
     let caller = control
         .launcher()
         .context("Only a manager or the owner acknowledges members")?;
-    let teams = crate::agents::teams::current();
+    let teams = vendetta_agents::agents::teams::current();
     // A member, or any key a reminder to this manager names, as one left behind
     // by a member since released.
     let settles = |agent: &String| {
         let down = own.as_deref().map_or_else(
             || agent.clone(),
-            |id| crate::agents::shared::down(id, agent),
+            |id| vendetta_agents::agents::shared::down(id, agent),
         );
-        teams.manages(&caller, &down) || crate::agents::relay::names(&caller, agent)
+        teams.manages(&caller, &down) || vendetta_agents::agents::relay::names(&caller, agent)
     };
     if let Some(other) = request.agents.iter().find(|agent| !settles(agent)) {
         return Ok(serde_json::to_value(Acknowledged {
@@ -1127,7 +1157,7 @@ fn acknowledge_members(control: &mut Control, _name: &str, arguments: Value) -> 
             reason: Some(format!("{other} is not a member of your team")),
         })?);
     }
-    crate::agents::relay::acted(Some(&caller), &keys);
+    vendetta_agents::agents::relay::acted(Some(&caller), &keys);
     Ok(serde_json::to_value(Acknowledged {
         agents: request.agents,
         ..Acknowledged::default()
@@ -1140,7 +1170,7 @@ fn notify_reply(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let caller = control
         .launcher()
         .context("Only an agent flags its own reply; the caller is not one")?;
-    let flagged = if crate::agents::relay::flag(&caller) {
+    let flagged = if vendetta_agents::agents::relay::flag(&caller) {
         Flagged {
             conversation_key: caller,
             flagged: true,

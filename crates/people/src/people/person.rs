@@ -21,9 +21,7 @@
 use anyhow::{Context, Result, ensure};
 use std::path::{Path, PathBuf};
 
-pub use crate::base::settings::person::{
-    Limits, Settings, current, git_target, is_person, refuse_host, sandbox_target,
-};
+use vendetta_base::settings::person::is_person;
 
 pub(super) fn people_root(admin_state: &Path) -> PathBuf {
     admin_state.join("people")
@@ -137,6 +135,7 @@ pub fn run(name: &str, command: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vendetta_base::settings::person::{Limits, git_target, sandbox_target};
 
     #[test]
     fn the_layout_is_under_the_admins_folders() {

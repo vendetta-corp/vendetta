@@ -12,7 +12,7 @@ pub(crate) fn reference() -> String {
     });
     let schema = settings
         .into_generator()
-        .into_root_schema_for::<crate::config::Config>()
+        .into_root_schema_for::<vendetta_base::config::Config>()
         .to_value();
     let mut rows = Vec::new();
     table(&schema, &[], &mut rows);

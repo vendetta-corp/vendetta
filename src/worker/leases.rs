@@ -10,13 +10,13 @@
 //! runs on with this worker; a strict one (`personal-hub`, `refresh:*`)
 //! stops when its grant would have expired.
 
-use crate::coordinator::leases::{renew_every, ttl};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Mutex,
     time::{Duration, Instant},
 };
+use vendetta_coordinator::coordinator::leases::{renew_every, ttl};
 use vendetta_protocol::{
     Frame,
     rpc::coordinator::{Expiry, LEASE_STALE, Lease, lease_expiry},

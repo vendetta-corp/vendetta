@@ -44,7 +44,7 @@ fn schedule_sync(control: &mut Control, _name: &str, arguments: Value) -> Result
             });
         ensure!(!touches, "Schedule ID not found");
     }
-    let answer = crate::base::link::schedules(&method, params).inspect_err(|error| {
+    let answer = vendetta_base::link::schedules(&method, params).inspect_err(|error| {
         eprintln!("Coordinator: {method} for the scheduler: {error:#}");
     })?;
     let synced: ScheduleSynced = serde_json::from_value(answer)?;
@@ -77,7 +77,8 @@ fn trigger_schedule(control: &mut Control, name: &str, arguments: Value) -> Resu
         data: args.data.clone(),
     };
     // A workflow's schedule runs in each trusted project that has it.
-    let ids = crate::projects::file::workflow_schedules(&args.id)?.unwrap_or(vec![args.id.clone()]);
+    let ids = vendetta_projects::projects::file::workflow_schedules(&args.id)?
+        .unwrap_or(vec![args.id.clone()]);
     let mut outcomes = Vec::new();
     for id in ids {
         if let Some(worker) = runs_elsewhere(control, &id)? {
@@ -91,7 +92,7 @@ fn trigger_schedule(control: &mut Control, name: &str, arguments: Value) -> Resu
             continue;
         }
         let ran = vendetta_scheduler::trigger(
-            &crate::scheduling::Worker,
+            &vendetta_projects::scheduling::Worker,
             control.terminals.socket(),
             &id,
             &trigger,
@@ -108,7 +109,7 @@ fn runs_elsewhere(control: &Control, id: &str) -> Result<Option<String>> {
     if control.is_coordinator_link() {
         return Ok(None);
     }
-    let Some(me) = crate::base::enrollment::enrolled_id() else {
+    let Some(me) = vendetta_base::enrollment::enrolled_id() else {
         return Ok(None);
     };
     Ok(vendetta_scheduler::records()?
@@ -257,7 +258,7 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
     // worker's goes there, unless the coordinator sent it here.
     if let vendetta_scheduler::Command::RunNow { id } = &command
         && !control.is_coordinator_link()
-        && let Some(me) = crate::base::enrollment::enrolled_id()
+        && let Some(me) = vendetta_base::enrollment::enrolled_id()
         && let Some(target) = vendetta_scheduler::records()?
             .into_iter()
             .find(|record| record.schedule.id == *id)
@@ -277,13 +278,13 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
     }
     let value = match &expected {
         Some(expected) => vendetta_scheduler::request_confirmed(
-            &crate::scheduling::Worker,
+            &vendetta_projects::scheduling::Worker,
             control.terminals.socket(),
             command,
             expected,
         )?,
         None => vendetta_scheduler::request(
-            &crate::scheduling::Worker,
+            &vendetta_projects::scheduling::Worker,
             control.terminals.socket(),
             command,
         )?,

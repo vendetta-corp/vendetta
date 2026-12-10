@@ -66,7 +66,7 @@ fn screen(control: &mut Control, name: &str, arguments: Value) -> Result<Value> 
     let pane = pane.context(InputBlockReason::NoTerminal)?;
     let screen = control.terminals.screen(&pane)?;
     control.still(&args.id)?;
-    let mut shown = crate::terminals::screen::runs(&screen);
+    let mut shown = vendetta_agents::terminals::screen::runs(&screen);
     shown.id = args.id;
     Ok(serde_json::to_value(shown)?)
 }
@@ -75,10 +75,10 @@ fn screen(control: &mut Control, name: &str, arguments: Value) -> Result<Value> 
 fn launch_options(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let _: LaunchOptions = serde_json::from_value(arguments)?;
     let options = LaunchChoices {
-        master_start: crate::agents::master_start::startable(),
-        window: crate::agents::terminal::configured(),
-        terminal: crate::agents::terminal::default_terminal().to_owned(),
-        ..crate::agents::harnesses::options()?
+        master_start: vendetta_agents::agents::master_start::startable(),
+        window: vendetta_agents::agents::terminal::configured(),
+        terminal: vendetta_agents::agents::terminal::default_terminal().to_owned(),
+        ..vendetta_agents::agents::harnesses::options()?
     };
     Ok(serde_json::to_value(options)?)
 }
@@ -86,14 +86,14 @@ fn launch_options(_control: &mut Control, _name: &str, arguments: Value) -> Resu
 /// Every harness, as clients show it.
 fn harnesses(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
-    Ok(json!({"harnesses": crate::agents::declared::list()}))
+    Ok(json!({"harnesses": vendetta_agents::agents::declared::list()}))
 }
 
 /// One variant of a harness's logo, base64.
 fn harness_logo(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let args: HarnessLogo = serde_json::from_value(arguments)?;
-    let data = crate::agents::declared::logo(args.id.as_str(), &args.hash, args.format)?;
+    let data = vendetta_agents::agents::declared::logo(args.id.as_str(), &args.hash, args.format)?;
     Ok(json!({"data": STANDARD.encode(&data)}))
 }
 
@@ -186,9 +186,9 @@ pub(crate) fn mark_master(entries: &mut [Value], master: Option<&str>, moved: Op
             entry["project"].as_str().unwrap_or_default().to_owned(),
             entry["cwd"].as_str().unwrap_or_default().to_owned(),
         );
-        if crate::agents::master_start::is_master(master, &project, &cwd) {
+        if vendetta_agents::agents::master_start::is_master(master, &project, &cwd) {
             entry["master"] = json!(true);
-        } else if crate::agents::master_start::is_master(moved, &project, &cwd) {
+        } else if vendetta_agents::agents::master_start::is_master(moved, &project, &cwd) {
             entry["master_moved"] = json!(true);
         }
     }
@@ -267,27 +267,27 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         described["sessions"] = json!([]);
         agents.push(described);
     }
-    let moved = crate::agents::master_start::moved(control.terminals.socket())
+    let moved = vendetta_agents::agents::master_start::moved(control.terminals.socket())
         .ok()
         .flatten();
     mark_master(&mut agents, control.master_project(), moved);
     place_in_teams(&mut agents);
     let working: std::collections::HashSet<String> = agents
         .iter()
-        .filter(|agent| crate::agents::teams::works(agent))
+        .filter(|agent| vendetta_agents::agents::teams::works(agent))
         .filter_map(|agent| agent["conversation_key"].as_str().map(str::to_owned))
         .collect();
-    crate::agents::teams::mark_team_working(
-        &crate::agents::teams::current(),
+    vendetta_agents::agents::teams::mark_team_working(
+        &vendetta_agents::agents::teams::current(),
         &mut agents,
         &working,
     );
-    crate::agents::auto_delete::mark(&mut agents, control.master_project());
-    crate::agents::bindings::mark(&mut agents);
+    vendetta_agents::agents::auto_delete::mark(&mut agents, control.master_project());
+    vendetta_agents::agents::bindings::mark(&mut agents);
     let now_ms = chrono::Utc::now().timestamp_millis();
-    crate::agents::relay::observe_quiet(&mut agents, now_ms);
-    crate::agents::idle_members::observe(&mut agents, now_ms);
-    crate::agents::annotations::mark(&mut agents);
+    vendetta_agents::agents::relay::observe_quiet(&mut agents, now_ms);
+    vendetta_agents::agents::idle_members::observe(&mut agents, now_ms);
+    vendetta_agents::agents::annotations::mark(&mut agents);
     Ok(json!({"agents":agents}))
 }
 
@@ -350,13 +350,13 @@ fn rename_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     );
     // Inside a sandbox its host's link names it as the file does.
     ensure!(
-        control.sandbox_link || !crate::agents::bindings::is_declared(&conversation, ""),
+        control.sandbox_link || !vendetta_agents::agents::bindings::is_declared(&conversation, ""),
         "named_in_file: its project's vendetta.toml names it; rename it there"
     );
-    let name = crate::agents::names::set(&conversation, &args.name)?;
+    let name = vendetta_agents::agents::names::set(&conversation, &args.name)?;
     // The owner named it: no prompt of theirs names it after this.
-    if crate::agents::teams::current().is_unnamed(&conversation) {
-        let _ = crate::agents::teams::update(|teams| {
+    if vendetta_agents::agents::teams::current().is_unnamed(&conversation) {
+        let _ = vendetta_agents::agents::teams::update(|teams| {
             teams.set_unnamed(&conversation, false);
             Ok(())
         });
@@ -384,10 +384,10 @@ fn agent_info_now(control: &mut Control, _name: &str, arguments: Value) -> Resul
         _ => bail!("Give either id or conversation_key"),
     };
     let (mut info, path) =
-        crate::agents::harness::info::read(&provider, &session_id, hint.as_deref())?;
+        vendetta_agents::agents::harness::info::read(&provider, &session_id, hint.as_deref())?;
     // A bridged session's account limits are as current as its live sessions'
     // newest reading, however the conversation is named.
-    if crate::agents::harness::capabilities(&provider).has_mod {
+    if vendetta_agents::agents::harness::capabilities(&provider).has_mod {
         match args
             .id
             .clone()
@@ -396,7 +396,7 @@ fn agent_info_now(control: &mut Control, _name: &str, arguments: Value) -> Resul
             Some(id) => control.live_usage(&id, &mut info),
             None => {
                 let config = path.as_deref().and_then(|path| {
-                    crate::agents::harness_link::link(&provider)
+                    vendetta_agents::agents::harness_link::link(&provider)
                         .ok()?
                         .get()
                         .account(path)
@@ -416,7 +416,11 @@ fn agent_info_now(control: &mut Control, _name: &str, arguments: Value) -> Resul
     // Where its live agent takes its logins, as it was started.
     let logins = control
         .live_pid(&conversation)
-        .map(|pid| crate::agents::logins::wire(&crate::agents::logins::of_process(&provider, pid)))
+        .map(|pid| {
+            vendetta_agents::agents::logins::wire(&vendetta_agents::agents::logins::of_process(
+                &provider, pid,
+            ))
+        })
         .unwrap_or_default();
     Ok(serde_json::to_value(ConversationInfo {
         info,
@@ -470,7 +474,7 @@ fn kill_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Va
 
 fn bind_session_profile(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: BindSessionProfile = serde_json::from_value(arguments)?;
-    crate::agents::session_profiles::validate(&args.session_profile)?;
+    vendetta_agents::agents::session_profiles::validate(&args.session_profile)?;
     let (_, agent) = control.resolve(&args.id)?;
     ensure!(
         agent.provider == args.session_profile.provider.as_str() && !agent.session_id.is_empty(),
@@ -480,9 +484,10 @@ fn bind_session_profile(control: &mut Control, _name: &str, arguments: Value) ->
         .agents
         .get(&args.id)
         .context("Unknown exact agent handle")?;
-    let token = crate::agents::session_profiles::process_marker(agent.pid, &identity.start)
-        .context("Agent was not launched with a capability profile")?;
-    crate::agents::session_profiles::verify_launch(
+    let token =
+        vendetta_agents::agents::session_profiles::process_marker(agent.pid, &identity.start)
+            .context("Agent was not launched with a capability profile")?;
+    vendetta_agents::agents::session_profiles::verify_launch(
         &identity.server,
         &token,
         &args.expected_server_key,
@@ -492,7 +497,7 @@ fn bind_session_profile(control: &mut Control, _name: &str, arguments: Value) ->
         discovery::process_start(agent.pid) == identity.start,
         "Agent process changed during profile binding"
     );
-    crate::agents::session_profiles::bind(
+    vendetta_agents::agents::session_profiles::bind(
         agent.provider.as_str(),
         &agent.session_id,
         &token,
@@ -506,7 +511,9 @@ fn bind_session_profile(control: &mut Control, _name: &str, arguments: Value) ->
 
 fn project_files(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let _: ProjectFiles = serde_json::from_value(arguments)?;
-    Ok(serde_json::to_value(crate::projects::file::listing())?)
+    Ok(serde_json::to_value(
+        vendetta_projects::projects::file::listing(),
+    )?)
 }
 
 /// Inside a sandbox, which of its agents its host's project file declares,
@@ -517,7 +524,7 @@ fn set_declared(control: &mut Control, name: &str, arguments: Value) -> Result<V
         "{name} is only for this sandbox's host"
     );
     let args: SetDeclared = serde_json::from_value(arguments)?;
-    crate::projects::file::set_sandbox_declared(args.keys)?;
+    vendetta_projects::projects::file::set_sandbox_declared(args.keys)?;
     Ok(serde_json::to_value(Done {})?)
 }
 
@@ -542,7 +549,7 @@ fn adopt_declared(control: &mut Control, _name: &str, arguments: Value) -> Resul
         })
         .cloned()
         .context("No running agent has that handle or key; see vendetta agent list")?;
-    let adopted = crate::projects::file::adopt(
+    let adopted = vendetta_projects::projects::file::adopt(
         &args.folder,
         &args.id,
         &args.hash,
@@ -553,7 +560,7 @@ fn adopt_declared(control: &mut Control, _name: &str, arguments: Value) -> Resul
 }
 
 fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    // The owner as rules 1 and 2 say (`crate::agents::owner`): no agent
+    // The owner as rules 1 and 2 say (`vendetta_agents::agents::owner`): no agent
     // runs the caller, and its terminal shows to a person, which a
     // detached tmux window, setsid, or a timer an agent starts does not.
     // An agent only as `[owner] agents_may` lets it trust or approve.
@@ -573,7 +580,7 @@ fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<V
             .hash
             .as_deref()
             .context("approve_project_item takes the hash of the file you were shown")?;
-        let approved = crate::projects::file::approve(
+        let approved = vendetta_projects::projects::file::approve(
             &args.folder,
             kind,
             id,
@@ -584,17 +591,17 @@ fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<V
     }
     ensure!(args.kind.is_none(), "Only approve_project_item takes kind");
     match (name, args.trusted, args.id) {
-        ("trust_project", Some(trusted), None) => {
-            Ok(serde_json::to_value(crate::projects::file::set_trust(
+        ("trust_project", Some(trusted), None) => Ok(serde_json::to_value(
+            vendetta_projects::projects::file::set_trust(
                 &args.folder,
                 args.project_id.as_deref(),
                 trusted,
                 args.hash.as_deref(),
                 control.master_project(),
-            )?)?)
-        }
+            )?,
+        )?),
         ("start_declared", None, Some(id)) => Ok(serde_json::to_value(
-            crate::projects::file::start(&args.folder, &id)?,
+            vendetta_projects::projects::file::start(&args.folder, &id)?,
         )?),
         _ => bail!("trust_project takes {{folder, trusted}}; start_declared {{folder, id}}"),
     }
@@ -661,8 +668,8 @@ fn place_in_teams(agents: &mut [Value]) {
             (process != conversation).then(|| (process.to_owned(), conversation.to_owned()))
         })
         .collect();
-    crate::agents::joining::rename(&named);
-    let teams = crate::agents::teams::current();
+    vendetta_agents::agents::joining::rename(&named);
+    let teams = vendetta_agents::agents::teams::current();
     let stored = || {
         teams
             .managers
@@ -678,7 +685,7 @@ fn place_in_teams(agents: &mut [Value]) {
         })
     };
     let teams = if renamed || stored().any(|key| ended(key)) {
-        let changed = crate::agents::teams::update(|teams| {
+        let changed = vendetta_agents::agents::teams::update(|teams| {
             let before = teams.clone();
             teams.rename(&named);
             let renamed = teams.clone();
@@ -688,7 +695,7 @@ fn place_in_teams(agents: &mut [Value]) {
         // Unlinked, nothing changed: it is made again at the next listing.
         if let Ok((before, renamed, after)) = changed {
             {
-                use crate::agents::shared::Shared;
+                use vendetta_agents::agents::shared::Shared;
                 for (process, conversation) in &named {
                     if before.managers.contains_key(process)
                         || before
@@ -708,18 +715,18 @@ fn place_in_teams(agents: &mut [Value]) {
                 }
             }
         }
-        crate::agents::teams::current()
+        vendetta_agents::agents::teams::current()
     } else {
         teams
     };
-    let mutes = crate::agents::mutes::current();
+    let mutes = vendetta_agents::agents::mutes::current();
     let mutes = if named.iter().any(|(process, _)| mutes.contains(process))
         || mutes.iter().any(|key| ended(key))
     {
-        let changed = crate::agents::mutes::update(|mutes| {
-            crate::agents::mutes::rename(mutes, &named);
+        let changed = vendetta_agents::agents::mutes::update(|mutes| {
+            vendetta_agents::agents::kept::rename(mutes, &named);
             let renamed = mutes.clone();
-            crate::agents::mutes::forget(mutes, ended);
+            vendetta_agents::agents::kept::forget(mutes, ended);
             Ok(renamed.difference(mutes).cloned().collect::<Vec<_>>())
         });
         if let Ok(forgotten) = changed {
@@ -731,7 +738,7 @@ fn place_in_teams(agents: &mut [Value]) {
                 }
             }
         }
-        crate::agents::mutes::current()
+        vendetta_agents::agents::mutes::current()
     } else {
         mutes
     };
@@ -739,24 +746,27 @@ fn place_in_teams(agents: &mut [Value]) {
     // it still keeps that exited conversation.
     if named
         .iter()
-        .any(|(process, _)| crate::agents::kept::current().contains(process))
+        .any(|(process, _)| vendetta_agents::agents::kept::current().contains(process))
     {
-        let _ = crate::agents::kept::update(|kept| Ok(crate::agents::kept::rename(kept, &named)));
+        let _ = vendetta_agents::agents::kept::update(|kept| {
+            Ok(vendetta_agents::agents::kept::rename(kept, &named))
+        });
     }
-    if named
-        .iter()
-        .any(|(process, _)| crate::agents::kept::EPHEMERAL.current().contains(process))
-    {
-        let _ = crate::agents::kept::EPHEMERAL
-            .update(|ephemeral| Ok(crate::agents::kept::rename(ephemeral, &named)));
+    if named.iter().any(|(process, _)| {
+        vendetta_agents::agents::kept::EPHEMERAL
+            .current()
+            .contains(process)
+    }) {
+        let _ = vendetta_agents::agents::kept::EPHEMERAL
+            .update(|ephemeral| Ok(vendetta_agents::agents::kept::rename(ephemeral, &named)));
     }
-    let kept = crate::agents::kept::current();
+    let kept = vendetta_agents::agents::kept::current();
     if !named.is_empty() {
-        let _ = crate::agents::names::rename(&named);
-        crate::workflows::assigned::rename(&named);
+        let _ = vendetta_agents::agents::names::rename(&named);
+        vendetta_projects::workflows::assigned::rename(&named);
     }
     // A session grant follows its process to the conversation it names.
-    crate::secrets::worker().renamed(&named);
+    vendetta_people::secrets::worker().renamed(&named);
     for agent in agents {
         place(&teams, &mutes, &kept, agent);
     }
@@ -781,7 +791,7 @@ fn live_working(panes: &[Pane], unplaced: &[Discovered]) -> std::collections::Ha
                 "question_pending": agent.question_pending,
                 "starting": discovery::starting(agent.updated_ms, &start),
             });
-            crate::agents::teams::works(&described).then(|| {
+            vendetta_agents::agents::teams::works(&described).then(|| {
                 conversation_key(
                     boot,
                     agent.provider.as_str(),
@@ -799,7 +809,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let limit = args.limit.unwrap_or(256);
     ensure!((1..=2000).contains(&limit), "limit must be 1 to 2000");
     let (_, panes) = control.snapshot()?;
-    let names = crate::agents::names::owner();
+    let names = vendetta_agents::agents::names::owner();
     let mut entries = Vec::new();
     let master = control.master_project();
     ensure!(
@@ -828,7 +838,8 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         listed
     };
     for mut entry in listed {
-        let is_master = crate::agents::master_start::is_master(master, &entry.project, &entry.cwd);
+        let is_master =
+            vendetta_agents::agents::master_start::is_master(master, &entry.project, &entry.cwd);
         if is_master {
             entry.title = MASTER.into();
         }
@@ -841,14 +852,14 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             control.archive_ids.insert(key, id.clone());
             id
         };
-        let located = crate::projects::registry::locate(&entry.cwd);
-        let project_name = crate::projects::registry::name_of(&located.id);
+        let located = vendetta_projects::projects::registry::locate(&entry.cwd);
+        let project_name = vendetta_projects::projects::registry::name_of(&located.id);
         let mut shown = entry.clone();
         // Its folder removed, one outside every terminal stays in its project.
         if let Some(name) = &project_name
             && entry.server.is_empty()
             && located.id != vendetta_protocol::rpc::projects::CHATS_ID
-            && crate::projects::registry::gone(&entry.cwd)
+            && vendetta_projects::projects::registry::gone(&entry.cwd)
         {
             shown.project = name.clone();
         }
@@ -896,20 +907,20 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         control.archives.insert(id, entry);
         entries.push(value);
     }
-    let teams = crate::agents::teams::current();
-    let mutes = crate::agents::mutes::current();
-    let kept = crate::agents::kept::current();
+    let teams = vendetta_agents::agents::teams::current();
+    let mutes = vendetta_agents::agents::mutes::current();
+    let kept = vendetta_agents::agents::kept::current();
     for value in &mut entries {
         place(&teams, &mutes, &kept, value);
     }
-    crate::agents::teams::mark_team_working(
+    vendetta_agents::agents::teams::mark_team_working(
         &teams,
         &mut entries,
         &live_working(&panes, &control.unplaced),
     );
-    crate::agents::auto_delete::mark(&mut entries, master);
-    crate::agents::bindings::mark(&mut entries);
-    crate::agents::annotations::mark(&mut entries);
+    vendetta_agents::agents::auto_delete::mark(&mut entries, master);
+    vendetta_agents::agents::bindings::mark(&mut entries);
+    vendetta_agents::agents::annotations::mark(&mut entries);
     // The marks are the shared listing's; the answer is read back as typed.
     let entries = entries
         .into_iter()

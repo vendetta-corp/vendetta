@@ -1,15 +1,15 @@
 //! Launches into a new terminal window, for agents outside any multiplexer.
 use anyhow::{Context, Result, ensure};
 
-pub use crate::base::settings::launch::Settings;
 use std::{
     os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
     sync::LazyLock,
 };
+use vendetta_base::settings::launch::Settings;
 
-static CONFIGURATION: crate::config::Live<Settings> = crate::config::Live::new();
+static CONFIGURATION: vendetta_base::config::Live<Settings> = vendetta_base::config::Live::new();
 static DEFAULTS: LazyLock<Settings> = LazyLock::new(Settings::default);
 
 /// Set at startup, and again when the worker reloads its config.
@@ -18,7 +18,7 @@ pub fn configure(settings: &Settings) {
 }
 
 /// The kinds of terminal whose plugin the config runs: `terminal-KIND`.
-static PLUGINS: crate::config::Live<Vec<String>> = crate::config::Live::new();
+static PLUGINS: vendetta_base::config::Live<Vec<String>> = vendetta_base::config::Live::new();
 
 /// Set at startup, and again when the worker reloads its config.
 pub fn configure_plugins<V>(plugins: &std::collections::BTreeMap<String, V>) {
@@ -64,8 +64,8 @@ pub fn launch(
     choice: &crate::agents::harnesses::Choice,
     extra: &[&str],
 ) -> Result<Option<String>> {
-    crate::base::settings::person::refuse_host("a launch")?;
-    crate::base::settings::sandboxes::refuse_clone(cwd)?;
+    vendetta_base::settings::person::refuse_host("a launch")?;
+    vendetta_base::settings::sandboxes::refuse_clone(cwd)?;
     let terminal = &settings().window;
     ensure!(
         !terminal.is_empty(),
@@ -121,7 +121,7 @@ pub fn launch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::settings::launch::validate;
+    use vendetta_base::settings::launch::validate;
 
     #[test]
     fn window_argv_must_be_usable() {

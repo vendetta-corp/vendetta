@@ -2,13 +2,8 @@
 //! roots of the projects it knows, keeps a trusted file's schedules in step
 //! with it, and keeps its declared agents running: started the first time,
 //! resumed whenever they exit, paced, and failed after a crash loop.
-use crate::agents::handle::Open;
+use crate::projects::file::{self, Checked, FileStatus, agent_status, schedule_status};
 use crate::projects::handle::Handle;
-use crate::{
-    agents::bindings::{self, Declared},
-    projects::file::{self, Checked, FileStatus, agent_status, schedule_status},
-    terminals::terminal::Terminal,
-};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
@@ -18,12 +13,16 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_agents::agents::bindings::{self, Declared};
+use vendetta_agents::agents::handle::Open;
+use vendetta_agents::terminals::terminal::Terminal;
 
 /// Tells the owner something: a title and a line.
 pub type Alerter = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 /// Starts watching the worker's agent listings; dropping the receiver ends it.
-pub type Watcher = Arc<dyn Fn() -> Receiver<crate::agents::handle::Listing> + Send + Sync>;
+pub type Watcher =
+    Arc<dyn Fn() -> Receiver<vendetta_agents::agents::handle::Listing> + Send + Sync>;
 
 /// How often candidate roots are found again and untrusted files read.
 const COLD: Duration = Duration::from_secs(60);
@@ -147,7 +146,7 @@ fn fetch_change(
 pub fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> std::io::Result<()> {
     // Inside a sandbox its host runs the project's file: an agent here could
     // act as this worker, and its agents would start twice.
-    if crate::people::sandboxes::inside::inside() {
+    if vendetta_base::settings::sandboxes::inside() {
         return Ok(());
     }
     thread::Builder::new()
@@ -161,7 +160,7 @@ pub fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> std::io:
             let mut reconciler = Reconciler::new(tmux_socket, alert);
             // Agent listings keep the worker scanning: only while a trusted
             // file declares an agent.
-            let mut listings: Option<Receiver<crate::agents::handle::Listing>> = None;
+            let mut listings: Option<Receiver<vendetta_agents::agents::handle::Listing>> = None;
             loop {
                 heartbeat.beat();
                 if reconciler.declares() {
@@ -255,12 +254,15 @@ const SANDBOX_GONE: Duration = Duration::from_secs(5);
 struct Reconciler {
     socket: PathBuf,
     alert: Alerter,
-    control: Option<(Box<dyn Handle>, Arc<crate::terminals::terminal::Terminals>)>,
+    control: Option<(
+        Box<dyn Handle>,
+        Arc<vendetta_agents::terminals::terminal::Terminals>,
+    )>,
     /// The worker's own calls that reach sandboxes: their agents are
     /// started, resumed, and placed in teams there.
     routed: Option<Box<dyn Handle>>,
     /// The sandboxes as this pass sees them.
-    view: crate::people::sandboxes::project_file::View,
+    view: vendetta_people::people::sandboxes::project_file::View,
     /// With a coordinator: the other workers' places, and their agents
     /// this pass, while one of ours is placed there.
     fleet: HashSet<String>,
@@ -269,7 +271,7 @@ struct Reconciler {
     told: HashMap<String, (Vec<String>, Instant)>,
     /// Declared agents told to the owner as waiting for a sandbox, until placed.
     waiting: HashSet<(String, String)>,
-    live: Option<crate::agents::handle::Listing>,
+    live: Option<vendetta_agents::agents::handle::Listing>,
     roots: BTreeSet<String>,
     /// The project each root is known as, for a file that names none.
     known_as: HashMap<String, String>,
@@ -279,7 +281,7 @@ struct Reconciler {
     files: BTreeMap<String, Seen>,
     runs: HashMap<(String, String), Run>,
     starts: VecDeque<Instant>,
-    wake: crate::base::file_wake::Wake,
+    wake: vendetta_base::file_wake::Wake,
     /// Started with the worker: a recorded start whose outcome is unknown.
     first: bool,
     /// A watched folder changed.
@@ -315,7 +317,7 @@ impl Reconciler {
             files: BTreeMap::new(),
             runs: HashMap::new(),
             starts: VecDeque::new(),
-            wake: crate::base::file_wake::Wake::new(),
+            wake: vendetta_base::file_wake::Wake::new(),
             first: true,
             woken: false,
             started: false,
@@ -325,9 +327,14 @@ impl Reconciler {
         }
     }
 
-    fn control(&mut self) -> Result<(&mut dyn Handle, Arc<crate::terminals::terminal::Terminals>)> {
+    fn control(
+        &mut self,
+    ) -> Result<(
+        &mut dyn Handle,
+        Arc<vendetta_agents::terminals::terminal::Terminals>,
+    )> {
         if self.control.is_none() {
-            let host = crate::terminals::terminal::open(Some(self.socket.clone()))?;
+            let host = vendetta_agents::terminals::terminal::open(Some(self.socket.clone()))?;
             let control = crate::projects::handle::open(
                 host.clone(),
                 Open {
@@ -377,7 +384,7 @@ impl Reconciler {
     }
 
     fn master(&self) -> Option<String> {
-        crate::agents::master_start::project(&self.socket)
+        vendetta_agents::agents::master_start::project(&self.socket)
             .ok()
             .flatten()
             .map(str::to_owned)
@@ -399,7 +406,7 @@ impl Reconciler {
                     .collect()
             })
             .unwrap_or_default();
-        self.view = crate::people::sandboxes::project_file::View::now(|clone| {
+        self.view = vendetta_people::people::sandboxes::project_file::View::now(|clone| {
             trust.trusts(clone) || bound.contains(clone)
         });
         let trust_changed = self.last_trust.as_ref() != Some(&trust);
@@ -511,7 +518,7 @@ impl Reconciler {
             }
         }
         crate::workflows::resolve::set_project_files(projects);
-        if !crate::projects::registry::coordinated() || !crate::base::link::linked() {
+        if !crate::projects::registry::coordinated() || !vendetta_base::link::linked() {
             return;
         }
         let store = crate::projects::registry::store();
@@ -606,14 +613,14 @@ impl Reconciler {
         roots.extend(store.agents.iter().map(|agent| agent.folder.clone()));
         // Each sandbox project's clone, read through its sandbox and known
         // as it: its agents run there.
-        for (clone, sandbox) in crate::people::sandboxes::project_file::roots() {
+        for (clone, sandbox) in vendetta_people::people::sandboxes::project_file::roots() {
             names.entry(clone.clone()).or_default().push((0, sandbox));
             roots.insert(clone);
         }
         // One root per project: a sandbox project's clone, where its agents
         // run, before a checkout of the same repository on this host.
         let mut by_project: HashMap<String, String> = HashMap::new();
-        let clones: HashSet<String> = crate::people::sandboxes::project_file::roots()
+        let clones: HashSet<String> = vendetta_people::people::sandboxes::project_file::roots()
             .into_iter()
             .map(|(clone, _)| clone)
             .collect();
@@ -729,7 +736,7 @@ impl Reconciler {
                         seen.project = seen
                             .known_as
                             .clone()
-                            .unwrap_or_else(|| crate::agents::discovery::project(&root));
+                            .unwrap_or_else(|| vendetta_agents::agents::discovery::project(&root));
                     }
                     seen.error = Some(format!("{error:#}"));
                 }
@@ -1045,12 +1052,12 @@ impl Reconciler {
         } else {
             IDLE_CHECK
         };
-        let teams = crate::agents::teams::current();
+        let teams = vendetta_agents::agents::teams::current();
         let at_rest = |agent: &Value| agent["state"] == "idle" && agent["question_pending"] != true;
         for (declared, agent, timeout, manager) in candidates {
             let key = (declared.folder.clone(), declared.id.clone());
             // Idle as `close_idle_agent` judges it, a stale Mod's last known state too.
-            let quiet = crate::agents::handle::listed_quiet(&agent);
+            let quiet = vendetta_agents::agents::handle::listed_quiet(&agent);
             // A manager stays while its team works: their updates go to it.
             let team_busy = manager
                 && declared.key().is_some_and(|manager| {
@@ -1111,7 +1118,7 @@ impl Reconciler {
                 }
             };
             if now.duration_since(since) < Duration::from_secs(timeout)
-                || !crate::agents::handle::stale_long_enough(
+                || !vendetta_agents::agents::handle::stale_long_enough(
                     &agent,
                     Duration::from_secs(timeout).as_millis() as i64,
                     chrono::Utc::now().timestamp_millis(),
@@ -1392,14 +1399,14 @@ impl Reconciler {
         &mut self,
         spec: &file::Agent,
         project: &str,
-        choice: &crate::agents::harnesses::Choice,
+        choice: &vendetta_agents::agents::harnesses::Choice,
         manager: Option<&str>,
         heartbeat: &vendetta_protocol::Heartbeat,
         claim: &(String, String, i64),
     ) -> std::result::Result<Started, Failed> {
         // What would fail before the host is asked to launch, checked first:
         // any error after that may have started it.
-        crate::agents::harnesses::program(&spec.provider, Path::new(&spec.cwd))
+        vendetta_agents::agents::harnesses::program(&spec.provider, Path::new(&spec.cwd))
             .map_err(Failed::Certain)?;
         let (control, _) = self.control().map_err(Failed::Certain)?;
         let args = create_args(spec, project, choice);
@@ -1455,12 +1462,12 @@ impl Reconciler {
         declared: &Declared,
         spec: &file::Agent,
         project: &str,
-        choice: &crate::agents::harnesses::Choice,
+        choice: &vendetta_agents::agents::harnesses::Choice,
         session: &str,
         heartbeat: &vendetta_protocol::Heartbeat,
     ) -> std::result::Result<Started, Failed> {
         let (control, host) = self.control().map_err(Failed::Certain)?;
-        let receipt = crate::agents::launch::declared(
+        let receipt = vendetta_agents::agents::launch::declared(
             &*host,
             &spec.provider,
             &declared.cwd,
@@ -1492,7 +1499,7 @@ impl Reconciler {
         &mut self,
         spec: &file::Agent,
         sandbox: &str,
-        choice: &crate::agents::harnesses::Choice,
+        choice: &vendetta_agents::agents::harnesses::Choice,
         heartbeat: &vendetta_protocol::Heartbeat,
         claim: &(String, String, i64),
     ) -> std::result::Result<Started, Failed> {
@@ -1552,7 +1559,7 @@ impl Reconciler {
         spec: &file::Agent,
         project: &str,
         place: &str,
-        choice: &crate::agents::harnesses::Choice,
+        choice: &vendetta_agents::agents::harnesses::Choice,
         heartbeat: &vendetta_protocol::Heartbeat,
         claim: &(String, String, i64),
     ) -> std::result::Result<Started, Failed> {
@@ -1681,7 +1688,7 @@ impl Reconciler {
             .context("No conversation recorded to resume")
             .map_err(Failed::Certain)?;
         // Only a history the sandbox has reported says what is gone.
-        let read = crate::people::sandboxes::link::links()
+        let read = vendetta_people::people::sandboxes::link::links()
             .and_then(|links| links.get(sandbox))
             .is_some_and(|link| link.history_read());
         if !read {
@@ -1728,8 +1735,8 @@ impl Reconciler {
     /// Members in their declared managers' teams, and names as the file gives them.
     fn teams_and_names(&mut self, heartbeat: &vendetta_protocol::Heartbeat) -> Result<()> {
         let store = bindings::store()?;
-        let teams = crate::agents::teams::current();
-        let names = crate::agents::names::current();
+        let teams = vendetta_agents::agents::teams::current();
+        let names = vendetta_agents::agents::names::current();
         for declared in store.agents.iter().filter(|agent| agent.active()) {
             let Some(key) = declared.key().map(str::to_owned) else {
                 continue;
@@ -1753,9 +1760,9 @@ impl Reconciler {
                 && if in_sandbox {
                     // Straight to its sandbox: the routing refuses renaming
                     // a declared agent to everyone else.
-                    crate::people::sandboxes::project_file::rename(&key, name).is_ok()
+                    vendetta_people::people::sandboxes::project_file::rename(&key, name).is_ok()
                 } else {
-                    crate::agents::names::set(&key, name).is_ok()
+                    vendetta_agents::agents::names::set(&key, name).is_ok()
                 }
             {
                 self.runs.entry(run_key.clone()).or_default().named =
@@ -1798,7 +1805,7 @@ impl Reconciler {
                     self.control()?.0
                 };
                 for manager in dropped {
-                    let _ = crate::agents::handle::request(
+                    let _ = vendetta_agents::agents::handle::request(
                         control,
                         &vendetta_protocol::rpc::teams::ReleaseAgents {
                             agents: vec![key.clone()],
@@ -1861,7 +1868,7 @@ impl Reconciler {
     /// then every change to its file waits for the owner.
     fn shared(&self, folder: &str) -> bool {
         self.view.of(folder).is_some_and(|(sandbox, _)| {
-            crate::people::peers::shares::current()
+            vendetta_people::people::peers::shares::current()
                 .shares
                 .iter()
                 .any(|share| share.project == sandbox)
@@ -1994,9 +2001,9 @@ impl Reconciler {
                 continue;
             }
             if let Some(link) =
-                crate::people::sandboxes::link::links().and_then(|links| links.get(&name))
+                vendetta_people::people::sandboxes::link::links().and_then(|links| links.get(&name))
                 && let Err(error) =
-                    crate::people::sandboxes::project_file::tell_declared(&link, &keys)
+                    vendetta_people::people::sandboxes::project_file::tell_declared(&link, &keys)
             {
                 eprintln!("Project files: {name}: declared agents not told: {error:#}");
             }
@@ -2019,7 +2026,7 @@ impl Reconciler {
     /// runs now, which the coordinator holds, are dropped here (their agents
     /// run on, that worker's to keep); and each changed one is sent up.
     fn hand_over(&mut self, heartbeat: &vendetta_protocol::Heartbeat) {
-        let Some(me_id) = crate::base::enrollment::worker_id() else {
+        let Some(me_id) = vendetta_base::enrollment::worker_id() else {
             return;
         };
         let me = crate::projects::registry::me();
@@ -2094,7 +2101,7 @@ impl Reconciler {
             return;
         }
         for (id, agents) in sends {
-            if !crate::base::link::linked() {
+            if !vendetta_base::link::linked() {
                 break;
             }
             heartbeat.beat();
@@ -2122,7 +2129,7 @@ impl Reconciler {
                             .is_some_and(|placed| self.fleet.contains(&placed.place))
                 })
             });
-        if !placed || !crate::base::link::linked() {
+        if !placed || !vendetta_base::link::linked() {
             return;
         }
         if let Ok(control) = self.routed() {
@@ -2146,7 +2153,7 @@ impl Reconciler {
     /// or another worker, and whether it can be reached now.
     fn away(&self, declared: &Declared) -> Option<(String, bool)> {
         if let Some(place) = self.worker_place(declared) {
-            return Some((place, crate::base::link::linked()));
+            return Some((place, vendetta_base::link::linked()));
         }
         self.view
             .of(declared.root())
@@ -2159,7 +2166,8 @@ impl Reconciler {
             .borrow_mut()
             .entry(folder.to_owned())
             .or_insert_with(|| {
-                let repository = crate::projects::identity::root(&file::repository_of(folder))?;
+                let repository =
+                    vendetta_base::project_identity::root(&file::repository_of(folder))?;
                 crate::projects::branch::default_ref(&repository.common)
             })
             .clone()
@@ -2481,15 +2489,13 @@ impl Found {
 fn create_args(
     spec: &file::Agent,
     project: &str,
-    choice: &crate::agents::harnesses::Choice,
+    choice: &vendetta_agents::agents::harnesses::Choice,
 ) -> Value {
     let mut args = json!({"provider": spec.provider, "cwd": spec.cwd, "project": project});
     // A harness that names at launch takes it there; the names store names the rest.
-    if let Some(name) = spec
-        .name
-        .as_ref()
-        .filter(|_| crate::agents::harness::capabilities(spec.provider.as_str()).names_at_launch)
-    {
+    if let Some(name) = spec.name.as_ref().filter(|_| {
+        vendetta_agents::agents::harness::capabilities(spec.provider.as_str()).names_at_launch
+    }) {
         args["name"] = json!(name);
     }
     if let Some(model) = &choice.model {
@@ -2613,7 +2619,7 @@ fn await_listed(
 /// an agent a manager starts; a sub-manager joins as any member does.
 pub(super) fn place_in_team(control: &mut dyn Handle, manager: &str, member: &str) -> Result<()> {
     use vendetta_protocol::rpc::teams::{AssignAgents, MuteAgents};
-    let assigned = crate::agents::handle::request(
+    let assigned = vendetta_agents::agents::handle::request(
         control,
         &AssignAgents {
             manager: Some(manager.to_owned()),
@@ -2621,7 +2627,7 @@ pub(super) fn place_in_team(control: &mut dyn Handle, manager: &str, member: &st
         },
     )?;
     if !assigned.members.is_empty() {
-        crate::agents::handle::request(
+        vendetta_agents::agents::handle::request(
             control,
             &MuteAgents {
                 agents: vec![member.to_owned()],
@@ -2661,17 +2667,17 @@ fn choice_for(
     store: &bindings::Store,
     folder: &str,
     project: &str,
-) -> crate::agents::harnesses::Choice {
-    let chosen = crate::agents::harnesses::Choice {
+) -> vendetta_agents::agents::harnesses::Choice {
+    let chosen = vendetta_agents::agents::harnesses::Choice {
         model: spec.model.clone(),
         effort: spec.effort.clone(),
     };
     if spec.managed_by.is_none() {
         return chosen;
     }
-    let teams = crate::agents::teams::current();
+    let teams = vendetta_agents::agents::teams::current();
     let manager_key = manager_key(spec, store, folder);
-    crate::agents::harnesses::team_choice(
+    vendetta_agents::agents::harnesses::team_choice(
         &spec.provider,
         chosen,
         manager_key
@@ -2820,7 +2826,7 @@ fn process_alive(key: Option<&str>) -> bool {
     key.and_then(vendetta_protocol::process_identity)
         .is_some_and(|(boot, _, pid, start)| {
             boot == vendetta_ui_common::process::boot_id()
-                && crate::agents::discovery::process_start(pid) == start
+                && vendetta_agents::agents::discovery::process_start(pid) == start
         })
 }
 
@@ -2895,7 +2901,7 @@ fn places_for(folder: &str) -> crate::projects::placement::Places {
         .and_then(|root| root.to_str().map(str::to_owned))
         // The file's own root, a checkout here, is one before any record says so.
         .or_else(|| {
-            (crate::people::sandboxes::project_file::sandbox_of(folder).is_none())
+            (vendetta_people::people::sandboxes::project_file::sandbox_of(folder).is_none())
                 .then(|| folder.to_owned())
         });
     if let Some(root) = host {
@@ -2903,13 +2909,13 @@ fn places_for(folder: &str) -> crate::projects::placement::Places {
             place: HOST.into(),
             root,
             os: std::env::consts::OS.into(),
-            tags: crate::config::load_current()
+            tags: vendetta_base::config::load_current()
                 .map(|config| config.worker.tags)
                 .unwrap_or_default(),
             alias: own_alias(HOST),
         });
     }
-    for sandbox in crate::people::sandboxes::project_file::places() {
+    for sandbox in vendetta_people::people::sandboxes::project_file::places() {
         if file::project_key(&sandbox.clone).as_deref() == Some(key.as_str()) {
             candidates.push(Candidate {
                 alias: own_alias(&sandbox.name),
@@ -2948,7 +2954,7 @@ fn places_for(folder: &str) -> crate::projects::placement::Places {
         .map(|record| record.default_place.clone())
         .filter(|place| place != HOST || candidates[..local].iter().all(|c| c.place == HOST))
         .or_else(|| {
-            crate::people::sandboxes::project_file::sandbox_of(folder)
+            vendetta_people::people::sandboxes::project_file::sandbox_of(folder)
                 .map(|link| link.sandbox.name.clone())
         })
         .unwrap_or_else(|| HOST.into());
@@ -3016,7 +3022,7 @@ fn taken_binding(agent: Value, folder: &str, me_id: &str, me: &str) -> Option<De
 /// With a coordinator, this worker's own place `place` as the others name
 /// it: its name, or `NAME/SANDBOX`. None alone, or before it was told its name.
 fn own_alias(place: &str) -> Option<String> {
-    if !crate::base::enrollment::enrolled() {
+    if !vendetta_base::enrollment::enrolled() {
         return None;
     }
     let me = crate::projects::registry::me();
@@ -3039,8 +3045,8 @@ fn bind(
     trusted: bool,
     places: &crate::projects::placement::Places,
 ) -> Result<()> {
-    use crate::agents::bindings::Placed;
     use crate::projects::placement::{decide, random};
+    use vendetta_agents::agents::bindings::Placed;
     bindings::update(|store| {
         let Some(checked) = checked else {
             for agent in store
@@ -3361,7 +3367,7 @@ mod tests {
         let (a, b) = ("00112233aabbccdd", "ffeeddccbbaa9988");
         let mut on_b = bound("/a/shop", None);
         on_b.conversation_key = vendetta_protocol::worker_key(b, &inner);
-        on_b.place = Some(crate::agents::bindings::Placed {
+        on_b.place = Some(vendetta_agents::agents::bindings::Placed {
             place: "b".into(),
             root: "/b/shop".into(),
             selector: "sandbox = \"b\"".into(),

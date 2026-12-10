@@ -1,14 +1,14 @@
 //! What projects and schedules call on the worker's control handle, beyond
-//! agents' ([`crate::agents::handle`]).
+//! agents' ([`vendetta_agents::agents::handle`]).
 
-use crate::agents::handle::Open;
-use crate::terminals::terminal::Terminals;
 use anyhow::Result;
 use serde_json::Value;
 use std::sync::{Arc, OnceLock};
+use vendetta_agents::agents::handle::Open;
+use vendetta_agents::terminals::terminal::Terminals;
 
 /// What projects and schedules call on a control handle.
-pub trait Handle: crate::agents::handle::Handle {
+pub trait Handle: vendetta_agents::agents::handle::Handle {
     fn close_idle_declared(
         &mut self,
         id: &str,

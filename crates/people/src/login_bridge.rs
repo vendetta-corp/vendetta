@@ -73,7 +73,7 @@ static SERVING: Mutex<Option<Bridge>> = Mutex::new(None);
 /// The bridge agents launch with. In the worker, started if it is not
 /// yet; elsewhere, what the worker kept.
 pub fn ensure() -> Option<Bridge> {
-    if !crate::base::in_worker() {
+    if !vendetta_base::in_worker() {
         return kept();
     }
     let mut serving = SERVING.lock().unwrap();
@@ -108,11 +108,11 @@ fn start(kept: Option<Bridge>) -> Result<Bridge> {
     let keys = [
         (
             format!("Bearer {}", bridge.codex_key),
-            crate::base::proxies::CODEX_SOCKET,
+            vendetta_base::proxies::CODEX_SOCKET,
         ),
         (
             format!("Bearer {}", bridge.agy_key),
-            crate::base::proxies::AGY_SOCKET,
+            vendetta_base::proxies::AGY_SOCKET,
         ),
     ];
     thread::Builder::new()
@@ -228,10 +228,10 @@ fn serve(mut stream: TcpStream, keys: &[(String, &'static str); 2]) -> Result<()
 /// Where the login sockets are: the link's folder in a sandbox, else the
 /// host's mirror of the coordinator's.
 pub fn sockets() -> PathBuf {
-    if crate::people::sandboxes::inside::inside() {
-        PathBuf::from(crate::claude_proxy::LINK)
+    if vendetta_base::settings::sandboxes::inside() {
+        PathBuf::from(vendetta_base::proxies::LINK)
     } else {
-        crate::base::proxies::dir()
+        vendetta_base::proxies::dir()
     }
 }
 

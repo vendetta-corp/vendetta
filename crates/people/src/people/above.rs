@@ -1,5 +1,5 @@
 //! What people asks of the areas above it (projects, workflows), beyond what
-//! agents asks ([`crate::agents::above`]); `vendetta-projects` registers it
+//! agents asks ([`vendetta_agents::agents::above`]); `vendetta-projects` registers it
 //! at startup.
 
 use anyhow::Result;

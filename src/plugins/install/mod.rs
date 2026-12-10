@@ -12,9 +12,8 @@ pub(crate) mod cli;
 pub(crate) mod first_party;
 pub(crate) mod manifest;
 pub(crate) mod page;
-pub(crate) use crate::base::install::{
-    FETCH_TIME, STAGING, config, fetch, index, root, run, source, tempfile_in,
-};
+use vendetta_base::install::{FETCH_TIME, STAGING, config, fetch, index, root, run, tempfile_in};
+use vendetta_base::source;
 
 use anyhow::{Context, Result, bail, ensure};
 use manifest::Manifest;

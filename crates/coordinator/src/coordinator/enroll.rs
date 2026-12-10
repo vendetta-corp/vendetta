@@ -366,7 +366,7 @@ mod tests {
 
     #[test]
     fn the_join_hint_names_the_url_to_use() {
-        let mut settings = crate::coordinator::Settings::default();
+        let mut settings = vendetta_base::settings::coordinator_file::Settings::default();
         let local = join_hint(&settings, "CODE");
         assert!(
             local.contains("join http://127.0.0.1:8760 CODE") && local.contains("public_url"),

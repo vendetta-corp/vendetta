@@ -19,7 +19,7 @@ pub const PLUGIN: &str = vendetta_secrets::policy::SYNCED_PROVIDER.1;
 
 /// Whether this worker serves it: once it joined a coordinator.
 pub fn served() -> bool {
-    crate::base::enrollment::worker_id().is_some()
+    vendetta_base::enrollment::worker_id().is_some()
 }
 
 fn vault() -> VaultName {

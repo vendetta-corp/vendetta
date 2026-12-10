@@ -1,5 +1,5 @@
-//! What agents and people ask of the areas above them ([`crate::agents::above`],
-//! [`crate::people::above`]), answered here: the binary registers it at startup
+//! What agents and people ask of the areas above them ([`vendetta_agents::agents::above`],
+//! [`vendetta_people::people::above`]), answered here: the binary registers it at startup
 //! ([`install`]).
 
 use anyhow::Result;
@@ -10,13 +10,13 @@ use vendetta_protocol::rpc::workflows::Settings;
 
 struct Areas;
 
-impl crate::agents::above::Above for Areas {
+impl vendetta_agents::agents::above::Above for Areas {
     fn forget(&self, gone: &[String], processes: &[String]) {
         for key in gone {
-            crate::people::peers::notes::forget(key);
+            vendetta_people::people::peers::notes::forget(key);
         }
         // A deleted conversation's grants end with it.
-        crate::secrets::worker().forget(|key| gone.iter().any(|deleted| deleted == key));
+        vendetta_people::secrets::worker().forget(|key| gone.iter().any(|deleted| deleted == key));
         crate::workflows::assigned::forget(|key| {
             gone.iter().chain(processes).any(|deleted| deleted == key)
         });
@@ -54,35 +54,35 @@ impl crate::agents::above::Above for Areas {
     }
 
     fn app_address(&self) -> (Option<String>, Option<u16>) {
-        crate::people::tailnet::ask_app_address()
+        vendetta_people::people::tailnet::ask_app_address()
     }
 
     fn launch_environment(
         &self,
         provider: &str,
-        logins: &crate::agents::logins::Logins,
+        logins: &vendetta_base::logins::Logins,
     ) -> Vec<String> {
         vendetta_people::proxies::launch_environment(provider, logins)
     }
 
-    fn host_login(&self) -> crate::base::logins::Login {
+    fn host_login(&self) -> vendetta_base::logins::Login {
         vendetta_people::proxies::host_login()
     }
 
     fn coordinator_login(&self) -> bool {
-        vendetta_people::claude_proxy::available(crate::base::logins::Login::Coordinator)
+        vendetta_people::claude_proxy::available(vendetta_base::logins::Login::Coordinator)
     }
 
     fn launch_arguments(
         &self,
         provider: &str,
-        logins: &crate::agents::logins::Logins,
+        logins: &vendetta_base::logins::Logins,
     ) -> Vec<String> {
         vendetta_people::proxies::launch_arguments(provider, logins)
     }
 }
 
-impl crate::people::above::Above for Areas {
+impl vendetta_people::people::above::Above for Areas {
     fn merge_place(
         &self,
         place: &str,
@@ -94,7 +94,7 @@ impl crate::people::above::Above for Areas {
 
     fn serve_workflows(
         &self,
-        link: &crate::people::sandboxes::link::Link,
+        link: &vendetta_people::people::sandboxes::link::Link,
         payload: &Value,
     ) -> Option<Result<Value>> {
         crate::workflows::host::is_ask(payload)
@@ -107,7 +107,7 @@ impl crate::people::above::Above for Areas {
 pub fn install() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        crate::agents::above::install(&Areas);
-        crate::people::above::install(&Areas);
+        vendetta_agents::agents::above::install(&Areas);
+        vendetta_people::people::above::install(&Areas);
     });
 }

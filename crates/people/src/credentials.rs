@@ -24,7 +24,7 @@ pub fn mine(name: &str) -> Option<Sealed> {
 }
 
 pub fn me() -> Result<String> {
-    crate::base::enrollment::worker_id()
+    vendetta_base::enrollment::worker_id()
         .context("coordinator_off: this worker has joined no coordinator")
 }
 

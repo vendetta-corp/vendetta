@@ -19,7 +19,7 @@ pub fn contribution() -> Value {
 /// What the worker publishes now: nothing on a person's worker, nor on one
 /// that runs no Claude proxy and joined no coordinator.
 pub fn published() -> Option<(Value, (String, Value))> {
-    if crate::base::settings::person::is_person() {
+    if vendetta_base::settings::person::is_person() {
         return None;
     }
     let status = crate::claude_proxy::status();
@@ -261,7 +261,7 @@ fn title(target: &Value, names: &BTreeMap<String, String>) -> String {
     let sandbox = target["sandbox"]
         .as_str()
         .filter(|sandbox| !sandbox.is_empty());
-    if target["id"] == crate::base::proxies::HOST {
+    if target["id"] == vendetta_base::proxies::HOST {
         return "Your agents here".to_owned();
     }
     match (person, sandbox) {

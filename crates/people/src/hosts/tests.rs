@@ -40,7 +40,7 @@ fn a_hosts_worker_runs_agents_in_tmux_takes_claude_from_the_coordinator_and_sand
     assert!(micro.get("worker").is_none());
     // Both read as a worker's config.
     for text in [vm, guest_config("microvm", &[])] {
-        crate::config::Config::parse(&text, std::path::Path::new("guest.toml")).unwrap();
+        vendetta_base::config::Config::parse(&text, std::path::Path::new("guest.toml")).unwrap();
     }
 }
 

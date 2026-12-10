@@ -104,12 +104,12 @@ pub fn opened() {
 }
 
 fn config_path() -> std::path::PathBuf {
-    crate::secrets::config_path()
+    vendetta_people::secrets::config_path()
 }
 
 /// The Settings row and the page, on the admin's worker.
 pub fn published() -> Option<(Value, (String, Value))> {
-    if crate::people::person::is_person() {
+    if vendetta_base::settings::person::is_person() {
         return None;
     }
     let config = config_path();

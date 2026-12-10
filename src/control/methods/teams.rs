@@ -51,17 +51,17 @@ fn teams(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> 
     // ended process: both only of a process key, so with none in a team the
     // listing, a full scan, would change nothing. A control that lists only
     // sandboxes has none of this host's to name.
-    let unnamed = |teams: &crate::agents::teams::Teams| {
+    let unnamed = |teams: &vendetta_agents::agents::teams::Teams| {
         teams
             .managers
             .iter()
             .flat_map(|(manager, team)| std::iter::once(manager).chain(&team.members))
             .any(|key| vendetta_protocol::process_identity(key).is_some())
     };
-    if !control.is_sandboxes_only() && unnamed(&crate::agents::teams::current()) {
+    if !control.is_sandboxes_only() && unnamed(&vendetta_agents::agents::teams::current()) {
         control.call("list_agents", json!({}))?;
     }
-    let teams = crate::agents::teams::current();
+    let teams = vendetta_agents::agents::teams::current();
     let mut managers = std::collections::BTreeMap::new();
     for team in teams.managers.values() {
         for member in &team.members {
@@ -118,13 +118,13 @@ fn set_team_choice(control: &mut Control, _name: &str, arguments: Value) -> Resu
         (Some(manager), None) => manager,
         (None, caller) => caller.context("Name a manager; the caller is not an agent")?,
     };
-    let provider = crate::agents::harnesses::launchable(args.provider.as_deref())?;
-    let choice = crate::agents::harnesses::Choice {
+    let provider = vendetta_agents::agents::harnesses::launchable(args.provider.as_deref())?;
+    let choice = vendetta_agents::agents::harnesses::Choice {
         model: args.model,
         effort: args.effort,
     };
-    crate::agents::harnesses::arguments(&provider, &choice)?;
-    let choices = crate::agents::teams::update(|teams| {
+    vendetta_agents::agents::harnesses::arguments(&provider, &choice)?;
+    let choices = vendetta_agents::agents::teams::update(|teams| {
         teams.set_choice(&manager, provider.as_str(), choice.clone())?;
         Ok(teams.managers[&manager].choices.clone())
     })?;
@@ -179,7 +179,7 @@ fn ephemeral_agents(control: &mut Control, _name: &str, arguments: Value) -> Res
 
 /// A team's choices as the wire carries them.
 pub(super) fn choices(
-    choices: &std::collections::BTreeMap<String, crate::agents::harnesses::Choice>,
+    choices: &std::collections::BTreeMap<String, vendetta_agents::agents::harnesses::Choice>,
 ) -> Choices {
     choices
         .iter()

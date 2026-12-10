@@ -1,7 +1,7 @@
 //! Deletions: the owner's confirmed deletions, the core's journal, and the auto-delete plan.
 
 use super::*;
-use crate::agents::history::Recorded as _;
+use vendetta_agents::agents::history::Recorded as _;
 use vendetta_protocol::rpc::control::Done;
 use vendetta_protocol::rpc::deletions::{
     AutoDeletePlan, DeleteHistory, DeleteSelection, Deletions, DeletionsList,
@@ -23,26 +23,27 @@ pub(super) const METHODS: &[Method] = &[
 fn deletions_list(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_supervised(name)?;
     let _: DeletionsList = serde_json::from_value(arguments)?;
-    let requests = crate::agents::lifecycle::list(&crate::agents::lifecycle::directory())?
-        .into_iter()
-        .map(|request| vendetta_protocol::Deletion {
-            process_exited: request.entry.process_exited(),
-            provider: request.entry.provider,
-            id: request.id,
-            conversation_key: request.conversation_key,
-            process_key: request.process_key,
-            topics: request.topics,
-            state: request.state,
-        })
-        .collect();
+    let requests =
+        vendetta_agents::agents::lifecycle::list(&vendetta_agents::agents::lifecycle::directory())?
+            .into_iter()
+            .map(|request| vendetta_protocol::Deletion {
+                process_exited: request.entry.process_exited(),
+                provider: request.entry.provider,
+                id: request.id,
+                conversation_key: request.conversation_key,
+                process_key: request.process_key,
+                topics: request.topics,
+                state: request.state,
+            })
+            .collect();
     Ok(serde_json::to_value(Deletions { requests })?)
 }
 
 fn deletions_transition(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_supervised(name)?;
     let args: DeletionsTransition = serde_json::from_value(arguments)?;
-    crate::agents::lifecycle::transition(
-        &crate::agents::lifecycle::directory(),
+    vendetta_agents::agents::lifecycle::transition(
+        &vendetta_agents::agents::lifecycle::directory(),
         &args.id,
         args.expected,
         args.next,
@@ -59,13 +60,13 @@ fn deletions_recover_prepared(
 ) -> Result<Value> {
     control.require_supervised(name)?;
     let args: DeletionsRecoverPrepared = serde_json::from_value(arguments)?;
-    let directory = crate::agents::lifecycle::directory();
-    let request = crate::agents::lifecycle::list(&directory)?
+    let directory = vendetta_agents::agents::lifecycle::directory();
+    let request = vendetta_agents::agents::lifecycle::list(&directory)?
         .into_iter()
         .find(|request| request.id == args.id)
         .context("Unknown deletion request")?;
     Ok(serde_json::to_value(Recovered {
-        recovered: crate::agents::lifecycle::recover_prepared(&directory, &request)?,
+        recovered: vendetta_agents::agents::lifecycle::recover_prepared(&directory, &request)?,
     })?)
 }
 
@@ -74,10 +75,10 @@ fn deletions_recover_prepared(
 /// and its ancestors are never closed.
 fn delete_selection(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
-    let args: DeleteSelection<crate::agents::deletion::Deletion> =
+    let args: DeleteSelection<vendetta_agents::agents::deletion::Deletion> =
         serde_json::from_value(arguments)?;
     control.require_kept_deletion(name, &args.plan)?;
-    crate::agents::deletion::carry_out(&args.plan, &control.terminals, control.caller())?;
+    vendetta_agents::agents::deletion::carry_out(&args.plan, &control.terminals, control.caller())?;
     Ok(serde_json::to_value(Done {})?)
 }
 
@@ -92,7 +93,8 @@ fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) ->
         .context("Unknown history handle; call list_history first")?
         .clone();
     let entry = control.exited_history(&listed)?;
-    let plan = crate::agents::deletion::exited(&control.terminals.server_key()?, entry.clone())?;
+    let plan =
+        vendetta_agents::agents::deletion::exited(&control.terminals.server_key()?, entry.clone())?;
     control.require_kept_deletion(name, &plan)?;
     let topics = plan.entries[0]
         .1
@@ -100,7 +102,7 @@ fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) ->
         .filter_map(|topic| plan.place(topic))
         .cloned()
         .collect();
-    let title = if crate::agents::master_start::is_master(
+    let title = if vendetta_agents::agents::master_start::is_master(
         control.master_project(),
         &entry.project,
         &entry.cwd,
@@ -110,7 +112,7 @@ fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) ->
         entry.title.clone()
     };
     Ok(serde_json::to_value(HistoryDeletionPlan {
-        conversation_key: crate::agents::lifecycle::conversation(&entry),
+        conversation_key: vendetta_agents::agents::lifecycle::conversation(&entry),
         plan: HistoryPlan::Here(plan),
         title,
         provider: entry.provider,
@@ -126,14 +128,15 @@ fn plan_selection(control: &mut Control, name: &str, arguments: Value) -> Result
     control.require_owner(name)?;
     let args: PlanSelection = serde_json::from_value(arguments)?;
     let mut panes = control.terminals.panes()?;
-    crate::agents::discovery::Monitor::default().refresh(&mut panes);
-    let mut plan = crate::agents::deletion::planned(
+    vendetta_agents::agents::discovery::Monitor::default().refresh(&mut panes);
+    let mut plan = vendetta_agents::agents::deletion::planned(
         &control.terminals.server_key()?,
         args.targets,
         &panes,
         args.entries,
     )?;
-    plan.scoped_members = crate::agents::deletion::Deletion::scope_members(&args.scopes, &panes);
+    plan.scoped_members =
+        vendetta_agents::agents::deletion::Deletion::scope_members(&args.scopes, &panes);
     plan.scopes = args.scopes;
     control.require_kept_deletion(name, &plan)?;
     let places = plan.places.clone();
@@ -144,19 +147,20 @@ fn plan_selection(control: &mut Control, name: &str, arguments: Value) -> Result
 /// still exited and its plan, topics and chats included, is unchanged.
 fn delete_history(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
-    let args: DeleteHistory<crate::agents::deletion::Deletion> = serde_json::from_value(arguments)?;
+    let args: DeleteHistory<vendetta_agents::agents::deletion::Deletion> =
+        serde_json::from_value(arguments)?;
     ensure!(
         args.plan.only_one_conversation(),
         "A history deletion deletes one exited conversation"
     );
     let entry = control.exited_history(&args.plan.entries[0].0)?;
-    let fresh = crate::agents::deletion::exited(&control.terminals.server_key()?, entry)?;
+    let fresh = vendetta_agents::agents::deletion::exited(&control.terminals.server_key()?, entry)?;
     ensure!(
         serde_json::to_value(&fresh)? == serde_json::to_value(&args.plan)?,
         "This conversation or its chats changed; review the deletion again"
     );
     control.require_kept_deletion(name, &fresh)?;
-    crate::agents::deletion::carry_out(&fresh, &control.terminals, control.caller())?;
+    vendetta_agents::agents::deletion::carry_out(&fresh, &control.terminals, control.caller())?;
     Ok(serde_json::to_value(
         vendetta_protocol::rpc::deletions::HistoryDeleted {},
     )?)
@@ -167,7 +171,10 @@ fn delete_history(control: &mut Control, name: &str, arguments: Value) -> Result
 fn auto_delete_plan(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let _: AutoDeletePlan = serde_json::from_value(arguments)?;
     let (entries, master, _) = control.auto_delete_view()?;
-    let plan =
-        crate::agents::auto_delete::plan(&entries, master, chrono::Utc::now().timestamp_millis());
+    let plan = vendetta_agents::agents::auto_delete::plan(
+        &entries,
+        master,
+        chrono::Utc::now().timestamp_millis(),
+    );
     Ok(serde_json::to_value(plan)?)
 }

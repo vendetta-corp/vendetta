@@ -10,7 +10,7 @@ pub mod client;
 pub mod credentials;
 pub mod enroll;
 pub mod leases;
-pub use crate::base::link;
+use vendetta_base::link;
 pub mod master;
 pub mod plugins;
 pub mod projects;
@@ -25,10 +25,10 @@ pub mod shared;
 pub mod status;
 pub mod tools;
 
-pub use crate::base::link::wire::{Line, Own};
-pub use crate::base::settings::coordinator::endpoint;
 use anyhow::{Context, Result};
 use std::{net::SocketAddr, path::PathBuf};
+use vendetta_base::link::wire::{Line, Own};
+use vendetta_base::settings::coordinator::endpoint;
 
 /// The coordinator's commands, and the worker's `join` and `leave`.
 #[derive(clap::Subcommand, Debug)]
@@ -147,7 +147,7 @@ pub fn socket_path() -> Result<PathBuf> {
     ))
 }
 
-pub use crate::base::settings::coordinator_file::{Config, Settings, config_path};
+use vendetta_base::settings::coordinator_file::{Config, Settings, config_path};
 
 pub use vendetta_protocol::rpc::coordinator::{MasterWorker, Proxies};
 

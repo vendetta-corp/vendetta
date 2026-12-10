@@ -9,10 +9,10 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use vendetta_harness::wire::LaunchRequest;
 
-use crate::agents::harness::registry;
 use crate::agents::harness_link;
-use crate::base::settings::harnesses::launchable_ids;
-pub use crate::base::settings::harnesses::{Harness, Settings};
+use vendetta_base::harnesses as registry;
+use vendetta_base::settings::harnesses::launchable_ids;
+use vendetta_base::settings::harnesses::{Harness, Settings};
 use vendetta_harness::valid_model;
 
 pub use vendetta_protocol::rpc::launch::Choice;
@@ -146,7 +146,7 @@ impl LaunchPolicy {
     }
 }
 
-static CONFIGURATION: crate::config::Live<Settings> = crate::config::Live::new();
+static CONFIGURATION: vendetta_base::config::Live<Settings> = vendetta_base::config::Live::new();
 static DEFAULTS: LazyLock<Settings> = LazyLock::new(Settings::default);
 
 /// Configure from the selected config before starting workers or controls,
@@ -239,7 +239,7 @@ fn settings() -> &'static Settings {
 }
 
 /// `[harnesses.PROVIDER] logins` as configured.
-pub fn configured_logins(provider: &str) -> crate::agents::logins::Logins {
+pub fn configured_logins(provider: &str) -> vendetta_base::logins::Logins {
     settings()
         .harnesses
         .get(provider)
@@ -483,7 +483,7 @@ pub fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
+    use vendetta_base::config::Config;
 
     fn parse(source: &str) -> Result<Config> {
         Config::parse(source, std::path::Path::new("config.toml"))
@@ -520,12 +520,12 @@ mod tests {
     fn harness_default_is_the_first_launchable_and_configurable() {
         vendetta_layers_testing::serve();
         let config: Config = toml::from_str("").unwrap();
-        let mut launchable = crate::agents::harness::registry::launchable();
+        let mut launchable = vendetta_base::harnesses::launchable();
         assert_eq!(
             config.harnesses.default_provider().unwrap(),
             launchable.next().unwrap().id().as_str()
         );
-        for harness in crate::agents::harness::registry::launchable() {
+        for harness in vendetta_base::harnesses::launchable() {
             let id = harness.id();
             let config = parse(&format!("[harnesses]\ndefault = \"{id}\"")).unwrap();
             assert_eq!(config.harnesses.default_provider().unwrap(), id.as_str());
@@ -702,7 +702,7 @@ mod tests {
     #[test]
     fn logins_are_configured_per_harness_and_checked_against_what_it_uses() {
         vendetta_layers_testing::serve();
-        use crate::base::logins::Login;
+        use vendetta_base::logins::Login;
         use vendetta_protocol::LoginProvider;
         let settings: Settings =
             toml::from_str("[fixture]\nlogins = { codex = \"coordinator\" }").unwrap();
@@ -718,7 +718,7 @@ mod tests {
             );
         }
         // The fixture harness uses no login: naming one is refused once it is known.
-        let error = crate::base::settings::harnesses::validate(&settings, &[])
+        let error = vendetta_base::settings::harnesses::validate(&settings, &[])
             .unwrap_err()
             .to_string();
         assert!(error.contains("harnesses.fixture.logins"), "{error}");
@@ -761,7 +761,7 @@ mod tests {
         assert_eq!(policy.arguments, ["--approval-mode=yolo"]);
         assert!(policy.environment.is_empty());
         // Tests run on the host.
-        assert!(!crate::base::settings::sandboxes::inside());
+        assert!(!vendetta_base::settings::sandboxes::inside());
         assert!(
             Settings::default()
                 .policy("fixture")

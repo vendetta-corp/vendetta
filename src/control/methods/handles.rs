@@ -2,13 +2,13 @@
 //! `projects::handle`), and how areas open one.
 
 use super::Control;
-use crate::agents::handle::{self as agents, Open};
-use crate::people::handle as people;
-use crate::projects::handle as projects;
-use crate::terminals::terminal::{Pane, Terminals};
 use anyhow::Result;
 use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
+use vendetta_agents::agents::handle::{self as agents, Open};
+use vendetta_agents::terminals::terminal::{Pane, Terminals};
+use vendetta_people::people::handle as people;
+use vendetta_projects::projects::handle as projects;
 use vendetta_protocol::rpc::agents::{ClosedIdle, Restarted};
 
 impl Control {
@@ -74,7 +74,7 @@ impl agents::Handle for Control {
     fn auto_delete_view(
         &mut self,
     ) -> Result<(
-        Vec<crate::agents::history::Entry>,
+        Vec<vendetta_agents::agents::history::Entry>,
         Option<&'static str>,
         String,
     )> {
@@ -93,7 +93,7 @@ impl agents::Handle for Control {
         &mut self,
         id: &str,
         text: &str,
-        origin: crate::agents::prompts::Origin,
+        origin: vendetta_agents::agents::prompts::Origin,
     ) -> Result<Value> {
         Control::send_as(self, id, text, origin)
     }
@@ -129,7 +129,7 @@ impl people::Handle for Control {
         Control::origin_for_sandbox(self, claimed)
     }
 
-    fn speak_for(&mut self, person: Option<crate::agents::prompts::Origin>) {
+    fn speak_for(&mut self, person: Option<vendetta_agents::agents::prompts::Origin>) {
         Control::speak_for(self, person);
     }
 
@@ -150,24 +150,24 @@ impl people::Handle for Control {
     }
 }
 
-impl crate::people::peers::route::Handle for Control {
+impl vendetta_people::people::peers::route::Handle for Control {
     fn supervised_caller(&self) -> bool {
         Control::supervised_caller(self)
     }
 
-    fn peer_handle(&mut self, target: crate::people::peers::route::Target) -> String {
+    fn peer_handle(&mut self, target: vendetta_people::people::peers::route::Target) -> String {
         Control::peer_handle(self, target)
     }
 
-    fn peer_handles(&self) -> &crate::people::peers::route::Handles {
+    fn peer_handles(&self) -> &vendetta_people::people::peers::route::Handles {
         Control::peer_handles(self)
     }
 }
 
-impl crate::people::sandboxes::route::Handle for Control {
+impl vendetta_people::people::sandboxes::route::Handle for Control {
     fn one_moment(
         &mut self,
-        read: &mut dyn FnMut(&mut dyn crate::people::sandboxes::route::Handle),
+        read: &mut dyn FnMut(&mut dyn vendetta_people::people::sandboxes::route::Handle),
     ) {
         Control::one_moment(self, |control| read(control));
     }
@@ -180,7 +180,7 @@ impl crate::people::sandboxes::route::Handle for Control {
         Control::worker_caller(self)
     }
 
-    fn carry_out_deletion(&self, plan: &crate::agents::deletion::Deletion) -> Result<()> {
+    fn carry_out_deletion(&self, plan: &vendetta_agents::agents::deletion::Deletion) -> Result<()> {
         Control::carry_out_deletion(self, plan)
     }
 
@@ -216,11 +216,14 @@ impl crate::people::sandboxes::route::Handle for Control {
         Control::is_sandboxes_only(self)
     }
 
-    fn sandbox_handle(&mut self, target: crate::people::sandboxes::route::Target) -> String {
+    fn sandbox_handle(
+        &mut self,
+        target: vendetta_people::people::sandboxes::route::Target,
+    ) -> String {
         Control::sandbox_handle(self, target)
     }
 
-    fn sandbox_handles(&self) -> &crate::people::sandboxes::route::Handles {
+    fn sandbox_handles(&self) -> &vendetta_people::people::sandboxes::route::Handles {
         Control::sandbox_handles(self)
     }
 

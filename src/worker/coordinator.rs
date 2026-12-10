@@ -5,12 +5,14 @@
 //! backoff when the link ends. With no `[coordinator]` table it never dials,
 //! and `coordinator_status` reads `off`: a worker alone works as it did.
 
-use crate::base::enrollment::{Enrollment, MASTER_FILE, directory, enrollment, told_master};
-use crate::coordinator::{Line, Own, endpoint, now_ms, serve};
 use anyhow::{Context, Result, bail, ensure};
+use vendetta_base::enrollment::{Enrollment, MASTER_FILE, directory, enrollment, told_master};
+use vendetta_base::link::wire::{Line, Own};
+use vendetta_base::settings::coordinator::endpoint;
 use vendetta_coordinator::coordinator::client::{
     answer, config_file, dial, exchange_within, one_exchange, settings, target, tcp, tick,
 };
+use vendetta_coordinator::coordinator::{now_ms, serve};
 
 use std::{
     path::{Path, PathBuf},
@@ -26,11 +28,15 @@ use vendetta_protocol::{
 
 /// Keeps what the coordinator said of the Master's worker; a change is the
 /// agents' to reread, their Master marks moving with it.
-fn remember_master(master: Option<crate::coordinator::MasterWorker>, publish: &dyn Fn(&Event)) {
+fn remember_master(
+    master: Option<vendetta_coordinator::coordinator::MasterWorker>,
+    publish: &dyn Fn(&Event),
+) {
     let path = directory().join(MASTER_FILE);
-    let known: Option<Option<crate::coordinator::MasterWorker>> = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let known: Option<Option<vendetta_coordinator::coordinator::MasterWorker>> =
+        std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
     if known.as_ref() == Some(&master) {
         return;
     }
@@ -69,7 +75,7 @@ fn remember_app(directory: &Path, app_url: Option<&str>) -> Result<bool> {
 /// Asks the coordinator for its own app's address, on a thread and channel
 /// of its own, once per link. A coordinator that does not know the call
 /// answers an error, and then there is none.
-fn ask_app(link: &Arc<crate::coordinator::link::Link>, hooks: &Arc<crate::worker::fleet::Hooks>) {
+fn ask_app(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker::fleet::Hooks>) {
     let (link, hooks) = (link.clone(), hooks.clone());
     let _ = thread::Builder::new()
         .name("coordinator app".into())
@@ -103,10 +109,10 @@ pub fn status() -> CoordinatorStatusReply {
     let mut status = STATUS.lock().unwrap().clone().unwrap_or_default();
     status.leases = super::leases::held();
     status.master = enrollment().and_then(|_| told_master());
-    status.proxies = crate::base::proxies::told().filter(|proxies| proxies.any());
+    status.proxies = vendetta_base::proxies::told().filter(|proxies| proxies.any());
     status.app_url = enrollment().and_then(|_| told_app(&directory()));
     status.worker_name = enrollment()
-        .map(|_| crate::projects::registry::me())
+        .map(|_| vendetta_projects::projects::registry::me())
         .filter(|name| !name.is_empty());
     status
 }
@@ -239,7 +245,7 @@ fn linked(
     up: impl FnOnce(),
 ) -> Result<()> {
     let mut socket = dial(url, Duration::from_secs(10))?;
-    let build = crate::people::sharing::build_info();
+    let build = vendetta_people::people::sharing::build_info();
     serve::send(
         &mut socket,
         &Line::Other(Own::Hello(LinkHello {
@@ -278,21 +284,21 @@ fn linked(
         Box::new(move |event| crate::worker::fleet::delivered(&hooks, event))
     };
     let (link, lines) =
-        crate::coordinator::link::Link::new(vendetta_link::Side::Dialer, accept, on_event);
+        vendetta_base::link::Link::new(vendetta_link::Side::Dialer, accept, on_event);
     // What happened while unlinked is the fleet's to reread, not to pass on.
     while hooks.events.lock().unwrap().try_recv().is_ok() {}
-    crate::base::link::set_link(Some(link.clone()));
+    vendetta_base::link::set_link(Some(link.clone()));
     // Kept once the link is set: a worker told another runs the Master
     // reaches it at once (`start_master`), never "the coordinator is down".
     remember_master(master, &deliver);
     // What this worker held alone before its first link joins the coordinator's.
-    if let Some(upload) = crate::agents::shared::first_upload() {
+    if let Some(upload) = vendetta_agents::agents::shared::first_upload() {
         let _ = thread::Builder::new()
             .name("coordinator merge".into())
-            .spawn(move || crate::agents::shared::merge(upload));
+            .spawn(move || vendetta_agents::agents::shared::merge(upload));
     }
     crate::worker::fleet::changed(hooks);
-    crate::projects::registry::want_sync();
+    vendetta_projects::projects::registry::want_sync();
     ask_app(&link, hooks);
     up();
     let check = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
@@ -300,7 +306,7 @@ fn linked(
     let mut devices_told = None;
     let mut reads_told = None;
     let fd = std::os::fd::AsRawFd::as_raw_fd(tcp(&socket)?);
-    let result = crate::coordinator::link::drive(
+    let result = vendetta_base::link::drive(
         &mut socket,
         fd,
         IDLE,
@@ -338,7 +344,7 @@ fn linked(
                     version,
                     value,
                 } => {
-                    crate::agents::shared::received(&store, version, &value);
+                    vendetta_agents::agents::shared::received(&store, version, &value);
                     // Teams and mutes show in every listing.
                     for event in [Event::Teams, Event::Agents] {
                         publish(&event);
@@ -417,8 +423,8 @@ fn linked(
             Ok(true)
         },
     );
-    crate::base::link::set_link(None);
-    crate::agents::shared::unlinked();
+    vendetta_base::link::set_link(None);
+    vendetta_agents::agents::shared::unlinked();
     crate::worker::fleet::changed(hooks);
     let _ = socket.close(None);
     let _ = socket.flush();
@@ -430,13 +436,13 @@ fn linked(
 fn app_url(path: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(path).ok()?;
     let table: toml::Table = toml::from_str(&raw).ok()?;
-    crate::coordinator::app_url(table.get("plugins")?.as_table()?)
+    vendetta_coordinator::coordinator::app_url(table.get("plugins")?.as_table()?)
 }
 
 /// Files this worker's projects with the coordinator's when a sync was
 /// asked for, on a thread and channel of its own, one at a time, at most
 /// every [`SYNC_EVERY`]; a failed one is asked for again.
-fn projects_sync(link: &Arc<crate::coordinator::link::Link>) {
+fn projects_sync(link: &Arc<vendetta_base::link::Link>) {
     use std::sync::atomic::{AtomicBool, Ordering};
     static RUNNING: AtomicBool = AtomicBool::new(false);
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
@@ -446,7 +452,7 @@ fn projects_sync(link: &Arc<crate::coordinator::link::Link>) {
             .lock()
             .unwrap()
             .is_some_and(|at| at.elapsed() < SYNC_EVERY)
-        || !crate::projects::registry::sync_wanted()
+        || !vendetta_projects::projects::registry::sync_wanted()
     {
         return;
     }
@@ -456,18 +462,18 @@ fn projects_sync(link: &Arc<crate::coordinator::link::Link>) {
     let spawned = std::thread::Builder::new()
         .name("projects sync".into())
         .spawn(move || {
-            let synced = crate::projects::registry::sync(&|method, params| {
+            let synced = vendetta_projects::projects::registry::sync(&|method, params| {
                 link.lease()?.call(method, params, Duration::from_secs(20))
             });
             if let Err(error) = synced {
                 eprintln!("Coordinator link: projects: {error:#}");
-                crate::projects::registry::want_sync();
+                vendetta_projects::projects::registry::want_sync();
             }
             RUNNING.store(false, Ordering::Release);
         });
     if spawned.is_err() {
         RUNNING.store(false, Ordering::Release);
-        crate::projects::registry::want_sync();
+        vendetta_projects::projects::registry::want_sync();
     }
 }
 
@@ -488,9 +494,11 @@ fn schedules_told(version: u64, records: Vec<vendetta_scheduler::Record>) {
             loop {
                 let next = NEWEST.lock().unwrap().take();
                 if let Some((version, records)) = next {
-                    if let Err(error) =
-                        vendetta_scheduler::cache(&crate::scheduling::Worker, version, records)
-                    {
+                    if let Err(error) = vendetta_scheduler::cache(
+                        &vendetta_projects::scheduling::Worker,
+                        version,
+                        records,
+                    ) {
                         eprintln!("Coordinator: caching the schedules: {error:#}");
                     }
                     continue;
@@ -513,7 +521,9 @@ fn sync_claims() {
     let _ = thread::Builder::new()
         .name("schedule claims".into())
         .spawn(|| {
-            if let Err(error) = vendetta_scheduler::sync_claims(&crate::scheduling::Worker) {
+            if let Err(error) =
+                vendetta_scheduler::sync_claims(&vendetta_projects::scheduling::Worker)
+            {
                 eprintln!("Coordinator: schedule claims: {error:#}");
             }
             BUSY.store(false, std::sync::atomic::Ordering::Release);
@@ -525,7 +535,7 @@ static LEASE_ANSWERED: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 
 /// One lease call on a channel of its own, its answer the leases module's;
 /// on a thread, since the answer comes through the pass that asked.
-fn lease_call(link: &Arc<crate::coordinator::link::Link>, call: vendetta_protocol::Frame) {
+fn lease_call(link: &Arc<vendetta_base::link::Link>, call: vendetta_protocol::Frame) {
     let vendetta_protocol::Frame::Request { id, method, params } = call else {
         return;
     };
@@ -642,15 +652,17 @@ pub fn join(
         "This worker has joined a coordinator already: `vendetta coordinator leave` first"
     );
     let updated = with_table(&raw, url);
-    crate::config::Config::parse(&updated, &path)?;
+    vendetta_base::config::Config::parse(&updated, &path)?;
     // Tags given here, else the worker's own `[worker] tags`.
     let tags = if tags.is_empty() {
-        crate::config::Config::parse(&updated, &path)?.worker.tags
+        vendetta_base::config::Config::parse(&updated, &path)?
+            .worker
+            .tags
     } else {
         tags
     };
     let (identity_pub, seal_pub) = keys()?;
-    let build = crate::people::sharing::build_info();
+    let build = vendetta_people::people::sharing::build_info();
     let join = Join {
         code: code.to_owned(),
         name: name.unwrap_or_else(host_name),
@@ -771,7 +783,9 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
 /// service manager runs, so stopping the worker's unit never stops it.
 fn detached(path: &Path, arguments: &[&str]) {
     let spawned = (|| -> Result<()> {
-        let vendetta = crate::update::layout::Layout::new()?.bin.join("vendetta");
+        let vendetta = vendetta_coordinator::update::layout::Layout::new()?
+            .bin
+            .join("vendetta");
         let log = {
             use std::os::unix::fs::OpenOptionsExt;
             vendetta_protocol::private_state_directory(&directory())?;
@@ -841,7 +855,7 @@ fn systemd_user() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::settings::coordinator::{Settings, validate};
+    use vendetta_base::settings::coordinator::{Settings, validate};
 
     #[test]
     fn join_adds_the_table_and_leave_takes_only_it() {
@@ -866,14 +880,15 @@ mod tests {
         // As `join` writes it where there is no config: a terminal to start agents in.
         let joined = with_table(DEFAULT_CONFIG, "https://c.example");
         let config =
-            crate::config::Config::parse(&joined, std::path::Path::new("/c/config.toml")).unwrap();
+            vendetta_base::config::Config::parse(&joined, std::path::Path::new("/c/config.toml"))
+                .unwrap();
         assert!(config.plugins.contains_key("terminal-tmux"), "{joined}");
         assert!(joined.ends_with("[coordinator]\nurl = \"https://c.example\"\n"));
     }
 
     #[test]
     fn the_app_endpoint_is_its_public_url_as_a_websocket() {
-        use crate::coordinator::app_endpoint as endpoint_of;
+        use vendetta_coordinator::coordinator::app_endpoint as endpoint_of;
         assert_eq!(
             endpoint_of("https://arch.example.ts.net:8743/").as_deref(),
             Some("wss://arch.example.ts.net:8743/v1")

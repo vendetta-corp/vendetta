@@ -4,9 +4,3 @@
 pub mod app_devices;
 pub mod coordinator;
 pub mod update;
-
-use vendetta_agents::agents;
-use vendetta_base as base;
-use vendetta_base::config;
-use vendetta_people::people;
-use vendetta_projects::{projects, scheduling, workflows};

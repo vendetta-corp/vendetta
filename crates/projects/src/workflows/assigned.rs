@@ -1,9 +1,9 @@
 //! The named role each agent took at its create (`create_agent {role}`),
 //! kept as teams and mutes are: by conversation key, the process key until
 //! the provider names one, until its conversation is deleted.
-use crate::agents::kept::Store;
 use anyhow::{Result, ensure};
 use std::collections::BTreeMap;
+use vendetta_agents::agents::kept::Store;
 
 /// The most agents with a named role the store holds.
 const LIMIT: usize = 4096;

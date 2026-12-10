@@ -2,10 +2,10 @@
 //! registered declaration with its logo, checked and drawn once, then each
 //! a plugin declared (`harness_plugins`).
 
-use super::harness::registry;
 use super::logos::{self, Variant};
 use anyhow::{Context, Result};
 use std::sync::LazyLock;
+use vendetta_base::harnesses as registry;
 use vendetta_protocol::{Capability, Declaration, HarnessInfo, IconRef, LogoFormat, LogoRef};
 
 /// A harness's logo: its light variant and, when declared, its dark one.
@@ -128,7 +128,7 @@ mod tests {
         vendetta_layers_testing::serve();
         let listed = list();
         let ids: Vec<_> = listed.iter().map(|harness| harness.id.as_str()).collect();
-        use crate::agents::harness::registry::PROGRAM;
+        use vendetta_base::harnesses::PROGRAM;
         use vendetta_layers_testing::{BRIDGED, STRICT};
         assert_eq!(ids, ["fixture", BRIDGED, STRICT, PROGRAM]);
         for harness in &listed {

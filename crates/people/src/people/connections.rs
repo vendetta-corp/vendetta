@@ -314,7 +314,7 @@ pub(super) fn includes(providers: &[String], inside: &Path) -> String {
 /// sandbox's commits are made as unless its agent sets another. A person's
 /// is not the admin's, so theirs is none.
 fn identity() -> Option<(String, String)> {
-    if crate::people::person::is_person() {
+    if vendetta_base::settings::person::is_person() {
         return None;
     }
     let read = |key: &str| {
@@ -401,7 +401,7 @@ fn included_globally(listed: &str, include: &str) -> bool {
 /// provider serves a git host; git skips an include whose file is missing.
 pub(super) fn include_in_git(state: &Path) -> Result<()> {
     // A person has no git on the host: the global config is the admin's.
-    if crate::people::person::is_person() {
+    if vendetta_base::settings::person::is_person() {
         return Ok(());
     }
     let include = state.join("providers").join(GITCONFIG);

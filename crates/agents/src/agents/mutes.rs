@@ -31,8 +31,6 @@ pub fn set(mutes: &mut Mutes, keys: &[String], muted: bool) -> Result<bool> {
     Ok(mutes.len() != before)
 }
 
-pub use crate::agents::kept::{forget, rename};
-
 static MUTES: Store<Mutes> = Store::new("mutes.json", "mutes.lock", "mutes");
 
 /// When the saved mutes last changed, as far as the file tells.
@@ -61,6 +59,7 @@ pub fn store() -> &'static Store<Mutes> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::kept::{forget, rename};
 
     fn keys(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()

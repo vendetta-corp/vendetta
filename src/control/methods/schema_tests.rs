@@ -77,7 +77,7 @@ fn served() -> BTreeSet<&'static str> {
         "../../../crates/people/src/people/sharing/mod.rs"
     )));
     // Arms the server matches by constant or by prefix.
-    served.insert(crate::people::remote_services::METHOD);
+    served.insert(vendetta_people::people::remote_services::METHOD);
     served.extend(
         schema::methods()
             .into_iter()

@@ -32,16 +32,16 @@ pub trait Above: Send + Sync {
     fn launch_environment(
         &self,
         provider: &str,
-        logins: &crate::agents::logins::Logins,
+        logins: &vendetta_base::logins::Logins,
     ) -> Vec<String>;
     /// Where the agents this worker starts on its host take their Claude login.
-    fn host_login(&self) -> crate::base::logins::Login;
+    fn host_login(&self) -> vendetta_base::logins::Login;
     /// Whether the coordinator's proxy serves its logins now.
     fn coordinator_login(&self) -> bool;
     fn launch_arguments(
         &self,
         provider: &str,
-        logins: &crate::agents::logins::Logins,
+        logins: &vendetta_base::logins::Logins,
     ) -> Vec<String>;
 }
 
@@ -86,16 +86,16 @@ pub fn stand_in() {
         fn app_address(&self) -> (Option<String>, Option<u16>) {
             (None, None)
         }
-        fn launch_environment(&self, _: &str, _: &crate::agents::logins::Logins) -> Vec<String> {
+        fn launch_environment(&self, _: &str, _: &vendetta_base::logins::Logins) -> Vec<String> {
             Vec::new()
         }
-        fn host_login(&self) -> crate::base::logins::Login {
-            crate::base::logins::Login::Own
+        fn host_login(&self) -> vendetta_base::logins::Login {
+            vendetta_base::logins::Login::Own
         }
         fn coordinator_login(&self) -> bool {
             false
         }
-        fn launch_arguments(&self, _: &str, _: &crate::agents::logins::Logins) -> Vec<String> {
+        fn launch_arguments(&self, _: &str, _: &vendetta_base::logins::Logins) -> Vec<String> {
             Vec::new()
         }
     }

@@ -4,7 +4,6 @@
 //! it, and its roles from the sandbox's teams and its own. A link that does
 //! not answer gives no text, never an error.
 
-use crate::people::sandboxes::{host_calls, link::Link};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -12,6 +11,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
+use vendetta_people::people::sandboxes::{host_calls, link::Link};
 use vendetta_protocol::rpc::workflows::{Instructions, NamedRole, Role, Settings};
 
 /// How long an answer serves before it is asked again, in the background.
@@ -164,8 +164,8 @@ fn roles(master: bool, entry: &Value, wrapped: &[String]) -> Vec<Role> {
     if master {
         return vec![Role::Master];
     }
-    let teams = (!wrapped.is_empty()).then(crate::agents::teams::current);
-    let host = |check: &dyn Fn(&crate::agents::teams::Teams, &str) -> bool| {
+    let teams = (!wrapped.is_empty()).then(vendetta_agents::agents::teams::current);
+    let host = |check: &dyn Fn(&vendetta_agents::agents::teams::Teams, &str) -> bool| {
         teams
             .as_ref()
             .is_some_and(|teams| wrapped.iter().any(|key| check(teams, key)))
@@ -194,13 +194,15 @@ pub fn serve(link: &Link, payload: &Value) -> Result<Value> {
     let sandbox = &link.sandbox;
     match payload["workflows"].as_str() {
         Some("team") => {
-            let (project, _) = crate::people::sandboxes::route::listed_as(sandbox, &Value::Null);
+            let (project, _) =
+                vendetta_people::people::sandboxes::route::listed_as(sandbox, &Value::Null);
             Ok(serde_json::to_value(super::resolve::team_settings(
                 &project,
             ))?)
         }
         Some("role") => {
-            let (project, _) = crate::people::sandboxes::route::listed_as(sandbox, &Value::Null);
+            let (project, _) =
+                vendetta_people::people::sandboxes::route::listed_as(sandbox, &Value::Null);
             let name = payload["args"]["name"].as_str().unwrap_or_default();
             Ok(serde_json::to_value(super::resolve::named_role(
                 &project, name,
@@ -225,7 +227,8 @@ pub fn serve(link: &Link, payload: &Value) -> Result<Value> {
                 .filter_map(|field| entry[*field].as_str())
                 .filter_map(|inner| vendetta_protocol::sandbox_key(&sandbox.name, inner))
                 .collect();
-            let (project, master) = crate::people::sandboxes::route::listed_as(sandbox, entry);
+            let (project, master) =
+                vendetta_people::people::sandboxes::route::listed_as(sandbox, entry);
             let roles = roles(master, entry, &wrapped);
             // The role it took at its create, which the sandbox keeps.
             let named = payload["args"]["role"]

@@ -24,7 +24,7 @@ pub(super) const METHODS: &[Method] = &[
 fn sandbox_runtimes(_: &mut Control, _: &str, arguments: Value) -> Result<Value> {
     let _: SandboxRuntimes = serde_json::from_value(arguments)?;
     Ok(serde_json::to_value(
-        crate::people::sandboxes::runtimes::list()?,
+        vendetta_people::people::sandboxes::runtimes::list()?,
     )?)
 }
 
@@ -40,7 +40,7 @@ fn forwarded(
         return Ok(None);
     };
     control.require_owner(name)?;
-    crate::hosts::elsewhere(at, name, arguments.clone()).map(Some)
+    vendetta_people::hosts::elsewhere(at, name, arguments.clone()).map(Some)
 }
 
 fn host_options(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
@@ -49,7 +49,7 @@ fn host_options(control: &mut Control, name: &str, arguments: Value) -> Result<V
     if let Some(answer) = forwarded(control, name, args.at.as_deref(), &arguments)? {
         return Ok(answer);
     }
-    Ok(serde_json::to_value(crate::hosts::options()?)?)
+    Ok(serde_json::to_value(vendetta_people::hosts::options()?)?)
 }
 
 fn host_list(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
@@ -58,7 +58,7 @@ fn host_list(control: &mut Control, name: &str, arguments: Value) -> Result<Valu
     if let Some(answer) = forwarded(control, name, args.at.as_deref(), &arguments)? {
         return Ok(answer);
     }
-    Ok(serde_json::to_value(crate::hosts::list()?)?)
+    Ok(serde_json::to_value(vendetta_people::hosts::list()?)?)
 }
 
 fn started(job: vendetta_protocol::rpc::people::Job) -> Result<Value> {
@@ -71,7 +71,7 @@ fn host_create(control: &mut Control, name: &str, arguments: Value) -> Result<Va
     if let Some(answer) = forwarded(control, name, args.at.as_deref(), &arguments)? {
         return Ok(answer);
     }
-    started(crate::hosts::create(args)?)
+    started(vendetta_people::hosts::create(args)?)
 }
 
 /// A made host's job here, or on the worker `at` that made it.
@@ -88,7 +88,7 @@ macro_rules! host_job {
     };
 }
 
-host_job!(host_start, HostStart, crate::hosts::start);
-host_job!(host_stop, HostStop, crate::hosts::stop);
-host_job!(host_update, HostUpdate, crate::hosts::update);
-host_job!(host_destroy, HostDestroy, crate::hosts::destroy);
+host_job!(host_start, HostStart, vendetta_people::hosts::start);
+host_job!(host_stop, HostStop, vendetta_people::hosts::stop);
+host_job!(host_update, HostUpdate, vendetta_people::hosts::update);
+host_job!(host_destroy, HostDestroy, vendetta_people::hosts::destroy);

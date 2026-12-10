@@ -14,7 +14,7 @@ pub use methods::admin_projects;
 #[allow(unused_imports)]
 pub use resolve::{Resolved, Source, gets, resolve};
 #[allow(unused_imports)]
-pub use store::{Entry, Login, Store, To, What};
+pub use store::{Entry, Store, To, What};
 
 use crate::people::handle::Handle;
 use anyhow::Result;
@@ -111,7 +111,7 @@ pub fn build_of(path: &std::path::Path) -> String {
 /// Watches the store every 2 s and publishes `sharing`, and the proxies'
 /// targets, when it changed, whoever wrote it.
 pub fn watch(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
-    if crate::people::person::is_person() {
+    if vendetta_base::settings::person::is_person() {
         return;
     }
     let _ = std::thread::Builder::new()
@@ -139,7 +139,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         return Ok(None);
     }
     anyhow::ensure!(
-        std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_none(),
+        std::env::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_none(),
         "sandbox_unsupported: {name} is the host's, never a sandbox's"
     );
     if name != "people_overview" {

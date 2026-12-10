@@ -86,8 +86,8 @@ pub fn shown(what: &What, to: &To) -> Shown {
             Shown {
                 title: "Claude".into(),
                 detail: match login {
-                    crate::claude_proxy::Login::Own => "Your login, from this worker",
-                    crate::claude_proxy::Login::Coordinator => "Your login, from the coordinator",
+                    vendetta_base::logins::Login::Own => "Your login, from this worker",
+                    vendetta_base::logins::Login::Coordinator => "Your login, from the coordinator",
                 }
                 .into(),
                 state: if crate::claude_proxy::available(login) {
@@ -111,11 +111,11 @@ pub fn shown(what: &What, to: &To) -> Shown {
                 }
                 .into(),
                 detail: match (what, login) {
-                    (What::Codex, crate::claude_proxy::Login::Own) => {
+                    (What::Codex, vendetta_base::logins::Login::Own) => {
                         "Your ChatGPT login, from this worker"
                     }
                     (What::Codex, _) => "Your ChatGPT login, from the coordinator",
-                    (_, crate::claude_proxy::Login::Own) => "Your Google login, from this worker",
+                    (_, vendetta_base::logins::Login::Own) => "Your Google login, from this worker",
                     _ => "Your Google login, from the coordinator",
                 }
                 .into(),

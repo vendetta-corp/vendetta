@@ -2,9 +2,6 @@
 //! reading and checking it, the owner's trust in project folders, the
 //! declared agents' bindings to their conversations, and what the worker's
 //! reconciler last saw of each file. See `docs/project-file.md`.
-use crate::agents::bindings::{
-    self, Declared, MAX_DECLARED, RESTARTS, Spec, bump, directory, load, update, update_in,
-};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,6 +10,9 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Mutex,
+};
+use vendetta_agents::agents::bindings::{
+    self, Declared, MAX_DECLARED, RESTARTS, Spec, bump, directory, load, update, update_in,
 };
 
 pub const MAX_FILE: u64 = 64 * 1024;
@@ -140,7 +140,7 @@ fn idle_timeout(what: &str, text: &str) -> Result<u64> {
         Some(seconds) if !seconds.is_empty() && seconds.bytes().all(|b| b.is_ascii_digit()) => {
             seconds.parse::<u64>().ok()
         }
-        _ => crate::agents::auto_delete::duration_ms(text)
+        _ => vendetta_base::settings::auto_delete::duration_ms(text)
             .ok()
             .and_then(|ms| u64::try_from(ms / 1000).ok()),
     };
@@ -304,12 +304,12 @@ fn resumable_provider(what: &str, name: Option<&str>) -> Result<vendetta_protoco
         Some(name) => name
             .parse::<vendetta_protocol::ProviderId>()
             .with_context(|| format!("{what}: unknown provider {name:?}"))?,
-        None => crate::agents::harnesses::default_provider()?,
+        None => vendetta_agents::agents::harnesses::default_provider()?,
     };
     ensure!(
-        crate::agents::harness::capabilities(&provider).transcripts,
+        vendetta_agents::agents::harness::capabilities(&provider).transcripts,
         "{what}: {provider} cannot be declared; use one Vendetta resumes: {}",
-        crate::agents::harness::registry::launchable()
+        vendetta_base::harnesses::launchable()
             .filter(|harness| harness.capabilities.transcripts)
             .map(|harness| harness.id().as_str())
             .collect::<Vec<_>>()
@@ -372,12 +372,12 @@ fn check_raw(
     };
     // A sandbox project's file is its sandbox's: what it declares runs
     // there. A person's are theirs, as their agents run only in sandboxes.
-    let link = crate::people::sandboxes::project_file::sandbox_of(folder_text);
+    let link = vendetta_people::people::sandboxes::project_file::sandbox_of(folder_text);
     let sandbox = link.as_ref().map(|link| link.sandbox.name.clone());
     // An agent naming no harness takes the one a launch there would: in a
     // sandbox, its image's.
     let unnamed = link.as_ref().and_then(|link| {
-        let default = crate::agents::harnesses::default_provider()
+        let default = vendetta_agents::agents::harnesses::default_provider()
             .map(|provider| provider.to_string())
             .unwrap_or_default();
         link.sandbox_provider(&default)
@@ -385,8 +385,8 @@ fn check_raw(
     let (project, note) = match &sandbox {
         Some(sandbox) => in_sandbox(raw_project.as_deref(), sandbox),
         None => {
-            crate::people::person::refuse_host("a project file's team")?;
-            crate::people::sandboxes::refuse_clone(folder_text)?;
+            vendetta_base::settings::person::refuse_host("a project file's team")?;
+            vendetta_base::settings::sandboxes::refuse_clone(folder_text)?;
             (project, None)
         }
     };
@@ -430,11 +430,12 @@ fn check_raw(
         if let Some(brief) = &agent.brief {
             check_text(&format!("{what}.brief"), brief, MAX_BRIEF)?;
         }
-        let choice = crate::agents::harnesses::Choice {
+        let choice = vendetta_agents::agents::harnesses::Choice {
             model: agent.model.clone(),
             effort: agent.effort.clone(),
         };
-        crate::agents::harnesses::arguments(&provider, &choice).with_context(|| what.clone())?;
+        vendetta_agents::agents::harnesses::arguments(&provider, &choice)
+            .with_context(|| what.clone())?;
         let (manager, managed_by) = match &agent.manager {
             None | Some(RawManager::Is(false)) => (false, None),
             Some(RawManager::Is(true)) => (true, None),
@@ -510,7 +511,7 @@ fn check_raw(
     let mut workflows: Vec<String> = Vec::new();
     for name in &raw.workflows {
         ensure!(
-            crate::workflows::manifest::valid_name(name),
+            vendetta_base::settings::workflows::valid_name(name),
             "workflows: {name:?} is not a workflow name (lowercase letters, digits, and hyphens, up to 40)"
         );
         ensure!(
@@ -556,11 +557,11 @@ fn check_raw(
                     "{what}: choose new or reuse, not both"
                 );
                 let provider = match schedule.provider.as_deref() {
-                    Some(name) => crate::agents::harness::registry::get(name)
+                    Some(name) => vendetta_base::harnesses::get(name)
                         .filter(|harness| harness.capabilities.launchable)
                         .map(|harness| harness.id().clone())
                         .with_context(|| format!("{what}: unsupported provider {name:?}"))?,
-                    None => crate::agents::harnesses::default_provider()?,
+                    None => vendetta_agents::agents::harnesses::default_provider()?,
                 };
                 (
                     provider,
@@ -871,7 +872,7 @@ pub(super) fn read_folder(folder: &str) -> Result<Option<String>> {
 /// The repository a project root's file is read from: a sandbox project's
 /// own repository on this host, else the root itself.
 pub(super) fn repository_of(folder: &str) -> PathBuf {
-    match crate::people::sandboxes::project_file::sandbox_of(folder) {
+    match vendetta_people::people::sandboxes::project_file::sandbox_of(folder) {
         Some(link) => link.sandbox.repo.clone(),
         None => PathBuf::from(folder),
     }
@@ -899,13 +900,14 @@ pub(super) fn project_key(folder: &str) -> Option<String> {
     }
     // A sandbox's clone is its own project, apart from a checkout of the
     // same repository here (`sandboxes::places::own_id`).
-    let own = crate::people::sandboxes::project_file::sandbox_of(folder)
-        .and_then(|link| crate::people::sandboxes::places::own_id(&link.sandbox));
+    let own = vendetta_people::people::sandboxes::project_file::sandbox_of(folder)
+        .and_then(|link| vendetta_people::people::sandboxes::places::own_id(&link.sandbox));
     let key = own.or_else(|| {
         super::identity::root(&repository_of(folder)).map(|root| {
-            crate::people::sandboxes::places::own_id_of_repository(&root.main_top()).unwrap_or_else(
-                || super::identity::id(&root, vendetta_protocol::rpc::projects::HOST),
-            )
+            vendetta_people::people::sandboxes::places::own_id_of_repository(&root.main_top())
+                .unwrap_or_else(|| {
+                    super::identity::id(&root, vendetta_protocol::rpc::projects::HOST)
+                })
         })
     });
     if keys.len() > 4096 {
@@ -919,7 +921,7 @@ pub(super) fn project_key(folder: &str) -> Option<String> {
 /// and only the owner trusts it there, from the chooser or the app.
 fn refuse_inside() -> Result<()> {
     ensure!(
-        !crate::people::sandboxes::inside::inside(),
+        !vendetta_base::settings::sandboxes::inside(),
         "sandbox_unsupported: a sandbox project's vendetta.toml is trusted and run from its host, from the chooser or the Vendetta app"
     );
     Ok(())
@@ -1110,13 +1112,15 @@ fn change_trust<T>(
         after = trust.projects.get(key).cloned();
         Ok(result)
     })?;
-    if before != after && crate::base::enrollment::enrolled() {
+    if before != after && vendetta_base::enrollment::enrolled() {
         let request = vendetta_protocol::rpc::coordinator::ProjectsTrust {
             id: key.to_owned(),
             trusted: after.map(serde_json::to_value).transpose()?,
         };
-        match crate::base::link::coordinator_call("projects_trust", serde_json::to_value(request)?)
-        {
+        match vendetta_base::link::coordinator_call(
+            "projects_trust",
+            serde_json::to_value(request)?,
+        ) {
             Ok(_) => {}
             Err(error) if owner => return Err(error),
             Err(error) => eprintln!("Project files: trust of {key} not sent: {error:#}"),
@@ -1137,7 +1141,7 @@ pub(super) fn canonical(path: &str) -> Result<String> {
     let resolved = match resolved {
         Some(resolved) => resolved,
         None if path.to_str().is_some_and(|folder| {
-            crate::people::sandboxes::project_file::sandbox_of(folder).is_some()
+            vendetta_people::people::sandboxes::project_file::sandbox_of(folder).is_some()
         }) =>
         {
             path.to_path_buf()
@@ -1277,7 +1281,7 @@ pub fn approve(
     );
     match kind {
         "workflow" => ensure!(
-            crate::workflows::manifest::valid_name(id),
+            vendetta_base::settings::workflows::valid_name(id),
             "{id:?} is not a workflow name"
         ),
         "agent" => check_id("Agent", id)?,
@@ -1334,14 +1338,14 @@ pub(super) fn keep_approvals(folder: &str, present: &BTreeSet<String>) -> Result
 /// The agent as its binding last recorded it, without its brief, and its
 /// project: what resumes it while its file is gone or invalid.
 pub(super) fn recorded(declared: &Declared) -> Option<(Agent, String)> {
-    let provider = crate::agents::harness::registry::get(&declared.provider)?
+    let provider = vendetta_base::harnesses::get(&declared.provider)?
         .id()
         .clone();
     let project = declared
         .spec
         .project
         .clone()
-        .unwrap_or_else(|| crate::agents::discovery::project(&declared.folder));
+        .unwrap_or_else(|| vendetta_agents::agents::discovery::project(&declared.folder));
     Some((
         Agent {
             id: declared.id.clone(),
@@ -1365,7 +1369,7 @@ pub(super) fn recorded(declared: &Declared) -> Option<(Agent, String)> {
 /// worker refuses its agents what the host refuses them.
 pub fn set_sandbox_declared(keys: Vec<String>) -> Result<()> {
     ensure!(
-        crate::people::sandboxes::inside::inside(),
+        vendetta_base::settings::sandboxes::inside(),
         "set_declared is only answered inside a sandbox"
     );
     bindings::set_sandbox_declared(keys)
@@ -1451,7 +1455,7 @@ pub fn adopt(
         listed.get("shared").is_none_or(Value::is_null),
         "That agent is another person's"
     );
-    match crate::people::sandboxes::project_file::sandbox_of(&folder) {
+    match vendetta_people::people::sandboxes::project_file::sandbox_of(&folder) {
         Some(link) => ensure!(
             listed["sandbox"]["name"] == link.sandbox.name.as_str(),
             "That agent does not run in {}'s sandbox",

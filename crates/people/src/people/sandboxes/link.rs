@@ -799,7 +799,7 @@ impl Link {
     /// that is.
     pub fn sandbox_provider(&self, preferred: &str) -> Option<String> {
         sandbox_provider(self.providers(), preferred, |id| {
-            crate::agents::harness::registry::get(id).is_some_and(|harness| {
+            vendetta_base::harnesses::get(id).is_some_and(|harness| {
                 harness
                     .declaration
                     .has(vendetta_protocol::Capability::Sandboxes)

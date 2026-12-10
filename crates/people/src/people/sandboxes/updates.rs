@@ -383,7 +383,7 @@ fn renamed_tags(images: &[vendetta_provision::ImageEntry]) -> Vec<String> {
 /// people's current ones; on each host, all but the one copied last. A
 /// runtime refuses an image a container still uses, so those stay.
 pub fn prune(context: &Sandboxes) {
-    if crate::people::person::is_person() {
+    if vendetta_base::settings::person::is_person() {
         return;
     }
     let state = &context.state;

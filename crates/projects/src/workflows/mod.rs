@@ -11,5 +11,5 @@ pub mod page;
 pub mod resolve;
 pub mod store;
 
-pub use crate::base::settings::workflows::{Configured, MAX_ADD, check};
 pub use resolve::configure;
+use vendetta_base::settings::workflows::{Configured, MAX_ADD, check};

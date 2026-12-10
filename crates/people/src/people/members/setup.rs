@@ -18,8 +18,8 @@ pub struct Person<'a> {
     pub port: u16,
     pub public_url: &'a str,
     /// The admin's `[sandboxes]`, for the image, runtime, and Claude proxy mode.
-    pub sandboxes: &'a crate::people::sandboxes::Settings,
-    pub limits: &'a crate::people::person::Limits,
+    pub sandboxes: &'a vendetta_base::settings::sandboxes::Settings,
+    pub limits: &'a vendetta_base::settings::person::Limits,
     /// Settings their copies of the admin's plugins take, by plugin, as
     /// those plugins declare them (`inherit`, docs/protocol.md "Providers").
     pub inherited: &'a toml::Table,
@@ -38,7 +38,7 @@ impl Person<'_> {
 
     /// The tables Vendetta owns in their config.
     fn tables(&self) -> Result<toml::Table> {
-        let settings = crate::people::person::Settings {
+        let settings = vendetta_base::settings::person::Settings {
             name: self.name.into(),
             admin: self.admin.into(),
             root: self.root.into(),
@@ -165,7 +165,7 @@ pub fn write_person(person: &Person) -> Result<bool> {
     };
     let text = config_with(current.as_deref(), person)?;
     // It must load as their worker loads it.
-    let parsed: crate::config::Config = toml::from_str(&text).context("Their config")?;
+    let parsed: vendetta_base::config::Config = toml::from_str(&text).context("Their config")?;
     parsed.person.context("[person]")?.validate()?;
     if current.as_deref() == Some(text.as_str()) {
         return Ok(false);
@@ -189,7 +189,7 @@ fn private_folder(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub use crate::base::files::write_replacing;
+use vendetta_base::files::write_replacing;
 
 #[cfg(test)]
 mod tests {
@@ -197,8 +197,8 @@ mod tests {
 
     fn person<'a>(
         root: &'a Path,
-        sandboxes: &'a crate::people::sandboxes::Settings,
-        limits: &'a crate::people::person::Limits,
+        sandboxes: &'a vendetta_base::settings::sandboxes::Settings,
+        limits: &'a vendetta_base::settings::person::Limits,
         inherited: &'a toml::Table,
     ) -> Person<'a> {
         Person {
@@ -221,12 +221,12 @@ mod tests {
     fn the_config_is_the_admins_and_keeps_the_rest() {
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path().join("people/ana");
-        let sandboxes = crate::people::sandboxes::Settings {
+        let sandboxes = vendetta_base::settings::sandboxes::Settings {
             image: "vendetta-sandbox".into(),
             instructions: "Pull before you start.\nPush when done.".into(),
             ..Default::default()
         };
-        let limits = crate::people::person::Limits::default();
+        let limits = vendetta_base::settings::person::Limits::default();
         let inherited: toml::Table = toml::from_str(
             "[github]\nclient_id = \"Iv1.abc\"\n[terminal-tmux]\nsocket = \"/elsewhere\"\n",
         )
@@ -237,7 +237,7 @@ mod tests {
         assert!(person_current(&ana));
         let path = crate::people::person::config_file(&root);
         let text = fs::read_to_string(&path).unwrap();
-        let config: crate::config::Config = toml::from_str(&text).unwrap();
+        let config: vendetta_base::config::Config = toml::from_str(&text).unwrap();
         let settings = config.person.unwrap();
         assert_eq!(
             (settings.name.as_str(), settings.admin.as_str()),
@@ -289,7 +289,7 @@ mod tests {
         assert!(!person_current(&off));
         assert!(write_person(&off).unwrap());
         let text = fs::read_to_string(&path).unwrap();
-        let config: crate::config::Config = toml::from_str(&text).unwrap();
+        let config: vendetta_base::config::Config = toml::from_str(&text).unwrap();
         assert!(!config.master.on());
         // Nothing is inherited that no plugin declares.
         let none = toml::Table::new();

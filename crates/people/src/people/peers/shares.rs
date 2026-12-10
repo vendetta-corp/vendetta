@@ -2,10 +2,10 @@
 //! in the state directory, kept like mutes. A share is the whole project, in
 //! full; the sharer's worker checks every call a peer makes against these.
 
-use crate::agents::kept::Store;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use vendetta_agents::agents::kept::Store;
 use vendetta_protocol::sandbox_identity;
 
 /// The most shares the store keeps.

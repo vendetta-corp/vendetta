@@ -30,11 +30,11 @@ pub mod updates;
 
 use anyhow::{Context, Result};
 
-pub use crate::base::settings::sandboxes::{
-    HostSettings, INSIDE_ENV, NO_RUNTIME, Project, ProxyMode, RESERVED, Settings, VM_RUNTIMES,
-    is_vm, refuse_clone, validate, validate_size, validate_tags,
-};
 use std::path::{Path, PathBuf};
+use vendetta_base::settings::sandboxes::{
+    HostSettings, INSIDE_ENV, NO_RUNTIME, Project, ProxyMode, RESERVED, Settings, VM_RUNTIMES,
+    is_vm, validate, validate_size, validate_tags,
+};
 
 /// What an attach pane's in-sandbox tmux client carries, so stale ones are reaped.
 pub(super) const ATTACH_ENV: &str = "VENDETTA_ATTACH";
@@ -56,7 +56,7 @@ pub const CHATS_SANDBOX: &str = "chats";
 
 /// Whether `name` is a person's Chats sandbox, on a person's worker.
 pub fn is_chats(name: &str) -> bool {
-    name == CHATS_SANDBOX && crate::people::person::is_person()
+    name == CHATS_SANDBOX && vendetta_base::settings::person::is_person()
 }
 
 /// The Master's folder in a Chats sandbox: `master` in its clone, as the
@@ -158,7 +158,7 @@ impl Sandbox {
             .with_context(|| format!("{name} is not a sandbox project"))?;
         let repo = expand_home(&project.repo);
         let directory = state.join("sandboxes").join(name);
-        let runtime = if crate::people::person::is_person() {
+        let runtime = if vendetta_base::settings::person::is_person() {
             provisioner::PEOPLE.to_owned()
         } else {
             project
@@ -286,7 +286,7 @@ pub fn checkouts_folder(settings: &Settings) -> PathBuf {
 /// `~` is this person's home: a person's own folder under the admin's.
 pub(super) fn expand_home(path: &Path) -> PathBuf {
     match path.strip_prefix("~") {
-        Ok(rest) => match crate::people::person::current() {
+        Ok(rest) => match vendetta_base::settings::person::current() {
             Some(person) => person.root.join("home").join(rest),
             None => PathBuf::from(vendetta_protocol::dirs::var_os("HOME").unwrap_or_default())
                 .join(rest),
@@ -318,7 +318,7 @@ pub(super) fn instance(state: &Path) -> String {
 /// The current settings, read afresh, so config and project changes apply
 /// without a restart.
 pub fn settings(config: Option<PathBuf>) -> Result<Settings> {
-    let mut settings = crate::config::Config::load(config)?.sandboxes;
+    let mut settings = vendetta_base::config::Config::load(config)?.sandboxes;
     let state = vendetta_protocol::state_directory();
     settings.projects = projects::as_settings(&projects::read(&state)?);
     Ok(settings)
@@ -327,7 +327,7 @@ pub fn settings(config: Option<PathBuf>) -> Result<Settings> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::settings::sandboxes::memory_bytes;
+    use vendetta_base::settings::sandboxes::memory_bytes;
 
     /// `[sandboxes]` from `toml_text`, with its `[hosts.NAME]` tables.
     fn settings(toml_text: &str) -> Settings {

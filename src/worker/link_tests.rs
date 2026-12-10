@@ -47,13 +47,13 @@ fn exchange(queued: usize, size: usize, within: Duration) -> (usize, usize, Vec<
         let (link, lines, got, errors) = end(Side::Listener, got[0].clone(), errors.clone());
         thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            crate::coordinator::serve::prepare(&stream).unwrap();
+            vendetta_coordinator::coordinator::serve::prepare(&stream).unwrap();
             let fd = std::os::fd::AsRawFd::as_raw_fd(&stream);
             let mut socket = finish(tungstenite::accept(stream));
             let result = drive(
                 &mut socket,
                 fd,
-                crate::coordinator::serve::TICK,
+                vendetta_coordinator::coordinator::serve::TICK,
                 &link,
                 &lines,
                 |_| {
@@ -74,7 +74,7 @@ fn exchange(queued: usize, size: usize, within: Duration) -> (usize, usize, Vec<
         let (link, lines, got, errors) = end(Side::Dialer, got[1].clone(), errors.clone());
         thread::spawn(move || {
             let stream = TcpStream::connect(address).unwrap();
-            crate::coordinator::serve::prepare(&stream).unwrap();
+            vendetta_coordinator::coordinator::serve::prepare(&stream).unwrap();
             let fd = std::os::fd::AsRawFd::as_raw_fd(&stream);
             let (mut socket, _) = finish(tungstenite::client(
                 format!("ws://{address}/v1/worker"),

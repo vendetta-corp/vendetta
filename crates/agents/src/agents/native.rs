@@ -3,7 +3,7 @@
 //! records it reads.
 
 use crate::agents::discovery::{State, process_start};
-use crate::agents::harness::{detect, registry};
+use crate::agents::harness::detect;
 use anyhow::{Context, Result, ensure};
 use std::{
     fs,
@@ -11,6 +11,7 @@ use std::{
     path::Path,
     time::Duration,
 };
+use vendetta_base::harnesses as registry;
 use vendetta_harness::native::{self, NativeRecord};
 use vendetta_harness::status::HookRecord;
 

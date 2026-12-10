@@ -8,7 +8,7 @@ pub mod branch;
 pub mod colors;
 pub mod file;
 pub mod handle;
-pub use crate::base::project_identity as identity;
+use vendetta_base::project_identity as identity;
 pub mod placement;
 pub mod placing;
 pub mod reconcile;

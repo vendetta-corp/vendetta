@@ -49,10 +49,10 @@ fn up(state: &str) -> bool {
 }
 
 pub fn before(config: Option<&Path>) -> Result<Before> {
-    let settings = crate::config::Config::load(config.map(Path::to_path_buf))?;
+    let settings = vendetta_base::config::Config::load(config.map(Path::to_path_buf))?;
     let tmux_socket = settings.tmux_socket();
     let scheduler = scheduler_pid(&tmux_socket)?.map(|pid| service(pid, "schedule"));
-    let running = crate::base::worker_state::running()?;
+    let running = vendetta_base::worker_state::running()?;
     // The worker is the process that answers, else the one its state names.
     let pid = answering()
         .map(|(pid, _)| pid)
@@ -81,7 +81,7 @@ pub fn before(config: Option<&Path>) -> Result<Before> {
 
 fn scheduler_pid(socket: &Path) -> Result<Option<u32>> {
     let status = vendetta_scheduler::request(
-        &crate::scheduling::Worker,
+        &vendetta_projects::scheduling::Worker,
         socket,
         vendetta_scheduler::Command::Status,
     )?;
@@ -171,7 +171,7 @@ pub fn restart(layout: &Layout, before: &Before) -> Result<()> {
                 // Stopped whether or not it is the one that ran: a rollback
                 // restarts what the failed install started.
                 let _ = vendetta_scheduler::request(
-                    &crate::scheduling::Worker,
+                    &vendetta_projects::scheduling::Worker,
                     &before.tmux_socket,
                     vendetta_scheduler::Command::Stop,
                 );
@@ -200,7 +200,7 @@ const STOP_WAIT: Duration = Duration::from_secs(30);
 /// Asks the running worker to stop as `notify stop` does, then ends every
 /// worker process of this state directory that outlived it.
 fn stop_workers() {
-    if let Err(error) = crate::base::worker_state::stop_running() {
+    if let Err(error) = vendetta_base::worker_state::stop_running() {
         eprintln!("Stopping the worker: {error:#}");
     }
     let deadline = Instant::now() + vendetta_protocol::timer("UPDATE_STOP", STOP_WAIT);
@@ -331,7 +331,7 @@ fn start(layout: &Layout, before: &Before, service: &Service, name: &str) -> Res
 
 /// Waits until everything that ran before runs healthy on the install.
 pub fn healthy(layout: &Layout, before: &Before) -> Result<()> {
-    let expected = crate::people::sharing::build_of(&layout.bin.join("vendetta"));
+    let expected = vendetta_people::people::sharing::build_of(&layout.bin.join("vendetta"));
     let deadline = Instant::now() + vendetta_protocol::timer("UPDATE_HEALTH", HEALTH);
     loop {
         let reason = match unhealthy(before, &expected) {
@@ -377,7 +377,7 @@ fn unhealthy(before: &Before, expected: &str) -> Result<Option<String>> {
     if !others.is_empty() {
         return Ok(Some(format!("other workers still run: {others:?}")));
     }
-    let Some(running) = crate::base::worker_state::running()? else {
+    let Some(running) = vendetta_base::worker_state::running()? else {
         return Ok(Some("the worker has no state yet".into()));
     };
     if running.pid != pid || !running.ready {

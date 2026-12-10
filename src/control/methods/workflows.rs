@@ -2,8 +2,8 @@
 //! settings (`crates/projects/src/workflows/`), and what an agent's instructions are.
 
 use super::*;
-use crate::plugins::install::source::Source;
-use crate::workflows::{resolve, store};
+use vendetta_base::source::Source;
+use vendetta_projects::workflows::{resolve, store};
 use vendetta_protocol::rpc::plugins::Done;
 use vendetta_protocol::rpc::workflows::{
     AgentInstructions, Instructions, Reviewed, Role, WorkflowEffective, WorkflowEntry,
@@ -25,7 +25,7 @@ pub(super) const METHODS: &[Method] = &[
 ];
 
 fn config_path() -> std::path::PathBuf {
-    crate::secrets::config_path()
+    vendetta_people::secrets::config_path()
 }
 
 fn workflows(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -122,7 +122,7 @@ pub(crate) fn update(name: &str, commit: &str) -> Result<WorkflowEntry> {
     let record = store::record(name)?
         .with_context(|| format!("{name} is not installed from a repository: nothing to update"))?;
     let mut source = record.source.clone();
-    if let Some(table) = crate::plugins::install::config::table_in(store::SECTION, &path, name)? {
+    if let Some(table) = vendetta_base::install::config::table_in(store::SECTION, &path, name)? {
         source.git_ref = table
             .get("ref")
             .and_then(toml::Value::as_str)
@@ -232,10 +232,10 @@ fn workflow_effective(_control: &mut Control, _name: &str, arguments: Value) -> 
 pub(crate) fn roles(master_project: Option<&str>, entry: &Value) -> Vec<Role> {
     let project = entry["project"].as_str().unwrap_or_default();
     let cwd = entry["cwd"].as_str().unwrap_or_default();
-    if crate::agents::master_start::is_master(master_project, project, cwd) {
+    if vendetta_agents::agents::master_start::is_master(master_project, project, cwd) {
         return vec![Role::Master];
     }
-    let teams = crate::agents::teams::current();
+    let teams = vendetta_agents::agents::teams::current();
     let keys: Vec<&str> = ["conversation_key", "process_key"]
         .iter()
         .filter_map(|field| entry[*field].as_str())
@@ -287,15 +287,14 @@ fn agent_instructions(control: &mut Control, name: &str, arguments: Value) -> Re
         .unwrap_or_default()
         .to_owned();
     // In a sandbox, the host's workflows apply, as it composes them.
-    if crate::people::sandboxes::inside::inside() {
-        let role = crate::workflows::assigned::of(
+    if vendetta_base::settings::sandboxes::inside() {
+        let role = vendetta_projects::workflows::assigned::of(
             entry["conversation_key"].as_str().unwrap_or_default(),
             entry["process_key"].as_str().unwrap_or_default(),
         );
-        return Ok(serde_json::to_value(crate::workflows::host::instructions(
-            &key,
-            role.as_deref(),
-        ))?);
+        return Ok(serde_json::to_value(
+            vendetta_projects::workflows::host::instructions(&key, role.as_deref()),
+        )?);
     }
     let (roles, named, effective) = compose(control, &entry);
     let project = entry["project"].as_str().unwrap_or_default().to_owned();
@@ -322,12 +321,12 @@ fn compose(
 ) {
     let roles = roles(control.master_project(), entry);
     let project = entry["project"].as_str().unwrap_or_default();
-    let named = crate::workflows::assigned::of(
+    let named = vendetta_projects::workflows::assigned::of(
         entry["conversation_key"].as_str().unwrap_or_default(),
         entry["process_key"].as_str().unwrap_or_default(),
     )
     .filter(|_| roles != [Role::Master]);
-    let roles = crate::workflows::launch::with_base(project, roles, named.as_deref());
+    let roles = vendetta_projects::workflows::launch::with_base(project, roles, named.as_deref());
     let effective = resolve::effective(project, &roles, named.as_slice());
     (roles, named, effective)
 }
@@ -351,7 +350,9 @@ pub(crate) fn check_create(
     if let Some(max) = &settings.max_members
         && let Some(creator) = control.team_creator()
     {
-        let members = crate::agents::teams::current().members(&creator).len();
+        let members = vendetta_agents::agents::teams::current()
+            .members(&creator)
+            .len();
         ensure!(
             members < max.value as usize,
             "workflow: {} keeps a team to {} members and yours has {members}; delete one you no \
@@ -381,20 +382,20 @@ pub(crate) fn preamble(control: &mut Control, id: &str) -> Option<String> {
         .clone();
     let provider = entry["provider"]
         .as_str()
-        .and_then(crate::agents::harness::registry::id_of)?;
-    if crate::agents::harness::capabilities(provider).system_instructions {
+        .and_then(vendetta_base::harnesses::id_of)?;
+    if vendetta_agents::agents::harness::capabilities(provider).system_instructions {
         return None;
     }
-    let (text, digest) = if crate::people::sandboxes::inside::inside() {
+    let (text, digest) = if vendetta_base::settings::sandboxes::inside() {
         let key = entry["conversation_key"]
             .as_str()
             .filter(|key| !key.is_empty())
             .or_else(|| entry["process_key"].as_str())?;
-        let role = crate::workflows::assigned::of(
+        let role = vendetta_projects::workflows::assigned::of(
             entry["conversation_key"].as_str().unwrap_or_default(),
             entry["process_key"].as_str().unwrap_or_default(),
         );
-        let instructions = crate::workflows::host::instructions(key, role.as_deref());
+        let instructions = vendetta_projects::workflows::host::instructions(key, role.as_deref());
         (instructions.text, instructions.digest)
     } else {
         let (_, _, effective) = compose(control, &entry);
@@ -406,7 +407,7 @@ pub(crate) fn preamble(control: &mut Control, id: &str) -> Option<String> {
     let process = entry["process_key"].as_str().unwrap_or(id).to_owned();
     let conversation = entry["conversation_key"].as_str().unwrap_or_default();
     // Its launch carried them.
-    if crate::workflows::launch::has(&[&process, conversation], &digest) {
+    if vendetta_projects::workflows::launch::has(&[&process, conversation], &digest) {
         return None;
     }
     let mut sent = SENT.lock().unwrap_or_else(|poison| poison.into_inner());

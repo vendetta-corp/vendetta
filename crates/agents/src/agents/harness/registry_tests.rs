@@ -2,8 +2,8 @@
 
 use crate::agents::harness::detect;
 use crate::agents::harness::{resume_arguments, sessions::tests::exited_entry};
-use crate::base::harnesses::*;
 use std::collections::BTreeMap;
+use vendetta_base::harnesses::*;
 use vendetta_harness::Capabilities;
 use vendetta_harness::ResumeTarget;
 use vendetta_layers_testing::{BRIDGED, STRICT};

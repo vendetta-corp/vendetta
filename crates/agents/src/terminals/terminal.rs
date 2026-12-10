@@ -69,7 +69,7 @@ impl Terminals {
                 raise: Box::new(|pid| {
                     let _ = crate::terminals::desktop::focus_window(pid);
                 }),
-                discover: !crate::base::harnesses::in_process(),
+                discover: !vendetta_base::harnesses::in_process(),
                 expected: Box::new(crate::agents::terminal::expected),
                 local,
             },
@@ -94,7 +94,7 @@ pub use client::{pinned, resolve_socket};
 /// A test process (`harnesses::serve_in_process`) reaches tmux in this
 /// process, never the terminals the owner runs.
 fn local_tmux(socket: &Path) -> Vec<Arc<dyn Backend>> {
-    if !crate::base::harnesses::in_process() {
+    if !vendetta_base::harnesses::in_process() {
         return Vec::new();
     }
     vec![Arc::new(vendetta_tmux::Tmux {
@@ -288,8 +288,8 @@ impl Terminal for Terminals {
         destination: LaunchDestination<'_>,
         command: &[&str],
     ) -> Result<LaunchReceipt> {
-        crate::base::settings::person::refuse_host("a launch")?;
-        crate::base::settings::sandboxes::refuse_clone(cwd)?;
+        vendetta_base::settings::person::refuse_host("a launch")?;
+        vendetta_base::settings::sandboxes::refuse_clone(cwd)?;
         self.destination_terminal(&destination)?
             .place(cwd, destination, command)
     }
