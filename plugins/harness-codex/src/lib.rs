@@ -169,9 +169,13 @@ impl Plugin for Codex {
         Some(format!("--config=model_reasoning_effort=\"{effort}\""))
     }
 
+    /// A sandbox's Codex runs Vendetta's hooks, which no one is there to trust.
     fn unattended(&self) -> Unattended {
         Unattended {
-            arguments: &["--dangerously-bypass-approvals-and-sandbox"],
+            arguments: &[
+                "--dangerously-bypass-approvals-and-sandbox",
+                "--dangerously-bypass-hook-trust",
+            ],
             environment: &[],
         }
     }

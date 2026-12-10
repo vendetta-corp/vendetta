@@ -33,7 +33,7 @@ BINARY = build.BIN / 'vendetta'
 PROVIDERS = ('codex', 'omp', 'claude', 'opencode', 'agy')
 # Host launches keep each provider's own approvals: no YOLO flag or permission env.
 DEFAULT_ARGS = {'codex': [], 'omp': [], 'claude': [], 'opencode': []}
-YOLO = {'--dangerously-bypass-approvals-and-sandbox', '--approval-mode=yolo', '--dangerously-skip-permissions'}
+YOLO = {'--dangerously-bypass-approvals-and-sandbox', '--dangerously-bypass-hook-trust', '--approval-mode=yolo', '--dangerously-skip-permissions'}
 
 OBSERVED_SERVERS = {}
 # Owned workers serving a test's tmux host, by its state directory.

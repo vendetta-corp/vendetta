@@ -355,7 +355,8 @@ and Claude, omp, Codex, and agy harnesses, all root's in
 omp extension. omp's folder (`PI_CODING_AGENT_DIR`, its sessions and extensions) is in the state
 volume, so a recreate keeps its conversations; so are Codex's (`CODEX_HOME`) and agy's
 (`~/.gemini`).
-Codex trusts the clone and never offers an update, unless its `config.toml` there says otherwise.
+Codex trusts the clone, runs Vendetta's hooks without asking, and never offers an update, unless its
+`config.toml` there says otherwise.
 Nothing in it is setuid or holds file capabilities, so agents cannot become root inside.
 
 It also holds Chromium's libraries, Xvfb, and fonts (what Playwright's `install-deps chromium`
