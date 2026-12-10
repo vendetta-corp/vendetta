@@ -113,12 +113,15 @@ export const clearSent = () => void (sent.length = 0);
 
 /** The frames of these types the page has sent since it opened, live: it grows as the page sends. */
 export function sentFrames(types: string[]): Record<string, any>[] {
-  return new Proxy([], { get: (_, key) => Reflect.get(sent.filter((frame) => types.includes(frame.type)), key) });
+  const now = () => sent.filter((frame) => types.includes(frame.type));
+  // `has` too: an array method such as `filter` asks whether each index is there.
+  return new Proxy([], { get: (_, key) => Reflect.get(now(), key), has: (_, key) => Reflect.has(now(), key) });
 }
 
 /** The arguments of each `agents` request of this action the page has sent since it opened, live. */
 export function agentsSent(action: string): Record<string, any>[] {
-  return new Proxy([], { get: (_, key) => Reflect.get(sent.filter((f) => f.type === "agents" && f.action === action).map((f) => f.args ?? {}), key) });
+  const now = () => sent.filter((f) => f.type === "agents" && f.action === action).map((f) => f.args ?? {});
+  return new Proxy([], { get: (_, key) => Reflect.get(now(), key), has: (_, key) => Reflect.has(now(), key) });
 }
 
 /** The `create` arguments the mock took, in order. */
