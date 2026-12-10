@@ -58,10 +58,10 @@ export async function frames(page: Page, count = 1) {
 }
 
 /** Waits until `read` gives the same value twice, 200 ms apart: what the page asked for as it opened has all gone. */
-export async function steady(read: () => number) {
+export async function steady(read: () => number | Promise<number>) {
   let last = Number.NaN;
-  await expect.poll(() => {
-    const now = read();
+  await expect.poll(async () => {
+    const now = await read();
     const same = now === last;
     last = now;
     return same;

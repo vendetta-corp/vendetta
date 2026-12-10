@@ -44,7 +44,14 @@ test("a send still waiting when the page closed reads Not confirmed after a relo
   await send(page, "Sent as the tab closed");
   await expect(mine(page, "Sent as the tab closed")).toHaveCount(1);
   // Past the page's save of its chats.
-  await page.waitForTimeout(1_500);
+  const saved = () =>
+    page.evaluate(async () => {
+      const open = indexedDB.open("vendetta-state");
+      const db: IDBDatabase = await new Promise((resolve) => (open.onsuccess = () => resolve(open.result)));
+      const read = db.transaction("kv").objectStore("kv").get("chat");
+      return new Promise<string>((resolve) => (read.onsuccess = () => resolve(JSON.stringify(read.result ?? null))));
+    });
+  await expect.poll(saved).toContain("Sent as the tab closed");
   await fetch(`${MOCK}/delay?request=send&ms=0`);
   await page.reload();
   await expect(mine(page, "Sent as the tab closed").locator(".failed-mark")).toContainText("Not confirmed", { timeout: 3_000 });

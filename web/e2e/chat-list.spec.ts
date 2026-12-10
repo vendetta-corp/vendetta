@@ -2,7 +2,7 @@
 // clock and visibility. The queue, search, history, new agents, pins, renames, and usage read
 // once: src/ui/chat-list.test.tsx.
 import { expect } from "@playwright/test";
-import { MOCK, open, online, test } from "./helpers";
+import { MOCK, frames, open, online, steady, test } from "./helpers";
 
 test("keeps usage current while it shows, and says when its figures were read", async ({ page }) => {
   await page.addInitScript(() => {
@@ -75,13 +75,13 @@ test("keeps usage current while it shows, and says when its figures were read", 
   // Its own rereads fail quietly.
   await page.clock.fastForward(10_000);
   await expect.poll(() => reads.count).toBe(6);
-  await page.waitForTimeout(600);
+  await steady(() => page.locator(".toast").count());
   await expect(page.locator(".toast")).toHaveCount(0);
   await expect(updated).toHaveText(`Not updated since ${read}`);
   // Closed, it reads no more.
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
   await page.clock.fastForward(30_000);
-  await page.waitForTimeout(300);
+  await frames(page, 2);
   expect(reads.count).toBe(6);
 });

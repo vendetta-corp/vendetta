@@ -3,7 +3,7 @@
 // phone), sending from the page into that chat, live state, card previews, and Preview, which
 // neither sends nor saves. The Apps page, an app's page, and sources: src/ui/apps.test.tsx.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, online, test } from "./helpers";
+import { MOCK, online, settled, test } from "./helpers";
 
 /** Opens the app on fresh fixtures. */
 async function open(page: Page, route: string, prefs: Record<string, string> = {}) {
@@ -32,7 +32,7 @@ async function shot(page: Page, name: string) {
   if (!dir) return;
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
-    await page.waitForTimeout(400);
+    await settled(page);
     await page.screenshot({ path: `${dir}/${name}-${scheme}.png` });
   }
   await page.emulateMedia({ colorScheme: null });

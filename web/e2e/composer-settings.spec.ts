@@ -2,12 +2,12 @@
 // attaches, Settings scrolled to Connections, and a page's own script in full size. Mentions,
 // slash commands, settings, and links: src/ui/composer-settings.test.tsx.
 import { expect } from "@playwright/test";
-import { open, test } from "./helpers";
+import { chatAtRest, open, settled, test } from "./helpers";
 
 test("opens a chat fully scrolled to its newest message", async ({ page }) => {
   await open(page, "#/topic/t1");
   await expect(page.locator(".message").last()).toBeVisible();
-  await page.waitForTimeout(1000);
+  await chatAtRest(page);
   const gap = await page.locator(".chat__scroll").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
   expect(gap).toBeLessThan(2);
   const last = await page.locator(".message").last().boundingBox();
@@ -21,7 +21,7 @@ test("a chat whose pages load as it opens still opens at its end", async ({ page
   for (let attempt = 0; attempt < 4; attempt++) {
     await open(page, "#/topic/t7");
     await expect(page.locator(".page-card iframe")).toHaveCount(2);
-    await page.waitForTimeout(2000);
+    await chatAtRest(page);
     const gap = await page.locator(".chat__scroll").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
     expect(gap).toBeLessThan(2);
     await expect(page.getByRole("group", { name: "Alert" })).toBeInViewport();
@@ -32,7 +32,7 @@ test("a chat opened from a link keeps its end in view as content grows there", a
   await open(page, "#/topic/t1");
   const scroller = page.locator(".chat__scroll");
   await expect(page.locator(".message").last()).toBeVisible();
-  await page.waitForTimeout(1000);
+  await chatAtRest(page);
   await page.locator(".chat__item").last().evaluate((el) => ((el as HTMLElement).style.paddingBottom = "160px"));
   await expect.poll(() => scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);
 });
@@ -41,7 +41,7 @@ test("a thinking block opened at the end grows in place, below what shows", asyn
   await open(page, "#/topic/t1");
   const scroller = page.locator(".chat__scroll");
   await expect(page.locator(".message").last()).toBeVisible();
-  await page.waitForTimeout(1000);
+  await chatAtRest(page);
   const thinking = page.locator(".message--thinking").first().getByRole("group", { name: "Thinking" });
   const view = (await scroller.boundingBox())!;
   const before = (await thinking.boundingBox())!;
@@ -49,7 +49,7 @@ test("a thinking block opened at the end grows in place, below what shows", asyn
   expect(before.y + before.height).toBeLessThanOrEqual(view.y + view.height);
   await thinking.locator(".thinking__text").click();
   await expect(thinking.locator(".thinking__text")).not.toHaveClass(/is-clamped/);
-  await page.waitForTimeout(300);
+  await settled(page);
   expect((await thinking.boundingBox())!.y).toBeCloseTo(before.y, 0);
   // It grew below what shows.
   const gap = await scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
@@ -86,7 +86,7 @@ test("a page's reply from full size sends it, keeps the page open, and leaves th
   const frame = page.frameLocator("dialog iframe");
   await expect(frame.getByRole("button", { name: "Top right" })).toBeVisible();
   // The page's own script, at the end of its body, defines what the button calls.
-  await page.waitForTimeout(300);
+  await expect.poll(() => page.locator("dialog iframe").evaluate((el) => (el as HTMLIFrameElement).contentDocument?.readyState ?? "")).toBe("complete");
   expect((await page.locator("dialog iframe").boundingBox())!.height).toBeGreaterThan(400);
   await frame.getByRole("button", { name: "Top right" }).click();
   const panel = page.getByRole("dialog").getByRole("region", { name: "Sent from this page" });

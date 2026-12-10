@@ -2,7 +2,7 @@
 // reply scrolled into view, and a timer keeping its size as it ticks. Mute, keep, auto-delete,
 // deep links, alerts, and timers: src/ui/alerts-and-states.test.tsx.
 import { expect } from "@playwright/test";
-import { MOCK, open, recordShown, row, shown, watchAlerts, test } from "./helpers";
+import { MOCK, chatAtRest, open, recordShown, row, shown, steady, watchAlerts, test } from "./helpers";
 
 test("a prompt the owner did not send shows as a card from its sender: Markdown with working references, a few lines until Show more, and none of the owner's marks", async ({ page }) => {
   await open(page, "#/topic/t2");
@@ -93,7 +93,7 @@ test("a reference's reply stays shown when the scroll that reveals it reaches th
   await page.getByRole("main", { name: "Fix the HUD resize" }).getByRole("link", { name: "Web client parity planned the client" }).click();
   const chat = page.getByRole("main", { name: "Web client parity" });
   await expect(chat.locator(".message.is-referenced")).toHaveCount(1);
-  await page.waitForTimeout(600);
+  await chatAtRest(page);
   await expect(chat.getByText("I read the protocol and the iOS sources.")).toBeInViewport();
 });
 
@@ -104,11 +104,6 @@ async function startTimer(topic: string, text: string, options: { seconds?: numb
   const response = await fetch(`${MOCK}/timer?${query}`);
   expect(response.ok).toBe(true);
   return response.text();
-}
-
-/** The agent's timer rings now. */
-async function ring(id: string) {
-  expect((await fetch(`${MOCK}/ring?id=${id}`)).ok).toBe(true);
 }
 
 test("a timer counts down live, keeping its size, and Cancel ends it without a sound", async ({ page }) => {
@@ -139,11 +134,10 @@ test("a timer counts down live, keeping its size, and Cancel ends it without a s
   // Once Vendetta answers the cancel.
   await expect(readout).toHaveText("Cancelled", { timeout: 15_000 });
   await expect(card.getByRole("button", { name: "Cancel" })).toHaveCount(0);
-  await page.waitForTimeout(500);
+  await steady(async () => (await alerts.seen()).tones.length);
   expect((await alerts.seen()).tones).toEqual([]);
   // A timer started in another chat is a new message there, as on iOS, though it sounds only once it rings.
   await startTimer("t5", "Elsewhere", { seconds: 60 });
-  await page.waitForTimeout(500);
   await expect(row(page, "Product photos").locator(".badge")).toHaveText("3", { timeout: 20_000 });
   await expect(page.locator(".toast")).toHaveCount(0);
 });
