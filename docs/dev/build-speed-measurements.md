@@ -114,3 +114,21 @@ ratatui's dependents compiled twice. `vendetta-agents` names smallvec with those
 both resolve alike.
 
 A base edit rebuilds four layer crates and their test binaries; it gains nothing in dev tests.
+
+## base off secrets, vm, and scheduler (#405), 2026-12-10
+
+Cold `cargo build --profile itest --timings`, main `5603921de` against `cfea7a5cc`, one run
+each, other teams' builds alongside (load 15-60).
+
+| | before | after |
+|---|---|---|
+| wall | 97.7 s | 103.2 s |
+| `base` starts at | 47.7 s | 47.7 s |
+| `vendetta` bin unit | 13.0 s | 14.8 s |
+
+Critical path, both: `app-wire` → `protocol` (31-33 s) → `harness` (8.4-8.8 s) → `base` →
+`agents` → `people` (19 s) → `projects` → `coordinator` → `vendetta`. `secrets` and
+`scheduler` were beside it, not on it: `base` also waits on `harness` (`base::harnesses`, the
+harness registry), which ends when they do. The cut takes three crates off `base`'s inputs but
+moves no start; the next step on the path is `base` off `vendetta-harness`, or `harness` off
+`protocol`'s full build.
