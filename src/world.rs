@@ -98,11 +98,13 @@ impl Agent {
         }
     }
 
-    /// The texts its bridge took, in order.
+    /// The texts its bridge took, in order: whole lines only, as it may be
+    /// writing the next.
     pub(crate) fn received(&self) -> Vec<String> {
         std::fs::read_to_string(self.dir.join(format!("input-{}.log", self.pid)))
             .unwrap_or_default()
-            .lines()
+            .split_inclusive('\n')
+            .filter_map(|line| line.strip_suffix('\n'))
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
