@@ -206,7 +206,9 @@ struct State {
     files: HashMap<String, Vec<String>>,
 }
 
-static STATE: Mutex<Option<State>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static STATE: Mutex<Option<State>> = Mutex::new(None);
+}
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     let mut guard = STATE

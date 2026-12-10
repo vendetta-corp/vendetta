@@ -47,11 +47,19 @@ struct Job {
     state: State,
 }
 
-static JOBS: Mutex<Vec<Job>> = Mutex::new(Vec::new());
-static NEXT: Mutex<u64> = Mutex::new(1);
+vendetta_instance::instance_local! {
+    static JOBS: Mutex<Vec<Job>> = Mutex::new(Vec::new());
+}
+vendetta_instance::instance_local! {
+    static NEXT: Mutex<u64> = Mutex::new(1);
+}
 type Index = Option<(Instant, Result<Vec<Entry>, String>)>;
-static INDEX: Mutex<Index> = Mutex::new(None);
-static LOADING: Mutex<bool> = Mutex::new(false);
+vendetta_instance::instance_local! {
+    static INDEX: Mutex<Index> = Mutex::new(None);
+}
+vendetta_instance::instance_local! {
+    static LOADING: Mutex<bool> = Mutex::new(false);
+}
 
 /// What one waiting review shows.
 pub struct JobView {

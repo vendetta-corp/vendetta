@@ -54,7 +54,9 @@ struct State {
     next: u64,
 }
 
-static STATE: Mutex<Option<State>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static STATE: Mutex<Option<State>> = Mutex::new(None);
+}
 
 fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
     let mut state = STATE.lock().unwrap();

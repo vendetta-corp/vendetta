@@ -18,7 +18,9 @@ pub use vendetta_protocol::agent::Agent;
 
 /// When each agent's bridge went stale, by process and conversation.
 type StaleSince = HashMap<(u32, String, String), i64>;
-static STALE_SINCE: std::sync::Mutex<Option<StaleSince>> = std::sync::Mutex::new(None);
+vendetta_instance::instance_local! {
+    static STALE_SINCE: std::sync::Mutex<Option<StaleSince>> = std::sync::Mutex::new(None);
+}
 
 /// When an agent's bridge last reported before it went stale: the first
 /// heartbeat it was seen stale with, kept while it stays stale, so a stale
@@ -179,8 +181,10 @@ pub struct Monitor {
 /// and each [`vendetta_protocol::process::WHOLE_TABLE`] after, the app's,
 /// the dashboard's, and each plugin's apart.
 fn kept_table() -> &'static std::sync::Mutex<vendetta_protocol::process::Table> {
-    static TABLE: std::sync::OnceLock<std::sync::Mutex<vendetta_protocol::process::Table>> =
-        std::sync::OnceLock::new();
+    vendetta_instance::instance_local! {
+        static TABLE: std::sync::OnceLock<std::sync::Mutex<vendetta_protocol::process::Table>> =
+            std::sync::OnceLock::new();
+    }
     TABLE.get_or_init(Default::default)
 }
 

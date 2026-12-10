@@ -16,7 +16,9 @@ struct Tick {
 }
 
 fn limit() -> Option<Duration> {
-    static LIMIT: OnceLock<Option<Duration>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static LIMIT: OnceLock<Option<Duration>> = OnceLock::new();
+    }
     *LIMIT.get_or_init(|| {
         vendetta_instance::var("VENDETTA_ROUTER_TRACE")
             .ok()?
@@ -26,7 +28,9 @@ fn limit() -> Option<Duration> {
     })
 }
 
-static TICK: Mutex<Option<Tick>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static TICK: Mutex<Option<Tick>> = Mutex::new(None);
+}
 
 /// A tick begins.
 pub(crate) fn begin() {

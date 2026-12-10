@@ -310,7 +310,9 @@ type Vaults = Vec<vendetta_protocol::secrets::Vault>;
 type Cache<T> = Mutex<BTreeMap<String, (Instant, Option<T>)>>;
 
 fn vault_cache() -> &'static Cache<Vaults> {
-    static CACHE: OnceLock<Cache<Vaults>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static CACHE: OnceLock<Cache<Vaults>> = OnceLock::new();
+    }
     CACHE.get_or_init(Mutex::default)
 }
 
@@ -341,7 +343,9 @@ pub fn vaults(scheme: &str) -> Option<Vaults> {
 }
 
 fn item_cache() -> &'static Cache<(String, String)> {
-    static CACHE: OnceLock<Cache<(String, String)>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static CACHE: OnceLock<Cache<(String, String)>> = OnceLock::new();
+    }
     CACHE.get_or_init(Mutex::default)
 }
 

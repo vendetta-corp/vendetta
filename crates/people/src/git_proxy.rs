@@ -101,7 +101,9 @@ pub fn targets_value() -> Result<GitTargetList> {
     Ok(GitTargetList { targets })
 }
 
-static REPORT: crate::proxies::Report = crate::proxies::Report::new();
+vendetta_instance::instance_local! {
+    static REPORT: crate::proxies::Report = crate::proxies::Report::new();
+}
 
 /// A report's shape, checked before it is kept: the hosts it serves and the
 /// targets, with nothing beside the fields the status shows.

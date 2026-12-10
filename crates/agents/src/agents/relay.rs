@@ -88,8 +88,12 @@ pub struct Event<T> {
 }
 
 const DEFAULT_REMIND_MS: i64 = 15 * 60_000;
-static REMIND_AFTER_MS: AtomicI64 = AtomicI64::new(DEFAULT_REMIND_MS);
-static HOLD_MS: AtomicI64 = AtomicI64::new(30 * 60_000);
+vendetta_instance::instance_local! {
+    static REMIND_AFTER_MS: AtomicI64 = AtomicI64::new(DEFAULT_REMIND_MS);
+}
+vendetta_instance::instance_local! {
+    static HOLD_MS: AtomicI64 = AtomicI64::new(30 * 60_000);
+}
 
 /// How long a turn that ended with background work running is held; 0: never.
 pub fn hold_ms() -> i64 {
@@ -117,11 +121,15 @@ struct Reminder {
     due_ms: i64,
 }
 
-static REMINDERS: Mutex<Vec<Reminder>> = Mutex::new(Vec::new());
-/// Members' events each manager was told of and has not acted on since, as
-/// `(manager, event)`, whether or not reminders are on: later team updates
-/// list them while the member stays idle.
-static WAITING: Mutex<Vec<(String, Event<()>)>> = Mutex::new(Vec::new());
+vendetta_instance::instance_local! {
+    static REMINDERS: Mutex<Vec<Reminder>> = Mutex::new(Vec::new());
+}
+vendetta_instance::instance_local! {
+    /// Members' events each manager was told of and has not acted on since, as
+    /// `(manager, event)`, whether or not reminders are on: later team updates
+    /// list them while the member stays idle.
+    static WAITING: Mutex<Vec<(String, Event<()>)>> = Mutex::new(Vec::new());
+}
 /// The most reminders kept; the oldest go first.
 const REMINDERS_MAX: usize = 1024;
 
@@ -1006,8 +1014,10 @@ fn finished<T>(text: &mut String, event: &Event<T>) {
     }
 }
 
-/// The last finished turn relayed of each member: a hash of its reply.
-static TOLD: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    /// The last finished turn relayed of each member: a hash of its reply.
+    static TOLD: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+}
 /// The most members whose last relayed turn is remembered.
 const TOLD_MEMBERS: usize = 1024;
 
@@ -1033,7 +1043,9 @@ pub fn first_telling(member: &str, anchor: &str, text: &str) -> bool {
 
 /// The final replies, by anchor and when, each manager read of each member.
 type Reads = HashMap<(String, String), Vec<(String, i64)>>;
-static READS: Mutex<Option<Reads>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static READS: Mutex<Option<Reads>> = Mutex::new(None);
+}
 /// The most member conversations, and replies of each, remembered as read.
 const READ_PAIRS: usize = 1024;
 const READ_REPLIES: usize = 32;
@@ -1094,7 +1106,9 @@ struct Quiet {
     ended: bool,
 }
 
-static QUIET: Mutex<Option<HashMap<String, Quiet>>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static QUIET: Mutex<Option<HashMap<String, Quiet>>> = Mutex::new(None);
+}
 /// How long an update sent to a manager not running may take to start its turn.
 const QUIET_START_MS: i64 = 60_000;
 

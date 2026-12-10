@@ -1091,7 +1091,9 @@ pub(crate) fn installed_exe() -> Result<PathBuf> {
 fn install_hash(target: Target) -> Result<String> {
     /// Each binary's size and modification time, and the hash they made.
     type Cached = Option<(Vec<(u64, i64, i64)>, String)>;
-    static CACHE: std::sync::Mutex<[Cached; 3]> = std::sync::Mutex::new([None, None, None]);
+    vendetta_instance::instance_local! {
+        static CACHE: std::sync::Mutex<[Cached; 3]> = std::sync::Mutex::new([None, None, None]);
+    }
     let executable = installed_exe()?;
     let bin = executable.parent().context("No install directory")?;
     let key = std::iter::once(executable.clone())
@@ -1139,7 +1141,9 @@ fn sources_of(running: &Path, installed: &Path) -> Result<Option<String>> {
     }
     let key = binary_key(installed)?;
     type Cached = Option<(PathBuf, (u64, i64, i64), Option<String>)>;
-    static CACHE: std::sync::Mutex<Cached> = std::sync::Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static CACHE: std::sync::Mutex<Cached> = std::sync::Mutex::new(None);
+    }
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

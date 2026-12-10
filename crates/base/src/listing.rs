@@ -20,9 +20,11 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-/// Each directory's files as its last listing returned them.
-static SEEN: LazyLock<Mutex<HashMap<PathBuf, HashSet<PathBuf>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+vendetta_instance::instance_local! {
+    /// Each directory's files as its last listing returned them.
+    static SEEN: LazyLock<Mutex<HashMap<PathBuf, HashSet<PathBuf>>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+}
 
 /// How long a directory must have been left alone before its listing is
 /// reused: its times come from a coarse clock, so a change within the same
@@ -43,7 +45,9 @@ struct Stamp {
 
 /// Each directory's last listing that may be reused, by the caller's name.
 type Reused = HashMap<(PathBuf, &'static str), (Stamp, Instant, Vec<(PathBuf, fs::Metadata)>)>;
-static REUSED: LazyLock<Mutex<Reused>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+vendetta_instance::instance_local! {
+    static REUSED: LazyLock<Mutex<Reused>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+}
 
 /// As [`list`], for a directory whose files are only ever replaced by a
 /// rename: while the directory itself is unchanged, the last listing this

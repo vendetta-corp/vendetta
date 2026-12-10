@@ -103,7 +103,9 @@ impl Drop for Slot<'_> {
     }
 }
 
-static SLOTS: std::sync::LazyLock<Slots> = std::sync::LazyLock::new(Slots::default);
+vendetta_instance::instance_local! {
+    static SLOTS: std::sync::LazyLock<Slots> = std::sync::LazyLock::new(Slots::default);
+}
 
 /// The longest frame a peer may send: a prompt with its images fits.
 const MAX_FRAME: usize = 24 * 1024 * 1024;

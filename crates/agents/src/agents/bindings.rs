@@ -225,7 +225,9 @@ pub fn current() -> Result<std::sync::Arc<Store>, String> {
     // Each save renames a new file in: its inode tells.
     type Stamp = Option<(std::time::SystemTime, u64, u64)>;
     type Cached = Option<(Stamp, Result<std::sync::Arc<Store>, String>)>;
-    static CACHE: Mutex<Cached> = Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static CACHE: Mutex<Cached> = Mutex::new(None);
+    }
     let stamp: Stamp = fs::metadata(directory().join(AGENTS))
         .ok()
         .and_then(|meta| Some((meta.modified().ok()?, meta.len(), meta.ino())));
@@ -255,10 +257,12 @@ pub fn update<T>(change: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
     })
 }
 
-/// Inside a sandbox: its own keys of the agents its host's project file
-/// declares here, as the host last told it. In memory only: the host tells
-/// it again often.
-static SANDBOX_DECLARED: Mutex<Option<BTreeSet<String>>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    /// Inside a sandbox: its own keys of the agents its host's project file
+    /// declares here, as the host last told it. In memory only: the host tells
+    /// it again often.
+    static SANDBOX_DECLARED: Mutex<Option<BTreeSet<String>>> = Mutex::new(None);
+}
 /// The most keys a sandbox is told: two for each agent a file may declare.
 const MAX_SANDBOX_DECLARED: usize = 2 * MAX_DECLARED;
 
@@ -398,10 +402,12 @@ pub(crate) fn wake_in(store: &mut Store, keys: &[&str], now: i64) -> Option<(Str
     Some((agent.folder.clone(), agent.id.clone(), now))
 }
 
-/// Team updates held for an idle-stopped manager the relay wakes: the
-/// reconciler starts it and gives them once it takes input. In memory: a
-/// worker restart loses them.
-pub static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+vendetta_instance::instance_local! {
+    /// Team updates held for an idle-stopped manager the relay wakes: the
+    /// reconciler starts it and gives them once it takes input. In memory: a
+    /// worker restart loses them.
+    pub static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+}
 /// The most updates held for one agent; older ones give way.
 pub const MAX_HELD: usize = 16;
 
@@ -569,12 +575,16 @@ pub fn settle_owner_resume(claim: &(String, String, i64), failed: Option<String>
     })
 }
 
-/// Starts the owner asked for since the reconciler last looked: they reset
-/// an agent's backoff.
-pub static RESTARTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+vendetta_instance::instance_local! {
+    /// Starts the owner asked for since the reconciler last looked: they reset
+    /// an agent's backoff.
+    pub static RESTARTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+}
 
-/// Bumped by every change of a declared agent or a project file's status.
-static GENERATION: AtomicU64 = AtomicU64::new(0);
+vendetta_instance::instance_local! {
+    /// Bumped by every change of a declared agent or a project file's status.
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+}
 
 pub fn bump() {
     GENERATION.fetch_add(1, Ordering::Relaxed);

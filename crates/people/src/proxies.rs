@@ -170,7 +170,9 @@ struct PersonSandboxes {
 const MAX_PERSON_SANDBOXES: usize = 16;
 
 fn person_sandboxes() -> &'static Mutex<PersonSandboxes> {
-    static SANDBOXES: OnceLock<Mutex<PersonSandboxes>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static SANDBOXES: OnceLock<Mutex<PersonSandboxes>> = OnceLock::new();
+    }
     SANDBOXES.get_or_init(Mutex::default)
 }
 

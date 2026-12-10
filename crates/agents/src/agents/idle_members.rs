@@ -12,7 +12,9 @@ use std::{
     },
 };
 
-static IDLE_AFTER_MS: AtomicI64 = AtomicI64::new(2 * 60 * 60_000);
+vendetta_instance::instance_local! {
+    static IDLE_AFTER_MS: AtomicI64 = AtomicI64::new(2 * 60 * 60_000);
+}
 
 /// One member's idle stretch.
 #[derive(Clone, Debug)]
@@ -28,7 +30,9 @@ pub struct Stretch {
     told: HashSet<String>,
 }
 
-static IDLE: Mutex<Option<HashMap<String, Stretch>>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static IDLE: Mutex<Option<HashMap<String, Stretch>>> = Mutex::new(None);
+}
 /// The most members followed.
 const MEMBERS: usize = 1024;
 

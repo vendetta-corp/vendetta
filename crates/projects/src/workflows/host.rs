@@ -31,7 +31,9 @@ struct Kept {
     asking: bool,
 }
 
-static KEPT: Mutex<Option<HashMap<String, Kept>>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static KEPT: Mutex<Option<HashMap<String, Kept>>> = Mutex::new(None);
+}
 
 fn with<R>(f: impl FnOnce(&mut HashMap<String, Kept>) -> R) -> R {
     let mut guard = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

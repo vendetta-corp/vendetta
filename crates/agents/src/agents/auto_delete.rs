@@ -71,7 +71,9 @@ pub(super) fn ephemeral_after_ms() -> i64 {
 /// changes.
 pub(super) fn configured() -> Result<(bool, Arc<Policy>), String> {
     type Cache = Option<(Option<PathBuf>, Stamp, Result<(bool, Arc<Policy>), String>)>;
-    static CACHE: Mutex<Cache> = Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static CACHE: Mutex<Cache> = Mutex::new(None);
+    }
     let (path, stamp) = stamp()?;
     let mut cache = CACHE
         .lock()

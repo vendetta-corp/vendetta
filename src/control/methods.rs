@@ -149,11 +149,13 @@ fn recent_read() -> std::time::Duration {
     crate::control::server::agent_scan() + std::time::Duration::from_millis(250)
 }
 
-/// Each launch, resume, create, or stop through the worker, and each change
-/// the watcher sees to agents' status records, names, teams, mutes, kept
-/// conversations, or project files, starts a new generation: no read reuses
-/// a scan of an earlier one.
-static SCANS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+vendetta_instance::instance_local! {
+    /// Each launch, resume, create, or stop through the worker, and each change
+    /// the watcher sees to agents' status records, names, teams, mutes, kept
+    /// conversations, or project files, starts a new generation: no read reuses
+    /// a scan of an earlier one.
+    static SCANS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+}
 
 fn scan_generation() -> u64 {
     SCANS.load(std::sync::atomic::Ordering::Acquire)
@@ -4625,7 +4627,9 @@ fn activity_len_cached(provider: &str, path: &Path, file: (u64, u64), len: u64) 
         return activity_len(provider, path, len);
     }
     type Read = std::collections::HashMap<PathBuf, ((u64, u64), u64, u64)>;
-    static READ: std::sync::Mutex<Option<Read>> = std::sync::Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static READ: std::sync::Mutex<Option<Read>> = std::sync::Mutex::new(None);
+    }
     if let Some(&(known, at, through)) = READ
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

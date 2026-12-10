@@ -41,7 +41,9 @@ const MAX_WAITING: usize = 16;
 /// Room beyond the owner's wait for the host's own work and the link.
 const SLACK: Duration = host_calls::WAIT;
 
-static WAITING: AtomicUsize = AtomicUsize::new(0);
+vendetta_instance::instance_local! {
+    static WAITING: AtomicUsize = AtomicUsize::new(0);
+}
 
 /// Whether this worker hands `method` to its host: every secret method,
 /// inside a sandbox.

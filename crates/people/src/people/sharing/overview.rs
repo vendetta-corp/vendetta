@@ -36,7 +36,9 @@ pub(super) fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Resul
 type Listed = Mutex<BTreeMap<String, Vec<(String, String)>>>;
 
 fn listed() -> &'static Listed {
-    static LISTED: OnceLock<Listed> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static LISTED: OnceLock<Listed> = OnceLock::new();
+    }
     LISTED.get_or_init(Mutex::default)
 }
 
@@ -101,7 +103,9 @@ fn projects_of(person: &str) -> Vec<(String, String)> {
 /// Whether each person's sandbox took the admin's Claude login when its
 /// container was made, as `proxy_target` last answered: `PERSON/SANDBOX`.
 fn claude_given() -> &'static Mutex<BTreeMap<String, bool>> {
-    static GIVEN: OnceLock<Mutex<BTreeMap<String, bool>>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static GIVEN: OnceLock<Mutex<BTreeMap<String, bool>>> = OnceLock::new();
+    }
     GIVEN.get_or_init(Mutex::default)
 }
 

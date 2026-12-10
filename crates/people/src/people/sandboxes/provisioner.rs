@@ -82,18 +82,24 @@ pub struct Runtime {
 
 type Users = HashMap<(String, Option<PathBuf>), (u32, u32)>;
 
-/// Each provisioner's image user, asked once per process.
-static USERS: Mutex<Option<Users>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    /// Each provisioner's image user, asked once per process.
+    static USERS: Mutex<Option<Users>> = Mutex::new(None);
+}
 
 /// Each provisioner's Engine API socket and when it was asked: a socket
 /// that fails is let go for [`ENGINE_SOCKET_FOR`], the CLI serving meanwhile.
 type EngineSockets = HashMap<String, (Option<PathBuf>, Instant)>;
-static ENGINE_SOCKETS: Mutex<Option<EngineSockets>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static ENGINE_SOCKETS: Mutex<Option<EngineSockets>> = Mutex::new(None);
+}
 const ENGINE_SOCKET_FOR: Duration = Duration::from_secs(60);
 
-/// Whether each provisioner's sandboxes mount nothing of this host's, as
-/// its `describe` said, asked once per process.
-static NO_BINDS: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    /// Whether each provisioner's sandboxes mount nothing of this host's, as
+    /// its `describe` said, asked once per process.
+    static NO_BINDS: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
+}
 
 /// Whether provisioner `runtime`'s sandboxes mount nothing of this host's
 /// (`describe`'s `no_binds`); false for one that cannot say, whose sandboxes

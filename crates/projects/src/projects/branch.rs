@@ -123,8 +123,10 @@ fn git(common: &Path) -> Command {
     command
 }
 
-/// The same commit's file is read once.
-static READ_CACHE: Mutex<Option<HashMap<(PathBuf, String), AtCommit>>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    /// The same commit's file is read once.
+    static READ_CACHE: Mutex<Option<HashMap<(PathBuf, String), AtCommit>>> = Mutex::new(None);
+}
 
 /// The file at the default branch of the repository `folder` is in: its
 /// text, `None` when the branch has no file or none was fetched yet.

@@ -882,7 +882,9 @@ pub(super) fn repository_of(folder: &str) -> PathBuf {
 const KEY_FRESH: std::time::Duration = std::time::Duration::from_secs(30);
 /// Each root's project id, and when it was read.
 type Keys = HashMap<String, (Option<String>, std::time::Duration)>;
-static KEYS: Mutex<Option<Keys>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static KEYS: Mutex<Option<Keys>> = Mutex::new(None);
+}
 
 /// The project id a root's trust is kept by: its repository's
 /// (`identity.rs`), a sandbox's clone its sandbox's own; `None` outside any
@@ -1569,7 +1571,9 @@ pub(super) fn agent_status(
     }
 }
 
-static STATUS: Mutex<Vec<FileStatus>> = Mutex::new(Vec::new());
+vendetta_instance::instance_local! {
+    static STATUS: Mutex<Vec<FileStatus>> = Mutex::new(Vec::new());
+}
 pub(super) fn publish(files: Vec<FileStatus>) {
     let mut status = STATUS.lock().unwrap();
     if *status != files {

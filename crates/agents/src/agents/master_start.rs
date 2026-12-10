@@ -28,8 +28,10 @@ impl Configuration {
     }
 }
 
-static CONFIGURATION: vendetta_base::config::Live<Configuration> =
-    vendetta_base::config::Live::new();
+vendetta_instance::instance_local! {
+    static CONFIGURATION: vendetta_base::config::Live<Configuration> =
+        vendetta_base::config::Live::new();
+}
 
 /// `socket` is the tmux server set in `[plugins.terminal-tmux]`; the agent in the
 /// Master's folder is the Master only there.

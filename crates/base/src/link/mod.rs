@@ -715,8 +715,10 @@ pub fn serve_frames(
     }
 }
 
-/// This worker's link to its coordinator, while it is up.
-static LINK: std::sync::Mutex<Option<Arc<Link>>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    /// This worker's link to its coordinator, while it is up.
+    static LINK: std::sync::Mutex<Option<Arc<Link>>> = Mutex::new(None);
+}
 
 /// The coordinator's link while it is up.
 pub fn set_link(link: Option<Arc<Link>>) {

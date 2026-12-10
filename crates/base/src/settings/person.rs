@@ -99,7 +99,9 @@ impl Limits {
 /// This worker's `[person]`, read once from its config: `None` for the admin
 /// and anyone else.
 pub fn current() -> Option<&'static Settings> {
-    static CURRENT: OnceLock<Option<Settings>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static CURRENT: OnceLock<Option<Settings>> = OnceLock::new();
+    }
     CURRENT
         .get_or_init(|| {
             let config = crate::config::Config::load(None).ok()?;

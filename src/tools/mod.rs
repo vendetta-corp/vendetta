@@ -13,7 +13,9 @@ use vendetta_protocol::rpc::ui::{
     PluginState, ProxyTarget, ToolsReport, ToolsState, ToolsTargetList, ToolsTargetState,
 };
 
-static REPORT: vendetta_people::proxies::Report = vendetta_people::proxies::Report::new();
+vendetta_instance::instance_local! {
+    static REPORT: vendetta_people::proxies::Report = vendetta_people::proxies::Report::new();
+}
 
 /// The tools plugin's targets: every one that takes tools; and while a
 /// picker is open in the apps, the other gateways it shows, everything

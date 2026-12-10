@@ -462,7 +462,9 @@ struct Stamp {
 }
 
 fn cache() -> &'static Mutex<Option<(Stamp, Store)>> {
-    static CACHE: OnceLock<Mutex<Option<(Stamp, Store)>>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static CACHE: OnceLock<Mutex<Option<(Stamp, Store)>>> = OnceLock::new();
+    }
     CACHE.get_or_init(Mutex::default)
 }
 

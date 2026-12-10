@@ -613,7 +613,9 @@ fn has_program(name: &str) -> bool {
     #[cfg(not(test))]
     {
         type Found = std::collections::HashMap<String, (bool, std::time::Instant)>;
-        static FOUND: std::sync::Mutex<Option<Found>> = std::sync::Mutex::new(None);
+        vendetta_instance::instance_local! {
+            static FOUND: std::sync::Mutex<Option<Found>> = std::sync::Mutex::new(None);
+        }
         const KEPT: std::time::Duration = std::time::Duration::from_secs(10);
         let mut kept = FOUND
             .lock()

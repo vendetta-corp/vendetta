@@ -404,7 +404,9 @@ impl Layout {
     }
 }
 
-static ADMIN_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+vendetta_instance::instance_local! {
+    static ADMIN_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+}
 
 /// The settings the admin's running plugins declare for people's copies of
 /// them (`provider_inherits`); none without a worker, and then their config

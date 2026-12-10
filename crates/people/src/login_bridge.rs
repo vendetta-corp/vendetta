@@ -66,9 +66,11 @@ fn new_key(prefix: &str) -> Result<String> {
     ))
 }
 
-/// The bridge this worker serves, started once: on the port it kept when it
-/// is free, else a new one.
-static SERVING: Mutex<Option<Bridge>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    /// The bridge this worker serves, started once: on the port it kept when it
+    /// is free, else a new one.
+    static SERVING: Mutex<Option<Bridge>> = Mutex::new(None);
+}
 
 /// The bridge agents launch with. In the worker, started if it is not
 /// yet; elsewhere, what the worker kept.

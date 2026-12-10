@@ -25,7 +25,9 @@ fn keep(sealed: &Sealed) -> Result<()> {
 
 type Publish = Box<dyn Fn(&Event) + Send + Sync>;
 
-static PUBLISH: Mutex<Option<Publish>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static PUBLISH: Mutex<Option<Publish>> = Mutex::new(None);
+}
 
 /// How the worker tells its clients a synced credential changed.
 pub fn install(publish: Publish) {

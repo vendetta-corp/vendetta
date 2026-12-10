@@ -34,14 +34,18 @@ const TITLE_CHARS: usize = 80;
 /// Characters of an approval's tool and command.
 const APPROVAL_CHARS: usize = 200;
 
-/// When command mode last began, in Unix milliseconds: an event from before
-/// it happened while no device listened, and is never told.
-static SINCE: AtomicI64 = AtomicI64::new(0);
+vendetta_instance::instance_local! {
+    /// When command mode last began, in Unix milliseconds: an event from before
+    /// it happened while no device listened, and is never told.
+    static SINCE: AtomicI64 = AtomicI64::new(0);
+}
 
 use vendetta_protocol::now_ms_i64 as now_ms;
 
-/// Devices in command mode, by the control connection that set each.
-static DEVICES: Mutex<BTreeSet<(u64, String)>> = Mutex::new(BTreeSet::new());
+vendetta_instance::instance_local! {
+    /// Devices in command mode, by the control connection that set each.
+    static DEVICES: Mutex<BTreeSet<(u64, String)>> = Mutex::new(BTreeSet::new());
+}
 
 fn devices_held<T>(change: impl FnOnce(&mut BTreeSet<(u64, String)>) -> T) -> T {
     change(
@@ -202,14 +206,18 @@ fn urgent(kind: Kind) -> bool {
     matches!(kind, Kind::Question | Kind::Approval | Kind::Error)
 }
 
-/// The events waiting for their window, and the feed's thread waits on
-/// `WAKE` for the next.
-static WAITING: Mutex<Waiting> = Mutex::new(Waiting {
-    urgent: None,
-    batch: None,
-    events: Vec::new(),
-});
-static WAKE: Condvar = Condvar::new();
+vendetta_instance::instance_local! {
+    /// The events waiting for their window, and the feed's thread waits on
+    /// `WAKE` for the next.
+    static WAITING: Mutex<Waiting> = Mutex::new(Waiting {
+        urgent: None,
+        batch: None,
+        events: Vec::new(),
+    });
+}
+vendetta_instance::instance_local! {
+    static WAKE: Condvar = Condvar::new();
+}
 
 fn waiting() -> MutexGuard<'static, Waiting> {
     WAITING

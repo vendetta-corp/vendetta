@@ -39,7 +39,9 @@ pub fn dir() -> PathBuf {
 /// moves agents back to a login of this worker's.
 pub fn told() -> Option<Proxies> {
     type Stamp = [Option<(std::time::SystemTime, u64)>; 2];
-    static LAST: Mutex<Option<(Stamp, Option<Proxies>)>> = Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static LAST: Mutex<Option<(Stamp, Option<Proxies>)>> = Mutex::new(None);
+    }
     let directory = coordinator_dir();
     let stamp: Stamp = ["enrollment.json", FILE].map(|name| {
         std::fs::metadata(directory.join(name))

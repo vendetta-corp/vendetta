@@ -46,12 +46,16 @@ const STOP_DEADLINE: Duration = Duration::from_secs(90);
 /// (`VENDETTA_TEST_HOST_LINK_MS`).
 const LINK_WAIT: Duration = Duration::from_secs(3 * 60);
 
-/// The host being made now: one at a time, since the coordinator keeps
-/// one pending invite.
-static CREATING: Mutex<Option<String>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    /// The host being made now: one at a time, since the coordinator keeps
+    /// one pending invite.
+    static CREATING: Mutex<Option<String>> = Mutex::new(None);
+}
 
-/// Hosts being changed by a job now, by name.
-static BUSY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+vendetta_instance::instance_local! {
+    /// Hosts being changed by a job now, by name.
+    static BUSY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+}
 
 fn test_ms(name: &str) -> Option<Duration> {
     vendetta_instance::var(name)

@@ -51,7 +51,9 @@ fn file_sessions(control: &mut Control) {
         String,
         std::collections::BTreeSet<String>,
     )>;
-    static FILED: std::sync::Mutex<Filed> = std::sync::Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static FILED: std::sync::Mutex<Filed> = std::sync::Mutex::new(None);
+    }
     let Ok((_, panes)) = control.snapshot() else {
         return;
     };

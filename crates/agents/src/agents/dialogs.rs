@@ -22,7 +22,9 @@ const ENTER_GAP: Duration = Duration::from_millis(400);
 const OPENING_GRACE: Duration = Duration::from_millis(300);
 /// Dialogs that stayed open after an answer was typed, never typed into again.
 const MAX_UNCLOSED: usize = 32;
-static UNCLOSED: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+vendetta_instance::instance_local! {
+    static UNCLOSED: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+}
 
 /// What came of the owner's answer.
 #[derive(Debug, PartialEq, Eq)]

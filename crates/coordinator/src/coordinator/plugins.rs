@@ -375,7 +375,9 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
 pub(crate) fn take_reads(given: &vendetta_protocol::app_reads::Reads) -> Result<()> {
     use vendetta_protocol::app_reads::{FLEET, merge, read, write};
     // One worker's link at a time: each merges into what the last wrote.
-    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    vendetta_instance::instance_local! {
+        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    }
     let _writing = WRITING
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -399,11 +401,15 @@ fn paired() -> Option<Value> {
     crate::app_devices::paired_in(&notifications()).map(Value::Array)
 }
 
-/// Set once the coordinator's plugins started: its app's web push key is
-/// its own from then on.
-static STARTED: AtomicBool = AtomicBool::new(false);
-/// Set once the Master's worker told its devices.
-static ADOPTED: AtomicBool = AtomicBool::new(false);
+vendetta_instance::instance_local! {
+    /// Set once the coordinator's plugins started: its app's web push key is
+    /// its own from then on.
+    static STARTED: AtomicBool = AtomicBool::new(false);
+}
+vendetta_instance::instance_local! {
+    /// Set once the Master's worker told its devices.
+    static ADOPTED: AtomicBool = AtomicBool::new(false);
+}
 
 /// Waits, before the plugins start, for the Master's worker's devices,
 /// so the app starts with them and with the key their subscriptions are

@@ -19,8 +19,10 @@ fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value
     let _: Overview = serde_json::from_value(arguments)?;
     // The owner's apps, chats, and each linked person ask after the same
     // events: until another event, or a while, they share one overview.
-    static LAST: std::sync::Mutex<Option<(u64, std::time::Instant, Value)>> =
-        std::sync::Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static LAST: std::sync::Mutex<Option<(u64, std::time::Instant, Value)>> =
+            std::sync::Mutex::new(None);
+    }
     let published = crate::control::server::published();
     if let Some((at, when, overview)) = LAST
         .lock()
@@ -40,8 +42,10 @@ fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value
 /// The tasks plugin's projection, asked again only after it announced a
 /// change, or after [`TASKS_REUSE`] for a plugin that restarted silently.
 fn tasks_projection() -> Result<Value> {
-    static LAST: std::sync::Mutex<Option<(u64, std::time::Instant, Value)>> =
-        std::sync::Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static LAST: std::sync::Mutex<Option<(u64, std::time::Instant, Value)>> =
+            std::sync::Mutex::new(None);
+    }
     let published = crate::control::server::tasks_published();
     if let Some((at, when, projection)) = LAST
         .lock()

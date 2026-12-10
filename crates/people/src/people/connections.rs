@@ -112,7 +112,9 @@ struct Registry {
 }
 
 fn registry() -> &'static Mutex<Registry> {
-    static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+    }
     REGISTRY.get_or_init(|| {
         Mutex::new(Registry {
             plugins: BTreeMap::new(),
@@ -421,7 +423,9 @@ pub(super) fn include_in_git(state: &Path) -> Result<()> {
         vendetta_instance::var_os("HOME").as_deref(),
         vendetta_instance::var_os("GIT_CONFIG_GLOBAL").as_deref(),
     ) {
-        static SAID: std::sync::Once = std::sync::Once::new();
+        vendetta_instance::instance_local! {
+            static SAID: std::sync::Once = std::sync::Once::new();
+        }
         SAID.call_once(|| {
             eprintln!(
                 "Providers' git include: not added to your global git config: {reason}. \

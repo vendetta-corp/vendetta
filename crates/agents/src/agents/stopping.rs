@@ -13,7 +13,9 @@ struct Pending {
     since_ms: i64,
 }
 
-static PENDING: Mutex<Option<HashMap<String, Pending>>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static PENDING: Mutex<Option<HashMap<String, Pending>>> = Mutex::new(None);
+}
 
 use vendetta_protocol::now_ms_i64 as now_ms;
 

@@ -111,7 +111,9 @@ fn parsed(path: &std::path::Path) -> Option<HookRecord> {
     use std::os::unix::fs::MetadataExt;
     type Stamp = (u64, u64, i64, i64);
     type Parsed = HashMap<PathBuf, (Stamp, Option<HookRecord>)>;
-    static PARSED: Mutex<Option<Parsed>> = Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static PARSED: Mutex<Option<Parsed>> = Mutex::new(None);
+    }
     let meta = fs::metadata(path).ok()?;
     let stamp = (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
     let mut cache = PARSED
@@ -168,8 +170,12 @@ fn unjournaled(
 /// first, and each later one whose observed state changed. A thread of its
 /// own writes them, since one may ask the agent's host where it is shown.
 fn journal(observed: Vec<HookRecord>) {
-    static JOURNALED: Mutex<Option<HashMap<JournalKey, i64>>> = Mutex::new(None);
-    static WRITER: Mutex<Option<mpsc::SyncSender<(HookRecord, bool)>>> = Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static JOURNALED: Mutex<Option<HashMap<JournalKey, i64>>> = Mutex::new(None);
+    }
+    vendetta_instance::instance_local! {
+        static WRITER: Mutex<Option<mpsc::SyncSender<(HookRecord, bool)>>> = Mutex::new(None);
+    }
     let fresh = {
         let mut journaled = JOURNALED.lock().unwrap();
         let journaled = journaled.get_or_insert_with(HashMap::new);

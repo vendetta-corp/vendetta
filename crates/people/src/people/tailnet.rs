@@ -62,7 +62,9 @@ struct Public {
     path: String,
 }
 
-static PUBLIC: Mutex<Vec<Public>> = Mutex::new(Vec::new());
+vendetta_instance::instance_local! {
+    static PUBLIC: Mutex<Vec<Public>> = Mutex::new(Vec::new());
+}
 
 fn public_id(plugin: &str, name: &str) -> String {
     format!("public:{plugin}:{name}")
@@ -500,7 +502,9 @@ pub fn targets_value() -> Result<ui::ExposeTargetList> {
     Ok(ui::ExposeTargetList { targets })
 }
 
-static REPORT: crate::proxies::Report = crate::proxies::Report::new();
+vendetta_instance::instance_local! {
+    static REPORT: crate::proxies::Report = crate::proxies::Report::new();
+}
 
 const NODE_FIELDS: &[&str] = &["host", "tags", "ports", "error"];
 const TARGET_FIELDS: &[&str] = &[
@@ -818,7 +822,9 @@ pub(super) fn switch_to(current: &str, address: &Address) -> Option<String> {
 
 /// Every target's address in use: this worker's and each instance's.
 fn follow(report: &Value) -> Result<()> {
-    static FOLLOWING: Mutex<()> = Mutex::new(());
+    vendetta_instance::instance_local! {
+        static FOLLOWING: Mutex<()> = Mutex::new(());
+    }
     let _one = FOLLOWING.lock().unwrap();
     let node = &report["node"];
     for target in report["targets"].as_array().into_iter().flatten() {

@@ -81,7 +81,9 @@ pub fn forward(listen: &str, socket: &Path) -> Result<()> {
     Ok(())
 }
 
-static CONFIGURATION: vendetta_base::config::Live<Settings> = vendetta_base::config::Live::new();
+vendetta_instance::instance_local! {
+    static CONFIGURATION: vendetta_base::config::Live<Settings> = vendetta_base::config::Live::new();
+}
 
 /// Configure from the config the worker runs with, and again on each reload.
 pub fn configure(settings: &Settings) {
@@ -385,7 +387,9 @@ impl Target {
 /// plugin waits while the coordinator's serves them all. Read at most every
 /// couple of seconds, as the supervisor asks often.
 pub fn own_targets() -> bool {
-    static LAST: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static LAST: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+    }
     let mut last = LAST.lock().unwrap();
     if let Some((at, own)) = *last
         && at.elapsed() < std::time::Duration::from_secs(2)
@@ -409,9 +413,13 @@ pub(crate) fn host_tools_dir() -> PathBuf {
     vendetta_protocol::state_directory().join("tools/host")
 }
 
-/// This worker's own proxy's report, and the coordinator's for the targets it serves.
-static REPORT: crate::proxies::Report = crate::proxies::Report::new();
-static COORDINATOR: crate::proxies::Report = crate::proxies::Report::new();
+vendetta_instance::instance_local! {
+    /// This worker's own proxy's report, and the coordinator's for the targets it serves.
+    static REPORT: crate::proxies::Report = crate::proxies::Report::new();
+}
+vendetta_instance::instance_local! {
+    static COORDINATOR: crate::proxies::Report = crate::proxies::Report::new();
+}
 
 /// A report's shape, checked before it is kept: the source and the targets,
 /// with nothing beside the fields the status shows.

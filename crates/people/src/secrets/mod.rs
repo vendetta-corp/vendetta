@@ -28,7 +28,9 @@ pub fn config_path() -> PathBuf {
 
 /// The worker's.
 pub fn worker() -> &'static Secrets {
-    static SECRETS: OnceLock<Secrets> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static SECRETS: OnceLock<Secrets> = OnceLock::new();
+    }
     SECRETS.get_or_init(|| {
         Secrets::new(
             vendetta_protocol::state_directory().join("secrets"),

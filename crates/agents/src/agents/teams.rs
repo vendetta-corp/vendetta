@@ -360,7 +360,9 @@ impl Teams {
     }
 }
 
-static TEAMS: Store<Teams> = Store::new("teams.json", "teams.lock", "teams");
+vendetta_instance::instance_local! {
+    static TEAMS: Store<Teams> = Store::new("teams.json", "teams.lock", "teams");
+}
 
 /// When the saved teams last changed, as far as the file tells.
 pub fn stamp() -> Option<(SystemTime, u64)> {

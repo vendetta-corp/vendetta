@@ -34,7 +34,9 @@ struct Registry {
 }
 
 fn registry() -> &'static Mutex<Registry> {
-    static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+    }
     REGISTRY.get_or_init(Mutex::default)
 }
 
@@ -62,8 +64,10 @@ pub fn begin(payload: Value) -> Result<(u64, Receiver<Result<Value, String>>)> {
 /// What publishes an event to the worker's subscribers.
 type Publish = Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>;
 
-/// What announces a call to the host's link: the worker's event hub.
-static ANNOUNCE: OnceLock<Publish> = OnceLock::new();
+vendetta_instance::instance_local! {
+    /// What announces a call to the host's link: the worker's event hub.
+    static ANNOUNCE: OnceLock<Publish> = OnceLock::new();
+}
 
 /// How this worker announces the calls it holds; once per process.
 pub fn install(publish: Publish) {

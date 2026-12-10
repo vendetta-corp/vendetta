@@ -21,8 +21,10 @@ pub(crate) struct Record {
     pub(crate) client: Option<String>,
 }
 
-/// The choosers shown, by the connection that announced each.
-static SHOWN: Mutex<BTreeMap<u64, Record>> = Mutex::new(BTreeMap::new());
+vendetta_instance::instance_local! {
+    /// The choosers shown, by the connection that announced each.
+    static SHOWN: Mutex<BTreeMap<u64, Record>> = Mutex::new(BTreeMap::new());
+}
 
 /// The chooser `pid` shows, on connection `connection`: its terminal is
 /// the one on its standard input, as the kernel says, never the caller.

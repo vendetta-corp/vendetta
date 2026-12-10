@@ -26,7 +26,9 @@ const MODELS_KEPT: Duration = Duration::from_secs(60);
 fn offered(harness: &Harness, provider: &str) -> Vec<vendetta_harness::wire::OfferedModel> {
     type Kept =
         BTreeMap<(String, Vec<String>), (Instant, Vec<vendetta_harness::wire::OfferedModel>)>;
-    static OFFERED: Mutex<Kept> = Mutex::new(BTreeMap::new());
+    vendetta_instance::instance_local! {
+        static OFFERED: Mutex<Kept> = Mutex::new(BTreeMap::new());
+    }
     if let Some(models) = &harness.models {
         return models
             .iter()
@@ -146,7 +148,9 @@ impl LaunchPolicy {
     }
 }
 
-static CONFIGURATION: vendetta_base::config::Live<Settings> = vendetta_base::config::Live::new();
+vendetta_instance::instance_local! {
+    static CONFIGURATION: vendetta_base::config::Live<Settings> = vendetta_base::config::Live::new();
+}
 static DEFAULTS: LazyLock<Settings> = LazyLock::new(Settings::default);
 
 /// Configure from the selected config before starting workers or controls,

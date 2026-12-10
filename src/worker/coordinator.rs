@@ -102,7 +102,9 @@ fn ask_app(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker::fle
         });
 }
 
-static STATUS: Mutex<Option<CoordinatorStatusReply>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static STATUS: Mutex<Option<CoordinatorStatusReply>> = Mutex::new(None);
+}
 
 /// `coordinator_status`.
 pub fn status() -> CoordinatorStatusReply {
@@ -444,8 +446,12 @@ fn app_url(path: &Path) -> Option<String> {
 /// every [`SYNC_EVERY`]; a failed one is asked for again.
 fn projects_sync(link: &Arc<vendetta_base::link::Link>) {
     use std::sync::atomic::{AtomicBool, Ordering};
-    static RUNNING: AtomicBool = AtomicBool::new(false);
-    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static RUNNING: AtomicBool = AtomicBool::new(false);
+    }
+    vendetta_instance::instance_local! {
+        static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    }
     const SYNC_EVERY: Duration = Duration::from_millis(500);
     if RUNNING.load(Ordering::Acquire)
         || LAST
@@ -481,8 +487,12 @@ fn projects_sync(link: &Arc<vendetta_base::link::Link>) {
 /// link's thread: taking them may wait on a run's lock, and the first time
 /// records this worker's own with the coordinator through the link.
 fn schedules_told(version: u64, records: Vec<vendetta_scheduler::Record>) {
-    static NEWEST: Mutex<Option<(u64, Vec<vendetta_scheduler::Record>)>> = Mutex::new(None);
-    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    vendetta_instance::instance_local! {
+        static NEWEST: Mutex<Option<(u64, Vec<vendetta_scheduler::Record>)>> = Mutex::new(None);
+    }
+    vendetta_instance::instance_local! {
+        static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    }
     *NEWEST.lock().unwrap() = Some((version, records));
     if BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) {
         return;
@@ -514,7 +524,9 @@ fn schedules_told(version: u64, records: Vec<vendetta_scheduler::Record>) {
 
 /// Tells the coordinator the claims it missed, off the link's thread.
 fn sync_claims() {
-    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    vendetta_instance::instance_local! {
+        static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    }
     if BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) {
         return;
     }
@@ -530,8 +542,10 @@ fn sync_claims() {
         });
 }
 
-/// A lease call's answer changed what this worker holds since the last pass.
-static LEASE_ANSWERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+vendetta_instance::instance_local! {
+    /// A lease call's answer changed what this worker holds since the last pass.
+    static LEASE_ANSWERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+}
 
 /// One lease call on a channel of its own, its answer the leases module's;
 /// on a thread, since the answer comes through the pass that asked.

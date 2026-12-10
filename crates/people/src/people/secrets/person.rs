@@ -37,7 +37,9 @@ type Known = HashMap<Option<String>, (Instant, Status)>;
 const MAX_KNOWN: usize = 64;
 
 fn known() -> &'static Mutex<Known> {
-    static KNOWN: OnceLock<Mutex<Known>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static KNOWN: OnceLock<Mutex<Known>> = OnceLock::new();
+    }
     KNOWN.get_or_init(Mutex::default)
 }
 

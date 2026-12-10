@@ -33,17 +33,21 @@ struct Held {
     agents: BTreeMap<String, Values>,
 }
 
-static HELD: LazyLock<Mutex<HashMap<u64, Held>>> = LazyLock::new(Mutex::default);
+vendetta_instance::instance_local! {
+    static HELD: LazyLock<Mutex<HashMap<u64, Held>>> = LazyLock::new(Mutex::default);
+}
 
 struct Notes {
     next: u64,
     notes: VecDeque<Note>,
 }
 
-static NOTES_RING: Mutex<Notes> = Mutex::new(Notes {
-    next: 0,
-    notes: VecDeque::new(),
-});
+vendetta_instance::instance_local! {
+    static NOTES_RING: Mutex<Notes> = Mutex::new(Notes {
+        next: 0,
+        notes: VecDeque::new(),
+    });
+}
 
 fn value(value: &Value) -> Result<Option<Value>> {
     Ok(match value {
@@ -209,8 +213,10 @@ pub fn change(conversation_key: &str) -> Option<(String, String)> {
     })
 }
 
-/// Tells the worker's subscribers of a note the worker wrote itself.
-static PUBLISH: std::sync::OnceLock<Publisher> = std::sync::OnceLock::new();
+vendetta_instance::instance_local! {
+    /// Tells the worker's subscribers of a note the worker wrote itself.
+    static PUBLISH: std::sync::OnceLock<Publisher> = std::sync::OnceLock::new();
+}
 
 /// What publishes an event to the worker's subscribers.
 pub(crate) type Publisher = Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>;

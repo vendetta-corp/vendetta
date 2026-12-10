@@ -23,7 +23,9 @@ struct Kept {
     taken: Option<BTreeSet<String>>,
 }
 
-static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+}
 
 fn path() -> PathBuf {
     vendetta_protocol::state_directory().join("page-letters.json")

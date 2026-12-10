@@ -105,8 +105,8 @@ impl Instance {
     }
 
     fn slot<T: Send + Sync + 'static>(&self, local: &Local<T>) -> &'static T {
-        let value: Value =
-            *self.slots[local.index()].get_or_init(|| Box::leak(Box::new((local.init)())) as Value);
+        let value: Value = *self.slots[local.instance_slot()]
+            .get_or_init(|| Box::leak(Box::new((local.init)())) as Value);
         value
             .downcast_ref::<T>()
             .expect("an instance local's slot holds its type")
@@ -286,7 +286,7 @@ impl<T: Send + Sync + 'static> Local<T> {
         }
     }
 
-    fn index(&self) -> usize {
+    fn instance_slot(&self) -> usize {
         let index = self.index.load(Ordering::Acquire);
         if index != 0 {
             return index - 1;
@@ -302,8 +302,9 @@ impl<T: Send + Sync + 'static> Local<T> {
         }
     }
 
-    /// The calling thread's instance's value.
-    pub fn get(&self) -> &T {
+    /// The calling thread's instance's value; `Deref` gives it too. Named so
+    /// no method of `T` is shadowed.
+    pub fn instance_value(&self) -> &T {
         let own = CURRENT.with(|current| {
             current
                 .borrow()
@@ -326,7 +327,7 @@ impl<T: Send + Sync + 'static> Deref for Local<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
-        self.get()
+        self.instance_value()
     }
 }
 
