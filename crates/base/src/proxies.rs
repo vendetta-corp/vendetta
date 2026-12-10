@@ -1,8 +1,12 @@
 //! What the coordinator's welcome said it runs for this worker, kept in
 //! `coordinator/proxies.json`, and where this worker serves those proxies.
 
-use std::{path::PathBuf, sync::Mutex};
-use vendetta_protocol::rpc::coordinator::Proxies;
+use std::{
+    os::unix::fs::FileTypeExt,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+use vendetta_protocol::{LoginProvider, rpc::coordinator::Proxies};
 
 /// A worker's own target for its host's agents: the folder it serves them in.
 pub const HOST: &str = "host";
@@ -17,6 +21,9 @@ pub const CLAUDE_PLUGIN: &str = "claude-proxy";
 pub const GIT_PLUGIN: &str = "git-proxy";
 /// The plugins a coordinator may run for this worker.
 pub const PLUGINS: &[&str] = &[CLAUDE_PLUGIN, GIT_PLUGIN];
+/// Where a sandbox reaches the folder's sockets, `claude.sock` and the
+/// tools gateway's: its link serves them there (`people::sandboxes::sockets`).
+pub const LINK: &str = "/run/vendetta-link/claude";
 
 pub fn coordinator_dir() -> PathBuf {
     vendetta_protocol::state_directory().join("coordinator")
@@ -75,4 +82,20 @@ pub fn offered(name: &str) -> bool {
 /// Whether this worker is joined to a coordinator now.
 pub fn joined() -> bool {
     coordinator_dir().join("enrollment.json").is_file()
+}
+
+/// In a sandbox, whether its project is granted the admin's `login`: Codex's
+/// or Google's while its link serves that socket.
+pub fn sandbox_granted(login: LoginProvider) -> bool {
+    let socket = match login {
+        LoginProvider::Codex => CODEX_SOCKET,
+        LoginProvider::Google => AGY_SOCKET,
+        LoginProvider::Claude => return false,
+    };
+    granted(&Path::new(LINK).join(socket))
+}
+
+/// Whether `socket` is a socket: the link serves it only while granted.
+pub fn granted(socket: &Path) -> bool {
+    std::fs::metadata(socket).is_ok_and(|meta| meta.file_type().is_socket())
 }

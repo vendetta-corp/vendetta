@@ -35,9 +35,7 @@ pub fn admin_name() -> String {
 
 /// Where a sandbox sees its target's folder: what the admin shares.
 pub const MOUNT: &str = "/run/vendetta-claude";
-/// Where a sandbox reaches the folder's sockets, `claude.sock` and the
-/// tools gateway's: its link serves them there (`people::sandboxes::sockets`).
-pub const LINK: &str = "/run/vendetta-link/claude";
+pub use crate::base::proxies::LINK;
 /// The `vendetta` a sandbox's processes run, which runs the MCP bridge there.
 pub const SANDBOX_BRIDGE: &str = "/usr/local/bin/vendetta";
 pub const SOCKET: &str = crate::base::proxies::CLAUDE_SOCKET;

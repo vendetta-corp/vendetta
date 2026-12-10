@@ -335,7 +335,7 @@ impl Stand {
     /// the bridge, piping loopback to the link's `codex.sock`.
     pub fn check_codex(&self, runtime: &Runtime, tag: &str, scratch: &Path) -> Result<()> {
         use super::provisioner::check_binds;
-        let bridge = crate::worker::login_bridge::Bridge {
+        let bridge = crate::login_bridge::Bridge {
             port: CODEX_PORT,
             codex_key: CODEX_KEY.into(),
             agy_key: String::new(),
@@ -369,8 +369,8 @@ impl Stand {
             "python3 -c {} & sleep 1; export CODEX_HOME=$(mktemp -d); exec env {} codex exec --ephemeral \
              --skip-git-repo-check -c 'otel.metrics_exporter=\"none\"' {} ok",
             quote(&[relay]),
-            quote(&crate::worker::proxies::codex_login_environment(&bridge)),
-            quote(&crate::worker::proxies::codex_login_arguments(&bridge)),
+            quote(&crate::login_bridge::codex_login_environment(&bridge)),
+            quote(&crate::login_bridge::codex_login_arguments(&bridge)),
         );
         self.seen.lock().unwrap().clear();
         let output = runtime.run_once(

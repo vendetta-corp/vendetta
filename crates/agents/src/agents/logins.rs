@@ -29,7 +29,7 @@ fn in_sandbox(provider: LoginProvider) -> Login {
         LoginProvider::Claude => {
             std::env::var("VENDETTA_CLAUDE_PROXY").unwrap_or_default() != "own"
         }
-        _ => crate::worker::proxies::sandbox_granted(provider),
+        _ => crate::base::proxies::sandbox_granted(provider),
     };
     if granted {
         Login::Coordinator
