@@ -307,10 +307,10 @@ note = "tests/shared_tools.py with the proxy on an owned coordinator: the admin'
 
 [[test]]
 run = "python3 tests/coordinator_credentials.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/coordinator/src/coordinator/credentials.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/registry.rs", "src/worker/credentials.rs", "crates/people/src/credentials.rs", "crates/people/src/identity.rs", "src/control/methods/credentials.rs", "crates/secrets/src/sealed.rs", "crates/secrets/src/cli.rs", "tests/coordinator_credentials.py", "tests/coordinator.py", "crates/base/src/link/**"]
 before = ["itest"]
-note = "Sealed credential sync on an owned coordinator and owned workers, fixture values only: it reaches A and B, the coordinator's state holds no plaintext, a later worker gets it once approved, a removed worker is left out of the next version, and a stale refresh epoch is refused."
+note = "Nightly: the in-process `fleet_tests::credentials` covers syncing, sealing, the Secrets page's give, removal, and the stale epoch; this keeps the `secret sync` and `secret exec` CLI and the workers' logs. Sealed credential sync on an owned coordinator and owned workers, fixture values only: it reaches A and B, the coordinator's state holds no plaintext, a later worker gets it once approved, a removed worker is left out of the next version, and a stale refresh epoch is refused."
 
 [[test]]
 run = "python3 tests/coordinator.py"
@@ -1749,13 +1749,6 @@ exclusive = "kvm"  # two VMs, one after the other
 dirs = "real"  # builds the guest image with rootless Podman
 
 [[test]]
-run = "python3 tests/coordinator_hosts.py"
-tier = "deploy"
-paths = ["crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/enroll.rs", "crates/coordinator/src/coordinator/registry.rs", "crates/coordinator/src/coordinator/credentials.rs", "crates/coordinator/src/coordinator/leases.rs", "crates/protocol/src/rpc/hosts.rs", "tests/coordinator_hosts.py", "tests/coordinator_credentials.py", "crates/base/src/link/**"]
-before = ["itest"]
-note = "Hosts on an owned coordinator and owned workers, fixture values only: a worker gets an invite over its link for its own host only, the host joins listed as its, only its maker removes it, and the host makes no hosts, holds no lease, and is never sealed a credential."
-
-[[test]]
 run = "ios/scripts/isim-hosts.sh --build"
 tier = "nightly"
 paths = ["ios/App/Sources/Views/HostsViews.swift", "ios/App/Sources/Model/HostsModel.swift", "ios/App/Sources/Model/MockHosts.swift", "ios/App/Sources/Views/SharingViews.swift", "ios/App/Sources/Views/SettingsView.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/Hosts.swift", "ios/scripts/isim-hosts.sh"]
@@ -1990,7 +1983,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/coordinator_credentials.py",
   "python3 tests/coordinator_secrets.py",
   "python3 tests/resources.py",
-  "python3 tests/coordinator_hosts.py",
 ]
 "crates/base/src/settings/notifications.rs" = [
   "python3 tests/command_feed.py",
@@ -2024,7 +2016,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/coordinator_credentials.py",
   "python3 tests/fleet_tools.py",
   "python3 tests/coordinator_secrets.py",
-  "python3 tests/coordinator_hosts.py",
 ]
 "crates/coordinator/src/coordinator/proxies.rs" = [
   "python3 tests/coordinator_proxies.py",

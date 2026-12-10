@@ -158,9 +158,9 @@ more at once than the sockets hold.
 
 Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
-In process (`src/fleet_tests`, World's coordinator and workers, Deploy's nextest): `leases`
-and `schedules`, with stand-in workers on links of their own and a relay `cut()` as the
-coordinator down. Their Python versions run nightly.
+In process (`src/fleet_tests`, World's coordinator and workers, Deploy's nextest): `leases`,
+`schedules`, `credentials`, and `hosts`, with stand-in workers on links of their own and a
+relay `cut()` as the coordinator down. Python's leases, schedules, and credentials run nightly.
 
 `python3 tests/coordinator.py` (owned coordinator and workers; `VENDETTA_TEST_COORDINATOR_POLL_MS`).
 `python3 tests/coordinator_setup.py`: `coordinator setup` on owned config with a stand-in

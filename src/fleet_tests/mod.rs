@@ -6,6 +6,8 @@
 //! Each is an instance of its own (`docs/dev/instances.md`), with its own
 //! home and XDG folders, as on hosts of their own.
 
+mod credentials;
+mod hosts;
 mod leases;
 mod schedules;
 
@@ -176,11 +178,17 @@ impl Relay {
 }
 
 /// A worker of the test's ([`crate::world::worker::Worker`]) that joins.
-pub(crate) struct Worker(pub crate::world::worker::Worker);
+pub(crate) struct Worker(
+    pub crate::world::worker::Worker,
+    std::sync::OnceLock<crate::world::Agent>,
+);
 
 impl Worker {
     pub(crate) fn start(name: &str, config: &str) -> Self {
-        Self(crate::world::worker::Worker::start(name, config))
+        Self(
+            crate::world::worker::Worker::start(name, config),
+            std::sync::OnceLock::new(),
+        )
     }
 
     pub(crate) fn call(&self, method: &str, params: Value) -> Value {
@@ -190,6 +198,17 @@ impl Worker {
 
     pub(crate) fn try_call(&self, method: &str, params: Value) -> Result<Value> {
         self.0.call(method, params)
+    }
+
+    /// `method` as its owner calls it, from a terminal of their own.
+    pub(crate) fn owner(&self, method: &str, params: Value) -> Value {
+        self.try_owner(method, params)
+            .unwrap_or_else(|error| panic!("{method}: {error:#}"))
+    }
+
+    pub(crate) fn try_owner(&self, method: &str, params: Value) -> Result<Value> {
+        let owner = self.1.get_or_init(|| self.0.owner());
+        self.0.as_agent(owner, method, params)
     }
 
     /// Its state folder.
@@ -226,7 +245,12 @@ pub(crate) struct StandIn {
 
 impl StandIn {
     pub(crate) fn join(coordinator: &Coordinator, name: &str) -> Self {
-        let code = coordinator.invite(name);
+        Self::join_with(coordinator, &coordinator.invite(name), name)
+    }
+
+    /// Joins with `code`, asking to be `name`.
+    pub(crate) fn join_with(coordinator: &Coordinator, code: &str, name: &str) -> Self {
+        let code = code.to_owned();
         let (dir, instance) = crate::world::worker::folders(name);
         let _entered = instance.enter();
         let key = |seed: u8| {
@@ -261,6 +285,21 @@ impl StandIn {
         Self {
             id: worker_id,
             token,
+            name: name.into(),
+            instance,
+            _dir: dir,
+        }
+    }
+
+    /// A link of `worker`'s own, with its enrollment, beside the one it keeps.
+    pub(crate) fn of(worker: &Worker, name: &str) -> Self {
+        let enrollment = worker
+            .0
+            .run(|| vendetta_base::enrollment::enrollment().unwrap());
+        let (dir, instance) = crate::world::worker::folders(name);
+        Self {
+            id: enrollment.worker_id,
+            token: enrollment.token,
             name: name.into(),
             instance,
             _dir: dir,
