@@ -3,7 +3,7 @@
 container and a synthetic loopback model (tests/sandbox_model.py) only.
 
 An owned host worker links an owned sandbox (`vendetta-test-*` container, volumes, and
-image). Checks: the image build checks omp through the stand-in socket; the sandbox
+image: the fake provisioner's unless `--runtime` names Docker or Podman). Checks: the image build checks omp through the stand-in socket; the sandbox
 offers omp; an omp agent started there with no model named runs with the sandbox's own
 `claude.sock` and omp's origin, no credential, and Vendetta's extension from its folder
 in the state volume; a message to it gets the model's reply, which reached the host's
@@ -12,7 +12,7 @@ volume; closing it ends it.
 
 Everything it creates is removed by exact name; nothing is pruned.
 
-Usage: tests/sandbox_omp.py [--runtime docker|podman] [--keep]
+Usage: tests/sandbox_omp.py [--runtime fake|docker|podman] [--keep]
 """
 import argparse
 import json
@@ -23,6 +23,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fixtures.boxes import Boxes, host_binary, runtime_choice  # noqa: E402
 import owned_worker  # noqa: E402
 from sandboxes import BINARY, RELAY, TOKEN, Owner, sandbox_agents, proxy_fixture, run, wait  # noqa: E402
 
@@ -33,12 +34,13 @@ AGENT_DIR = '/home/agent/.local/state/omp/agent'
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--runtime', default='podman' if shutil.which('podman') else 'docker')
+    runtime_choice(parser)
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
-    assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {BINARY}'
-    assert shutil.which(runtime), f'{runtime} is not installed'
+    binary = host_binary(runtime, BINARY)
+    assert binary.is_file(), f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {binary}'
+    assert runtime == 'fake' or shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'ompbox'
     container = prefix + name
@@ -48,6 +50,7 @@ def main():
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '6000'
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_FAST_RESTARTS='1')
+    boxes = Boxes(runtime, scratch, env)
     tmux_socket = runtime_dir / 'tmux.sock'
     repo = scratch / name
     relay_socket = runtime_dir / 'relay.sock'
@@ -67,10 +70,10 @@ command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
 ''')
     owned_worker.sandbox_projects(env, {name: repo})
-    cli = [str(BINARY), '--config', str(config), 'sandbox']
+    cli = [str(binary), '--config', str(config), 'sandbox']
     tag = None
     base = 'quay.io/fedora/fedora-bootc:45'
-    had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
+    had_base = boxes.fake or run([runtime, 'image', 'inspect', base], check=False).returncode == 0
     try:
         run(['git', 'init', '-q', '-b', 'main', str(repo)])
         run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
@@ -80,7 +83,7 @@ listen = "{relay_socket}"
         print('PASS the image build checks omp through the stand-in socket')
         tag = json.loads((scratch / 'state/vendetta/sandboxes/image.json').read_text())['tag']
         run([*cli, 'create', name], env=env)
-        inside = [runtime, 'exec', container]
+        inside = boxes.enter(container)
         wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'has-session', '-t', name],
                          check=False).returncode == 0, 'the sandbox\'s tmux session')
         installed = run([*inside, 'cat', f'{AGENT_DIR}/extensions/vendetta.ts']).stdout
@@ -89,14 +92,15 @@ listen = "{relay_socket}"
         run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', name,
              '-x', '160', '-y', '45', '-c', str(scratch)], env=env)
         log = scratch / 'worker.log'
-        with owned_worker.worker(BINARY, tmux_socket, config, env, log):
+        with owned_worker.worker(binary, tmux_socket, config, env, log):
             owner = Owner(relay_socket)
             wait(lambda: [m for m in owner.call('list_sandboxes')['sandboxes'] if m['state'] == 'running'],
                  'the sandbox to link')
             socket = scratch / 'state/vendetta/sandboxes' / name / 'claude/claude.sock'
             wait(socket.exists, 'the Claude proxy\'s socket for the sandbox')
-            harnesses = owner.call('harnesses')['harnesses']
-            omp = next(h for h in harnesses if h['id'] == 'omp')
+            # Each harness's plugin registers once it starts.
+            omp = wait(lambda: next((h for h in owner.call('harnesses')['harnesses'] if h['id'] == 'omp'), None),
+                       'the omp harness', timeout=60)
             assert 'sandboxes' in omp['capabilities'], omp
             print('PASS omp is a harness sandboxes run')
 
@@ -150,18 +154,14 @@ listen = "{relay_socket}"
     finally:
         model.terminate()
         model.wait()
-        run([runtime, 'rm', '--force', container], check=False)
-        for volume in (f'{container}-claude', f'{container}-state', f'{container}-tools'):
-            run([runtime, 'volume', 'rm', volume], check=False)
-        if tag:
-            run([runtime, 'image', 'rm', tag], check=False)
+        boxes.remove(prefix, tag)
         if not had_base:
             run([runtime, 'image', 'rm', base], check=False)
         run(['tmux', '-S', str(tmux_socket), 'kill-server'], check=False)
         shutil.rmtree(runtime_dir, ignore_errors=True)
         if not options.keep:
             shutil.rmtree(scratch, ignore_errors=True)
-        left = run([runtime, 'ps', '-a', '--format', '{{.Names}}'], check=False).stdout.split()
+        left = boxes.containers()
         assert container not in left, f'{container} was left behind'
     print('sandbox_omp: ok')
 

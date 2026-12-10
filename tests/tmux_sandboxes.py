@@ -29,11 +29,10 @@ import termios
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fixtures.boxes import Boxes, runtime_choice  # noqa: E402
+from fixtures.boxes import Boxes, host_binary, runtime_choice  # noqa: E402
 import owned_worker  # noqa: E402
 from sandboxes import BINARY, RELAY, Owner, sandbox_agents, proxy_fixture, run, wait  # noqa: E402
 
-TUI = BINARY.with_name('vendetta-tui')
 
 
 def main():
@@ -43,7 +42,9 @@ def main():
     parser.add_argument('--keep-image', action='store_true', help='keep the built image, for reruns')
     options = parser.parse_args()
     runtime = options.runtime
-    assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {BINARY}'
+    binary = host_binary(runtime, BINARY)
+    tui = binary.with_name('vendetta-tui')
+    assert binary.is_file(), f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {binary}'
     assert runtime == 'fake' or shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'demo'
@@ -82,7 +83,7 @@ listen = "{relay_socket}"
     owned_worker.sandbox_projects(env, {name: repo, empty: scratch / empty})
     chooser_config = scratch / 'chooser.toml'
     chooser_config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n' + owned_worker.TREE_LAYOUT)
-    cli = [str(BINARY), '--config', str(config), 'sandbox']
+    cli = [str(binary), '--config', str(config), 'sandbox']
     tag = None
     base = 'quay.io/fedora/fedora-bootc:45'
     had_base = boxes.fake or run([runtime, 'image', 'inspect', base], check=False).returncode == 0
@@ -141,7 +142,7 @@ listen = "{relay_socket}"
 
     def open_chooser(focus=None):
         command = ['env', f'XDG_STATE_HOME={env["XDG_STATE_HOME"]}', f'XDG_RUNTIME_DIR={runtime_dir}',
-                   str(TUI), '--socket', str(tmux_socket), '--client', client_name,
+                   str(tui), '--socket', str(tmux_socket), '--client', client_name,
                    '--config', str(chooser_config), '--picker']
         if focus:
             command += ['--focus', focus]
@@ -192,7 +193,7 @@ listen = "{relay_socket}"
                                   preexec_fn=controlling_terminal)
         client_name = wait(lambda: tmux('list-clients', '-F', '#{client_name}'), 'the test client')
 
-        with owned_worker.worker(BINARY, tmux_socket, config, env, scratch / 'worker.log'):
+        with owned_worker.worker(binary, tmux_socket, config, env, scratch / 'worker.log'):
             owner = Owner(relay_socket)
             wait(lambda: [m for m in owner.call('list_sandboxes')['sandboxes'] if m['state'] == 'running'],
                  'the sandbox to link')

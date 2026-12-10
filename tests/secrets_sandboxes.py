@@ -33,7 +33,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fixtures.boxes import Boxes, runtime_choice  # noqa: E402
+from fixtures.boxes import Boxes, host_binary, runtime_choice  # noqa: E402
 import owned_worker  # noqa: E402
 import stand_in_secrets as fake  # noqa: E402
 from sandboxes import BINARY, RELAY, Owner, sandbox_agents, proxy_fixture, run, wait  # noqa: E402
@@ -47,7 +47,8 @@ def main():
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
-    assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {BINARY}'
+    binary = host_binary(runtime, BINARY)
+    assert binary.is_file(), f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {binary}'
     assert runtime == 'fake' or shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'vault'
@@ -81,7 +82,7 @@ command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
 ''' + fake.table(vault) + '\n[secrets]\nagent_vaults = ["test://Agents"]\n')
     owned_worker.sandbox_projects(env, {name: repo})
-    cli = [str(BINARY), '--config', str(config), 'sandbox']
+    cli = [str(binary), '--config', str(config), 'sandbox']
     tag = None
     base = 'quay.io/fedora/fedora-bootc:45'
     had_base = boxes.fake or run([runtime, 'image', 'inspect', base], check=False).returncode == 0
@@ -102,7 +103,7 @@ listen = "{relay_socket}"
         run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', name,
              '-x', '160', '-y', '45', '-c', str(scratch)], env=env)
         log = scratch / 'worker.log'
-        with owned_worker.worker(BINARY, tmux_socket, config, env, log):
+        with owned_worker.worker(binary, tmux_socket, config, env, log):
             client = owned_worker.Control(env)
             owner = Owner(relay_socket)
             wait(lambda: (vault / 'ready').exists(), 'the stand-in started')

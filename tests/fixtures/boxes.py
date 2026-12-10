@@ -114,6 +114,12 @@ class Boxes:
                 _run([self.runtime, 'image', 'rm', tag])
 
 
+def host_binary(runtime, real):
+    """The `vendetta` a test runs: this build's on the fake, which runs on this host;
+    the image's (tests/fixtures/sandbox_build.py) on a real runtime."""
+    return build.BIN / 'vendetta' if runtime == 'fake' else real
+
+
 def runtime_choice(parser):
     """`--runtime`: the fake unless a real one is asked for."""
     parser.add_argument('--runtime', choices=['fake', 'docker', 'podman'], default='fake')

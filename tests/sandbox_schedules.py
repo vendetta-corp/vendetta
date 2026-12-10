@@ -32,7 +32,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fixtures.boxes import Boxes, runtime_choice  # noqa: E402
+from fixtures.boxes import Boxes, host_binary, runtime_choice  # noqa: E402
 import owned_worker  # noqa: E402
 from fixtures import waiting  # noqa: E402
 from sandboxes import BINARY, RELAY, Owner, sandbox_agents, proxy_fixture, run, wait  # noqa: E402
@@ -51,8 +51,9 @@ def main():
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
-    assert BINARY.is_file() and (BINARY.parent / 'vendetta-webhooks').is_file(), \
-        f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {BINARY}'
+    binary = host_binary(runtime, BINARY)
+    assert binary.is_file() and (binary.parent / 'vendetta-webhooks').is_file(), \
+        f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {binary}'
     assert runtime == 'fake' or shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'sched'
@@ -91,7 +92,7 @@ schedule = "host-run"
 secret = {{ env = "HOOK_TOKEN" }}
 ''')
     owned_worker.sandbox_projects(env, {name: repo})
-    cli = [str(BINARY), '--config', str(config), 'sandbox']
+    cli = [str(binary), '--config', str(config), 'sandbox']
     tag = None
     base = 'quay.io/fedora/fedora-bootc:45'
     had_base = boxes.fake or run([runtime, 'image', 'inspect', base], check=False).returncode == 0
@@ -109,7 +110,7 @@ secret = {{ env = "HOOK_TOKEN" }}
         run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', name,
              '-x', '160', '-y', '45', '-c', str(scratch)], env=env)
         log = scratch / 'worker.log'
-        with owned_worker.worker(BINARY, tmux_socket, config, env, log):
+        with owned_worker.worker(binary, tmux_socket, config, env, log):
             owner = Owner(relay_socket)
             wait(lambda: [m for m in owner.call('list_sandboxes')['sandboxes'] if m['state'] == 'running'],
                  'the sandbox to link')
