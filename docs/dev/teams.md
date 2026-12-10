@@ -121,7 +121,7 @@ the agent ever lists without its manager or unmuted.
 Mute and manager relay changes also run `python3 tests/team_relay.py`, which has fixture
 members finish, ask, wait on approval, and exit, and checks their managers' notices and the
 owner's HUD notifications.
-A host team with sandbox members also runs `python3 tests/sandboxes.py`, where a host
+A host team with sandbox members also runs `python3 tests/sandbox_logic.py`, where a host
 agent's agent in an owned sandbox is its member, its turn relayed to it, then released.
 Command feed changes also run `python3 tests/command_feed.py`, which has a scripted plugin put a
 device in command mode on an owned worker and checks a fixture Master gets a top-level agent's

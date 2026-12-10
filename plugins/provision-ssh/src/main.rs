@@ -1,9 +1,11 @@
 //! `vendetta-provision-ssh`: sandboxes on a host reached over SSH, in the host's
 //! Docker or Podman, through the same CLI subset as on this host. The
 //! host is a call's `settings` (`[hosts.NAME]`). A host that runs its
-//! own Vendetta is attached to instead (`attached.rs`).
+//! own Vendetta is attached to instead (`attached.rs`); the tests' fake
+//! provisioner's host is driven over SSH as well (`fake.rs`).
 
 mod attached;
+mod fake;
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
@@ -24,6 +26,9 @@ impl Provisioner for Hosts {
         if settings.vendetta {
             let deadline = call.deadline();
             return attached::Attached::new(&settings)?.call(call.request, deadline);
+        }
+        if settings.runtime == "fake" {
+            return fake::call(&settings, call);
         }
         let kind = match settings.runtime.as_str() {
             "docker" => Kind::Docker,

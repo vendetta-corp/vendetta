@@ -1,0 +1,21 @@
+[package]
+name = "vendetta-provision-fake"
+version = "0.1.0"
+edition = "2024"
+description = "Sandboxes as local process trees in a scratch folder, for tests"
+license = "AGPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "vendetta-provision-fake"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+vendetta-provision = { path = "../../crates/provision" }
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -125,7 +125,7 @@ reaching a running session with no reload, and leave another's alone.
 `python3 tests/shared_mcp_oauth.py` has a stand-in OAuth MCP server with its own token endpoint and an
 expired admin sign-in: renewed, sent, written back in Claude's format, reused, a failed renewal told
 as couldn't start, and no token on the person's side or in a log.
-`tests/sandboxes.py` checks a sandbox gets what is shared with it through its gateway.
+`tests/sandbox_logic.py` checks a sandbox gets what is shared with it through its gateway.
 `python3 tests/fleet_tools.py` has an owned coordinator and two owned workers: a worker's own
 agents take one tool of the other's, every tool of the coordinator's, and the other's skill;
 calls run on each provider's side, a new tool travels the chain, a provider stopped stays

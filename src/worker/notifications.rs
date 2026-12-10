@@ -1661,6 +1661,11 @@ fn hud_notice(
 /// sandbox's agents and states are its own to say, so they are bounded.
 const SANDBOX_ALERTS_PER_MINUTE: usize = 6;
 
+/// The budget's minute; tests shorten it (`VENDETTA_TEST_SANDBOX_ALERTS_MS`).
+fn sandbox_alerts_window() -> Duration {
+    vendetta_protocol::timer("SANDBOX_ALERTS", Duration::from_secs(60))
+}
+
 #[derive(Default)]
 struct SandboxBudget(HashMap<String, std::collections::VecDeque<Instant>>);
 
@@ -1669,10 +1674,11 @@ impl SandboxBudget {
         let Some((sandbox, _)) = vendetta_protocol::sandbox_identity(process) else {
             return true;
         };
+        let window = sandbox_alerts_window();
         let sent = self.0.entry(sandbox.to_owned()).or_default();
         while sent
             .front()
-            .is_some_and(|at| now.duration_since(*at) > Duration::from_secs(60))
+            .is_some_and(|at| now.duration_since(*at) > window)
         {
             sent.pop_front();
         }
