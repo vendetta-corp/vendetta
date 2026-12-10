@@ -384,6 +384,8 @@ def main():
     # A silent link closes after 30 s. A live one answers the worker's ping every 2 s (its
     # longest quiet, with all five container tests at once, was under 3 s): 6 s is safe here.
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '6000'
+    # A sandbox's alerts are 6 a minute; its turns here come seconds apart, so its minute is 1 s.
+    env['VENDETTA_TEST_SANDBOX_ALERTS_MS'] = '1000'
     # A file written inside a sandbox wakes no host watch: it is read every 30 s, here 2 s.
     env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
     # The admin reads sandboxes' and people's own names, which win over its shared ones, every 15 s.
@@ -1372,8 +1374,10 @@ path.write_text(json.dumps(config))
         shutil.rmtree(runtime_dir, ignore_errors=True)
         if not options.keep:
             shutil.rmtree(scratch, ignore_errors=True)
-        assert container not in left_containers, f'{container} was left behind'
-        assert prefix + 'gitdemo' not in left_containers, 'the git sandbox was left behind'
+        # Only a run that passed must have removed its own; a failed one's are removed above.
+        if sys.exc_info()[0] is None:
+            assert container not in left_containers, f'{container} was left behind'
+            assert prefix + 'gitdemo' not in left_containers, 'the git sandbox was left behind'
 
 
 if __name__ == '__main__':
