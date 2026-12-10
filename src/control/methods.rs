@@ -776,7 +776,7 @@ impl Control {
     /// Let plugin processes supervised by this worker use the plugin-only
     /// methods. The control server supplies a check of the kernel-verified peer
     /// that runs on every call, so a recycled pid is never trusted.
-    pub(super) fn supervised(
+    pub(crate) fn supervised(
         mut self,
         check: impl Fn() -> bool + std::marker::Send + Sync + 'static,
     ) -> Self {

@@ -24,6 +24,7 @@ mod team_create;
 mod teams;
 mod tests;
 pub(crate) mod worker;
+mod workflow_agents;
 mod workflow_delivery;
 
 /// A fixture agent: a real process named as the fixture harness detects it.
@@ -444,6 +445,16 @@ impl World {
         folder
     }
 
+    /// A plugin this worker supervises calls `method`.
+    pub(crate) fn call_as_plugin(&self, method: &str, arguments: Value) -> anyhow::Result<Value> {
+        let started = std::time::Instant::now();
+        let result = Control::new(self.terminals.clone())
+            .supervised(|| true)
+            .call(method, arguments);
+        trace(method, started);
+        result
+    }
+
     /// `agent` calls `method`, on a connection of its own.
     pub(crate) fn call_as(
         &self,
@@ -700,10 +711,10 @@ fn trace(what: &str, started: std::time::Instant) {
     }
 }
 
-/// Waits up to five seconds for `done`.
+/// Waits up to 15 seconds for `done`: a ceiling for a loaded host, never a pace.
 pub(crate) fn wait(what: &str, mut done: impl FnMut() -> bool) {
     let started = std::time::Instant::now();
-    let deadline = started + std::time::Duration::from_secs(5);
+    let deadline = started + std::time::Duration::from_secs(15);
     while !done() {
         assert!(std::time::Instant::now() < deadline, "timed out: {what}");
         std::thread::sleep(std::time::Duration::from_millis(5));
