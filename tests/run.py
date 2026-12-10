@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
 """The checks a change needs, from tests/map.toml.
 
-    python3 tests/run.py --changed [BASE]   what the diff from BASE (default main) needs
-    python3 tests/run.py PATH...            what changing these files needs
+    python3 tests/run.py --changed [BASE]   the gate: what the diff from BASE (default main) needs
+    python3 tests/run.py PATH...            the gate for changing these files
+    python3 tests/run.py --tier real        the real tier: real harnesses, containers, VMs, desktop (Deploy, once a round)
+    python3 tests/run.py --tier nightly     every mapped check (--all)
     python3 tests/run.py ... --run          run them through tests/slot, which shares build slots between checkouts
     python3 tests/run.py --check            the map covers every test and its globs match files
-    python3 tests/run.py --all --run        every mapped check, for a baseline
+
+Each map entry has a `tier`: `gate` (the default), `real`, or `nightly`. Paths select from the
+gate, or with `--tier real` from the real tier; `--tier nightly` adds every tier. With no paths,
+`--tier` runs every check of that tier, `nightly` all. The gate skips `[quarantine]`'s checks
+and web e2e specs, load flakes nightly still runs. In the gate, `tests/rust-tests` runs only the
+packages holding a changed Rust file and those depending on them (cargo metadata), or the whole
+workspace for vendetta-base, vendetta-protocol, Cargo.lock, or a file outside every package.
 
 `--run` times each command: how long it ran, apart from any wait for its slot, and the load
 average as it ended. It prints a summary, slowest first, and appends each timing to
@@ -15,8 +23,8 @@ folder is gone (tests/fixtures/reaper.py).
 
 `--changed` counts committed, staged, unstaged, and untracked changes. A map entry with
 `impact = true` (the web e2e) runs only the specs whose recorded coverage the change touches
-(web/scripts/impact.ts, from web/e2e/impact.jsonl), or none, or all of them when the map cannot
-tell; `--record-impact` records what those specs run into the tracked web/e2e/impact.jsonl
+(web/scripts/impact.ts, from web/e2e/impact.jsonl), or none, on Chrome; at most GATE_SPECS of them,
+those the change touches most, and the real tier's core specs when the map cannot tell; `--record-impact` records what those specs run into the tracked web/e2e/impact.jsonl
 (E2E_IMPACT=1), which a plain run never writes; `impact = "isim"` (the iOS app's VendettaTests) likewise runs only the tests that ran what
 changed (ios/scripts/isim-impact.py), or the build alone; `--all` runs all. A test with no
 paths in the map is run by hand and never selected. `--run` runs the `before` commands one
@@ -24,7 +32,8 @@ by one and each test as soon as its own are built, several at once (`--jobs`, de
 VENDETTA_INTEGRATION_SLOTS or 6; tests/slot caps how many run across checkouts and runs a map
 entry with `exclusive = true` alone), the longest expected first by the timings file; the
 cargo checks wait for every build. A test's output prints when it ends. It goes on past
-failures and exits nonzero if any failed.
+failures; then it runs each failed check once more, alone: one that passes is reported as a flake
+(add it to `[quarantine]` with its issue), one that fails again fails the run.
 """
 
 import argparse
@@ -47,6 +56,10 @@ from fixtures import reaper
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP = ROOT / 'tests/map.toml'
+TIERS = ('gate', 'real', 'nightly')
+GATE_SPECS = 10
+# A change to one of these, which nearly every package uses, runs every package's tests.
+RUST_ALL = {'vendetta-base', 'vendetta-protocol'}
 
 
 def load():
@@ -142,6 +155,14 @@ def matches(entry, path):
     return any(pattern(glob).match(path) for glob in entry['paths'])
 
 
+def hub_checks(path, config):
+    """The checks [hubs] limits a change to `path` to, or None."""
+    for glob, runs in config.get('hubs', {}).items():
+        if pattern(glob).match(path):
+            return runs
+    return None
+
+
 def select(paths, config):
     tests = config['test']
     by_file = {}
@@ -161,8 +182,9 @@ def select(paths, config):
         if path in seen:
             continue
         seen.add(path)
+        hub = hub_checks(path, config)
         for entry in tests:
-            if matches(entry, path):
+            if matches(entry, path) and (hub is None or entry['run'] in hub or not test_files(entry)):
                 add(entry, origin)
         for entry in by_file.get(path, []):
             add(entry, origin)
@@ -172,30 +194,85 @@ def select(paths, config):
     return sorted(chosen.values(), key=lambda chosen: order.index(chosen[0]['run']))
 
 
-def narrow(entry, base, paths, others):
-    """The web e2e entry cut to the specs the change needs (web/scripts/impact.ts), or None for none.
-    Specs another selected entry runs (diff.spec.ts) are left to it."""
+def narrow(entry, base, paths, others, core, quarantined):
+    """The web e2e entry cut to the specs the change needs (web/scripts/impact.ts), or None for none:
+    on Chrome, at most GATE_SPECS, those the change reaches most; `core` when the map cannot tell.
+    Specs another selected entry runs (diff.spec.ts) and quarantined ones are left out."""
     web = ROOT / 'web'
     if not (web / 'node_modules/rolldown').exists():
         subprocess.run(['bun', 'install', '--frozen-lockfile'], cwd=web, check=True, capture_output=True)
     argv = ['bun', 'scripts/impact.ts', 'select', base, '-', *paths]
     done = subprocess.run(argv, cwd=web, capture_output=True, text=True)
-    if done.returncode:
-        sys.stderr.write(done.stderr)
-        return {**entry, 'impact': f'the impact selection failed ({done.stderr.strip().splitlines()[-1:] or "?"}): every spec'}
-    chosen = json.loads(done.stdout)
-    if chosen['full']:
-        return {**entry, 'impact': f'every spec: {chosen["full"]}'}
     taken = {word for other in others for word in shlex.split(other['run']) if word.endswith('.spec.ts')}
+    taken |= {spec.removeprefix('web/') for spec in quarantined}
+    chosen = json.loads(done.stdout) if not done.returncode else None
+    if chosen is None or chosen['full']:
+        why = (f'the impact selection failed ({done.stderr.strip().splitlines()[-1:] or "?"})' if chosen is None
+               else chosen['full'])
+        if chosen is None:
+            sys.stderr.write(done.stderr)
+        specs = [spec for spec in core if spec not in taken]
+        return {**entry, 'run': entry['run'].replace('bun run e2e', f'E2E_SHARDS=2 bun run e2e {" ".join(specs)} --project=chrome'),
+                'impact': f'the core specs on Chrome ({why}); nightly runs every spec'}
     specs = [spec for spec in chosen['specs'] if spec not in taken]
     if not specs:
         return None
-    minutes = chosen['seconds'] / 60
+    left = ''
+    if len(specs) > GATE_SPECS:
+        # A changed spec first, then those the change reaches through the most of what they ran, core ones first.
+        reach = lambda spec: sum(len(why.split(', ')) for why in chosen['why'][spec])
+        specs = sorted(specs, key=lambda spec: ('changed' not in chosen['why'][spec], -reach(spec), spec not in core))[:GATE_SPECS]
+        left = f'; {len(chosen["specs"]) - GATE_SPECS} more run nightly'
+    seconds = chosen['seconds'] * len(specs) / max(1, len(chosen['specs']))
     # Each shard starts its own mock and dev server: a few specs need one or two.
-    shards = min(4, max(1, -(-chosen['seconds'] // 120)))
-    return {**entry, 'run': entry['run'].replace('bun run e2e', f'E2E_SHARDS={shards} bun run e2e {" ".join(specs)}'),
-            'impact': f'{len(specs)} of the specs ({chosen["tests"]} tests, about {minutes:.1f} min of test time): '
+    shards = min(4, max(1, -(-int(seconds) // 120)))
+    return {**entry, 'run': entry['run'].replace('bun run e2e', f'E2E_SHARDS={shards} bun run e2e {" ".join(specs)} --project=chrome'),
+            'impact': f'{len(specs)} of the specs on Chrome (about {seconds / 60:.1f} min of test time{left}): '
                       + '; '.join(f'{spec[4:-8]} ({chosen["why"][spec][0]})' for spec in specs[:4]) + (' …' if len(specs) > 4 else '')}
+
+
+def rust_packages(paths):
+    """The workspace packages whose tests changing `paths` needs: each package holding a changed
+    file and every package that depends on it, or None for all of them."""
+    done = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--no-deps', '--locked', '--offline'],
+                          cwd=ROOT, capture_output=True, text=True)
+    if done.returncode:
+        return None
+    packages = json.loads(done.stdout)['packages']
+    homes = {p['name']: Path(p['manifest_path']).parent.relative_to(ROOT).as_posix() for p in packages}
+    users = {}
+    for p in packages:
+        for dep in p['dependencies']:
+            if dep.get('path') and dep['name'] in homes:
+                users.setdefault(dep['name'], set()).add(p['name'])
+    changed = set()
+    for path in paths:
+        if path == 'Cargo.toml' or not (path.endswith('.rs') or path.endswith('/Cargo.toml')):
+            return None
+        home = max((name for name, home in homes.items() if home == '.' or path.startswith(home + '/')),
+                   key=lambda name: len(homes[name]) if homes[name] != '.' else 0, default=None)
+        if home is None:
+            return None
+        changed.add(home)
+    if changed & RUST_ALL:
+        return None
+    found, pending = set(), list(changed)
+    while pending:
+        name = pending.pop()
+        if name not in found:
+            found.add(name)
+            pending.extend(users.get(name, ()))
+    return sorted(found)
+
+
+def narrow_rust(entry, paths):
+    """tests/rust-tests cut to the packages the change reaches, or as it is for all of them."""
+    rust = [path for path in paths if matches(entry, path)]
+    packages = rust_packages(rust) if rust else None
+    if packages is None:
+        return {**entry, 'impact': 'every package'}
+    return {**entry, 'run': entry['run'] + ''.join(f' -p {name}' for name in packages),
+            'impact': f'{len(packages)} packages: the changed ones and those depending on them'}
 
 
 def narrow_isim(entry, base, paths):
@@ -365,9 +442,25 @@ def check(config):
                 problems.append(f'{entry["run"]}: no [before] {name}')
         if entry.get('within') and entry['within'] not in {other['run'] for other in config['test']}:
             problems.append(f'{entry["run"]}: within names no entry')
+        if entry.get('tier', 'gate') not in TIERS:
+            problems.append(f'{entry["run"]}: tier is one of {", ".join(TIERS)}')
+        if entry.get('tier', 'gate') == 'gate' and (entry.get('dirs') == 'real' or 'sandbox' in entry.get('before', [])
+                                                    or entry.get('exclusive') in ('kvm', 'container-runtime')
+                                                    or 'isim' in entry['run']):
+            problems.append(f'{entry["run"]}: Podman, KVM, and isim checks are never in the gate (tier = "real" or "nightly")')
         for name in test_files(entry):
             if not (ROOT / name).exists():
                 problems.append(f'{entry["run"]}: {name} does not exist')
+    runs = {entry['run'] for entry in config['test']}
+    for glob, named in config.get('hubs', {}).items():
+        if len(named) > 5:
+            problems.append(f'[hubs] {glob} names more than five checks')
+        problems += [f'[hubs] {glob}: {name} names no entry' for name in named if name not in runs]
+        if not any(pattern(glob).match(f) for f in files):
+            problems.append(f'[hubs] {glob} matches no file')
+    for name in config.get('quarantine', {}):
+        if name not in runs and not (name.endswith('.spec.ts') and (ROOT / name).exists()):
+            problems.append(f'[quarantine] {name} names no entry or web e2e spec')
     for helper in config['helpers']['files']:
         if not (ROOT / helper).exists():
             problems.append(f'helper {helper} does not exist')
@@ -385,7 +478,8 @@ def main():
     parser.add_argument('--changed', nargs='?', const='main', metavar='BASE')
     parser.add_argument('--run', action='store_true')
     parser.add_argument('--check', action='store_true')
-    parser.add_argument('--all', action='store_true', help='every check the map selects by path')
+    parser.add_argument('--tier', choices=TIERS, help='gate (the default with paths), real, or nightly (every tier)')
+    parser.add_argument('--all', action='store_true', help='every check the map selects by path: --tier nightly')
     parser.add_argument('--jobs', type=int, default=int(os.environ.get('VENDETTA_INTEGRATION_SLOTS') or 6),
                         help='checks run at once (1: one by one, output as it comes)')
     parser.add_argument('--record-impact', action='store_true',
@@ -403,26 +497,41 @@ def main():
     paths = list(args.paths)
     if args.changed:
         paths += changed(args.changed)
-    if args.all:
-        selected = [(entry, ['--all']) for entry in config['test'] if entry['paths']]
-    elif not paths:
-        parser.error('give --changed [BASE], --all, or paths')
+    tier = 'nightly' if args.all else args.tier or 'gate'
+    wanted = set(TIERS) if tier == 'nightly' else {tier}
+    quarantined = config.get('quarantine', {})
+    in_tier = lambda entry: entry.get('tier', 'gate') in wanted
+    if not paths:
+        if tier == 'gate':
+            parser.error('give --changed [BASE], paths, or --tier real|nightly')
+        selected = [(entry, [f'--tier {tier}']) for entry in config['test'] if entry['paths'] and in_tier(entry)]
+        chosen = {entry['run'] for entry, _ in selected}
+        selected = [(entry, why) for entry, why in selected if entry.get('within') not in chosen]
     else:
         selected = [(entry, why) for entry, why in select(paths, config)
-                    if entry['paths'] or set(test_files(entry)) & set(paths)]
+                    if (entry['paths'] or set(test_files(entry)) & set(paths)) and in_tier(entry)]
+        skipped = [entry['run'] for entry, _ in selected if tier == 'gate' and entry['run'] in quarantined]
+        selected = [(entry, why) for entry, why in selected if entry['run'] not in skipped]
+        for run_ in skipped:
+            print(f'Quarantined, left to nightly: {run_} ({quarantined[run_]})')
         chosen = {entry['run'] for entry, _ in selected}
         selected = [(entry, why) for entry, why in selected if entry.get('within') not in chosen]
         base = git('merge-base', args.changed, 'HEAD')[0] if args.changed else 'HEAD'
+        core = [word.removeprefix('web/') for entry in config['test'] if entry.get('core')
+                for word in shlex.split(entry['run']) if word.endswith('.spec.ts')]
         narrowed = []
         for entry, why in selected:
             if entry.get('impact') == 'isim':
                 entry = narrow_isim(entry, base, [] if args.changed else list(args.paths))
             elif entry.get('impact'):
                 entry = narrow(entry, base, [] if args.changed else list(args.paths),
-                               [other for other, _ in selected if other is not entry])
+                               [other for other, _ in selected if other is not entry], core,
+                               [name for name in quarantined if name.endswith('.spec.ts')] if tier == 'gate' else [])
                 if entry is None:
                     print('The web e2e: no spec runs what changed (web/e2e/impact.jsonl).')
                     continue
+            elif entry['run'] == 'tests/rust-tests' and tier == 'gate':
+                entry = narrow_rust(entry, paths)
             narrowed.append((entry, why))
         selected = narrowed
     befores = []
@@ -525,12 +634,31 @@ def main():
             threads[-1].start()
     for thread in threads:
         thread.join()
+    # Each failed check once more, alone: one that then passes failed only under load.
+    flakes = []
+    entries = {entry['run']: entry for entry, _ in selected}
+    retry = [command for command in failed if command in entries and not skipped_build(entries[command], done)]
+    if retry:
+        print(f'\nRunning the {len(retry)} failed check{"s" * (len(retry) > 1)} again, alone:', flush=True)
+    for command in retry:
+        entry = entries[command]
+        if run(command, not builds_rust_tests(entry), timings, exclusive=entry.get('exclusive') or True,
+               real_dirs=entry.get('dirs') == 'real') == 0:
+            failed.remove(command)
+            flakes.append(command)
     summary(timings)
     sweep()
     print(f'\n{sum(entry["run"] not in failed for entry, _ in selected)} of {len(selected)} passed')
+    for command in flakes:
+        print(f'flaky (failed, then passed alone; report it, and quarantine it in tests/map.toml with its issue): {command}')
     for command in failed:
         print(f'failed: {command}')
     return 1 if failed else 0
+
+
+def skipped_build(entry, done):
+    """Whether the check never ran because a build it needs failed."""
+    return any(done.get(name) is False for name in entry.get('before', []))
 
 
 if __name__ == '__main__':
