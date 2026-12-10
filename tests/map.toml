@@ -233,15 +233,10 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/coordinator_teams.py"
-paths = ["crates/agents/src/agents/shared.rs", "crates/coordinator/src/coordinator/shared.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/agents/src/agents/teams.rs", "crates/agents/src/agents/mutes.rs", "crates/agents/src/agents/kept.rs", "crates/agents/src/agents/relay.rs", "src/control/methods/teams.rs", "crates/projects/src/scheduling/dispatch.rs", "plugins/webhooks/**", "tests/coordinator_teams.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/teams.rs", "crates/projects/src/projects/handle.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["crates/agents/src/agents/shared.rs", "crates/coordinator/src/coordinator/shared.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/agents/src/agents/teams.rs", "crates/agents/src/agents/mutes.rs", "crates/agents/src/agents/kept.rs", "crates/agents/src/agents/relay.rs", "src/control/methods/teams.rs", "crates/projects/src/scheduling/dispatch.rs", "plugins/webhooks/**", "tests/coordinator_teams.py", "crates/agents/src/agents/deletion.rs", "src/control/methods.rs", "src/control/methods/agents.rs", "tests/team_relay.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "src/control/methods/handles.rs", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/teams.rs", "crates/projects/src/projects/handle.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
-note = "An owned coordinator and two owned workers with fixture agents: a manager on A starts a member on B, its turn reaches the manager as a team update, a webhook on A runs a schedule for the manager while the fleet lists B's member, a mute on B shows on A, and with the coordinator down reads work and changes are refused."
+note = "An owned coordinator and two owned workers with fixture agents: a manager on A starts a member on B, its turn reaches the manager as a team update, a webhook on A runs a schedule for the manager while the fleet lists B's member, a mute on B shows on A; the team and mutes survive B writing from files behind the coordinator's copy, the manager's and a member's processes starting again (the member adopted while it reads unknown), and worker A restarting; with the coordinator down reads work and changes are refused."
 
-[[test]]
-run = "python3 tests/team_restarts.py"
-paths = ["crates/agents/src/agents/shared.rs", "crates/coordinator/src/coordinator/shared.rs", "crates/coordinator/src/coordinator/serve.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "crates/agents/src/agents/teams.rs", "crates/agents/src/agents/mutes.rs", "crates/agents/src/agents/kept.rs", "crates/agents/src/agents/deletion.rs", "src/control/methods.rs", "src/control/methods/agents.rs", "tests/team_relay.py", "tests/team_restarts.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/base/src/link/**"]
-before = ["itest"]
-note = "An owned coordinator and two owned workers with fixture agents: a team across both survives a worker changing teams and mutes from files behind the coordinator's copy, the manager's and a member's processes starting again (the member adopted while it reads unknown), and the worker restarting."
 
 [[test]]
 run = "python3 tests/coordinator_master.py"
@@ -273,33 +268,16 @@ paths = ["crates/coordinator/src/coordinator/proxies.rs", "src/worker/proxies.rs
 before = ["itest"]
 note = "The coordinator's Claude and git proxies on an owned coordinator and an owned worker with proxy tables of its own on other logins, synthetic logins and stand-ins only: alone it runs its own, joined they wait in standby; the worker serves claude.sock, git.sock, and a gitconfig, private; a request reaches the API with the coordinator's token; git clones and pushes through the included gitconfig; two people's sandboxes take the coordinator's Claude and git as the worker's sharing gives them (one with Git off); 120 requests past a pipe's window, 24 at once; the coordinator down ends connections at once and the relink carries them; leaving takes the sockets and its own proxies serve its people's sandboxes again; no token in the worker's state or a log. Prints CPU and memory."
 
-[[test]]
-run = "python3 tests/omp_claude_login.py"
-paths = ["src/worker/proxies.rs", "crates/base/src/proxies.rs", "crates/people/src/claude_proxy.rs", "plugins/harness-omp/integrations/omp.ts", "plugins/claude-proxy/src/forward.rs", "crates/agents/src/agents/launch.rs", "tests/omp_claude_login.py", "crates/base/src/settings/claude.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
-before = ["itest"]
-needs = "omp"
-note = "omp on the coordinator's Claude login: an owned coordinator with the real Claude proxy on a synthetic login and a stand-in API, an owned worker joined to it starting omp through create_agent; the launch names claude.sock and an unresolvable base URL, no token; the real omp with Vendetta's extension answers through the socket with the coordinator's token and the OAuth beta, its own login never sent; its usage meter reads the shared login once for two expired stored logins, offline and traced: no refresh, no connect but the socket; its Anthropic model list is the login's, GET /v1/models through the socket, a model omp's catalog lacks listed beside its bundled ones, its turn reaching no api.anthropic.com address; on the host's own login omp launches as before."
+
+
+
 
 [[test]]
-run = "python3 tests/omp_codex_login.py"
-paths = ["src/worker/proxies.rs", "crates/people/src/claude_proxy.rs", "crates/agents/src/agents/logins.rs", "crates/base/src/logins.rs", "crates/agents/src/agents/harnesses.rs", "src/control/methods/launch.rs", "plugins/harness-omp/integrations/omp.ts", "plugins/claude-proxy/src/codex/**", "crates/agents/src/agents/launch.rs", "tests/omp_codex_login.py"]
+run = "python3 tests/coordinator_logins.py"
+paths = ["src/worker/proxies.rs", "crates/base/src/proxies.rs", "src/worker/login_bridge.rs", "crates/people/src/claude_proxy.rs", "plugins/harness-omp/integrations/omp.ts", "plugins/claude-proxy/src/forward.rs", "plugins/claude-proxy/src/codex/**", "plugins/claude-proxy/src/agy/**", "plugins/claude-proxy/src/login_proxy.rs", "plugins/claude-proxy/src/main.rs", "plugins/harness-agy/src/cached.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/logins.rs", "crates/base/src/logins.rs", "crates/agents/src/agents/harnesses.rs", "src/control/methods/launch.rs", "crates/base/src/settings/claude.rs", "tests/coordinator_logins.py"]
 before = ["itest"]
-needs = "omp"
-note = "omp's Codex models on the coordinator's Codex login (#370): an owned coordinator with the real Claude proxy on synthetic logins and a stand-in ChatGPT, an owned worker joined to it, its host on its own Claude login and its config naming the coordinator's Codex login for omp; launch_options offers both logins; the launch names codex.sock with omp's WebSocket off; the real omp with Vendetta's extension answers on a Codex model through the socket with the coordinator's token and account; a create naming other logins launches that way; one naming a login omp does not use is refused."
-
-[[test]]
-run = "python3 tests/codex_login.py"
-paths = ["src/worker/proxies.rs", "crates/base/src/proxies.rs", "src/worker/login_bridge.rs", "crates/people/src/claude_proxy.rs", "plugins/claude-proxy/src/codex/**", "plugins/claude-proxy/src/login_proxy.rs", "plugins/claude-proxy/src/main.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/agents/src/agents/launch.rs", "tests/codex_login.py", "crates/base/src/settings/claude.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
-before = ["itest"]
-needs = "codex"
-note = "Codex on the coordinator's ChatGPT login (#298): an owned coordinator with the real Claude proxy on a synthetic Codex login and a stand-in ChatGPT, an owned worker joined to it starting Codex through create_agent; codex.sock served beside claude.sock; the launch carries the bridge's placeholder and base URLs, no token; real Codex answers with the coordinator's token and account, never the placeholder, nothing off the allow list forwarded, no connect but loopback; the bridge refuses a stranger; on the host's own login Codex launches as before."
-
-[[test]]
-run = "python3 tests/agy_login.py"
-paths = ["src/worker/proxies.rs", "crates/base/src/proxies.rs", "src/worker/login_bridge.rs", "crates/people/src/claude_proxy.rs", "plugins/claude-proxy/src/agy/**", "plugins/claude-proxy/src/login_proxy.rs", "plugins/claude-proxy/src/main.rs", "plugins/harness-agy/src/cached.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/agents/src/agents/launch.rs", "tests/agy_login.py", "crates/base/src/settings/claude.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
-before = ["itest"]
-needs = "agy, bwrap (it runs in its own mount and network namespace: agy's folders are empty stand-ins, the keyring unreachable, no network)"
-note = "agy on the coordinator's Antigravity login (#299): an owned coordinator with the real Claude proxy on a synthetic agy login and a stand-in Cloud Code, an owned worker joined to it starting agy through create_agent; agy.sock served beside claude.sock; the placeholder in agy's token file and Cloud Code on the bridge, no token; real agy answers with the coordinator's token, never the placeholder, nothing off the allow list forwarded; the bridge refuses a stranger; on the host's own login agy launches as before and the placeholder leaves its token file."
+needs = "omp, codex, agy (each skipped when absent), strace, unshare; bwrap for agy (its own mount and network namespace)"
+note = "omp (Claude and Codex logins), Codex, and agy on an owned coordinator's synthetic logins through the real proxy and loopback stand-ins: launches carry sockets or placeholders, never tokens; real turns reach the stand-ins with the coordinator's token; bridges refuse strangers; on the host's own login each launches as before. `--harness NAME` runs one; agy runs in its own namespace."
 
 [[test]]
 run = "python3 tests/shared_tools.py --coordinator"
@@ -1040,17 +1018,7 @@ paths = ["plugins/harness-claude/integrations/hooks/titles.js"]
 before = ["itest"]
 needs = "claude"
 
-[[test]]
-run = "python3 tests/claude_reload.py"
-paths = ["plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/host.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "tests/claude_reload.py"]
-before = ["itest"]
-needs = "claude"
 
-[[test]]
-run = "python3 tests/claude_idle_reload.py"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/host.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "tests/claude_idle_reload.py"]
-before = ["itest"]
-needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_stale_idle.py"
@@ -1064,6 +1032,7 @@ tier = "real"
 paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "crates/agents/src/agents/hooks.rs", "plugins/harness-claude/src/install.rs", "plugins/harness-claude/integrations/hooks/**", "src/worker/notifications.rs", "crates/agents/src/agents/agent_cli.rs", "install.sh", "tests/claude_deploy.py", "crates/base/src/settings/notifications.rs", "crates/base/src/files.rs"]
 before = ["itest"]
 needs = "claude"
+note = "Three real Claude sessions (idle, waiting on the model, running a tool) on a Mod from another release through a deploy in install.sh's order: states kept through helper and Mod replacement, turns that end while the worker is down told once, a send while down fails cleanly, prompts after. Then in the idle session: a Mod rewritten mid-turn reloads at the turn's end; the reloaded Mod's helper takes over within seconds while a background subagent's call holds the old one (#189); a helper stopped with requests waiting, and a replace while the transcript view shows, each leave it idle."
 
 [[test]]
 run = "python3 tests/claude_upgrade.py"
@@ -1950,15 +1919,8 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/team_relay.py",
   "python3 tests/claude_team_delete.py",
 ]
-"crates/agents/src/agents/launch.rs" = [
-  "python3 tests/omp_claude_login.py",
-  "python3 tests/omp_codex_login.py",
-  "python3 tests/tmux_native_capacity.py",
-  "python3 tests/tmux_managed_ui.py",
-  "python3 tests/claude_trust.py",
-]
 "crates/agents/src/agents/harnesses.rs" = [
-  "python3 tests/omp_codex_login.py",
+  "python3 tests/harness_down.py",
   "python3 tests/harness_command.py",
   "python3 tests/harness_race.py",
   "python3 tests/limit_resume.py",
@@ -1984,6 +1946,13 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/claude_master.py",
   "python3 tests/master_launcher.py",
   "python3 tests/claude_master_start.py",
+]
+"crates/agents/src/agents/launch.rs" = [
+  "python3 tests/tmux_native_capacity.py",
+  "python3 tests/tmux_managed_ui.py",
+  "python3 tests/app_resume.py",
+  "python3 tests/claude_trust.py",
+  "python3 tests/claude_model_choice.py",
 ]
 "crates/agents/src/agents/above.rs" = [
   "python3 tests/coordinator_teams.py",
@@ -2055,13 +2024,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/ntfy.py",
   "python3 tests/desktop_alerts.py",
 ]
-"crates/base/src/settings/claude.rs" = [
-  "python3 tests/coordinator_claude.py",
-  "python3 tests/omp_claude_login.py",
-  "python3 tests/codex_login.py",
-  "python3 tests/agy_login.py",
-  "python3 tests/claude_proxy.py",
-]
 "crates/base/src/settings/{coordinator.rs,coordinator_file.rs}" = [
   "python3 tests/coordinator_master.py",
   "python3 tests/coordinator.py",
@@ -2092,8 +2054,8 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 ]
 "crates/coordinator/src/coordinator/proxies.rs" = [
   "python3 tests/coordinator_proxies.py",
-  "python3 tests/codex_login.py",
-  "python3 tests/agy_login.py",
+  "python3 tests/coordinator_logins.py",
+  "python3 tests/shared_tools.py --coordinator",
   "python3 tests/fleet_tools.py",
   "python3 tests/coordinator_secrets.py",
 ]
@@ -2173,13 +2135,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/tmux_providers.py",
   "python3 tests/claude_links.py",
   "python3 tests/claude_dev_hooks.py",
-]
-"crates/people/src/claude_proxy.rs" = [
-  "python3 tests/coordinator_claude.py",
-  "python3 tests/omp_claude_login.py",
-  "python3 tests/omp_codex_login.py",
-  "python3 tests/codex_login.py",
-  "python3 tests/claude_proxy.py",
 ]
 "crates/people/src/people/handle.rs" = [
   "python3 tests/team_create.py",
@@ -2377,13 +2332,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/app_mute_references.py",
   "python3 tests/apps_device.py",
 ]
-"plugins/claude-proxy/src/main.rs" = [
-  "python3 tests/coordinator_claude.py",
-  "python3 tests/coordinator_proxies.py",
-  "python3 tests/codex_login.py",
-  "python3 tests/agy_login.py",
-  "python3 tests/shared_mcp_oauth.py",
-]
 "plugins/harness-claude/integrations/master" = [
   "python3 tests/plain_terminal_control.py",
   "python3 tests/tmux_providers.py",
@@ -2401,7 +2349,7 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 "plugins/harness-claude/integrations/hooks/register.js" = [
   "python3 tests/claude_limit.py",
   "python3 tests/claude_project_check.py",
-  "python3 tests/claude_reload.py",
+  "python3 tests/claude_dev_hooks.py",
   "python3 tests/claude_panels.py",
   "python3 tests/claude_slash.py",
 ]
@@ -2431,13 +2379,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/harness_down.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/claude_rename.py",
-  "python3 tests/claude_owner_note.py",
-]
-"plugins/harness-claude/integrations/hooks/host.js" = [
-  "python3 tests/plain_terminal_control.py",
-  "python3 tests/tmux_providers.py",
-  "python3 tests/claude_reload.py",
-  "python3 tests/claude_idle_reload.py",
   "python3 tests/claude_owner_note.py",
 ]
 "plugins/harness-claude/src/bridge.rs" = [
@@ -2518,8 +2459,8 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/master_launcher.py",
 ]
 "plugins/harness-omp/integrations/omp.ts" = [
-  "python3 tests/omp_claude_login.py",
-  "python3 tests/omp_codex_login.py",
+  "python3 tests/coordinator_logins.py",
+  "python3 tests/tmux_providers.py",
   "python3 tests/omp_subagents.py",
   "python3 tests/omp_approval.py",
   "python3 tests/omp_reload.py",
@@ -2573,6 +2514,13 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
+"src/control/methods/launch.rs" = [
+  "python3 tests/chats.py",
+  "python3 tests/team_create.py",
+  "python3 tests/omp_unblock.py",
+  "python3 tests/codex_unblock.py",
+  "python3 tests/plugin_prompt.py",
+]
 "src/control/methods/links.rs" = [
   "python3 tests/claude_links.py",
   "python3 tests/omp_unblock.py",
@@ -2586,13 +2534,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
   "python3 tests/omp_reload.py",
-]
-"src/control/methods/coordinator.rs" = [
-  "python3 tests/coordinator.py",
-  "python3 tests/omp_unblock.py",
-  "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
-  "python3 tests/held_restart.py",
 ]
 "src/control/methods/credentials.rs" = [
   "python3 tests/coordinator_credentials.py",
@@ -2622,6 +2563,13 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
+"src/control/methods/coordinator.rs" = [
+  "python3 tests/coordinator_teams.py",
+  "python3 tests/coordinator.py",
+  "python3 tests/omp_unblock.py",
+  "python3 tests/codex_unblock.py",
+  "python3 tests/plugin_prompt.py",
+]
 "src/control/methods/teams.rs" = [
   "python3 tests/coordinator_teams.py",
   "python3 tests/omp_unblock.py",
@@ -2642,13 +2590,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/codex_unblock.py",
   "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
-]
-"src/control/methods/launch.rs" = [
-  "python3 tests/omp_codex_login.py",
-  "python3 tests/chats.py",
-  "python3 tests/team_create.py",
-  "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
 ]
 "src/control/methods/agents.rs" = [
   "python3 tests/omp_unblock.py",
@@ -2719,13 +2660,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/coordinator_webhooks.py",
   "python3 tests/team_create.py",
   "python3 tests/resources.py",
-]
-"src/worker/proxies.rs" = [
-  "python3 tests/coordinator_proxies.py",
-  "python3 tests/omp_claude_login.py",
-  "python3 tests/omp_codex_login.py",
-  "python3 tests/codex_login.py",
-  "python3 tests/agy_login.py",
 ]
 "src/worker/above.rs" = [
   "python3 tests/coordinator_teams.py",

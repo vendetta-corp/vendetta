@@ -116,9 +116,9 @@ any log; sandbox changes run `tests/sandboxes.py`, whose sandboxes reach a host 
 the proxy, after the image build's check.
 
 Changes to what a coordinator's proxy answers or serves also run
-`python3 tests/coordinator_proxies.py`; Codex login changes run `python3 tests/codex_login.py`,
-real Codex through an owned coordinator on a synthetic login and a stand-in ChatGPT, and
-Antigravity login changes `python3 tests/agy_login.py`, real agy the same way, in its own
-mount and network namespace so the admin's agy login is neither read nor written.
+`python3 tests/coordinator_proxies.py`; login changes run `python3 tests/coordinator_logins.py`
+(`--harness omp-claude|codex|omp-codex|agy` for one): each real harness through an owned
+coordinator on a synthetic login and a stand-in, agy in its own mount and network namespace so
+the admin's agy login is neither read nor written.
 
 `tests/sandboxes.py` checks a sandbox keeps its own login across recreate.

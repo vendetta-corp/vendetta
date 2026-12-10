@@ -10,6 +10,13 @@ helper is replaced; a turn that ends while the
 worker is down is told once it is back; a send while it is down fails cleanly,
 and each session takes prompts after.
 
+Then, in the idle session: a Mod rewritten mid-turn reloads at the turn's end and
+the session takes input; with a background subagent's call in flight on the old
+Mod, the reloaded Mod's helper takes over within seconds, the session never left
+reading unknown (#189); a helper held stopped with the Mod's requests waiting
+while the binary is replaced, and the binary replaced and the Mod rewritten while
+the terminal shows the transcript view, each leave it reading idle on a new helper.
+
 `python3 tests/claude_deploy.py [OLD_DIR]`: the sessions and the worker start on
 the release built in OLD_DIR (its `target/release/vendetta` and the Mod it
 installs), whose worker the deploy restarts once before the restart the turn
@@ -23,6 +30,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -49,12 +57,57 @@ SLEEP = f'python3 -c "import os, time; [time.sleep(.1) for _ in range(1200) if n
 IDLE = 'SYNTHETIC IDLE TURN'
 AFTER = 'SYNTHETIC PROMPT AFTER THE DEPLOY to'
 release = threading.Event()
+# The reload turns, last, in the idle session.
+PROMPT = 'SYNTHETIC RELOAD PROMPT held while the Mod changes'
+REPLY = 'SYNTHETIC RELOAD REPLY'
+SECOND = 'SYNTHETIC SECOND PROMPT after the reload'
+SECOND_REPLY = 'SYNTHETIC SECOND REPLY'
+BACKGROUND = 'SYNTHETIC BACKGROUND PROMPT before another reload'
+TASK = 'SYNTHETIC RELOAD TASK for the owned fixture'
+REPORT = 'SYNTHETIC RELOAD REPORT'
+BACKGROUND_REPLY = 'SYNTHETIC BACKGROUND REPLY'
+SPAWN_ID = 'toolu_owned_reload_spawn'
+WAIT_ID = 'toolu_owned_reload_wait'
+# The longest the reloaded Mod's helper may take to report, from Claude's reload.
+TAKEOVER_S = int(os.environ.get('VENDETTA_TEST_RELOAD_TAKEOVER_MS', '8000')) / 1000
+kinds = []
+held = threading.Event()
+# The file the subagent's command waits for.
+GATE = GO.with_name('gate')
 
 
 def reply(text, request):
     """What the stand-in model says to each request."""
     if TITLE_ASK in text:
         return 'Synthetic deploy fixture'
+    # The reload turns come last in the idle session, its history holding the deploy's.
+    if WAIT_ID in text:
+        kinds.append('report')
+        return REPORT
+    if SPAWN_ID in text:
+        kinds.append('spawned')
+        return BACKGROUND_REPLY
+    if TASK in text:
+        # Only the subagent's own requests: the main loop's carry the task in its spawn call.
+        kinds.append('task')
+        # Bounded: the command ends within a minute whatever the test does.
+        command = f'for i in $(seq 600); do [ -e {GATE} ] && break; sleep 0.1; done'
+        return anthropic_model.tool(WAIT_ID, 'Bash', {'command': command, 'description': 'Owned fixture wait'})
+    if BACKGROUND in text:
+        kinds.append('spawn')
+        tools = {tool.get('name') for tool in request.get('tools', [])}
+        spawn = next((name for name in ('Agent', 'Task') if name in tools), None)
+        assert spawn, f'No subagent tool offered: {sorted(tools)}'
+        return anthropic_model.tool(SPAWN_ID, spawn, {
+            'description': 'Owned fixture wait', 'prompt': TASK,
+            'subagent_type': 'general-purpose', 'run_in_background': True})
+    if SECOND in text and 'Write the title' not in text:
+        return SECOND_REPLY
+    if PROMPT in text and 'Write the title' not in text:
+        kinds.append('turn')
+        # The turn stays open while the Mod changes.
+        held.wait(60)
+        return REPLY
     for name in ('model', 'tool', 'idle'):
         if f'{AFTER} {name}' in text:
             return f'SYNTHETIC AFTER REPLY {name}'
@@ -96,7 +149,7 @@ def main():
             'hasCompletedOnboarding': True, 'theme': 'dark',
             'projects': {str(project): {'hasTrustDialogAccepted': True}},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
-        (config / 'settings.json').write_text(json.dumps({'permissions': {'allow': ['Bash(python3:*)']}}))
+        (config / 'settings.json').write_text(json.dumps({'permissions': {'allow': ['Bash(python3:*)', 'Bash', 'Agent', 'Task']}}))
         (root / 'config.toml').write_text('')
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
@@ -255,8 +308,93 @@ def main():
             wait(lambda: f'SYNTHETIC AFTER REPLY {name}' in screen(name),
                  f'The prompt after the deploy did not run:\n{screen(name)}', timeout=60)
         print('PASS every session takes prompts after the deploy, untouched')
+
+        # The idle session's own helpers: their records name its Claude's PID.
+        own = lambda: set((root / 'state/vendetta').glob(f'claude-native-{pids["idle"]}-*.json'))
+        idle = lambda: (agent := agents()['idle']) and agent['state'] == 'idle' and agent
+
+        # A Mod rewritten mid-turn reloads once the turn ends; the session takes input.
+        agent = wait(idle, f'Claude was not idle before the reload turn: {states()}', timeout=30)
+        receipt = rpc.call('send_message', {'id': agent['id'], 'text': PROMPT})
+        assert receipt.get('submitted') is True, receipt
+        wait(lambda: 'turn' in kinds, f'The reload turn never ran:\n{screen("idle")}', timeout=60)
+        before = own()
+        bridge.write_text(bridge.read_text() + '\n// Another owned test change.\n')
+        held.set()
+        wait(lambda: REPLY in screen('idle'), f'The reload turn did not finish:\n{screen("idle")}', timeout=60)
+        wait(lambda: own() - before, f'The Mod did not reload at the turn\'s end:\n{screen("idle")}', timeout=60)
+        agent = wait(idle, f'Claude did not take input after the Mod reloaded mid-turn:\n{screen("idle")}',
+                     timeout=30)
+        receipt = rpc.call('send_message', {'id': agent['id'], 'text': SECOND})
+        assert receipt.get('submitted') is True, receipt
+        wait(lambda: SECOND_REPLY in screen('idle'), f'The second prompt did not run:\n{screen("idle")}', timeout=60)
+        print('PASS a Claude session takes Vendetta input again after its Mod reloads mid-turn, untouched')
+
+        # A background subagent's command waits on the test while the Mod changes again:
+        # Claude keeps the old Mod for the call in flight; the reloaded one reports regardless.
+        agent = wait(idle, f'Claude did not end the second turn:\n{screen("idle")}', timeout=30)
+        receipt = rpc.call('send_message', {'id': agent['id'], 'text': BACKGROUND})
+        assert receipt.get('submitted') is True, receipt
+        wait(lambda: 'task' in kinds, f'The background subagent never ran its command:\n{screen("idle")}\n{kinds}',
+             timeout=60)
+        before = own()
+        # Claude's own notices of each Mod reload, the scrollback included.
+        reloads = lambda: tmux('capture-pane', '-p', '-S', '-', '-t', 'idle').count('vendetta: reloaded')
+        reloaded = reloads()
+        bridge.write_text(bridge.read_text() + '\n// A third owned test change.\n')
+        wait(lambda: BACKGROUND_REPLY in screen('idle'), f'The background turn did not finish:\n{screen("idle")}',
+             timeout=60)
+        turn_ended = time.monotonic()
+        # When Claude reloads the Mod is its own, and slow on a loaded host: the takeover is
+        # timed from the reload.
+        wait(lambda: reloads() > reloaded, f'Claude did not reload the Mod again:\n{screen("idle")}', timeout=60)
+        ended = time.monotonic()
+        wait(lambda: own() - before,
+             f'The reloaded Mod\'s helper did not take over while the old Mod held a call:\n{screen("idle")}',
+             timeout=TAKEOVER_S)
+        wait(lambda: states()['idle'] not in (None, 'unknown'),
+             f'The session read unknown after the reload:\n{screen("idle")}',
+             timeout=max(.5, TAKEOVER_S - (time.monotonic() - ended)))
+        assert not GATE.exists() and 'report' not in kinds, kinds
+        took = time.monotonic() - ended
+        since_turn = time.monotonic() - turn_ended
+        GATE.touch()
+        wait(lambda: 'report' in kinds, f'The subagent never reported:\n{screen("idle")}\n{kinds}', timeout=60)
+        wait(idle, f'Claude did not read idle once the subagent ended:\n{screen("idle")}', timeout=60)
+        print(f'PASS a reloaded Mod reports {took:.1f}s after Claude reloaded it ({since_turn:.1f}s after the turn) '
+              'while the old one holds a background call')
+        # Its helper exits while the Mod's requests wait on it unanswered: held still, then replaced.
+        before = own()
+        helper = int(sorted(before, key=lambda path: path.stat().st_mtime)[-1].stem.split('-')[4])
+        os.kill(helper, signal.SIGSTOP)
+        time.sleep(2)
+        replace(harness)
+        os.kill(helper, signal.SIGCONT)
+        wait(lambda: own() - before, f'No new helper after one exited with requests waiting:\n{screen("idle")}',
+             timeout=60)
+        wait(idle, f'Claude did not read idle after its helper exited with requests waiting: {states()}', timeout=30)
+        print('PASS a helper that exits with the Mod\'s requests unanswered is replaced, and the session reads idle')
+
+        # The terminal shows another view than the prompt (the transcript), as a pane left
+        # that way does, while the binary is replaced and the Mod rewritten.
+        tmux('send-keys', '-t', 'idle', 'C-o')
+        wait(lambda: 'Showing detailed transcript' in screen('idle'),
+             f'The transcript view did not show:\n{screen("idle")}')
+        before = own()
+        replace(harness)
+        bridge.write_text(bridge.read_text() + '\n// An owned test change.\n')
+        try:
+            wait(lambda: own() - before, f'No new helper while the transcript view shows:\n{screen("idle")}',
+                 timeout=60)
+            wait(idle, f'Claude did not read idle while the transcript view shows: {states()}', timeout=30)
+        finally:
+            tmux('send-keys', '-t', 'idle', 'Escape')
+        print('PASS with another view showing, a replaced helper comes back and the session reads idle')
+
     finally:
         release.set()
+        held.set()
+        GATE.touch()
         for control in (listener, rpc):
             if control is not None:
                 control.close()
