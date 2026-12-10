@@ -1500,20 +1500,11 @@ run = "cargo nextest run -p vendetta-apps"
 paths = ["marketplace/**"]
 
 [[test]]
-run = "python3 tests/apps.py"
-paths = ["plugins/apps/**", "marketplace/**", "crates/protocol/src/page_check.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "crates/plugins/src/ui.rs", "crates/plugins/src/services.rs", "plugins/app/src/app_server/ui.rs", "tests/apps.py"]
-before = ["itest"]
-
-[[test]]
 run = "python3 tests/apps_device.py"
+tier = "real"
 paths = ["plugins/apps/**", "marketplace/**", "plugins/app/src/app_server/ui.rs", "plugins/app/src/app_server/page_state.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app/pins_pages.rs", "crates/plugins/src/ui.rs", "tests/apps_device.py"]
 before = ["itest"]
 needs = "omp"
-
-[[test]]
-run = "python3 tests/apps_sources.py"
-paths = ["plugins/apps/**", "crates/protocol/src/page_check.rs", "crates/plugins/src/ui.rs", "tests/apps_sources.py"]
-before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_diff_pages.py"
@@ -2015,19 +2006,16 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/config_reload.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
-  "python3 tests/apps.py",
 ]
 "crates/plugins/src/supervision.rs" = [
   "python3 tests/plugin_supervision.py",
   "python3 tests/plugin_commands.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
-  "python3 tests/apps.py",
 ]
 "crates/plugins/src/ui.rs" = [
   "python3 tests/secrets_page.py",
   "python3 tests/apps_device.py",
-  "python3 tests/apps_sources.py",
 ]
 "crates/projects/src/scheduling.rs" = [
   "python3 tests/teams.py",
@@ -2297,7 +2285,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/config_reload.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
-  "python3 tests/apps.py",
 ]
 "src/control/server.rs" = [
   "python3 tests/activity_feed.py",
@@ -2422,14 +2409,12 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/config_reload.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
-  "python3 tests/apps.py",
 ]
 "src/plugins/install/{cli.rs,first_party.rs,manifest.rs,mod.rs,page.rs}" = [
   "python3 tests/plugin_commands.py",
   "python3 tests/config_reload.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
-  "python3 tests/apps.py",
 ]
 "src/tools/{mod.rs,page.rs}" = [
   "python3 tests/sharing_store.py",

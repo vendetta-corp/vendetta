@@ -241,7 +241,7 @@ fn call(client: &Client, action: &str, args: Value) -> Result<Value> {
 }
 
 /// What one piece of a set holds before base64: under `plugin_call`'s 64 KiB.
-const PIECE: usize = 45 * 1024;
+pub(crate) const PIECE: usize = 45 * 1024;
 
 /// `state PAGE [--set FILE]`.
 fn state(page: &str, set: Option<&std::path::Path>, json_out: bool) -> Result<()> {
@@ -335,7 +335,7 @@ fn notes(app: &str, notes: &Value) -> String {
 }
 
 /// The plugin's answer, worded.
-fn words(action: &str, answer: &Value) -> String {
+pub(crate) fn words(action: &str, answer: &Value) -> String {
     match action {
         "list" => {
             let apps = answer["apps"].as_array().cloned().unwrap_or_default();

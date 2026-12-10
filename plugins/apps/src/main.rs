@@ -159,6 +159,19 @@ fn page_named(page: &str) -> String {
 }
 
 impl Plugin {
+    fn new(client: Client, store: Store, instances: Instances, previews: Previews) -> Self {
+        Plugin {
+            client,
+            store,
+            instances,
+            previews,
+            who: BTreeMap::new(),
+            held: VecDeque::new(),
+            badge: None,
+            uploads: BTreeMap::new(),
+        }
+    }
+
     fn instances_path(&self) -> PathBuf {
         self.store.paths.state.join("instances.json")
     }
@@ -755,16 +768,7 @@ fn run() -> Result<()> {
     let store = Store::open(paths, settings.sources, Box::new(fetch::Https))?;
     let instances = Instances::load(&store.paths.state.join("instances.json"))?;
     let previews = Previews::load(&store)?;
-    let mut plugin = Plugin {
-        client,
-        store,
-        instances,
-        previews,
-        who: BTreeMap::new(),
-        held: VecDeque::new(),
-        badge: None,
-        uploads: BTreeMap::new(),
-    };
+    let mut plugin = Plugin::new(client, store, instances, previews);
     plugin.read_who()?;
     plugin.publish()?;
     plugin
@@ -826,6 +830,9 @@ fn run() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod plugin_tests;
 
 #[cfg(test)]
 mod tests {
