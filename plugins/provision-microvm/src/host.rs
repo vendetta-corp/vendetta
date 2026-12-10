@@ -11,6 +11,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::time::Duration;
+use vendetta_provision::vm_settings::bytes;
 use vendetta_provision::{
     Argv, Status,
     host::{HostInfo, HostRequest, HostSpec, Hosts},
@@ -18,7 +19,6 @@ use vendetta_provision::{
 use vendetta_vm::{
     disk,
     seed::{self, Seed, SeedVolume},
-    settings::bytes,
 };
 
 /// What the guest touches once its worker joined.

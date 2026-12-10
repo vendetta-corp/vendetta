@@ -14,7 +14,6 @@ pub mod guest;
 pub mod image;
 pub mod layout;
 pub mod seed;
-pub mod settings;
 pub mod support;
 pub mod volume;
 

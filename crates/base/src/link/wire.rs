@@ -134,7 +134,7 @@ pub enum Own {
     /// welcome and whenever they change.
     Schedules {
         version: u64,
-        records: Vec<vendetta_scheduler::Record>,
+        records: Vec<vendetta_schedule::Record>,
     },
 }
 

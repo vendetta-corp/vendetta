@@ -55,7 +55,7 @@ pub struct Images {
 
 impl Images {
     /// `[vms] images`, a program on `PATH` or a path.
-    pub fn from_settings(settings: &crate::settings::VmSettings) -> Result<Self> {
+    pub fn from_settings(settings: &vendetta_provision::vm_settings::VmSettings) -> Result<Self> {
         let program = if settings.images.contains('/') {
             PathBuf::from(&settings.images)
         } else {

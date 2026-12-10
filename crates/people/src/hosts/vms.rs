@@ -7,7 +7,8 @@ use anyhow::{Context, Result};
 use std::path::Path;
 use vendetta_protocol::rpc::hosts::{VmBudget, VmKind, VmSize};
 use vendetta_provision::Driver;
-use vendetta_vm::{budget::Budget, layout::Layout, settings::VmSettings};
+use vendetta_provision::vm_settings::VmSettings;
+use vendetta_vm::{budget::Budget, layout::Layout};
 
 /// The VM kinds, each its provisioner's name.
 pub const KINDS: [&str; 2] = crate::base::settings::sandboxes::VM_RUNTIMES;
@@ -41,7 +42,7 @@ pub fn defaults(settings: &VmSettings) -> VmSize {
 /// The VM folder's bytes: allocated, the budget, and what is left; the
 /// budget alone while nothing is there to measure.
 pub fn budget(settings: &VmSettings) -> VmBudget {
-    let total = vendetta_vm::settings::bytes(&settings.budget).unwrap_or_default();
+    let total = vendetta_provision::vm_settings::bytes(&settings.budget).unwrap_or_default();
     let measured = settings
         .dir()
         .ok()

@@ -39,7 +39,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - `src/worker/relay.rs`: a relayed plugin on the worker: `serve_as` serves a coordinator
   channel whose hello is `relay:NAME` in the worker's own process, as `coordinator-NAME`
   (the shipped manifest), so the plugin's calls carry its rights and see the fleet.
-  `base::app_devices`: the merge of devices both ways, and a worker's own it tells.
+  `coordinator::app_devices`: the merge of devices both ways, and a worker's own it tells.
 - `plugins/app/src/app_server/coordinator.rs`: `quiet` while the worker is linked (no
   push, no Live Activity), and `workers` for snapshots, from `list_workers`, on the
   coordinator's own app (`VENDETTA_COORDINATOR_PLUGIN`): every worker with its registry

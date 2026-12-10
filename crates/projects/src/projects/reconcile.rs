@@ -2979,7 +2979,7 @@ fn shared_binding(
         }
     }
     if let Some(placed) = &mut agent.place {
-        use crate::base::places::{Place, join, parse, worker_names};
+        use crate::places::{Place, join, parse, worker_names};
         let workers = worker_names(fleet.iter().map(String::as_str));
         placed.place = match parse(&placed.place, |name| workers.contains(name)) {
             Place::Worker { .. } => placed.place.clone(),
@@ -3005,8 +3005,8 @@ fn taken_binding(agent: Value, folder: &str, me_id: &str, me: &str) -> Option<De
         }
     }
     if let Some(placed) = &mut agent.place
-        && let crate::base::places::Place::Worker { place, .. } =
-            crate::base::places::parse(&placed.place, |name| name == me)
+        && let crate::places::Place::Worker { place, .. } =
+            crate::places::parse(&placed.place, |name| name == me)
     {
         placed.place = place.to_owned();
     }
@@ -3020,7 +3020,7 @@ fn own_alias(place: &str) -> Option<String> {
         return None;
     }
     let me = crate::projects::registry::me();
-    (!me.is_empty()).then(|| crate::base::places::join(&me, place))
+    (!me.is_empty()).then(|| crate::places::join(&me, place))
 }
 
 /// An agent's `cwd` in the file, resolved in its file's root, as it is in

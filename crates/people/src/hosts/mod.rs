@@ -25,11 +25,11 @@ use vendetta_protocol::rpc::{
     },
     people::{Job, JobResult, Made as JobMade},
 };
+use vendetta_provision::vm_settings::VmSettings;
 use vendetta_provision::{
     Status,
     host::{Enroll, HostInfo, HostRequest, HostSpec},
 };
-use vendetta_vm::settings::VmSettings;
 
 pub const CREATE_STEPS: [&str; 5] = ["image", "disks", "boot", "enroll", "linked"];
 const START_STEPS: [&str; 2] = ["start", "linked"];
@@ -221,11 +221,11 @@ fn entry(
         state: state.into(),
         cpus: info.map_or(made.cpus, |info| info.cpus),
         memory: info.map_or_else(
-            || vendetta_vm::settings::bytes(&made.memory).unwrap_or_default(),
+            || vendetta_provision::vm_settings::bytes(&made.memory).unwrap_or_default(),
             |info| info.memory,
         ),
         disk: info.map_or_else(
-            || vendetta_vm::settings::bytes(&made.disk).unwrap_or_default(),
+            || vendetta_provision::vm_settings::bytes(&made.disk).unwrap_or_default(),
             |info| info.disk,
         ),
         disk_used: info.map_or(0, |info| info.disk_used),

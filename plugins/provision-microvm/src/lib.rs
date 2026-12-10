@@ -23,6 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 use systemd::Systemd;
+use vendetta_provision::vm_settings::{VmSettings, bytes, program};
 use vendetta_provision::{
     Call, Container, ImageInfo, Provisioner, Request, Spec, Stats, Status, VmSupport, Volume,
     bounded, host::HostCall,
@@ -36,7 +37,6 @@ use vendetta_vm::{
     image::{self, Base, Images},
     layout::Layout,
     seed::{self, Seed, SeedVolume},
-    settings::{VmSettings, bytes, program},
     support, volume,
 };
 

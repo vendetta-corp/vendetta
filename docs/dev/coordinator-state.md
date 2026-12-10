@@ -37,7 +37,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
   its version (never the file, which a failed write leaves behind), and sent with it (made
   again on a newer copy), refused `coordinator_unreachable` while unlinked, and the
   first link's merge (`coordinator/shared-merged`).
-- `base::places`: the one reading of a place across workers (`host` and
+- `projects::places`: the one reading of a place across workers (`host` and
   `SANDBOX` a worker's own, `WORKER[/SANDBOX]` another's; a worker's name wins over a
   sandbox's), for projects, `create_agent`, bindings, and schedules. A worker's own name
   (`NAME[/SANDBOX]`, as the apps relayed through it send) is its own place: `create_agent`

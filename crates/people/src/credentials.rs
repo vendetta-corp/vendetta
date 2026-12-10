@@ -24,7 +24,8 @@ pub fn mine(name: &str) -> Option<Sealed> {
 }
 
 pub fn me() -> Result<String> {
-    crate::enrollment::worker_id().context("coordinator_off: this worker has joined no coordinator")
+    crate::base::enrollment::worker_id()
+        .context("coordinator_off: this worker has joined no coordinator")
 }
 
 /// The synced credentials sealed to this worker, by name.

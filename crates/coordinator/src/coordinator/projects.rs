@@ -80,11 +80,11 @@ impl View<'_> {
 
     /// A stored place (`ID` or `ID/SANDBOX`) as the caller names it.
     fn shown(&self, stored: &str) -> Option<String> {
-        let (id, rest) = crate::base::places::split(stored);
+        let (id, rest) = vendetta_projects::places::split(stored);
         if id == self.caller {
             return Some(rest.to_owned());
         }
-        Some(crate::base::places::join(self.name(id)?, rest))
+        Some(vendetta_projects::places::join(self.name(id)?, rest))
     }
 
     /// A place as the caller names it, stored: its own `host` and sandboxes,
@@ -95,17 +95,17 @@ impl View<'_> {
                 .iter()
                 .find(|worker| worker.name == name && worker.id != self.caller)
         };
-        match crate::base::places::parse(place, |name| other(name).is_some()) {
-            crate::base::places::Place::Worker { worker, place } => {
-                Some(crate::base::places::join(&other(worker)?.id, place))
+        match vendetta_projects::places::parse(place, |name| other(name).is_some()) {
+            vendetta_projects::places::Place::Worker { worker, place } => {
+                Some(vendetta_projects::places::join(&other(worker)?.id, place))
             }
-            crate::base::places::Place::Own(HOST) => Some(self.caller.to_owned()),
-            crate::base::places::Place::Own(sandbox)
+            vendetta_projects::places::Place::Own(HOST) => Some(self.caller.to_owned()),
+            vendetta_projects::places::Place::Own(sandbox)
                 if self.sandboxes.iter().any(|known| known == sandbox) =>
             {
-                Some(crate::base::places::join(self.caller, sandbox))
+                Some(vendetta_projects::places::join(self.caller, sandbox))
             }
-            crate::base::places::Place::Own(_) => None,
+            vendetta_projects::places::Place::Own(_) => None,
         }
     }
 
@@ -353,7 +353,7 @@ fn file_sync(file: &mut File, view: &View, sync: ProjectsSync) {
                             })
                     });
             if let Some(sandbox) = sandbox.filter(|_| held && known.default_place == caller) {
-                known.default_place = crate::base::places::join(caller, sandbox);
+                known.default_place = vendetta_projects::places::join(caller, sandbox);
             }
             if record.origin.is_some() {
                 known.origin.clone_from(&record.origin);

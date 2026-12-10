@@ -2,6 +2,7 @@
 //! workflows, and schedules. It builds on `vendetta-people`.
 
 pub mod above;
+pub mod places;
 pub mod projects;
 pub mod scheduling;
 pub mod workflows;

@@ -2,20 +2,16 @@
 //! settings each area reads from `config.toml`, with their checks, and what this process and
 //! worker are.
 
-pub mod app_devices;
 pub mod config;
-pub mod credentials;
 pub mod enrollment;
 pub mod file_wake;
 pub mod files;
 pub mod harnesses;
-pub mod identity;
 pub mod install;
 pub mod link;
 pub mod listing;
 pub mod logins;
 pub mod peer;
-pub mod places;
 pub mod project_identity;
 pub mod proxies;
 pub mod settings;

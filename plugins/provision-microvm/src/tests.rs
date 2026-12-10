@@ -502,7 +502,7 @@ fn host_images_are_built_from_the_host_stage() {
 
 #[test]
 fn vms_names_the_vmm_and_passt_and_boot_runs_what_the_last_start_named() {
-    let settings = vendetta_vm::settings::VmSettings::from_call(Some(&json!({
+    let settings = vendetta_provision::vm_settings::VmSettings::from_call(Some(&json!({
         "cloud_hypervisor": "/opt/ch/cloud-hypervisor",
         "ch_remote": "/opt/ch/ch-remote",
         "passt": "/opt/passt/passt",
@@ -556,7 +556,8 @@ fn a_run_with_volumes_goes_to_the_running_vm_holding_them_at_their_paths_or_none
     .unwrap();
     let tools = tools(folder.path());
     let settings =
-        vendetta_vm::settings::VmSettings::from_call(Some(&settings(folder.path()))).unwrap();
+        vendetta_provision::vm_settings::VmSettings::from_call(Some(&settings(folder.path())))
+            .unwrap();
     let vms = crate::Vms::new(&tools, settings, std::time::Duration::from_secs(5)).unwrap();
     let volume = |name: &str, path: &str| vendetta_provision::Volume {
         volume: name.into(),

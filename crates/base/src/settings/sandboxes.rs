@@ -49,7 +49,7 @@ pub struct Settings {
     /// `[vms]`, the configuration's top-level table: a VM runtime's
     /// settings on each of its calls, and its sandboxes' sizes by default.
     #[serde(skip)]
-    pub vms: vendetta_vm::settings::VmSettings,
+    pub vms: vendetta_provision::vm_settings::VmSettings,
     /// The sandbox projects, from the worker's state (`projects.json`),
     /// never the configuration.
     #[serde(skip)]
@@ -152,7 +152,7 @@ impl Default for Settings {
             checkouts: "~/projects".into(),
             instructions: String::new(),
             hosts: BTreeMap::new(),
-            vms: vendetta_vm::settings::VmSettings::default(),
+            vms: vendetta_provision::vm_settings::VmSettings::default(),
             projects: BTreeMap::new(),
         }
     }
@@ -190,8 +190,8 @@ pub fn is_vm(runtime: &str) -> bool {
 }
 
 /// `[vms]`, checked: its sizes read and its folder named.
-pub fn validate_vms(vms: &vendetta_vm::settings::VmSettings) -> Result<()> {
-    use vendetta_vm::settings::bytes;
+pub fn validate_vms(vms: &vendetta_provision::vm_settings::VmSettings) -> Result<()> {
+    use vendetta_provision::vm_settings::bytes;
     for (key, value) in [
         ("budget", &vms.budget),
         ("min_free", &vms.min_free),
@@ -232,7 +232,7 @@ pub fn validate_size(
     }
     if let Some(disk) = disk {
         ensure!(
-            vendetta_vm::settings::bytes(disk).is_ok_and(|bytes| bytes >= 4 << 30),
+            vendetta_provision::vm_settings::bytes(disk).is_ok_and(|bytes| bytes >= 4 << 30),
             "{what}: disk must be at least 4G, as 20G"
         );
     }

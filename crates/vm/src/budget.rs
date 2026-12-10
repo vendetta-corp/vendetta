@@ -35,10 +35,10 @@ pub struct Lock {
 }
 
 impl Budget {
-    pub fn from_settings(settings: &crate::settings::VmSettings) -> Result<Self> {
+    pub fn from_settings(settings: &vendetta_provision::vm_settings::VmSettings) -> Result<Self> {
         Ok(Self {
-            total: crate::settings::bytes(&settings.budget)?,
-            min_free: crate::settings::bytes(&settings.min_free)?,
+            total: vendetta_provision::vm_settings::bytes(&settings.budget)?,
+            min_free: vendetta_provision::vm_settings::bytes(&settings.min_free)?,
         })
     }
 

@@ -4220,10 +4220,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
- "curve25519-dalek",
  "libc",
  "regex",
- "ring",
  "schemars",
  "serde",
  "serde_json",
@@ -4235,9 +4233,8 @@ dependencies = [
  "vendetta-link",
  "vendetta-plugins",
  "vendetta-protocol",
- "vendetta-scheduler",
- "vendetta-secrets",
- "vendetta-vm",
+ "vendetta-provision",
+ "vendetta-schedule",
 ]
 
 [[package]]
@@ -4289,6 +4286,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "libc",
+ "ring",
  "serde",
  "serde_json",
  "sha2",
@@ -4723,6 +4721,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "clap",
+ "curve25519-dalek",
  "libc",
  "png",
  "qrcode",
@@ -4839,6 +4838,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",

@@ -6,11 +6,11 @@
 
 use super::publish::{ARCHIVE, MANIFEST, MAX_FILES, valid_revision};
 use super::{layout, restart};
-use crate::base::identity;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use vendetta_people::identity;
 use vendetta_protocol::rpc::coordinator::{RELEASE_REFUSED, Release};
 
 const MAX_MANIFEST: u64 = 16 * 1024 * 1024;

@@ -62,7 +62,7 @@ pub struct Config {
     pub hosts: std::collections::BTreeMap<String, crate::settings::sandboxes::HostSettings>,
     /// Both VM kinds, sandboxes and hosts (`[vms]`): given to `sandboxes`
     /// once parsed, and to each VM provisioner call as its settings.
-    pub vms: vendetta_vm::settings::VmSettings,
+    pub vms: vendetta_provision::vm_settings::VmSettings,
     /// The people on this host: the admin's own display name.
     pub instances: Instances,
     /// This worker's person, when it is a person's: written by the admin.
@@ -138,7 +138,7 @@ impl Default for Config {
             launch: crate::settings::launch::Settings::default(),
             sandboxes: crate::settings::sandboxes::Settings::default(),
             hosts: std::collections::BTreeMap::new(),
-            vms: vendetta_vm::settings::VmSettings::default(),
+            vms: vendetta_provision::vm_settings::VmSettings::default(),
             instances: Instances::default(),
             person: None,
             people: crate::settings::person::Limits::default(),

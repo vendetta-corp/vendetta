@@ -12,13 +12,14 @@
 
 use anyhow::{Context, Result, bail};
 use std::{path::PathBuf, time::Duration};
+use vendetta_provision::vm_settings as settings;
 use vendetta_vm::{
     budget::Budget,
     disk,
     guest::{self, Dial, Hello},
     image::{self, Images},
     layout::Layout,
-    seed, settings, volume,
+    seed, volume,
 };
 
 fn main() {

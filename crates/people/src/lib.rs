@@ -5,8 +5,10 @@
 
 pub mod claude_login;
 pub mod claude_proxy;
+pub mod credentials;
 pub mod git_proxy;
 pub mod hosts;
+pub mod identity;
 pub mod login_bridge;
 pub mod people;
 pub mod proxies;

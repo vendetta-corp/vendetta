@@ -150,7 +150,7 @@ more at once than the sockets hold.
   It keeps the coordinator's word on the Master's worker in `master.json`;
   `master_place` reads it (again whenever it or the enrollment changes), and
   `master_start::project` holds no Master on a worker that does not run it.
-- `base::identity`: the worker's keys, `coordinator/identity.pk8` (Ed25519) and
+- `people::identity`: the worker's keys, `coordinator/identity.pk8` (Ed25519) and
   `seal.key` (X25519), 0600, made on first use: the one identity that join registers
   and releases are signed with.
 

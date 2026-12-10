@@ -78,7 +78,7 @@ pub fn program(named: Option<&str>, names: &[&str]) -> PathBuf {
     }
     names
         .iter()
-        .find_map(|name| vendetta_provision::find_on_path(name))
+        .find_map(|name| crate::find_on_path(name))
         .unwrap_or_else(|| PathBuf::from(names.first().copied().unwrap_or_default()))
 }
 

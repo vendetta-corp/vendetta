@@ -8,10 +8,10 @@
 //! it, which re-wraps the key. Under a `refresh:NAME` lease, only its holder
 //! pushes, with its epoch.
 
-use crate::base::credentials::{held, me, mine, records, value};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{sync::Mutex, time::Duration};
+use vendetta_people::credentials::{held, me, mine, records, value};
 use vendetta_protocol::Event;
 use vendetta_protocol::rpc::people as wire;
 use vendetta_protocol::rpc::ui;
@@ -140,7 +140,7 @@ fn fetch(name: &str) -> Result<bool> {
         return Ok(false);
     }
     // Kept only once it opens: a record this worker cannot read is no update.
-    sealed.open(&me, &crate::base::identity::seal_secret()?)?;
+    sealed.open(&me, &vendetta_people::identity::seal_secret()?)?;
     keep(&sealed)?;
     Ok(true)
 }
@@ -235,7 +235,11 @@ pub fn approve(name: &str, worker: &str) -> Result<wire::CredentialPushed> {
     if current.keys.contains_key(&id) {
         bail!("{worker} holds {name} already");
     }
-    let next = current.rewrapped(&me, &crate::base::identity::seal_secret()?, (&id, &public))?;
+    let next = current.rewrapped(
+        &me,
+        &vendetta_people::identity::seal_secret()?,
+        (&id, &public),
+    )?;
     push(&next, None)
 }
 

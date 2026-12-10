@@ -328,7 +328,7 @@ fn linked(
                     web_push_key,
                 } => {
                     if let Err(error) =
-                        crate::base::app_devices::take(&devices, &revoked, web_push_key)
+                        vendetta_coordinator::app_devices::take(&devices, &revoked, web_push_key)
                     {
                         eprintln!("Coordinator: the app's devices: {error:#}");
                     }
@@ -385,10 +385,11 @@ fn linked(
             }
             // This worker's own devices, whenever they change: the
             // coordinator adopts them.
-            let now =
-                crate::base::app_devices::stamp(&vendetta_protocol::notifications_directory());
+            let now = vendetta_coordinator::app_devices::stamp(
+                &vendetta_protocol::notifications_directory(),
+            );
             if now != devices_told {
-                if let Some((devices, web_push)) = crate::base::app_devices::own() {
+                if let Some((devices, web_push)) = vendetta_coordinator::app_devices::own() {
                     link.send(&Line::Other(Own::Paired { devices, web_push }))?;
                 }
                 devices_told = now;
@@ -549,8 +550,8 @@ fn lease_call(link: &Arc<crate::coordinator::link::Link>, call: vendetta_protoco
 /// identity and its X25519 sealing key, made at its first join and kept.
 fn keys() -> Result<(String, String)> {
     Ok((
-        crate::base::identity::public(&crate::base::identity::key()?),
-        crate::base::identity::seal_public()?,
+        vendetta_people::identity::public(&vendetta_people::identity::key()?),
+        vendetta_people::identity::seal_public()?,
     ))
 }
 

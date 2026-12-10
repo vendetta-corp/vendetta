@@ -20,6 +20,7 @@ use std::{
     process::Command,
     time::{Duration, Instant},
 };
+use vendetta_provision::vm_settings::{VmSettings, bytes};
 use vendetta_provision::{
     Argv, Call, Container, ImageInfo, Provisioner, Ran, Request, Spec, Stats, Status, Terminal,
     Volume, bounded,
@@ -34,7 +35,6 @@ use vendetta_vm::{
     image::{self, Base, Images},
     layout::Layout,
     seed::{self, Seed, SeedVolume},
-    settings::{VmSettings, bytes},
     support, volume,
 };
 use virsh::Virsh;

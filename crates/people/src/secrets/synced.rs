@@ -61,7 +61,7 @@ pub fn search(args: &SearchArgs) -> SearchResult {
         .is_none_or(|vaults| vaults.iter().any(|vault| vault == VAULT));
     let query = args.query.to_lowercase();
     let items = if wanted {
-        crate::base::credentials::held()
+        crate::credentials::held()
             .into_iter()
             .filter(|name| name.contains(&query))
             .take(args.limit)
@@ -80,10 +80,7 @@ fn named(vault: &str, name: &str, field: &str) -> Result<String> {
             "a synced credential is synced://synced/NAME",
         ));
     }
-    if !crate::base::credentials::held()
-        .iter()
-        .any(|held| held == name)
-    {
+    if !crate::credentials::held().iter().any(|held| held == name) {
         return Err(coded(
             ErrorCode::NotFound,
             "no such credential is synced to this worker",
@@ -106,7 +103,7 @@ pub fn describe(reference: &SecretRef) -> Result<Described> {
 
 pub fn reveal(args: &RevealArgs) -> Result<SecretValue> {
     let name = named(&args.vault, &args.item, &args.field)?;
-    let Some(value) = crate::base::credentials::value(&name)? else {
+    let Some(value) = crate::credentials::value(&name)? else {
         return Err(coded(
             ErrorCode::NotFound,
             "no such credential is synced to this worker",

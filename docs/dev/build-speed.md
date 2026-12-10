@@ -148,7 +148,7 @@ edge gone), then cut crates. The bottom layer is `crates/base/src/` (`core` clas
    < coordinator (coordinator, update) < the binary. What a layer asks of the ones above is a
    trait it names, which `vendetta-projects` answers and `main` registers
    (`projects::above::install`): `agents::above`, `people::above`. Moved down: the harness registry and its fixture
-   (`base::harnesses`), places, app devices, project identity, the install index and fetch
+   (`base::harnesses`), project identity, the install index and fetch
    (`base::install`), coordinator.toml (`base::settings::coordinator_file`); `tools::shared`
    → `people::sharing::reported`, `plugins::tailnet` → `people::tailnet`; the worker's own UI
    loop to `worker::own_ui`; `vendetta coordinator join|leave` run from `main`. A unit test

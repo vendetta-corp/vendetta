@@ -670,7 +670,7 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
     };
     // Another worker's place goes there; this worker's own, and its
     // sandboxes', stay here (`coordinator/places.rs`).
-    let workers = crate::base::places::worker_names(
+    let workers = vendetta_projects::places::worker_names(
         crate::projects::registry::fleet_places()
             .iter()
             .map(|place| place.place.as_str()),
@@ -678,7 +678,7 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
     // This worker's own name, or `NAME/SANDBOX`: its host or that sandbox,
     // as it names them itself.
     let me = crate::projects::registry::me();
-    if let (head, there) = crate::base::places::split(&place)
+    if let (head, there) = vendetta_projects::places::split(&place)
         && !me.is_empty()
         && head == me
     {
@@ -686,17 +686,18 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         own["place"] = json!(there);
         return control.call_inner("create_agent", own).map(Some);
     }
-    let (worker, rest) = match crate::base::places::parse(&place, |name| workers.contains(name)) {
-        crate::base::places::Place::Worker { worker, place } => (worker, place),
-        crate::base::places::Place::Own(own)
-            if own == vendetta_protocol::rpc::projects::HOST
-                || crate::people::sandboxes::link::links()
-                    .is_some_and(|links| links.get(own).is_some()) =>
-        {
-            return Ok(None);
-        }
-        crate::base::places::Place::Own(other) => crate::base::places::split(other),
-    };
+    let (worker, rest) =
+        match vendetta_projects::places::parse(&place, |name| workers.contains(name)) {
+            vendetta_projects::places::Place::Worker { worker, place } => (worker, place),
+            vendetta_projects::places::Place::Own(own)
+                if own == vendetta_protocol::rpc::projects::HOST
+                    || crate::people::sandboxes::link::links()
+                        .is_some_and(|links| links.get(own).is_some()) =>
+            {
+                return Ok(None);
+            }
+            vendetta_projects::places::Place::Own(other) => vendetta_projects::places::split(other),
+        };
     // The owner's, or a manager's for its team: the agent joins it, muted,
     // as one the manager starts on its own worker does.
     let caller = control.creator();

@@ -44,7 +44,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
 
 - `crates/secrets/src/sealed.rs`: the sealed record, the box, and the value's encryption.
 - `coordinator::credentials`: the coordinator's `credentials/` and its link calls.
-- `base::credentials`: the copies sealed to this worker and opening one;
+- `people::credentials`: the copies sealed to this worker and opening one;
   `src/worker/credentials.rs`: a worker's copies, fetching what is newer, sync, approve,
   list, and forget; `src/control/methods/credentials.rs` the owner's methods;
   `secrets::synced` the `synced` provider.

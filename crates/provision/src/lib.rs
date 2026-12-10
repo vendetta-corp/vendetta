@@ -7,6 +7,7 @@
 //! may answer as `host REQUEST`.
 
 pub mod host;
+pub mod vm_settings;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
