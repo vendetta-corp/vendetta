@@ -204,12 +204,12 @@ listen = "{relay_socket}"
             sent = owner.call('send_message', {'id': agent['id'], 'text': 'Reply with the fixture text.'})
             assert 'error' not in sent and not sent.get('rejected'), f'{sent}\n{seen_of(agent)}'
 
-            # Its whole transcript: the session begins with this turn.
+            # From its start: the session begins with this turn.
             last = {}
 
             def replied():
                 try:
-                    read = owner.call('read_agent_messages', {'id': agent['id']})
+                    read = owner.call('read_agent_messages', {'id': agent['id'], 'since_start': True})
                 except AssertionError as error:
                     last['read'] = str(error)
                     return None
