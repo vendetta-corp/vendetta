@@ -143,7 +143,9 @@ def build_image(tag, target, binaries):
             shutil.copy(sandbox_build.SANDBOX_BIN / name, context / name)
         for binary in binaries:
             shutil.copy(binary, context / binary.name)
-        subprocess.run(['podman', 'build', '-q', '--target', target, '--build-arg', 'BINARIES=context',
+        stages = [arg for stage in ('binaries', 'guest-binaries', 'host-binaries')
+                  for arg in ('--build-context', f'{stage}={context}')]
+        subprocess.run(['podman', 'build', '-q', '--target', target, *stages,
                         '-t', tag, str(context)], check=True, stdout=subprocess.DEVNULL)
     finally:
         shutil.rmtree(context)

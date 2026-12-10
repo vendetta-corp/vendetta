@@ -361,7 +361,7 @@ tracks that call it.
 - **Delivered** (what B, C, and D use):
   - Images: `--target guest` and `--target host`; a build with no target is still the
     sandbox (its stage is now named `sandbox`, and the last stage is `FROM sandbox`). A
-    `BINARIES=context` build of `guest` needs `vendetta-guest` in the context, `host` also
+    local build of `guest` (its context named as the binaries stages) needs `vendetta-guest` in the context, `host` also
     `vendetta-provision-podman` (D's `context_files`). CI publishes
     `vendetta-sandbox-guest:latest` and `vendetta-sandbox-host:latest` beside
     `vendetta-sandbox:latest` (one GitHub Actions job each).
