@@ -86,7 +86,7 @@ test("a page's reply from full size sends it, keeps the page open, and leaves th
   const frame = page.frameLocator("dialog iframe");
   await expect(frame.getByRole("button", { name: "Top right" })).toBeVisible();
   // The page's own script, at the end of its body, defines what the button calls.
-  await expect.poll(() => page.locator("dialog iframe").evaluate((el) => (el as HTMLIFrameElement).contentDocument?.readyState ?? "")).toBe("complete");
+  await expect.poll(() => frame.locator("html").evaluate(() => document.readyState)).toBe("complete");
   expect((await page.locator("dialog iframe").boundingBox())!.height).toBeGreaterThan(400);
   await frame.getByRole("button", { name: "Top right" }).click();
   const panel = page.getByRole("dialog").getByRole("region", { name: "Sent from this page" });

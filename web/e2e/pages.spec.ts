@@ -115,6 +115,8 @@ test("the viewer shows what a page sent, then the agent's work and reply, and op
   const viewer = page.getByRole("dialog", { name: "Training log" });
   const frame = viewer.frameLocator("iframe");
   await expect(frame.getByText("No sets yet")).toBeVisible();
+  // The page's own script, at the end of its body, defines what its buttons call.
+  await expect.poll(() => frame.locator("html").evaluate(() => document.readyState)).toBe("complete");
   await frame.getByRole("button", { name: "Log set" }).click();
   await expect(frame.getByRole("status")).toHaveText("Saved");
   await frame.getByRole("button", { name: "Send to coach" }).click();

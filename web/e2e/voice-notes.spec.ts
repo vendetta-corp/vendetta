@@ -20,7 +20,7 @@ test("records a voice note by holding, and gets its transcription", async ({ pag
   await expect(page.getByRole("status", { name: "Recording" })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(".lock-hint")).toBeVisible();
   // A second of audio.
-  await expect(page.getByRole("status", { name: "Recording" }).locator(".recording__time")).toHaveText(/^0:0[1-9]$/);
+  await expect(page.getByRole("status", { name: "Recording" }).locator(".recording__time")).toHaveText(/^0:0[2-9]$/);
   await page.mouse.up();
   const sent = page.locator(".message--owner .audio");
   await expect(sent).toBeVisible();
@@ -40,7 +40,7 @@ test("sends a voice note to a chat from the list without opening it", async ({ p
   // The row's own button: the overview's Ready list, once it arrives, has one for the same chat.
   await row(page, "Checkout copy").getByRole("button", { name: "Voice note to Checkout copy" }).click();
   await expect(dialog.getByRole("button", { name: "Send" })).toBeEnabled();
-  await expect(dialog.locator(".recording__time")).toHaveText(/^0:0[1-9]$/);
+  await expect(dialog.locator(".recording__time")).toHaveText(/^0:0[2-9]$/);
   await dialog.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText("Voice note sent to Checkout copy")).toBeVisible();
   expect(page.url()).not.toContain("#/topic/");
@@ -63,7 +63,7 @@ test("locks a recording by sliding up, then sends it", async ({ page }) => {
   await page.mouse.move(x, y - 90, { steps: 5 });
   await page.mouse.up();
   await expect(page.getByRole("button", { name: "Delete recording" })).toBeVisible();
-  await expect(page.getByRole("status", { name: "Recording" }).locator(".recording__time")).toHaveText(/^0:0[1-9]$/);
+  await expect(page.getByRole("status", { name: "Recording" }).locator(".recording__time")).toHaveText(/^0:0[2-9]$/);
   await page.getByRole("button", { name: "Send voice message" }).click();
   await expect(page.locator(".message--owner .audio")).toBeVisible();
 });
@@ -168,7 +168,7 @@ test("no time left shows until the last minute of the limit", async ({ page }) =
   await mic.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Delete recording" })).toBeVisible();
-  await expect(page.getByRole("status", { name: "Recording" }).locator(".recording__time")).toHaveText(/^0:0[1-9]$/);
+  await expect(page.getByRole("status", { name: "Recording" }).locator(".recording__time")).toHaveText(/^0:0[2-9]$/);
   await expect(page.getByRole("status", { name: "Recording" }).getByRole("timer")).toHaveCount(0);
   await page.getByRole("button", { name: "Delete recording" }).click();
 });
@@ -259,7 +259,7 @@ test("leaving a chat while recording keeps the voice note there unsent", async (
   // From the keyboard it records hands-free.
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Delete recording" })).toBeVisible();
-  await expect(page.getByRole("status", { name: "Recording" }).locator(".recording__time")).toHaveText(/^0:0[1-9]$/);
+  await expect(page.getByRole("status", { name: "Recording" }).locator(".recording__time")).toHaveText(/^0:0[2-9]$/);
   await row(page, "Checkout copy").click();
   await expect(page.locator(".toast")).toHaveText("The voice note waits unsent in Product photos");
   await row(page, "Product photos").click();
@@ -276,7 +276,7 @@ test("a voice note from the list closed without Send or Delete waits unsent in i
   await row(page, "Checkout copy").getByRole("button", { name: "Voice note to Checkout copy" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("button", { name: "Send" })).toBeEnabled();
-  await expect(dialog.locator(".recording__time")).toHaveText(/^0:0[1-9]$/);
+  await expect(dialog.locator(".recording__time")).toHaveText(/^0:0[2-9]$/);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(page.locator(".toast")).toHaveText("The voice note waits unsent in Checkout copy");
@@ -332,7 +332,7 @@ test.describe("on a phone", () => {
   await expect(page.getByRole("status", { name: "Recording" })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole("button", { name: "Delete recording" })).toBeVisible();
     // Still recording once the finger is off.
-    await expect(page.getByRole("status", { name: "Recording" }).locator(".recording__time")).toHaveText(/^0:0[1-9]$/);
+    await expect(page.getByRole("status", { name: "Recording" }).locator(".recording__time")).toHaveText(/^0:0[2-9]$/);
     await page.getByRole("button", { name: "Send voice message" }).tap();
     await expect(page.locator(".message--owner .audio")).toBeVisible();
     await expect(page.getByRole("status", { name: "Recording" })).toHaveCount(0);
@@ -345,7 +345,7 @@ test("with the mouse, a slide up locks while the microphone is still starting, a
   await slideUpToLock(page, "mouse");
   await expect(page.getByRole("button", { name: "Delete recording" })).toBeVisible();
   // Still recording once the button is let go.
-  await expect(page.getByRole("status", { name: "Recording" }).locator(".recording__time")).toHaveText(/^0:0[1-9]$/);
+  await expect(page.getByRole("status", { name: "Recording" }).locator(".recording__time")).toHaveText(/^0:0[2-9]$/);
   await page.getByRole("button", { name: "Send voice message" }).click();
   await expect(page.locator(".message--owner .audio")).toBeVisible();
 });

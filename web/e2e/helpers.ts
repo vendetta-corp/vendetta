@@ -89,9 +89,9 @@ export async function inFlight(topic: string, tools: { name: string; detail?: st
   expect(response.ok).toBe(true);
 }
 
-/** Holds the microphone until the recording's clock reads `ms`'s whole seconds (a voice note needs one), then lets go. */
+/** Holds the microphone until the recording's clock reads at least `ms` (whole seconds, up; a voice note needs one), then lets go. */
 export async function holdToRecord(page: Page, ms = 1200) {
-  const seconds = Math.max(1, Math.floor(ms / 1000));
+  const seconds = Math.max(1, Math.ceil(ms / 1000));
   const mic = page.getByRole("button", { name: "Record a voice message" });
   const box = (await mic.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
