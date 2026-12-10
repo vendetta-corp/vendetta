@@ -227,6 +227,7 @@ impl Transport for Discord {
             deletes_unconfirmed: true,
             stop_guards_state: false,
             retries_voice: true,
+            takes_files: true,
             ..Capabilities::default()
         }
     }
@@ -574,6 +575,118 @@ impl Transport for Discord {
                         && response["flags"].as_u64().unwrap_or(0) & components::FLAG != 0
                         && components::text_content(&response) == expected_caption,
                     "Discord image attachment receipt unconfirmed; not retried"
+                );
+                return Ok(());
+            }
+        }
+    }
+
+    fn pin_media(
+        &mut self,
+        _destination: &Destination,
+        anchor: &str,
+        kind: vendetta_media::video::Linked,
+        path: &std::path::Path,
+    ) -> std::result::Result<vendetta_chat_router::app_wire::BlobRef, vendetta_media::video::Refusal>
+    {
+        self.reply_files.pin(anchor, kind, path)
+    }
+
+    fn send_media(
+        &mut self,
+        destination: &Destination,
+        anchor: &str,
+        media: &vendetta_chat_router::Attached,
+    ) -> Result<()> {
+        let file = self.reply_files.read(anchor, &media.blob)?;
+        let channel = self.pin(destination, false)?;
+        // Discord keeps only these characters of an upload's name.
+        let filename: String = file
+            .name
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+                    ch
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let mut children = Vec::new();
+        let label = media.label.as_str();
+        if !label.is_empty() && label != file.name && valid_content(label) {
+            let parts = rendering::render(label, Format::Plain);
+            if let Some(part) = parts.first().filter(|_| parts.len() == 1) {
+                children.extend(
+                    self.payload(part, false)?["components"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default(),
+                );
+            }
+        }
+        children.push(json!({"type": 13, "file": {"url": format!("attachment://{filename}")}}));
+        let mut payload = components::message(children).payload;
+        payload["attachments"] = json!([{"id": 0, "filename": filename}]);
+        self.quiet(&mut payload, &channel);
+        let payload = serde_json::to_string(&payload)?;
+        let boundary = format!("vendetta-file-{:016x}", RandomState::new().hash_one(0_u8));
+        ensure!(
+            !file
+                .bytes
+                .windows(boundary.len())
+                .any(|part| part == boundary.as_bytes())
+                && !payload.contains(&boundary),
+            "Discord file multipart delimiter collision"
+        );
+        let prefix = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n{payload}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"{filename}\"\r\nContent-Type: {}\r\n\r\n",
+            file.mime
+        );
+        let suffix = format!("\r\n--{boundary}--\r\n");
+        let deadline = Instant::now() + FILE_TIMEOUT;
+        let mut retried = None;
+        loop {
+            check_stop(&self.stop)?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            ensure!(
+                !remaining.is_zero(),
+                "Discord file upload deadline exceeded"
+            );
+            let request = self
+                .agent
+                .post(format!("{}/channels/{channel}/messages", self.endpoint()))
+                .header("Authorization", format!("Bot {}", self.token))
+                .header(
+                    "Content-Type",
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .header(
+                    "Content-Length",
+                    (prefix.len() + file.bytes.len() + suffix.len()).to_string(),
+                )
+                .config()
+                .timeout_global(Some(remaining));
+            let mut body = prefix
+                .as_bytes()
+                .chain(file.bytes.as_slice())
+                .chain(suffix.as_bytes());
+            if let Some(response) = self.response_with_retry(
+                request.build().send(ureq::SendBody::from_reader(&mut body)),
+                &mut retried,
+                deadline,
+            )? {
+                self.check_message(&response, &channel, None)?;
+                let attached = response["attachments"]
+                    .as_array()
+                    .is_some_and(|attachments| {
+                        attachments.len() == 1
+                            && attachments[0]["filename"].as_str() == Some(filename.as_str())
+                            && attachments[0]["size"].as_u64() == Some(file.bytes.len() as u64)
+                    });
+                ensure!(
+                    attached,
+                    "Discord file attachment receipt unconfirmed; not retried"
                 );
                 return Ok(());
             }

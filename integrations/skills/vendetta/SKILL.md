@@ -50,9 +50,9 @@ phone.
 This holds for Claude Code, OMP, Codex, and Antigravity, whose transcripts Vendetta reads.
 Other agents reach the owner as a snapshot of this terminal.
 
-## Images, videos, and audio
+## Images, videos, audio, and files
 
-In Claude Code, OMP, Codex, and Antigravity, put a local image, video, or audio file in your
+In Claude Code, OMP, Codex, and Antigravity, put a local image, video, audio file, or document in your
 final reply as a Markdown image or link, with an absolute path or a `file://`
 URL. Vendetta attaches it to the chat:
 
@@ -60,6 +60,7 @@ URL. Vendetta attaches it to the chat:
 ![Dashboard after the fix](/tmp/dashboard.png)
 [The new intro](/home/me/site/out/intro.mp4)
 [Soft whoosh](/home/me/site/sfx/whoosh-1.wav)
+[Meeting plan](/home/me/docs/Intro-Meeting-Plan.pdf)
 ```
 
 - Images: PNG, JPEG, or WebP, at most 10 per reply and 8 MiB each.
@@ -83,6 +84,11 @@ URL. Vendetta attaches it to the chat:
   Name them after the video: `intro.narration.srt`, `intro.onscreen.srt`,
   `intro.narration.bg.srt`. UTF-8 SRT or WebVTT, cues in time order, at most 6
   per video; `ffmpeg -i intro.narration.srt intro.narration.vtt` converts.
+- Files: PDF, ZIP, DOCX, XLSX, PPTX, ODT/ODS/ODP, EPUB, DOC/XLS/PPT, GZ/TGZ, 7Z,
+  TAR, RTF, CSV, TXT, or MD, by absolute path or `file://` only (a relative link
+  stays a link), at most 10 per reply, 64 MiB each in the app, 20 MiB on Telegram,
+  10 MiB on Discord. Each arrives as a document the owner opens or saves. Link the
+  file itself, not a picture of it; its contents must match its extension.
 - Vendetta keeps a copy of what you sent, so rewrite the file freely: the
   message keeps showing what the owner first saw.
 - Only the final reply counts, not commentary. A path inside a code span or

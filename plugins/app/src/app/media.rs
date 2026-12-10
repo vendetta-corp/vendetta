@@ -161,8 +161,9 @@ impl App {
         let topic = Self::check(&state, destination)?;
         let id = state.next_id().to_string();
         let audio = media.blob.mime.starts_with("audio/");
+        let video = media.blob.mime.starts_with("video/");
         // The link's text, when it says more than the file's name.
-        let label = if audio
+        let label = if !video
             && !media.label.is_empty()
             && media.blob.file_name.as_deref() != Some(media.label.as_str())
         {
@@ -175,7 +176,11 @@ impl App {
             topic,
             Sender::Agent,
             crate::app_devices::now_ms(),
-            if audio { Kind::Audio } else { Kind::Video },
+            match (audio, video) {
+                (true, _) => Kind::Audio,
+                (_, true) => Kind::Video,
+                _ => Kind::Document,
+            },
             label,
         );
         message.same.push(wire::media_key(anchor, &media.blob.id));

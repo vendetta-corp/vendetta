@@ -270,6 +270,11 @@ pub struct Harness {
     pub reject_answer: bool,
     pub answer_receipt: Option<Value>,
     pub sent_images: Vec<(Destination, Vec<u8>, Option<String>)>,
+    /// Linked documents attach, as on a chat service, up to 1 KiB each.
+    pub takes_files: bool,
+    pub linked_files: Option<crate::linked_files::LinkedFiles>,
+    /// Documents sent: their name, bytes, and link's text.
+    pub sent_files: Vec<(String, Vec<u8>, String)>,
     pub callbacks: Vec<(String, String)>,
     /// The texts of `callbacks` that said a press did nothing.
     pub refusals: Vec<String>,
@@ -451,6 +456,7 @@ impl Transport for FakeTransport {
             shows_from_memory: state.shows_from_memory,
             question_cards: state.question_cards,
             approval_buttons: state.approval_buttons,
+            takes_files: state.takes_files,
             ..Capabilities::default()
         }
     }
@@ -980,6 +986,36 @@ impl Transport for FakeTransport {
             .cloned()
             .context("Unknown fixture voice")?;
         vendetta_transcription::Audio::from_bytes(bytes)
+    }
+    fn pin_media(
+        &mut self,
+        _destination: &Destination,
+        anchor: &str,
+        kind: vendetta_media::video::Linked,
+        path: &std::path::Path,
+    ) -> std::result::Result<crate::app_wire::BlobRef, vendetta_media::video::Refusal> {
+        let mut harness = self.0.lock();
+        harness
+            .linked_files
+            .get_or_insert_with(|| crate::linked_files::LinkedFiles::new(1024))
+            .pin(anchor, kind, path)
+    }
+    fn send_media(
+        &mut self,
+        _destination: &Destination,
+        anchor: &str,
+        media: &crate::Attached,
+    ) -> Result<()> {
+        let mut harness = self.0.lock();
+        let file = harness
+            .linked_files
+            .as_ref()
+            .context("nothing pinned")?
+            .read(anchor, &media.blob)?;
+        harness
+            .sent_files
+            .push((file.name, file.bytes, media.label.clone()));
+        Ok(())
     }
     fn send_image(
         &mut self,

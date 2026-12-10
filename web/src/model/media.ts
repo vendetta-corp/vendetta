@@ -586,3 +586,33 @@ export async function saveMedia(blob: Blob, sources: StreamSources): Promise<boo
   link.remove();
   return true;
 }
+
+/** Whether the browser shows this file itself: PDFs, in its viewer. */
+export function opensInBrowser(blob: Blob): boolean {
+  return blob.mime === "application/pdf";
+}
+
+/**
+ * Opens a kept document in a new tab from its bytes, typed as it is: the media URL
+ * always downloads. The tab opens at once, inside the press, so no popup blocker stops it.
+ */
+export async function openDocument(blob: Blob, sources: StreamSources): Promise<boolean> {
+  const tab = window.open("", "_blank");
+  try {
+    const kept = await sources.kept?.(blob);
+    const url = kept ?? (await grantUrl(blob, sources));
+    if (!url) throw new Error("unavailable");
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const bytes = await response.arrayBuffer();
+    const local = URL.createObjectURL(new globalThis.Blob([bytes], { type: blob.mime }));
+    if (tab) tab.location.href = local;
+    else window.open(local, "_blank");
+    // The tab has loaded it by then; the bytes go with the last reference.
+    setTimeout(() => URL.revokeObjectURL(local), 60_000);
+    return true;
+  } catch {
+    tab?.close();
+    return false;
+  }
+}

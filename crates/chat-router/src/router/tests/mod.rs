@@ -48,6 +48,7 @@ mod project_groups;
 mod providers;
 mod question_menus;
 mod quoting;
+mod reply_files;
 mod resuming;
 mod retirement;
 mod sandbox_agents;

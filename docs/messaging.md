@@ -202,6 +202,11 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
 - Discord takes one image per message and no other files.
 - **Images from agents**: final-answer images, tool screenshots, and local image
   links are sent to the topic.
+- **Files from agents**: a final reply's links to local PDFs, archives, office
+  documents, and text files (`.pdf`, `.zip`, `.docx`, `.csv`, `.txt`, `.md`, and the
+  like; absolute paths or `file://`, at most 10 a reply) come as documents after
+  its text: up to 20 MiB on Telegram, 10 MiB on Discord, 64 MiB in the app. One that
+  is larger, or not what its name says, stays a link with a line saying why.
 - **Voice**: with transcription enabled, a voice note becomes a prompt. After the
   agent accepts it, the transcript is posted back. Replying to a voice note includes
   its transcript as context. A note longer than the plugin's `voice.max_seconds`

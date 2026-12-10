@@ -521,6 +521,11 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
     public var isMedia: Bool { isImage || isVideo }
     /// An agent's audio file Vendetta keeps, not a voice note or spoken reply.
     public var isAudioFile: Bool { mime.hasPrefix("audio/") && id.hasPrefix("m-") }
+    /// A file Vendetta keeps that is not a photo, video, audio file, page,
+    /// or track: a document an agent's reply linked or the owner uploaded.
+    public var isKeptDocument: Bool {
+        id.hasPrefix("m-") && !isMedia && !mime.hasPrefix("audio/") && !isPage && mime != "text/vtt"
+    }
     /// What marks can go on: a photo, a video, or an audio file.
     public var isMarkable: Bool { blobIsMarkable(mime: mime, id: id) }
     /// Listed but no longer kept by Vendetta.

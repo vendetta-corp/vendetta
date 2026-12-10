@@ -738,6 +738,10 @@ struct MessageContent: View {
             ForEach(message.blobs.filter(\.isAudioFile)) { blob in
                 AudioFileRow(blob: blob, label: "", message: message)
             }
+            // And its documents, each opening in Quick Look.
+            ForEach(message.blobs.filter(\.isKeptDocument)) { blob in
+                DocumentBubble(blob: blob)
+            }
             if let marks = message.marks, !marks.isEmpty { MarkedReply(message: message, marks: marks) }
             if let marks = message.pageMarks, !marks.isEmpty { PageMarksReply(marks: marks) }
             // Interactive pages the agent linked travel with its reply.

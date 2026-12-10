@@ -664,6 +664,9 @@ impl Store {
         kind: video::Linked,
     ) -> Result<Staged, Refusal> {
         let (mut file, before) = video::open(source)?;
+        if kind == video::Linked::File && before.len() > vendetta_media::file::MAX_FILE_BYTES {
+            return Err(Refusal::FileTooLarge);
+        }
         let suffix = crate::random_bytes::<8>().map_err(|_| Refusal::Unreadable)?;
         let staged = Staged {
             temporary: directory.join(format!(".pin-{}.tmp", hex(&suffix))),
@@ -724,13 +727,21 @@ impl Store {
         output
             .seek(SeekFrom::Start(0))
             .map_err(|_| Refusal::Unreadable)?;
-        let probed = video::probe_linked(kind, &mut output, total).map_err(|_| match kind {
-            video::Linked::Video | video::Linked::Subtitles => Refusal::Unsupported,
-            video::Linked::Audio => Refusal::UnsupportedAudio,
-        })?;
         let mut staged = staged;
         staged.sha = hex(&digest.finalize());
         staged.meta.size = total;
+        if kind == video::Linked::File {
+            staged.meta.mime = vendetta_media::file::probe(source, &mut output, total)
+                .map_err(|_| Refusal::UnsupportedFile)?
+                .into();
+            return Ok(staged);
+        }
+        let probed = video::probe_linked(kind, &mut output, total).map_err(|_| match kind {
+            video::Linked::Video | video::Linked::Subtitles | video::Linked::File => {
+                Refusal::Unsupported
+            }
+            video::Linked::Audio => Refusal::UnsupportedAudio,
+        })?;
         match probed {
             video::Probed::Video(info) => {
                 staged.meta.mime = info.mime.into();
@@ -1282,6 +1293,42 @@ mod tests {
         );
         // Nothing staged is left behind.
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn keeps_a_linked_document_only_when_it_is_what_its_name_says() {
+        use vendetta_media::video::Linked;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("media");
+        let mut store = Store::open(root.clone()).unwrap();
+        let pdf = dir.path().join("Intro-Meeting-Plan.pdf");
+        fs::write(&pdf, b"%PDF-1.7\n1 0 obj\n").unwrap();
+        let staged = Store::stage_media(&root, &pdf, Linked::File).unwrap();
+        let id = store.commit(staged, Some("7")).unwrap();
+        let reference = store.blob_ref(&id).unwrap();
+        assert_eq!(reference.mime, "application/pdf");
+        assert_eq!(reference.size, 17);
+        assert_eq!(
+            reference.file_name.as_deref(),
+            Some("Intro-Meeting-Plan.pdf")
+        );
+        assert_eq!((reference.width, reference.duration_ms), (None, None));
+        // A page named as a PDF stays a link.
+        let fake = dir.path().join("page.pdf");
+        fs::write(&fake, b"<html><script>").unwrap();
+        assert_eq!(
+            Store::stage_media(&root, &fake, Linked::File).err(),
+            Some(Refusal::UnsupportedFile)
+        );
+        // Past the bound, nothing is copied.
+        let big = dir.path().join("big.txt");
+        let file = File::create(&big).unwrap();
+        file.set_len(vendetta_media::file::MAX_FILE_BYTES + 1)
+            .unwrap();
+        assert_eq!(
+            Store::stage_media(&root, &big, Linked::File).err(),
+            Some(Refusal::FileTooLarge)
+        );
     }
 
     #[test]

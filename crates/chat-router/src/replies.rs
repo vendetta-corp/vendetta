@@ -28,7 +28,7 @@ pub(crate) fn load(
         .collect()
 }
 
-/// The local images, videos, audio files, and subtitle files a final reply links, resolved against the
+/// The local images, videos, audio files, subtitle files, and documents a final reply links, resolved against the
 /// agent's working directory, images first, for history copies. Artifact
 /// (`local://`) images are left out: their session root is not known here.
 pub(crate) fn reply_files(text: &str, cwd: &Path) -> Vec<PathBuf> {
@@ -62,6 +62,7 @@ pub(crate) fn reply_files(text: &str, cwd: &Path) -> Vec<PathBuf> {
         (Linked::Video, vendetta_media::video::MAX_VIDEOS),
         (Linked::Audio, vendetta_media::video::MAX_AUDIO),
         (Linked::Subtitles, vendetta_media::subtitles::MAX_LINKS),
+        (Linked::File, vendetta_media::file::MAX_FILES),
     ]
     .into_iter()
     .filter(|(kind, bound)| over(*kind, *bound))
@@ -140,6 +141,15 @@ mod tests {
         assert_eq!(
             files(&format!("{}{}", links(17, "vtt"), links(1, "mov"))),
             [PathBuf::from("/w/0.mov")]
+        );
+        // Documents too, linked absolutely; a relative one stays text.
+        assert_eq!(
+            files(&format!("{}[r](rel.pdf)", links(10, "pdf"))).len(),
+            10
+        );
+        assert_eq!(
+            files(&format!("{}{}", links(11, "pdf"), links(1, "mp4"))),
+            [PathBuf::from("/w/0.mp4")]
         );
     }
 

@@ -769,6 +769,19 @@ gives `soft`), else empty. Only a reply's first audio message makes a push
 gallery. A `speech` message is something else: the agent's reply read aloud, an
 in-memory blob fetched with `fetch`, `duration` in seconds.
 
+Other files linked by an absolute path or `file://` (never a relative one) come
+as a `document` message each, in link order with the reply's videos and audio:
+`.pdf`, `.zip`, `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.epub`,
+`.doc`, `.xls`, `.ppt`, `.gz`, `.tgz`, `.7z`, `.tar`, `.rtf`, `.csv`, `.txt`,
+or `.md`, at most 10 per reply, each up to 64 MiB (a reply's media 1 GiB together).
+Its one blob is `{id,mime,size,file_name}`, `mime` by its extension
+(`application/pdf`, `text/csv`, …), kept only when its first bytes are what that
+extension says (a PDF's `%PDF-`, a ZIP's `PK`, UTF-8 text); one that is not, or is
+too large, stays a link with a line saying why. The message's `text` is the link's
+text when that says more than the name, else empty. Its URL always answers as a
+download, as an owner's document's does; clients open a PDF from its bytes in
+their own viewer.
+
 `.srt` and `.vtt` links in the same reply are a video's tracks: each goes with
 the video whose name it starts with (`intro.narration.srt` with `intro.mp4`), or
 the reply's only video, and is listed on that video's blob as `subtitles`,
@@ -785,7 +798,7 @@ escaped) that `media` grants and the URL serves as `text/vtt; charset=utf-8`;
 `cues` is 0 once the copy is gone.
 
 The server keeps every photo the app shows, the agent's and the owner's, every
-video and audio file, and the owner's voice notes and spoken marks' clips, as a
+video, audio file, and document, and the owner's voice notes and spoken marks' clips, as a
 private copy named by its SHA-256 (2 GiB and 512 files in all,
 the oldest removed first). Their blob IDs, `m-` and 32 hex digits, survive
 restarts, and always show what the message first showed, whatever happens to
@@ -794,11 +807,11 @@ voice notes, never an agent's audio file. A removed copy is gone, never replaced
 by another. `fetch` serves `m-` images and `v-` recordings whole; videos and audio
 are streamed.
 
-A history copy of a final reply carries its photos, videos, and audio as `blobs` on that
+A history copy of a final reply carries its photos, videos, audio, and documents as `blobs` on that
 Markdown message: the copies its live delivery kept, or, for a reply never
 delivered live, its files as they are when first seen. A removed copy is listed
-with `size: 0`; clients show it unavailable. Each live `image`, `video`, and
-`audio` message of a reply has one content key in `same`, `r` and 16 hex digits, which
+with `size: 0`; clients show it unavailable. Each live `image`, `video`,
+`audio`, and `document` message of a reply has one content key in `same`, `r` and 16 hex digits, which
 its reply's history copy also carries: a client holding the reply's live
 messages drops the history copy, as with any shared key, so no photo or video
 shows twice or goes missing.
