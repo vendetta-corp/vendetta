@@ -244,7 +244,7 @@ listen = "{relay_socket}"
             wait(lambda: '/v1internal:loadCodeAssist' in [r['path'] for r in agy.seen],
                  lambda: f'agy on the bridge: {seen_of(agent)}', timeout=WAIT_S)
             assert all(r['authorization'] == f'Bearer {agy.AGY_TOKEN}' for r in agy.seen), agy.seen
-            wait(lambda: any(a['id'] == agent['id'] and a['state'] == 'input' for a in sandbox_agents(owner)),
+            wait(lambda: 'Choose your color scheme' in pane(agent),
                  lambda: f'agy\'s first-run prompt: {seen_of(agent)}', timeout=WAIT_S)
             sent = owner.call('send_message', {'id': agent['id'], 'text': 'Reply with the fixture text.'})
             assert sent.get('reason') == 'terminal_prompt', f'{sent}\n{seen_of(agent)}'
