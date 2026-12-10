@@ -17,7 +17,7 @@
 //! in that worker's own target's folder only ([`socket`]).
 
 use super::serve::Coordinator;
-pub(crate) use crate::base::link::wire::{File, Folder};
+pub use crate::base::link::wire::{File, Folder};
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 use serde_json::{Value, json};

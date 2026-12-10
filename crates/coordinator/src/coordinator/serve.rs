@@ -32,7 +32,7 @@ use vendetta_protocol::{
 /// How long a new connection has to say its first line.
 const FIRST_LINE: Duration = Duration::from_secs(10);
 /// How often a link's loop looks up from its socket while nothing comes.
-pub(crate) const TICK: Duration = Duration::from_millis(500);
+pub const TICK: Duration = Duration::from_millis(500);
 /// A client that reads nothing this long loses its connection.
 const WRITE_DEADLINE: Duration = Duration::from_secs(5);
 /// Control connections at once.

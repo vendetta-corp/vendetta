@@ -7,21 +7,21 @@ use anyhow::{Context, Result, bail, ensure};
 use std::path::{Component, Path, PathBuf};
 
 /// Names the install's prefix instead of `~/.local`, as tests do.
-pub(crate) const PREFIX_ENV: &str = "VENDETTA_INSTALL_PREFIX";
-const LIST: &str = include_str!("../../integrations/binaries.txt");
+pub const PREFIX_ENV: &str = "VENDETTA_INSTALL_PREFIX";
+const LIST: &str = include_str!("../../../../integrations/binaries.txt");
 /// A release's paths of the data folder start with this.
 const DATA: &str = "share/vendetta/";
 
-pub(crate) struct Layout {
-    pub(crate) bin: PathBuf,
+pub struct Layout {
+    pub bin: PathBuf,
     /// `share/vendetta`'s place: the prefix's, else `$XDG_DATA_HOME/vendetta`.
-    pub(crate) data: PathBuf,
+    pub data: PathBuf,
     /// Releases unpacked, the current one's name, and what a rollback restores.
-    pub(crate) releases: PathBuf,
+    pub releases: PathBuf,
 }
 
 impl Layout {
-    pub(crate) fn new() -> Result<Self> {
+    pub fn new() -> Result<Self> {
         if let Some(prefix) = std::env::var_os(PREFIX_ENV).filter(|prefix| !prefix.is_empty()) {
             let prefix = PathBuf::from(prefix);
             ensure!(
@@ -47,7 +47,7 @@ impl Layout {
     }
 
     /// Where a unit (`bin/NAME`, `share/vendetta/PATH`) is installed.
-    pub(crate) fn target(&self, unit: &str) -> PathBuf {
+    pub fn target(&self, unit: &str) -> PathBuf {
         match unit.strip_prefix(DATA) {
             Some(rest) => self.data.join(rest),
             None => self.bin.join(unit.strip_prefix("bin/").unwrap_or(unit)),
@@ -56,18 +56,18 @@ impl Layout {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Entry {
+pub struct Entry {
     /// `bin/NAME` or `share/vendetta/PATH`.
-    pub(crate) unit: String,
+    pub unit: String,
     /// A folder, replaced whole.
-    pub(crate) folder: bool,
+    pub folder: bool,
     /// Runs `NAME install` once placed.
-    pub(crate) install: bool,
-    pub(crate) optional: bool,
+    pub install: bool,
+    pub optional: bool,
 }
 
 /// The list's entries, in the order they are placed.
-pub(crate) fn entries() -> Vec<Entry> {
+pub fn entries() -> Vec<Entry> {
     parse(LIST).expect("integrations/binaries.txt is valid")
 }
 
@@ -117,7 +117,7 @@ fn parse(text: &str) -> Result<Vec<Entry>> {
 }
 
 /// A relative path of plain components only.
-pub(crate) fn plain(path: &str) -> bool {
+pub fn plain(path: &str) -> bool {
     !path.is_empty()
         && !path.contains('\\')
         && Path::new(path)
@@ -128,7 +128,7 @@ pub(crate) fn plain(path: &str) -> bool {
 /// The unit a release's file belongs to: the listed folder holding it, or
 /// `bin/NAME`, an executable, listed or not: a newer release may carry one
 /// this build's list does not know. `None` for a path no unit holds.
-pub(crate) fn unit_of(entries: &[Entry], path: &str) -> Option<Entry> {
+pub fn unit_of(entries: &[Entry], path: &str) -> Option<Entry> {
     if !plain(path) {
         return None;
     }
@@ -158,7 +158,7 @@ pub(crate) fn unit_of(entries: &[Entry], path: &str) -> Option<Entry> {
 }
 
 /// The platform a release runs on, as `x86_64-linux`.
-pub(crate) fn platform() -> String {
+pub fn platform() -> String {
     format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
 }
 

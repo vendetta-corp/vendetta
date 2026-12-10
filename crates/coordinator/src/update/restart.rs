@@ -36,7 +36,7 @@ struct Service {
 }
 
 /// What ran before an update.
-pub(crate) struct Before {
+pub struct Before {
     config: Option<PathBuf>,
     tmux_socket: PathBuf,
     scheduler: Option<Service>,
@@ -48,7 +48,7 @@ fn up(state: &str) -> bool {
     !matches!(state, "starting" | "unavailable")
 }
 
-pub(crate) fn before(config: Option<&Path>) -> Result<Before> {
+pub fn before(config: Option<&Path>) -> Result<Before> {
     let settings = crate::config::Config::load(config.map(Path::to_path_buf))?;
     let tmux_socket = settings.tmux_socket();
     let scheduler = scheduler_pid(&tmux_socket)?.map(|pid| service(pid, "schedule"));
@@ -138,7 +138,7 @@ fn arguments(pid: u32) -> (Option<PathBuf>, Option<PathBuf>) {
 }
 
 /// The installed `vendetta` runs at all, before anything is restarted on it.
-pub(crate) fn check_binary(layout: &Layout) -> Result<()> {
+pub fn check_binary(layout: &Layout) -> Result<()> {
     let vendetta = layout.bin.join("vendetta");
     let mut child = std::process::Command::new(&vendetta)
         .arg("--version")
@@ -163,7 +163,7 @@ pub(crate) fn check_binary(layout: &Layout) -> Result<()> {
 }
 
 /// Restarts the scheduler, then the worker, each only if it ran before.
-pub(crate) fn restart(layout: &Layout, before: &Before) -> Result<()> {
+pub fn restart(layout: &Layout, before: &Before) -> Result<()> {
     if let Some(scheduler) = &before.scheduler {
         match &scheduler.manager {
             Some(manager) => restart_unit(manager)?,
@@ -330,7 +330,7 @@ fn start(layout: &Layout, before: &Before, service: &Service, name: &str) -> Res
 }
 
 /// Waits until everything that ran before runs healthy on the install.
-pub(crate) fn healthy(layout: &Layout, before: &Before) -> Result<()> {
+pub fn healthy(layout: &Layout, before: &Before) -> Result<()> {
     let expected = crate::people::sharing::build_of(&layout.bin.join("vendetta"));
     let deadline = Instant::now() + vendetta_protocol::timer("UPDATE_HEALTH", HEALTH);
     loop {

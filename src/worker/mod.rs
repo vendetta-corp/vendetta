@@ -20,3 +20,6 @@ pub(crate) mod relay;
 
 #[cfg(test)]
 mod team_choice_tests;
+
+#[cfg(test)]
+mod link_tests;

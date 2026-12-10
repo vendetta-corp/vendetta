@@ -139,7 +139,7 @@ note = "The chooser's Chats in an owned tmux server: pairs through the worker's 
 
 [[test]]
 run = "python3 tests/tmux_chats_fleet.py"
-paths = ["apps/tui/src/chat/session.rs", "apps/tui/src/chat/list.rs", "apps/tui/src/ui/chat_panel.rs", "apps/tui/src/sandboxes_ui.rs", "src/coordinator/status.rs", "src/coordinator/mod.rs", "plugins/app/src/app_server/coordinator.rs", "tests/tmux_chats_fleet.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["apps/tui/src/chat/session.rs", "apps/tui/src/chat/list.rs", "apps/tui/src/ui/chat_panel.rs", "apps/tui/src/sandboxes_ui.rs", "crates/coordinator/src/coordinator/status.rs", "crates/coordinator/src/coordinator/mod.rs", "plugins/app/src/app_server/coordinator.rs", "tests/tmux_chats_fleet.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
 note = "The chooser in a linked worker's tmux, on the coordinator's app: A's app_url, and B's chat listed with its worker, opened, and sent to once; B's agent's read-only screen in the switcher's preview, and Alt+v to its chat."
 
@@ -210,43 +210,43 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/coordinator_teams.py"
-paths = ["crates/agents/src/agents/shared.rs", "src/coordinator/shared.rs", "src/coordinator/serve.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/agents/src/agents/teams.rs", "crates/agents/src/agents/mutes.rs", "crates/agents/src/agents/kept.rs", "crates/agents/src/agents/relay.rs", "src/control/methods/teams.rs", "crates/projects/src/scheduling/dispatch.rs", "plugins/webhooks/**", "tests/coordinator_teams.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/teams.rs", "crates/projects/src/projects/handle.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["crates/agents/src/agents/shared.rs", "crates/coordinator/src/coordinator/shared.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/agents/src/agents/teams.rs", "crates/agents/src/agents/mutes.rs", "crates/agents/src/agents/kept.rs", "crates/agents/src/agents/relay.rs", "src/control/methods/teams.rs", "crates/projects/src/scheduling/dispatch.rs", "plugins/webhooks/**", "tests/coordinator_teams.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/teams.rs", "crates/projects/src/projects/handle.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
 note = "An owned coordinator and two owned workers with fixture agents: a manager on A starts a member on B, its turn reaches the manager as a team update, a webhook on A runs a schedule for the manager while the fleet lists B's member, a mute on B shows on A, and with the coordinator down reads work and changes are refused."
 
 [[test]]
 run = "python3 tests/team_restarts.py"
-paths = ["crates/agents/src/agents/shared.rs", "src/coordinator/shared.rs", "src/coordinator/serve.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "crates/agents/src/agents/teams.rs", "crates/agents/src/agents/mutes.rs", "crates/agents/src/agents/kept.rs", "crates/agents/src/agents/deletion.rs", "src/control/methods.rs", "src/control/methods/agents.rs", "tests/team_relay.py", "tests/team_restarts.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/base/src/link/**"]
+paths = ["crates/agents/src/agents/shared.rs", "crates/coordinator/src/coordinator/shared.rs", "crates/coordinator/src/coordinator/serve.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "crates/agents/src/agents/teams.rs", "crates/agents/src/agents/mutes.rs", "crates/agents/src/agents/kept.rs", "crates/agents/src/agents/deletion.rs", "src/control/methods.rs", "src/control/methods/agents.rs", "tests/team_relay.py", "tests/team_restarts.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/base/src/link/**"]
 before = ["itest"]
 note = "An owned coordinator and two owned workers with fixture agents: a team across both survives a worker changing teams and mutes from files behind the coordinator's copy, the manager's and a member's processes starting again (the member adopted while it reads unknown), and the worker restarting."
 
 [[test]]
 run = "python3 tests/coordinator_master.py"
-paths = ["src/coordinator/master.rs", "src/coordinator/serve.rs", "src/coordinator/route.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/agents/src/agents/master_start.rs", "crates/agents/src/agents/command_feed.rs", "src/control/methods/launch.rs", "src/control/methods/desktop.rs", "src/control/methods/agents.rs", "tests/coordinator_master.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["crates/coordinator/src/coordinator/master.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/route.rs", "crates/coordinator/src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/agents/src/agents/master_start.rs", "crates/agents/src/agents/command_feed.rs", "src/control/methods/launch.rs", "src/control/methods/desktop.rs", "src/control/methods/agents.rs", "tests/coordinator_master.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
 note = "An owned coordinator and two owned workers with their own tmux servers and the fixture Master: only the master worker starts one, start_master from B reaches A, the coordinator down leaves B with none, and master_worker moves it."
 
 [[test]]
 run = "python3 tests/coordinator_projects.py"
-paths = ["crates/base/src/places.rs", "src/coordinator/projects.rs", "src/coordinator/serve.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/projects/src/projects/**", "src/control/methods/projects.rs", "crates/protocol/src/rpc/projects.rs", "crates/protocol/src/rpc/coordinator.rs", "crates/projects/src/workflows/resolve.rs", "tests/coordinator_projects.py", "crates/base/src/link/**"]
+paths = ["crates/base/src/places.rs", "crates/coordinator/src/coordinator/projects.rs", "crates/coordinator/src/coordinator/serve.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/projects/src/projects/**", "src/control/methods/projects.rs", "crates/protocol/src/rpc/projects.rs", "crates/protocol/src/rpc/coordinator.rs", "crates/projects/src/workflows/resolve.rs", "tests/coordinator_projects.py", "crates/base/src/link/**"]
 before = ["itest"]
 note = "An owned coordinator and two owned workers with checkouts of one fixture repository: one record with both checkouts, a launch from A on place b starting on B, a declared agent with on = { place = \"b\" } placed on B and kept there across A's restart, the file's workflow reaching B's agents, and the coordinator down refusing project_set and trust while a new checkout reaches B on relink."
 
 [[test]]
 run = "python3 tests/coordinator_fleet_places.py"
-paths = ["src/worker/fleet.rs", "src/coordinator/route.rs", "src/control/methods/resources.rs", "crates/projects/src/projects/registry.rs", "crates/projects/src/projects/placing.rs", "crates/protocol/src/rpc/projects.rs", "crates/tmux/src/managed.rs", "tests/coordinator_fleet_places.py", "crates/base/src/link/**"]
+paths = ["src/worker/fleet.rs", "crates/coordinator/src/coordinator/route.rs", "src/control/methods/resources.rs", "crates/projects/src/projects/registry.rs", "crates/projects/src/projects/placing.rs", "crates/protocol/src/rpc/projects.rs", "crates/tmux/src/managed.rs", "tests/coordinator_fleet_places.py", "crates/base/src/link/**"]
 before = ["itest"]
 note = "An owned coordinator, worker A with a checkout and worker mac with none: A offers mac as a place that clones first, a launch there clones and starts on mac, a second starts in the session the first made, and with mac stopped A still offers it refused worker_unreachable and fleet_resources lists it unreachable."
 
 [[test]]
 run = "python3 tests/coordinator_claude.py"
-paths = ["plugins/claude-proxy/src/token.rs", "plugins/claude-proxy/src/main.rs", "crates/people/src/claude_proxy.rs", "src/worker/credentials.rs", "crates/base/src/credentials.rs", "src/control/server.rs", "src/coordinator/credentials.rs", "tests/coordinator_claude.py", "tests/claude_proxy.py", "tests/coordinator.py", "crates/base/src/settings/claude.rs", "crates/base/src/peer.rs"]
+paths = ["plugins/claude-proxy/src/token.rs", "plugins/claude-proxy/src/main.rs", "crates/people/src/claude_proxy.rs", "src/worker/credentials.rs", "crates/base/src/credentials.rs", "src/control/server.rs", "crates/coordinator/src/coordinator/credentials.rs", "tests/coordinator_claude.py", "tests/claude_proxy.py", "tests/coordinator.py", "crates/base/src/settings/claude.rs", "crates/base/src/peer.rs"]
 before = ["itest"]
 note = "The Claude login synced through an owned coordinator to two owned workers, synthetic credentials and stand-in claudes only: unsynced nothing changes; synced, B forwards with A's token; A holding refresh:claude refreshes and pushes it back, B takes it and never refreshes; both joined to a fresh coordinator, B takes its version 1 over a later one sealed to its old id; no token in any state or log."
 
 [[test]]
 run = "python3 tests/coordinator_proxies.py"
-paths = ["src/coordinator/proxies.rs", "src/worker/proxies.rs", "crates/base/src/proxies.rs", "crates/base/src/link/**", "src/coordinator/serve.rs", "src/coordinator/route.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/git_proxy.rs", "src/control/server.rs", "crates/people/src/people/peers/serve.rs", "src/plugins.rs", "crates/plugins/src/supervision.rs", "crates/link/src/pipes.rs", "plugins/claude-proxy/src/main.rs", "plugins/claude-proxy/src/forward.rs", "plugins/git-proxy/src/main.rs", "crates/git-proxy/src/git.rs", "tests/coordinator_proxies.py", "tests/claude_proxy.py", "tests/git_proxy.py", "tests/coordinator.py", "tests/people.py", "crates/base/src/settings/claude.rs", "crates/base/src/settings/coordinator.rs", "crates/base/src/peer.rs", "crates/people/src/people/handle.rs", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["crates/coordinator/src/coordinator/proxies.rs", "src/worker/proxies.rs", "crates/base/src/proxies.rs", "crates/base/src/link/**", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/route.rs", "crates/coordinator/src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/git_proxy.rs", "src/control/server.rs", "crates/people/src/people/peers/serve.rs", "src/plugins.rs", "crates/plugins/src/supervision.rs", "crates/link/src/pipes.rs", "plugins/claude-proxy/src/main.rs", "plugins/claude-proxy/src/forward.rs", "plugins/git-proxy/src/main.rs", "crates/git-proxy/src/git.rs", "tests/coordinator_proxies.py", "tests/claude_proxy.py", "tests/git_proxy.py", "tests/coordinator.py", "tests/people.py", "crates/base/src/settings/claude.rs", "crates/base/src/settings/coordinator.rs", "crates/base/src/peer.rs", "crates/people/src/people/handle.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
 note = "The coordinator's Claude and git proxies on an owned coordinator and an owned worker with proxy tables of its own on other logins, synthetic logins and stand-ins only: alone it runs its own, joined they wait in standby; the worker serves claude.sock, git.sock, and a gitconfig, private; a request reaches the API with the coordinator's token; git clones and pushes through the included gitconfig; two people's sandboxes take the coordinator's Claude and git as the worker's sharing gives them (one with Git off); 120 requests past a pipe's window, 24 at once; the coordinator down ends connections at once and the relink carries them; leaving takes the sockets and its own proxies serve its people's sandboxes again; no token in the worker's state or a log. Prints CPU and memory."
 
@@ -266,39 +266,39 @@ note = "omp's Codex models on the coordinator's Codex login (#370): an owned coo
 
 [[test]]
 run = "python3 tests/codex_login.py"
-paths = ["src/worker/proxies.rs", "crates/base/src/proxies.rs", "src/worker/login_bridge.rs", "crates/people/src/claude_proxy.rs", "plugins/claude-proxy/src/codex/**", "plugins/claude-proxy/src/login_proxy.rs", "plugins/claude-proxy/src/main.rs", "src/coordinator/proxies.rs", "crates/agents/src/agents/launch.rs", "tests/codex_login.py", "crates/base/src/settings/claude.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
+paths = ["src/worker/proxies.rs", "crates/base/src/proxies.rs", "src/worker/login_bridge.rs", "crates/people/src/claude_proxy.rs", "plugins/claude-proxy/src/codex/**", "plugins/claude-proxy/src/login_proxy.rs", "plugins/claude-proxy/src/main.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/agents/src/agents/launch.rs", "tests/codex_login.py", "crates/base/src/settings/claude.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 needs = "codex"
 note = "Codex on the coordinator's ChatGPT login (#298): an owned coordinator with the real Claude proxy on a synthetic Codex login and a stand-in ChatGPT, an owned worker joined to it starting Codex through create_agent; codex.sock served beside claude.sock; the launch carries the bridge's placeholder and base URLs, no token; real Codex answers with the coordinator's token and account, never the placeholder, nothing off the allow list forwarded, no connect but loopback; the bridge refuses a stranger; on the host's own login Codex launches as before."
 
 [[test]]
 run = "python3 tests/agy_login.py"
-paths = ["src/worker/proxies.rs", "crates/base/src/proxies.rs", "src/worker/login_bridge.rs", "crates/people/src/claude_proxy.rs", "plugins/claude-proxy/src/agy/**", "plugins/claude-proxy/src/login_proxy.rs", "plugins/claude-proxy/src/main.rs", "plugins/harness-agy/src/cached.rs", "src/coordinator/proxies.rs", "crates/agents/src/agents/launch.rs", "tests/agy_login.py", "crates/base/src/settings/claude.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
+paths = ["src/worker/proxies.rs", "crates/base/src/proxies.rs", "src/worker/login_bridge.rs", "crates/people/src/claude_proxy.rs", "plugins/claude-proxy/src/agy/**", "plugins/claude-proxy/src/login_proxy.rs", "plugins/claude-proxy/src/main.rs", "plugins/harness-agy/src/cached.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/agents/src/agents/launch.rs", "tests/agy_login.py", "crates/base/src/settings/claude.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 needs = "agy, bwrap (it runs in its own mount and network namespace: agy's folders are empty stand-ins, the keyring unreachable, no network)"
 note = "agy on the coordinator's Antigravity login (#299): an owned coordinator with the real Claude proxy on a synthetic agy login and a stand-in Cloud Code, an owned worker joined to it starting agy through create_agent; agy.sock served beside claude.sock; the placeholder in agy's token file and Cloud Code on the bridge, no token; real agy answers with the coordinator's token, never the placeholder, nothing off the allow list forwarded; the bridge refuses a stranger; on the host's own login agy launches as before and the placeholder leaves its token file."
 
 [[test]]
 run = "python3 tests/shared_tools.py --coordinator"
-paths = ["src/coordinator/proxies.rs", "src/worker/proxies.rs", "crates/base/src/proxies.rs", "src/coordinator/serve.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "crates/people/src/claude_proxy.rs", "src/tools/**", "src/control/server.rs", "crates/people/src/people/sharing/**", "plugins/tools/src/mcp_bridge.rs", "plugins/tools/src/share/**", "plugins/tools/src/gateway/**", "plugins/tools/src/main.rs", "tests/shared_tools.py", "crates/base/src/settings/claude.rs", "crates/base/src/peer.rs", "crates/base/src/link/**", "crates/people/src/people/sharing/reported.rs"]
+paths = ["crates/coordinator/src/coordinator/proxies.rs", "src/worker/proxies.rs", "crates/base/src/proxies.rs", "crates/coordinator/src/coordinator/serve.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "crates/people/src/claude_proxy.rs", "src/tools/**", "src/control/server.rs", "crates/people/src/people/sharing/**", "plugins/tools/src/mcp_bridge.rs", "plugins/tools/src/share/**", "plugins/tools/src/gateway/**", "plugins/tools/src/main.rs", "tests/shared_tools.py", "crates/base/src/settings/claude.rs", "crates/base/src/peer.rs", "crates/base/src/link/**", "crates/people/src/people/sharing/reported.rs"]
 before = ["itest"]
 note = "tests/shared_tools.py with the proxy on an owned coordinator: the admin's worker joined, its own proxy in standby, every shared skill and MCP server check through the folders it mirrors."
 
 [[test]]
 run = "python3 tests/coordinator_credentials.py"
-paths = ["src/coordinator/credentials.rs", "src/coordinator/serve.rs", "src/coordinator/registry.rs", "src/worker/credentials.rs", "crates/base/src/credentials.rs", "crates/base/src/identity.rs", "src/control/methods/credentials.rs", "crates/secrets/src/sealed.rs", "crates/secrets/src/cli.rs", "tests/coordinator_credentials.py", "tests/coordinator.py", "crates/base/src/link/**"]
+paths = ["crates/coordinator/src/coordinator/credentials.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/registry.rs", "src/worker/credentials.rs", "crates/base/src/credentials.rs", "crates/base/src/identity.rs", "src/control/methods/credentials.rs", "crates/secrets/src/sealed.rs", "crates/secrets/src/cli.rs", "tests/coordinator_credentials.py", "tests/coordinator.py", "crates/base/src/link/**"]
 before = ["itest"]
 note = "Sealed credential sync on an owned coordinator and owned workers, fixture values only: it reaches A and B, the coordinator's state holds no plaintext, a later worker gets it once approved, a removed worker is left out of the next version, and a stale refresh epoch is refused."
 
 [[test]]
 run = "python3 tests/coordinator.py"
-paths = ["src/coordinator/**", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "crates/base/src/identity.rs", "src/worker/fleet.rs", "crates/people/src/people/remote.rs", "src/control/server.rs", "src/control/methods/coordinator.rs", "crates/protocol/src/rpc/coordinator.rs", "crates/link/**", "src/worker/notifications.rs", "crates/base/src/config.rs", "tests/coordinator.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/notifications.rs", "crates/base/src/settings/mod.rs", "crates/base/src/lib.rs", "crates/base/src/peer.rs", "crates/base/src/files.rs", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["crates/coordinator/src/coordinator/**", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "crates/base/src/identity.rs", "src/worker/fleet.rs", "crates/people/src/people/remote.rs", "src/control/server.rs", "src/control/methods/coordinator.rs", "crates/protocol/src/rpc/coordinator.rs", "crates/link/**", "src/worker/notifications.rs", "crates/base/src/config.rs", "tests/coordinator.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/notifications.rs", "crates/base/src/settings/mod.rs", "crates/base/src/lib.rs", "crates/base/src/peer.rs", "crates/base/src/files.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
 note = "One owned coordinator and owned workers: invite, join, link, another worker's agent listed and reached through the coordinator, kill, remove, leave, and a worker with no [coordinator] table that never dials."
 
 [[test]]
 run = "python3 tests/coordinator_sandboxes.py"
-paths = ["src/worker/fleet.rs", "src/coordinator/route.rs", "crates/people/src/people/sandboxes/route.rs", "crates/people/src/people/remote.rs", "tests/coordinator_sandboxes.py", "crates/people/src/people/handle.rs", "crates/people/src/people/above.rs", "src/worker/above.rs", "crates/base/src/link/**"]
+paths = ["src/worker/fleet.rs", "crates/coordinator/src/coordinator/route.rs", "crates/people/src/people/sandboxes/route.rs", "crates/people/src/people/remote.rs", "tests/coordinator_sandboxes.py", "crates/people/src/people/handle.rs", "crates/people/src/people/above.rs", "src/worker/above.rs", "crates/base/src/link/**"]
 before = ["itest", "sandbox"]
 needs = "Docker"
 exclusive = "container-runtime"
@@ -306,37 +306,37 @@ note = "A worker's sandbox agent, as another worker of an owned coordinator list
 
 [[test]]
 run = "python3 tests/coordinator_setup.py"
-paths = ["src/coordinator/setup.rs", "src/coordinator/mod.rs", "integrations/vendetta-coordinator.service", "integrations/dev.vendetta.coordinator.plist", "tests/coordinator_setup.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["crates/coordinator/src/coordinator/setup.rs", "crates/coordinator/src/coordinator/mod.rs", "integrations/vendetta-coordinator.service", "integrations/dev.vendetta.coordinator.plist", "tests/coordinator_setup.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
 note = "`coordinator setup` on owned config and state with a stand-in systemctl: the config it writes runs an owned coordinator, the unit placed, enabled, and restarted; refused without --force, replaced with it; no user manager starts nothing."
 
 [[test]]
 run = "python3 tests/coordinator_schedules.py"
-paths = ["crates/base/src/places.rs", "src/coordinator/schedules.rs", "src/coordinator/serve.rs", "src/coordinator/route.rs", "src/coordinator/leases.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/projects/src/scheduling.rs", "src/control/methods/schedules.rs", "crates/scheduler/src/lib.rs", "crates/schedule/src/lib.rs", "tests/coordinator_schedules.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["crates/base/src/places.rs", "crates/coordinator/src/coordinator/schedules.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/route.rs", "crates/coordinator/src/coordinator/leases.rs", "crates/coordinator/src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/projects/src/scheduling.rs", "src/control/methods/schedules.rs", "crates/scheduler/src/lib.rs", "crates/schedule/src/lib.rs", "tests/coordinator_schedules.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
 note = "An owned coordinator and two owned workers with their own schedulers and a stand-in omp: a project schedule placed on b fires once on B as its own host, again with the coordinator bounced before it is due (fired from B's cache, its claim told on relink, changes refused meanwhile), a claim from a non-target is refused lease_stale, a project schedule with no place fires on the Master's worker, and one by folder or for an exact conversation on the worker that made it."
 
 [[test]]
 run = "python3 tests/coordinator_webhooks.py"
-paths = ["src/coordinator/plugins.rs", "src/coordinator/serve.rs", "src/coordinator/route.rs", "src/coordinator/mod.rs", "src/worker/relay.rs", "src/worker/fleet.rs", "src/control/methods/schedules.rs", "src/control/server.rs", "plugins/webhooks/**", "crates/scheduler/src/lib.rs", "tests/coordinator_webhooks.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/peer.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["crates/coordinator/src/coordinator/plugins.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/route.rs", "crates/coordinator/src/coordinator/mod.rs", "src/worker/relay.rs", "src/worker/fleet.rs", "src/control/methods/schedules.rs", "src/control/server.rs", "plugins/webhooks/**", "crates/scheduler/src/lib.rs", "tests/coordinator_webhooks.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/peer.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
 note = "An owned coordinator running the webhooks plugin and two owned workers: a hook's wrong token is refused, the right one runs its schedule on B, the worker that holds it, never A; A's own hook for the same schedule still runs, on B; a vault reference in a coordinator hook is refused."
 
 [[test]]
 run = "python3 tests/coordinator_leases.py"
-paths = ["src/coordinator/leases.rs", "src/coordinator/serve.rs", "src/coordinator/registry.rs", "src/worker/leases.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/plugins.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "crates/protocol/src/rpc/coordinator.rs", "tests/coordinator_leases.py", "tests/coordinator.py", "crates/base/src/link/**"]
+paths = ["crates/coordinator/src/coordinator/leases.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/registry.rs", "src/worker/leases.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/plugins.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "crates/protocol/src/rpc/coordinator.rs", "tests/coordinator_leases.py", "tests/coordinator.py", "crates/base/src/link/**"]
 before = ["itest"]
 note = "Leases on an owned coordinator and two owned workers with scripted leased plugins: exactly one runs each job, a killed holder's jobs move after a TTL, a stopped coordinator stops the strict job and keeps the held one, and a stale epoch is refused."
 
 [[test]]
 run = "python3 tests/rollout.py"
-paths = ["src/coordinator/rollout.rs", "src/coordinator/serve.rs", "src/coordinator/mod.rs", "src/coordinator/registry.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "crates/base/src/identity.rs", "src/update/**", "crates/protocol/src/rpc/coordinator.rs", "tests/rollout.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/link/**", "src/worker/above.rs", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["crates/coordinator/src/coordinator/rollout.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/mod.rs", "crates/coordinator/src/coordinator/registry.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "crates/base/src/identity.rs", "crates/coordinator/src/update/**", "crates/protocol/src/rpc/coordinator.rs", "tests/rollout.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/link/**", "src/worker/above.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
 note = "An owned coordinator and two owned workers on their own installs: a good rollout, and one a worker fails, which rolls every one back."
 
 [[test]]
 run = "python3 tests/coordinator_apps.py"
-paths = ["src/coordinator/**", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "src/worker/relay.rs", "crates/base/src/app_devices.rs", "src/control/server.rs", "plugins/app/src/app_server/coordinator.rs", "plugins/app/src/app/reads.rs", "plugins/app/src/live_activity.rs", "plugins/ntfy/src/main.rs", "crates/plugins/src/lib.rs", "crates/link/**", "plugins/app/src/app/starting.rs", "plugins/app/src/app/topics.rs", "tests/coordinator_apps.py", "tests/coordinator.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/peer.rs", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["crates/coordinator/src/coordinator/**", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "src/worker/relay.rs", "crates/base/src/app_devices.rs", "src/control/server.rs", "plugins/app/src/app_server/coordinator.rs", "plugins/app/src/app/reads.rs", "plugins/app/src/live_activity.rs", "plugins/ntfy/src/main.rs", "crates/plugins/src/lib.rs", "crates/link/**", "plugins/app/src/app/starting.rs", "plugins/app/src/app/topics.rs", "tests/coordinator_apps.py", "tests/coordinator.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/peer.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
 note = "The coordinator's own app relayed to a worker: a device paired with it sees both workers' agents, prompts B's, uses its token directly on A, and gets one push for B's alert."
 
@@ -1341,7 +1341,7 @@ exclusive = true  # a 4 GB VM
 
 [[test]]
 run = "python3 tests/fleet_vm.py"
-paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/launch/**", "crates/base/src/places.rs", "src/coordinator/proxies.rs", "src/coordinator/tools.rs", "src/worker/proxies.rs", "crates/base/src/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/people/src/claude_proxy.rs"]
+paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/launch/**", "crates/base/src/places.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/coordinator/src/coordinator/tools.rs", "src/worker/proxies.rs", "crates/base/src/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/people/src/claude_proxy.rs"]
 before = ["itest"]
 needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages and Rust (skipped without the first three); Claude Code installed here, whose binary alone it copies in; a cache disk in ~/.cache/vendetta-tests kept between runs"
 exclusive = true  # an 8-CPU, 10 GB VM that builds Vendetta
@@ -1403,7 +1403,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/fleet_tools.py"
-paths = ["plugins/tools/**", "src/tools/**", "src/coordinator/tools.rs", "crates/base/src/link/**", "src/coordinator/serve.rs", "src/coordinator/proxies.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "crates/people/src/people/sharing/**", "crates/link/**", "crates/protocol/src/rpc/coordinator.rs", "tests/fleet_tools.py", "crates/people/src/people/sharing/reported.rs"]
+paths = ["plugins/tools/**", "src/tools/**", "crates/coordinator/src/coordinator/tools.rs", "crates/base/src/link/**", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/proxies.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "crates/people/src/people/sharing/**", "crates/link/**", "crates/protocol/src/rpc/coordinator.rs", "tests/fleet_tools.py", "crates/people/src/people/sharing/reported.rs"]
 before = ["itest"]
 
 [[test]]
@@ -1517,7 +1517,7 @@ note = "Visibility, requests, grants and scopes, YOLO, revoke, audit. PENDING fa
 
 [[test]]
 run = "python3 tests/coordinator_secrets.py"
-paths = ["src/coordinator/plugins.rs", "src/coordinator/serve.rs", "src/coordinator/proxies.rs", "src/worker/relay.rs", "crates/secrets/src/policy.rs", "crates/secrets/src/lib.rs", "crates/secrets/src/asks.rs", "plugins/ntfy/**", "plugins/webhooks/**", "tests/coordinator_secrets.py", "tests/secrets_world.py", "crates/base/src/link/**"]
+paths = ["crates/coordinator/src/coordinator/plugins.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/proxies.rs", "src/worker/relay.rs", "crates/secrets/src/policy.rs", "crates/secrets/src/lib.rs", "crates/secrets/src/asks.rs", "plugins/ntfy/**", "plugins/webhooks/**", "tests/coordinator_secrets.py", "tests/secrets_world.py", "crates/base/src/link/**"]
 before = ["itest"]
 note = "coordinator.toml's { secret } references: confirmed on the relay worker, on an agent's card, then read by the coordinator's ntfy."
 
@@ -1557,7 +1557,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/resources.py"
-paths = ["plugins/resources/**", "plugins/dashboard/src/resources.rs", "src/control/methods/resources.rs", "src/worker/fleet.rs", "src/coordinator/route.rs", "tests/resources.py", "crates/base/src/link/**"]
+paths = ["plugins/resources/**", "plugins/dashboard/src/resources.rs", "src/control/methods/resources.rs", "src/worker/fleet.rs", "crates/coordinator/src/coordinator/route.rs", "tests/resources.py", "crates/base/src/link/**"]
 before = ["itest"]
 note = "Agents by scope need systemd's user manager; skipped without."
 
@@ -1587,7 +1587,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/update.py"
-paths = ["src/update/**", "integrations/binaries.txt", "src/worker/notifications.rs", "crates/people/src/people/sharing/mod.rs", "crates/base/src/config.rs", "crates/scheduler/src/lib.rs", "crates/protocol/src/rpc/coordinator.rs", "tests/update.py", "crates/base/src/settings/notifications.rs", "crates/base/src/settings/mod.rs", "crates/base/src/lib.rs", "crates/base/src/files.rs", "src/worker/above.rs"]
+paths = ["crates/coordinator/src/update/**", "integrations/binaries.txt", "src/worker/notifications.rs", "crates/people/src/people/sharing/mod.rs", "crates/base/src/config.rs", "crates/scheduler/src/lib.rs", "crates/protocol/src/rpc/coordinator.rs", "tests/update.py", "crates/base/src/settings/notifications.rs", "crates/base/src/settings/mod.rs", "crates/base/src/lib.rs", "crates/base/src/files.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
@@ -1664,7 +1664,7 @@ note = "The build downloads the site's videos from R2 (website/README.md, \"Medi
 
 [[test]]
 run = "cd website/docs && VENDETTA_BIN=../../target/itest/vendetta bun scripts/commands.ts --check"
-paths = ["src/**/*.rs", "crates/{base,agents,people,projects}/src/**/*.rs", "crates/plugins/src/lib.rs", "apps/tui/src/**/*.rs", "plugins/{app,apps,diff,telegram,discord,claude-proxy,git-proxy}/src/**/*.rs", "website/docs/scripts/commands.ts", "website/docs/src/content/docs/running/commands.md"]
+paths = ["src/**/*.rs", "crates/{base,agents,people,projects,coordinator}/src/**/*.rs", "crates/plugins/src/lib.rs", "apps/tui/src/**/*.rs", "plugins/{app,apps,diff,telegram,discord,claude-proxy,git-proxy}/src/**/*.rs", "website/docs/scripts/commands.ts", "website/docs/src/content/docs/running/commands.md"]
 before = ["itest"]
 note = "Fails when running/commands.md differs from the binary's --help, in a world of its own with no worker: rerun the command without --check and commit the page."
 
@@ -1715,7 +1715,7 @@ dirs = "real"  # builds the guest image with rootless Podman
 
 [[test]]
 run = "python3 tests/coordinator_hosts.py"
-paths = ["src/coordinator/serve.rs", "src/coordinator/enroll.rs", "src/coordinator/registry.rs", "src/coordinator/credentials.rs", "src/coordinator/leases.rs", "crates/protocol/src/rpc/hosts.rs", "tests/coordinator_hosts.py", "tests/coordinator_credentials.py", "crates/base/src/link/**"]
+paths = ["crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/enroll.rs", "crates/coordinator/src/coordinator/registry.rs", "crates/coordinator/src/coordinator/credentials.rs", "crates/coordinator/src/coordinator/leases.rs", "crates/protocol/src/rpc/hosts.rs", "tests/coordinator_hosts.py", "tests/coordinator_credentials.py", "crates/base/src/link/**"]
 before = ["itest"]
 note = "Hosts on an owned coordinator and owned workers, fixture values only: a worker gets an invite over its link for its own host only, the host joins listed as its, only its maker removes it, and the host makes no hosts, holds no lease, and is never sealed a credential."
 
@@ -1745,7 +1745,7 @@ note = "As vms_sandbox.py --kind microvm, in a full VM of the libvirt session."
 
 [[test]]
 run = "python3 tests/vms_host.py --kind microvm"
-paths = ["crates/people/src/hosts/**", "src/coordinator/**", "src/control/methods/hosts.rs", "plugins/provision-microvm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_host.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["crates/people/src/hosts/**", "crates/coordinator/src/coordinator/**", "src/control/methods/hosts.rs", "plugins/provision-microvm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_host.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest", "sandbox"]
 needs = "/dev/kvm, cloud-hypervisor-static, ch-remote-static, passt, rootless Podman, a systemd user manager, a default route (skipped without them); builds the host image once"
 exclusive = "kvm"
@@ -1754,7 +1754,7 @@ note = "A host made as a micro VM on an owned coordinator on loopback, reached f
 
 [[test]]
 run = "python3 tests/vms_host.py --kind vm"
-paths = ["crates/people/src/hosts/**", "src/coordinator/**", "src/control/methods/hosts.rs", "plugins/provision-vm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_host.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["crates/people/src/hosts/**", "crates/coordinator/src/coordinator/**", "src/control/methods/hosts.rs", "plugins/provision-vm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_host.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest", "sandbox"]
 needs = "/dev/kvm, qemu, virsh with a libvirt session, passt, rootless Podman, a default route (skipped without them); builds the host image once"
 exclusive = "kvm"
@@ -1830,7 +1830,7 @@ note = "Fails when a generated reference or a skill's generated block is stale, 
 
 [[test]]
 run = "cargo test --locked -p vendetta --bin vendetta config_reference_is_current"
-paths = ["crates/base/src/config.rs", "src/config_keys.rs", "src/**/*.rs", "crates/{base,agents,people,projects}/src/**/*.rs", "crates/protocol/src/**/*.rs", "crates/vm/src/settings.rs", "docs/configuration-keys.md", "crates/base/src/settings/mod.rs", "crates/base/src/lib.rs"]
+paths = ["crates/base/src/config.rs", "src/config_keys.rs", "src/**/*.rs", "crates/{base,agents,people,projects,coordinator}/src/**/*.rs", "crates/protocol/src/**/*.rs", "crates/vm/src/settings.rs", "docs/configuration-keys.md", "crates/base/src/settings/mod.rs", "crates/base/src/lib.rs"]
 note = "Fails when docs/configuration-keys.md differs from the config types: UPDATE_SCHEMA=1 cargo test -p vendetta config_reference."
 
 [[test]]

@@ -7,14 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// The running worker as `vendetta update` restarts it.
-pub(crate) struct RunningWorker {
-    pub(crate) pid: u32,
-    pub(crate) ready: bool,
+pub struct RunningWorker {
+    pub pid: u32,
+    pub ready: bool,
     /// Each plugin's state.
-    pub(crate) plugins: BTreeMap<String, String>,
+    pub plugins: BTreeMap<String, String>,
 }
 
-pub(crate) trait Above: Send + Sync {
+pub trait Above: Send + Sync {
     /// Uploads the release in `folder` to the coordinator: its name there.
     fn upload(&self, config: Option<PathBuf>, folder: &Path) -> Result<String>;
     /// Fetches `revision` for this platform into `into`.
@@ -36,11 +36,11 @@ pub(crate) trait Above: Send + Sync {
 static ABOVE: OnceLock<&'static dyn Above> = OnceLock::new();
 
 /// Registers the worker: once, before an update asks it anything.
-pub(crate) fn install(above: &'static dyn Above) {
+pub fn install(above: &'static dyn Above) {
     let _ = ABOVE.set(above);
 }
 
 /// The worker, as an update asks it.
-pub(crate) fn above() -> &'static dyn Above {
+pub fn above() -> &'static dyn Above {
     *ABOVE.get().expect("the worker is installed at startup")
 }

@@ -17,15 +17,15 @@ const WAIT: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// What the sandboxes' job did after an update.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Sandboxes {
+pub struct Sandboxes {
     /// `started`, `running` (still, when the wait ended), `done`, `failed`,
     /// or `unreachable` (no worker answered to start it; it starts the job
     /// itself once it runs).
-    pub(crate) state: String,
+    pub state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) job: Option<String>,
+    pub job: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) error: Option<String>,
+    pub error: Option<String>,
 }
 
 /// Starts the worker's `sandboxes_update_all`, and with `wait` follows it to

@@ -9,7 +9,7 @@
 pub mod credentials;
 pub mod enroll;
 pub mod leases;
-pub(crate) use crate::base::link;
+pub use crate::base::link;
 pub mod master;
 pub mod plugins;
 pub mod projects;
@@ -24,8 +24,8 @@ pub mod shared;
 pub mod status;
 pub mod tools;
 
-pub(crate) use crate::base::link::wire::{Line, Own};
-pub(crate) use crate::base::settings::coordinator::endpoint;
+pub use crate::base::link::wire::{Line, Own};
+pub use crate::base::settings::coordinator::endpoint;
 use anyhow::{Context, Result};
 use std::{net::SocketAddr, path::PathBuf};
 
@@ -280,7 +280,7 @@ mod tests {
 }
 
 /// An invite's code as `join` was given it: `-` is the first line of `input`.
-pub(crate) fn invite_code(code: String, mut input: impl std::io::BufRead) -> Result<String> {
+pub fn invite_code(code: String, mut input: impl std::io::BufRead) -> Result<String> {
     if code != "-" {
         return Ok(code);
     }
@@ -303,6 +303,3 @@ mod invite_code_tests {
         assert!(super::invite_code("-".into(), &b"\n"[..]).is_err());
     }
 }
-
-#[cfg(test)]
-mod link_tests;

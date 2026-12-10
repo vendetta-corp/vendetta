@@ -27,7 +27,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
 
 ## Files
 
-- `src/coordinator/plugins.rs`: the coordinator's plugins (`[plugins.app|ntfy]`, and
+- `coordinator::plugins`: the coordinator's plugins (`[plugins.app|ntfy]`, and
   the proxies, `coordinator-proxies.md`), their
   state under `plugins/vendetta`, started once a first worker links; `pair`; the relay
   of the app's and ntfy's control connections; the app's devices: adopting a worker's,

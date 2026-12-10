@@ -59,7 +59,7 @@ These rules are the owner's (2026-11-29): change them only when asked.
 
 ## Files
 
-- `src/coordinator/proxies.rs`: what `coordinator.toml` runs (`offered`), the plugins'
+- `coordinator::proxies`: what `coordinator.toml` runs (`offered`), the plugins'
   calls (`answer`: targets, reports, own names, `service_call`, `people`, each from the
   workers), the wrapping, the socket a pipe joins (`socket`), and the folders each link
   tells its worker (`Told`, `proxy_folders`, scanned every second).

@@ -24,16 +24,16 @@ const MODES: u32 = 0o777;
 
 /// What the last apply or rollback did.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct Outcome {
-    pub(crate) revision: String,
+pub struct Outcome {
+    pub revision: String,
     /// `applied`, `rolled_back`, or `rollback_failed`.
-    pub(crate) state: String,
+    pub state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) error: Option<String>,
+    pub error: Option<String>,
     /// What the sandboxes' job did after it applied: their own outcome,
     /// which never rolls the update back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) sandboxes: Option<super::sandboxes::Sandboxes>,
+    pub sandboxes: Option<super::sandboxes::Sandboxes>,
 }
 
 /// What a rollback restores: the units an apply replaced, and those it added.
@@ -90,7 +90,7 @@ pub(super) fn apply(config: Option<PathBuf>, release: &Path) -> Result<()> {
 }
 
 /// What the last apply or rollback in this install did.
-pub(crate) fn last(layout: &layout::Layout) -> Option<Outcome> {
+pub fn last(layout: &layout::Layout) -> Option<Outcome> {
     serde_json::from_slice(&std::fs::read(layout.releases.join(LAST)).ok()?).ok()
 }
 
@@ -597,7 +597,7 @@ const COORDINATOR_ROLLBACK: &str = ".rollback-coordinator";
 /// A coordinator's own update: the release in `folder` checked against the
 /// keys of its enrolled workers, unpacked, and placed in its install (no
 /// harness installs: a coordinator runs no agents). It restarts itself after.
-pub(crate) fn coordinator_place(folder: &Path, keys: &[String]) -> Result<()> {
+pub fn coordinator_place(folder: &Path, keys: &[String]) -> Result<()> {
     let layout = layout::Layout::new()?;
     let (release, archive) = check(folder, keys, false)?;
     let revision = release.manifest.revision.clone().expect("checked");
@@ -617,7 +617,7 @@ pub(crate) fn coordinator_place(folder: &Path, keys: &[String]) -> Result<()> {
 }
 
 /// A coordinator's own rollback: what its update replaced, placed back.
-pub(crate) fn coordinator_restore() -> Result<()> {
+pub fn coordinator_restore() -> Result<()> {
     let layout = layout::Layout::new()?;
     if layout
         .releases

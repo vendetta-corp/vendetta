@@ -3,23 +3,23 @@
 //! update apply` installs one, restarts the scheduler and the worker on it, and
 //! returns to the previous install when they are not healthy.
 
-pub(crate) mod above;
+pub mod above;
 mod apply;
 
-pub(crate) mod layout;
+pub mod layout;
 mod publish;
 mod restart;
 mod sandboxes;
 
-pub(crate) use apply::{coordinator_place, coordinator_restore};
-pub(crate) use publish::valid_revision;
+pub use apply::{coordinator_place, coordinator_restore};
+pub use publish::valid_revision;
 
 use anyhow::Result;
 use clap::Subcommand;
 use std::path::{Path, PathBuf};
 
 #[derive(Subcommand)]
-pub(crate) enum Release {
+pub enum Release {
     /// Pack this install (`VENDETTA_INSTALL_PREFIX`, else ~/.local) as a
     /// release signed with this worker's identity key: into TO/REVISION-PLATFORM,
     /// or, without --to, up to this worker's coordinator.
@@ -39,7 +39,7 @@ pub(crate) enum Release {
 }
 
 #[derive(Subcommand)]
-pub(crate) enum Update {
+pub enum Update {
     /// Install a release from its folder: checked, placed, the scheduler and the
     /// worker restarted on it, and the previous install back if they are not healthy.
     #[command(group(clap::ArgGroup::new("from").required(true).args(["release", "revision"])))]
@@ -61,7 +61,7 @@ pub(crate) enum Update {
     },
 }
 
-pub(crate) fn release(config: Option<PathBuf>, command: Release) -> Result<()> {
+pub fn release(config: Option<PathBuf>, command: Release) -> Result<()> {
     match command {
         Release::Publish {
             to: Some(to),
@@ -99,7 +99,7 @@ pub(crate) fn release(config: Option<PathBuf>, command: Release) -> Result<()> {
     }
 }
 
-pub(crate) fn update(config: Option<PathBuf>, command: Update) -> Result<()> {
+pub fn update(config: Option<PathBuf>, command: Update) -> Result<()> {
     match command {
         Update::Apply {
             release: Some(release),
@@ -185,7 +185,7 @@ pub(crate) fn update(config: Option<PathBuf>, command: Update) -> Result<()> {
 }
 
 /// A file's SHA-256, lowercase hex, and its size.
-pub(crate) fn sha256_file(path: &Path) -> Result<(String, u64)> {
+pub fn sha256_file(path: &Path) -> Result<(String, u64)> {
     use anyhow::Context;
     use sha2::{Digest, Sha256};
     use std::io::Read;

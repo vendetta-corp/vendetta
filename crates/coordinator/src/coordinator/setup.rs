@@ -11,9 +11,9 @@ use std::{
 };
 
 const UNIT: &str = "vendetta-coordinator.service";
-const UNIT_TEXT: &str = include_str!("../../integrations/vendetta-coordinator.service");
+const UNIT_TEXT: &str = include_str!("../../../../integrations/vendetta-coordinator.service");
 const LABEL: &str = "dev.vendetta.coordinator";
-const PLIST_TEXT: &str = include_str!("../../integrations/dev.vendetta.coordinator.plist");
+const PLIST_TEXT: &str = include_str!("../../../../integrations/dev.vendetta.coordinator.plist");
 
 pub struct Setup {
     pub listen: SocketAddr,

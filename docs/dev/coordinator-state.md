@@ -26,7 +26,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
 
 ## Files
 
-- `src/coordinator/shared.rs`: teams and mutes (`teams.json`, `mutes.json`, each with
+- `coordinator::shared`: teams and mutes (`teams.json`, `mutes.json`, each with
   its version), `shared_set` against a base version (refused when it drops a team managed
   on another worker, or that team's members there; every drop logged) and `shared_merge`;
   `serve.rs` sends
@@ -42,7 +42,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
   sandbox's), for projects, `create_agent`, bindings, and schedules. A worker's own name
   (`NAME[/SANDBOX]`, as the apps relayed through it send) is its own place: `create_agent`
   starts there, and a `fleet_create` naming its caller goes back to it, its keys unwrapped.
-- `src/coordinator/schedules.rs`: `schedules.json`, every schedule with its target
+- `coordinator::schedules`: `schedules.json`, every schedule with its target
   (worker, epoch, its place there; epochs kept past removal), `commit` (all or none,
   each against the record it was made from), fenced `claim` (run fields only), and
   `retarget` each pass of `serve.rs`'s main loop; links get `schedules` on each version.
@@ -51,7 +51,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
   `cache` (an `unsynced` claim keeps its run fields; first time, records this worker's
   own), `sync_claims` on relink, `left` on leave. `scheduling` gives it the
   link, from a scheduler or CLI through `schedule_sync`; `run_schedule` of another worker's goes `fleet_schedule`.
-- `src/coordinator/projects.rs`: the records, trust, and declared agents' bindings by
+- `coordinator::projects`: the records, trust, and declared agents' bindings by
   project id (`projects_*`), answered as each caller names places. A sync drops the
   `local:` records no worker has a checkout of (`registry::unused`) that no trust, binding,
   or schedule names, and a record a sandbox of its own took over (`registry::taken_over`)

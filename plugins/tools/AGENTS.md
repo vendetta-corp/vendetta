@@ -40,7 +40,7 @@ not a coordinator runs the login.
   connection through `coordinator/tools.sock`, the provider's `tools/provide.sock`, skills
   handed over and kept in `tools/fleet/PROVIDER/`); `src/tools/fleet.rs` (the worker's
   `coordinator/tools.sock` and the coordinator's pipes joined to `tools/provide.sock`);
-  `src/coordinator/tools.rs` (the coordinator joining a worker's pipe to another worker's,
+  `coordinator::tools` (the coordinator joining a worker's pipe to another worker's,
   or to its own tools plugin's socket).
 - `src/tools/page.rs`: the MCP gateway page in Settings and the tool pickers, which the worker
   publishes and answers (`docs/dev/plugin-ui-tools.md`); `share/added.rs` serves the servers

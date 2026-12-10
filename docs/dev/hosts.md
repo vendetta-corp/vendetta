@@ -20,7 +20,7 @@ docs/dev/sandboxes.md and docs/dev/coordinator.md. The design is docs/dev/plans/
   `fleet_host`, which passes on `route::HOST_CALLS` only); `jobs {at}` likewise
   (`people/admin`).
 - On the coordinator: `coordinator_invite_for`, `coordinator_provisioned`,
-  `coordinator_remove_provisioned` (`src/coordinator/serve.rs` `hosts_call`, link calls
+  `coordinator_remove_provisioned` (`coordinator::serve` `hosts_call`, link calls
   only), `Record.provisioned_by` (`registry.rs`).
 
 ## Rules
@@ -46,7 +46,7 @@ docs/dev/sandboxes.md and docs/dev/coordinator.md. The design is docs/dev/plans/
 
 ## Tests
 
-Unit tests in `hosts::tests`, `made.rs`, and `src/coordinator/enroll.rs` (a host
+Unit tests in `hosts::tests`, `made.rs`, and `coordinator::enroll` (a host
 invited for a worker is marked its and contained); the provisioner's stdin in
 `crates/provision`. End to end: `tests/vms_host.py --kind vm|microvm` (`exclusive =
 "kvm"`): an owned coordinator on loopback, the host image built here, an agent on the host
