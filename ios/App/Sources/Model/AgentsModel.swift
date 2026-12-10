@@ -280,7 +280,8 @@ extension AppModel {
     /// with its new chat, which opens here and shows how the start goes; a
     /// refusal starts nothing. A manager starts with `members` as its team and
     /// is briefed with `task`. A model or effort left out is the provider's
-    /// own. A manager's `team` is what the agents it creates of its provider
+    /// own, and `logins` where it takes the logins named. A manager's `team`
+    /// is what the agents it creates of its provider
     /// run with; a part left out is the config's. An agent's `prompt` is its
     /// first message, shown in the chat at once and sent once it takes input,
     /// with `attachments`, photos and voice notes. An `ephemeral` one goes
@@ -289,7 +290,7 @@ extension AppModel {
     /// `place` when not its default.
     @discardableResult
     func startAgent(
-        in project: ProjectSession, place: String? = nil, provider: String?, pick: LaunchPick = LaunchPick(), manager: Bool = false,
+        in project: ProjectSession, place: String? = nil, provider: String?, pick: LaunchPick = LaunchPick(), logins: JSON? = nil, manager: Bool = false,
         members: [String] = [], task: String = "", team: LaunchPick = LaunchPick(), prompt: String = "",
         ephemeral: Bool = false, attachments: [OutgoingAttachment] = [], inTeam: String? = nil
     ) async -> Bool {
@@ -304,6 +305,8 @@ extension AppModel {
         if let provider { args["provider"] = .string(provider) }
         if let model = pick.model { args["model"] = .string(model) }
         if let effort = pick.effort { args["effort"] = .string(effort) }
+        // The logins picked other than their default; a sandbox's are its Sharing's.
+        if let logins, project.group == nil, !isSandboxProject(project.name) { args["logins"] = logins }
         let task = task.trimmingCharacters(in: .whitespacesAndNewlines)
         let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if !manager && !prompt.isEmpty { args["prompt"] = .string(prompt) }

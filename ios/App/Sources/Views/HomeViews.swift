@@ -508,6 +508,8 @@ struct NewAgentSheet: View {
     @State private var provider = ""
     /// The model and effort chosen; nil leaves the provider's own.
     @State private var pick = LaunchPick()
+    /// Where its logins come from, where picked other than the default.
+    @State private var logins: [WireLoginProvider: WireLoginSource] = [:]
     /// What a new manager's agents of its provider run with; nil leaves the config's.
     @State private var teamPick = LaunchPick()
     @State private var typingModel = false
@@ -800,6 +802,15 @@ struct NewAgentSheet: View {
                 }
             }
         }
+        if let choices, !inSandbox, !choices.choosableLogins.isEmpty {
+            layout {
+                ForEach(choices.choosableLogins, id: \.provider) { login in
+                    LoginChoice(login: login, id: "new-agent-login-\(login.provider.rawValue)", logins: $logins) { title, value, id, items in
+                        LaunchChoice(title: title, value: value, id: id) { items }
+                    }
+                }
+            }
+        }
     }
 
     /// A new manager's team model and effort for the provider chosen above,
@@ -1028,6 +1039,7 @@ struct NewAgentSheet: View {
         Task {
             let started = await model.startAgent(
                 in: session, place: session.name == chosen ? chosenPlace : nil, provider: provider(for: session), pick: pick,
+                logins: simple ? nil : model.launchOptions?.choices(for: provider).flatMap { $0.loginArgs(logins) },
                 prompt: simple ? first : "")
             guard starting == session.id else { return }
             starting = nil
@@ -1044,6 +1056,7 @@ struct NewAgentSheet: View {
         Task {
             let started = await model.startAgent(
                 in: session, place: session.name == chosen ? chosenPlace : nil, provider: provider(for: session), pick: pick,
+                logins: model.launchOptions?.choices(for: provider).flatMap { $0.loginArgs(logins) },
                 manager: true, members: team,
                 task: request, team: teamPick)
             guard starting == session.name else { return }
@@ -1053,6 +1066,25 @@ struct NewAgentSheet: View {
                 dismiss()
             }
         }
+    }
+}
+
+/// Where a new agent takes one login: This worker or Coordinator, its
+/// default marked, in the menu `menu` makes of its title, value, id, and items.
+struct LoginChoice<Menu: View>: View {
+    var login: WireLaunchLogin
+    var id: String
+    @Binding var logins: [WireLoginProvider: WireLoginSource]
+    var menu: (String, String, String, AnyView) -> Menu
+
+    var body: some View {
+        let chosen = Binding(get: { logins[login.provider] ?? login.default }, set: { logins[login.provider] = $0 })
+        menu("\(loginName(login.provider)) login", loginSourceName(chosen.wrappedValue), id, AnyView(
+            Picker("\(loginName(login.provider)) login", selection: chosen) {
+                ForEach([WireLoginSource.own, .coordinator], id: \.self) { source in
+                    Text(source == login.default ? "\(loginSourceName(source)) (default)" : loginSourceName(source)).tag(source)
+                }
+            }))
     }
 }
 

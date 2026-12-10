@@ -124,10 +124,12 @@ token = json.loads(slot.read_text())["token"]["access_token"] if slot.exists() e
 (temp / ("launch-" + str(pid))).write_text(json.dumps({{
     "env": {{n: os.environ.get(n) for n in names}}, "token": token}}))
 if os.environ.get("CLOUD_CODE_URL"):
-    done = subprocess.run([{agy!r}, "-p", "Reply with the fixture text."], stdin=subprocess.DEVNULL,
-                          capture_output=True, text=True, timeout=180)
-    (temp / ("out-" + str(pid))).write_text(json.dumps(dict(code=done.returncode, stdout=done.stdout,
-                                                             stderr=done.stderr[-6000:])))
+    done = subprocess.run([{agy!r}, "--model", "gemini-4-hydrogen-medium", "-p", "Reply with the fixture text."],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
+    log = pathlib.Path.home() / ".gemini/antigravity-cli/cli.log"
+    (temp / ("out-" + str(pid))).write_text(json.dumps(dict(
+        code=done.returncode, stdout=done.stdout, stderr=done.stderr[-6000:],
+        log=log.read_text(errors="replace")[-6000:] if log.exists() else "")))
 while not (temp / "exit").exists():
     time.sleep(.1)
 '''
@@ -262,6 +264,15 @@ agy_userinfo_upstream = "{origin}"
         assert joined.returncode == 0, joined
         waiting.wait(lambda: (proxies / 'agy.sock').exists() and (proxies / 'claude.sock').exists(),
                      'the worker serves no agy.sock', 30)
+
+        def google_login():
+            providers = control.call('launch_options', {})['providers']
+            entry, = [entry for entry in providers if entry['provider'] == 'agy']
+            return [(login['default'], login['choose']) for login in entry.get('logins', [])
+                    if login['provider'] == 'google']
+        # Joined, the worker serves its sockets before the coordinator serves its logins.
+        waiting.wait(lambda: google_login() == [('coordinator', True)],
+                     lambda: f'agy\'s Google login: {google_login()}', 30)
         print('PASS the worker serves agy.sock beside claude.sock for its host on the coordinator\'s login')
 
         def launch():
@@ -285,7 +296,9 @@ agy_userinfo_upstream = "{origin}"
 
         out = temp / f'out-{pid}'
         result = json.loads(waiting.wait(lambda: out.exists() and out.read_text(), 'agy did not finish', WAIT_S))
-        assert result['code'] == 0 and REPLY in result['stdout'], result
+        assert result['code'] == 0 and REPLY in result['stdout'], (
+            f"agy exited {result['code']}: {result['stderr']}\nupstream: {[r['path'] for r in seen]}\n"
+            f"agy's log:\n{result['log']}")
         assert any(request['path'] == '/v1internal:streamGenerateContent' for request in seen), seen
         for request in seen:
             assert request['authorization'] == f'Bearer {AGY_TOKEN}', request

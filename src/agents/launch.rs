@@ -30,6 +30,9 @@ struct SavedLaunch {
     /// The schedule that started it, when one did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scheduled_by: Option<String>,
+    /// Where it took each login, which a resume takes again (#370).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    logins: Vec<vendetta_protocol::rpc::ui::AgentLogin>,
 }
 
 impl SavedLaunch {
@@ -436,6 +439,7 @@ impl ResumeGuard {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // a resume's guard and kept logins beside the launch
 fn remember_launch<H: Terminal + ?Sized>(
     host: &H,
     provider: &str,
@@ -444,10 +448,16 @@ fn remember_launch<H: Terminal + ?Sized>(
     command: &[&str],
     base_len: usize,
     resume: Option<&ResumeGuard>,
+    saved: Option<&[vendetta_protocol::rpc::ui::AgentLogin]>,
 ) -> Result<LaunchReceipt> {
+    // The logins a resume took before, else this launch's.
+    let logins = match saved {
+        Some(saved) => crate::agents::logins::overlay(provider, saved),
+        None => crate::agents::logins::current(provider),
+    };
     // The coordinator's proxies, as they are now: never kept with the launch.
-    let environment = crate::worker::proxies::launch_environment(provider);
-    let shared = crate::worker::proxies::launch_arguments(provider);
+    let environment = crate::worker::proxies::launch_environment(provider, &logins);
+    let shared = crate::worker::proxies::launch_arguments(provider, &logins);
     let mut launched = crate::worker::proxies::launch_command(&environment, command);
     launched.extend(shared.iter().map(String::as_str));
     let receipt = command_with_resume(host, cwd, destination, &launched, resume)?;
@@ -463,6 +473,7 @@ fn remember_launch<H: Terminal + ?Sized>(
         resumed: resume.map(|guard| guard.session.clone()),
         launched_by: None,
         scheduled_by: None,
+        logins: crate::agents::logins::wire(&logins),
     };
     save_launch_value(
         &process_launch_path(&root.server, root.pane_pid, &root.pane_start)?,
@@ -562,6 +573,7 @@ pub(crate) fn restore<H: Terminal + ?Sized>(
             &command,
             base_len,
             Some(&guard),
+            Some(&saved.logins),
         )?;
         guard.record(host, &receipt)?;
         if let Some((_, digest)) = &carried {
@@ -607,6 +619,7 @@ pub(crate) fn restore<H: Terminal + ?Sized>(
         &command,
         base_len,
         Some(&guard),
+        None,
     )?;
     guard.record(host, &receipt)?;
     if let Some((_, digest)) = &carried {
@@ -651,6 +664,7 @@ pub(crate) fn scheduled<H: Terminal + ?Sized>(
             &command,
             base_len,
             Some(guard),
+            Some(&saved.logins),
         )?;
         guard.record(host, &receipt)?;
         return Ok(receipt);
@@ -688,6 +702,7 @@ pub(crate) fn scheduled<H: Terminal + ?Sized>(
         &command,
         base_len,
         guard.as_ref(),
+        None,
     )?;
     if let Some(guard) = &guard {
         guard.record(host, &receipt)?;
@@ -731,6 +746,7 @@ pub(crate) fn declared<H: Terminal + ?Sized>(
         &command,
         base_len,
         Some(&guard),
+        None,
     )
     .map_err(uncertain)?;
     guard.record(host, &receipt).map_err(uncertain)?;
@@ -759,7 +775,16 @@ pub(crate) fn agent<H: Terminal + ?Sized>(
     command.extend(chosen.iter().map(String::as_str));
     let base_len = command.len();
     command.extend_from_slice(arguments);
-    remember_launch(host, provider, cwd, destination, &command, base_len, None)
+    remember_launch(
+        host,
+        provider,
+        cwd,
+        destination,
+        &command,
+        base_len,
+        None,
+        None,
+    )
 }
 
 pub(crate) fn profile<H: Terminal + ?Sized>(
@@ -800,7 +825,16 @@ pub(crate) fn profile<H: Terminal + ?Sized>(
     command.extend(arguments.iter().map(String::as_str));
     let base_len = command.len();
     command.extend_from_slice(extra);
-    let mut receipt = remember_launch(host, provider, cwd, destination, &command, base_len, None)?;
+    let mut receipt = remember_launch(
+        host,
+        provider,
+        cwd,
+        destination,
+        &command,
+        base_len,
+        None,
+        None,
+    )?;
     receipt.launch_token = Some(token);
     Ok(receipt)
 }

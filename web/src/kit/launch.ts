@@ -31,6 +31,47 @@ export function modelName(provider: LaunchProvider | undefined, id: string): str
   return provider?.models.find((m) => m.id === id)?.name ?? id;
 }
 
+const LOGIN_PROVIDERS: readonly string[] = ["claude", "codex", "google"];
+const isSource = (value: unknown): value is Wire.LoginSource => value === "own" || value === "coordinator";
+
+/** The logins a provider's agents run on, keeping only well-formed ones. */
+function parseLogins(value: unknown): Wire.LaunchLogin[] {
+  return (Array.isArray(value) ? value : []).flatMap((entry): Wire.LaunchLogin[] => {
+    const l = (entry ?? {}) as Record<string, unknown>;
+    if (typeof l.provider !== "string" || !LOGIN_PROVIDERS.includes(l.provider) || !isSource(l.default)) return [];
+    return [{ provider: l.provider as Wire.LoginProvider, default: l.default, choose: l.choose === true }];
+  });
+}
+
+/** How a login reads: "Claude", "Codex", "Google". */
+export function loginName(provider: Wire.LoginProvider): string {
+  return provider === "google" ? "Google" : provider === "codex" ? "Codex" : "Claude";
+}
+
+/** Where a login comes from, as the apps say it. */
+export function sourceName(source: Wire.LoginSource): string {
+  return source === "coordinator" ? "Coordinator" : "This worker";
+}
+
+/** A login a new agent may take from elsewhere: its provider's ones offering a choice. */
+export function choosableLogins(provider: LaunchProvider | undefined): Wire.LaunchLogin[] {
+  return (provider?.logins ?? []).filter((login) => login.choose);
+}
+
+/** The `create` argument for the logins picked: only those that differ from their default. */
+export function loginArgs(provider: LaunchProvider | undefined, picked: Partial<Record<Wire.LoginProvider, Wire.LoginSource>>): Wire.AgentLogin[] {
+  return choosableLogins(provider).flatMap((login): Wire.AgentLogin[] => {
+    const source = picked[login.provider];
+    return source && source !== login.default ? [{ provider: login.provider, source }] : [];
+  });
+}
+
+/** An agent's logins as `info` gives them: "Claude: Coordinator · Codex: This worker". */
+export function loginsLine(logins: readonly Wire.AgentLogin[] | undefined): string | undefined {
+  if (!logins?.length) return undefined;
+  return logins.map((login) => `${loginName(login.provider)}: ${sourceName(login.source)}`).join(" · ");
+}
+
 /** A model and effort as the wire carries them, keeping only the parts named. */
 function parseChoice(value: unknown): Wire.LaunchChoice {
   const raw = (value ?? {}) as Record<string, unknown>;
@@ -45,7 +86,8 @@ export function parseLaunchOptions(value: unknown, harnesses: readonly Wire.Harn
   const providers = (Array.isArray(raw.providers) ? raw.providers : []).flatMap((entry): LaunchProvider[] => {
     const p = (entry ?? {}) as Record<string, unknown>;
     if (typeof p.provider !== "string" || !p.provider) return [];
-    return [{ provider: p.provider, models: parseModels(p.models), efforts: [], team: parseChoice(p.team) }];
+    const logins = parseLogins(p.logins);
+    return [{ provider: p.provider, models: parseModels(p.models), efforts: [], team: parseChoice(p.team), ...(logins.length ? { logins } : {}) }];
   });
   return withHarnesses(
     {

@@ -222,7 +222,7 @@ login, and nothing is copied into sandboxes: they reach a login only through a p
 
 omp agents on the host take the host's source too. On the coordinator's login, omp's
 Anthropic models go through the same proxy, whatever omp's own `/login` holds, and its
-usage meter shows that login's usage, never using or refreshing omp's own, and its Anthropic model list is that login's, so newer models show; its other providers are untouched. On this worker's own login, omp uses its own `/login`, as
+usage meter shows that login's usage, never using or refreshing omp's own, and its Anthropic model list is that login's, so newer models show. On the coordinator's Codex login, omp's Codex (`openai-codex`) models, usage, and model list go through the coordinator's Codex proxy the same way; its other providers are untouched. On this worker's own login, omp uses its own `/login`, as
 before. This needs Vendetta's omp extension (`vendetta install omp`).
 
 Codex agents on the host follow the host's source as well. On the coordinator's login, the
@@ -241,8 +241,26 @@ login, Vendetta puts a placeholder in that token file and starts `agy` with its 
 URL on the same loopback port. A worker whose token file already holds a login of its own
 keeps it, and its `agy` keeps using it. agy's sign-in, model list, quota, and model calls
 go through; nothing else does. Only the coordinator refreshes the login (its `agy`
-refreshes it near expiry). On this worker's own login, the placeholder is removed and
-`agy` signs in as before.
+refreshes it near expiry). While agy takes this worker's own Google login by default, and
+for any `agy` started on it, the placeholder is removed and `agy` signs in as before.
+
+### Each harness's logins
+
+Each harness uses some of these logins: Claude Claude's, Codex Codex's, Antigravity Google's,
+and omp Claude's and Codex's. Each follows the host's source unless its harness's
+config names another:
+
+```toml
+[harnesses.omp]
+logins = { claude = "own", codex = "coordinator" }  # own or coordinator, by claude, codex, google
+```
+
+A login a harness doesn't use is a config error. A new agent can take another: New Agent in
+the apps has a Logins row per login (This worker or Coordinator), and
+`vendetta agent create --login codex=coordinator` does the same. Coordinator is offered only
+while joined to a coordinator that runs the Claude proxy. A resume keeps the agent's logins.
+The agent's details show them (`vendetta agent info`). Sandbox projects' agents take what
+Sharing grants their sandbox.
 
 People and sandbox projects get the Codex and Google logins only when you
 [share them](people.md#sharing) (`vendetta share TARGET --codex --agy`, or the switches

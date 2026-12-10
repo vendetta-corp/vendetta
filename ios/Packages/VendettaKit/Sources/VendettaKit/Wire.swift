@@ -1788,6 +1788,44 @@ public struct WirePeopleOverview: Codable, Equatable, Sendable {
 	}
 }
 
+/// A provider whose login an agent runs on: its harness's own, or the
+/// coordinator's through its proxy (#370).
+public enum WireLoginProvider: String, Codable, Equatable, Sendable {
+	/// Anthropic's Claude login.
+	case claude
+	/// The ChatGPT login Codex uses.
+	case codex
+	/// The Google login Antigravity uses.
+	case google
+}
+
+/// Where an agent takes one provider's login: `agents create`'s `logins`,
+/// and a running agent's in `agents info`.
+public struct WireAgentLogin: Codable, Equatable, Sendable {
+	public let provider: WireLoginProvider
+	public let source: WireLoginSource
+
+	public init(provider: WireLoginProvider, source: WireLoginSource) {
+		self.provider = provider
+		self.source = source
+	}
+}
+
+/// A login a new agent of a harness runs on: where it comes from unless the
+/// create names another, and whether it may (`choose`: only while the
+/// coordinator serves that login).
+public struct WireLaunchLogin: Codable, Equatable, Sendable {
+	public let provider: WireLoginProvider
+	public let `default`: WireLoginSource
+	public let choose: Bool
+
+	public init(provider: WireLoginProvider, default: WireLoginSource, choose: Bool) {
+		self.provider = provider
+		self.default = `default`
+		self.choose = choose
+	}
+}
+
 /// One store entry: `to` gets `what`.
 public struct WireSharingEntry: Codable, Equatable, Sendable {
 	public let to: String
@@ -3146,11 +3184,14 @@ public struct WireLaunchProvider: Codable, Equatable, Sendable {
 	public let provider: String
 	public let models: [WireLaunchModel]
 	public let team: WireLaunchChoice
+	/// The logins its agents run on, one per provider its harness uses.
+	public let logins: [WireLaunchLogin]?
 
-	public init(provider: String, models: [WireLaunchModel], team: WireLaunchChoice) {
+	public init(provider: String, models: [WireLaunchModel], team: WireLaunchChoice, logins: [WireLaunchLogin]?) {
 		self.provider = provider
 		self.models = models
 		self.team = team
+		self.logins = logins
 	}
 }
 

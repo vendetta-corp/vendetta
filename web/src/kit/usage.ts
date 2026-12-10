@@ -4,6 +4,7 @@
 import { arr, bool, num, obj, str } from "./models";
 import { knownHarnesses } from "./harnesses";
 import * as kit from "./rust";
+import type { AgentLogin } from "./wire";
 
 export interface AgentModel {
   id: string;
@@ -60,6 +61,8 @@ export interface AgentInfo {
   limits: UsageLimit[];
   plan?: string;
   credits?: Credits;
+  /** Where its running agent takes each login it uses. */
+  logins?: AgentLogin[];
 }
 
 const count = (value: unknown): number | undefined => {
@@ -140,7 +143,20 @@ export function parseAgentInfo(value: unknown): AgentInfo | undefined {
     limits: arr(v.limits).flatMap((l) => parseLimit(l) ?? []),
     plan: text(v.plan),
     credits: parseCredits(v.credits),
+    ...(parseLogins(v.logins) ?? {}),
   };
+}
+
+/** A running agent's logins, keeping only well-formed ones. */
+function parseLogins(value: unknown): { logins: AgentLogin[] } | undefined {
+  const logins = arr(value).flatMap((entry): AgentLogin[] => {
+    const l = obj(entry);
+    const provider = str(l.provider);
+    const source = str(l.source);
+    if ((provider !== "claude" && provider !== "codex" && provider !== "google") || (source !== "own" && source !== "coordinator")) return [];
+    return [{ provider, source }];
+  });
+  return logins.length ? { logins } : undefined;
 }
 
 // MARK: Formatting

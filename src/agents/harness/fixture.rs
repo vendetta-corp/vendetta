@@ -112,6 +112,7 @@ impl Plugin for Fixture {
             profile_tools: Vec::new(),
             refusals: Default::default(),
             status_source: "extension".into(),
+            logins: Vec::new(),
             open_transcript_prefix: None,
             pane_title: PaneTitle {
                 steps: vec![

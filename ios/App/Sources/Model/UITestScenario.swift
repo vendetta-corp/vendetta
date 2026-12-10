@@ -661,10 +661,15 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 ["id": "claude-fable-5-2[1m]", "name": "Fable 5.2 (1M context)"],
             ], "team": ["model": "sonnet", "effort": "high"]],
             ["provider": "codex", "models": [], "team": ["effort": "medium"]],
-            ["provider": "omp", "models": [], "team": [:]],
+            ["provider": "omp", "models": [], "team": [:], "logins": [
+                ["provider": "claude", "default": "own", "choose": true],
+                ["provider": "codex", "default": "coordinator", "choose": true],
+            ]],
             ["provider": "opencode", "models": [], "team": [:]],
         ],
     ]
+    /// Where each agent the create action started takes its logins.
+    nonisolated(unsafe) static var createdLogins: [String: JSON] = [:]
     /// What each manager's agents run with, by chat and provider, as the
     /// worker keeps it: Release lead runs Claude agents on opus.
     nonisolated(unsafe) static var teamChoices: [String: [String: JSON]] = ["t-lead": ["claude": ["model": "opus"]]]
@@ -1306,7 +1311,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 // As a Claude agent's records read: model, context, session, and limits.
                 let soon = (now + 8_040_000)
                 let choice = Self.agentChoices[frame["args"]["topic"].string ?? ""] ?? (name: "Opus 5.5", effort: "xhigh")
-                value = [
+                var info: [String: JSON] = [
                     "provider": "claude", "supported": true, "as_of_ms": .number(now - 60_000),
                     "model": ["id": "claude-opus-5-5", "name": .string(choice.name), "effort": .string(choice.effort),
                               "detail": "thinking summarized"],
@@ -1321,6 +1326,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     ],
                     "plan": "max 20x",
                 ]
+                if let logins = Self.createdLogins[frame["args"]["topic"].string ?? ""] { info["logins"] = logins }
+                value = .object(info)
             case "avatar":
                 // As the server: the chat's picture follows the answer as its topic event.
                 let topic = frame["args"]["topic"].string ?? ""
@@ -1881,6 +1888,17 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let shared = args["group"].string != nil
             let id = "t-new-\(Int64(Date().timeIntervalSince1970 * 1000))"
             if args["ephemeral"] == true { Self.ephemeral.insert("conv-\(id)") }
+            // As the worker: each login the harness uses, the one named or its default.
+            let launching = Self.launchOptions["providers"].array?.first {
+                $0["provider"].string == (args["provider"].string ?? Self.launchOptions["default_provider"].string)
+            }
+            if let offered = launching?["logins"].array, !offered.isEmpty {
+                let asked = args["logins"].array ?? []
+                Self.createdLogins[id] = .array(offered.map { login in
+                    let named = asked.first { $0["provider"] == login["provider"] }
+                    return ["provider": login["provider"], "source": named?["source"] ?? login["default"]]
+                })
+            }
             if shared {
                 MockSharing.shared.adopt(id, title: named, group: group)
             } else if groups[project] == nil && Self.newGroups[project] == nil {

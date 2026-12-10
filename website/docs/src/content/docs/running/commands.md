@@ -700,6 +700,8 @@ Options:
           The provider's model, such as opus or gpt-5.5 (default: the provider's, or for a manager's agent, its workflows' team setting)
       --effort <EFFORT>
           The provider's effort, such as high; `vendetta agent options` lists each provider's (default: as --model)
+      --login <PROVIDER=SOURCE>
+          Where it takes one login its harness uses: PROVIDER=own|coordinator; repeat for more. `vendetta agent options` lists each harness's (default: its `[harnesses.ID] logins`)
       --profile <PROFILE>
           An immutable session profile, as JSON, for a harness that takes one
       --manager
@@ -1279,7 +1281,7 @@ Options:
 
 ```text
 Prints the `agent_info` answer as JSON:
-{as_of_ms, context: {used, window}, conversation_key, credits: {balance, unlimited}, id, limits: [{as_of_ms, name, resets_at_ms, scope, used_percent, window_minutes}], model: {detail, effort, id, name, provider, provider_name}, plan, provider, session: {cache_read, cache_write, cost_usd, input, output, reasoning, responses}, supported}
+{as_of_ms, context: {used, window}, conversation_key, credits: {balance, unlimited}, id, limits: [{as_of_ms, name, resets_at_ms, scope, used_percent, window_minutes}], logins: [{provider, source}], model: {detail, effort, id, name, provider, provider_name}, plan, provider, session: {cache_read, cache_write, cost_usd, input, output, reasoning, responses}, supported}
 ```
 
 ### `vendetta agent options`
@@ -1302,7 +1304,7 @@ Options:
 
 ```text
 Prints the `launch_options` answer as JSON:
-{default_provider, ephemeral_after_ms, master_start, places, project_teams: {NAME: {NAME: {effort, model}}}, providers: [{models: [{id, name}], provider, team: {effort, model}}], terminal, window}
+{default_provider, ephemeral_after_ms, master_start, places, project_teams: {NAME: {NAME: {effort, model}}}, providers: [{logins: [{choose, default, provider}], models: [{id, name}], provider, team: {effort, model}}], terminal, window}
 ```
 
 ### `vendetta agent commands`

@@ -6,7 +6,7 @@ import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { createInteractiveBridge, kernel, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
-import extension, { accountReport, limitResets, planLimits, integrationReplaced, launchName, offeredModels, sourceDigest, claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, sharedClaudeLogin, workflowReader } from "../plugins/harness-omp/integrations/omp";
+import extension, { accountReport, limitResets, planLimits, integrationReplaced, launchName, offeredModels, sourceDigest, claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, codexBase, codexModelsPath, codexOrigin, codexPlaceholder, codexUsageAccount, codexUsagePath, sharedClaudeLogin, sharedCodexLogin, workflowReader } from "../plugins/harness-omp/integrations/omp";
 import { createServer } from "node:net";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
@@ -1329,6 +1329,107 @@ test("omp takes the shared Claude login only through the socket the worker names
       { VENDETTA_ANTHROPIC_UNIX_SOCKET: socket }, wrapped, (async () => { throw new Error("absent"); }) as never);
     expect(await bare[0][1].usage.fetchUsage({ provider: "anthropic", credential: { type: "oauth", accessToken: "own" } }, { fetch })).toBeNull();
     expect(heads).toHaveLength(2);
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("omp's Codex models take the shared Codex login only through the socket the worker names", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-codex-"));
+  const socket = join(dir, "codex.sock");
+  const heads: string[] = [];
+  const server = createServer(connection => {
+    let data = "";
+    connection.on("data", chunk => {
+      data += chunk;
+      if (!data.includes("\r\n\r\n")) return;
+      heads.push(data.split("\r\n\r\n")[0]);
+      const body = data.startsWith(`GET ${codexModelsPath}`) ? JSON.stringify({ models: [{ slug: "gpt-new" }] }) : "{}";
+      connection.end(`HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`);
+    });
+  });
+  await new Promise<void>(resolve => server.listen(socket, resolve));
+  try {
+    const registered: Array<[string, any]> = [];
+    const pi = { registerProvider: (name: string, config: unknown) => registered.push([name, config]) };
+    // Without the worker's word, omp keeps its own Codex login.
+    sharedCodexLogin(pi as never, {}, { fetch });
+    expect(registered).toEqual([]);
+
+    const routed: string[] = [];
+    const target = { fetch: ((input: string | URL | Request, init?: RequestInit & { unix?: string }) => {
+      if (init?.unix) return globalThis.fetch(input, init);
+      routed.push(String(input));
+      return Promise.resolve(new Response("direct"));
+    }) as typeof fetch };
+    // omp's own Codex usage reader and discovery, as the extension finds them in omp.
+    const asked: any[] = [];
+    const builtin = async () => ({
+      id: "openai-codex",
+      async fetchUsage(params: any, ctx: { fetch: typeof fetch }) {
+        const statuses = [
+          (await ctx.fetch(`https://chatgpt.com${codexUsagePath}`, { headers: { authorization: `Bearer ${params.credential.accessToken}` } })).status,
+          (await ctx.fetch("https://chatgpt.com/backend-api/accounts/verified_access")).status,
+          (await ctx.fetch(`https://chatgpt.com${codexUsagePath}`, { method: "POST" })).status,
+        ];
+        asked.push({ params, statuses });
+        return { provider: "openai-codex", fetchedAt: 1, limits: [], metadata: {} };
+      },
+    });
+    const catalog = async () => ({
+      getBundledModels: (provider: string) => provider === "openai-codex"
+        ? [{ id: "gpt-new", baseUrl: "https://chatgpt.com/backend-api" }, { id: "gpt-bundled", baseUrl: "https://chatgpt.com/backend-api" }]
+        : [],
+      openaiCodexModelManagerOptions: (config: any) => ({
+        async fetchDynamicModels() {
+          const [account] = await config.resolveAccounts();
+          asked.push({ account, baseUrl: config.baseUrl });
+          const response = await config.fetch(`${config.baseUrl}/codex/models?client_version=1`);
+          const refused = (await config.fetch(`${config.baseUrl}/codex/responses`, { method: "POST", body: "{}" })).status;
+          const { models } = await response.json() as { models: Array<{ slug: string }> };
+          return models.map(({ slug }) => ({ id: slug, baseUrl: "https://chatgpt.com/backend-api", refused }));
+        },
+      }),
+    });
+    sharedCodexLogin(pi as never, { VENDETTA_CODEX_UNIX_SOCKET: socket }, target, builtin as never, catalog as never);
+    const [[name, config]] = registered;
+    expect(name).toBe("openai-codex");
+    expect(config.baseUrl).toBe(codexBase);
+    expect(config.apiKey).toBe(codexPlaceholder);
+    // A model call at the proxy's origin reaches the socket, as does a bundled
+    // model's at the canonical base; anything else goes as before.
+    const reply = await target.fetch(`${codexBase}/codex/responses`, { method: "POST", body: "{}" });
+    expect(reply.status).toBe(200);
+    expect(heads[0]).toStartWith("POST /backend-api/codex/responses HTTP/1.1");
+    const bundledCall = await target.fetch("https://chatgpt.com/backend-api/codex/responses?x=1", { method: "POST", body: "{}" });
+    expect(bundledCall.status).toBe(200);
+    expect(heads[1]).toStartWith("POST /backend-api/codex/responses?x=1 HTTP/1.1");
+    heads.splice(1, 1);
+    await target.fetch("https://chatgpt.com/backend-api/codexes");
+    await target.fetch("https://chatgpt.com/backend-api/accounts");
+    expect(routed).toEqual(["https://chatgpt.com/backend-api/codexes", "https://chatgpt.com/backend-api/accounts"]);
+
+    // The models the shared login's account lists, and omp's bundled ones it
+    // does not, at the proxy's origin.
+    const models = await config.fetchDynamicModels();
+    expect(asked[0]).toEqual({ account: { accessToken: codexPlaceholder }, baseUrl: codexBase });
+    expect(models).toEqual([{ id: "gpt-new", baseUrl: codexBase, refused: 403 }, { id: "gpt-bundled", baseUrl: codexBase }]);
+    expect(heads[1]).toStartWith(`GET ${codexModelsPath}?client_version=1 HTTP/1.1`);
+
+    // The usage meter: omp's reader asks the canonical origin; only
+    // `GET /backend-api/wham/usage` leaves, on the socket, with the placeholder.
+    const stored = { provider: "openai-codex", credential: { type: "oauth", accessToken: "own", refreshToken: "own-refresh" } };
+    expect(config.usage.supports(stored)).toBe(true);
+    expect(stored).toEqual({ provider: "openai-codex", baseUrl: codexBase, credential: { type: "oauth", accessToken: codexPlaceholder } } as never);
+    const report = await config.usage.fetchUsage({ provider: "openai-codex", credential: { type: "oauth", accessToken: "own" } }, { fetch });
+    expect(report.metadata.accountId).toBe(codexUsageAccount);
+    expect(asked[1].statuses).toEqual([200, 403, 403]);
+    expect(heads).toHaveLength(3);
+    expect(heads[2]).toStartWith(`GET ${codexUsagePath} HTTP/1.1`);
+    expect(heads[2]).not.toContain("own");
+    expect(routed).toHaveLength(2);
+    expect(codexOrigin).toBe("http://codex.vendetta.invalid");
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });

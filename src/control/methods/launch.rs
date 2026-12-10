@@ -381,6 +381,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         _ => chosen,
     };
     crate::agents::harnesses::arguments(provider, &choice)?;
+    let logins = crate::agents::logins::resolve(provider, &args.logins)?;
     if args.check_only {
         ensure!(
             args.placement == Placement::Terminal
@@ -398,13 +399,15 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             args.project.is_empty(),
             "Terminal placement takes its project from cwd; omit project"
         );
-        let launch_token = crate::agents::terminal::launch(
-            provider,
-            &args.cwd,
-            args.session_profile.as_ref(),
-            &choice,
-            &named,
-        )?;
+        let launch_token = crate::agents::logins::with(logins, || {
+            crate::agents::terminal::launch(
+                provider,
+                &args.cwd,
+                args.session_profile.as_ref(),
+                &choice,
+                &named,
+            )
+        })?;
         return Ok(serde_json::to_value(Created::Launched(Box::new(
             Launched::Terminal(InTerminal {
                 project: discovery::project(&args.cwd),
@@ -452,11 +455,12 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let joining = manager
         .as_deref()
         .map(|manager| crate::agents::joining::begin(manager, true));
-    let receipt = if let Some(profile) = &args.session_profile {
-        terminals.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)?
-    } else {
-        terminals.launch_agent(provider, &args.cwd, destination, &choice, &named)?
-    };
+    let receipt = crate::agents::logins::with(logins, || match &args.session_profile {
+        Some(profile) => {
+            terminals.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)
+        }
+        None => terminals.launch_agent(provider, &args.cwd, destination, &choice, &named),
+    })?;
     // What launched it is not worth failing a launch.
     if let Some(launcher) = &launcher {
         let origin = crate::agents::launch::Origin {

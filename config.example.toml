@@ -99,6 +99,8 @@ restart_stale_when_idle = false
 # args = ["--dangerously-bypass-approvals-and-sandbox"]
 [harnesses.omp]
 # args = ["--approval-mode=yolo"]
+# Where its agents take each login, own or coordinator; one left out follows [claude] login.
+# logins = { claude = "own", codex = "coordinator" }
 [harnesses.claude]
 # command = ["claude1"]
 # args = ["--dangerously-skip-permissions"]

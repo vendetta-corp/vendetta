@@ -28,6 +28,9 @@ pub(super) struct Harness {
     /// Start without approval prompts: a sandbox's agents, unless its
     /// config names the arguments or environment itself.
     unattended: bool,
+    /// Where its agents take each provider's login, when not where the
+    /// host's agents take Claude's (`crate::agents::logins`).
+    logins: crate::agents::logins::Logins,
 }
 
 pub(crate) use vendetta_protocol::rpc::launch::Choice;
@@ -43,6 +46,10 @@ pub(crate) struct Overrides {
     env: Option<BTreeMap<String, String>>,
     /// Models the pickers offer; any other may be typed.
     models: Option<Vec<String>>,
+    /// Where its agents take each provider's login: `own` or `coordinator`,
+    /// by provider (`claude`, `codex`, `google`); one left out follows the
+    /// host's Claude login.
+    logins: Option<BTreeMap<String, String>>,
     /// Gone: team defaults are a workflow's `[team]`; refused, naming that.
     #[schemars(skip)]
     team: Option<toml::Value>,
@@ -179,6 +186,11 @@ impl<'de> Deserialize<'de> for Settings {
                 }
                 harness.models = Some(models);
             }
+            if let Some(logins) = overrides.logins {
+                harness.logins = crate::agents::logins::parse(&logins).map_err(|error| {
+                    D::Error::custom(format!("harnesses.{provider}.logins: {error}"))
+                })?;
+            }
             if overrides.team.is_some() {
                 return Err(D::Error::custom(format!(
                     "harnesses.{provider}.team moved: set it as [workflows.default.team] \
@@ -210,6 +222,17 @@ pub(crate) fn validate(settings: &Settings, plugins: &[String]) -> Result<()> {
                 "unknown harness {provider}: harnesses take default and one of {}",
                 launchable_ids()
             ),
+        }
+    }
+    // A login of a provider the harness does not use, once it is known.
+    for (provider, harness) in &settings.harnesses {
+        if let Some(known) = registry::get(provider.as_str()) {
+            crate::agents::logins::check_uses(
+                provider.as_str(),
+                &known.declaration.logins,
+                &harness.logins,
+            )
+            .map_err(|error| anyhow::anyhow!("harnesses.{provider}.logins: {error}"))?;
         }
     }
     Ok(())
@@ -269,6 +292,7 @@ impl Settings {
             environment: Vec::new(),
             models: None,
             unattended: self.sandbox,
+            logins: crate::agents::logins::Logins::new(),
         }
     }
 
@@ -443,6 +467,15 @@ fn executable_file(path: &Path) -> bool {
 
 fn settings() -> &'static Settings {
     CONFIGURATION.get().unwrap_or(&DEFAULTS)
+}
+
+/// `[harnesses.PROVIDER] logins` as configured.
+pub(crate) fn configured_logins(provider: &str) -> crate::agents::logins::Logins {
+    settings()
+        .harnesses
+        .get(provider)
+        .map(|harness| harness.logins.clone())
+        .unwrap_or_default()
 }
 
 /// `choice` checked against `provider`'s declaration: a launchable harness,
@@ -658,6 +691,7 @@ pub(crate) fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices>
                 provider: provider.to_string(),
                 models: harness.offered(provider),
                 team: choice(&team, provider),
+                logins: crate::agents::logins::offered(provider),
             })
         })
         .collect();
@@ -750,6 +784,28 @@ mod tests {
         let stale: Settings = toml::from_str("restart_stale_when_idle = true").unwrap();
         assert!(stale.restart_stale_when_idle && stale.named().count() == 0);
         assert!(toml::from_str::<Settings>("resume_after_limit = \"yes\"").is_err());
+    }
+
+    #[test]
+    fn logins_are_configured_per_harness_and_checked_against_what_it_uses() {
+        use crate::claude_proxy::Login;
+        use vendetta_protocol::LoginProvider;
+        let settings: Settings =
+            toml::from_str("[fixture]\nlogins = { codex = \"coordinator\" }").unwrap();
+        let logins = &settings.harnesses.values().next().unwrap().logins;
+        assert_eq!(logins.get(&LoginProvider::Codex), Some(&Login::Coordinator));
+        for wrong in [
+            "logins = { openai = \"own\" }",
+            "logins = { codex = \"theirs\" }",
+        ] {
+            assert!(
+                toml::from_str::<Settings>(&format!("[fixture]\n{wrong}")).is_err(),
+                "{wrong}"
+            );
+        }
+        // The fixture harness uses no login: naming one is refused once it is known.
+        let error = validate(&settings, &[]).unwrap_err().to_string();
+        assert!(error.contains("harnesses.fixture.logins"), "{error}");
     }
 
     #[test]

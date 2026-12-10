@@ -46,6 +46,7 @@ impl Plugin for OpenCode {
             profile_tools: Vec::new(),
             refusals: Default::default(),
             status_source: "plugin".into(),
+            logins: Vec::new(),
             open_transcript_prefix: None,
             pane_title: Default::default(),
         }

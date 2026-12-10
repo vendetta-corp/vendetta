@@ -3169,6 +3169,10 @@ struct AgentInfoSheet: View {
                 if let detail = info.model?.detail {
                     Text(detail).font(.caption).foregroundStyle(Quiet.muted)
                 }
+                if let logins = info.loginsLine {
+                    Text("Logins · \(logins)").font(.caption).foregroundStyle(Quiet.muted)
+                        .accessibilityIdentifier("agent-info-logins")
+                }
                 if let choices = model.launchOptions?.choices(for: info.provider ?? ""),
                     AgentChoice.offered(model.listing.topics[topic], choices) {
                     switcher(info, choices).padding(.top, 4)

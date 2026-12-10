@@ -284,7 +284,13 @@ pub struct Declaration {
     /// How its pane's title reads as the agent's.
     #[serde(default)]
     pub pane_title: PaneTitle,
+    /// The providers whose logins it runs on, each its own or the
+    /// coordinator's (#370).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logins: Vec<LoginProvider>,
 }
+
+pub use vendetta_app_wire::LoginProvider;
 
 fn hook() -> String {
     "hook".into()

@@ -3,13 +3,15 @@
 //! agents run with, and whether agents start in a terminal window of their own.
 //! Efforts are the harness's (`crate::harnesses`). The chooser keeps the last it read.
 use std::sync::RwLock;
-use vendetta_app_wire::{LaunchModel, LaunchOptions};
+use vendetta_app_wire::{LaunchLogin, LaunchModel, LaunchOptions};
 use vendetta_protocol::rpc::launch::Choice;
 
 #[derive(Clone)]
 struct Options {
     default_provider: String,
     providers: Vec<(String, Vec<LaunchModel>, Choice)>,
+    /// Each provider's logins, as `logins` gives them.
+    logins: std::collections::HashMap<String, Vec<LaunchLogin>>,
     /// Per project, by provider, the team model and effort its workflows set
     /// where they differ from each provider's.
     project_teams: std::collections::HashMap<String, std::collections::HashMap<String, Choice>>,
@@ -49,6 +51,11 @@ fn set(launch: &LaunchOptions, window: bool, terminal: String) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Options {
         default_provider: launch.default_provider.clone(),
         providers,
+        logins: launch
+            .providers
+            .iter()
+            .map(|listed| (listed.provider.clone(), listed.logins.clone()))
+            .collect(),
         project_teams: launch
             .project_teams
             .iter()
@@ -84,6 +91,7 @@ fn with<R>(read: impl FnOnce(&Options) -> R) -> R {
         None => read(&Options {
             default_provider: String::new(),
             providers: Vec::new(),
+            logins: Default::default(),
             project_teams: Default::default(),
             window: false,
             terminal: vendetta_terminal::TMUX.to_owned(),
@@ -101,6 +109,24 @@ pub(crate) fn default_provider() -> String {
     } else {
         launchable.into_iter().next().unwrap_or(configured)
     }
+}
+
+/// The logins a new agent of `provider` may take from elsewhere: each with
+/// its default, while the worker offers a choice.
+pub(crate) fn logins(provider: &str) -> Vec<LaunchLogin> {
+    with(|options| {
+        options
+            .logins
+            .get(provider)
+            .map(|logins| {
+                logins
+                    .iter()
+                    .copied()
+                    .filter(|login| login.choose)
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
 }
 
 /// The models suggested for a provider's new agents, by id and name.
@@ -188,6 +214,7 @@ pub(crate) mod tests {
                     model: None,
                     effort: None,
                 },
+                logins: Vec::new(),
             })
             .collect();
         super::set(

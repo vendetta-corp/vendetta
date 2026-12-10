@@ -301,13 +301,29 @@ public struct LaunchChoices: Equatable, Sendable {
     public var efforts: [String]
     public var live: Bool
     public var team: WireLaunchChoice
+    /// The logins its agents run on, one per provider its harness uses.
+    public var logins: [WireLaunchLogin]
 
-    public init(provider: String, models: [WireLaunchModel], efforts: [String] = [], live: Bool = false, team: WireLaunchChoice) {
+    public init(provider: String, models: [WireLaunchModel], efforts: [String] = [], live: Bool = false, team: WireLaunchChoice, logins: [WireLaunchLogin] = []) {
         self.provider = provider
         self.models = models
         self.efforts = efforts
         self.live = live
         self.team = team
+        self.logins = logins
+    }
+
+    /// The logins a new agent may take from elsewhere.
+    public var choosableLogins: [WireLaunchLogin] { logins.filter(\.choose) }
+
+    /// The `create` argument for the logins picked: only those that differ
+    /// from their default; nil when none does.
+    public func loginArgs(_ picked: [WireLoginProvider: WireLoginSource]) -> JSON? {
+        let changed: [JSON] = choosableLogins.compactMap { login in
+            guard let source = picked[login.provider], source != login.default else { return nil }
+            return .object(["provider": .string(login.provider.rawValue), "source": .string(source.rawValue)])
+        }
+        return changed.isEmpty ? nil : .array(changed)
     }
 
     /// Whether it suggests model `id`.
@@ -404,7 +420,7 @@ public struct LaunchOptions: Equatable, Sendable {
 
     public init?(_ value: JSON, harnesses: [WireHarness] = []) {
         guard let wire = try? value.decode(WireLaunchOptions.self) else { return nil }
-        let providers = wire.providers.map { LaunchChoices(provider: $0.provider, models: $0.models, team: $0.team) }
+        let providers = wire.providers.map { LaunchChoices(provider: $0.provider, models: $0.models, team: $0.team, logins: $0.logins ?? []) }
         self.init(defaultProvider: wire.default_provider, providers: providers, ephemeralAfterMs: wire.ephemeral_after_ms,
                   projectTeams: wire.project_teams ?? [:])
         self = with(harnesses: harnesses)
@@ -428,6 +444,20 @@ public struct LaunchOptions: Equatable, Sendable {
         let name = provider.isEmpty ? defaultProvider : provider
         return providers.first { $0.provider == name }
     }
+}
+
+/// How a login reads: "Claude", "Codex", "Google".
+public func loginName(_ provider: WireLoginProvider) -> String {
+    switch provider {
+    case .claude: "Claude"
+    case .codex: "Codex"
+    case .google: "Google"
+    }
+}
+
+/// Where a login comes from, as the apps say it.
+public func loginSourceName(_ source: WireLoginSource) -> String {
+    source == .coordinator ? "Coordinator" : "This worker"
 }
 
 /// The model and effort chosen for a new agent; nil leaves the provider's own.
@@ -711,10 +741,19 @@ public struct AgentInfo: Decodable, Equatable, Sendable {
     public var limits: [Limit]?
     public var plan: String?
     public var credits: Credits?
+    /// Where its running agent takes each login it uses.
+    public var logins: [WireAgentLogin]?
 
     enum CodingKeys: String, CodingKey {
-        case provider, supported, model, context, session, limits, plan, credits
+        case provider, supported, model, context, session, limits, plan, credits, logins
         case asOfMs = "as_of_ms"
+    }
+
+    /// Its logins as details show them: "Claude: Coordinator · Codex: This
+    /// worker"; nil when it reports none.
+    public var loginsLine: String? {
+        guard let logins, !logins.isEmpty else { return nil }
+        return logins.map { "\(loginName($0.provider)): \(loginSourceName($0.source))" }.joined(separator: " · ")
     }
 
     /// The declared name of the harness whose usage it is.

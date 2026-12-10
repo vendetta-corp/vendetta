@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { choiceOffered, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_PROJECT, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, projectTeam, providerChoices, rankProjects, sameChoice, sandboxProvider, shortPath, modelName, suggests, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
+import { choiceOffered, choosableLogins, loginArgs, loginsLine, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_PROJECT, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, projectTeam, providerChoices, rankProjects, sameChoice, sandboxProvider, shortPath, modelName, suggests, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
 
 const harness = (id: string, efforts: string[], capabilities: string[] = []) => ({ id, name: id, capabilities: ["launch", ...capabilities], efforts, launchable: true, running: true });
 const harnesses = [
@@ -102,6 +102,43 @@ describe("launch options", () => {
     expect(defaultLabel(options.providers[0].team.model)).toBe("Default (sonnet)");
     expect(defaultLabel(undefined)).toBe("Default");
     expect(defaultLabel("")).toBe("Default");
+  });
+});
+
+describe("a new agent's logins", () => {
+  const omp = parseLaunchOptions({
+    default_provider: "omp",
+    providers: [
+      {
+        provider: "omp",
+        models: [],
+        team: {},
+        logins: [
+          { provider: "claude", default: "own", choose: true },
+          { provider: "codex", default: "coordinator", choose: false },
+          { provider: "openai", default: "own", choose: true },
+          { provider: "google", default: "theirs", choose: true },
+        ],
+      },
+      { provider: "opencode", models: [], team: {} },
+    ],
+  }).providers;
+  it("reads each provider's logins, dropping malformed ones", () => {
+    expect(omp[0].logins).toEqual([
+      { provider: "claude", default: "own", choose: true },
+      { provider: "codex", default: "coordinator", choose: false },
+    ]);
+    expect(omp[1].logins).toBeUndefined();
+  });
+  it("offers only the logins a create may choose, and sends only those changed", () => {
+    expect(choosableLogins(omp[0]).map((l) => l.provider)).toEqual(["claude"]);
+    expect(loginArgs(omp[0], {})).toEqual([]);
+    expect(loginArgs(omp[0], { claude: "own" })).toEqual([]);
+    expect(loginArgs(omp[0], { claude: "coordinator", codex: "own" })).toEqual([{ provider: "claude", source: "coordinator" }]);
+  });
+  it("says where a running agent takes them", () => {
+    expect(loginsLine([{ provider: "claude", source: "coordinator" }, { provider: "codex", source: "own" }])).toBe("Claude: Coordinator · Codex: This worker");
+    expect(loginsLine([])).toBeUndefined();
   });
 });
 

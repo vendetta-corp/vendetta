@@ -141,6 +141,7 @@ impl Plugin for Agy {
             refusals: Default::default(),
             status_source: "hook".into(),
             // It holds its conversation's database open, not its transcript.
+            logins: vec![vendetta_protocol::LoginProvider::Google],
             open_transcript_prefix: Some("conversations/".into()),
             pane_title: Default::default(),
         }

@@ -626,6 +626,7 @@ mod tests {
                 profile_tools: Vec::new(),
                 refusals: Default::default(),
                 status_source: "hook".into(),
+                logins: Vec::new(),
                 open_transcript_prefix: None,
                 pane_title: Default::default(),
             }

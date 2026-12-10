@@ -93,6 +93,10 @@ impl Plugin for Omp {
             profile_tools: Vec::new(),
             refusals: Default::default(),
             status_source: "extension".into(),
+            logins: vec![
+                vendetta_protocol::LoginProvider::Claude,
+                vendetta_protocol::LoginProvider::Codex,
+            ],
             open_transcript_prefix: None,
             // omp brands its title and shows a spinner and a prompt marker.
             pane_title: PaneTitle {

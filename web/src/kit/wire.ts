@@ -1053,6 +1053,32 @@ export interface PeopleOverview {
 	admin?: AdminSharing;
 }
 
+/**
+ * A provider whose login an agent runs on: its harness's own, or the
+ * coordinator's through its proxy (#370).
+ */
+export type LoginProvider = "claude" | "codex" | "google";
+
+/**
+ * Where an agent takes one provider's login: `agents create`'s `logins`,
+ * and a running agent's in `agents info`.
+ */
+export interface AgentLogin {
+	provider: LoginProvider;
+	source: LoginSource;
+}
+
+/**
+ * A login a new agent of a harness runs on: where it comes from unless the
+ * create names another, and whether it may (`choose`: only while the
+ * coordinator serves that login).
+ */
+export interface LaunchLogin {
+	provider: LoginProvider;
+	default: LoginSource;
+	choose: boolean;
+}
+
 /** One store entry: `to` gets `what`. */
 export interface SharingEntry {
 	to: string;
@@ -1964,6 +1990,8 @@ export interface LaunchProvider {
 	provider: string;
 	models: LaunchModel[];
 	team: LaunchChoice;
+	/** The logins its agents run on, one per provider its harness uses. */
+	logins?: LaunchLogin[];
 }
 
 /**
