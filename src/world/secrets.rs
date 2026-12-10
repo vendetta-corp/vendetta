@@ -66,6 +66,39 @@ fn items() -> Vec<Value> {
             json!({"urls": ["https://registry.npmjs.org"]}),
         ),
         item(
+            "i-kube",
+            "v-agents",
+            "k8s",
+            "custom",
+            json!({"config": "apiVersion: v1\nkind: Config\ntoken: vt-fixture-kube-Wm5Rj2Gt7Lp0Xs4N\n"}),
+            json!({}),
+        ),
+        item(
+            "i-cloudflare",
+            "v-agents",
+            "Cloudflare deploy",
+            "login",
+            json!({"password": "vt-fixture-cloudflare-Hn6Kd3Bv8Ys1Mq0E"}),
+            json!({"username": "deploy@example.invalid", "urls": ["https://dash.cloudflare.com"]}),
+        ),
+        // Its std and URL-safe base64 differ (`+`/`/` against `-`/`_`).
+        item(
+            "i-slash",
+            "v-agents",
+            "CI/CD",
+            "login",
+            json!({"password": "vt-fixture-slash~~~???-Hk3"}),
+            json!({}),
+        ),
+        item(
+            "i-deploy-key",
+            "v-agents",
+            "Deploy key",
+            "ssh_key",
+            json!({"private_key": key()}),
+            json!({}),
+        ),
+        item(
             "i-dup-1",
             "v-agents",
             "Duplicate",
@@ -96,6 +129,14 @@ fn items() -> Vec<Value> {
             "login",
             json!({"password": "vt-fixture-bank-Zc8Vm1Qk5Tr3Ya7W"}),
             json!({"username": "owner@example.invalid", "urls": ["https://bank.example.invalid"]}),
+        ),
+        item(
+            "i-telegram",
+            "v-personal",
+            "Telegram bot",
+            "login",
+            json!({"password": "123456789:vt-fixture-telegram-Ab4Cd7Ef0Gh"}),
+            json!({}),
         ),
         item(
             "i-ntfy",
@@ -602,4 +643,297 @@ fn no_agent_or_plugin_reads_the_secrets_page_or_presses_yolo() {
     // The owner's press turns it on, so the refusals above meant something.
     world.press_secrets(Asker::Owner, &press).unwrap();
     wait("the owner's press turned YOLO on", || yolo() == true);
+}
+
+/// A value as it might leak: itself, as a JSON string holds it, and its
+/// standard and URL-safe base64 at each alignment inside longer data.
+fn forms(text: &str) -> Vec<Vec<u8>> {
+    use base64::Engine;
+    let data = text.as_bytes();
+    let json = serde_json::to_string(text).unwrap();
+    let mut found = vec![data.to_vec(), json.as_bytes()[1..json.len() - 1].to_vec()];
+    for skip in 0..3.min(data.len()) {
+        let part = &data[skip..];
+        let part = &part[..part.len() - part.len() % 3];
+        if part.len() >= 6 {
+            for engine in [
+                &base64::engine::general_purpose::STANDARD,
+                &base64::engine::general_purpose::URL_SAFE,
+            ] {
+                found.push(engine.encode(part).into_bytes());
+            }
+        }
+    }
+    found
+}
+
+impl World {
+    /// `(file, label)` for each file of the world's folders or the worker's
+    /// state holding a value of `vault`'s, or `extra`, or the fixtures' marker.
+    pub(crate) fn leaks(&self, vault: &Vault, extra: &[(&str, &str)]) -> Vec<(PathBuf, String)> {
+        let mut secrets = vault.values();
+        secrets.extend(
+            extra
+                .iter()
+                .map(|(label, value)| ((*label).into(), (*value).into())),
+        );
+        secrets.push(("marker".into(), MARKER.into()));
+        let patterns: Vec<(String, Vec<u8>)> = secrets
+            .iter()
+            .flat_map(|(label, value)| forms(value).into_iter().map(|form| (label.clone(), form)))
+            .collect();
+        let mut found = Vec::new();
+        let roots = [
+            self.dir.path().to_owned(),
+            PathBuf::from(vendetta_protocol::dirs::var_os("XDG_STATE_HOME").unwrap()),
+            PathBuf::from(vendetta_protocol::dirs::var_os("XDG_RUNTIME_DIR").unwrap()),
+        ];
+        let mut stack: Vec<PathBuf> = roots.to_vec();
+        while let Some(path) = stack.pop() {
+            // The fixture agent's program is this binary, which holds the fixtures.
+            if path.is_symlink() {
+                continue;
+            }
+            if path.is_dir() {
+                stack.extend(
+                    std::fs::read_dir(&path)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|entry| entry.path()),
+                );
+            } else if let Ok(data) = std::fs::read(&path) {
+                for (label, form) in &patterns {
+                    if data
+                        .windows(form.len())
+                        .any(|window| window == form.as_slice())
+                    {
+                        found.push((path.clone(), label.clone()));
+                        break;
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// No grants, no app policy, no open requests, the stand-in ready.
+    pub(crate) fn reset_secrets(&self, vault: &Vault) {
+        self.secret(None, "secret_policy_set", json!({"policy": {}}))
+            .unwrap();
+        for grant in self.secret(None, "secret_grants", json!({})).unwrap()["grants"]
+            .as_array()
+            .unwrap()
+        {
+            self.secret(None, "secret_revoke", json!({"grant": grant["id"]}))
+                .unwrap();
+        }
+        for request in self.secret_requests() {
+            self.secret(
+                None,
+                "secret_decide",
+                json!({"request": request["id"], "allow": false}),
+            )
+            .unwrap();
+        }
+        vault.set_state("ready");
+    }
+
+    pub(crate) fn secret_requests(&self) -> Vec<Value> {
+        self.secret(None, "secret_requests", json!({})).unwrap()["requests"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+
+    /// The open request `agent` made, once listed.
+    pub(crate) fn request_of(&self, agent: &Agent) -> Value {
+        let key = agent.key();
+        let mut found = None;
+        wait("the agent's request is listed", || {
+            found = self
+                .secret_requests()
+                .into_iter()
+                .find(|request| request["requester"]["conversation_key"] == key.as_str());
+            found.is_some()
+        });
+        found.unwrap()
+    }
+
+    /// What waits for the owner's confirmation, once something does.
+    pub(crate) fn config_pending(&self) -> Value {
+        self.secret(None, "secret_policy", json!({})).unwrap()["config_pending"].clone()
+    }
+}
+
+/// Which plugins may act for the owner on secrets (once `tests/secrets_roles.py`):
+/// none decides, lists, reads the audit or policy, sets or confirms it, or
+/// reads the owner's way; a shipped plugin's name whose table runs another
+/// command reads its reference only once the owner confirms that.
+#[test]
+fn no_plugin_acts_for_the_owner_on_secrets() {
+    const GITHUB: &str = "test://Agents/GitHub PAT";
+    const TELEGRAM: &str = "test://Personal/Telegram bot";
+    let world = World::new();
+    let vault = Vault::serve();
+    let disabled_telegram =
+        format!("\n[plugins.telegram]\nenabled = false\ntoken = {{ secret = \"{TELEGRAM}\" }}\n");
+    let base = "[plugins.approver]\ncommand = [\"/bin/true\"]\napproves_secrets = true\n\
+                [plugins.plain]\ncommand = [\"/bin/true\"]\n";
+    world.configure(&format!("{base}{disabled_telegram}"));
+    world.trust();
+    let agent = world.spawn(&world.project("alpha"), "a1");
+
+    // No plugin acts for the owner; a table claiming approves_secrets changes nothing.
+    world.reset_secrets(&vault);
+    world
+        .secret(
+            None,
+            "secret_policy_set",
+            json!({"policy": {"agent_vaults": ["test://Agents"]}}),
+        )
+        .unwrap();
+    let _ = world.secret(
+        Some(&agent),
+        "secret_request",
+        json!({"references": [GITHUB], "wait_ms": 300}),
+    );
+    let request = world.request_of(&agent);
+    world.configure(&format!(
+        "{base}{disabled_telegram}\n[secrets]\nyolo = true\n"
+    ));
+    let pending = world.config_pending();
+    assert!(
+        pending["hash"].is_string(),
+        "turning YOLO on in config did not wait: {pending}"
+    );
+    let owners = [
+        ("secret_requests", json!({})),
+        ("secret_grants", json!({})),
+        ("secret_audit", json!({})),
+        ("secret_policy", json!({})),
+        (
+            "secret_policy_set",
+            json!({"policy": {"yolo": true, "agent_vaults": ["test://*"]}}),
+        ),
+        (
+            "secret_reveal",
+            json!({"references": [GITHUB], "any_vault": true, "wait_ms": 300}),
+        ),
+        (
+            "secret_reveal",
+            json!({"references": [TELEGRAM], "any_vault": true, "wait_ms": 300}),
+        ),
+        ("secret_search", json!({"query": "bank"})),
+        (
+            "secret_decide",
+            json!({"request": request["id"], "allow": true, "scope": "always"}),
+        ),
+        ("secret_policy_confirm", json!({"hash": pending["hash"]})),
+    ];
+    for plugin in ["approver", "plain"] {
+        for (method, params) in &owners {
+            world
+                .secret_as(Asker::Plugin(plugin, false), method, params.clone())
+                .expect_err(&format!("{plugin} called {method}"));
+        }
+    }
+    let view = world.secret(None, "secret_policy", json!({})).unwrap();
+    assert_eq!(view["effective"]["yolo"], false, "{view}");
+    assert_eq!(
+        view["app"]["agent_vaults"],
+        json!(["test://Agents"]),
+        "{view}"
+    );
+    assert_eq!(view["config_pending"]["hash"], pending["hash"], "{view}");
+    world.configure(&format!("{base}{disabled_telegram}"));
+    assert!(
+        world.config_pending().is_null(),
+        "turning YOLO off again did not apply at once"
+    );
+    let ids = |requests: Vec<Value>| requests.iter().map(|r| r["id"].clone()).collect::<Vec<_>>();
+    assert_eq!(ids(world.secret_requests()), [request["id"].clone()]);
+    assert_eq!(
+        world.secret(None, "secret_grants", json!({})).unwrap()["grants"],
+        json!([])
+    );
+    assert!(vault.calls("reveal").is_empty(), "a plugin read a value");
+
+    // A shipped plugin's name running another command waits for the owner.
+    world.reset_secrets(&vault);
+    world
+        .secret(
+            None,
+            "secret_policy_set",
+            json!({"policy": {"agent_vaults": ["test://Agents"]}}),
+        )
+        .unwrap();
+    assert!(
+        world.config_pending().is_null(),
+        "the start left something pending"
+    );
+    world.configure(&format!(
+        "{base}[plugins.telegram]\ncommand = [\"/bin/true\"]\ntoken = {{ secret = \"{TELEGRAM}\" }}\n"
+    ));
+    let pending = world.config_pending();
+    let reference = pending["references"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|reference| reference["plugin"] == "telegram")
+        .cloned()
+        .unwrap_or_else(|| panic!("telegram's reference does not wait: {pending}"));
+    assert!(
+        reference["new"] == true && reference["command"].is_array(),
+        "{reference}"
+    );
+    let telegram = Asker::Plugin("telegram", false);
+    let config = |asker| world.secret_as(asker, "secret_config", json!({"reference": TELEGRAM}));
+    let refused = format!(
+        "{:#}",
+        config(Asker::Plugin("telegram", false)).unwrap_err()
+    );
+    assert!(refused.starts_with("secrets_pending"), "{refused}");
+    let _ = world.secret(
+        Some(&agent),
+        "secret_request",
+        json!({"references": [GITHUB], "wait_ms": 300}),
+    );
+    let request = world.request_of(&agent);
+    for (method, params) in [
+        (
+            "secret_decide",
+            json!({"request": request["id"], "allow": true}),
+        ),
+        ("secret_requests", json!({})),
+        ("secret_policy_set", json!({"policy": {"yolo": true}})),
+        ("secret_policy_confirm", json!({"hash": pending["hash"]})),
+    ] {
+        world
+            .secret_as(Asker::Plugin("telegram", false), method, params)
+            .expect_err(&format!("telegram running another command called {method}"));
+    }
+    assert_eq!(world.config_pending()["hash"], pending["hash"]);
+    assert_eq!(ids(world.secret_requests()), [request["id"].clone()]);
+    // Once the owner confirms that command, it reads its token, and still decides nothing.
+    world
+        .secret(
+            None,
+            "secret_policy_confirm",
+            json!({"hash": pending["hash"]}),
+        )
+        .unwrap();
+    let read = config(telegram).unwrap();
+    assert!(
+        read["value"] == vault.value(TELEGRAM).as_str(),
+        "telegram read another value"
+    );
+    world
+        .secret_as(
+            Asker::Plugin("telegram", false),
+            "secret_decide",
+            json!({"request": request["id"], "allow": true}),
+        )
+        .expect_err("telegram decided");
+    assert_eq!(world.leaks(&vault, &[]), Vec::<(PathBuf, String)>::new());
 }
