@@ -900,13 +900,13 @@ credentials = "{home / 'no-credentials.json'}"
         listed = json.loads(vt('agent list').stdout)
         agents = listed['agents'] if isinstance(listed, dict) else listed
         pid = next(agent['pid'] for agent in agents if key in (agent.get('process_key'), agent.get('conversation_key')))
-        script = f'''set -e
+        through_proxy = f'''set -e
 eval "$(tr '\\0' '\\n' < /proc/{pid}/environ | grep -E '^(GIT_CONFIG_[A-Z_0-9]+|HOME|PATH)=' | sed 's/^/export /; s/=/="/; s/$/"/')"
 rm -rf /tmp/app && git clone -q https://{forge.HOST}/owner/app.git /tmp/app
 git -C /tmp/app -c user.name=o -c user.email=o@x commit -q --allow-empty -m from-vm
 git -C /tmp/app push -q origin main
 '''
-        pushed = vm.ssh(script, check=False, timeout=120)
+        pushed = vm.ssh(through_proxy, check=False, timeout=120)
         assert pushed.returncode == 0, f'git through the git proxy failed:\n{pushed.stdout}\n{pushed.stderr}'
         log = run(['git', '-C', str(bare), 'log', '--format=%s', 'main'], env=quiet).stdout.split()
         assert log[0] == 'from-vm', log
