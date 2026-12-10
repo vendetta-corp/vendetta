@@ -901,4 +901,73 @@ both! {
     );
     assert!(!codex.text.contains("PRIVATE"));
 }
+
+    fn replies_page_follow_growth_and_start_over_when_rewritten() {
+    // The worker pages through a rollout over the harness socket, follows
+    // it as it grows, and starts over at its end, replaying nothing, once
+    // it is rewritten in place.
+    const PAGE: usize = vendetta_harness::testing::MAX_MESSAGES;
+    let dir = tempdir();
+    let path = dir.path().join("rollout-paging.jsonl");
+    let started = json!({"type":"event_msg","payload":{"type":"task_started"}});
+    let final_ = |index: &str| {
+        codex_message(
+            Some(&format!("reply-{index}")),
+            "final_answer",
+            json!([{"type":"output_text","text":format!("Reply {index}")}]),
+        )
+    };
+    let append = |records: &[String]| {
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        for record in records {
+            write!(file, "{record}").unwrap();
+        }
+    };
+    let rewrite = |records: &[String]| fs::write(&path, records.concat()).unwrap();
+    let head = || [codex_header("paging", dir.path()), format!("{started}\n")];
+    rewrite(&head());
+    let at = |cursor: Option<&str>| read("codex", "paging", "c", Some(&path), cursor).unwrap();
+    let texts = |read: &ReadResult| {
+        read.messages
+            .iter()
+            .map(|message| message.text.clone())
+            .collect::<Vec<_>>()
+    };
+
+    let baseline = at(None);
+    assert!(baseline.messages.is_empty() && !baseline.cursor.is_empty());
+    append(
+        &(0..PAGE + 6)
+            .map(|index| final_(&index.to_string()))
+            .collect::<Vec<_>>(),
+    );
+    let first = at(Some(&baseline.cursor));
+    assert!(first.has_more);
+    assert_eq!(
+        texts(&first),
+        (0..PAGE).map(|i| format!("Reply {i}")).collect::<Vec<_>>()
+    );
+    let second = at(Some(&first.cursor));
+    assert!(!second.has_more);
+    assert_eq!(
+        texts(&second),
+        (PAGE..PAGE + 6)
+            .map(|i| format!("Reply {i}"))
+            .collect::<Vec<_>>()
+    );
+    let again = at(Some(&second.cursor));
+    assert!(again.messages.is_empty() && !again.reset);
+
+    append(&[final_("new")]);
+    let grown = at(Some(&again.cursor));
+    assert_eq!(texts(&grown), ["Reply new"]);
+
+    let mut records = head().to_vec();
+    records.push(final_("rewritten"));
+    rewrite(&records);
+    let rewritten = at(Some(&grown.cursor));
+    assert!(rewritten.reset && rewritten.messages.is_empty());
+    append(&[final_("after")]);
+    assert_eq!(texts(&at(Some(&rewritten.cursor))), ["Reply after"]);
+}
 }

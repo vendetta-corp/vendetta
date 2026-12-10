@@ -226,11 +226,6 @@ before = ["itest"]
 needs = "omp"
 
 [[test]]
-run = "python3 tests/harness_transcripts.py"
-paths = ["plugins/harness-codex/**", "crates/harness/src/served/**", "crates/harness/src/**", "crates/agents/src/agents/transcripts.rs", "crates/agents/src/agents/harness_link.rs", "crates/agents/src/agents/harness_plugins.rs", "src/control/methods/conversation.rs", "tests/harness_transcripts.py"]
-before = ["itest"]
-
-[[test]]
 run = "python3 tests/transcript_status.py"
 paths = ["crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/discovery/**", "crates/agents/src/agents/hooks.rs", "crates/agents/src/agents/harness_link.rs", "crates/harness/src/served/**", "crates/harness/src/transcript_status.rs", "plugins/harness-codex/**", "crates/harness/src/**", "tests/transcript_status.py"]
 before = ["itest"]
@@ -1964,56 +1959,48 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/claude_interrupt.py",
 ]
 "crates/harness/src/{detect.rs,hooks.rs}" = [
-  "python3 tests/harness_transcripts.py",
   "python3 tests/transcript_status.py",
   "python3 tests/harness_command.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/{rpc.rs,run.rs}" = [
-  "python3 tests/harness_transcripts.py",
   "python3 tests/transcript_status.py",
   "python3 tests/harness_down.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/{commands.rs,conformance.rs,declaration.rs,harness.rs,lib.rs,serving.rs,session.rs,testing.rs,tools.rs,transcript.rs,transcript_status.rs,usage.rs,wire.rs}" = [
-  "python3 tests/harness_transcripts.py",
   "python3 tests/transcript_status.py",
   "python3 tests/plain_terminal_control.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/install.rs" = [
-  "python3 tests/harness_transcripts.py",
   "python3 tests/transcript_status.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/claude_master_start.py",
   "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/plugin.rs" = [
-  "python3 tests/harness_transcripts.py",
   "python3 tests/transcript_status.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/plugin_supervision.py",
   "python3 tests/workflow_delivery.py",
 ]
 "crates/harness/src/status.rs" = [
-  "python3 tests/harness_transcripts.py",
   "python3 tests/transcript_status.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/tmux_message_resume.py",
   "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/served/{calls.rs,fates.rs,mod.rs,sessions.rs,titles.rs,usage.rs,watch.rs}" = [
-  "python3 tests/harness_transcripts.py",
   "python3 tests/transcript_status.py",
   "python3 tests/plain_terminal_control.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/served/transcripts.rs" = [
-  "python3 tests/harness_transcripts.py",
   "python3 tests/transcript_status.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/claude_links.py",
@@ -2300,35 +2287,30 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/claude_interrupt.py",
 ]
 "plugins/harness-codex/{AGENTS.md,Cargo.toml,PLUGIN.md}" = [
-  "python3 tests/harness_transcripts.py",
   "python3 tests/transcript_status.py",
   "python3 tests/harness_command.py",
   "python3 tests/harness_race.py",
   "python3 tests/tmux_providers.py",
 ]
 "plugins/harness-codex/logo/{dark.svg,light.svg}" = [
-  "python3 tests/harness_transcripts.py",
   "python3 tests/transcript_status.py",
   "python3 tests/harness_command.py",
   "python3 tests/harness_race.py",
   "python3 tests/tmux_providers.py",
 ]
 "plugins/harness-codex/src/{commands.rs,main.rs,models.rs,status.rs,subagents.rs,usage.rs}" = [
-  "python3 tests/harness_transcripts.py",
   "python3 tests/transcript_status.py",
   "python3 tests/harness_command.py",
   "python3 tests/harness_race.py",
   "python3 tests/tmux_providers.py",
 ]
 "plugins/harness-codex/src/{blocker.rs,lib.rs}" = [
-  "python3 tests/harness_transcripts.py",
   "python3 tests/transcript_status.py",
   "python3 tests/harness_race.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/codex_unblock.py",
 ]
 "plugins/harness-codex/src/hooks.rs" = [
-  "python3 tests/harness_transcripts.py",
   "python3 tests/transcript_status.py",
   "python3 tests/harness_race.py",
   "python3 tests/tmux_providers.py",
@@ -2461,7 +2443,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/held_restart.py",
 ]
 "src/control/methods/conversation.rs" = [
-  "python3 tests/harness_transcripts.py",
   "python3 tests/omp_subagents.py",
   "python3 tests/agent_plan.py",
   "python3 tests/claude_panels.py",
