@@ -147,9 +147,14 @@ listen = "{relay_socket}"
                             lambda: f'the sandbox\'s {provider} agent: {sandbox_agents(owner)}', timeout=WAIT_S)
 
             def ready(agent):
+                def screen():
+                    return run([*inside, 'tmux', '-L', 'vendetta', 'capture-pane', '-p', '-t',
+                                agent['sandbox']['pane']], check=False).stdout
                 wait(lambda: any(a['id'] == agent['id'] and a['state'] in ('idle', 'input')
                                  for a in sandbox_agents(owner)),
-                     lambda: f'the {agent["provider"]} agent to idle: {sandbox_agents(owner)}', timeout=WAIT_S)
+                     lambda: f'the {agent["provider"]} agent to idle: {sandbox_agents(owner)}\n'
+                             f'its screen:\n{screen()}\nupstream: {[r["path"] for r in codex.seen + agy.seen]}',
+                     timeout=WAIT_S)
 
             def close(agent):
                 owner.call('close_agent', {'id': agent['id']}, timeout=120)
