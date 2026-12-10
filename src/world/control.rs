@@ -205,6 +205,8 @@ fn an_agent_that_ignores_stop_reads_stopping_until_force_stop_ends_it_once() {
         json!({"id": id, "terminated": false, "stopping": true})
     );
     assert!(agent.alive_as_started(), "Stop escalated");
+    // sh runs its trap once its sleep ends.
+    wait("the agent heard the Stop", || signals.exists());
     assert_eq!(std::fs::read_to_string(&signals).unwrap(), "T");
     let listed = world.listed(&agent).unwrap();
     let since = listed["stopping_ms"].as_i64().unwrap();
