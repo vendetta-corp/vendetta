@@ -157,27 +157,38 @@ fn a_manager_starts_with_its_team_is_briefed_once_and_members_move() {
             live[&key(&a)]["team_working"].clone(),
         )
     };
+    // The overview reads the newest scan, which may predate the change.
+    let settles = |what: &str, expected: (Value, Value, Value, Value, Value)| {
+        let mut last = None;
+        wait(what, || {
+            let now = marks();
+            let done = now == expected;
+            last = Some(now);
+            done
+        });
+        assert_eq!(last.unwrap(), expected);
+    };
     world.status(&a, json!({"state": "running"}));
-    assert_eq!(
-        marks(),
+    settles(
+        "the manager reads team working",
         (
             json!(true),
             json!("idle"),
             json!(true),
             json!("team_working"),
-            json!(false)
-        )
+            json!(false),
+        ),
     );
     world.status(&a, json!({"state": "idle"}));
-    assert_eq!(
-        marks(),
+    settles(
+        "the manager reads idle",
         (
             json!(false),
             json!("idle"),
             json!(false),
             Value::Null,
-            json!(false)
-        )
+            json!(false),
+        ),
     );
 
     // Refusals change nothing.

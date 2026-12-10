@@ -121,9 +121,11 @@ the `vendetta agent` CLI, and `python3 tests/tmux_teams.py` which checks the cho
 `world::team_create` watches `agents` and `teams` events and listings from each create to the
 agent's first idle, with the team change held back (`VENDETTA_TEST_JOIN_HOLD_MS`), and fails if
 the agent ever lists without its manager or unmuted.
-Mute and manager relay changes also run `python3 tests/team_relay.py`, which has fixture
-members finish, ask, wait on approval, and exit, and checks their managers' notices and the
-owner's HUD notifications.
+The manager relay is checked in process by `world::team_relay`: fixture agents of a worker's
+real loop (`world::worker_agents`) finish, ask, wait on approval, and exit; their managers'
+notices, quiet and flagged turns, nesting, two managers, reminders, held background turns, and
+idle members, and the owner's notifications. `python3 tests/team_relay.py` (nightly) adds the
+CLI's links and `vendetta open`.
 A host team with sandbox members also runs `python3 tests/sandbox_logic.py`, where a host
 agent's agent in an owned sandbox is its member, its turn relayed to it, then released.
 Command feed changes also run `python3 tests/command_feed.py`, which has a scripted plugin put a
