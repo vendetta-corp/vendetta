@@ -274,6 +274,7 @@ fn serve_control(
 mod agents;
 mod handle;
 mod live_activity;
+mod media_link;
 mod page_state;
 mod plugin;
 mod projections;
