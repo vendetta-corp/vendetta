@@ -14,7 +14,7 @@ use crossterm::event::KeyModifiers;
 
 /// A manager in a tab beside a shell, a member in another tab of its
 /// project, and a member in another project.
-fn team_fixture() -> App {
+pub(super) fn team_fixture() -> App {
     let mut app = App::new(Config {
         view: View::All,
         icons: vendetta_ui_common::icons::Icons::Text,
@@ -117,7 +117,7 @@ fn an_idle_manager_whose_team_works_shows_team_working() {
     assert_eq!(app.teams.shown(&app.panes[0].agents[0]), Shown::Running);
 }
 
-fn row_of(app: &App, label: &str) -> usize {
+pub(super) fn row_of(app: &App, label: &str) -> usize {
     app.rows
         .iter()
         .position(|row| row.label.contains(label))

@@ -277,3 +277,97 @@ fn a_project_header_with_only_exited_conversations_opens_its_session_without_res
         "the header resumed a conversation"
     );
 }
+
+/// Waits for the team change under way and takes its outcome.
+fn settle_team(app: &mut App) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.team_change.is_some() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the team change never ended"
+        );
+        app.poll_team_change();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn m_gives_the_selected_manager_the_tagged_agents_through_the_worker_once() {
+    use super::tests::{row_of, team_fixture};
+    let flow = Flow::new();
+    let mut app = team_fixture();
+    flow.worker.reply(
+        "assign_agents",
+        json!({"members": ["k-202"], "notified": false, "notice_error": "it is busy"}),
+    );
+    app.selected = row_of(&app, "Fix B");
+    flow.key(&mut app, KeyCode::Char('t'));
+    app.selected = row_of(&app, "Lead");
+    flow.key(&mut app, KeyCode::Char('m'));
+    assert!(matches!(app.mode, Mode::Absorb { .. }), "{}", app.error);
+    flow.key(&mut app, KeyCode::Enter);
+    settle_team(&mut app);
+    assert_eq!(
+        flow.worker.calls_of("assign_agents"),
+        vec![json!({"manager": "k-200", "members": ["k-202"]})]
+    );
+    assert!(app.tags.is_empty(), "tags outlived the change");
+    // The manager not told is a warning beside the notice.
+    assert_eq!(
+        app.warning,
+        "Lead now manages 1 more agent. It was not told: it is busy."
+    );
+}
+
+#[test]
+fn shift_m_releases_a_member_or_dissolves_a_team_and_a_failure_is_never_retried() {
+    use super::tests::{row_of, team_fixture};
+    let flow = Flow::new();
+    let mut app = team_fixture();
+    flow.worker.reply(
+        "release_agents",
+        json!({"members": ["k-201"], "notified": true}),
+    );
+    app.selected = row_of(&app, "Fix A");
+    flow.key(&mut app, KeyCode::Char('M'));
+    assert!(matches!(app.mode, Mode::Release(_)), "{}", app.error);
+    flow.key(&mut app, KeyCode::Enter);
+    settle_team(&mut app);
+    assert_eq!(
+        flow.worker.calls_of("release_agents"),
+        vec![json!({"agents": ["k-201"]})]
+    );
+    assert!(app.error.is_empty(), "{}", app.error);
+    // Dissolving the manager's team, refused by the worker: said, once.
+    flow.worker
+        .answer("release_agents", |_| Err("the team changed".into()));
+    app.selected = row_of(&app, "Lead");
+    flow.key(&mut app, KeyCode::Char('M'));
+    let screen = rendered(&mut app, 120, 30);
+    assert!(screen.contains("Dissolve 1 team?"), "{screen}");
+    flow.key(&mut app, KeyCode::Enter);
+    settle_team(&mut app);
+    assert_eq!(flow.worker.calls_of("release_agents").len(), 2);
+    assert!(app.error.contains("the team changed"), "{}", app.error);
+    assert!(app.error.contains("Check the tree"), "{}", app.error);
+}
+
+#[test]
+fn d_mutes_the_selected_agent_through_the_worker() {
+    use super::tests::{row_of, team_fixture};
+    let flow = Flow::new();
+    let mut app = team_fixture();
+    flow.worker
+        .reply("mute_agents", json!({"agents": ["k-201"], "muted": true}));
+    app.selected = row_of(&app, "Fix A");
+    flow.key(&mut app, KeyCode::Char('d'));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while flow.worker.calls_of("mute_agents").is_empty() {
+        assert!(std::time::Instant::now() < deadline, "{}", app.error);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        flow.worker.calls_of("mute_agents"),
+        vec![json!({"agents": ["k-201"], "muted": true})]
+    );
+}
