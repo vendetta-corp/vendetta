@@ -2,7 +2,7 @@
 """Declared agents that stop while idle, through an owned worker on an owned
 tmux server: an agent whose vendetta.toml lets it stop is stopped once idle for
 its timeout and shown as idle-stopped, not paused, and not restarted; a file
-schedule for it, and an agent's resume, start it again in its own conversation;
+schedule for it starts it again in its own conversation;
 one the file keeps running never stops; a manager waits while its team works,
 stops once its team is idle, and a member's question starts it again with
 the team update given once it takes input. Every agent is a harmless fixture
@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from sandboxes import RELAY, Owner  # noqa: E402
 from fixtures import build  # noqa: E402
-from project_file import PROBE, later_passes, wait_for  # noqa: E402
+from project_file import later_passes, wait_for  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 
@@ -143,7 +143,6 @@ def main():
         other = temp / 'other'
         other.mkdir()
         (temp / 'relay.py').write_text(RELAY)
-        (temp / 'probe.py').write_text(PROBE)
         config = config_home / 'vendetta/config.toml'
         config.write_text(owned_worker.tmux_table(socket) + f'''
 [harnesses]
@@ -164,7 +163,7 @@ listen = "{temp / 'relay.sock'}"
         tmux = ['tmux', '-S', str(socket)]
         subprocess.check_call([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'shop',
                                '-x', '160', '-y', '40', '-c', str(shop), 'sleep', '100000'], env=env)
-        # A bystander agent elsewhere, which resumes a declared agent.
+        # A bystander agent elsewhere.
         subprocess.check_call([*tmux, 'new-session', '-d', '-s', 'other', '-c', str(other),
                                str(fake)], env=env)
         log = temp / 'worker.log'
@@ -209,7 +208,7 @@ def run(temp, env, shop):
     def set_state(agent, **changes):
         (temp / f'state-{agent["pid"]}').write_text(json.dumps(changes))
 
-    bystander = wait_for(lambda: starts() and starts()[0]['pid'], 'The bystander did not start')
+    wait_for(lambda: starts(), 'The bystander did not start')
     found = wait_for(lambda: (lambda file: file and file['agents'] and file)(ours()),
                      lambda: f'The project file was not found: {ours()}', timeout=90)
     owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': found['hash']})
@@ -274,20 +273,6 @@ def run(temp, env, shop):
     assert typed(solo['session_id']).count('SOLO BRIEF') == 1, 'Waking it sent its brief again'
     wait_for(lambda: state('solo') == 'running', lambda: f'solo is not running: {states()}')
     print('PASS a file schedule starts an idle-stopped agent in its own conversation and prompts it')
-
-    # Idle again, it stops again; an agent may resume it, as it may not a paused one.
-    wait_for(lambda: state('solo') == 'idle_stopped', lambda: f'solo did not stop again: {states()}', timeout=60)
-    (temp / 'resume.json').unlink(missing_ok=True)
-    (temp / f'run-{bystander}').write_text(json.dumps([
-        sys.executable, str(temp / 'probe.py'), str(owned_worker.control_socket(env)), str(temp / 'resume.json'),
-        'resume_by_key', json.dumps({'conversation_key': solo['conversation_key']})]))
-    resume = json.loads(wait_for(lambda: (temp / 'resume.json').exists() and (temp / 'resume.json').read_text(),
-                                 'The bystander did not resume solo'))
-    assert 'result' in resume and resume['result'].get('target'), resume
-    again = wait_for(lambda: declared('solo'), 'The bystander\'s resume did not start solo')
-    assert again['conversation_key'] == solo['conversation_key'], again
-    wait_for(lambda: state('solo') == 'running', lambda: f'solo is not running: {states()}')
-    print('PASS an agent resumes an idle-stopped declared agent')
 
     # Its team idle, the manager stops; a member's finished turn starts it again.
     set_state(member, state='idle', detail='Done')

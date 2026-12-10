@@ -97,7 +97,8 @@ supervisor's backoff in `vendetta-plugins`; `tests/harness_down.py` and `tests/h
 (nightly) kill and delay the real plugin on an owned worker.
 Deletion, auto-delete, keep, and ephemeral checks: `deletion.md`.
 Project files: `world::project_file` in process; `tests/project_file.py` (nightly) the CLI and a
-detached tmux window's probe; idle-stop and wake `tests/project_file_idle.py`; the
+detached tmux window's probe; idle-stop and wake `world::project_file_idle`, a manager woken by
+its team `tests/project_file_idle.py` (nightly); the
 chooser's side `tests/tmux_project_file.py`, which trusts a file through the chooser and sees
 the declared team start.
 `vendetta agent`: `tests/agent_cli.py`, real OMP driven by the CLI, answering its questions.
