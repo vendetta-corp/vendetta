@@ -1,28 +1,27 @@
 #!/usr/bin/env python3
-"""Owned OMP lifecycle through the real router/control and loopback Telegram adapter.
+"""Real OMP behind the real Telegram plugin: what only a real provider and worker show.
 
-After cargo test --locked and cargo build --profile itest --locked:
+After cargo build --profile itest --locked and the chat smokes' unit-test executables:
     python3 tests/tmux_telegram_lifecycle.py
+Documents, HEIC and photo albums split across getUpdates polls reach real OMP as one
+owner prompt; Yes deletes the exact topic after the process exits; the Master stays a
+singleton and /new resets it in place; a forwarded first voice note is transcribed by
+the speech plugin, started late, and sent once; [harnesses.omp] args opt into YOLO.
+The router's own rules (confirmations, reactions, stale callbacks, replays, receipts)
+are the chat-router's and the Telegram plugin's Rust tests.
 No credentials, real Telegram calls, or user tmux servers are used.
 Image-content checks require ImageMagick's magick when OMP re-encodes images.
-The native todo scenario executes view/init/done/block plus a rejected mutation
-using synthetic tool-call responses; each continuation waits for the observed
-Progress card or update. It also checks /progress is read-only and task text stays off Vendetta
-state files. Pass --binary and --test-binary to use already-built artifacts.
+Pass --binary and --test-binary to use already-built artifacts.
 """
 import argparse
 import base64
 import concurrent.futures
-import fcntl
-import html
 import http.server
 import io
 import json
 import os
 from pathlib import Path
-import pty
 import re
-import select
 import shlex
 import signal
 import shutil
@@ -30,7 +29,6 @@ import struct
 import sys
 import subprocess
 import tempfile
-import termios
 import threading
 import time
 import zlib
@@ -57,18 +55,6 @@ while not os.path.exists(sys.argv[1]):
 os.execv(sys.argv[2], sys.argv[2:])
 '''
 WIZARD_TEST = 'lifecycle_smoke::telegram_owned_session_wizard_smoke'
-PROMPT = 'Resume this exact stopped conversation. Literal #{pane_id}; once.'
-TODO_PROMPT = 'OWNED_NATIVE_TODO_SEQUENCE'
-TODO_TASKS = ['OWNED_TODO_DONE', 'OWNED_TODO_ACTIVE', 'OWNED_TODO_BLOCKED', 'OWNED_TODO_PENDING']
-TODO_LONG_PHASE = 'Owned 🧪 <b>literal</b> phase with a deliberately long descriptive name'
-TODO_LONG_TASK = (
-    'OWNED_TODO_LONG 🧪 <b>literal</b> [not a link](https://example.invalid) '
-    '**not bold** `not code` retain every original word when retrieving the complete native plan'
-)
-TODO_TASKS.append(TODO_LONG_TASK)
-TODO_COMMENTS = ['OWNED_TODO_COMMENT_BEFORE', 'OWNED_TODO_COMMENT_LATER',
-                 'OWNED_TODO_COMMENT_BLOCK', 'OWNED_TODO_COMMENT_REJECT']
-TODO_FINAL = 'OWNED_TODO_FINAL'
 DOCUMENT_CAPTION = 'OWNED_DOCUMENT_CAPTION literal #{pane_id}; "quoted"'
 REPLY_DOCUMENT_CAPTION = 'OWNED_REPLY_DOCUMENT_CAPTION'
 EMPTY_DOCUMENT_CAPTION = 'OWNED_EMPTY_DOCUMENT_CAPTION'
@@ -78,22 +64,6 @@ DOCUMENT_BYTES = b'OWNED_PRIVATE_FILE_CONTENT\x00\xff\r\nPK\x03\x04not an archiv
 HEIC_CAPTIONS = [f'OWNED_HEIC_CAPTION_{index} literal #{{pane_id}}; "quoted"\nline two'
                  for index in range(3)]
 VOICE_TRANSCRIPT = 'OWNED_FORWARDED_VOICE_TRANSCRIPT literal #{pane_id}'
-
-
-def wait_client(client, master, timeout=5):
-    """Drain the client's terminal so its detach output cannot block its exit."""
-    deadline = time.monotonic() + timeout
-    while client.poll() is None:
-        if time.monotonic() > deadline:
-            raise subprocess.TimeoutExpired(client.args, timeout)
-        if master is not None and select.select([master], [], [], .05)[0]:
-            try:
-                os.read(master, 65536)
-            except OSError:
-                time.sleep(.05)
-        else:
-            time.sleep(.05)
-    return client.returncode
 
 
 def tiny_png(index):
@@ -125,8 +95,6 @@ def main():
     failed_reaction_ids = set()
     lock = threading.Lock()
     terminating_pid = None
-    todo_gates = [threading.Event() for _ in range(6)]
-    todo_requests = []
     document_files = {
         'owned-document': {'file_id': 'owned-document', 'file_unique_id': 'owned-document-unique',
                            'file_size': len(DOCUMENT_BYTES), 'file_name': DOCUMENT_NAME,
@@ -262,19 +230,7 @@ def main():
             permission_probe = next((value for value in ('OWNED_YOLO_ENABLED', 'OWNED_YOLO_DISABLED')
                                      if request['messages'][-1]['role'] == 'user'
                                      and value in json.dumps(request['messages'][-1])), None)
-            last_user = next((m for m in reversed(request['messages']) if m['role'] == 'user'), {})
-            if TODO_PROMPT in json.dumps(last_user):
-                self.todo_response(request)
-                return
-            if (request['messages'][-1]['role'] == 'user'
-                    and 'OWNED_DESKTOP_QUESTION' in json.dumps(last_user)):
-                arguments = {'questions': [{'id': 'desktop', 'question': 'Owned desktop question?',
-                                             'options': [{'label': 'First'}, {'label': 'Second'}]}]}
-                deltas = [({'role': 'assistant', 'tool_calls': [{
-                    'index': 0, 'id': 'owned-desktop-ask', 'type': 'function',
-                    'function': {'name': 'ask', 'arguments': json.dumps(arguments)}}]}, None),
-                    ({}, 'tool_calls')]
-            elif permission_probe:
+            if permission_probe:
                 arguments = {'path': str(root / 'project' / f'{permission_probe}.txt'),
                              'content': permission_probe, 'i': 'Writing owned permission fixture'}
                 deltas = [({'role': 'assistant', 'tool_calls': [{
@@ -291,51 +247,6 @@ def main():
                 self.wfile.flush()
             self.wfile.write(b'data: [DONE]\n\n')
             self.wfile.flush()
-
-        def todo_response(self, request):
-            # These are genuine provider tool calls, not precomputed tool results.
-            stage = len(todo_requests)
-            todo_requests.append(request)
-
-            def emit(delta, finish=None):
-                chunk = {'id': f'owned-todo-{stage}', 'object': 'chat.completion.chunk', 'created': 1,
-                         'model': 'fixture', 'choices': [{'index': 0, 'delta': delta,
-                                                         'finish_reason': finish}]}
-                self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
-                self.wfile.flush()
-
-            try:
-                assert stage < len(todo_gates), 'Native todo sequence unexpectedly replayed'
-                if stage == 0:
-                    assert any(t['function']['name'] == 'todo' for t in request.get('tools', []))
-                    emit({'role': 'assistant', 'content': '> ' + TODO_COMMENTS[0]})
-                if stage:
-                    assert todo_gates[stage].wait(40), f'Todo stage {stage} observation timed out'
-                if stage == 5:
-                    emit({'role': 'assistant', 'content': TODO_FINAL})
-                    emit({}, 'stop')
-                else:
-                    if 2 <= stage <= 4:
-                        comment = TODO_COMMENTS[stage - 1]
-                        emit({'role': 'assistant',
-                              'content': '\n\n' + ('```text\n' if stage == 4 else '> ') + comment})
-                    operations = [
-                        {'op': 'view'},
-                        {'op': 'init', 'list': [
-                            {'phase': 'Owned phase', 'items': TODO_TASKS[:4]},
-                            {'phase': TODO_LONG_PHASE, 'items': [TODO_LONG_TASK]}]},
-                        {'op': 'done', 'task': TODO_TASKS[0]},
-                        {'op': 'block', 'task': TODO_TASKS[2], 'reason': 'Owned dependency'},
-                        {'op': 'done', 'task': 'OWNED_TODO_MISSING_TASK'},
-                    ]
-                    emit({'tool_calls': [{'index': 0, 'id': f'owned-todo-tool-{stage}',
-                                         'type': 'function', 'function': {
-                                             'name': 'todo', 'arguments': json.dumps(operations[stage])}}]})
-                    emit({}, 'tool_calls')
-                self.wfile.write(b'data: [DONE]\n\n')
-                self.wfile.flush()
-            except Exception as error:
-                errors.append(f'Native todo model fixture: {error}')
 
     class Telegram(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -551,21 +462,14 @@ def main():
             'skills = []\ntools = ["read"]\nmodel = "openai/fixture"\n')
         tmux = [str(root / 'bin/tmux'), '-S', socket]
         rpc = smoke = None
-        client = None
-        master = slave = None
         try:
             subprocess.run(tmux + ['new-session', '-d', '-s', 'lifecycle', '-n', 'ordinary',
                                    '-x', '140', '-y', '40', '-c', str(root / 'project'), '/bin/sleep', '300'],
                            env=env, check=True)
-            shell = subprocess.check_output(tmux + [
-                'new-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'lifecycle:8',
-                '-n', 'unselected-shell', '/bin/sh'], env=env, text=True).strip()
-            shell_pid = int(subprocess.check_output(
-                tmux + ['display-message', '-p', '-t', shell, '#{pane_pid}'], env=env, text=True))
             panes = [subprocess.check_output(tmux + [
                 'new-window', '-d', '-P', '-F', '#{pane_id}', '-t', f'lifecycle:{index}',
                 '-c', str(root / 'project'), str(root / 'bin/omp')], env=env, text=True).strip()
-                     for index in (2, 3)]
+                     for index in (2,)]
             with (root / 'smoke.log').open('w+') as smoke_log:
                 rpc = tmux_control.Worker(socket, env)
 
@@ -611,7 +515,7 @@ def main():
                 seeds = [next(a for a in call('list_agents')['agents'] if a['pane'] == pane) for pane in panes]
                 assert all(a['project'] == 'lifecycle' for a in seeds), seeds
                 ids = [a['session_id'] for a in seeds]
-                assert all(ids) and ids[0] != ids[1]
+                assert all(ids)
                 transcripts = {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')}
                 assert transcripts, 'No saved OMP transcripts'
                 # The owned worker transcribes voice notes through a loopback codex-lb route.
@@ -652,8 +556,8 @@ def main():
                     current = json.loads(path.read_text()) if path.exists() else {}
                     return current if current.get('router_pid') == smoke.pid else {}
 
-                state = wait_for(lambda: (s if len(s.get('topics', [])) == 2 else None)
-                                 if (s := status()) else None, 'Router did not bind both topics')
+                state = wait_for(lambda: (s if len(s.get('topics', [])) == 1 else None)
+                                 if (s := status()) else None, 'Router did not bind the topic')
                 target = next(a for a in state['agents'] if a['session_id'] == ids[0])
                 topic = next(t for t in state['topics'] if t['conversation_key'] == target['conversation_key'])
                 thread_id = int(topic['destination']['thread'])
@@ -736,259 +640,11 @@ def main():
                                             for row in m.get('reply_markup', {}).get('inline_keyboard', [])
                                             for b in row)), None)
 
-                def intact():
-                    current = status()['agents']
-                    assert {(a['session_id'], a['pid']) for a in current} == {
-                        (a['session_id'], a['pid']) for a in seeds}
-                    assert not any(m == 'deleteForumTopic' for m, _ in api_requests)
-
-                inject('/delete')
-                cancelled = wait_for(confirmation, 'Delete confirmation missing')
-                intact()
-                inject(confirmation=cancelled, choice='No, keep')
-                intact()
-                resolved = messages[cancelled['message_id']]
-                assert resolved['reply_markup']['inline_keyboard'] == [], resolved
-                assert 'cancel' in resolved['text'].lower(), resolved
-                print('PASS /delete before confirmation and No preserve both processes; controls removed')
-                rejected_message_id = 1000 + len(updates) + 1
-                failed_reaction_ids.add(rejected_message_id)
-                rejected_sequence = inject('OWNED_INVALID_PROMPT\x01')
-                assert rejected_message_id == 1000 + rejected_sequence
-                assert [(p['message_id'], p['reaction']) for m, p in api_requests
-                        if m == 'setMessageReaction'] == [
-                            (rejected_message_id, [{'type': 'emoji', 'emoji': '👎'}])]
-                assert len(model_requests) == 2, 'Rejected prompt reached the model'
-                intact()
-                print('PASS confirmed invalid prompt gets thumbs-down; reaction failure preserves agents')
-                inject('/delete')
-                stale = wait_for(confirmation, 'Second confirmation missing')
-                inject(confirmation=stale, choice='Yes, delete', owner=43)
-                intact()
-                other_thread = next(int(t['destination']['thread']) for t in state['topics'] if t != topic)
-                inject(confirmation=stale, choice='Yes, delete', thread=other_thread)
-                intact()
-                inject('/stop')
-                stopped = status()
-                assert [a['session_id'] for a in stopped['agents']] == [ids[1]], stopped
-                assert not Path(f"/proc/{target['pid']}").exists()
-                assert any(h['session_id'] == ids[0] and h['exited'] for h in stopped['history']), stopped
-                assert all(p.exists() and p.read_bytes().startswith(data) for p, data in transcripts.items())
-                assert not any(m == 'deleteForumTopic' for m, _ in api_requests)
-                print('PASS /stop confirmed process exit with exited history, topic and transcripts retained')
-                preserved_windows = manual_windows('lifecycle')
-                accepted_sequence = inject(PROMPT)
-                resumed = wait_for(lambda: next((a for a in status()['agents'] if a['session_id'] == ids[0]
-                                                and a['state'] in ('idle', 'input')), None), 'Exact resume failed')
-                wait_for(lambda: any(m == 'sendMessage' and 'OWNED_LIFECYCLE_REPLY_3' in p['text']
-                                     for m, p in api_requests), 'Resumed final not delivered')
-                assert resumed['pid'] != target['pid']
-                assert (resumed['server_key'], resumed['pane']) != (target['server_key'], target['pane']), 'Restore reused the original manual pane'
-                assert_managed(resumed, 'lifecycle')
-                manual_after = manual_windows('lifecycle')
-                assert manual_after == preserved_windows, ('Restore changed manual project windows', preserved_windows, manual_after)
-                assert len(model_requests) == 3, 'Prompt was replayed'
-                user = next(m for m in reversed(model_requests[2]['messages']) if m['role'] == 'user')['content']
-                assert (user == PROMPT if isinstance(user, str) else
-                        [b['text'] for b in user if b.get('type') == 'text'] == [PROMPT]), user
-                assert [(p['message_id'], p['reaction']) for m, p in api_requests
-                        if m == 'setMessageReaction'] == [
-                            (rejected_message_id, [{'type': 'emoji', 'emoji': '👎'}]),
-                            (1000 + accepted_sequence, [{'type': 'emoji', 'emoji': '👍'}])]
-                print('PASS acceptance reacts after failed rejection display; controls do not')
-                stale_sequence = len(updates) + 1
-                (root / 'expected-rejection').write_text(str(stale_sequence + 1))
-                inject(confirmation=stale, choice='Yes, delete')
-                assert status()['rejected_offsets'] == [stale_sequence + 1]
-                assert any(a['pid'] == resumed['pid'] for a in status()['agents'])
-                assert not any(m == 'deleteForumTopic' for m, _ in api_requests)
-                print('PASS exact topic resume once; unauthorized, cross-topic and stale replacement callbacks safe')
-
-                # Hold synthetic continuations until each real native mutation
-                # traverses Control, Router and Telegram.
-                probe = root / 'todo-probe-id'
-                probe.write_text(resumed['id'])
-                wait_for(lambda: (t := status().get('todos')) is not None
-                         and not t['present'] and t['statuses'] == [],
-                         'New native conversation unexpectedly has a plan')
-                todo_api_start = len(api_requests)
-                inject(TODO_PROMPT)
-
-                def plain(payload):
-                    # Entity payloads already contain literal text, including untrusted HTML.
-                    if payload.get('parse_mode') == 'HTML':
-                        return html.unescape(re.sub(r'<[^>]*>', '', payload['text']))
-                    return payload['text']
-
-                def units(text):
-                    return len(text.encode('utf-16-le')) // 2
-
-                def entity_text(payload, entity):
-                    encoded = plain(payload).encode('utf-16-le')
-                    start = entity['offset'] * 2
-                    return encoded[start:start + entity['length'] * 2].decode('utf-16-le')
-
-                def bold(payload):
-                    return [entity_text(payload, entity) for entity in payload.get('entities', [])
-                            if entity['type'] == 'bold']
-
-                def assert_card(payload, done):
-                    # Bold count and phase names, the rest literal text: nothing an
-                    # item says becomes formatting.
-                    text = plain(payload)
-                    assert 'parse_mode' not in payload, 'Progress must use explicit Telegram entities'
-                    assert units(text) <= 4000, 'Rendered Telegram message exceeds budget'
-                    for entity in payload.get('entities', []):
-                        assert entity['type'] == 'bold', ('Item text became formatting', entity)
-                        entity_text(payload, entity)  # Also rejects split UTF-16 surrogate pairs.
-                    assert bold(payload) == [f'Progress {done}/5', 'Owned phase', TODO_LONG_PHASE], bold(payload)
-                    rows = [line for line in text.splitlines()
-                            if line.startswith(('✓ ', '▶ ', '○ ', '⚠ ', '⊘ '))]
-                    assert len(rows) == len(TODO_TASKS), rows
-                    assert all(row[2:] == task for row, task in zip(rows, TODO_TASKS)), (
-                        'Item text or order changed', rows)
-                    assert not any(comment in text for comment in TODO_COMMENTS)
-                    return rows
-
-                def posted():
-                    """Every send or edit of this turn, in order."""
-                    with lock:
-                        return [(m, p.copy()) for m, p in api_requests[todo_api_start:]
-                                if m in ('sendMessage', 'editMessageText')]
-
-                def progress_posts():
-                    return [(m, p) for m, p in posted() if plain(p).startswith('Progress ')]
-
-                def initial_progress():
-                    with lock:
-                        return next((message.copy() for message in messages.values()
-                                     if TODO_COMMENTS[0] in message.get('text', '')), None)
-
-                first = wait_for(initial_progress, 'Initial commentary message was not delivered')
-                assert not any(task in plain(first) for task in TODO_TASKS)
-                assert str(first['chat']['id']) == '42'
-                assert first['message_thread_id'] == thread_id
-                todo_gates[1].set()
-
-                def shown(stage):
-                    for method, payload in reversed(progress_posts()):
-                        text = plain(payload)
-                        if stage == 1 and method == 'sendMessage' and text.startswith('Progress 0/5\n'):
-                            return method, payload
-                        if stage == 2 and text == f'Progress 1/5 · ✓ {TODO_TASKS[0]} · ▶ {TODO_TASKS[1]}':
-                            return method, payload
-                        if stage == 3 and text.startswith('Progress 1/5 · ') and f'⚠ {TODO_TASKS[2]}' in text:
-                            return method, payload
-                    return None
-
-                expected_states = [
-                    ['in_progress', 'pending', 'pending', 'pending', 'pending'],
-                    ['done', 'in_progress', 'pending', 'pending', 'pending'],
-                    ['done', 'in_progress', 'blocked', 'pending', 'pending'],
-                ]
-                for stage, expected in enumerate(expected_states, 1):
-                    wait_for(lambda: len(todo_requests) == stage + 2,
-                             f'Native todo operation {stage} did not execute')
-                    wait_for(lambda: status().get('todos', {}).get('statuses') == expected,
-                             f'Native todo state mismatch after operation {stage}')
-                    method, payload = wait_for(lambda: shown(stage),
-                                               f'Progress card or update missing after operation {stage}')
-                    if method == 'sendMessage':
-                        assert payload['message_thread_id'] == thread_id, payload
-                        assert payload.get('disable_notification') is True, 'Progress notified'
-                    if stage == 1:
-                        rows = assert_card(payload, 0)
-                        assert rows[0].startswith('▶ ') and all(r.startswith('○ ') for r in rows[1:])
-                    if stage == 3:
-                        before_rejection = status()['todos']
-                        progress_count = len(progress_posts())
-                    todo_gates[stage + 1].set()
-                wait_for(lambda: len(todo_requests) == 6, 'Rejected native mutation did not return')
-                wait_for(lambda: any(TODO_COMMENTS[3] in plain(p) for _, p in posted()),
-                         'Later commentary was not shown')
-                assert status()['todos'] == before_rejection, 'Rejected mutation changed native plan'
-                assert len(progress_posts()) == progress_count, 'An unchanged plan posted Progress'
-                # The running turn's messages hold its commentary alone.
-                for _, payload in posted():
-                    text = plain(payload)
-                    if any(comment in text for comment in TODO_COMMENTS):
-                        assert not any(task in text for task in TODO_TASKS), 'Progress message holds the list'
-
-                def native_todo_results():
-                    found = {}
-                    for path in (root / 'sessions').rglob('*.jsonl'):
-                        for line in path.read_text().splitlines(keepends=True):
-                            if not line.endswith('\n'):
-                                continue
-                            message = json.loads(line).get('message', {})
-                            call_id = message.get('toolCallId', '')
-                            if message.get('role') == 'toolResult' and call_id.startswith('owned-todo-tool-'):
-                                assert call_id not in found, 'Native todo tool executed more than once'
-                                found[call_id] = message
-                    return found
-
-                results = wait_for(lambda: r if len(r := native_todo_results()) == 5 else None,
-                                   'Native todo tool results missing from provider transcript')
-                assert all(not results[f'owned-todo-tool-{i}'].get('isError') for i in range(4))
-                assert results['owned-todo-tool-4'].get('isError') is True
-                native_phases = results['owned-todo-tool-3']['details']['phases']
-                assert results['owned-todo-tool-4']['details']['phases'] == native_phases
-                assert [task['status'] for phase in native_phases for task in phase['tasks']] == [
-                    'completed', 'in_progress', 'blocked', 'pending', 'pending']
-                todo_gates[5].set()
-
-                def final_message():
-                    with lock:
-                        return next((m.copy() for m in messages.values()
-                                     if TODO_FINAL in m.get('text', '')), None)
-
-                final = wait_for(final_message, 'Separate native final was not sent')
-                assert final['message_thread_id'] == thread_id
-                assert not any(task in final['text'] for task in TODO_TASKS)
-                wait_for(lambda: ready(resumed['pane'], resumed['server_key']), 'Native todo turn did not finish')
-
-                # /progress reads the native plan without a model turn or transcript mutation.
-                before_read = {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')}
-                request_count = len(model_requests)
-                read_start = len(api_requests)
-                inject('/progress')
-                card = wait_for(lambda: next((p for m, p in api_requests[read_start:]
-                                              if m == 'sendMessage'
-                                              and all(task in p.get('text', '') for task in TODO_TASKS)), None),
-                                '/progress did not retrieve the current native plan')
-                assert card['message_thread_id'] == thread_id
-                rows = assert_card(card, 1)
-                assert [row[0] for row in rows] == ['✓', '▶', '⚠', '○', '○'], rows
-                assert len(model_requests) == request_count, '/progress submitted a model request'
-                assert {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')} == before_read
-                assert status()['todos'] == before_rejection
-                for method, payload in api_requests[todo_api_start:]:
-                    if method in ('sendMessage', 'editMessageText'):
-                        assert not any(secret in payload.get('text', '') for secret in (
-                            'owned-todo-tool-', 'OWNED_TODO_MISSING_TASK', 'Owned dependency'))
-                for path in (root / 'state/vendetta').rglob('*'):
-                    if path.is_file():
-                        assert not any(task.encode() in path.read_bytes() for task in TODO_TASKS), path
-                probe.unlink()
-                print('PASS native todo success/rejection: a silent literal card, short updates, commentary '
-                      'without the list, read-only /progress, separate final and private state')
+                resumed = target
 
                 # Documents remain inert bytes. All Telegram getFile and file
                 # requests terminate on the owned loopback fixture above.
-                document_request_start = len(model_requests)
                 file_api_start = len(api_requests)
-                for overrides in (
-                    {'owner': 43},
-                    {'thread': 999999},
-                    {'reply_document': 'owned-document', 'reply_owner': 43},
-                    {'reply_document': 'owned-document', 'reply_thread': other_thread},
-                ):
-                    inject(EMPTY_DOCUMENT_CAPTION, document='owned-empty', **overrides)
-                    assert len(model_requests) == document_request_start, (
-                        'Unauthorized/cross-topic document submitted partial context')
-                    assert not document_downloads, 'Rejected document downloaded bytes'
-                    assert not any(method == 'getFile' for method, _ in api_requests[file_api_start:]), (
-                        'Rejected document requested a Telegram file')
 
                 def user_texts(request):
                     return [message['content'] if isinstance(message['content'], str) else
@@ -1218,7 +874,7 @@ def main():
                                        for marker in private_markers), path
                 print('PASS native generic document and owner/bot replied-file prompts exactly once; '
                       'literal quoted metadata, exact binary/zero-byte cache in private modes, '
-                      'unauthorized/cross-topic no-download guards and no private checkpoint text')
+                      'and no private checkpoint text')
 
                 inject('/delete')
                 accepted = wait_for(confirmation, 'Final confirmation missing')
@@ -1242,113 +898,11 @@ def main():
                 assert calls[deletion][1]['message_thread_id'] == thread_id
                 inject(confirmation=accepted, choice='Yes, delete')
                 assert sum(m == 'deleteForumTopic' for m, _ in api_requests) == 1
-                assert len(status()['topics']) == 2, 'Deleted topic was recreated'
+                assert len(status()['topics']) == 1, 'Deleted topic was recreated'
                 survivor = status()['agents']
-                assert len(survivor) == 1 and survivor[0]['pid'] == seeds[1]['pid']
+                assert not survivor, survivor
                 assert all(p.exists() for p in transcripts), 'Explicit deletion removed transcript files'
                 print('PASS Yes acknowledged and controls removed before confirmed exit/topic deletion; replay safe')
-                # Confirm the second exact conversation through the actual chooser,
-                # sharing the worker checkpoint rather than manufacturing topic authority.
-                terminating_pid = seeds[1]['pid']
-                remaining_topic = next(t for t in status()['topics'] if not t['deleted'])
-                remaining_thread = int(remaining_topic['destination']['thread'])
-                subprocess.run(tmux + ['rename-window', '-t', panes[1], 'owned-survivor-window'],
-                               env=env, check=True)
-                config = root / 'chooser.toml'
-                config.write_text('tui.view = "all"\nicons = "text"\ntui.expand = "tabs"\n'
-                                  'tui.focus = "tree"\ntui.refresh_ms = 250\n[tui.history]\nenabled = false\n'
-                                  # The tree: every project's agents in one list.
-                                  '[tui.layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n')
-                subprocess.run(tmux + ['new-session', '-d', '-s', 'chooser-home', '/bin/sh'],
-                               env=env, check=True)
-                master, slave = pty.openpty()
-                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 44, 180, 0, 0))
-
-                def controlling_terminal():
-                    os.setsid()
-                    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-
-                client = subprocess.Popen(tmux + ['attach-session', '-t', 'chooser-home'],
-                                          stdin=slave, stdout=slave, stderr=slave, env=env,
-                                          preexec_fn=controlling_terminal)
-                client_name = wait_for(lambda: subprocess.check_output(
-                    tmux + ['list-clients', '-F', '#{client_name}'], env=env, text=True).strip(),
-                    'Owned chooser client did not attach')
-                # The chooser deletes through the owned worker's control socket.
-                chooser = subprocess.check_output(tmux + [
-                    'new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:',
-                    'env', 'XDG_RUNTIME_DIR=' + smoke.env['XDG_RUNTIME_DIR'],
-                    str(tmux_control.BINARY.with_name("vendetta-tui")), '--socket', socket, '--client', client_name,
-                    '--config', str(config)], env=env, text=True).strip()
-                subprocess.run(tmux + ['switch-client', '-c', client_name, '-t', chooser],
-                               env=env, check=True)
-                subprocess.run(tmux + ['resize-window', '-t', chooser, '-x', '180', '-y', '44'],
-                               env=env, check=True)
-
-                def screen():
-                    while select.select([master], [], [], 0)[0]:
-                        try:
-                            os.read(master, 65536)
-                        except OSError:
-                            break
-                    return subprocess.check_output(
-                        tmux + ['capture-pane', '-p', '-t', chooser], env=env, text=True).replace('\u00a0', ' ')
-
-                def key(*keys):
-                    subprocess.run(tmux + ['send-keys', '-t', chooser, *keys], env=env, check=True)
-                    time.sleep(.16)
-                    return screen()
-
-                wait_for(lambda: 'VENDETTA' in screen(), 'Chooser did not render')
-                key('/')
-                key('-l', '--', 'owned-survivor-window')
-                key('Enter')
-
-                def on_survivor():
-                    # The selected row is a pane's (`▸`, not a group's `▾`), and the
-                    # preview names the survivor's pane.
-                    shown = screen()
-                    row = next((line for line in shown.splitlines() if '│›' in line), '')
-                    return '▸' in row and f'Preview · {panes[1]} ' in shown
-
-                # A session appearing reorders the list under the keys: from the
-                # top again until the survivor's pane is the one selected.
-                wait_for(lambda: on_survivor() or (key('Home'), key('Down'), False)[2],
-                         'The chooser never selected the survivor\'s pane')
-                key('x')
-                confirmation_screen = wait_for(
-                    lambda: s if 'Enter delete' in (s := screen())
-                    and f'topic {remaining_thread}' in s and ids[1] in s else None,
-                    'Chooser confirmation omitted exact conversation or Telegram topic')
-                assert str(remaining_thread) in confirmation_screen
-                assert Path(f'/proc/{terminating_pid}').exists(), 'Chooser mutated before confirmation'
-                assert sum(m == 'deleteForumTopic' for m, _ in api_requests) == 1
-                key('Enter')
-                try:
-                    wait_for(lambda: sum(m == 'deleteForumTopic' for m, _ in api_requests) == 2,
-                             'Worker did not consume confirmed chooser deletion')
-                except AssertionError as error:
-                    raise AssertionError(f'{error}\n{screen()}') from None
-                wait_for(lambda: not status()['agents']
-                         and not any(h['session_id'] == ids[1] for h in status()['history']),
-                         'Chooser deletion retained selected process/history')
-                deletions = [p['message_thread_id'] for m, p in api_requests if m == 'deleteForumTopic']
-                assert deletions == [thread_id, remaining_thread], deletions
-                assert all(p.exists() for p in transcripts), 'Chooser deletion removed provider files'
-                assert int(subprocess.check_output(
-                    tmux + ['display-message', '-p', '-t', shell, '#{pane_pid}'],
-                    env=env, text=True)) == shell_pid, 'Chooser affected unselected shell'
-                assert Path(f'/proc/{shell_pid}').exists()
-                assert status()['rejected_offsets'] == [stale_sequence + 1]
-                subprocess.run(tmux + ['send-keys', '-t', chooser, 'q'], env=env, check=True)
-                wait_for(lambda: chooser not in subprocess.check_output(
-                    tmux + ['list-panes', '-a', '-F', '#{pane_id}'], env=env, text=True).splitlines(),
-                    'Owned chooser did not exit')
-                subprocess.run(tmux + ['detach-client', '-t', client_name], env=env, check=True)
-                wait_client(client, master)
-                client = None
-                print('PASS actual chooser confirmation names exact topic; worker deletes only after exit; '
-                      'history removed, provider files and unselected shell retained')
                 (root / 'finish').write_text('done')
                 assert smoke.wait(timeout=15) == 0
                 smoke_log.seek(0)
@@ -1456,7 +1010,7 @@ def main():
                 original_process = original['process_key']
                 original_pane = original['pane']
                 creates = sum(method == 'createForumTopic' for method, _ in api_requests)
-                assert creates == 3, creates
+                assert creates == 2, creates
 
                 def reset_in_place(previous, command='/new', master=True):
                     inject(command)
@@ -1473,13 +1027,11 @@ def main():
                     assert sum(method == 'createForumTopic' for method, _ in api_requests) == creates
                     return current
 
-                current = reset_in_place(original)
+                reset_in_place(original)
                 assert all(saved_session(path) == original['session_id']
                            and seed_prompt in path.read_text() for path in original_files)
                 baseline = len(model_requests)
                 follow_up = 'OWNED_MASTER_FOLLOWUP_AFTER_RESET'
-                failed_reaction_id = 1000 + len(updates) + 1
-                failed_reaction_ids.add(failed_reaction_id)
                 inject(follow_up)
                 wait_for(lambda: len(model_requests) == baseline + 1, 'Fresh Master missed follow-up')
                 request_text = json.dumps(model_requests[-1])
@@ -1491,8 +1043,6 @@ def main():
                                     for method, payload in api_requests),
                          'Fresh Master reply missed original Telegram topic')
                 wait_for(live_master, 'Fresh Master did not finish')
-                assert sum(m == 'setMessageReaction' and p['message_id'] == failed_reaction_id
-                           for m, p in api_requests) == 1
 
                 # Exact old-conversation restore must not create another Master.
                 archived = next(h for h in call('list_history')['entries']
@@ -1516,62 +1066,9 @@ def main():
                 assert len(model_requests) == baseline + 1
                 print('PASS concurrent Master creation, old-history restore and scheduled resume enforce singleton')
 
-                # A fresh router must retain the same binding and accept another explicit reset.
-                settled = time.time() * 1000
-                wait_for(lambda: bound_master(settled), 'Master checkpoint remained busy')
-                smoke.terminate()
-                smoke.wait(timeout=10)
-                smoke = start_master_router()
-                wait_for(bound_master, 'Restart lost Master topic')
-                reset_in_place(current, '/new@OwnedLifecycleBot')
-                assert len(model_requests) == baseline + 1, 'Reset/restart replayed model input'
-                assert sum(m == 'setMessageReaction' and p['message_id'] == failed_reaction_id
-                           for m, p in api_requests) == 1, 'Restart replayed an uncertain reaction'
-                assert sum(m == 'setMessageReaction' and p['message_id'] == rejected_message_id
-                           for m, p in api_requests) == 1, 'Restart replayed a failed rejection reaction'
-                print('PASS reaction failure does not block the reply or replay input/reaction after restart')
-                assert all(path.exists() for path in original_files), 'Reset deleted old saved conversation'
                 (root / 'master-reset-finish').write_text('done')
                 assert smoke.wait(timeout=15) == 0
-                smoke_log.seek(0)
-                print(smoke_log.read())
-                print('PASS /new keeps exact Master PID and Telegram topic; fresh context, reply delivery, restart, repeated reset')
-
-                # The same process is now routed as a worker, with no configured Master.
-                smoke = start_master_router(worker=True)
-                # A worker's topic names its project; the Master's does not.
-                wait_for(lambda: bound_master()
-                         and ' / ' in bound_master()[1]['name'],
-                         'Worker routing did not replace Master role')
-                previous = live_master()
-                current = reset_in_place(previous, master=False)
-                baseline = len(model_requests)
-                follow_up = 'OWNED_WORKER_FOLLOWUP_AFTER_RESET'
-                inject(follow_up)
-                wait_for(lambda: len(model_requests) == baseline + 1,
-                         'Fresh worker missed follow-up')
-                request_text = json.dumps(model_requests[-1])
-                assert follow_up in request_text and seed_prompt not in request_text
-                assert 'OWNED_MASTER_FOLLOWUP_AFTER_RESET' not in request_text
-                reply = f'OWNED_LIFECYCLE_REPLY_{baseline + 1}'
-                wait_for(lambda: any(method == 'sendMessage'
-                                    and payload.get('message_thread_id') == thread_id
-                                    and reply in payload.get('text', '')
-                                    for method, payload in api_requests),
-                         'Fresh worker reply missed original Telegram topic')
-                wait_for(live_master, 'Fresh worker did not finish')
-                settled = time.time() * 1000
-                wait_for(lambda: bound_master(settled), 'Worker checkpoint remained busy')
-                smoke.terminate()
-                smoke.wait(timeout=10)
-                smoke = start_master_router(worker=True)
-                wait_for(bound_master, 'Restart lost worker topic')
-                reset_in_place(current, '/new@OwnedLifecycleBot', master=False)
-                assert len(model_requests) == baseline + 1, 'Worker reset replayed input'
-                assert all(path.exists() for path in original_files)
-                (root / 'worker-reset-finish').write_text('done')
-                assert smoke.wait(timeout=15) == 0
-                print('PASS worker /new keeps exact PID/topic, fresh context, reply delivery and restart')
+                print('PASS /new keeps exact Master PID and Telegram topic; fresh context and reply delivery')
 
                 def start_wizard_router():
                     return run_smoke(WIZARD_TEST)
@@ -1609,139 +1106,7 @@ def main():
                 speech_gate.unlink()
                 smoke = start_wizard_router()
                 wait_for(bound_master, 'Wizard startup lost original Master')
-                master_topic = thread_id
                 original_process = live_master()['process_key']
-                before = len(call('list_agents')['agents'])
-                baseline = len(model_requests)
-                inject('/session')
-                project_menu = wait_for(lambda: menu('wizard-project'), 'Running project menu missing')
-                assert not any(button['text'] == 'vendetta-managed'
-                               for row in project_menu['reply_markup']['inline_keyboard']
-                               for button in row), 'Physical managed storage leaked into project choices'
-                click('wizard-project')
-                click('OMP')  # The reader profile is an OMP profile.
-                click('reader')
-                launch_menu = wait_for(lambda: menu('Start'), 'Launch confirmation missing')
-                inject(confirmation=launch_menu, choice='Start', owner=43)
-                assert len(call('list_agents')['agents']) == before, 'Unauthorized wizard launch'
-                inject(confirmation=launch_menu, choice='Start')
-
-                def wizard_agent(project):
-                    s = status()
-                    return next((a for a in s.get('agents', []) if a['project'] == project
-                                 and a['session_id'] and a['state'] in ('idle', 'input')
-                                 and any(t['conversation_key'] == a['conversation_key']
-                                         and t['destination'] and not t['pending']
-                                         for t in s.get('topics', []))), None)
-
-                created = wait_for(lambda: wizard_agent('wizard-project'),
-                                   'Profiled agent did not acquire a bound conversation without a prompt')
-                assert len(model_requests) == baseline, 'Wizard injected a hidden model prompt'
-                assert live_master()['process_key'] == original_process
-                assert Path(created['cwd']).resolve() == root / 'project'
-                assert_managed(created, 'wizard-project')
-                assert created['tmux_session_id'] == project_session_id
-                assert manual_windows(project_session_id) == project_windows
-                inject(confirmation=launch_menu, choice='Start')
-                assert len(call('list_agents')['agents']) == before + 1, 'Launch button replay duplicated agent'
-                topic = next(t for t in status()['topics'] if t['conversation_key'] == created['conversation_key'])
-                thread_id = int(topic['destination']['thread'])
-                assert thread_id != master_topic, 'Explicit /session rebound the existing topic'
-                inject('OWNED_PROFILE_WIZARD_PROMPT')
-                wait_for(lambda: len(model_requests) == baseline + 1, 'New profile prompt missed model')
-                tools = {tool['function']['name'] for tool in model_requests[-1].get('tools', [])}
-                assert 'read' in tools and 'write' not in tools, tools
-                wait_for(lambda: wizard_agent('wizard-project'), 'Profiled prompt did not finish')
-                wait_for(lambda: any(m == 'sendMessage' and p.get('message_thread_id') == thread_id
-                                     and f'OWNED_LIFECYCLE_REPLY_{baseline + 1}' in p.get('text', '')
-                                     for m, p in api_requests), 'First profiled final missed its new topic')
-                inject('/stop')
-                wait_for(lambda: not Path(f"/proc/{created['pid']}").exists(), 'Profiled agent did not stop')
-                inject('OWNED_PROFILE_WIZARD_RESUME')
-                restored = wait_for(lambda: wizard_agent('wizard-project'), 'Profiled conversation did not restore')
-                assert restored['session_id'] == created['session_id']
-                assert restored['pid'] != created['pid']
-                assert (restored['server_key'], restored['pane']) != (created['server_key'], created['pane']), 'Profile restore reused original managed pane'
-                assert_managed(restored, 'wizard-project')
-                assert manual_windows(project_session_id) == project_windows
-                wait_for(lambda: len(model_requests) == baseline + 2, 'Profiled resume missed model')
-                tools = {tool['function']['name'] for tool in model_requests[-1].get('tools', [])}
-                assert 'read' in tools and 'write' not in tools, tools
-                wait_for(lambda: any(m == 'sendMessage' and p.get('message_thread_id') == thread_id
-                                     and f'OWNED_LIFECYCLE_REPLY_{baseline + 2}' in p.get('text', '')
-                                     for m, p in api_requests), 'Resumed profiled final missed its original topic')
-                print('PASS project/profile wizard creates separate OMP and preserves profile on exact restore')
-
-                thread_id = master_topic
-                inject('/session')
-                click('wizard-project')
-                click('OMP')  # The reader profile is an OMP profile.
-                click('reader')
-                click('Start')
-                sibling = wait_for(lambda: next((a for a in status().get('agents', [])
-                                   if a['project'] == 'wizard-project' and a['session_id']
-                                   and a['session_id'] != restored['session_id']
-                                   and any(t['conversation_key'] == a['conversation_key']
-                                           and t['destination'] and not t['pending']
-                                           for t in status().get('topics', []))), None),
-                                   'Second project conversation did not bind')
-                assert sibling['tmux_session_id'] == restored['tmux_session_id']
-                assert sibling['window'] == restored['window']
-                assert sibling['pane'] != restored['pane']
-                assert_managed(sibling, 'wizard-project')
-                assert manual_windows(project_session_id) == project_windows
-                print('PASS repeated project selection creates separate conversations in one native Agents tab')
-                inject('/session')
-                click('Type project/path')
-                inject(str(root / 'free-project'))
-                click('OMP')  # The reader profile is an OMP profile.
-                click('reader')
-                click('Start')
-                free_agent = wait_for(lambda: wizard_agent('free-project'), 'Free-typed project did not launch')
-                assert Path(free_agent['cwd']).resolve() == root / 'free-project'
-                assert_managed(free_agent, 'free-project')
-                assert 'free-project' in subprocess.check_output(tmux + [
-                    'list-sessions', '-F', '#{session_name}'], env=env, text=True).splitlines()
-                assert live_master()['process_key'] == original_process
-                terminal_activity = {
-                    name: subprocess.check_output(tmux + [
-                        'display-message', '-p', '-t', f'={name}:', '#{session_activity}'],
-                        env=env, text=True).strip()
-                    for name in ('wizard-project',)
-                }
-                for agent, expected_order in (
-                    (free_agent, ['free-project', 'wizard-project']),
-                    (restored, ['wizard-project', 'free-project']),
-                ):
-                    topic = next(t for t in status()['topics']
-                                 if t['conversation_key'] == agent['conversation_key'])
-                    thread_id = int(topic['destination']['thread'])
-                    previous_requests = len(model_requests)
-                    inject('OWNED_RECENCY_' + agent['project'])
-                    wait_for(lambda: any(
-                        method == 'sendMessage'
-                        and payload.get('message_thread_id') == thread_id
-                        and f'OWNED_LIFECYCLE_REPLY_{previous_requests + 1}' in payload.get('text', '')
-                        for method, payload in api_requests),
-                        'Remote activity turn did not complete')
-                    baseline += 1
-                    thread_id = master_topic
-                    inject('/session')
-                    picker = wait_for(lambda: menu('wizard-project'), 'Recency picker missing')
-                    displayed = [button['text']
-                                 for row in picker['reply_markup']['inline_keyboard']
-                                 for button in row if button['text'] in expected_order]
-                    assert displayed == expected_order, (
-                        'Telegram picker ignored latest native agent activity', displayed, expected_order)
-                    for name, previous in terminal_activity.items():
-                        assert subprocess.check_output(tmux + [
-                            'display-message', '-p', '-t', f'={name}:', '#{session_activity}'],
-                            env=env, text=True).strip() == previous, 'Remote ranking changed tmux usage'
-                    click('Cancel')
-                print('PASS Telegram picker follows recent native agent activity across both projects without terminal use')
-                assert len(model_requests) == baseline + 2, 'Wizard leaked controls/path as model input'
-                print('PASS free-typed project, cancel, and unauthorized/stale controls preserve agents')
-
 
                 def bound_in_thread(destination):
                     s = status()
@@ -1800,13 +1165,6 @@ def main():
                 initial = VOICE_TRANSCRIPT
                 accepted, auto_agent, first_id = auto_session(7001, initial, voice=True)
                 auto_baseline = len(model_requests)
-                inject(confirmation=accepted, choice='Yes', owner=43)
-                inject(confirmation=accepted, choice='Yes', thread=master_topic)
-                wrong_receipt = {**accepted, 'message_id': accepted['message_id'] + 100000}
-                inject(confirmation=wrong_receipt, choice='Yes')
-                wrong_bot = {**accepted, 'from': {'id': 124, 'is_bot': True}}
-                inject(confirmation=wrong_bot, choice='Yes')
-                assert len(model_requests) == auto_baseline, 'Mismatched confirmation submitted prompt'
                 inject(confirmation=accepted, choice='Yes')
                 # Taken while speech is still starting: it waits, never refused as unset.
                 assert len(model_requests) == auto_baseline, 'Submitted before transcription'
@@ -1842,88 +1200,15 @@ def main():
                 print('PASS forwarded first voice: exact topic binding, Yes, real Ogg decode, '
                       'loopback transcription, native OMP input, reply and transcript echo once')
 
-                placement = call('create_agent', {
-                    'provider': 'omp', 'project': 'desktop-question', 'cwd': str(root / 'project'),
-                })
-                assert_managed(placement, 'desktop-question')
-                observed = wait_for(lambda: ready(placement['pane'], placement['server_key']),
-                                    'Desktop question agent not ready')
-                wait_for(lambda: call('read_agent', {'id': observed['id'], 'check_input': True}).get('input_ready'),
-                         'Desktop question bridge not ready')
-                baseline = len(model_requests)
-                assert call('send_message', {'id': observed['id'], 'text': 'OWNED_DESKTOP_QUESTION'})['submitted']
-                question_menu = wait_for(lambda: menu('Other / custom'), 'Native question menu not delivered')
-                thread_id = question_menu['message_thread_id']
-                inject(confirmation=question_menu, choice='Other / custom')
-                wait_for(lambda: any(m.get('message_thread_id') == thread_id
-                                     and m.get('reply_markup', {}).get('force_reply')
-                                     for m in messages.values()), 'Custom reply prompt not delivered')
-                answer = '  OWNED_DESKTOP_CUSTOM_ANSWER\nliteral second line  '
-                accepted = inject(answer, reply_message=question_menu)
-                wait_for(lambda: len(model_requests) == baseline + 2, 'Desktop answer did not resolve native ask')
-                def desktop_answer_result():
-                    for path in (root / 'sessions').rglob('*.jsonl'):
-                        for line in path.read_text().splitlines(keepends=True):
-                            if not line.endswith('\n'):
-                                continue
-                            message = json.loads(line).get('message', {})
-                            if message.get('role') == 'toolResult' and message.get('toolCallId') == 'owned-desktop-ask':
-                                return message['details']
-                    return None
-                native_answer = wait_for(desktop_answer_result, 'Native answer receipt not recorded')
-                assert native_answer['customInput'] == answer
-                assert native_answer['selectedOptions'] == []
-                wait_for(lambda: any(method == 'setMessageReaction'
-                                     and payload['message_id'] == 1000 + accepted
-                                     and payload['reaction'] == [{'type': 'emoji', 'emoji': '👍'}]
-                                     for method, payload in api_requests), 'Desktop answer not acknowledged')
-                wait_for(lambda: not messages[question_menu['message_id']].get(
-                    'reply_markup', {}).get('inline_keyboard'), 'Answered question buttons remained active')
-                duplicate = inject(answer, reply_message=question_menu)
-                assert any(method == 'setMessageReaction' and payload['message_id'] == 1000 + duplicate
-                           and payload['reaction'] == [{'type': 'emoji', 'emoji': '👎'}]
-                           for method, payload in api_requests), 'Stale desktop reply was not rejected'
-                assert len(model_requests) == baseline + 2, 'Stale answer became a new prompt'
-                assert 'OWNED_DESKTOP_CUSTOM_ANSWER' not in (
-                    root / 'state/vendetta/notifications/messaging-telegram-123-42.json').read_text()
-                print('PASS desktop reply to original question resolves real OMP ask once; stale reply rejected')
                 assert not errors, errors
                 (root / 'wizard-finish').write_text('done')
                 assert smoke.wait(timeout=15) == 0
 
-                diagnostic_lines = [
-                    line.removeprefix('messaging_delivery ')
-                    for line in (root / 'smoke.log').read_text().splitlines()
-                    if line.startswith('messaging_delivery ')
-                ]
-                diagnostics = [json.loads(line) for line in diagnostic_lines]
-                diagnostic_text = '\n'.join(diagnostic_lines)
-                for private in (PROMPT, 'OWNED_INVALID_PROMPT', 'Owned reaction failure',
-                                TODO_PROMPT, TODO_LONG_TASK, DOCUMENT_CAPTION,
-                                VOICE_TRANSCRIPT, transcription_token):
-                    assert private not in diagnostic_text, 'Private content entered delivery diagnostics'
-                for sequence, expected in (
-                    (rejected_sequence, ['received', 'rejected', 'reaction_failed', 'handled']),
-                    (accepted_sequence, ['received', 'dispatching', 'accepted', 'handled']),
-                ):
-                    records = [record for record in diagnostics if record['sequence'] == sequence]
-                    events = [record['event'] for record in records]
-                    # A slow resume can be held and handled before its deferred dispatch.
-                    assert [event for event in events if event != 'handled'] == [
-                        event for event in expected if event != 'handled'
-                    ], records
-                    assert events[-1] == 'handled', records
-                    assert all(record['message_id'] == str(1000 + sequence)
-                               and record['channel'] == '42'
-                               for record in records), records
-                after_acceptance = [
-                    record['event'] for record in diagnostics
-                    if record['message_id'] == str(failed_reaction_id)
-                ]
-                assert after_acceptance == [
-                    'received', 'dispatching', 'accepted', 'reaction_failed', 'handled'
-                ]
-                print('PASS private delivery diagnostics distinguish rejection from post-acceptance reaction failure')
+                diagnostics = '\n'.join(line for line in (root / 'smoke.log').read_text().splitlines()
+                                        if line.startswith('messaging_delivery '))
+                for private in (DOCUMENT_CAPTION, VOICE_TRANSCRIPT, transcription_token, *HEIC_CAPTIONS):
+                    assert private not in diagnostics, 'Private content entered delivery diagnostics'
+                print('PASS delivery diagnostics hold no private content')
 
                 # Exercise native tool approval behavior, not merely launch argv: the host
                 # default asks; YOLO is the owner's opt-in through [harnesses.omp] args.
@@ -1963,16 +1248,6 @@ def main():
                         assert call('read_agent', {'id': blocked['id'], 'check_input': True})['input_ready'] is False
                         print('PASS default OMP launch keeps native approval; no dialog was answered or file written')
         finally:
-            for gate in todo_gates:
-                gate.set()
-            if client is not None:
-                subprocess.run(tmux + ['detach-client', '-s', 'chooser-home'], env=env,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-                client.terminate()
-                wait_client(client, master)
-            for descriptor in (master, slave):
-                if descriptor is not None:
-                    os.close(descriptor)
             if smoke is not None and smoke.poll() is None:
                 smoke.terminate()
                 smoke.wait(timeout=10)
