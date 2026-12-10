@@ -325,7 +325,8 @@ def narrow_rust(entry, paths):
     why = f'{len(packages)} packages: {len(changed)} changed and their direct dependents'
     if clippy:
         return {**entry, 'run': f'cargo clippy --locked --all-targets{flags} -- -D warnings', 'impact': why}
-    return {**entry, 'run': entry['run'] + flags, 'impact': why}
+    return {**entry, 'run': entry['run'] + ' --gate' + flags,
+            'impact': why + '; tests of 2 s or more run at Deploy (.config/nextest.toml)'}
 
 
 def narrow_web(entry, paths):

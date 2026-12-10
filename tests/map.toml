@@ -94,7 +94,7 @@ paths = ["**/*.rs"]
 
 [[test]]
 run = "tests/rust-tests"
-paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock", "fixtures/**"]
+paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock", "fixtures/**", ".config/nextest.toml"]
 note = "In the gate, only the packages holding a changed file and their direct dependents (run.py's narrow_rust); a fixture folder, the packages naming it; Cargo.lock or the workspace manifest, none (clippy checks the workspace). Deploy runs the whole workspace."
 
 [[test]]
