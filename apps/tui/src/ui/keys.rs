@@ -1743,6 +1743,26 @@ impl App {
         }
     }
 
+    /// Takes a finished team change's outcome, if one came.
+    pub(super) fn poll_team_change(&mut self) {
+        let Some(changing) = &self.team_change else {
+            return;
+        };
+        let outcome = match changing.try_recv() {
+            Ok(outcome) => outcome,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err(
+                "The team change's outcome is unknown; check the tree before trying again.".into(),
+            ),
+        };
+        match outcome {
+            Ok((notice, None)) => self.notice = notice,
+            Ok((notice, Some(warning))) => self.warning = format!("{notice} {warning}"),
+            Err(error) => self.error = error,
+        }
+        self.team_change = None;
+    }
+
     pub(super) fn kill_mode(&mut self, tagged: bool) {
         if !tagged
             && let Some((file, agent)) = self

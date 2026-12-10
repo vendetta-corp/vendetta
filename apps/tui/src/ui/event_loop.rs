@@ -456,24 +456,7 @@ pub fn run(
                 }
                 *app.marking(mark) = None;
             }
-            if let Some(changing) = &app.team_change {
-                let outcome = match changing.try_recv() {
-                    Ok(outcome) => Some(outcome),
-                    Err(mpsc::TryRecvError::Empty) => None,
-                    Err(mpsc::TryRecvError::Disconnected) => Some(Err(
-                        "The team change's outcome is unknown; check the tree before trying again."
-                            .into(),
-                    )),
-                };
-                if let Some(outcome) = outcome {
-                    match outcome {
-                        Ok((notice, None)) => app.notice = notice,
-                        Ok((notice, Some(warning))) => app.warning = format!("{notice} {warning}"),
-                        Err(error) => app.error = error,
-                    }
-                    app.team_change = None;
-                }
-            }
+            app.poll_team_change();
             while let Some(result) = hub_receiver.as_ref().and_then(|r| r.try_recv().ok()) {
                 app.hub = match result {
                     Ok(None) => crate::tasks_ui::Hub::Off,

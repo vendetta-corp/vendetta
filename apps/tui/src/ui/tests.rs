@@ -1,5 +1,5 @@
 /// The tree layout: every project's agents in one list.
-fn tree() -> Config {
+pub(super) fn tree() -> Config {
     Config {
         layout: crate::chooser_layout::Layout::tree(),
         ..Config::default()
@@ -14,7 +14,7 @@ use crossterm::event::KeyModifiers;
 
 /// A manager in a tab beside a shell, a member in another tab of its
 /// project, and a member in another project.
-fn team_fixture() -> App {
+pub(super) fn team_fixture() -> App {
     let mut app = App::new(Config {
         view: View::All,
         icons: vendetta_ui_common::icons::Icons::Text,
@@ -117,7 +117,7 @@ fn an_idle_manager_whose_team_works_shows_team_working() {
     assert_eq!(app.teams.shown(&app.panes[0].agents[0]), Shown::Running);
 }
 
-fn row_of(app: &App, label: &str) -> usize {
+pub(super) fn row_of(app: &App, label: &str) -> usize {
     app.rows
         .iter()
         .position(|row| row.label.contains(label))
@@ -1789,7 +1789,7 @@ fn focus_master_preserves_pending_mutations_and_their_receipts() {
     }
 }
 
-fn tracked_panes() -> Vec<Pane> {
+pub(super) fn tracked_panes() -> Vec<Pane> {
     panes()
         .into_iter()
         .map(|mut pane| {
@@ -2751,7 +2751,7 @@ fn the_overview_stops_or_closes_only_its_selected_agent() {
     assert!(matches!(app.mode, Mode::Normal) && !app.error.is_empty());
 }
 
-fn activity(pane: &Pane, state: State, time: i64) -> vendetta_protocol::history::Entry {
+pub(super) fn activity(pane: &Pane, state: State, time: i64) -> vendetta_protocol::history::Entry {
     vendetta_protocol::history::Entry {
         server: pane.server.clone(),
         boot: vendetta_ui_common::process::boot_id().into(),
@@ -2786,7 +2786,7 @@ fn gone(pane: &Pane) -> vendetta_protocol::history::Entry {
     entry
 }
 
-fn archived(pane: &Pane) -> vendetta_protocol::history::Entry {
+pub(super) fn archived(pane: &Pane) -> vendetta_protocol::history::Entry {
     let mut entry = activity(pane, State::Input, 10);
     entry.server = "/tmp/vendetta-test,100,1000".into();
     entry.tab = format!("{}: {}", pane.window_index, pane.window_name);
@@ -3294,7 +3294,7 @@ fn archive_rows_render_muted_with_restore_guidance_in_compact_and_full_views() {
     }
 }
 
-fn rendered(app: &mut App, width: u16, height: u16) -> String {
+pub(super) fn rendered(app: &mut App, width: u16, height: u16) -> String {
     crate::test_support::screen(width, height, |frame| app.draw(frame))
 }
 

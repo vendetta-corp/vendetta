@@ -13,6 +13,10 @@ pub(crate) struct Server(Client);
 
 impl Server {
     fn connect(tmux_socket: &Path) -> Result<Self> {
+        #[cfg(test)]
+        if let Some(worker) = fake::serving(tmux_socket) {
+            return Ok(Self(Client::over(worker.connect(), "chooser")?));
+        }
         let path = vendetta_protocol::socket_path()?;
         let client = Client::connect(&path, "chooser")
             .context("The Vendetta worker is not running; start it with `vendetta notify start`")?;
@@ -74,6 +78,11 @@ pub(crate) fn dedicated(tmux_socket: &Path) -> Result<Server> {
 /// such as agent IDs belong to a connection, so each action lists and acts on
 /// the same one.
 pub(crate) fn shared(tmux_socket: &Path) -> Result<Arc<Server>> {
+    // Tests share the process, each with its own tmux socket and worker.
+    #[cfg(test)]
+    if let Some(worker) = fake::serving(tmux_socket) {
+        return worker.shared();
+    }
     static SHARED: Mutex<Option<Arc<Server>>> = Mutex::new(None);
     let mut shared = SHARED
         .lock()
@@ -84,4 +93,169 @@ pub(crate) fn shared(tmux_socket: &Path) -> Result<Arc<Server>> {
     let server = Arc::new(Server::connect(tmux_socket)?);
     *shared = Some(server.clone());
     Ok(server)
+}
+
+/// A scripted worker for the chooser's tests: [`fake::Worker::serve`] makes
+/// every connection to the worker of a tmux socket reach it over a socket
+/// pair, speaking the real wire. It answers methods from its script, records
+/// each call, and sends events to the connections subscribed to their topics.
+#[cfg(test)]
+pub(crate) mod fake {
+    use super::Server;
+    use anyhow::Result;
+    use serde_json::{Value, json};
+    use std::{
+        collections::HashMap,
+        io::BufReader,
+        os::unix::net::UnixStream,
+        path::{Path, PathBuf},
+        sync::{Arc, Mutex, Weak},
+    };
+    use vendetta_protocol::{Event, Frame, PROTOCOL, Topic, read_frame, write_frame};
+
+    type Writer = Arc<Mutex<UnixStream>>;
+    type Reply = Box<dyn FnMut(&Value) -> Result<Value, String> + Send>;
+
+    static SERVING: Mutex<Vec<(PathBuf, Weak<Worker>)>> = Mutex::new(Vec::new());
+
+    pub(super) fn serving(tmux_socket: &Path) -> Option<Arc<Worker>> {
+        let mut serving = SERVING.lock().unwrap_or_else(|p| p.into_inner());
+        serving.retain(|(_, worker)| worker.strong_count() > 0);
+        serving
+            .iter()
+            .find(|(path, _)| path == tmux_socket)
+            .and_then(|(_, worker)| worker.upgrade())
+    }
+
+    #[derive(Default)]
+    pub(crate) struct Worker {
+        tmux_socket: PathBuf,
+        replies: Mutex<HashMap<String, Reply>>,
+        calls: Mutex<Vec<(String, Value)>>,
+        watchers: Mutex<Vec<(Vec<Topic>, Writer)>>,
+        shared: Mutex<Option<Arc<Server>>>,
+        seq: Mutex<u64>,
+    }
+
+    impl Worker {
+        /// A worker serving `tmux_socket` until the last handle drops. Methods
+        /// it has no reply for answer `{}`.
+        pub(crate) fn serve(tmux_socket: &Path) -> Arc<Self> {
+            let worker = Arc::new(Self {
+                tmux_socket: tmux_socket.to_owned(),
+                ..Self::default()
+            });
+            SERVING
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push((tmux_socket.to_owned(), Arc::downgrade(&worker)));
+            worker
+        }
+
+        /// Answer `method` with `reply`, each time.
+        pub(crate) fn reply(&self, method: &str, reply: Value) -> &Self {
+            self.answer(method, move |_| Ok(reply.clone()))
+        }
+
+        /// Answer `method` with what `script` makes of its params.
+        pub(crate) fn answer(
+            &self,
+            method: &str,
+            script: impl FnMut(&Value) -> Result<Value, String> + Send + 'static,
+        ) -> &Self {
+            self.replies
+                .lock()
+                .unwrap()
+                .insert(method.to_owned(), Box::new(script));
+            self
+        }
+
+        /// Every call so far, in order, but the handshake's.
+        pub(crate) fn calls(&self) -> Vec<(String, Value)> {
+            self.calls.lock().unwrap().clone()
+        }
+
+        /// The params of each call of `method` so far.
+        pub(crate) fn calls_of(&self, method: &str) -> Vec<Value> {
+            self.calls()
+                .into_iter()
+                .filter(|(called, _)| called == method)
+                .map(|(_, params)| params)
+                .collect()
+        }
+
+        /// Send `event` to every connection subscribed to `topic`.
+        pub(crate) fn emit(&self, topic: Topic, event: Event) {
+            let seq = {
+                let mut seq = self.seq.lock().unwrap();
+                *seq += 1;
+                *seq
+            };
+            let frame = Frame::Event { seq, event };
+            self.watchers
+                .lock()
+                .unwrap()
+                .retain_mut(|(topics, stream)| {
+                    !topics.contains(&topic)
+                        || write_frame(&mut *stream.lock().unwrap(), &frame).is_ok()
+                });
+        }
+
+        pub(super) fn shared(self: &Arc<Self>) -> Result<Arc<Server>> {
+            let mut shared = self.shared.lock().unwrap();
+            if let Some(server) = shared.as_ref().filter(|server| !server.closed()) {
+                return Ok(server.clone());
+            }
+            let server = Arc::new(Server(vendetta_protocol::Client::over(
+                self.connect(),
+                "chooser",
+            )?));
+            *shared = Some(server.clone());
+            Ok(server)
+        }
+
+        pub(crate) fn connect(self: &Arc<Self>) -> UnixStream {
+            let (client, served) = UnixStream::pair().unwrap();
+            let worker = Arc::downgrade(self);
+            std::thread::spawn(move || {
+                let writer: Writer = Arc::new(Mutex::new(served.try_clone().unwrap()));
+                let mut reader = BufReader::new(served);
+                while let Ok(Some(Frame::Request { id, method, params })) = read_frame(&mut reader)
+                {
+                    let Some(worker) = worker.upgrade() else {
+                        return;
+                    };
+                    let result = worker.handle(&method, &params, &writer);
+                    let frame = Frame::response(id, result.map_err(anyhow::Error::msg), "");
+                    if write_frame(&mut *writer.lock().unwrap(), &frame).is_err() {
+                        return;
+                    }
+                }
+            });
+            client
+        }
+
+        fn handle(&self, method: &str, params: &Value, stream: &Writer) -> Result<Value, String> {
+            match method {
+                "hello" => {
+                    return Ok(json!({"protocol": PROTOCOL, "tmux_socket": self.tmux_socket}));
+                }
+                "subscribe" => {
+                    let topics: Vec<Topic> = serde_json::from_value(params["topics"].clone())
+                        .map_err(|error| error.to_string())?;
+                    self.watchers.lock().unwrap().push((topics, stream.clone()));
+                    return Ok(json!({}));
+                }
+                _ => {}
+            }
+            self.calls
+                .lock()
+                .unwrap()
+                .push((method.to_owned(), params.clone()));
+            match self.replies.lock().unwrap().get_mut(method) {
+                Some(reply) => reply(params),
+                None => Ok(json!({})),
+            }
+        }
+    }
 }

@@ -911,6 +911,41 @@ mod tests {
     }
 
     #[test]
+    fn people_reads_again_on_each_change_the_worker_sends() {
+        let folder = crate::test_support::tempdir().unwrap();
+        let socket = folder.path().join("tmux");
+        let worker = crate::server::fake::Worker::serve(&socket);
+        worker.reply("people_overview", fixture()["overview"].clone());
+        let (sender, receiver) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let reading = {
+            let stop = stop.clone();
+            std::thread::spawn(move || reader(socket, sender, stop))
+        };
+        let wait = || receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+        if let Err(error) = wait() {
+            panic!("{error}");
+        }
+        // Subscribed before the first read: a change since then is read.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while worker.calls_of("people_overview").len() < 2 {
+            assert!(std::time::Instant::now() < deadline, "no reread");
+            worker.emit(Topic::People, vendetta_protocol::Event::People);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(wait().is_ok());
+        // A change it does not watch reads nothing.
+        std::thread::sleep(Duration::from_millis(600));
+        while receiver.try_recv().is_ok() {}
+        let before = worker.calls_of("people_overview").len();
+        worker.emit(Topic::Tasks, vendetta_protocol::Event::Tasks);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(worker.calls_of("people_overview").len(), before);
+        stop.store(true, Ordering::Relaxed);
+        reading.join().unwrap();
+    }
+
+    #[test]
     fn a_opens_the_selected_rows_actions_and_esc_closes_them() {
         use crate::ui::Screen as _;
         let mut screen = Screen::with(overview(), None);

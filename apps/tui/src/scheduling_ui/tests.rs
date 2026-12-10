@@ -336,3 +336,165 @@ fn question_mark_lists_the_schedules_keys_over_the_list() {
     assert!(!manager.key(press(KeyCode::Esc), &keys, &records, true));
     assert!(!drawn(&manager).contains("Schedule keys"));
 }
+
+/// A schedules screen whose requests reach the test's scripted worker.
+fn served(
+    seed: Schedule,
+    existing: bool,
+) -> (
+    tempfile::TempDir,
+    std::sync::Arc<crate::server::fake::Worker>,
+    Manager,
+) {
+    let folder = crate::test_support::tempdir().unwrap();
+    let socket = folder.path().join("tmux");
+    let worker = crate::server::fake::Worker::serve(&socket);
+    let manager = Manager::new(seed, existing, &socket);
+    (folder, worker, manager)
+}
+
+fn press_in(manager: &mut Manager, records: &[Record], code: KeyCode) {
+    manager.key(
+        KeyEvent::new(code, KeyModifiers::empty()),
+        &Keys::default(),
+        records,
+        true,
+    );
+}
+
+fn settle(manager: &mut Manager) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    while manager.busy() {
+        assert!(Instant::now() < deadline, "the request never ended");
+        manager.poll();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_new_schedule_goes_to_the_worker_with_its_literal_prompt_and_a_refusal_is_its_sentence() {
+    let mut seed = record("unused").schedule;
+    seed.tmux_session = "alpha".into();
+    let (_folder, worker, mut manager) = served(seed, true);
+    press_in(&mut manager, &[], KeyCode::Char('n'));
+    assert!(matches!(manager.page, Page::Edit));
+    manager.fields[0] = "created-ui".into();
+    manager.fields[1] = "invalid".into();
+    manager.fields[6] = "/tmp".into();
+    manager.fields[7] = "alpha".into();
+    let prompt = "UI ONLY NEVER DISPATCH\n\tLiteral #{pane_id}; λ";
+    manager.selected = 8;
+    manager.paste(prompt);
+    // The worker validates the timing; its sentence shows, nothing saved.
+    worker.answer("create_schedule", |_| {
+        Err("Cron requires five fields: minute hour day month weekday".into())
+    });
+    manager.save();
+    settle(&mut manager);
+    assert!(manager.failed);
+    assert!(
+        manager.message.contains("Cron requires five fields"),
+        "{}",
+        manager.message
+    );
+    assert!(
+        matches!(manager.page, Page::Edit),
+        "a refused save left the form"
+    );
+    worker.answer("create_schedule", |params| Ok(json!({"schedule": params})));
+    manager.fields[1] = "15 10 * * *".into();
+    manager.save();
+    settle(&mut manager);
+    assert_eq!(manager.message, "Saved");
+    let sent = worker.calls_of("create_schedule");
+    assert_eq!(sent.len(), 2);
+    let sent = &sent[1];
+    assert_eq!(sent["id"], "created-ui");
+    assert_eq!(sent["cron"], "15 10 * * *");
+    assert_eq!(sent["prompt"], prompt, "the form changed the pasted prompt");
+    assert_eq!(sent["tmux_session"], "alpha");
+    assert!(sent["session_id"].is_null());
+    assert!(matches!(manager.page, Page::List));
+}
+
+#[test]
+fn pause_and_delete_name_the_record_confirmed_and_a_stale_one_is_refused() {
+    let shown = record("missing-job");
+    let (_folder, worker, mut manager) = served(shown.schedule.clone(), true);
+    let records = vec![shown.clone()];
+    worker.answer("disable_schedule", |params| {
+        let mut schedule = params["expected"].clone();
+        schedule["enabled"] = json!(false);
+        Ok(json!({"schedule": schedule}))
+    });
+    press_in(&mut manager, &records, KeyCode::Char('p'));
+    settle(&mut manager);
+    assert_eq!(manager.message, "Paused");
+    let paused = worker.calls_of("disable_schedule");
+    assert_eq!(paused.len(), 1);
+    assert_eq!(paused[0]["id"], "missing-job");
+    assert_eq!(
+        paused[0]["expected"]["prompt"],
+        json!(shown.schedule.prompt)
+    );
+    // Delete asks first; Esc sends nothing.
+    press_in(&mut manager, &records, KeyCode::Char('d'));
+    assert!(matches!(manager.page, Page::Confirm(..)));
+    press_in(&mut manager, &records, KeyCode::Esc);
+    assert!(worker.calls_of("delete_schedule").is_empty());
+    // Changed elsewhere since it was shown: the worker refuses, and it stays.
+    worker.answer("delete_schedule", |_| {
+        Err("Schedule changed since confirmation".into())
+    });
+    press_in(&mut manager, &records, KeyCode::Char('d'));
+    press_in(&mut manager, &records, KeyCode::Enter);
+    settle(&mut manager);
+    assert!(
+        manager.message.contains("changed since confirmation"),
+        "{}",
+        manager.message
+    );
+    assert!(manager.id.is_some(), "a refused delete forgot the schedule");
+    worker.reply("delete_schedule", json!({"removed": true}));
+    press_in(&mut manager, &records, KeyCode::Char('d'));
+    press_in(&mut manager, &records, KeyCode::Enter);
+    settle(&mut manager);
+    assert_eq!(manager.message, "Deleted; its run history stays");
+    assert!(manager.id.is_none());
+    let deleted = worker.calls_of("delete_schedule");
+    assert_eq!(deleted.len(), 2);
+    assert!(
+        deleted
+            .iter()
+            .all(|params| params["id"] == "missing-job" && params["expected"].is_object())
+    );
+    // Run now asks first and is never sent on Esc.
+    assert!(worker.calls_of("run_schedule").is_empty());
+}
+
+#[test]
+fn run_now_asks_first_and_says_what_the_run_did() {
+    let shown = record("job");
+    let (_folder, worker, mut manager) = served(shown.schedule.clone(), true);
+    let records = vec![shown];
+    press_in(&mut manager, &records, KeyCode::Char('r'));
+    let Page::Confirm(_, text) = &manager.page else {
+        panic!("run now did not ask first")
+    };
+    assert!(text.contains("Sends the prompt for job once now"), "{text}");
+    press_in(&mut manager, &records, KeyCode::Esc);
+    assert!(worker.calls_of("run_schedule").is_empty());
+    worker.reply(
+        "run_schedule",
+        json!({"outcomes": [{"status": "submitted"}]}),
+    );
+    press_in(&mut manager, &records, KeyCode::Char('r'));
+    press_in(&mut manager, &records, KeyCode::Enter);
+    settle(&mut manager);
+    assert_eq!(worker.calls_of("run_schedule").len(), 1);
+    assert!(
+        manager.message.starts_with("Ran now: "),
+        "{}",
+        manager.message
+    );
+}
