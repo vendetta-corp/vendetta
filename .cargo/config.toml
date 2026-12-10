@@ -1,0 +1,6 @@
+# Test builds carry no debug info: each test binary is ~40% smaller (one of 90 MB had 38 MB of
+# DWARF), which every gate relinks and writes; a failing test still names its file and line
+# (the panic's location), only backtrace frames lose theirs. Builds to run (dev) keep line tables.
+# Here, not in Cargo.toml: a user's ~/.cargo/config.toml [profile.test] would override the manifest.
+[profile.test]
+debug = 0

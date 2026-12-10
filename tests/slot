@@ -50,10 +50,19 @@ IOWeight=25
 CPUQuota=$(( VENDETTA_CORES * 50 ))%
 MemoryHigh=70%
 MemoryMax=80%"
-  if [ "$(cat "$unit" 2>/dev/null)" != "$want" ]; then
-    mkdir -p "${unit%/*}" && printf '%s\n' "$want" > "$unit" && systemctl --user daemon-reload
+  # The gate's checks (--light, --gate) run in a child slice weighted ten times a check's scope:
+  # within the tests slice, a member's gate goes ahead of Deploy's integration tests and builds.
+  gate=${unit%.slice}-gate.slice
+  gwant="[Slice]
+CPUWeight=1000
+IOWeight=1000"
+  if [ "$(cat "$unit" 2>/dev/null)" != "$want" ] || [ "$(cat "$gate" 2>/dev/null)" != "$gwant" ]; then
+    mkdir -p "${unit%/*}" && printf '%s\n' "$want" > "$unit" && printf '%s\n' "$gwant" > "$gate" \
+      && systemctl --user daemon-reload
   fi
-  VENDETTA_IN_SLICE=1 exec systemd-run --user --scope --quiet --collect --slice=vendetta_tests.slice \
+  slice=vendetta_tests.slice
+  case "${1:-}" in --light|--gate) slice=vendetta_tests-gate.slice ;; esac
+  VENDETTA_IN_SLICE=1 exec systemd-run --user --scope --quiet --collect --slice="$slice" \
     --setenv=VENDETTA_IN_SLICE=1 "$0" "$@"
 fi
 export VENDETTA_IN_SLICE=1 VENDETTA_TEST_SLICE=vendetta_tests.slice

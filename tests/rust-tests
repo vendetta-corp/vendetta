@@ -13,6 +13,12 @@ for name in GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR; do
     exit 2
   fi
 done
+# --gate: the gate's run, less the tests .config/nextest.toml's `gate` profile leaves to Deploy
+# (those of 2 s or more, scripts/build-speed/gate_slow_tests.py).
+if [ "${1:-}" = --gate ]; then
+  shift
+  export NEXTEST_PROFILE=gate
+fi
 scope=--workspace
 for arg in "$@"; do
   case $arg in -p|--package|-p*|--package=*) scope= ;; esac

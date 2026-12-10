@@ -44,6 +44,7 @@ failures; then it runs each failed check once more, alone: one that passes is re
 
 import argparse
 import ast
+import contextlib
 import json
 import os
 import re
@@ -325,7 +326,8 @@ def narrow_rust(entry, paths):
     why = f'{len(packages)} packages: {len(changed)} changed and their direct dependents'
     if clippy:
         return {**entry, 'run': f'cargo clippy --locked --all-targets{flags} -- -D warnings', 'impact': why}
-    return {**entry, 'run': entry['run'] + flags, 'impact': why}
+    return {**entry, 'run': entry['run'] + ' --gate' + flags,
+            'impact': why + '; tests of 2 s or more run at Deploy (.config/nextest.toml)'}
 
 
 def narrow_web(entry, paths):
@@ -676,12 +678,18 @@ def main():
         # The cargo checks wait for every build, so they never hold a build slot a test waits on.
         return befores if builds_rust_tests(entry) else entry.get('before', [])
 
+    # A gate's cargo checks share its target folder, whose lock runs them one at a time anyway:
+    # they take one gate slot between them, one after another.
+    cargo = threading.Lock()
+
     def one(entry):
         integration = not builds_rust_tests(entry)
         exclusive = entry.get('exclusive') or False
         try:
-            if run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1,
-                   real_dirs=entry.get('dirs') == 'real', light=light(entry)):
+            with cargo if light(entry) == 'gate' else contextlib.nullcontext():
+                failed_now = run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1,
+                                 real_dirs=entry.get('dirs') == 'real', light=light(entry))
+            if failed_now:
                 failed.append(entry['run'])
         finally:
             with wake:

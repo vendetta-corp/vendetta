@@ -94,7 +94,7 @@ paths = ["**/*.rs"]
 
 [[test]]
 run = "tests/rust-tests"
-paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock", "fixtures/**"]
+paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock", "fixtures/**", ".config/nextest.toml"]
 note = "In the gate, only the packages holding a changed file and their direct dependents (run.py's narrow_rust); a fixture folder, the packages naming it; Cargo.lock or the workspace manifest, none (clippy checks the workspace). Deploy runs the whole workspace."
 
 [[test]]
@@ -103,9 +103,9 @@ tier = "nightly"
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
 
 [[test]]
-run = "cargo nextest run --locked -p vendetta --test agents_docs"
-paths = ["**/AGENTS.md", "docs/dev/*.md", "tests/map.toml", "tests/run.py", "tests/agents_docs.rs"]
-note = "The instruction files' size caps and the map's coverage (tests/agents_docs.rs)."
+run = "python3 tests/agents_docs.py"
+paths = ["**/AGENTS.md", "docs/dev/*.md", "tests/map.toml", "tests/run.py", "tests/agents_docs.py"]
+note = "The instruction files' size caps and the map's coverage; builds nothing."
 
 [[test]]
 run = "cargo nextest run -p vendetta-instance"
