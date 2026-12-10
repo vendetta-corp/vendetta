@@ -895,7 +895,7 @@ fn another_workers_agent_listed_here_is_told_by_its_own_worker_only() {
 /// the process.
 #[test]
 fn a_reload_applies_a_valid_file_keeps_the_last_good_one_and_asks_a_restart_for_a_socket() {
-    let directory = crate::test_support::tempdir().unwrap();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
     let path = directory.path().join("config.toml");
     let runs = directory.path().join("runs");
     let source = |one: bool, setting: u32, socket: &str, extra: &str| {
@@ -1007,7 +1007,7 @@ fn a_reload_applies_a_valid_file_keeps_the_last_good_one_and_asks_a_restart_for_
 /// answer comes back.
 #[test]
 fn an_asked_reload_reaches_the_watching_loop_and_returns_its_answer() {
-    let directory = crate::test_support::tempdir().unwrap();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
     let path = directory.path().join("config.toml");
     fs::write(&path, "").unwrap();
     let triggers = crate::worker::config_reload::start(path).unwrap();

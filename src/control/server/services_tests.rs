@@ -156,7 +156,7 @@ fn heard_until(heard: &mpsc::Receiver<String>, wanted: &str) -> String {
 #[test]
 fn a_plugins_services_are_listed_called_bounded_cancelled_and_end_with_it() {
     vendetta_layers_testing::serve();
-    let directory = crate::test_support::tempdir().unwrap();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
         directory.path().join("control/test.sock"),

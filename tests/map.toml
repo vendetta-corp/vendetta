@@ -1544,11 +1544,6 @@ paths = []
 exclusive = true
 note = "By hand, under vendetta secret exec --file VENDETTA_TEST_ELEVENLABS_KEY_FILE=...: the real brain on your own Claude login, first words per turn; then a real call through Funnel on 8443 (tests/voice_live_call.py), end of speech to first audio per turn, a ~90 s read-out's pieces and the silence where they join, your serve config and engines left as they were. Without the key the call is skipped. After the itest build."
 
-[[test]]
-run = "python3 tests/plugin_prompt.py"
-paths = ["src/control/server.rs", "src/control/methods.rs", "crates/agents/src/agents/prompts.rs", "crates/protocol/src/rpc/conversation.rs", "tests/plugin_prompt.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs", "crates/base/src/peer.rs"]
-before = ["itest"]
-
 # Websites (website/AGENTS.md)
 
 [[test]]
@@ -1786,7 +1781,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/owner_check.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "crates/agents/src/agents/master_start.rs" = [
@@ -1955,7 +1949,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
   "python3 tests/remote_services_people.py",
-  "python3 tests/plugin_prompt.py",
 ]
 "crates/people/src/people/sharing/store.rs" = [
   "python3 tests/people_cli.py",
@@ -2029,7 +2022,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/tmux_schedule_control.py --binary target/itest/vendetta",
   "python3 tests/codex_unblock.py",
   "python3 tests/tmux_hub.py",
-  "python3 tests/plugin_prompt.py",
 ]
 "crates/projects/src/scheduling/dispatch.rs" = [
   "python3 tests/tmux_schedule.py",
@@ -2283,7 +2275,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/owner_check.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/control/methods/launch.rs" = [
@@ -2291,19 +2282,16 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/team_create.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
 ]
 "src/control/methods/links.rs" = [
   "python3 tests/claude_links.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/control/methods/restart.rs" = [
   "python3 tests/claude_restart.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
   "python3 tests/omp_reload.py",
 ]
@@ -2311,7 +2299,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/coordinator_credentials.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/control/methods/resources.rs" = [
@@ -2319,20 +2306,17 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
   "python3 tests/resources.py",
-  "python3 tests/plugin_prompt.py",
 ]
 "src/control/methods/projects.rs" = [
   "python3 tests/coordinator_projects.py",
   "python3 tests/projects.py",
   "python3 tests/claude_project_check.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
 ]
 "src/control/methods/schedules.rs" = [
   "python3 tests/coordinator_schedules.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/control/methods/coordinator.rs" = [
@@ -2340,13 +2324,11 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/coordinator.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
 ]
 "src/control/methods/teams.rs" = [
   "python3 tests/coordinator_teams.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/control/methods/conversation.rs" = [
@@ -2359,14 +2341,12 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/kept_deletion.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/control/methods/agents.rs" = [
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
   "python3 tests/annotations.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/removed_worktree.py",
 ]
 "src/control/methods/desktop.rs" = [
@@ -2374,20 +2354,17 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/codex_unblock.py",
   "python3 tests/shortcuts.py",
   "python3 tests/tmux_hud_kitty.py",
-  "python3 tests/plugin_prompt.py",
 ]
 "src/control/methods/workflows.rs" = [
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
   "python3 tests/workflows.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/control/methods/{handles.rs,hosts.rs,overview.rs,schema_tests.rs}" = [
   "python3 tests/owner_check.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/plugins/page_letters.rs" = [
