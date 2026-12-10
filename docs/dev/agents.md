@@ -85,33 +85,27 @@ These rules are the owner's: change them only when asked, and add new ones here,
 ## Validation
 
 Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+"Real OMP" below runs on an isolated model configuration and synthetic loopback model traffic.
 
-Agent prompt submission changes also run `python3 tests/tmux_omp_submit.py`, using
-real OMP with an isolated model configuration and synthetic loopback model traffic.
-
+Prompt submission: `tests/tmux_omp_submit.py` (real OMP).
 Agent discovery and control: `world::control` and `world::plain_terminal` (waits, guarded input,
 Stop and Force stop, stale handles, agents outside tmux) in process; nightly,
 `tests/plain_terminal_control.py` drives the chooser with no tmux server and `tests/tmux_control.py`
-controls harmless fixture agents on an owned tmux server through an owned worker.
+controls fixture agents on an owned tmux server through an owned worker.
 A harness plugin down, starting, or late: `harness_plugins::tests`, `harness_link::tests`, and the
 supervisor's backoff in `vendetta-plugins`; `tests/harness_down.py` and `tests/harness_race.py`
 (nightly) kill and delay the real plugin on an owned worker.
 Deletion, auto-delete, keep, and ephemeral checks: `deletion.md`.
-Project file changes also run `python3 tests/project_file.py`, idle-stop and wake changes
-`python3 tests/project_file_idle.py`, and chooser changes to
-them `python3 tests/tmux_project_file.py`, which trusts a file through the chooser on an
-owned worker and server and sees the declared team start (`--screens` prints the views).
-`vendetta agent` changes also run `python3 tests/agent_cli.py`: real OMP driven by the CLI,
-answering its native questions, on synthetic loopback model traffic.
+Project files: `tests/project_file.py`; idle-stop and wake `tests/project_file_idle.py`; the
+chooser's side `tests/tmux_project_file.py`, which trusts a file through the chooser and sees
+the declared team start.
+`vendetta agent`: `tests/agent_cli.py`, real OMP driven by the CLI, answering its questions.
 `world::owner_agents` checks `[owner] agents_may`; `tests/owner_agents.py` (nightly) its CLI.
 
-Plan changes (Progress: `docs/dev/plans/progress.md`) also run `python3 tests/agent_plan.py`.
-Annotation or note changes also run `python3 tests/annotations.py`: a scripted plugin
-annotates a fixture conversation, writes a note, and leaves.
+Plans (`docs/dev/plans/progress.md`): `tests/agent_plan.py`. Annotations and notes:
+`tests/annotations.py`, a scripted plugin annotating a fixture conversation.
 
-Scheduling changes also run `python3 tests/tmux_schedule.py`, `python3 tests/tmux_schedule_control.py`,
-and `python3 tests/tmux_schedule_ui.py`; the first drives real OMP on synthetic loopback model
-traffic through new, reused, and exact-conversation runs.
+Scheduling: `tests/tmux_schedule.py` (real OMP through new, reused, and exact-conversation runs),
+`tests/tmux_schedule_control.py`, and `tests/tmux_schedule_ui.py`.
 
-Webhook changes also run `python3 tests/webhooks.py` (the real plugin; real OMP on synthetic
-loopback model traffic).
+Webhooks: `tests/webhooks.py` (the real plugin; real OMP).
