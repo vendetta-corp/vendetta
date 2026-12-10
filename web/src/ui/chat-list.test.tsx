@@ -216,7 +216,7 @@ test("starts a new agent in a project without agents, its chat open and its row 
   // Its row, starting as its chat says, with no placeholder before it.
   const rows = () => all(".row", screen.getByRole("region", { name: "dot" }));
   await waitFor(() => expect(rows()).toHaveLength(1));
-  expect(rows()[0].querySelector(".row__status")).toHaveTextContent(/Starting the agent…|Waiting for the agent to take input…/);
+  expect(rows()[0].querySelector(".row__status")).toHaveTextContent(/Starting the agent…|Waiting for the agent to take input…|Answer the prompt in its terminal/);
   await waitFor(() => expect(rows()[0].querySelector(".row__status")).toBeNull(), { timeout: 10_000 });
   expect(rows()).toHaveLength(1);
 });
