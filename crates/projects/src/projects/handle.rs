@@ -1,5 +1,5 @@
 //! What projects and schedules call on the worker's control handle, beyond
-//! people's ([`crate::people::handle`]).
+//! agents' ([`crate::agents::handle`]).
 
 use crate::agents::handle::Open;
 use crate::terminals::terminal::Terminals;
@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::sync::{Arc, OnceLock};
 
 /// What projects and schedules call on a control handle.
-pub trait Handle: crate::people::handle::Handle {
+pub trait Handle: crate::agents::handle::Handle {
     fn close_idle_declared(
         &mut self,
         id: &str,

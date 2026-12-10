@@ -7,7 +7,6 @@
 //! untrusted: every key is wrapped with the link's own sandbox name.
 
 use super::link::{Lease, Link, Links};
-use crate::people::handle::Handle;
 use crate::people::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -17,6 +16,42 @@ use vendetta_protocol::rpc::deletions::{
 };
 use vendetta_protocol::rpc::people as wire;
 use vendetta_protocol::{SandboxState, process_identity, sandbox_identity, sandbox_key};
+
+/// What the sandbox route calls on a control handle, beyond people's own.
+pub trait Handle: crate::people::handle::Handle {
+    /// Runs `read` on one scan, taken now unless one is already in scope.
+    fn one_moment(&mut self, read: &mut dyn FnMut(&mut dyn Handle));
+    fn agent_caller(&mut self) -> bool;
+    fn worker_caller(&self) -> bool;
+    fn carry_out_deletion(&self, plan: &crate::agents::deletion::Deletion) -> Result<()>;
+    fn create_manager(&mut self, args: &Value) -> Result<Option<String>>;
+    fn creator(&mut self) -> Option<String>;
+    fn team_creator(&mut self) -> Option<String>;
+    fn tell_new_member(&mut self, manager: &str, key: &str, caller: Option<&str>);
+    fn forget_scan(&mut self);
+    fn host_panes(&mut self) -> Result<Vec<crate::terminals::terminal::Pane>>;
+    fn scanned_processes(&self) -> Option<Arc<std::collections::HashMap<u32, (u32, String)>>>;
+    fn is_sandboxes_only(&self) -> bool;
+    fn sandbox_handle(&mut self, target: Target) -> String;
+    fn sandbox_handles(&self) -> &Handles;
+    fn place_attach(&self, cwd: &str, project: &str, command: &[&str]) -> Result<()>;
+    fn read_by_manager_routed(
+        &mut self,
+        member: &mut dyn FnMut(&[Value]) -> Option<String>,
+        anchors: Vec<String>,
+    );
+}
+
+/// [`Handle::one_moment`] with an answer.
+fn one_moment<T>(
+    control: &mut (impl Handle + ?Sized),
+    read: impl FnOnce(&mut dyn Handle) -> T,
+) -> T {
+    let mut read = Some(read);
+    let mut answer = None;
+    control.one_moment(&mut |control| answer = read.take().map(|read| read(control)));
+    answer.expect("a read runs once")
+}
 
 /// What a host handle for a sandbox agent or history entry names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -1165,7 +1200,7 @@ fn is_master_folder(clone: &std::path::Path, cwd: &str) -> bool {
 
 fn list_agents(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<Value> {
     // The attach panes are the listing's own scan's.
-    crate::people::handle::one_moment(control, |control| sandbox_agents(control, links, args))
+    one_moment(control, |control| sandbox_agents(control, links, args))
 }
 
 fn sandbox_agents(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<Value> {
@@ -1519,7 +1554,7 @@ pub fn sandbox_prompts() -> Vec<vendetta_protocol::rpc::plugins::PromptState> {
 }
 
 fn overview(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<Value> {
-    crate::people::handle::one_moment(control, |control| sandbox_overview(control, links, args))
+    one_moment(control, |control| sandbox_overview(control, links, args))
 }
 
 fn sandbox_overview(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<Value> {

@@ -125,16 +125,55 @@ impl people::Handle for Control {
         Control::call_local(self, name, arguments)
     }
 
-    fn one_moment(&mut self, read: &mut dyn FnMut(&mut dyn people::Handle)) {
+    fn origin_for_sandbox(&mut self, claimed: Option<Value>) -> Result<Value> {
+        Control::origin_for_sandbox(self, claimed)
+    }
+
+    fn speak_for(&mut self, person: Option<crate::agents::prompts::Origin>) {
+        Control::speak_for(self, person);
+    }
+
+    fn require_not_agent(&self, name: &str) -> Result<()> {
+        Control::require_not_agent(self, name)
+    }
+
+    fn require_owner(&self, name: &str) -> Result<()> {
+        Control::require_owner(self, name)
+    }
+
+    fn require_owner_or_worker(&self, name: &str) -> Result<()> {
+        Control::require_owner_or_worker(self, name)
+    }
+
+    fn server_key(&self) -> Result<String> {
+        Control::server_key(self)
+    }
+}
+
+impl crate::people::peers::route::Handle for Control {
+    fn supervised_caller(&self) -> bool {
+        Control::supervised_caller(self)
+    }
+
+    fn peer_handle(&mut self, target: crate::people::peers::route::Target) -> String {
+        Control::peer_handle(self, target)
+    }
+
+    fn peer_handles(&self) -> &crate::people::peers::route::Handles {
+        Control::peer_handles(self)
+    }
+}
+
+impl crate::people::sandboxes::route::Handle for Control {
+    fn one_moment(
+        &mut self,
+        read: &mut dyn FnMut(&mut dyn crate::people::sandboxes::route::Handle),
+    ) {
         Control::one_moment(self, |control| read(control));
     }
 
     fn agent_caller(&mut self) -> bool {
         Control::agent_caller(self)
-    }
-
-    fn supervised_caller(&self) -> bool {
-        Control::supervised_caller(self)
     }
 
     fn worker_caller(&self) -> bool {
@@ -177,22 +216,6 @@ impl people::Handle for Control {
         Control::is_sandboxes_only(self)
     }
 
-    fn origin_for_sandbox(&mut self, claimed: Option<Value>) -> Result<Value> {
-        Control::origin_for_sandbox(self, claimed)
-    }
-
-    fn speak_for(&mut self, person: Option<crate::agents::prompts::Origin>) {
-        Control::speak_for(self, person);
-    }
-
-    fn peer_handle(&mut self, target: crate::people::peers::route::Target) -> String {
-        Control::peer_handle(self, target)
-    }
-
-    fn peer_handles(&self) -> &crate::people::peers::route::Handles {
-        Control::peer_handles(self)
-    }
-
     fn sandbox_handle(&mut self, target: crate::people::sandboxes::route::Target) -> String {
         Control::sandbox_handle(self, target)
     }
@@ -211,22 +234,6 @@ impl people::Handle for Control {
         anchors: Vec<String>,
     ) {
         Control::read_by_manager_routed(self, member, anchors);
-    }
-
-    fn require_not_agent(&self, name: &str) -> Result<()> {
-        Control::require_not_agent(self, name)
-    }
-
-    fn require_owner(&self, name: &str) -> Result<()> {
-        Control::require_owner(self, name)
-    }
-
-    fn require_owner_or_worker(&self, name: &str) -> Result<()> {
-        Control::require_owner_or_worker(self, name)
-    }
-
-    fn server_key(&self) -> Result<String> {
-        Control::server_key(self)
     }
 }
 

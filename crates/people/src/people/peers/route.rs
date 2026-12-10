@@ -13,13 +13,19 @@ use super::{
     serve,
     shares::{self, Share},
 };
-use crate::people::handle::Handle;
 use crate::people::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use vendetta_protocol::rpc::people as wire;
 use vendetta_protocol::{Event, peer_identity, peer_key, sandbox_identity};
+
+/// What the peer route calls on a control handle, beyond people's own.
+pub trait Handle: crate::people::handle::Handle {
+    fn supervised_caller(&self) -> bool;
+    fn peer_handle(&mut self, target: Target) -> String;
+    fn peer_handles(&self) -> &Handles;
+}
 
 /// What a handle for another person's agent or conversation names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
