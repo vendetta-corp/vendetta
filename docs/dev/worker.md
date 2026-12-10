@@ -49,12 +49,13 @@ section must add it there.
 
 ## Validation
 
-Config reload changes also run `python3 tests/config_reload.py`, which edits the config of
-an owned worker running two scripted plugins: off and on, one table changed, an invalid
-edit, a burst of edits, `vendetta config reload`, and a socket change restarting the worker.
+Config reload: `worker::notifications::tests` applies edits to a real plugin supervisor (off and
+on, one table changed, an invalid edit, a socket change) and asks a reload as the CLI does;
+`config_reload::tests` has the watcher's bursts. `tests/config_reload.py` (nightly) restarts an
+owned worker in place for a socket change.
 
-Services, `raise_event`, or plugin schedule changes also run `python3 tests/services.py`, which has an
-owned worker supervise two scripted plugins: one serving a service and keeping schedules, one calling it,
+Services, `raise_event`, and plugin schedules through the worker's socket are
+`control::server::services_tests`: a child process of the test serves a service and keeps schedules,
 checking callers, a 16 MiB payload, timeouts and cancellation never resent, the raised event, and the
 plugin's end.
 
@@ -79,9 +80,9 @@ one from `owned_worker` (a pty it holds), so its own calls are the owner's; one 
 owner from a chooser or shell in a window attaches a client to its session first
 (`owned_worker.attach`).
 
-Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
-supervises the real `vendetta-app` and `vendetta-telegram` binaries and the example in
-`docs/plugins.md` on owned state without credentials.
+Supervision's rules (trust, backoff, reload, roles) are `vendetta-plugins`' and
+`control::server::tests`' unit tests; `tests/plugin_supervision.py` (nightly) supervises the real
+`vendetta-app` and `vendetta-telegram` binaries and the example in `docs/plugins.md` on owned state.
 
 Performance changes to the worker or messaging compare `python3 tests/server_bench.py` before and
 after, under `tests/slot --integration`: control methods, transcription through the speech service,

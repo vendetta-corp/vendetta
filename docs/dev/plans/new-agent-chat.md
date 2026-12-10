@@ -26,7 +26,9 @@ is when the owner most needs to see the terminal.
 
 ## Validation
 
-Changes to a new agent's start also run `python3 tests/app_fast_create.py`, which has an owned
+A new agent's start is tested in the plugin's `starting.rs` against a stand-in worker, and
+the worker's first message in `world::create_photos`. `python3 tests/app_fast_create.py`
+(nightly) has an owned
 worker and the real plugin open a new agent's chat at once, see it go from starting to ready with its
 first message taken once and the agent bound to that chat, and a stand-in that exits early fail the
 start, then Retry start it again in the same chat.

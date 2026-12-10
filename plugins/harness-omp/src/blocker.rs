@@ -115,4 +115,44 @@ mod tests {
             "Select provider to login\n❯ ChatGPT Plus/Pro (Codex Subscription)\nAnthropic (Claude Pro/Max)\nType to search"
         );
     }
+
+    /// The selector as the owner answers it from a chat: its text, then
+    /// Esc, which closes it, or leaving it.
+    fn answered_from_a_chat(screen: &str, title: &str) {
+        use vendetta_harness::native::{Dialog, DialogChoice, DialogKey};
+        let shown = blocker(screen)
+            .expect("the selector holds the terminal")
+            .fill(Dialog {
+                id: "0".repeat(32),
+                header: None,
+                question: None,
+                options: Vec::new(),
+                answer: None,
+            });
+        shown.validate().unwrap();
+        let labels: Vec<_> = shown.options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(labels, ["Dismiss (Esc)", "Leave it"]);
+        assert!(
+            shown
+                .question
+                .as_deref()
+                .unwrap()
+                .contains(&format!("\n{title}\n")),
+            "{:?}",
+            shown.question
+        );
+        assert_eq!(
+            shown.keys(&DialogChoice::Option(0)).unwrap(),
+            [DialogKey::Escape]
+        );
+        assert!(shown.leaves(&DialogChoice::Option(1)));
+    }
+
+    #[test]
+    fn the_session_tree_is_dismissed_from_a_chat_with_esc() {
+        let tree = format!(
+            " OWNED_REPLY_1\n{STATUS}╭─ Session Tree ─────────────────────────╮\n│ ❯ user: SENT PAST THE TREE              │\n│   assistant: OWNED_REPLY_1              │\n│ Enter switch · Esc close                │\n╰─────────────────────────────────────────╯\n"
+        );
+        answered_from_a_chat(&tree, "Session Tree");
+    }
 }

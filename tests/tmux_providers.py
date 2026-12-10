@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Provider discovery, identity isolation, filters, and labels on an owned tmux server."""
+"""Provider discovery, filters, and labels on an owned tmux server. Which status
+records count for an agent is unit-tested in crates/agents (discovery tests)."""
 import json
 import os
 import shutil
@@ -69,8 +70,6 @@ while True:
         chooser_worker.write_text(f'[plugins.terminal-tmux]\nsocket = "{socket}"\n')
         listing = owned_worker.worker(BINARY, socket, chooser_worker, ENV, temp / 'chooser-worker.log')
         listing.__enter__()
-        hook_dir = temp / 'state/vendetta'
-        hook_dir.mkdir(parents=True, exist_ok=True)
 
         def snapshot():
             return json.loads(subprocess.check_output([*base, 'snapshot'], env=ENV, text=True, timeout=5))
@@ -90,32 +89,6 @@ while True:
         assert json.loads(subprocess.check_output(elsewhere, env=ENV, text=True, timeout=5)) == [], \
             'A process naming another tmux server reached this one'
         print('PASS a process naming another tmux server uses no tmux host')
-
-        def record(provider, state, *, claimed=None, stale=False, updated_ms=None):
-            pid = int(tmux('display-message', '-p', '-t', panes[provider], '#{pane_pid}'))
-            start = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
-            signal = dict(provider=claimed or provider, pid=pid, process_start='0' if stale else start,
-                          session_id=f'fixture-{provider}', state=state, detail='Working',
-                          updated_ms=int(time.time() * 1000) if updated_ms is None else updated_ms)
-            path = hook_dir / f'{provider}.json'
-            scratch = path.with_suffix('.tmp')
-            scratch.write_text(json.dumps(signal))
-            scratch.replace(path)
-
-        record('agy', 'approval', claimed='omp')
-        assert agents()['agy']['state'] == 'idle', 'cross-provider status leaked'
-        record('agy', 'approval', stale=True)
-        assert agents()['agy']['state'] == 'idle', 'reused PID accepted'
-        record('agy', 'approval')
-        # Claude status comes only from its native helper, never classic hook records.
-        record('claude', 'approval')
-        # Age alone must never turn a quiet running agent idle.
-        record('opencode', 'running', updated_ms=1)
-        current = agents()
-        assert current['agy']['state'] == 'approval' and current['agy']['source'] == 'hook'
-        assert current['claude']['state'] == 'unknown' and current['claude']['source'] == 'process'
-        assert current['opencode']['state'] == 'running' and current['opencode']['source'] == 'plugin'
-        print('PASS provider/start-time isolation, hook/plugin attribution, native-only Claude status')
 
         # Real Node entry points: process names alone are insufficient.
         script = temp / 'node_modules/@anthropic-ai/claude-code/cli.js'

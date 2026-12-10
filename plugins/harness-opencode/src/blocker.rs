@@ -119,4 +119,41 @@ mod tests {
         assert_eq!(blocker("  ┃  Working      esc interrupt\n"), None);
         assert_eq!(blocker(""), None);
     }
+
+    /// The selector as the owner answers it from a chat: its text, then
+    /// Esc, which closes it, or leaving it.
+    fn answered_from_a_chat(screen: &str, title: &str) {
+        use vendetta_harness::native::{Dialog, DialogChoice, DialogKey};
+        let shown = blocker(screen)
+            .expect("the selector holds the terminal")
+            .fill(Dialog {
+                id: "0".repeat(32),
+                header: None,
+                question: None,
+                options: Vec::new(),
+                answer: None,
+            });
+        shown.validate().unwrap();
+        let labels: Vec<_> = shown.options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(labels, ["Dismiss (Esc)", "Leave it"]);
+        assert!(
+            shown
+                .question
+                .as_deref()
+                .unwrap()
+                .contains(&format!("\n{title}\n")),
+            "{:?}",
+            shown.question
+        );
+        assert_eq!(
+            shown.keys(&DialogChoice::Option(0)).unwrap(),
+            [DialogKey::Escape]
+        );
+        assert!(shown.leaves(&DialogChoice::Option(1)));
+    }
+
+    #[test]
+    fn the_model_picker_is_dismissed_from_a_chat_with_esc() {
+        answered_from_a_chat(MODELS, "Select model");
+    }
 }

@@ -6,6 +6,7 @@ mod support;
 mod titles;
 mod transcripts;
 mod usage;
+mod watch;
 
 use super::*;
 
@@ -134,4 +135,51 @@ fn workflows_go_in_as_developer_instructions_one_toml_string() {
     // A TOML basic string is JSON's: it reads back whole.
     assert_eq!(serde_json::from_str::<String>(value).unwrap(), text);
     assert!(!value.contains('\n'), "one argument line: {value}");
+}
+
+#[test]
+fn a_hook_run_under_the_configured_program_or_plain_codex_is_codexs_agent() {
+    use std::collections::{BTreeMap, HashMap};
+    use vendetta_harness::{Plugin, detect, hooks::ancestor};
+    let tree = |agent: &str| {
+        HashMap::from([
+            (1, (1, "systemd".to_owned())),
+            (10, (1, "tmux: server".to_owned())),
+            (20, (10, agent.to_owned())),
+            (30, (20, "vendetta-harness-codex".to_owned())),
+        ])
+    };
+    let state = vendetta_protocol::state_directory();
+    detect::write_programs(
+        &state,
+        &BTreeMap::from([(
+            "codex".to_owned(),
+            vec!["codex-b".to_owned(), "--lead".to_owned()],
+        )]),
+    )
+    .unwrap();
+    let declared = Codex.declaration().detect;
+    let configured = detect::own(&Codex).expect("the worker's configured program");
+    // A program named other than the harness is its agent only through
+    // the command its worker runs it as.
+    assert_eq!(ancestor(30, &tree("codex-b"), &Codex, &declared), None);
+    assert_eq!(
+        ancestor(30, &tree("codex-b"), &Codex, &configured),
+        Some(20)
+    );
+    // A plain codex Vendetta did not start still is.
+    assert_eq!(ancestor(30, &tree("codex"), &Codex, &declared), Some(20));
+    assert_eq!(ancestor(30, &tree("other"), &Codex, &configured), None);
+    // A permission request its hook reports reads as one.
+    assert_eq!(
+        Codex
+            .hook_status(
+                "PermissionRequest",
+                &serde_json::json!({"tool_name":"shell"})
+            )
+            .map(|status| status.state),
+        Some(vendetta_protocol::State::Approval)
+    );
+    detect::write_programs(&state, &BTreeMap::new()).unwrap();
+    assert!(detect::own(&Codex).is_none());
 }

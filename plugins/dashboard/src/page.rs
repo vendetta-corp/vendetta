@@ -664,6 +664,39 @@ mod tests {
         assert_eq!(values(3), ["lead", "sub"]);
     }
 
+    /// An agent's card moves from Ready to Needs you under the same key when
+    /// it waits for an approval, still linked to its chat, and the nav's
+    /// badge, on the home entry, follows.
+    #[test]
+    fn a_card_moves_to_needs_you_under_its_key_and_the_badge_follows() {
+        let mut idle = agent("fixture", "ui-project", "claude", "idle");
+        idle["topic"] = json!("chat-1");
+        let built = build(&json!({"ready": [idle.clone()]}), &HashMap::new());
+        let ready = nodes(&built);
+        assert_eq!(ready["lane:ready"]["children"], json!(["agent:fixture"]));
+        let card = &ready["agent:fixture"];
+        assert_eq!(card["agent"]["topic"], "chat-1");
+        assert_eq!(card["agent"]["state"], "idle");
+        assert_eq!(card["facets"]["project"], json!(["ui-project"]));
+        assert_eq!(built.needs, 0);
+        assert_eq!(contributions(built.needs)[0]["badge"], 0);
+
+        let mut asking = idle;
+        asking["state"] = json!("approval");
+        asking["detail"] = json!("cargo publish");
+        let built = build(&json!({"attention": [asking]}), &HashMap::new());
+        let needs = nodes(&built);
+        assert_eq!(needs["lane:needs"]["children"], json!(["agent:fixture"]));
+        assert_eq!(needs["lane:ready"]["children"], json!([]));
+        assert_eq!(needs["agent:fixture"]["answers"], true);
+        assert_eq!(needs["agent:fixture"]["agent"]["state"], "approval");
+        let entry = &contributions(built.needs)[0];
+        assert!(
+            entry["home"] == true && entry["slot"] == "nav" && entry["badge"] == 1,
+            "{entry}"
+        );
+    }
+
     #[test]
     fn chats_is_the_first_project() {
         let mut overview = overview();

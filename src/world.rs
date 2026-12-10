@@ -14,7 +14,10 @@ use std::{
 use vendetta_agents::agents::owner::{Gate, Owner};
 
 mod auto_delete;
+mod control;
+mod create_photos;
 mod ephemeral;
+mod plain_terminal;
 mod team_create;
 mod teams;
 mod tests;
@@ -45,6 +48,23 @@ impl Agent {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
+    }
+
+    /// The photos its bridge took, each `{mime_type, data}`, in order.
+    pub(crate) fn photos(&self) -> Vec<Value> {
+        std::fs::read_to_string(self.dir.join(format!("images-{}.log", self.pid)))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// It still runs the process it started as, whatever its name.
+    pub(crate) fn alive_as_started(&self) -> bool {
+        vendetta_protocol::process::process_start(self.pid) == self.start
+            && std::fs::read_to_string(format!("/proc/{}/stat", self.pid)).is_ok_and(|stat| {
+                stat.rsplit(')').next().unwrap().split_whitespace().next() != Some("Z")
+            })
     }
 
     /// The arguments it was started with.
@@ -592,7 +612,7 @@ pub(crate) fn wait(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 /// A fixture agent's process, when this test binary runs as one: its native
-/// bridge takes text and logs it, and answers inspections idle. It ends with
+/// bridge takes text and photos and logs them, and answers inspections idle. It ends with
 /// its test, or after a minute.
 pub(crate) fn agent_main() {
     use std::io::{BufRead, Write};
@@ -653,18 +673,28 @@ pub(crate) fn agent_main() {
             "v": 1,
             "identity": request["identity"],
             "ok": true,
-            "images_supported": false,
+            "images_supported": true,
             "text_supported": true,
         });
         match request["op"].as_str() {
             Some("inspect") => {}
-            Some("text") => {
+            Some(op @ ("text" | "image")) => {
                 let mut file = std::fs::OpenOptions::new()
                     .create(true)
                     .append(true)
                     .open(&log)
                     .unwrap();
                 writeln!(file, "{}", request["text"]).unwrap();
+                if op == "image" {
+                    let mut photos = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(dir.join(format!("images-{pid}.log")))
+                        .unwrap();
+                    for image in request["images"].as_array().into_iter().flatten() {
+                        writeln!(photos, "{image}").unwrap();
+                    }
+                }
                 response["submitted"] = json!(true);
             }
             _ => {

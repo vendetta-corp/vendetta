@@ -12,16 +12,13 @@ the device opens the instance's page by name, fetches it, follows it, and hears
 the session the agent writes with `vendetta apps state --set`, the page's own
 key kept; the device saves as the page does and sends from it, and the agent's
 model gets the text under the line naming the page, then reads the saved log
-with `vendetta apps state`; Add source through the page's ask sends the typed
-fields as context and lists a loopback source; the agent's own press of it is
-refused.
+with `vendetta apps state`. The plugin's own pages, Add source, and state are
+checked in process: `cargo nextest run -p vendetta-apps plugin_tests`.
 
 Usage, after cargo build --profile itest --locked: tests/apps_device.py [--omp PATH]
 """
 import argparse
 import base64
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-import functools
 import json
 import os
 from pathlib import Path
@@ -31,7 +28,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 from fixtures import build, omp_extension, openai_model  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -40,24 +36,8 @@ import owned_worker  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-TESTS = Path(__file__).resolve().parent
 BINARY = build.BIN / 'vendetta'
 wait_for = app_transport.wait_for
-
-# What the agent runs to press a page's button: a ui_call from its own process.
-AGENT_CALL = '''
-import json, os, sys
-sys.path.insert(0, sys.argv[1])
-import owned_worker
-control = owned_worker.Control(dict(os.environ), 'agent-call')
-print(json.dumps(control.receive(control.send('ui_call', json.loads(sys.argv[2])))))
-'''
-
-
-class Quiet(SimpleHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
 
 def text_of(message):
     content = message.get('content')
@@ -117,16 +97,6 @@ def main():
                '--tools', 'read,bash', '--approval-mode', 'yolo', '--thinking', 'off',
                '--system-prompt', 'Owned loopback fixture.', '-e', omp_extension.path(),
                '--provider', 'openai', '--model', 'fixture']
-
-        # A source on loopback: one app, its index written as a publisher would.
-        served = temp / 'served'
-        served.mkdir()
-        apps_cli = str(BINARY.parent / 'vendetta-apps')
-        subprocess.run([apps_cli, 'cli', 'new', str(served / 'tracker')], check=True, capture_output=True)
-        subprocess.run([apps_cli, 'cli', 'index', str(served), '--name', 'Ana'], check=True, capture_output=True)
-        server = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=str(served)))
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        source_url = f'http://127.0.0.1:{server.server_address[1]}/index.json'
 
         socket = str(temp / 'tmux.sock')
         tmux = ['tmux', '-S', socket]
@@ -347,33 +317,12 @@ def main():
                 assert json.loads(out.read_text())['state']['log'] == done['log'], out.read_text()
                 print('PASS the device saves and sends from the page; the agent gets it under the page\'s line and reads the log')
 
-                # Add source: what the owner types, and the review switch, reach the plugin as context.fields.
-                device.send({'type': 'ui_action', 'request': 'add-source', 'plugin': 'apps', 'page': 'apps',
-                             'node': 'add-source', 'choice': 0,
-                             'context': {'fields': {'name': 'ana', 'url': source_url, 'review': 'true'}}})
-                added = device.until(lambda f: seen.append(f) or (
-                    f['type'] == 'ui_action_result' and f['request'] == 'add-source'), 'the Add source reply',
-                    timeout=40)
-                assert added['ok'], added
-                follow(lambda n: 's:ana' in n and 'a:ana/tracker' in n, 'the source and its app listed')
-                assert 'Waiting for you' in json.dumps(nodes['a:ana/tracker']), nodes['a:ana/tracker']
-                assert 'Reviews each app' in json.dumps(nodes['s:ana']), nodes['s:ana']
-                (temp / 'agent_call.py').write_text(AGENT_CALL)
-                code, pressed = as_agent(shlex.join([sys.executable, str(temp / 'agent_call.py'), str(TESTS), json.dumps(
-                    {'plugin': 'apps', 'page': 'apps', 'node': 'add-source', 'choice': 0,
-                     'context': {'fields': {'name': 'eve', 'url': source_url}}})]))
-                assert 'Only the owner adds a source' in pressed, pressed
-                listed = control.call('service_call', {'service': 'apps', 'method': 'source_list', 'args': {}})
-                assert 'eve' not in {s['name'] for s in listed['sources']}, listed
-                print('PASS Add source sends the typed fields and the review switch, and lists a reviewed loopback '
-                      'source; the agent\'s own press is refused')
                 device.close()
                 control.close()
         except BaseException:
             print(log.read_text(errors='replace')[-4000:] if log.exists() else '(no worker log)')
             raise
         finally:
-            server.shutdown()
             model.shutdown()
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)
     print('apps device passed')

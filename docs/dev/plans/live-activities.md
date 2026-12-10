@@ -229,9 +229,9 @@ the new extension in the same IPA; no review step is involved for internal teste
   new ask, unchanged content not sent, 7h45m rotation, end delay), status content from
   fixture chats (preview on and off, mutes), APNs payloads and headers against a
   loopback mock (never Apple), token drop on 410.
-- `tests/app_live_activity.py` (in `tests/map.toml`): owned worker, real messaging, a
-  paired stand-in device sending tokens, a loopback APNs mock; an owned agent runs
-  `vendetta live start/update/end` and a fixture agent asks a question; checks each push.
+- `plugins/app/src/app_server/tests/live_activity.rs`: the whole plugin in process, a
+  paired device sending tokens, a loopback APNs stand-in; `live start/update/end` and a
+  question; checks each push.
 - iOS: VendettaKit tests decode the content state; isim shoots the views through a
   `-UITestScenario liveactivity` screen that draws them in the app. isim cannot run
   WidgetKit, the lock screen, or the island, and can't prove push-to-start: the first

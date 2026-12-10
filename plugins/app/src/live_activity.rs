@@ -528,6 +528,7 @@ fn run(
                     token: &push.token,
                     sandbox: device.push.as_ref().is_some_and(|p| p.sandbox),
                     push_type: "liveactivity",
+                    stand_in: settings.stand_in.as_deref(),
                     priority: push.priority,
                     payload: &payload(push, now),
                 });

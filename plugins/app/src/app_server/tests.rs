@@ -76,6 +76,7 @@ fn fixture_idle(control: Option<&str>, idle: Duration) -> Fixture {
         rewrite: None,
         has_master: true,
         idle,
+        watch_worker: false,
     };
     let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
     Fixture {
@@ -130,7 +131,8 @@ fn frame(socket: &mut Client) -> Value {
             Message::Text(text) => return serde_json::from_str(text.as_str()).unwrap(),
             Message::Binary(bytes) => return serde_json::from_str(&inflate(&bytes)).unwrap(),
             Message::Close(_) => return json!({"type":"closed"}),
-            _ => {}
+            // Pings alone never outlast the patience.
+            _ => assert!(Instant::now() < deadline, "no frame"),
         }
     }
 }
@@ -273,9 +275,17 @@ fn serve_control(
 
 mod agents;
 mod handle;
+mod jobs;
+mod live_activity;
+mod media_link;
 mod page_state;
+mod person_notes;
+mod plugin;
 mod projections;
+mod sandbox;
 mod schedule;
 mod serve;
 mod session;
 mod starting;
+mod transport;
+mod voice_call;

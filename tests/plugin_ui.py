@@ -10,7 +10,9 @@ agent waits for an approval, with the nav badge following; a chat menu action
 reaches the notes plugin with the arguments it published (never the
 device's) and the chat's conversation; a chat the device doesn't have is
 refused; a closed page gets no more patches; and a plugin's end takes its
-contributions and pages, open ones closing on the device.
+contributions and pages, open ones closing on the device. The worker's
+registry (`cargo test -p vendetta-plugins ui::`) and the dashboard's lanes
+(`cargo test -p vendetta-dashboard`) are checked in process too.
 
 Usage, after cargo build --profile itest --locked: tests/plugin_ui.py
 """
@@ -131,12 +133,6 @@ def main():
                 command + ['status'], env=env, capture_output=True, text=True, timeout=20).stdout
                 for name in ('app', 'dashboard', 'notes')), 'the plugins running')
             control = owned_worker.Control(env, 'plugin-ui-test')
-            listed = control.call('ui_contributions')
-            mine = {(c['plugin'], c['id']): c for c in listed['contributions']}
-            assert mine[('dashboard', 'overview')]['home'] is True, listed
-            assert mine[('notes', 'note')]['slot'] == 'chat_menu', listed
-            assert 'kind' in mine[('notes', 'note')]['on']['args'], 'published args are kept'
-            print('PASS the worker lists both plugins\' contributions')
 
             pairing = subprocess.run([str(BINARY.parent / 'vendetta-app'), 'pair'], env=env,
                                      capture_output=True, text=True, timeout=20, check=True).stdout

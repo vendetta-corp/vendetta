@@ -38,6 +38,7 @@ website-docs = "cd website/docs && bun install --frozen-lockfile"
 
 [helpers]
 files = [
+  "tests/app_sandbox.py",
   "tests/owned_worker.py",
   "tests/voice_live_call.py",
   "tests/coordinator.py",
@@ -243,18 +244,6 @@ before = ["itest"]
 needs = "omp"
 
 [[test]]
-run = "python3 tests/harness_transcripts.py"
-tier = "deploy"
-paths = ["plugins/harness-codex/**", "crates/harness/src/served/**", "crates/harness/src/**", "crates/agents/src/agents/transcripts.rs", "crates/agents/src/agents/harness_link.rs", "crates/agents/src/agents/harness_plugins.rs", "src/control/methods/conversation.rs", "tests/harness_transcripts.py"]
-before = ["itest"]
-
-[[test]]
-run = "python3 tests/transcript_status.py"
-tier = "deploy"
-paths = ["crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/discovery/**", "crates/agents/src/agents/hooks.rs", "crates/agents/src/agents/harness_link.rs", "crates/harness/src/served/**", "crates/harness/src/transcript_status.rs", "plugins/harness-codex/**", "crates/harness/src/**", "tests/transcript_status.py"]
-before = ["itest"]
-
-[[test]]
 run = "python3 tests/coordinator_teams.py"
 tier = "deploy"
 paths = ["crates/agents/src/agents/shared.rs", "crates/coordinator/src/coordinator/shared.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/agents/src/agents/teams.rs", "crates/agents/src/agents/mutes.rs", "crates/agents/src/agents/kept.rs", "crates/agents/src/agents/relay.rs", "src/control/methods/teams.rs", "crates/projects/src/scheduling/dispatch.rs", "plugins/webhooks/**", "tests/coordinator_teams.py", "crates/agents/src/agents/deletion.rs", "src/control/methods.rs", "src/control/methods/agents.rs", "tests/team_relay.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "src/control/methods/handles.rs", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/teams.rs", "crates/projects/src/projects/handle.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs", "crates/coordinator/src/coordinator/client.rs"]
@@ -383,38 +372,32 @@ note = "The coordinator's own app relayed to a worker: a device paired with it s
 
 [[test]]
 run = "python3 tests/plain_terminal_control.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/harness/**", "plugins/harness-*/**", "crates/harness/**", "src/control/methods.rs", "crates/agents/src/agents/agent_cli.rs", "crates/agents/src/agents/interactive.rs", "crates/agents/src/terminals/terminal.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/terminal.rs", "crates/base/src/settings/launch.rs", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_control.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["src/control/methods/agents.rs", "crates/projects/src/projects/colors.rs", "crates/agents/src/agents/harnesses.rs", "crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/harness/**", "crates/harness/**", "plugins/harness-*/**", "src/control/methods.rs", "crates/agents/src/agents/agent_cli.rs", "crates/agents/src/agents/interactive.rs", "crates/agents/src/terminals/terminal.rs", "crates/agents/src/agents/launch.rs", "crates/tmux/**", "crates/base/src/settings/harnesses.rs", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/harness_down.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/agents/src/agents/harness_plugins.rs", "crates/agents/src/agents/harness_link.rs", "crates/agents/src/agents/harnesses.rs", "crates/agents/src/agents/launch.rs", "crates/base/src/harnesses/**", "crates/agents/src/agents/harness/registry_tests.rs", "crates/agents/src/agents/harness/detect.rs", "crates/agents/src/agents/hooks.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "crates/harness/src/run.rs", "crates/harness/src/rpc.rs", "plugins/harness-*/**", "tests/harness_down.py", "crates/base/src/settings/harnesses.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
 before = ["itest"]
 
 [[test]]
-run = "python3 tests/harness_command.py"
-tier = "deploy"
-paths = ["crates/agents/src/agents/harnesses.rs", "crates/base/src/harnesses/**", "crates/agents/src/agents/harness/registry_tests.rs", "crates/agents/src/agents/harness/detect.rs", "crates/agents/src/agents/declared.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/hooks.rs", "crates/harness/src/detect.rs", "crates/harness/src/hooks.rs", "plugins/harness-codex/**", "tests/harness_command.py", "crates/base/src/settings/harnesses.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
-before = ["itest"]
-
-[[test]]
 run = "python3 tests/harness_race.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/agents/src/agents/harness_plugins.rs", "crates/agents/src/agents/harness_link.rs", "crates/agents/src/agents/harnesses.rs", "crates/base/src/harnesses/**", "crates/agents/src/agents/harness/registry_tests.rs", "src/control/methods/agents.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "plugins/harness-codex/**", "tests/harness_race.py", "crates/base/src/settings/harnesses.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
 before = ["itest"]
 note = "A call that needs the default harness before any harness plugin declared one waits for it, or fails as harness_unavailable; the worker never panics."
 
 [[test]]
 run = "python3 tests/tmux_providers.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/harness/**", "crates/harness/**", "plugins/harness-*/**", "crates/agents/src/agents/hooks.rs", "crates/base/src/listing.rs"]
 before = ["itest"]
 
@@ -452,14 +435,8 @@ paths = ["crates/agents/src/agents/auto_delete.rs", "crates/agents/src/agents/ke
 before = ["itest"]
 
 [[test]]
-run = "python3 tests/app_create_attachments.py"
-tier = "deploy"
-paths = ["src/control/methods/launch.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/starting.rs"]
-before = ["itest"]
-
-[[test]]
 run = "python3 tests/app_fast_create.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["src/control/methods/launch.rs", "src/control/methods.rs", "crates/people/src/people/sandboxes/route.rs", "crates/protocol/src/rpc/launch.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/transport.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app_server/starting.rs", "plugins/app/src/app_server/handle.rs", "tests/app_fast_create.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs", "crates/people/src/people/above.rs", "crates/projects/src/above.rs"]
 before = ["itest"]
 
@@ -541,7 +518,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/command_app.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/agents/src/agents/command_feed.rs", "plugins/app/src/app/command.rs", "plugins/app/src/app_server/watchers.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app/topics.rs", "tests/command_app.py"]
 before = ["itest"]
 
@@ -654,7 +631,7 @@ needs = "Chrome"
 
 [[test]]
 run = "python3 tests/app_transport.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["plugins/app/src/app*.rs", "plugins/app/src/app/**", "plugins/app/src/app_server/**", "crates/chat-router/src/app_wire.rs", "crates/app-wire/**", "src/worker/origin.rs", "crates/chat-router/src/reset.rs", "crates/agents/src/agents/lifecycle.rs"]
 before = ["itest"]
 
@@ -673,12 +650,6 @@ before = ["itest"]
 note = "Only the owner, or a plugin relaying them (app, Telegram, Discord), deletes a kept conversation."
 
 [[test]]
-run = "python3 tests/app_live_activity.py"
-tier = "deploy"
-paths = ["plugins/app/src/live_activity.rs", "plugins/app/src/live_activity/**", "plugins/app/src/app/live.rs", "crates/chat-router/src/live.rs", "plugins/app/src/apns.rs", "crates/kit/src/live.rs", "tests/app_live_activity.py"]
-before = ["itest"]
-
-[[test]]
 run = "python3 tests/web_push.py"
 tier = "deploy"
 paths = ["plugins/app/src/web_push.rs", "web/public/sw.js", "tests/web_push.py"]
@@ -691,32 +662,6 @@ tier = "deploy"
 paths = ["plugins/app/src/media_store.rs", "plugins/app/src/app_media.rs", "plugins/app/src/app/media.rs", "plugins/app/src/app/convert.rs", "crates/chat-router/src/marks.rs", "crates/media/**", "plugins/speech/**", "tests/app_media.py"]
 before = ["itest"]
 needs = "omp"
-
-[[test]]
-run = "python3 tests/app_media_link.py"
-tier = "deploy"
-paths = ["plugins/app/src/app_media.rs", "plugins/app/src/app_media/**", "plugins/app/src/app_server/serve.rs", "tests/app_media_link.py"]
-before = ["itest"]
-
-[[test]]
-run = "python3 tests/app_person_notes.py"
-tier = "deploy"
-paths = ["crates/chat-router/src/person_notes.rs", "plugins/app/src/app_server/notes.rs", "plugins/app/src/apns.rs"]
-before = ["itest"]
-needs = "bun"
-
-[[test]]
-run = "python3 tests/app_jobs.py"
-tier = "deploy"
-paths = ["plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/session.rs", "plugins/app/src/app_server/sharing.rs", "crates/app-wire/**"]
-before = ["itest"]
-
-[[test]]
-run = "python3 tests/app_sandbox.py"
-tier = "deploy"
-paths = ["crates/chat-router/src/sandboxes.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/projections.rs"]
-before = ["itest"]
-
 
 [[test]]
 run = "python3 tests/app_resume.py"
@@ -1073,7 +1018,7 @@ note = "Real omp with the extension, an owned worker, and a loopback model: with
 
 [[test]]
 run = "python3 tests/codex_unblock.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["plugins/harness-codex/src/blocker.rs", "plugins/harness-codex/src/lib.rs", "crates/agents/src/agents/dialogs.rs", "src/control/methods.rs", "src/control/methods/conversation.rs", "crates/protocol/src/harness.rs", "tests/codex_unblock.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs"]
 before = ["itest"]
 note = "A stand-in Codex on an owned worker: with its model picker open, the owner's message is refused, never typed into it; the picker is mirrored with its options and picked by digit; an unknown list is dismissed with Esc; each message then goes."
@@ -1456,7 +1401,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/plugin_ui.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/plugins/src/ui.rs", "crates/plugins/src/calls.rs", "plugins/app/src/app_server/ui.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs", "tests/plugin_ui.py"]
 before = ["itest"]
 
@@ -1534,13 +1479,19 @@ before = ["debug"]
 
 [[test]]
 run = "python3 tests/plugin_supervision.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/discovery/**", "crates/harness/src/served/watch.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "src/control/server.rs", "crates/protocol/**", "docs/plugin-authoring.md", "crates/chat-router/src/plugin.rs", "crates/chat-router/src/service.rs", "tests/plugin_supervision.py", "crates/agents/src/agents/harness_plugins.rs", "crates/agents/src/agents/declared.rs", "crates/harness/**", "crates/base/src/peer.rs"]
 before = ["itest", "harness-echo"]
 
 [[test]]
+run = "cargo nextest run --locked -p vendetta --test plugin_install"
+within = "tests/rust-tests"
+paths = ["examples/plugins/**", "docs/plugin-authoring.md"]
+note = "vendetta plugin install, search, own groups, and remove against the debug binary; the docs' example is the published one."
+
+[[test]]
 run = "python3 tests/plugin_install.py"
-tier = "deploy"
+tier = "nightly"
 note = "vendetta plugin install from a local repository's subfolder, the worker running it, an update and Remove from Settings' Plugins page."
 paths = ["src/plugins/install/**", "src/control/server.rs", "src/control/methods.rs", "crates/people/src/people/connections.rs", "examples/plugins/**", "docs/plugin-authoring.md", "tests/plugin_install.py", "docs/dev/plugin-install.md", "crates/base/src/source.rs", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs", "crates/base/src/peer.rs", "src/worker/own_ui.rs", "crates/base/src/install/**"]
 before = ["itest"]
@@ -1579,14 +1530,14 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/plugin_commands.py"
-tier = "deploy"
-note = "vendetta NAME runs plugins' commands: stdin, arguments, exit code, help, clashes, and vendetta tui in an owned session."
+tier = "nightly"
+note = "vendetta tui opens the chooser in an owned session, exec'd in place; plugin commands themselves are tests/plugin_commands.rs."
 paths = ["crates/plugins/src/commands.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "src/main.rs", "apps/tui/src/main.rs", "plugins/app/src/main.rs", "plugins/telegram/src/main.rs", "plugins/discord/src/main.rs", "crates/chat-router/src/plugin.rs", "docs/plugins.md"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/config_reload.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["src/worker/config_reload.rs", "crates/base/src/config.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "src/worker/notifications.rs", "crates/base/src/file_wake.rs", "crates/base/src/settings/notifications.rs", "crates/base/src/settings/mod.rs", "crates/base/src/lib.rs", "crates/base/src/files.rs", "crates/base/src/worker_state.rs"]
 before = ["itest"]
 
@@ -1594,12 +1545,6 @@ before = ["itest"]
 run = "python3 tests/annotations.py"
 tier = "deploy"
 paths = ["crates/agents/src/agents/annotations.rs", "src/control/server.rs", "src/control/methods/agents.rs", "tests/annotations.py", "crates/base/src/peer.rs"]
-before = ["itest"]
-
-[[test]]
-run = "python3 tests/services.py"
-tier = "deploy"
-paths = ["crates/plugins/src/services.rs", "crates/scheduler/**", "crates/projects/src/scheduling.rs"]
 before = ["itest"]
 
 # Secrets (docs/dev/plans/secrets.md)
@@ -1729,20 +1674,8 @@ note = "The plugin's costs on this repo and a synthetic large one, against its t
 exclusive = true  # timings other tests would skew
 
 [[test]]
-run = "python3 tests/diff.py"
-tier = "deploy"
-paths = ["plugins/diff/**", "crates/plugins/src/ui.rs", "crates/plugins/src/calls.rs", "plugins/app/src/page_marks.rs", "crates/kit/src/page_marks.rs", "plugins/app/src/app_server/ui.rs", "tests/diff.py"]
-before = ["itest"]
-
-[[test]]
 run = "cargo nextest run -p vendetta-apps"
 paths = ["marketplace/**"]
-
-[[test]]
-run = "python3 tests/apps.py"
-tier = "deploy"
-paths = ["plugins/apps/**", "marketplace/**", "crates/protocol/src/page_check.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "crates/plugins/src/ui.rs", "crates/plugins/src/services.rs", "plugins/app/src/app_server/ui.rs", "tests/apps.py"]
-before = ["itest"]
 
 [[test]]
 run = "python3 tests/apps_device.py"
@@ -1750,18 +1683,6 @@ tier = "deploy"
 paths = ["plugins/apps/**", "marketplace/**", "plugins/app/src/app_server/ui.rs", "plugins/app/src/app_server/page_state.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app/pins_pages.rs", "crates/plugins/src/ui.rs", "tests/apps_device.py"]
 before = ["itest"]
 needs = "omp"
-
-[[test]]
-run = "python3 tests/apps_sources.py"
-tier = "deploy"
-paths = ["plugins/apps/**", "crates/protocol/src/page_check.rs", "crates/plugins/src/ui.rs", "tests/apps_sources.py"]
-before = ["itest"]
-
-[[test]]
-run = "python3 tests/diff_many.py"
-tier = "deploy"
-paths = ["plugins/diff/**", "crates/plugins/src/ui.rs", "tests/diff_many.py"]
-before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_diff_pages.py"
@@ -1782,12 +1703,6 @@ tier = "deploy"
 paths = []
 exclusive = true
 note = "By hand, under vendetta secret exec --file VENDETTA_TEST_ELEVENLABS_KEY_FILE=...: the real brain on your own Claude login, first words per turn; then a real call through Funnel on 8443 (tests/voice_live_call.py), end of speech to first audio per turn, a ~90 s read-out's pieces and the silence where they join, your serve config and engines left as they were. Without the key the call is skipped. After the itest build."
-
-[[test]]
-run = "python3 tests/plugin_prompt.py"
-tier = "deploy"
-paths = ["src/control/server.rs", "src/control/methods.rs", "crates/agents/src/agents/prompts.rs", "crates/protocol/src/rpc/conversation.rs", "tests/plugin_prompt.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs", "crates/base/src/peer.rs"]
-before = ["itest"]
 
 # Websites (website/AGENTS.md)
 
@@ -1916,7 +1831,7 @@ note = "As vms_host.py --kind microvm, as a full VM of the libvirt session."
 
 [[test]]
 run = "python3 tests/voice_call.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["plugins/app/src/voice/**", "plugins/app/src/app_server/voice.rs", "plugins/app/src/app/voice.rs", "plugins/voice-elevenlabs/**", "plugins/voice-brain/**", "tests/voice_call.py"]
 before = ["itest"]
 note = "A voice call through the real app plugin's hub on an owned worker, with scripted provider and brain plugins and a paired device: start, live, thinking, an owner turn and a nudged floor turn, focus, caller checks, stop, the provider's end, a dropped device."
@@ -2023,7 +1938,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 ]
 "crates/agents/src/agents/harnesses.rs" = [
   "python3 tests/harness_down.py",
-  "python3 tests/harness_command.py",
   "python3 tests/harness_race.py",
   "python3 tests/limit_resume.py",
   "python3 tests/claude_model_choice.py",
@@ -2039,7 +1953,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/owner_check.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "crates/agents/src/agents/master_start.rs" = [
@@ -2060,7 +1973,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/coordinator_teams.py",
   "python3 tests/tmux_control.py",
   "python3 tests/harness_down.py",
-  "python3 tests/app_fast_create.py",
   "python3 tests/command_feed.py",
 ]
 "crates/agents/src/agents/discovery.rs" = [
@@ -2071,9 +1983,7 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/kitty_input.py",
 ]
 "crates/agents/src/agents/hooks.rs" = [
-  "python3 tests/transcript_status.py",
   "python3 tests/harness_down.py",
-  "python3 tests/harness_command.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/claude_stale_idle.py",
 ]
@@ -2086,7 +1996,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 ]
 "crates/agents/src/agents/harness/registry_tests.rs" = [
   "python3 tests/harness_down.py",
-  "python3 tests/harness_command.py",
   "python3 tests/harness_race.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/program_status.py",
@@ -2135,7 +2044,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 ]
 "crates/base/src/settings/harnesses.rs" = [
   "python3 tests/harness_down.py",
-  "python3 tests/harness_command.py",
   "python3 tests/harness_race.py",
   "python3 tests/limit_resume.py",
   "python3 tests/claude_model_choice.py",
@@ -2183,57 +2091,40 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/claude_interrupt.py",
 ]
 "crates/harness/src/{detect.rs,hooks.rs}" = [
-  "python3 tests/harness_transcripts.py",
-  "python3 tests/transcript_status.py",
-  "python3 tests/harness_command.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/{rpc.rs,run.rs}" = [
-  "python3 tests/harness_transcripts.py",
-  "python3 tests/transcript_status.py",
   "python3 tests/harness_down.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/{commands.rs,conformance.rs,declaration.rs,harness.rs,lib.rs,serving.rs,session.rs,testing.rs,tools.rs,transcript.rs,transcript_status.rs,usage.rs,wire.rs}" = [
-  "python3 tests/harness_transcripts.py",
-  "python3 tests/transcript_status.py",
   "python3 tests/plain_terminal_control.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/install.rs" = [
-  "python3 tests/harness_transcripts.py",
-  "python3 tests/transcript_status.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/claude_master_start.py",
   "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/plugin.rs" = [
-  "python3 tests/harness_transcripts.py",
-  "python3 tests/transcript_status.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/plugin_supervision.py",
   "python3 tests/workflow_delivery.py",
 ]
 "crates/harness/src/status.rs" = [
-  "python3 tests/harness_transcripts.py",
-  "python3 tests/transcript_status.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/tmux_message_resume.py",
   "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/served/{calls.rs,fates.rs,mod.rs,sessions.rs,titles.rs,usage.rs,watch.rs}" = [
-  "python3 tests/harness_transcripts.py",
-  "python3 tests/transcript_status.py",
   "python3 tests/plain_terminal_control.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/served/transcripts.rs" = [
-  "python3 tests/harness_transcripts.py",
-  "python3 tests/transcript_status.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/claude_links.py",
   "python3 tests/claude_dev_hooks.py",
@@ -2242,7 +2133,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
   "python3 tests/remote_services_people.py",
-  "python3 tests/plugin_prompt.py",
 ]
 "crates/people/src/people/sharing/store.rs" = [
   "python3 tests/people_cli.py",
@@ -2298,27 +2188,21 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/config_reload.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
-  "python3 tests/apps.py",
 ]
 "crates/plugins/src/supervision.rs" = [
   "python3 tests/plugin_supervision.py",
   "python3 tests/plugin_commands.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
-  "python3 tests/apps.py",
 ]
 "crates/plugins/src/ui.rs" = [
   "python3 tests/secrets_page.py",
-  "python3 tests/diff.py",
   "python3 tests/apps_device.py",
-  "python3 tests/apps_sources.py",
-  "python3 tests/diff_many.py",
 ]
 "crates/projects/src/scheduling.rs" = [
   "python3 tests/teams.py",
   "python3 tests/tmux_schedule.py",
   "python3 tests/tmux_schedule_ui.py",
-  "python3 tests/services.py",
   "python3 tests/hub_poll.py",
 ]
 "crates/projects/src/projects/handle.rs" = [
@@ -2326,12 +2210,10 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/tmux_schedule_control.py --binary target/itest/vendetta",
   "python3 tests/codex_unblock.py",
   "python3 tests/tmux_hub.py",
-  "python3 tests/plugin_prompt.py",
 ]
 "crates/projects/src/scheduling/dispatch.rs" = [
   "python3 tests/tmux_schedule.py",
   "python3 tests/tmux_schedule_ui.py",
-  "python3 tests/services.py",
   "python3 tests/tmux_hub.py",
   "python3 tests/hub_poll.py",
 ]
@@ -2352,7 +2234,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 "crates/scheduler/src/lib.rs" = [
   "python3 tests/coordinator_schedules.py",
   "python3 tests/coordinator_webhooks.py",
-  "python3 tests/services.py",
   "python3 tests/hub_poll.py",
   "python3 tests/update.py",
 ]
@@ -2427,9 +2308,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/no_tmux.py",
 ]
 "plugins/app/src/app_server/handle.rs" = [
-  "python3 tests/command_app.py",
-  "python3 tests/app_jobs.py",
-  "python3 tests/app_sandbox.py",
   "python3 tests/app_mute_references.py",
   "python3 tests/apps_device.py",
 ]
@@ -2518,36 +2396,23 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/claude_interrupt.py",
 ]
 "plugins/harness-codex/{AGENTS.md,Cargo.toml,PLUGIN.md}" = [
-  "python3 tests/harness_transcripts.py",
-  "python3 tests/transcript_status.py",
-  "python3 tests/harness_command.py",
   "python3 tests/harness_race.py",
   "python3 tests/tmux_providers.py",
 ]
 "plugins/harness-codex/logo/{dark.svg,light.svg}" = [
-  "python3 tests/harness_transcripts.py",
-  "python3 tests/transcript_status.py",
-  "python3 tests/harness_command.py",
   "python3 tests/harness_race.py",
   "python3 tests/tmux_providers.py",
 ]
 "plugins/harness-codex/src/{commands.rs,main.rs,models.rs,status.rs,subagents.rs,usage.rs}" = [
-  "python3 tests/harness_transcripts.py",
-  "python3 tests/transcript_status.py",
-  "python3 tests/harness_command.py",
   "python3 tests/harness_race.py",
   "python3 tests/tmux_providers.py",
 ]
 "plugins/harness-codex/src/{blocker.rs,lib.rs}" = [
-  "python3 tests/harness_transcripts.py",
-  "python3 tests/transcript_status.py",
   "python3 tests/harness_race.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/codex_unblock.py",
 ]
 "plugins/harness-codex/src/hooks.rs" = [
-  "python3 tests/harness_transcripts.py",
-  "python3 tests/transcript_status.py",
   "python3 tests/harness_race.py",
   "python3 tests/tmux_providers.py",
   "python3 tests/tmux_message_resume.py",
@@ -2599,7 +2464,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/config_reload.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
-  "python3 tests/apps.py",
 ]
 "src/control/server.rs" = [
   "python3 tests/activity_feed.py",
@@ -2612,26 +2476,22 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/owner_check.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/control/methods/launch.rs" = [
   "python3 tests/chats.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
 ]
 "src/control/methods/links.rs" = [
   "python3 tests/claude_links.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/control/methods/restart.rs" = [
   "python3 tests/claude_restart.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
   "python3 tests/omp_reload.py",
 ]
@@ -2639,7 +2499,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/coordinator_credentials.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/control/methods/resources.rs" = [
@@ -2647,20 +2506,17 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
   "python3 tests/resources.py",
-  "python3 tests/plugin_prompt.py",
 ]
 "src/control/methods/projects.rs" = [
   "python3 tests/coordinator_projects.py",
   "python3 tests/projects.py",
   "python3 tests/claude_project_check.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
 ]
 "src/control/methods/schedules.rs" = [
   "python3 tests/coordinator_schedules.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/control/methods/coordinator.rs" = [
@@ -2668,17 +2524,14 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/coordinator.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
 ]
 "src/control/methods/teams.rs" = [
   "python3 tests/coordinator_teams.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/control/methods/conversation.rs" = [
-  "python3 tests/harness_transcripts.py",
   "python3 tests/omp_subagents.py",
   "python3 tests/agent_plan.py",
   "python3 tests/claude_panels.py",
@@ -2688,14 +2541,12 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/kept_deletion.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/control/methods/agents.rs" = [
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
   "python3 tests/annotations.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/removed_worktree.py",
 ]
 "src/control/methods/desktop.rs" = [
@@ -2703,20 +2554,17 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/codex_unblock.py",
   "python3 tests/shortcuts.py",
   "python3 tests/tmux_hud_kitty.py",
-  "python3 tests/plugin_prompt.py",
 ]
 "src/control/methods/workflows.rs" = [
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
   "python3 tests/workflows.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/control/methods/{handles.rs,hosts.rs,overview.rs,schema_tests.rs}" = [
   "python3 tests/owner_check.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/plugin_prompt.py",
   "python3 tests/held_restart.py",
 ]
 "src/plugins/page_letters.rs" = [
@@ -2724,14 +2572,12 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/config_reload.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
-  "python3 tests/apps.py",
 ]
 "src/plugins/install/{cli.rs,first_party.rs,manifest.rs,mod.rs,page.rs}" = [
   "python3 tests/plugin_commands.py",
   "python3 tests/config_reload.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
-  "python3 tests/apps.py",
 ]
 "src/tools/{mod.rs,page.rs}" = [
   "python3 tests/sharing_store.py",
@@ -2764,7 +2610,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/coordinator_teams.py",
   "python3 tests/tmux_control.py",
   "python3 tests/harness_down.py",
-  "python3 tests/app_fast_create.py",
   "python3 tests/command_feed.py",
 ]
 
@@ -2782,5 +2627,4 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 "python3 tests/voice_call.py" = "#364"
 "web/e2e/shortcuts.spec.ts" = "#364"
 "python3 tests/agent_cli.py" = "#394"
-"python3 tests/app_create_attachments.py" = "#394"
 "python3 tests/sandboxes.py" = "#364"

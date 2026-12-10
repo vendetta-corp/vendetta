@@ -89,12 +89,13 @@ Integration tests here run at Deploy, not in the gate; run one by hand when you 
 Agent prompt submission changes also run `python3 tests/tmux_omp_submit.py`, using
 real OMP with an isolated model configuration and synthetic loopback model traffic.
 
-Agent discovery or control changes also run `python3 tests/hostless_control.py`, which
-controls an owned agent in a plain terminal outside every tmux server, and
-`python3 tests/tmux_control.py`, which controls harmless fixture agents on an owned
-tmux server through an owned worker.
-Harness plugin changes also run `python3 tests/harness_down.py`: an owned worker's harness
-plugin killed, its agent stays listed and its records still update it until it restarts.
+Agent discovery and control: `world::control` and `world::plain_terminal` (waits, guarded input,
+Stop and Force stop, stale handles, agents outside tmux) in process; nightly,
+`tests/plain_terminal_control.py` drives the chooser with no tmux server and `tests/tmux_control.py`
+controls harmless fixture agents on an owned tmux server through an owned worker.
+A harness plugin down, starting, or late: `harness_plugins::tests`, `harness_link::tests`, and the
+supervisor's backoff in `vendetta-plugins`; `tests/harness_down.py` and `tests/harness_race.py`
+(nightly) kill and delay the real plugin on an owned worker.
 Deletion, auto-delete, keep, and ephemeral checks: `deletion.md`.
 Project file changes also run `python3 tests/project_file.py`, idle-stop and wake changes
 `python3 tests/project_file_idle.py`, and chooser changes to

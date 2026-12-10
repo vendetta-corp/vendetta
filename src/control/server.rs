@@ -3551,4 +3551,8 @@ fn transcript_path(process_key: &str, provider: &str, session_id: &str) -> Optio
 }
 
 #[cfg(test)]
+mod plugin_prompt_tests;
+#[cfg(test)]
+mod services_tests;
+#[cfg(test)]
 mod tests;

@@ -3,13 +3,11 @@
 example plugin (examples/plugins/alert-log, the same script as docs/plugin-authoring.md)
 in a local repository's subfolder.
 
-Checks: install is refused without a terminal or --yes; --yes installs it off,
-its command in its own folder, its record naming the commit; search reads the
-index; once turned on, an owned worker runs it and it logs an alert to the
-owner's path; a new commit is updated from Settings' Plugins page, which shows
+Checks: once installed and turned on, an owned worker runs it and it logs an
+alert to the owner's path; a new commit is updated from Settings' Plugins page, which shows
 what is new among what it asks for, keeps the owner's settings and keeps it
 on, and removes the old folder; Remove on the page drops its table and
-folder, and the worker stops it.
+folder, and the worker stops it. The CLI alone: tests/plugin_install.rs.
 
 Usage, after cargo build --profile itest --locked: tests/plugin_install.py
 """
@@ -82,63 +80,11 @@ def main():
         def table():
             return tomllib.loads(config.read_text()).get('plugins', {}).get('alert-log')
 
-        refused = vendetta('plugin', 'install', source, check=False)
-        assert refused.returncode != 0 and '--yes' in refused.stderr, refused.stderr
-        assert table() is None and not (data / 'alert-log').exists()
-
-        installed = vendetta('plugin', 'install', source, '--yes')
-        assert 'Runs `python3 ./alert-log.py` as you' in installed.stderr, installed.stderr
+        vendetta('plugin', 'install', source, '--yes')
         first = json.loads(vendetta('plugin', 'list', '--json').stdout)
         assert [entry['name'] for entry in first] == ['alert-log'] and first[0]['enabled'] is False, first
         commit = first[0]['commit']
         checkout = data / 'alert-log' / commit[:12]
-        settings = table()
-        assert settings['enabled'] is False, settings
-        assert settings['command'] == ['python3', str(checkout / 'plugins/alert-log/alert-log.py')], settings
-        assert settings['path'] == '~/vendetta-alerts.log', settings
-        assert config.read_text().startswith('# the owner\'s\n[master]\n'), config.read_text()
-
-        found = vendetta('plugin', 'search', 'alerts').stdout
-        assert 'alert-log (installed)' in found and 'other' not in found, found
-
-        # Vendetta's own: with no checkout recorded by install.sh, the rerun that adds it.
-        own = vendetta('plugin', 'install', 'discord', '--yes', check=False)
-        assert own.returncode != 0 and 'bash install.sh --plugins discord' in own.stderr, own.stderr
-        # A group that needs another names both.
-        own = vendetta('plugin', 'install', 'voice-calls', '--yes', check=False)
-        assert 'bash install.sh --plugins app,voice-calls' in own.stderr, own.stderr
-
-        # Removing one: a copy of the binary beside stand-ins for the plugins'.
-        bin_dir = root / 'bin'
-        bin_dir.mkdir()
-        shutil.copy2(BINARY, bin_dir / 'vendetta')
-        for name in ('vendetta-dictation', 'vendetta-shortcuts', 'vendetta-speech', 'vendetta-app',
-                     'vendetta-voice-elevenlabs', 'vendetta-voice-brain'):
-            (bin_dir / name).write_text('')
-        web = Path(env['XDG_DATA_HOME']) / 'vendetta/web'
-        web.mkdir(parents=True)
-
-        def remove(name, check=True):
-            ran = subprocess.run([str(bin_dir / 'vendetta'), '--config', str(config), 'plugin', 'remove', name, '--yes'],
-                                 env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
-            assert not check or ran.returncode == 0, (name, ran.stdout, ran.stderr)
-            return ran
-
-        # What it needs stays.
-        remove('dictation')
-        assert not (bin_dir / 'vendetta-dictation').exists() and not (bin_dir / 'vendetta-shortcuts').exists()
-        assert (bin_dir / 'vendetta-speech').exists()
-        # One an installed group needs is refused, naming both.
-        refused = remove('app', check=False)
-        assert refused.returncode != 0 and 'voice-calls needs app' in refused.stderr, refused.stderr
-        assert (bin_dir / 'vendetta-app').exists() and web.exists()
-        remove('voice-calls')
-        # Its data folder goes with it.
-        remove('app')
-        assert not (bin_dir / 'vendetta-app').exists() and not web.exists()
-        refused = remove('core', check=False)
-        assert refused.returncode != 0 and 'The core stays' in refused.stderr, refused.stderr
-
         # The owner's own setting, then on.
         log_file = root / 'alerts.log'
         config.write_text(config.read_text().replace('"~/vendetta-alerts.log"', json.dumps(str(log_file))))

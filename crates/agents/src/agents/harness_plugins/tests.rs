@@ -239,3 +239,32 @@ fn harnesses_list_in_their_plugins_order() {
     registry.plugins.reverse();
     assert_eq!(ids(&registry), ["abc", "zed"]);
 }
+
+/// tests/harness_down.py's middle step: while its plugin is down or
+/// restarting, discovery still identifies its harness's agents, so they stay
+/// listed and their status records keep updating them.
+#[test]
+fn a_down_or_starting_plugins_harness_still_identifies_its_agents() {
+    let mut held = registry(vec![(
+        "harness-echo",
+        declaration("echo", &["echo"]),
+        State::Running { connection: 7 },
+    )]);
+    for starting in [false, true] {
+        let state = || {
+            if starting {
+                State::Starting
+            } else {
+                State::Down
+            }
+        };
+        move_to(&mut held, |_| true, state);
+        let identified: Vec<String> = held
+            .ordered()
+            .iter()
+            .map(|entry| entry.declaration.id.to_string())
+            .collect();
+        assert_eq!(identified, ["echo"]);
+        assert!(!held.entries["echo"].running());
+    }
+}
