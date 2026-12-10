@@ -1,0 +1,336 @@
+//! The host's link against a scripted sandbox in this process: a socket pair
+//! for the reporter's pipe, the far end answering as a sandbox's worker would.
+
+use super::*;
+use std::{io::Write, os::unix::net::UnixStream};
+use vendetta_protocol::rpc::activity::{ActivityEntry, ActivityKind};
+
+type Answer = std::result::Result<Value, String>;
+
+/// The far end of a link: says hello, answers each request from `answers`
+/// (else `{}`; an unknown method `hold` never), each op ok, and keeps what
+/// it was asked.
+struct Sandboxed {
+    up: Mutex<UnixStream>,
+    asked: Mutex<Vec<(String, Value)>>,
+    answers: Mutex<HashMap<String, Answer>>,
+}
+
+impl Sandboxed {
+    fn line(&self, line: &Up) {
+        let mut bytes = line.to_vec().unwrap();
+        bytes.push(b'\n');
+        let _ = self.up.lock().unwrap().write_all(&bytes);
+    }
+
+    fn frame(&self, c: u32, frame: &Frame) {
+        let frame = serde_json::value::to_raw_value(frame).unwrap();
+        self.line(&Up::Frame { c, frame });
+    }
+
+    fn event(&self, event: Event) {
+        self.frame(EVENTS, &Frame::Event { seq: 1, event });
+    }
+
+    fn answer(&self, method: &str, answer: Answer) {
+        self.answers.lock().unwrap().insert(method.into(), answer);
+    }
+
+    fn asked(&self, method: &str) -> Vec<Value> {
+        let asked = self.asked.lock().unwrap();
+        asked
+            .iter()
+            .filter(|(asked, _)| asked == method)
+            .map(|(_, params)| params.clone())
+            .collect()
+    }
+
+    fn serve(&self, far: UnixStream) {
+        let mut reader = BufReader::new(far);
+        while let Ok(Some(line)) = read_line(&mut reader) {
+            match Down::parse(&line) {
+                Ok(Down::Frame { c, frame }) => {
+                    let Ok(Frame::Request { id, method, params }) =
+                        serde_json::from_str::<Frame>(frame.get())
+                    else {
+                        continue;
+                    };
+                    self.asked.lock().unwrap().push((method.clone(), params));
+                    if method == "hold" {
+                        continue;
+                    }
+                    let answer = self.answers.lock().unwrap().get(&method).cloned();
+                    let (result, error) = match answer.unwrap_or_else(|| Ok(json!({}))) {
+                        Ok(result) => (Some(result), None),
+                        Err(error) => (None, Some(error)),
+                    };
+                    self.frame(c, &Frame::Response { id, result, error });
+                }
+                Ok(Down::Other(ToSandbox::Op { id, .. })) => {
+                    self.line(&Up::Other(FromSandbox::Result {
+                        id,
+                        ok: Some(json!({})),
+                        error: None,
+                    }))
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+struct Linked {
+    sandbox: Arc<Sandboxed>,
+    link: Arc<Link>,
+    published: Arc<Mutex<Vec<Event>>>,
+    reading: thread::JoinHandle<()>,
+    _dir: tempfile::TempDir,
+}
+
+/// Sandbox `m` linked through a scripted far end, whose answers are set
+/// before its hello.
+fn linked(answers: &[(&str, Answer)]) -> Linked {
+    let dir = tempfile::tempdir().unwrap();
+    let mut sandbox = super::tests::sandbox("m");
+    sandbox.directory = dir.path().into();
+    let published = Arc::new(Mutex::new(Vec::new()));
+    let links = Arc::new(Links {
+        links: Mutex::default(),
+        publish: Box::new({
+            let published = published.clone();
+            move |event| published.lock().unwrap().push(event.clone())
+        }),
+        config: None,
+    });
+    let link = Arc::new(Link::new(sandbox));
+    let (near, far) = UnixStream::pair().unwrap();
+    let mut answers: HashMap<String, Answer> = answers
+        .iter()
+        .map(|(method, answer)| ((*method).to_owned(), answer.clone()))
+        .collect();
+    // The host files a sandbox's projects through the areas above; none here.
+    answers
+        .entry("list_projects".into())
+        .or_insert_with(|| Err("not here".into()));
+    let scripted = Arc::new(Sandboxed {
+        up: Mutex::new(far.try_clone().unwrap()),
+        asked: Mutex::default(),
+        answers: Mutex::new(answers),
+    });
+    {
+        let scripted = scripted.clone();
+        thread::spawn(move || scripted.serve(far));
+    }
+    scripted.line(&Up::Other(FromSandbox::Hello(Hello {
+        protocol: LINK_PROTOCOL,
+        version: "1".into(),
+        sandbox: "m".into(),
+        providers: vec!["claude".into()],
+    })));
+    let (conn, reading) = open(
+        Carrier::Stream(near.try_clone().unwrap()),
+        near.try_clone().unwrap(),
+        Box::new(near),
+    );
+    *link.conn.lock().unwrap() = Some(conn.clone());
+    let reading = {
+        let link = link.clone();
+        thread::spawn(move || read(link, links, conn, reading))
+    };
+    Linked {
+        sandbox: scripted,
+        link,
+        published,
+        reading,
+        _dir: dir,
+    }
+}
+
+fn wait(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn running(linked: &Linked) {
+    wait("the sandbox to run", || {
+        linked.link.known().state == Some(SandboxState::Running)
+    });
+}
+
+#[test]
+fn a_linked_sandbox_runs_once_its_agents_are_read_and_its_refusals_reach_the_caller() {
+    let agent = json!({"process_key": "a", "title": "groceries"});
+    let linked = linked(&[
+        ("list_agents", Ok(json!({"agents": [agent]}))),
+        ("teams", Ok(json!({"teams": [{"name": "t"}]}))),
+        ("refuse", Err("sandbox says no".into())),
+    ]);
+    running(&linked);
+    let (agents, _) = linked.link.agents_and_teams();
+    assert_eq!(agents, [agent]);
+    wait("its teams", || !linked.link.agents_and_teams().1.is_empty());
+    assert!(linked.link.history_read());
+    // Subscribed on the event channel to every topic a sandbox has.
+    let topics = &linked.sandbox.asked("subscribe")[0]["topics"];
+    assert!(
+        topics
+            .as_array()
+            .is_some_and(|topics| topics.contains(&json!("activity"))),
+        "{topics}"
+    );
+    assert!(linked.published.lock().unwrap().contains(&Event::Sandboxes));
+    // Its refusal is certain; its answer and an op's reach the caller.
+    let error = linked
+        .link
+        .call("refuse", json!({}), Duration::from_secs(5))
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("sandbox says no"),
+        "{error:#}"
+    );
+    assert!(!vendetta_protocol::uncertain(&error));
+    assert_eq!(
+        linked
+            .link
+            .call("teams", json!({}), Duration::from_secs(5))
+            .unwrap(),
+        json!({"teams": [{"name": "t"}]})
+    );
+    linked.link.op(Op::Ping).unwrap();
+}
+
+#[test]
+fn a_sandbox_event_rereads_what_it_names_and_publishes_the_change() {
+    let linked = linked(&[]);
+    running(&linked);
+    linked.published.lock().unwrap().clear();
+    let agent = json!({"process_key": "b"});
+    linked
+        .sandbox
+        .answer("list_agents", Ok(json!({"agents": [agent]})));
+    linked.sandbox.event(Event::Agents);
+    wait("the new agent", || {
+        linked.link.agents_and_teams().0 == [agent.clone()]
+    });
+    wait("the change published", || {
+        linked.published.lock().unwrap().contains(&Event::Agents)
+    });
+    // A transcript's event passes on as the sandbox's own key.
+    let inner = vendetta_protocol::process_key("boot", "claude", 7, "9");
+    linked.sandbox.event(Event::Transcript {
+        process_key: inner.clone(),
+    });
+    let outer = vendetta_protocol::sandbox_key("m", &inner).unwrap();
+    wait("the transcript event", || {
+        linked
+            .published
+            .lock()
+            .unwrap()
+            .contains(&Event::Transcript {
+                process_key: outer.clone(),
+            })
+    });
+}
+
+#[test]
+fn a_sandboxes_activity_is_queued_under_its_keys_and_what_came_before_the_link_is_not() {
+    let entry = |seq: u64, inner: &str| {
+        serde_json::to_value(ActivityEntry {
+            seq,
+            kind: ActivityKind::Finished,
+            conversation_key: inner.into(),
+            process_key: vendetta_protocol::process_key("boot", "claude", 7, "9"),
+            provider: "claude".into(),
+            text: "done".into(),
+            ..ActivityEntry::default()
+        })
+        .unwrap()
+    };
+    let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "9", "c1");
+    let linked = linked(&[(
+        "activity",
+        Ok(json!({"seq": 3, "events": [entry(3, &inner)]})),
+    )]);
+    running(&linked);
+    wait("the first activity read", || {
+        !linked.sandbox.asked("activity").is_empty()
+    });
+    assert!(take_activity().is_empty(), "an entry from before the link");
+    // A later one is news, under the sandbox's keys; one whose key is no
+    // agent's is dropped.
+    linked.sandbox.answer(
+        "activity",
+        Ok(json!({"seq": 5, "events": [entry(4, &inner), entry(5, "not a key")]})),
+    );
+    linked.sandbox.event(Event::Activity { seq: 5 });
+    let mut taken = Vec::new();
+    wait("the new entry", || {
+        taken.extend(take_activity());
+        !taken.is_empty()
+    });
+    assert_eq!(taken.len(), 1, "{taken:?}");
+    assert_eq!(taken[0].kind, ActivityKind::Finished);
+    assert_eq!(
+        vendetta_protocol::sandbox_identity(&taken[0].conversation_key),
+        Some(("m", inner.as_str()))
+    );
+    // Read on from the last number.
+    assert!(
+        linked
+            .sandbox
+            .asked("activity")
+            .iter()
+            .any(|params| params["after"] == 3)
+    );
+}
+
+#[test]
+fn a_call_whose_link_ends_is_uncertain_never_resent_and_the_sandbox_unreachable() {
+    let linked = linked(&[]);
+    running(&linked);
+    let link = linked.link.clone();
+    let held = thread::spawn(move || link.call("hold", json!({}), Duration::from_secs(30)));
+    wait("the held call to reach the sandbox", || {
+        !linked.sandbox.asked("hold").is_empty()
+    });
+    let _ = linked
+        .sandbox
+        .up
+        .lock()
+        .unwrap()
+        .shutdown(std::net::Shutdown::Both);
+    let error = held.join().unwrap().unwrap_err();
+    assert!(vendetta_protocol::uncertain(&error), "{error:#}");
+    linked.reading.join().unwrap();
+    assert_eq!(linked.sandbox.asked("hold").len(), 1);
+    assert_eq!(linked.link.known().state, Some(SandboxState::Unreachable));
+    let error = linked
+        .link
+        .call("teams", json!({}), Duration::from_secs(1))
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("sandbox_unreachable: m's link is down"),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn a_closed_event_channel_ends_the_link() {
+    let linked = linked(&[]);
+    running(&linked);
+    linked.sandbox.line(&Up::Closed {
+        c: EVENTS,
+        error: Some("gone".into()),
+    });
+    linked.reading.join().unwrap();
+    let known = linked.link.known();
+    assert_eq!(known.state, Some(SandboxState::Unreachable));
+    assert!(
+        known
+            .error
+            .is_some_and(|error| error.contains("event channel closed")),
+    );
+}

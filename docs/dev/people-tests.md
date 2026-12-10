@@ -32,7 +32,7 @@ tmux server link an owned sandbox on the fake provisioner (`plugins/provision-fa
 local process tree in its own namespaces, no image or container runtime) whose real Claude talks to
 a synthetic loopback model through the Claude proxy, and checks launch, the attach pane, messages,
 images, screen, focus, teams, schedules, project files, the proxies over the link, stop, resume,
-deletion, fetch and update; it needs bwrap. Image and runtime changes run `python3
+deletion, fetch and update; it needs bwrap. The link's host side runs in seconds in `cargo nextest run -p vendetta-people link::scripted`, against a scripted sandbox in-process: running once its agents are read, refusals, events and the rereads they cause, activity under the sandbox's keys, a call whose link ends, and the event channel closing. Image and runtime changes run `python3
 tests/sandboxes.py` (Docker or Podman): the image build and its proxy check, ownership, the memory
 limit, no host loopback port, Ctrl+P, recreate, and refresh. SSH hosts' logic runs in `python3
 tests/sandbox_ssh_logic.py` (the fake behind an owned sshd); `tests/sandboxes_ssh.py` keeps the image
