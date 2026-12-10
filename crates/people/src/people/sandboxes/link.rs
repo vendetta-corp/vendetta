@@ -1668,10 +1668,13 @@ fn sandbox_provider(
 }
 
 #[cfg(test)]
+mod scripted;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sandbox(name: &str) -> Sandbox {
+    pub(super) fn sandbox(name: &str) -> Sandbox {
         Sandbox {
             name: name.into(),
             container: "c".into(),
