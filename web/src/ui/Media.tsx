@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NO_LONGER_KEPT, isGone, isVideo, isVisual } from "../kit/media";
 import { type Blob, type Message, aspectRatio } from "../kit/models";
 import { keptMedia } from "../model/kept";
-import { type Stream, saveMedia } from "../model/media";
+import { type Stream, openDocument, opensInBrowser, saveMedia } from "../model/media";
 import { type ViewerItem, openMedia } from "../model/viewer";
 import { fnv } from "../kit/support";
 import { clock } from "../kit/time";
@@ -406,6 +406,11 @@ function KeptDocument({ blob }: { blob: Blob }) {
     const saved = await saveMedia(blob, mediaSources).catch(() => false);
     setState(saved ? "idle" : "failed");
   };
+  const open = async () => {
+    setState("saving");
+    const opened = await openDocument(blob, mediaSources).catch(() => false);
+    setState(opened ? "idle" : "failed");
+  };
   return (
     <div className="document">
       <FileText size={22} aria-hidden />
@@ -417,9 +422,16 @@ function KeptDocument({ blob }: { blob: Blob }) {
         (state === "saving" ? (
           <Spinner />
         ) : (
-          <button type="button" className="btn btn--ghost btn--sm btn--icon" onClick={() => void save()} aria-label={`Download ${name}`} title="Download">
-            <Download size={16} />
-          </button>
+          <>
+            {opensInBrowser(blob) && (
+              <button type="button" className="btn btn--ghost btn--sm btn--icon" onClick={() => void open()} aria-label={`Open ${name}`} title="Open">
+                <ExternalLink size={16} />
+              </button>
+            )}
+            <button type="button" className="btn btn--ghost btn--sm btn--icon" onClick={() => void save()} aria-label={`Download ${name}`} title="Download">
+              <Download size={16} />
+            </button>
+          </>
         ))}
     </div>
   );

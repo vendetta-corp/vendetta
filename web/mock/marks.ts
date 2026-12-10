@@ -19,7 +19,7 @@ export interface MarkDeps {
   failures: Record<string, { message: string }>;
   svg(hue: number, label: string, w?: number, h?: number): string;
   /** Keeps bytes as a copy `media` grants and `/media/` streams, named by their hash. */
-  keep(bytes: Buffer, mime: string, file_name: string, extra?: J): J;
+  keep(bytes: Buffer, mime: string, file_name: string, extra?: J, attachment?: boolean): J;
   tone(seconds: number, freq?: number): string;
 }
 
@@ -223,7 +223,19 @@ export function createMarks(deps: MarkDeps) {
     return live;
   }
 
+  /** A reply that links a PDF, live: its text, then the file as a document of its own. */
+  function fileReply(topic: string) {
+    const pdf = deps.keep(Buffer.from("%PDF-1.7\n% Intro meeting plan\n"), "application/pdf", "Intro-Meeting-Plan.pdf", {}, true);
+    const live = [
+      deps.add({ topic, from: "agent", ts: Date.now(), text: "The plan: [Meeting plan](/w/Intro-Meeting-Plan.pdf)", format: "markdown" }),
+      deps.add({ topic, from: "agent", ts: Date.now(), kind: "document", text: "Meeting plan", format: "plain", blob: pdf }),
+    ];
+    for (const message of live) deps.emit({ type: "message", message });
+    return live;
+  }
+
   function route(url: URL): Response | undefined {
+    if (url.pathname === "/file-reply") return Response.json(fileReply(url.searchParams.get("topic") ?? "t4").map((m) => m.id));
     if (url.pathname === "/video-reply") return Response.json(videoReply(url.searchParams.get("topic") ?? "t4").map((m) => m.id));
     if (url.pathname === "/photo-reply") {
       const live = photoReply(url.searchParams.get("topic") ?? "t4", Number(url.searchParams.get("n") ?? 2));

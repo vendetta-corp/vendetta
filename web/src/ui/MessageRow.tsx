@@ -444,6 +444,8 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
       {message.pageMarks?.length ? <PageMarksReply message={message} /> : null}
       {/* A history copy of a reply carries its audio files. */}
       {message.kind === "text" && message.blobs.filter((b) => b.mime.startsWith("audio/")).map((b) => <AudioFile key={b.id} blob={b} topic={message.topic} />)}
+      {/* And its documents. */}
+      {message.kind === "text" && files.filter((b) => !b.mime.startsWith("audio/") && b.mime !== "text/vtt").map((b) => <DocumentBubble key={b.id} blob={b} />)}
       {pages.map((b) => (
         <PageCard key={b.id} blob={b} topic={message.topic} />
       ))}
