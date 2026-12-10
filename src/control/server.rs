@@ -2261,7 +2261,7 @@ fn live_agent(
 /// The running agent a caller token's key names, and the tools target it
 /// runs in: this worker's own (`agents`), or a sandbox's of the admin's
 /// (`sandbox:NAME`), while its link lists it.
-fn caller_agent(
+pub(crate) fn caller_agent(
     control: &mut Control,
     key: &str,
 ) -> Option<(String, vendetta_protocol::secrets::AgentRef)> {
