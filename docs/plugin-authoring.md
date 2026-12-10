@@ -225,7 +225,7 @@ method that declares `remote: ["host"]` or `["admin"]` also takes calls from a s
 host or the admin's worker (`service_call` with `at`, [protocol](protocol.md#calls-across-workers)). A
 plugin that serves something may also raise its change event (`raise_event`) and keep
 schedules of its own under its name (`schedule_upsert`, `schedule_remove`). See
-[protocol](protocol.md#services); `tests/services.py` runs a scripted one.
+[protocol](protocol.md#services).
 
 Serving the [`tasks` service](protocol.md#tasks) (`projection`, `task_mutate`, and the
 `tasks` event) makes a plugin the task source every client shows.

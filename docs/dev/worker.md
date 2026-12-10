@@ -53,8 +53,8 @@ Config reload changes also run `python3 tests/config_reload.py`, which edits the
 an owned worker running two scripted plugins: off and on, one table changed, an invalid
 edit, a burst of edits, `vendetta config reload`, and a socket change restarting the worker.
 
-Services, `raise_event`, or plugin schedule changes also run `python3 tests/services.py`, which has an
-owned worker supervise two scripted plugins: one serving a service and keeping schedules, one calling it,
+Services, `raise_event`, and plugin schedules through the worker's socket are
+`control::server::services_tests`: a child process of the test serves a service and keeps schedules,
 checking callers, a 16 MiB payload, timeouts and cancellation never resent, the raised event, and the
 plugin's end.
 
