@@ -101,13 +101,19 @@ if (selectionProto && !("modify" in selectionProto)) {
   };
 }
 
-// A Blob kept in the fake IndexedDB comes back as a copy that is not happy-dom's Blob: its
-// object URL is a name of its own, as the page only shows it.
-const objectUrl = URL.createObjectURL.bind(URL);
-URL.createObjectURL = (value: Blob | MediaSource) => {
-  try {
-    return objectUrl(value);
-  } catch {
-    return `blob:${MOCK}/${crypto.randomUUID()}`;
-  }
+// The fake IndexedDB copies what it keeps with Node's structuredClone, which turns happy-dom's
+// Blobs into plain objects: a Blob, which never changes, is kept as itself, as a browser's copy reads the same.
+const cloneNode = globalThis.structuredClone;
+const holdsBlob = (value: unknown, seen = new Set<unknown>()): boolean => {
+  if (value instanceof Blob) return true;
+  if (!value || typeof value !== "object" || seen.has(value)) return false;
+  seen.add(value);
+  return Object.values(value).some((v) => holdsBlob(v, seen));
 };
+const cloneKeepingBlobs = (value: unknown): unknown => {
+  if (value instanceof Blob) return value;
+  if (Array.isArray(value)) return value.map(cloneKeepingBlobs);
+  if (value && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value))) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cloneKeepingBlobs(v)]));
+  return cloneNode(value);
+};
+globalThis.structuredClone = ((value: unknown, options?: StructuredSerializeOptions) => (holdsBlob(value) ? cloneKeepingBlobs(value) : cloneNode(value, options))) as typeof structuredClone;

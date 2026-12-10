@@ -61,13 +61,34 @@ export async function reloadApp() {
   return load();
 }
 
+/** The listeners the open page's modules put on the window and document as they loaded. */
+const pageListeners: [EventTarget, string, EventListenerOrEventListenerObject, boolean | AddEventListenerOptions | undefined][] = [];
+
+async function recordingListeners<T>(run: () => Promise<T>): Promise<T> {
+  const adds = [window, document].map((target) => {
+    const add = target.addEventListener;
+    target.addEventListener = function (type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) {
+      if (listener) pageListeners.push([target, type, listener, options]);
+      return add.call(this, type, listener as EventListenerOrEventListenerObject, options);
+    };
+    return () => (target.addEventListener = add);
+  });
+  try {
+    return await run();
+  } finally {
+    for (const restore of adds) restore();
+  }
+}
+
 async function load() {
   // A fresh document root, as a page load has: what the last page set on <html> goes.
   for (const attribute of [...document.documentElement.attributes]) document.documentElement.removeAttribute(attribute.name);
   document.title = "";
-  // A fresh store, as a page load makes: the store is the module's.
+  // A fresh store, as a page load makes: the store is the module's. The last page's store goes
+  // with its page: its listeners on the window and document (a route change, visibility) too.
+  for (const [target, type, listener, options] of pageListeners.splice(0)) target.removeEventListener(type, listener, options);
   vi.resetModules();
-  const [{ App }, model] = await Promise.all([import("../App"), import("../model/store")]);
+  const [{ App }, model] = await recordingListeners(() => Promise.all([import("../App"), import("../model/store")]));
   const user = userEvent.setup({ delay: null });
   last = model.store;
   const view = render(<App />);
