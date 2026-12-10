@@ -59,13 +59,14 @@ fn id_of(fake: &Fake, reference: &str) -> Result<Option<String>> {
         return Ok(Some(id.clone()));
     }
     let bare = reference.trim_start_matches("sha256:");
-    if bare.len() >= 12 && bare.chars().all(|c| c.is_ascii_hexdigit()) {
-        if let Ok(entries) = fs::read_dir(images(fake)) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with(bare) {
-                    return Ok(Some(format!("sha256:{name}")));
-                }
+    if bare.len() >= 12
+        && bare.chars().all(|c| c.is_ascii_hexdigit())
+        && let Ok(entries) = fs::read_dir(images(fake))
+    {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(bare) {
+                return Ok(Some(format!("sha256:{name}")));
             }
         }
     }

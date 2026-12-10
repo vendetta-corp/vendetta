@@ -378,6 +378,7 @@ impl Fake {
         argv
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_once(
         &self,
         image: &str,

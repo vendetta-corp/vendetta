@@ -112,8 +112,8 @@ Claude proxy changes also run `python3 tests/claude_proxy.py`, which has an owne
 the real plugin on synthetic credentials, a stand-in `claude`, and a loopback stand-in API: the
 allow list, the token swap, real Claude in socket mode with the Mod in its own network
 namespace, refresh, a failed refresh, the plugin's restart, a target's removal, and no token in
-any log; sandbox changes run `tests/sandboxes.py`, whose sandboxes reach a host model only through
-the proxy, after the image build's check.
+any log; sandbox changes run `tests/sandbox_logic.py`, whose sandboxes reach a host model only
+through the proxy, and image changes `tests/sandboxes.py`, which runs the image build's check.
 
 Changes to what a coordinator's proxy answers or serves also run
 `python3 tests/coordinator_proxies.py`; login changes run `python3 tests/coordinator_logins.py`
@@ -121,4 +121,4 @@ Changes to what a coordinator's proxy answers or serves also run
 coordinator on a synthetic login and a stand-in, agy in its own mount and network namespace so
 the admin's agy login is neither read nor written.
 
-`tests/sandboxes.py` checks a sandbox keeps its own login across recreate.
+`tests/sandbox_logic.py` checks a sandbox keeps its own login across recreate.

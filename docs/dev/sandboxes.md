@@ -13,7 +13,12 @@ Read with people.md, which points here. File notes for sandboxes (`people::sandb
   is Docker and rootless Podman both, through the CLI subset they share;
   `plugins/provision-podman` is its Podman binary, and `plugins/provision-ssh` an SSH host's, over
   SSH (`provision-docker/src/ssh.rs`: the owner's agent and known hosts, a master connection in
-  the runtime folder, nothing written to `~/.ssh`).
+  the runtime folder, nothing written to `~/.ssh`). `plugins/provision-fake` is the tests'
+  (`runtime = "fake"`, not shipped): a sandbox is the image's entrypoint run by bwrap in its own
+  namespaces over this host's read-only root, its image the build context's programs and the
+  Dockerfile's `sandbox` stage's environment, `exec` a `setns` through a pidfd; it passes on
+  every `VENDETTA_TEST_*` variable. `tests/sandbox_logic.py` runs on it; image, network,
+  ownership, and limits stay with `tests/sandboxes.py` on a real runtime.
 - `people::sandboxes` `Sandbox`: `remote()` is an SSH host (the image lives
   there), `mounts()` whether anything of this host is mounted: false on an SSH host and for a
   runtime whose `describe` says `no_binds` (the VMs; `provisioner::no_binds`, cached per

@@ -25,6 +25,7 @@ Usage: tests/sandbox_logic.py [--keep]
 import argparse
 import base64
 import builtins
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -41,8 +42,7 @@ from fixtures import build  # noqa: E402
 import git_proxy  # noqa: E402
 import github  # noqa: E402
 import owned_worker  # noqa: E402
-from sandboxes import (GIT_TOKEN, INSIDE_PROBE, PROBE, PROJECT_FILE, RELAY, ROOT, SHARED_MARK,  # noqa: E402
-                       STAND_IN, TEAM_PROBE, TOKEN, Owner, fresh_proxy, git_fixture, inner_key,
+from sandboxes import (GIT_TOKEN, INSIDE_PROBE, RELAY, ROOT, TOKEN, Owner, git_fixture,  # noqa: E402
                        proxy_fixture, run, sandbox_agents, tiny_png, wait)
 
 BINARY = build.BIN / 'vendetta'
@@ -54,6 +54,127 @@ def print(*args, **kwargs):  # noqa: A001
     builtins.print(f'[{time.monotonic() - STARTED:5.0f}s]', *args, flush=True, **kwargs)
 
 FAKE = build.BIN / 'vendetta-provision-fake'
+
+
+# A host agent's probe: run as `claude` so the worker lists it as an agent.
+PROBE = r'''
+import json, socket, sys
+result, key, path = sys.argv[1:4]
+connection = socket.socket(socket.AF_UNIX); connection.connect(path)
+stream = connection.makefile()
+counter = [0]
+def call(method, params):
+    counter[0] += 1
+    connection.sendall((json.dumps({"type": "request", "id": counter[0], "method": method,
+                                    "params": params}) + "\n").encode())
+    while True:
+        frame = json.loads(stream.readline())
+        if frame.get("id") == counter[0]:
+            return frame.get("error") or frame.get("result")
+call("hello", {"plugin": "probe", "protocol": 1})
+handle = next(agent["id"] for agent in call("list_agents", {})["agents"] if agent["process_key"] == key)
+out = {"mute": call("mute_agents", {"agents": [key], "muted": True}),
+       "claimed": call("send_message", {"id": handle, "text": "claimed", "origin": {"kind": "owner"}}),
+       "sent": call("send_message", {"id": handle, "text": "from a host agent"})}
+open(result, "w").write(json.dumps(out))
+'''
+
+
+# A host manager's probe, run as `claude`: it creates an agent in the sandbox,
+# then releases it from its team once the test writes its conversation key to the release file.
+TEAM_PROBE = r'''
+import json, os, socket, sys, time
+result, project, cwd, path, release = sys.argv[1:6]
+connection = socket.socket(socket.AF_UNIX); connection.connect(path)
+stream = connection.makefile()
+counter = [0]
+def call(method, params):
+    counter[0] += 1
+    connection.sendall((json.dumps({"type": "request", "id": counter[0], "method": method,
+                                    "params": params}) + "\n").encode())
+    while True:
+        frame = json.loads(stream.readline())
+        if frame.get("id") == counter[0]:
+            return frame.get("error") or frame.get("result")
+call("hello", {"plugin": "team-probe", "protocol": 1})
+out = {"pid": os.getpid(), "created": call("create_agent", {
+    "project": project, "provider": "claude", "cwd": cwd, "prompt": "hello from the host manager"})}
+open(result + ".tmp", "w").write(json.dumps(out)); os.rename(result + ".tmp", result)
+while not os.path.exists(release):
+    time.sleep(.2)
+out["released"] = call("release_agents", {"agents": [open(release).read()]})
+open(result + ".tmp", "w").write(json.dumps(out)); os.rename(result + ".tmp", result)
+'''
+
+def proxy_pid(worker):
+    """The owned worker's Claude proxy plugin, its child."""
+    # Plugins start from the worker's threads: each task lists its own children.
+    children = set()
+    for task in Path(f'/proc/{worker.pid}/task').iterdir():
+        with contextlib.suppress(OSError):
+            children.update(int(c) for c in (task / 'children').read_text().split())
+    found = []
+    for child in children:
+        with contextlib.suppress(OSError):
+            if Path(f'/proc/{child}/exe').resolve().name == 'vendetta-claude-proxy':
+                found.append(child)
+    assert len(found) <= 1, found
+    return found[0] if found else None
+
+
+def fresh_proxy(worker, client, name):
+    """Restarts the owned worker's Claude proxy, its kept policy answer (#252)
+    removed, so the next start's policy request goes upstream."""
+    stopped = proxy_pid(worker)
+    assert stopped, 'no Claude proxy under the owned worker'
+    environ = dict(line.split('=', 1) for line in
+                   Path(f'/proc/{stopped}/environ').read_text().split('\0') if '=' in line)
+    saved = Path(environ['XDG_STATE_HOME']) / 'vendetta' / 'claude-proxy-policy.json'
+    saved.unlink(missing_ok=True)
+    os.kill(stopped, signal.SIGTERM)
+    wait(lambda: proxy_pid(worker) not in (None, stopped), 'the Claude proxy to restart', timeout=60)
+
+    def serving():
+        targets = client.call('claude_login')['targets']
+        # `active` too: the last use outlives the restart.
+        return any(t['id'] == f'sandbox:{name}' and t['state'] in ('ready', 'active') for t in targets)
+    wait(serving, lambda: f'the restarted Claude proxy serving {name}: {client.call("claude_login")["targets"]}',
+         timeout=60)
+
+
+STAND_IN = Path(__file__).resolve().parent / 'stand_in_mcp.py'
+SHARED_MARK = 'SANDBOX-ADMIN-MARK-' + 'q' * 12
+
+
+PROJECT_FILE = '''
+project = "Shop Company"
+
+[agents.lead]
+name = "Lead"
+provider = "claude"
+manager = true
+brief = "LEAD BRIEF"
+
+[agents.helper]
+name = "Helper"
+manager = "lead"
+brief = "HELPER BRIEF"
+
+[schedules.ping]
+agent = "lead"
+prompt = "PING THE LEAD"
+
+[schedules.daily]
+provider = "claude"
+reuse = true
+prompt = "REUSED RUN"
+'''
+
+
+def inner_key(key, name):
+    """The sandbox's own key inside a wrapped one."""
+    rest = key.split(f':{name}/', 1)[1]
+    return rest.split(':', 1)[1]
 
 
 class Fake:

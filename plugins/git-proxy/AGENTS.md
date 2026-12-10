@@ -52,7 +52,7 @@ real plugin, without the Claude proxy, on a synthetic token command and a loopba
 host (`git http-backend` behind a Basic login check): real git clones, lists, and pushes through a
 target's `git.sock` by https and ssh remotes, a `push = false` host, refusals that never reach the
 host, the host's cookies kept back, a rotated token loaded again, a failing token command, the
-status, the target's removal, and no token in any log; `tests/sandboxes.py` pushes from inside a
+status, the target's removal, and no token in any log; `tests/sandbox_logic.py` pushes from inside a
 sandbox, `tests/sharing.py` makes a person's sandbox a target, and `tests/instances.py` checks the
 git step. `crates/git-proxy` changes also run `python3 tests/github.py` and
 `python3 tests/claude_proxy.py`, whose plugins serve on it, and

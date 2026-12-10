@@ -25,10 +25,14 @@ People's sandboxes also run `python3 tests/sandboxes.py --runtime podman --peopl
 neither acting on the other's container, nothing inside reaching another's or any link or
 control socket, Claude counted against its own target, Claude and Git per project from the store, and
 removal, one kept.
-Sandbox changes also run `python3 tests/sandboxes.py`, which has an owned worker on an owned tmux
-server link an owned sandbox (`vendetta-test-*` container, volumes, and image) whose Claude talks
-to a synthetic loopback model inside it, and checks launch, the attach pane, messages, images,
-screen, focus, stop, resume, deletion, fetch and update, and the boundary; it needs Docker or Podman.
+Sandbox changes also run `python3 tests/sandbox_logic.py`, which has an owned worker on an owned
+tmux server link an owned sandbox on the fake provisioner (`plugins/provision-fake`: the sandbox a
+local process tree in its own namespaces, no image or container runtime) whose real Claude talks to
+a synthetic loopback model through the Claude proxy, and checks launch, the attach pane, messages,
+images, screen, focus, teams, schedules, project files, the proxies over the link, stop, resume,
+deletion, fetch and update; it needs bwrap. Image and runtime changes run `python3
+tests/sandboxes.py` (Docker or Podman): the image build and its proxy check, ownership, the memory
+limit, no host loopback port, Ctrl+P, recreate, and refresh.
 Changes to omp in sandboxes (the image's omp, its launch, its check) also run
 `python3 tests/sandbox_omp.py`: an omp agent there answers through the owned worker's proxy.
 Chooser changes for sandboxes also run `python3 tests/tmux_sandboxes.py`, the chooser in an owned
@@ -42,7 +46,7 @@ time, the CLI driving a secret flow from stdin and listing a source, and the plu
 worker supervise the real plugin against a loopback stand-in GitHub (device flow, API, `git http-backend`):
 connect by device code through `vendetta providers`, clone and push github.com through the person's own
 token, repositories with a search, a refused token, disconnect, and no token in any log;
-`tests/sandboxes.py` pushes to it from inside a sandbox, and `tests/sharing.py` checks the admin sees a
+`tests/sandbox_logic.py` pushes to it from inside a sandbox, and `tests/sharing.py` checks the admin sees a
 person's providers' state.
 
 Voice for people or narration changes also run `python3 tests/voice_people.py`,
