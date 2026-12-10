@@ -13,7 +13,9 @@ const FRESH: Duration = Duration::from_secs(10);
 
 /// The canonical program a launch of `provider` in `cwd` runs, by both.
 type Resolved = HashMap<(String, String), (Instant, Option<PathBuf>)>;
-static RESOLVED: Mutex<Option<Resolved>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static RESOLVED: Mutex<Option<Resolved>> = Mutex::new(None);
+}
 
 /// The build an agent of `provider` in `cwd`, running `running`, would move
 /// to on a restart, when it is newer than the one it runs.

@@ -55,8 +55,10 @@ pub struct Member {
     pub display_name: String,
 }
 
-/// Writers in this worker take turns; only the worker writes notes.
-static WRITING: Mutex<()> = Mutex::new(());
+vendetta_instance::instance_local! {
+    /// Writers in this worker take turns; only the worker writes notes.
+    static WRITING: Mutex<()> = Mutex::new(());
+}
 
 fn directory() -> PathBuf {
     vendetta_protocol::state_directory().join(DIRECTORY)

@@ -62,7 +62,9 @@ pub fn stamp() -> Stamp {
 /// requested ones, reread only when a file changes.
 pub fn current() -> Arc<Names> {
     type Cache = Option<(Stamp, Arc<Names>)>;
-    static CACHE: Mutex<Cache> = Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static CACHE: Mutex<Cache> = Mutex::new(None);
+    }
     let stamp = stamp();
     let mut cache = CACHE
         .lock()
@@ -213,9 +215,13 @@ fn read(dir: &Path) -> Result<Names> {
 }
 
 fn read_file(dir: &Path, name: &str) -> Result<Names> {
-    static REQUESTED_NAMES: vendetta_protocol::StateCache<Names> =
-        vendetta_protocol::StateCache::new();
-    static OWNER_NAMES: vendetta_protocol::StateCache<Names> = vendetta_protocol::StateCache::new();
+    vendetta_instance::instance_local! {
+        static REQUESTED_NAMES: vendetta_protocol::StateCache<Names> =
+            vendetta_protocol::StateCache::new();
+    }
+    vendetta_instance::instance_local! {
+        static OWNER_NAMES: vendetta_protocol::StateCache<Names> = vendetta_protocol::StateCache::new();
+    }
     // Parsed again only when the file changes: each scan asks.
     let cache = if name == REQUESTED {
         &REQUESTED_NAMES

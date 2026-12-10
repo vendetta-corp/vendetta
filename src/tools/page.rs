@@ -32,7 +32,9 @@ const OPEN_FOR: Duration = Duration::from_secs(10 * 60);
 /// Pickers kept built at once.
 const MAX_OPEN: usize = 24;
 
-static OPENED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+vendetta_instance::instance_local! {
+    static OPENED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+}
 
 /// Whether `page` is one of these.
 pub fn ours(page: &str) -> bool {

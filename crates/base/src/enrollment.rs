@@ -61,7 +61,9 @@ pub fn master_place() -> MasterPlace {
     type Stamp = [Option<(std::time::SystemTime, u64)>; 2];
     // Read again whenever the enrollment or the word changes: a join, a
     // leave, or the coordinator's next word counts at once.
-    static LAST: Mutex<Option<(Stamp, MasterPlace)>> = Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static LAST: Mutex<Option<(Stamp, MasterPlace)>> = Mutex::new(None);
+    }
     let stamp: Stamp = ["enrollment.json", MASTER_FILE].map(|name| {
         std::fs::metadata(directory().join(name))
             .ok()

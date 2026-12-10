@@ -27,7 +27,9 @@ const ALL: usize = 16;
 /// How long a provider's vaults are taken as known.
 const VAULTS_FRESH: Duration = Duration::from_secs(30);
 
-static CALLS: LazyLock<crate::people::shared_services::Counts> = LazyLock::new(Default::default);
+vendetta_instance::instance_local! {
+    static CALLS: LazyLock<crate::people::shared_services::Counts> = LazyLock::new(Default::default);
+}
 
 /// The admin's link methods for people's secrets; `None` for any other.
 pub fn serve(
@@ -86,8 +88,10 @@ fn given(person: &str, project: Option<&str>) -> Given {
 }
 
 fn vaults_known() -> &'static Mutex<HashMap<String, (Instant, ProviderStatus)>> {
-    static KNOWN: LazyLock<Mutex<HashMap<String, (Instant, ProviderStatus)>>> =
-        LazyLock::new(Default::default);
+    vendetta_instance::instance_local! {
+        static KNOWN: LazyLock<Mutex<HashMap<String, (Instant, ProviderStatus)>>> =
+            LazyLock::new(Default::default);
+    }
     &KNOWN
 }
 

@@ -35,8 +35,10 @@ use vendetta_protocol::{
 const QUEUE: usize = 256;
 /// How many notifications the HUD can show.
 const NOTIFICATIONS: usize = 100;
-/// Numbers each connection, so the one that reported a dictation owns it.
-static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
+vendetta_instance::instance_local! {
+    /// Numbers each connection, so the one that reported a dictation owns it.
+    static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
+}
 /// Files are stat'ed every tick, and as soon as a live agent's transcript or
 /// a status record is written (see [`vendetta_base::file_wake`]), at most once
 /// per [`WAKE_GAP`]. Native helpers rewrite their records several times a
@@ -58,7 +60,9 @@ const AGENT_SCAN: Duration = Duration::from_secs(2);
 /// How often agents are discovered: [`AGENT_SCAN`], shortened or lengthened
 /// for an owned test worker by `VENDETTA_TEST_AGENT_SCAN_MS`.
 pub(crate) fn agent_scan() -> Duration {
-    static SCAN: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    vendetta_instance::instance_local! {
+        static SCAN: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    }
     *SCAN.get_or_init(|| vendetta_protocol::timer("AGENT_SCAN", AGENT_SCAN))
 }
 /// Transcript lookups walk provider directories; retry misses slowly.
@@ -124,9 +128,11 @@ struct Shown {
 /// How many conversations' shown listings are remembered.
 const MAX_SHOWN: usize = 1024;
 
-/// How many events the worker has published, of any topic: what a reader
-/// remembers a result by, to tell whether anything changed since.
-static PUBLISHED: AtomicU64 = AtomicU64::new(0);
+vendetta_instance::instance_local! {
+    /// How many events the worker has published, of any topic: what a reader
+    /// remembers a result by, to tell whether anything changed since.
+    static PUBLISHED: AtomicU64 = AtomicU64::new(0);
+}
 
 /// The events published so far: unchanged, nothing the worker reports
 /// changed.
@@ -134,8 +140,10 @@ pub(crate) fn published() -> u64 {
     PUBLISHED.load(Ordering::Acquire)
 }
 
-/// How many `tasks` events the worker has published.
-static TASKS_PUBLISHED: AtomicU64 = AtomicU64::new(0);
+vendetta_instance::instance_local! {
+    /// How many `tasks` events the worker has published.
+    static TASKS_PUBLISHED: AtomicU64 = AtomicU64::new(0);
+}
 
 /// The `tasks` events published so far: unchanged, the tasks plugin has
 /// announced no change.
@@ -3040,7 +3048,9 @@ type Said = Option<(
 type Stamp = (u64, u64, i64, i64);
 /// Each folder's records as last read, by file name.
 type Read = HashMap<PathBuf, BTreeMap<std::ffi::OsString, (Stamp, Said)>>;
-static READ: Mutex<Option<Read>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static READ: Mutex<Option<Read>> = Mutex::new(None);
+}
 
 /// Status records without their liveness heartbeats: a change here is an
 /// observed agent transition and warrants discovery before the next cadence.
@@ -3425,7 +3435,9 @@ fn resolve_pending(observed: &mut Observed) {
 /// A line on stderr about following live agents' transcripts, when
 /// `VENDETTA_TRANSCRIPT_TRACE` is set: by process key and time only.
 fn trace(what: std::fmt::Arguments) {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    vendetta_instance::instance_local! {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    }
     if *ON.get_or_init(|| vendetta_instance::var_os("VENDETTA_TRANSCRIPT_TRACE").is_some()) {
         eprintln!(
             "transcript {} {what}",
@@ -3450,7 +3462,9 @@ fn resolve_again(transcript: &Transcript, state: &str) -> bool {
 /// conversation asked for, the answer once there is one, and whether it was
 /// asked again while the harness looked, so a miss is looked for once more.
 type Locating = HashMap<String, Asked>;
-static LOCATING: Mutex<Option<Locating>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static LOCATING: Mutex<Option<Locating>> = Mutex::new(None);
+}
 
 struct Asked {
     session: String,

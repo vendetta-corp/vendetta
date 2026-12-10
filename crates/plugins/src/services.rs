@@ -77,7 +77,9 @@ struct Registry {
 }
 
 fn registry() -> &'static Mutex<Registry> {
-    static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+    }
     REGISTRY.get_or_init(Mutex::default)
 }
 
@@ -86,7 +88,9 @@ type Publish = Box<dyn Fn(&Event) + Send + Sync>;
 type Answer = Receiver<Result<Value, String>>;
 
 fn publisher() -> &'static Mutex<Option<Publish>> {
-    static PUBLISH: OnceLock<Mutex<Option<Publish>>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static PUBLISH: OnceLock<Mutex<Option<Publish>>> = OnceLock::new();
+    }
     PUBLISH.get_or_init(Mutex::default)
 }
 
@@ -628,8 +632,10 @@ mod tests {
         ])
     }
 
-    /// The registry is the process's: these tests take turns.
-    static TURN: Mutex<()> = Mutex::new(());
+    vendetta_instance::instance_local! {
+        /// The registry is the process's: these tests take turns.
+        static TURN: Mutex<()> = Mutex::new(());
+    }
 
     fn plugin_caller() -> Caller {
         Caller {

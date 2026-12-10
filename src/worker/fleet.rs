@@ -211,11 +211,13 @@ fn final_text(link: &Arc<Link>, args: &Value) -> Result<Option<Value>> {
     .map(Some)
 }
 
-/// When the coordinator last said no other worker is linked: listings ask
-/// the fleet again only [`ALONE_FOR`] later, or at once when another worker's
-/// event comes. Each listing asked it, a round trip of hundreds of
-/// milliseconds through the coordinator, when this worker was the fleet.
-static ALONE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    /// When the coordinator last said no other worker is linked: listings ask
+    /// the fleet again only [`ALONE_FOR`] later, or at once when another worker's
+    /// event comes. Each listing asked it, a round trip of hundreds of
+    /// milliseconds through the coordinator, when this worker was the fleet.
+    static ALONE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+}
 const ALONE_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The other workers' answers to `method`, as the coordinator merged them:

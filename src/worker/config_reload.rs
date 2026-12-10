@@ -249,7 +249,9 @@ pub(super) enum Trigger {
     Asked(SyncSender<Result<vendetta_protocol::rpc::plugins::ConfigReloaded, String>>),
 }
 
-static ASKS: Mutex<Option<Sender<Trigger>>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static ASKS: Mutex<Option<Sender<Trigger>>> = Mutex::new(None);
+}
 
 /// Watches `path` and takes `config_reload` requests; the loop receives both.
 pub(super) fn start(path: PathBuf) -> Result<Receiver<Trigger>> {

@@ -227,10 +227,12 @@ struct Listening {
     stop: Arc<AtomicBool>,
 }
 
-/// The Claude sockets of the targets whose login is the coordinator's:
-/// served here whether or not it can serve them now, so a request while it
-/// cannot is refused with why ([`refuse`]). Kept by [`watch`].
-static CLAUDE_SOCKETS: Mutex<Option<Wanted>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    /// The Claude sockets of the targets whose login is the coordinator's:
+    /// served here whether or not it can serve them now, so a request while it
+    /// cannot is refused with why ([`refuse`]). Kept by [`watch`].
+    static CLAUDE_SOCKETS: Mutex<Option<Wanted>> = Mutex::new(None);
+}
 
 /// Every couple of seconds: which targets take the coordinator's Claude
 /// login, their sockets served here. Joined or not.
@@ -287,11 +289,17 @@ pub fn watch() {
         });
 }
 
-static SERVED: Mutex<BTreeMap<(String, String), Listening>> = Mutex::new(BTreeMap::new());
-/// The coordinator's latest word on the sockets, else what was kept of it.
-static WANTED: Mutex<Option<Wanted>> = Mutex::new(None);
-/// The proxies the last [`sync`] mirrored: one that moved forgets its reports.
-static MIRRORED: Mutex<(bool, bool)> = Mutex::new((false, false));
+vendetta_instance::instance_local! {
+    static SERVED: Mutex<BTreeMap<(String, String), Listening>> = Mutex::new(BTreeMap::new());
+}
+vendetta_instance::instance_local! {
+    /// The coordinator's latest word on the sockets, else what was kept of it.
+    static WANTED: Mutex<Option<Wanted>> = Mutex::new(None);
+}
+vendetta_instance::instance_local! {
+    /// The proxies the last [`sync`] mirrored: one that moved forgets its reports.
+    static MIRRORED: Mutex<(bool, bool)> = Mutex::new((false, false));
+}
 
 fn wanted() -> Wanted {
     let mut wanted = WANTED.lock().unwrap();

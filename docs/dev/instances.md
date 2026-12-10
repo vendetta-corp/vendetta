@@ -27,4 +27,5 @@ no dependencies, so every crate can use it.
 worker's real main loop in an instance of its own, with its own `HOME` and XDG folders
 and no tmux server. `call` reaches its control socket, `run(|| ..)` runs code as its
 code runs, `configure` rewrites and applies its config, and dropping it stops it.
-Statics not yet `instance_local!` are still shared between a process's workers.
+The worker side's statics are `instance_local!`, so a process's workers share only process
+facts (boot, namespace), install-once code tables, static data, and signal handling.

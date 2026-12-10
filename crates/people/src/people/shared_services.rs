@@ -115,7 +115,9 @@ impl Drop for Counted<'_> {
     }
 }
 
-static CALLS: LazyLock<Counts> = LazyLock::new(Counts::default);
+vendetta_instance::instance_local! {
+    static CALLS: LazyLock<Counts> = LazyLock::new(Counts::default);
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -200,7 +202,9 @@ pub(super) fn admin_link() -> Option<(
 }
 
 fn cached_listing() -> &'static Mutex<Option<(Instant, Value)>> {
-    static LISTING: OnceLock<Mutex<Option<(Instant, Value)>>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static LISTING: OnceLock<Mutex<Option<(Instant, Value)>>> = OnceLock::new();
+    }
     LISTING.get_or_init(Mutex::default)
 }
 

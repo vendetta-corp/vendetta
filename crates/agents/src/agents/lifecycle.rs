@@ -113,7 +113,9 @@ const SETTLED: std::time::Duration = std::time::Duration::from_secs(1);
 /// hold a thousand requests.
 pub fn list(directory: &Path) -> Result<Vec<Request>> {
     type Listed = Option<(PathBuf, FolderStamp, Vec<Request>)>;
-    static LISTED: std::sync::Mutex<Listed> = std::sync::Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static LISTED: std::sync::Mutex<Listed> = std::sync::Mutex::new(None);
+    }
     let path = directory.join("lifecycle");
     let stamp = folder_stamp(&path);
     if let Some(stamp) = stamp

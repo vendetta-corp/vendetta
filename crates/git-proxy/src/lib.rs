@@ -12,7 +12,9 @@ pub use vendetta_protocol::now_ms;
 
 /// This program's name, which its log lines start with.
 pub fn program() -> &'static str {
-    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    vendetta_instance::instance_local! {
+        static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    }
     NAME.get_or_init(|| {
         std::env::args_os()
             .next()

@@ -30,7 +30,9 @@ struct Jobs {
     publish: OnceLock<Publish>,
 }
 
-static JOBS: OnceLock<Jobs> = OnceLock::new();
+vendetta_instance::instance_local! {
+    static JOBS: OnceLock<Jobs> = OnceLock::new();
+}
 
 fn jobs() -> &'static Jobs {
     JOBS.get_or_init(Jobs::default)

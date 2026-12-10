@@ -29,8 +29,12 @@ struct Hold {
     kind: Kind,
 }
 
-static HOLDS: Mutex<BTreeMap<u64, Hold>> = Mutex::new(BTreeMap::new());
-static NEXT: AtomicU64 = AtomicU64::new(1);
+vendetta_instance::instance_local! {
+    static HOLDS: Mutex<BTreeMap<u64, Hold>> = Mutex::new(BTreeMap::new());
+}
+vendetta_instance::instance_local! {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+}
 
 fn save(holds: &BTreeMap<u64, Hold>) {
     if let Err(error) = save_in(&vendetta_protocol::state_directory(), holds) {

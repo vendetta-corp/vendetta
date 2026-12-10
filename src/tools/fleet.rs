@@ -44,7 +44,9 @@ struct Listening {
     stop: Arc<AtomicBool>,
 }
 
-static SERVED: Mutex<Option<Listening>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static SERVED: Mutex<Option<Listening>> = Mutex::new(None);
+}
 
 /// Serves `coordinator/tools.sock` while this worker is joined, and takes it
 /// away once not. Called on each pass of the link's thread.
@@ -158,7 +160,9 @@ fn accept(listener: &UnixListener, stop: &AtomicBool) {
 /// plugin offers its own (`tools_offered`), and the coordinator's when it
 /// runs one. Asked again at most every half minute.
 pub fn providers() -> Vec<String> {
-    static KNOWN: Mutex<Option<(std::time::Instant, Vec<String>)>> = Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static KNOWN: Mutex<Option<(std::time::Instant, Vec<String>)>> = Mutex::new(None);
+    }
     let mut known = KNOWN.lock().unwrap();
     if let Some((at, providers)) = known.as_ref()
         && at.elapsed() < Duration::from_secs(30)

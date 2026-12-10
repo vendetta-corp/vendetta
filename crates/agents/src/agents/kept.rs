@@ -79,15 +79,19 @@ pub struct Store<T = Kept> {
     cache: Mutex<Cache<T>>,
 }
 
-/// The owner's kept conversations, `kept.json`.
-pub static KEPT: Store<Kept> = Store::new("kept.json", "kept.lock", "kept conversations");
-/// The owner's ephemeral conversations, `ephemeral.json`: each goes once
-/// idle for `[auto_delete] ephemeral_after`.
-pub static EPHEMERAL: Store<Kept> = Store::new(
-    "ephemeral.json",
-    "ephemeral.lock",
-    "ephemeral conversations",
-);
+vendetta_instance::instance_local! {
+    /// The owner's kept conversations, `kept.json`.
+    pub static KEPT: Store<Kept> = Store::new("kept.json", "kept.lock", "kept conversations");
+}
+vendetta_instance::instance_local! {
+    /// The owner's ephemeral conversations, `ephemeral.json`: each goes once
+    /// idle for `[auto_delete] ephemeral_after`.
+    pub static EPHEMERAL: Store<Kept> = Store::new(
+        "ephemeral.json",
+        "ephemeral.lock",
+        "ephemeral conversations",
+    );
+}
 
 impl<T> Store<T>
 where

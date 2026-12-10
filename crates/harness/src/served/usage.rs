@@ -77,7 +77,9 @@ struct Scanned {
     records: Box<dyn UsageRecords>,
 }
 
-static SCANS: Mutex<Vec<Scanned>> = Mutex::new(Vec::new());
+vendetta_instance::instance_local! {
+    static SCANS: Mutex<Vec<Scanned>> = Mutex::new(Vec::new());
+}
 
 fn scans() -> std::sync::MutexGuard<'static, Vec<Scanned>> {
     SCANS

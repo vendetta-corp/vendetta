@@ -12,8 +12,10 @@ use std::{
 };
 use vendetta_harness::wire::{TitleQuery, Watched};
 
-/// The watch set each harness was last sent.
-static WATCHED: Mutex<BTreeMap<String, Vec<Watched>>> = Mutex::new(BTreeMap::new());
+vendetta_instance::instance_local! {
+    /// The watch set each harness was last sent.
+    static WATCHED: Mutex<BTreeMap<String, Vec<Watched>>> = Mutex::new(BTreeMap::new());
+}
 
 /// Sends each harness the agents it watches when that set changed. Only
 /// the worker watches: a command that lists agents reads their records.
@@ -72,8 +74,10 @@ struct Known {
     answered: bool,
 }
 
-/// Titles by harness and conversation.
-static TITLES: Mutex<Option<HashMap<(String, String), Known>>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    /// Titles by harness and conversation.
+    static TITLES: Mutex<Option<HashMap<(String, String), Known>>> = Mutex::new(None);
+}
 
 /// Conversation `session_id`'s title as harness `id` keeps it in a title
 /// index, from one of its transcripts `paths`; asked again when a file the

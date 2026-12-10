@@ -12,7 +12,9 @@ const TICK: Duration = Duration::from_secs(2);
 pub(crate) fn republish() -> Result<bool> {
     // One at a time: each publishes all of the worker's own UI, so a slower
     // one never puts back what a newer one replaced.
-    static ONE: Mutex<()> = Mutex::new(());
+    vendetta_instance::instance_local! {
+        static ONE: Mutex<()> = Mutex::new(());
+    }
     let _one = ONE.lock().unwrap();
     let (mut contributions, mut pages) = (Vec::new(), Vec::new());
     if let Some((contribution, page)) = vendetta_secrets::page::published() {

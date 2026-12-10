@@ -1083,22 +1083,30 @@ struct Cache {
 }
 
 fn cache() -> &'static Mutex<Cache> {
-    static CACHE: Mutex<Cache> = Mutex::new(Cache {
-        status: None,
-        items: Vec::new(),
-        chats: Vec::new(),
-        synced: None,
-        built: None,
-    });
+    vendetta_instance::instance_local! {
+        static CACHE: Mutex<Cache> = Mutex::new(Cache {
+            status: None,
+            items: Vec::new(),
+            chats: Vec::new(),
+            synced: None,
+            built: None,
+        });
+    }
     &CACHE
 }
 
-/// Something the page shows changed; providers' status is read again too
-/// when they did.
-static STALE: AtomicBool = AtomicBool::new(false);
-static PROVIDERS: AtomicBool = AtomicBool::new(false);
-/// A synced credential changed: the loop reads them again.
-static SYNCED: AtomicBool = AtomicBool::new(false);
+vendetta_instance::instance_local! {
+    /// Something the page shows changed; providers' status is read again too
+    /// when they did.
+    static STALE: AtomicBool = AtomicBool::new(false);
+}
+vendetta_instance::instance_local! {
+    static PROVIDERS: AtomicBool = AtomicBool::new(false);
+}
+vendetta_instance::instance_local! {
+    /// A synced credential changed: the loop reads them again.
+    static SYNCED: AtomicBool = AtomicBool::new(false);
+}
 
 /// The worker's synced credentials changed.
 pub fn synced_changed() {

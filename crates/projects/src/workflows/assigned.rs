@@ -10,11 +10,13 @@ const LIMIT: usize = 4096;
 
 pub type Assigned = BTreeMap<String, String>;
 
-static ROLES: Store<Assigned> = Store::new(
-    "workflow-roles.json",
-    "workflow-roles.lock",
-    "workflow roles",
-);
+vendetta_instance::instance_local! {
+    static ROLES: Store<Assigned> = Store::new(
+        "workflow-roles.json",
+        "workflow-roles.lock",
+        "workflow roles",
+    );
+}
 
 /// The named role of the agent with these keys, if it took one.
 pub fn of(conversation: &str, process: &str) -> Option<String> {

@@ -35,11 +35,15 @@ struct Pending {
     entries: Vec<Entry>,
 }
 
-static PENDING: Mutex<Pending> = Mutex::new(Pending {
-    next: 0,
-    entries: Vec::new(),
-});
-static KEYED: Condvar = Condvar::new();
+vendetta_instance::instance_local! {
+    static PENDING: Mutex<Pending> = Mutex::new(Pending {
+        next: 0,
+        entries: Vec::new(),
+    });
+}
+vendetta_instance::instance_local! {
+    static KEYED: Condvar = Condvar::new();
+}
 
 /// One agent joining `manager`'s team from its launch; it leaves the
 /// overlay when dropped, its team saved or not.

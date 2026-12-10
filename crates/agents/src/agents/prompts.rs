@@ -32,10 +32,12 @@ pub use vendetta_harness::native::Delivery;
 pub use vendetta_protocol::rpc::conversation::{Origin, OriginKind, Via};
 use vendetta_protocol::rpc::plugins::PromptState;
 
-/// This worker's prompts, for the in-process controls that send them (the
-/// relay, briefs, schedules run from the worker) as its connections do.
-static INSTALLED: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<Prompts>>> =
-    std::sync::OnceLock::new();
+vendetta_instance::instance_local! {
+    /// This worker's prompts, for the in-process controls that send them (the
+    /// relay, briefs, schedules run from the worker) as its connections do.
+    static INSTALLED: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<Prompts>>> =
+        std::sync::OnceLock::new();
+}
 
 /// Makes `prompts` the worker's own; once per process.
 pub fn install(prompts: std::sync::Arc<std::sync::Mutex<Prompts>>) {

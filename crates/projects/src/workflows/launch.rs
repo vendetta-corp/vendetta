@@ -11,9 +11,11 @@ use vendetta_protocol::rpc::workflows::Role;
 /// 16 KiB whole. Longer text goes ahead of the first prompt instead.
 const MAX: usize = 8 * 1024;
 
-/// The processes and conversations whose launch carried text with this
-/// digest, by key.
-static CARRIED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+vendetta_instance::instance_local! {
+    /// The processes and conversations whose launch carried text with this
+    /// digest, by key.
+    static CARRIED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+}
 
 /// `roles`, with the base role of the named role `named` added, when a
 /// workflow applying in `project` declares it.

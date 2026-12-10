@@ -4,7 +4,9 @@ use anyhow::{Context, Result, ensure};
 use std::{os::unix::process::CommandExt, path::Path, process::Stdio, sync::LazyLock};
 use vendetta_base::settings::launch::Settings;
 
-static CONFIGURATION: vendetta_base::config::Live<Settings> = vendetta_base::config::Live::new();
+vendetta_instance::instance_local! {
+    static CONFIGURATION: vendetta_base::config::Live<Settings> = vendetta_base::config::Live::new();
+}
 static DEFAULTS: LazyLock<Settings> = LazyLock::new(Settings::default);
 
 /// Set at startup, and again when the worker reloads its config.
@@ -12,8 +14,10 @@ pub fn configure(settings: &Settings) {
     CONFIGURATION.set(settings.clone());
 }
 
-/// The kinds of terminal whose plugin the config runs: `terminal-KIND`.
-static PLUGINS: vendetta_base::config::Live<Vec<String>> = vendetta_base::config::Live::new();
+vendetta_instance::instance_local! {
+    /// The kinds of terminal whose plugin the config runs: `terminal-KIND`.
+    static PLUGINS: vendetta_base::config::Live<Vec<String>> = vendetta_base::config::Live::new();
+}
 
 /// Set at startup, and again when the worker reloads its config.
 pub fn configure_plugins<V>(plugins: &std::collections::BTreeMap<String, V>) {

@@ -74,7 +74,9 @@ pub fn process_marker(pid: u32, start: &str) -> Option<String> {
     // A process's environment is the one it started with: read once per
     // lifetime, not on every listing.
     type Markers = HashMap<(u32, String), Option<String>>;
-    static MARKERS: std::sync::Mutex<Option<Markers>> = std::sync::Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static MARKERS: std::sync::Mutex<Option<Markers>> = std::sync::Mutex::new(None);
+    }
     let key = (pid, start.to_owned());
     if let Some(marker) = MARKERS
         .lock()

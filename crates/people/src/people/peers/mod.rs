@@ -43,7 +43,9 @@ pub struct Peers {
     admitted: Mutex<Option<Arc<Mutex<serve::Admitted>>>>,
 }
 
-static PEERS: OnceLock<Arc<Peers>> = OnceLock::new();
+vendetta_instance::instance_local! {
+    static PEERS: OnceLock<Arc<Peers>> = OnceLock::new();
+}
 
 /// The worker's people, in the worker's process once started.
 pub fn peers() -> Option<Arc<Peers>> {

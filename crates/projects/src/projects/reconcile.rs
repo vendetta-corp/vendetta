@@ -74,10 +74,12 @@ fn backoff(quick: u32) -> Duration {
     }
 }
 
-/// The default branches of the projects whose files the reconciler read
-/// last, for the fetch thread.
-static FETCHED: std::sync::Mutex<Vec<crate::projects::branch::DefaultRef>> =
-    std::sync::Mutex::new(Vec::new());
+vendetta_instance::instance_local! {
+    /// The default branches of the projects whose files the reconciler read
+    /// last, for the fetch thread.
+    static FETCHED: std::sync::Mutex<Vec<crate::projects::branch::DefaultRef>> =
+        std::sync::Mutex::new(Vec::new());
+}
 /// Each project's default branch is fetched this often, so a push from
 /// elsewhere is read.
 const FETCH_EVERY: Duration = Duration::from_secs(5 * 60);

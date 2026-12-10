@@ -16,7 +16,9 @@ struct Entry {
     harness: Option<Option<TodoSnapshot>>,
 }
 
-static PLANS: Mutex<Option<HashMap<String, Entry>>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static PLANS: Mutex<Option<HashMap<String, Entry>>> = Mutex::new(None);
+}
 
 fn plans<T>(change: impl FnOnce(&mut HashMap<String, Entry>) -> T) -> T {
     let mut plans = PLANS

@@ -44,7 +44,9 @@ impl Target {
         // Draft typing in a pinned preview need not attach the project session.
         // Record only an opaque revision, atomically ordered before the input in
         // tmux's queue, so idle shutdown sees local activity without prompt bytes.
-        static REVISION: AtomicU64 = AtomicU64::new(0);
+        vendetta_instance::instance_local! {
+            static REVISION: AtomicU64 = AtomicU64::new(0);
+        }
         let revision = format!(
             "{}-{}-{}",
             std::process::id(),

@@ -364,9 +364,11 @@ pub(crate) fn check_create(
     Ok(())
 }
 
-/// The digests of workflow text already sent at the head of a message, by
-/// process: a manager's brief after its first prompt repeats none of it.
-static SENT: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+vendetta_instance::instance_local! {
+    /// The digests of workflow text already sent at the head of a message, by
+    /// process: a manager's brief after its first prompt repeats none of it.
+    static SENT: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+}
 
 /// The owner's workflows for the listed agent `id` (its listing id, process,
 /// or conversation key), to go ahead of a message the worker sends it, where

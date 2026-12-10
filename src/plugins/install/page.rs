@@ -39,11 +39,19 @@ struct Job {
     commit: String,
 }
 
-static JOBS: Mutex<Vec<Job>> = Mutex::new(Vec::new());
-static NEXT: Mutex<u64> = Mutex::new(1);
+vendetta_instance::instance_local! {
+    static JOBS: Mutex<Vec<Job>> = Mutex::new(Vec::new());
+}
+vendetta_instance::instance_local! {
+    static NEXT: Mutex<u64> = Mutex::new(1);
+}
 type Index = Option<(Instant, Result<Vec<Entry>, String>)>;
-static INDEX: Mutex<Index> = Mutex::new(None);
-static LOADING: Mutex<bool> = Mutex::new(false);
+vendetta_instance::instance_local! {
+    static INDEX: Mutex<Index> = Mutex::new(None);
+}
+vendetta_instance::instance_local! {
+    static LOADING: Mutex<bool> = Mutex::new(false);
+}
 
 /// What one job shows.
 pub struct JobView {
@@ -67,8 +75,10 @@ pub struct OwnView {
     pub error: Option<String>,
 }
 
-/// Vendetta's own groups being built or removed, and the last failure of each.
-static OWN: Mutex<Vec<(String, Option<String>)>> = Mutex::new(Vec::new());
+vendetta_instance::instance_local! {
+    /// Vendetta's own groups being built or removed, and the last failure of each.
+    static OWN: Mutex<Vec<(String, Option<String>)>> = Mutex::new(Vec::new());
+}
 
 /// What the page is built from.
 pub struct Input {

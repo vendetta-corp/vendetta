@@ -37,7 +37,9 @@ enum Shown {
 /// its status, so a new status reads it again: when, and
 /// what it showed.
 type Readings = HashMap<(u32, String, i64), (Instant, Shown)>;
-static READ: Mutex<Option<Readings>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static READ: Mutex<Option<Readings>> = Mutex::new(None);
+}
 
 /// Reads each agent in `pane` as input while the pane shows a prompt its
 /// harness tells of nowhere else.

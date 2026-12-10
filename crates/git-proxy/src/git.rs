@@ -36,7 +36,9 @@ const RELOAD_REFUSED: Duration = Duration::from_secs(300);
 const RELOAD_TEST_ENV: &str = "VENDETTA_TEST_GIT_RELOAD_SECONDS";
 
 fn reload_refused() -> Duration {
-    static RELOAD: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    vendetta_instance::instance_local! {
+        static RELOAD: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    }
     *RELOAD.get_or_init(|| {
         vendetta_instance::var(RELOAD_TEST_ENV)
             .ok()

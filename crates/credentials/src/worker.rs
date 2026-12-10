@@ -31,9 +31,11 @@ const ANSWER_MARGIN: Duration = Duration::from_secs(1);
 /// Each worker socket's `secrets_unavailable`, until when it holds.
 fn unavailable() -> &'static std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Instant>>
 {
-    static UNAVAILABLE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Instant>>,
-    > = std::sync::OnceLock::new();
+    vendetta_instance::instance_local! {
+        static UNAVAILABLE: std::sync::OnceLock<
+            std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Instant>>,
+        > = std::sync::OnceLock::new();
+    }
     UNAVAILABLE.get_or_init(Default::default)
 }
 

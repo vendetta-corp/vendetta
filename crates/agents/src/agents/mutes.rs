@@ -31,7 +31,9 @@ pub fn set(mutes: &mut Mutes, keys: &[String], muted: bool) -> Result<bool> {
     Ok(mutes.len() != before)
 }
 
-static MUTES: Store<Mutes> = Store::new("mutes.json", "mutes.lock", "mutes");
+vendetta_instance::instance_local! {
+    static MUTES: Store<Mutes> = Store::new("mutes.json", "mutes.lock", "mutes");
+}
 
 /// When the saved mutes last changed, as far as the file tells.
 pub fn stamp() -> Option<(SystemTime, u64)> {

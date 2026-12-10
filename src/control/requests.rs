@@ -72,7 +72,9 @@ pub(crate) struct Ticket {
     finished: bool,
 }
 
-static INSTALLED: OnceLock<Arc<Ledger>> = OnceLock::new();
+vendetta_instance::instance_local! {
+    static INSTALLED: OnceLock<Arc<Ledger>> = OnceLock::new();
+}
 
 /// Makes `ledger` the worker's; once per process.
 pub(crate) fn install(ledger: Arc<Ledger>) {

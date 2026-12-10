@@ -94,9 +94,11 @@ pub fn new_id() -> Result<String> {
     ))
 }
 
-static SHARES: Store<Shares> = Store::new("shares.json", "shares.lock", "shares")
-    .max_bytes(1024 * 1024)
-    .pretty();
+vendetta_instance::instance_local! {
+    static SHARES: Store<Shares> = Store::new("shares.json", "shares.lock", "shares")
+        .max_bytes(1024 * 1024)
+        .pretty();
+}
 
 /// Every share, reread only when the file changes. Unreadable is none: a
 /// share that cannot be read lets nobody see anything.

@@ -11,7 +11,9 @@ pub(super) type Key = (u32, String, String);
 /// The most turns kept before exited agents' are dropped.
 const LIMIT: usize = 512;
 
-static TURNS: Mutex<Option<HashMap<Key, i64>>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static TURNS: Mutex<Option<HashMap<Key, i64>>> = Mutex::new(None);
+}
 
 /// When the turn `signal` runs began, while it runs one: not while it runs
 /// only for background work its ended turn left, which says when that ended.

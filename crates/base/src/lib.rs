@@ -22,8 +22,10 @@ pub mod worker_state;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Set in the worker, which reads its plugins' state itself.
-static IN_WORKER: AtomicBool = AtomicBool::new(false);
+vendetta_instance::instance_local! {
+    /// Set in the worker, which reads its plugins' state itself.
+    static IN_WORKER: AtomicBool = AtomicBool::new(false);
+}
 
 /// This process is the worker from now on.
 pub fn serving() {

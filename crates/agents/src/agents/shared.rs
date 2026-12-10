@@ -160,9 +160,11 @@ pub fn down(id: &str, key: &str) -> String {
     }
 }
 
-/// Each store's copy this worker last heard, in the coordinator's form, and
-/// its version: what every change is made from.
-static HEARD: Mutex<BTreeMap<&'static str, (u64, Value)>> = Mutex::new(BTreeMap::new());
+vendetta_instance::instance_local! {
+    /// Each store's copy this worker last heard, in the coordinator's form, and
+    /// its version: what every change is made from.
+    static HEARD: Mutex<BTreeMap<&'static str, (u64, Value)>> = Mutex::new(BTreeMap::new());
+}
 
 fn heard(store: &'static str) -> Option<(u64, Value)> {
     HEARD.lock().unwrap().get(store).cloned()

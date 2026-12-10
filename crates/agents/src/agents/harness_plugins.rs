@@ -54,11 +54,13 @@ struct Registry {
     plugins: Vec<String>,
 }
 
-static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
-    entries: BTreeMap::new(),
-    directory: None,
-    plugins: Vec::new(),
-});
+vendetta_instance::instance_local! {
+    static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
+        entries: BTreeMap::new(),
+        directory: None,
+        plugins: Vec::new(),
+    });
+}
 
 impl Registry {
     /// The entries in their plugins' order.
@@ -68,9 +70,13 @@ impl Registry {
         entries
     }
 }
-/// One `set_harness` at a time, so two plugins never both pass the checks.
-static SETTING: Mutex<()> = Mutex::new(());
-static WORKER: OnceLock<Worker> = OnceLock::new();
+vendetta_instance::instance_local! {
+    /// One `set_harness` at a time, so two plugins never both pass the checks.
+    static SETTING: Mutex<()> = Mutex::new(());
+}
+vendetta_instance::instance_local! {
+    static WORKER: OnceLock<Worker> = OnceLock::new();
+}
 
 struct Worker {
     control: PathBuf,

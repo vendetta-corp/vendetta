@@ -954,7 +954,9 @@ fn attach_panes(
     // something else (an exec renames it): every listing looks at every
     // pane, once for each sandbox.
     type Lines = std::collections::HashMap<u32, (String, Vec<u8>)>;
-    static LINES: std::sync::Mutex<Option<Lines>> = std::sync::Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static LINES: std::sync::Mutex<Option<Lines>> = std::sync::Mutex::new(None);
+    }
     let mut lines = LINES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

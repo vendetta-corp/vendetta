@@ -69,7 +69,9 @@ impl Set {
 /// The tools plugin's latest report: `{skills, mcp}`, each item `{id, name,
 /// description?, transport?, tools?, source, state, reason?}`.
 fn reports() -> &'static Mutex<Option<Value>> {
-    static REPORT: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static REPORT: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
+    }
     REPORT.get_or_init(Mutex::default)
 }
 
@@ -240,7 +242,9 @@ pub fn remote(key: &str) -> Option<(&str, &str)> {
 /// Names a person's or sandbox's own skills or servers already use, as
 /// their worker last said: theirs win.
 fn clashes() -> &'static Mutex<BTreeMap<String, Set>> {
-    static CLASHES: OnceLock<Mutex<BTreeMap<String, Set>>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static CLASHES: OnceLock<Mutex<BTreeMap<String, Set>>> = OnceLock::new();
+    }
     CLASHES.get_or_init(Mutex::default)
 }
 

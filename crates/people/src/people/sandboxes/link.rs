@@ -1212,7 +1212,9 @@ pub struct Links {
     config: Option<PathBuf>,
 }
 
-static LINKS: OnceLock<Arc<Links>> = OnceLock::new();
+vendetta_instance::instance_local! {
+    static LINKS: OnceLock<Arc<Links>> = OnceLock::new();
+}
 
 /// The worker's links, in the worker only.
 /// A branch name a sandbox may claim: plain, as git allows.
@@ -1318,9 +1320,11 @@ type ActivityRead = vendetta_protocol::rpc::activity::Activity;
 /// The most sandbox activity entries waiting for the host's notifications.
 const MAX_ACTIVITY: usize = 256;
 
-/// Sandboxes' activity entries, keys wrapped, waiting to be routed.
-static ACTIVITY: Mutex<Vec<vendetta_protocol::rpc::activity::ActivityEntry>> =
-    Mutex::new(Vec::new());
+vendetta_instance::instance_local! {
+    /// Sandboxes' activity entries, keys wrapped, waiting to be routed.
+    static ACTIVITY: Mutex<Vec<vendetta_protocol::rpc::activity::ActivityEntry>> =
+        Mutex::new(Vec::new());
+}
 
 /// The sandboxes' activity entries read since the last call, oldest first:
 /// what their agents did, for the host to route as it routes its own.

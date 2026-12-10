@@ -182,7 +182,9 @@ struct Registry {
 }
 
 fn registry() -> &'static Mutex<Registry> {
-    static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+    vendetta_instance::instance_local! {
+        static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+    }
     REGISTRY.get_or_init(|| {
         Mutex::new(Registry {
             plugins: BTreeMap::new(),

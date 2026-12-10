@@ -130,7 +130,9 @@ pub(crate) fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
 /// call, said in the worker's log; none the first time, which only marks
 /// where the file ends.
 pub(crate) fn forward_failures() {
-    static READ: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static READ: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
+    }
     let path = vendetta_protocol::state_directory().join(native::FAILURES);
     let mut read = READ.lock().unwrap();
     for line in new_failures(&path, &mut read) {

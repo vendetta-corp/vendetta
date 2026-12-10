@@ -44,7 +44,9 @@ pub fn build_info() -> vendetta_protocol::BuildInfo {
 
 /// This executable's build: a hash of the file it runs from, read once.
 pub fn build() -> &'static str {
-    static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    vendetta_instance::instance_local! {
+        static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    }
     BUILD.get_or_init(|| build_of(&crate::people::admin::jobs::own_program()))
 }
 
@@ -65,7 +67,9 @@ pub(crate) fn installed_build() -> String {
 /// modification time changes.
 fn build_at(path: &std::path::Path) -> String {
     type Cached = Option<(std::path::PathBuf, (u64, i64, i64), String)>;
-    static CACHE: std::sync::Mutex<Cached> = std::sync::Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static CACHE: std::sync::Mutex<Cached> = std::sync::Mutex::new(None);
+    }
     let Ok(key) = crate::people::sandboxes::cli::binary_key(path) else {
         return String::new();
     };

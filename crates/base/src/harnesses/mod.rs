@@ -94,15 +94,19 @@ pub fn all() -> &'static [Harness] {
     &HARNESSES
 }
 
-/// Every harness whose agents are identified: those in this process, then
-/// those plugins declared, running or kept. Rebuilt only when a plugin's
-/// declaration changes, so a scan reads it without building anything.
-static KNOWN: LazyLock<RwLock<Arc<[&'static Harness]>>> =
-    LazyLock::new(|| RwLock::new(HARNESSES.iter().collect()));
+vendetta_instance::instance_local! {
+    /// Every harness whose agents are identified: those in this process, then
+    /// those plugins declared, running or kept. Rebuilt only when a plugin's
+    /// declaration changes, so a scan reads it without building anything.
+    static KNOWN: LazyLock<RwLock<Arc<[&'static Harness]>>> =
+        LazyLock::new(|| RwLock::new(HARNESSES.iter().collect()));
+}
 
-/// A plugin-declared harness, kept for the worker's life while its
-/// declaration stays the same: what a scan holds stays valid after a change.
-static DECLARED: Mutex<Vec<&'static Harness>> = Mutex::new(Vec::new());
+vendetta_instance::instance_local! {
+    /// A plugin-declared harness, kept for the worker's life while its
+    /// declaration stays the same: what a scan holds stays valid after a change.
+    static DECLARED: Mutex<Vec<&'static Harness>> = Mutex::new(Vec::new());
+}
 
 /// What core asks of a harness a plugin serves: its declaration alone, every
 /// other answer the contract's default.
@@ -123,9 +127,11 @@ impl Plugin for Declared {
 /// The command the worker's config runs each harness through, by id.
 type Commands = BTreeMap<String, Vec<String>>;
 
-/// What was last declared and configured: the plugins' declarations, and
-/// the commands.
-static CURRENT: Mutex<(Vec<Declaration>, Commands)> = Mutex::new((Vec::new(), BTreeMap::new()));
+vendetta_instance::instance_local! {
+    /// What was last declared and configured: the plugins' declarations, and
+    /// the commands.
+    static CURRENT: Mutex<(Vec<Declaration>, Commands)> = Mutex::new((Vec::new(), BTreeMap::new()));
+}
 
 /// The harnesses plugins declare now, after those of this process.
 pub fn declared(declarations: Vec<Declaration>) {

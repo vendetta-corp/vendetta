@@ -135,9 +135,11 @@ struct Flight {
     done: Condvar,
 }
 
-/// Loads in progress, by command and environment.
-static FLIGHTS: LazyLock<Mutex<HashMap<Vec<String>, Arc<Flight>>>> =
-    LazyLock::new(Default::default);
+vendetta_instance::instance_local! {
+    /// Loads in progress, by command and environment.
+    static FLIGHTS: LazyLock<Mutex<HashMap<Vec<String>, Arc<Flight>>>> =
+        LazyLock::new(Default::default);
+}
 
 /// Publishes the leader's result and ends its flight, even on unwinding.
 struct Landing<'a> {

@@ -79,8 +79,10 @@ pub const WINDOW_NAME: &str = "s/\t/ /:window_name";
 /// Each socket's server identity, with the PID and start of the process it
 /// names, so asking again while that process serves needs no tmux launch.
 type Serving = (u32, String);
-static IDENTITIES: LazyLock<Mutex<HashMap<PathBuf, (Serving, String)>>> =
-    LazyLock::new(Mutex::default);
+vendetta_instance::instance_local! {
+    static IDENTITIES: LazyLock<Mutex<HashMap<PathBuf, (Serving, String)>>> =
+        LazyLock::new(Mutex::default);
+}
 
 #[derive(Clone)]
 pub struct Tmux {

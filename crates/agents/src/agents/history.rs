@@ -147,8 +147,10 @@ type Journal = std::sync::Arc<Vec<Entry>>;
 /// A file's device, inode, length, and modification time.
 type Stamp = (u64, u64, u64, i64, i64);
 
-static JOURNALS: std::sync::Mutex<Option<std::collections::HashMap<PathBuf, (Stamp, Journal)>>> =
-    std::sync::Mutex::new(None);
+vendetta_instance::instance_local! {
+    static JOURNALS: std::sync::Mutex<Option<std::collections::HashMap<PathBuf, (Stamp, Journal)>>> =
+        std::sync::Mutex::new(None);
+}
 
 impl Journals {
     /// Each journal's entries, parsed again only when its file changed. A
@@ -200,8 +202,10 @@ struct Recovered {
 /// The provider, conversation, and transcript a hint resolves to.
 type RecoveredKey = (&'static str, String, PathBuf);
 
-static RECOVERED: std::sync::Mutex<Option<std::collections::HashMap<RecoveredKey, Recovered>>> =
-    std::sync::Mutex::new(None);
+vendetta_instance::instance_local! {
+    static RECOVERED: std::sync::Mutex<Option<std::collections::HashMap<RecoveredKey, Recovered>>> =
+        std::sync::Mutex::new(None);
+}
 
 impl Recovered {
     /// The key and the file's stamp for a hint that names a file now.
@@ -245,8 +249,10 @@ pub fn process_exited(pid: u32, start: &str) -> bool {
     // A process proven gone stays gone: a later one with its pid starts at
     // another time. Remembered, the journals and deletion requests of every
     // exited process, read on each listing, cost no /proc reads.
-    static EXITED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(u32, String)>>> =
-        std::sync::LazyLock::new(Default::default);
+    vendetta_instance::instance_local! {
+        static EXITED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(u32, String)>>> =
+            std::sync::LazyLock::new(Default::default);
+    }
     const REMEMBERED: usize = 1 << 16;
     let exited = || {
         EXITED
@@ -339,7 +345,9 @@ fn shown_at(signal: &HookRecord, socket: Option<PathBuf>) -> Option<vendetta_ter
         (u32, String),
         (std::time::Instant, Option<vendetta_terminal::Placement>),
     >;
-    static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    }
     let key = (signal.pid, signal.process_start.clone());
     let now = std::time::Instant::now();
     if let Some((asked, shown)) = KEPT
@@ -686,8 +694,10 @@ fn append_entry(dir: &Path, source: &str, entry: &Entry) -> Result<Appended> {
 /// journal already holds this same observation: a listing reads, and only
 /// writes, locks, and parses journals when something changed.
 fn observe(dir: &Path, observation: &Entry) {
-    static RECORDED: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
-        std::sync::Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static RECORDED: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
+            std::sync::Mutex::new(None);
+    }
     let name = format!(
         "observed-{}-{}-{}",
         observation.provider, observation.pid, observation.process_start

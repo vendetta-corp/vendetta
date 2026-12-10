@@ -86,8 +86,12 @@ struct Cache {
 
 type Publish = Box<dyn Fn(&Event) + Send + Sync>;
 
-static PUBLISH: OnceLock<Publish> = OnceLock::new();
-static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+vendetta_instance::instance_local! {
+    static PUBLISH: OnceLock<Publish> = OnceLock::new();
+}
+vendetta_instance::instance_local! {
+    static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+}
 
 /// How the worker announces a changed record; set once it serves.
 pub fn install(publish: Publish) {
@@ -895,7 +899,9 @@ pub fn shown_name(cwd: &str) -> Option<String> {
 /// Each record's name by its id, read again at most every two seconds: what
 /// a sandbox's wrapped entries show as their `project`.
 pub fn name_of(id: &str) -> Option<String> {
-    static NAMES: Mutex<Option<(HashMap<String, String>, Instant)>> = Mutex::new(None);
+    vendetta_instance::instance_local! {
+        static NAMES: Mutex<Option<(HashMap<String, String>, Instant)>> = Mutex::new(None);
+    }
     let mut names = NAMES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1176,7 +1182,9 @@ pub(crate) fn share_bindings(id: &str, agents: Vec<serde_json::Value>) -> Result
     Ok(())
 }
 
-static WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+vendetta_instance::instance_local! {
+    static WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+}
 
 /// Asks for a sync at the link's next pass: this worker's records changed,
 /// the coordinator's did, or the link came up.
@@ -1316,7 +1324,9 @@ fn update_in(dir: &Path, change: impl FnOnce(&mut Saved) -> bool) -> Result<Save
 /// The saved projects, parsed again only when the file changes: listings
 /// locate every cwd they show here.
 fn read(dir: &Path) -> Result<Saved> {
-    static SAVED: vendetta_protocol::StateCache<Saved> = vendetta_protocol::StateCache::new();
+    vendetta_instance::instance_local! {
+        static SAVED: vendetta_protocol::StateCache<Saved> = vendetta_protocol::StateCache::new();
+    }
     SAVED.load(
         dir,
         FILE,

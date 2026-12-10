@@ -231,9 +231,11 @@ impl Config {
     }
 }
 
-/// The config file the worker runs with, as its command line chose it: set
-/// at start and on each reload; none for the default location.
-static RUNNING: Live<Option<PathBuf>> = Live::new();
+vendetta_instance::instance_local! {
+    /// The config file the worker runs with, as its command line chose it: set
+    /// at start and on each reload; none for the default location.
+    static RUNNING: Live<Option<PathBuf>> = Live::new();
+}
 
 pub fn set_running(path: Option<PathBuf>) {
     RUNNING.set(path);
