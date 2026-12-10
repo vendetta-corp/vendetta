@@ -103,9 +103,9 @@ tier = "nightly"
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
 
 [[test]]
-run = "cargo nextest run --locked -p vendetta --test agents_docs"
-paths = ["**/AGENTS.md", "docs/dev/*.md", "tests/map.toml", "tests/run.py", "tests/agents_docs.rs"]
-note = "The instruction files' size caps and the map's coverage (tests/agents_docs.rs)."
+run = "python3 tests/agents_docs.py"
+paths = ["**/AGENTS.md", "docs/dev/*.md", "tests/map.toml", "tests/run.py", "tests/agents_docs.py"]
+note = "The instruction files' size caps and the map's coverage; builds nothing."
 
 [[test]]
 run = "cargo nextest run -p vendetta-instance"
