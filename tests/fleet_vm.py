@@ -1,36 +1,51 @@
 #!/usr/bin/env python3
-"""A fresh host joins the fleet and runs agents: a throwaway VM, end to end.
+"""A new person installs Vendetta on a fresh host, which then joins the fleet, runs agents and
+a remote sandbox, and uninstalls: a throwaway VM, end to end.
 
 The VM is a Debian cloud image this test boots as the user with qemu/KVM
 (user-mode network: the VM reaches this host's loopback at 10.0.2.2), its
-own host and client keys, and a user `owner` made fresh each run. On this
-host run, all owned: a coordinator with the real Claude proxy (a synthetic
-login, a no-refresh stand-in `claude`, and a loopback stand-in model as its
-upstream), git proxy (a stand-in git host and a synthetic token), and tools
-gateway (a stand-in MCP server), and a worker `arch` that joins it. Never the
-owner's logins: nothing of theirs reaches the VM.
+own host and client keys, a user `owner` made fresh each run, and `admin`, its
+sudoer, set up as docs/sandboxes.md says a remote is (rootless Podman, linger,
+podman-restart.service). On this host run, all owned: a coordinator with the real
+Claude proxy (a synthetic login, a no-refresh stand-in `claude`, and a loopback
+stand-in model as its upstream), git proxy (a stand-in git host and a synthetic
+token), and tools gateway (a stand-in MCP server), a worker `arch` that joins it,
+and a worker of its own with a Claude proxy on a synthetic login whose sandbox
+remote is `admin`. Never the owner's logins: nothing of theirs reaches the VM.
 
 In the VM, as `owner`, with Claude Code's binary copied in, and a PATH that
 has its system tools made macOS's (no `timeout`, `nproc`, `setsid`, `flock`,
 `tac`, `sha256sum`; `dd`, `chmod`, `sed -i`, `stat`, `date`, `install`, `cp`,
 `mv`, `readlink`, `grep`, `xargs`, `base64`, `mktemp`, `head` refusing their
-GNU-only forms, each refusal logged), by PATH and by /usr/bin path alike: clone main, `bash install.sh` as docs/install.md says (any
-error fails), the worker's unit enabled as docs/notifications.md says, up again
-after a reboot, `coordinator join`, `[claude] login = "coordinator"`. Then:
+GNU-only forms, each refusal logged), by PATH and by /usr/bin path alike: clone main
+and, at a terminal, `bash install.sh` as docs/install.md says, building from nothing:
+Enter at the plugin picker, yes to the worker's service. Then: exactly the defaults
+installed (tmux detected, Kitty not), the record, the worker running; `vendetta plugin
+install` building a group (and what it needs), `remove` and `uninstall` taking only the
+group named; a rerun keeping the choice; `install.sh --all` (any error fails); the
+worker's unit as docs/notifications.md says, up again after a reboot. A sandbox project
+added on the VM with `--host`, its agent answering through the link, back by itself
+after a reboot, named unreachable while the VM is off and working once it is back, and
+emptied by remove --purge. Then `coordinator join`, `[claude] login = "coordinator"`:
 agents created into a new and an existing tmux session, and from `arch` with
 `--place vm`; the VM a place in `arch`'s project listing and in its fleet
 Resources; a prompt answered through the coordinator's Claude proxy; git through
 the git proxy with no token in the VM; a coordinator MCP tool called through
 the tools gateway; `agent restart`; the Mod removed with one `rm` and
-reinstalled. Every macOS-shim refusal fails the run.
+reinstalled; `install.sh --uninstall` leaving only the config and chats and the
+owner's own hooks, and `--purge` those too. Every macOS-shim refusal fails the run.
 
-The VM's packages, Rust toolchain, and cargo target live on a cache disk kept
-between runs (~/.cache/vendetta-tests/fleet-vm-cache.qcow2), so only the first
-run builds everything. Skipped without /dev/kvm, qemu, or xorriso.
+The VM's packages and Rust toolchain live on a cache disk kept between runs
+(~/.cache/vendetta-tests/fleet-vm-cache.qcow2); Vendetta builds from nothing each run.
+Skipped without /dev/kvm, qemu, or xorriso.
 
-Usage: tests/fleet_vm.py [--keep] [--no-shim]
+With --release TAG, the install part alone, from GitHub release TAG, as vendetta.sh/install.sh
+does (integrations/get.sh, at a terminal), with no Rust in the VM: plugins are downloaded.
+
+Usage: tests/fleet_vm.py [--keep] [--no-shim] [--runtime docker|podman] [--release TAG]
   --keep     keep everything running at the end until SCRATCH/done exists, and the folder
   --no-shim  run with the VM's own GNU tools
+  --runtime  this host's runtime for the sandbox image (docker by default)
 """
 import argparse
 import contextlib
@@ -47,13 +62,15 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import git_proxy as forge  # noqa: E402
 import owned_worker  # noqa: E402
 from fixtures import anthropic_model as model, build, git_env, waiting  # noqa: E402
-from sandboxes_vm import base_image, free_port  # noqa: E402
+from fixtures.waiting import free_port  # noqa: E402
 import claude_proxy as proxy  # noqa: E402
+import sandboxes as boxes  # noqa: E402
 import coordinator as fleet  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,8 +85,20 @@ BUILD_S = int(os.environ.get('VENDETTA_TEST_VM_BUILD_MS', '5400000')) / 1000
 CPUS = os.environ.get('VENDETTA_TEST_VM_CPUS', '8')
 MEMORY = os.environ.get('VENDETTA_TEST_VM_MEMORY', '10240')
 CACHE = Path.home() / '.cache/vendetta-tests/fleet-vm-cache.qcow2'
+# What docs/sandboxes.md says a remote needs, for `admin`'s sandbox, among them.
 PACKAGES = ['git', 'tmux', 'build-essential', 'pkg-config', 'clang', 'libasound2-dev', 'libpipewire-0.3-dev',
-            'curl', 'ca-certificates', 'python3', 'dbus-user-session']
+            'curl', 'ca-certificates', 'python3', 'dbus-user-session', 'podman', 'uidmap', 'passt',
+            'fuse-overlayfs', 'catatonit']
+IMAGE_URL = 'https://cloud.debian.org/images/cloud/trixie/latest'
+IMAGE_NAME = 'debian-13-genericcloud-amd64.qcow2'
+PATH = 'PATH=$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin'
+# ssh -t passes on this terminal's TERM: the VM's is a plain one, so Kitty is never found.
+TERMINAL = 'export TERM=xterm-256color'
+CORE = ['vendetta', 'vendetta-harness-codex', 'vendetta-harness-claude', 'vendetta-harness-agy',
+        'vendetta-harness-opencode', 'vendetta-harness-omp', 'vendetta-desktop-alerts', 'vendetta-scopes',
+        'vendetta-diff', 'vendetta-apps', 'vendetta-resources', 'vendetta-master-autostart']
+DEFAULTS = ['vendetta-app', 'vendetta-telegram', 'vendetta-tui', 'vendetta-dashboard', 'vendetta-speech',
+            'vendetta-dictation', 'vendetta-shortcuts', 'vendetta-terminal-tmux']
 
 # The VM's own tools made macOS's, run as root once it is provisioned, so a caller naming
 # /usr/bin/timeout meets them as well as one going by PATH (Debian's /bin is /usr/bin): a
@@ -152,6 +181,27 @@ done
 '''
 
 
+def base_image():
+    """The cached cloud image, fetched and checked once; VENDETTA_TEST_VM_IMAGE names another."""
+    named = os.environ.get('VENDETTA_TEST_VM_IMAGE')
+    if named:
+        return Path(named)
+    cache = Path.home() / '.cache/vendetta-tests'
+    image = cache / IMAGE_NAME
+    if image.is_file():
+        return image
+    cache.mkdir(parents=True, exist_ok=True)
+    sums = urllib.request.urlopen(f'{IMAGE_URL}/SHA512SUMS', timeout=60).read().decode()
+    expected = next(line.split()[0] for line in sums.splitlines() if line.endswith(IMAGE_NAME))
+    partial = image.with_suffix('.part')
+    with urllib.request.urlopen(f'{IMAGE_URL}/{IMAGE_NAME}', timeout=60) as source, open(partial, 'wb') as out:
+        shutil.copyfileobj(source, out)
+    digest = run(['sha512sum', str(partial)]).stdout.split()[0]
+    assert digest == expected, f'{IMAGE_NAME} does not match its checksum'
+    partial.rename(image)
+    return image
+
+
 def run(command, check=True, timeout=120, **options):
     done = subprocess.run(command, capture_output=True, text=True, timeout=timeout,
                           stdin=options.pop('stdin', subprocess.DEVNULL), **options)
@@ -169,7 +219,7 @@ class Vm:
         for key in ('host_key', 'client_key'):
             run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(root / key)])
         run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', str(base_image()),
-             str(root / 'disk.qcow2'), '16G'])
+             str(root / 'disk.qcow2'), '32G'])
         if not CACHE.exists():
             CACHE.parent.mkdir(parents=True, exist_ok=True)
             run(['qemu-img', 'create', '-q', '-f', 'qcow2', str(CACHE), '40G'])
@@ -201,6 +251,9 @@ class Vm:
             # The owner's toolchain and target outlive the VM; the owner never sees /cache.
             '  - mkdir -p /cache/owner && chown owner:owner /cache/owner',
             '  - loginctl enable-linger owner',
+            # `admin` the sandbox remote, as docs/sandboxes.md sets one up.
+            '  - loginctl enable-linger admin',
+            '  - [systemctl, --global, enable, podman-restart.service]',
             '  - touch /run/vm-ready',
             '',
         ])
@@ -263,6 +316,13 @@ class Vm:
         self.ssh('sudo systemctl reboot', user='admin', check=False)
         waiting.wait(lambda: not self.up(), 'the VM did not go down', timeout=120, every=1)
         waiting.wait(self.up, 'the VM did not come back', timeout=BOOT_S, every=2)
+
+    def power_cut(self):
+        """The VM gone at once, as a remote that loses power; its cache disk flushed first."""
+        self.ssh('sync', user='admin', check=False, timeout=30)
+        pid = int((self.root / 'qemu.pid').read_text())
+        os.kill(pid, 15)
+        waiting.wait(lambda: not Path(f'/proc/{pid}').exists(), 'qemu did not exit', timeout=60)
 
     def kill(self):
         # The cache disk outlives the VM: flushed and unmounted first, so the next run reads it whole.
@@ -337,10 +397,235 @@ class Model:
             return any(needle in request['last'] for request in self.requests)
 
 
+def install(vm, scratch, release):
+    """As a new person at a terminal: install.sh, its plugins added and removed, and a rerun.
+    Returns the installer and the install.sh it leaves behind."""
+    installer = f'VENDETTA_VERSION={release} bash ~/get.sh' if release else 'bash install.sh'
+    script = 'bash ~/.local/share/vendetta/kit/install.sh' if release else 'bash install.sh'
+    how = f'release {release}' if release else 'from nothing'
+
+    def sh(command, check=True, timeout=120, tty=False, input=None):
+        return vm.ssh(f'{PATH}; {TERMINAL}; cd ~/vendetta && {command}', check=check, timeout=timeout, tty=tty,
+                      input=input)
+
+    def binaries():
+        return set(sh('ls ~/.local/bin').stdout.split())
+
+    # At a terminal: Enter keeps the picked plugins, then yes to the worker's service.
+    started = time.monotonic()
+    installed = sh(installer, tty=True, input='\ny\n', timeout=BUILD_S, check=False)
+    took = time.monotonic() - started
+    (scratch / 'install.log').write_text(installed.stdout)
+    assert installed.returncode == 0, f'install.sh failed:\n{installed.stdout[-6000:]}'
+    out = installed.stdout
+    assert 'Installed Vendetta with: app, telegram, tui, overview, speech, dictation, tmux' in out, out[-3000:]
+    have = binaries()
+    missing = [name for name in CORE + DEFAULTS if name not in have]
+    assert not missing, f'not installed: {missing}'
+    extra = sorted(name for name in have if name.startswith('vendetta') and name not in CORE + DEFAULTS
+                   and name != 'vt')
+    assert not extra, f'installed though not picked: {extra}'
+    record = sh('cat ~/.config/vendetta/install.toml').stdout
+    assert 'plugins = "app,telegram,tui,overview,speech,dictation,tmux"' in record, record
+    print(f'PASS {installer} at a terminal installed the defaults in {took:.0f} s, {how}: '
+          f'tmux found, Kitty not, {len(CORE + DEFAULTS)} binaries')
+
+    waiting.wait(lambda: sh('systemctl --user is-active vendetta-notify.service', check=False)
+                 .stdout.strip() == 'active',
+                 lambda: 'the worker\'s service is not running:\n' + sh(
+                     'journalctl --user -u vendetta-notify -n 60 --no-pager -o cat', check=False).stdout,
+                 timeout=60)
+    waiting.wait(lambda: sh('vendetta agent list', check=False).returncode == 0,
+                 'the worker never answered', timeout=60)
+    print('PASS the worker runs as its service and answers')
+
+    # Adding a group builds it from the checkout; one that needs another adds that too.
+    added = sh('vendetta plugin install discord --yes', timeout=BUILD_S, check=False)
+    assert added.returncode == 0, f'plugin install discord:\n{added.stdout}\n{added.stderr}'
+    assert 'vendetta-discord' in binaries()
+    assert 'discord' in sh('cat ~/.config/vendetta/install.toml').stdout
+    print(f'PASS vendetta plugin install discord installs it ({how})')
+
+    # Removing takes only the group named; one another installed group needs is refused.
+    refused = sh('vendetta plugin remove speech --yes', check=False)
+    assert refused.returncode != 0 and 'dictation needs speech' in refused.stderr, refused.stderr
+    sh('vendetta plugin remove dictation --yes')
+    have = binaries()
+    assert 'vendetta-dictation' not in have and 'vendetta-shortcuts' not in have, have
+    assert 'vendetta-speech' in have, have
+    sh('vendetta plugin uninstall speech --yes')
+    assert 'vendetta-speech' not in binaries()
+    back = sh('vendetta plugin install dictation --yes', timeout=BUILD_S, check=False)
+    assert back.returncode == 0, f'plugin install dictation:\n{back.stdout}\n{back.stderr}'
+    have = binaries()
+    assert {'vendetta-dictation', 'vendetta-shortcuts', 'vendetta-speech'} <= have, have
+    sh('vendetta plugin uninstall discord --yes')
+    assert 'vendetta-discord' not in binaries()
+    print('PASS remove and uninstall take only the group named; reinstalling dictation brings speech back')
+
+    # A rerun keeps the last choice.
+    rerun = sh(f'{installer} --yes', timeout=BUILD_S, check=False)
+    assert rerun.returncode == 0, f'rerun:\n{rerun.stdout[-3000:]}\n{rerun.stderr[-3000:]}'
+    assert 'Installed Vendetta with: app, telegram, tui, overview, speech, dictation, tmux' in rerun.stdout, \
+        rerun.stdout[-2000:]
+    assert set(CORE + DEFAULTS) <= binaries()
+    print('PASS a rerun of install.sh keeps the last choice')
+    return installer, script
+
+
+OWNERS_HOOK = '''python3 - <<'EOF'
+import json, pathlib
+path = pathlib.Path.home() / '.codex/hooks.json'
+value = json.loads(path.read_text())
+value['hooks'].setdefault('Stop', []).append({'hooks': [{'type': 'command', 'command': 'echo owners-own'}]})
+path.write_text(json.dumps(value))
+EOF'''
+
+
+def uninstall(vm, installer, script, release):
+    """install.sh --uninstall: Vendetta's pieces go, the owner's own hooks, config, and chats
+    stay; --purge takes the rest."""
+    def sh(command, check=True, timeout=120):
+        return vm.ssh(f'{PATH}; {TERMINAL}; cd ~/vendetta && {command}', check=check, timeout=timeout)
+    sh(OWNERS_HOOK)
+    removed = sh(f'{script} --uninstall --yes', check=False, timeout=180)
+    assert removed.returncode == 0, f'install.sh --uninstall failed:\n{removed.stdout}\n{removed.stderr}'
+    left = [name for name in sh('ls ~/.local/bin').stdout.split() if name.startswith('vendetta') or name == 'vt']
+    assert not left, f'install.sh --uninstall left {left}\n{removed.stdout}'
+    left = sh('ls -d ~/.config/systemd/user/vendetta* ~/.claude/skills/vendetta ~/.agents/skills/vendetta* '
+              '~/.omp/agent/extensions/vendetta.ts ~/.config/opencode/plugins/vendetta.ts '
+              '~/.local/share/applications/vendetta-open.desktop ~/.local/share/vendetta/web '
+              '~/.local/share/vendetta/kit ~/.config/vendetta/install.toml 2>/dev/null; true').stdout.split()
+    assert not left, f'install.sh --uninstall left {left}\n{removed.stdout}'
+    hooks = sh('cat ~/.codex/hooks.json').stdout
+    assert 'owners-own' in hooks and "' hook" not in hooks, hooks
+    active = sh('systemctl --user is-active vendetta-notify.service', check=False).stdout.strip()
+    assert active != 'active', active
+    sh('test -f ~/.config/vendetta/config.toml && test -d ~/.local/state/vendetta')
+    if release:
+        # The kit went with the first uninstall: the purge runs from a fresh copy.
+        purged = sh(f'{installer} --uninstall --purge --yes', check=False, timeout=300)
+    else:
+        purged = sh('bash install.sh --uninstall --purge --yes', check=False, timeout=120)
+    assert purged.returncode == 0, f'install.sh --uninstall --purge failed:\n{purged.stdout}\n{purged.stderr}'
+    sh('! test -e ~/.config/vendetta && ! test -e ~/.local/state/vendetta && ! test -e ~/.local/share/vendetta')
+    print('PASS install.sh --uninstall takes out Vendetta and keeps the owner\'s hooks, config, and chats; '
+          '--purge the rest')
+
+
+def remote_sandbox(vm, folder, runtime_dir, env, runtime, reboot):
+    """A sandbox project on the VM, `admin` its remote, made over SSH by a host worker of its own:
+    its agent answers through the link, it comes back by itself after `reboot()`, reads
+    unreachable while the VM is off and works once it is back, and remove --purge empties the VM."""
+    prefix = f'vendetta-test-{os.getpid()}-'
+    name = 'boxed'
+    container = prefix + name
+    folder.mkdir()
+    runtime_dir.mkdir(mode=0o700)
+    env = {**env, 'XDG_STATE_HOME': str(folder / 'state'), 'XDG_CONFIG_HOME': str(folder / 'config'),
+           'XDG_RUNTIME_DIR': str(runtime_dir)}
+    tmux_socket = runtime_dir / 'tmux.sock'
+    relay_socket = runtime_dir / 'relay.sock'
+    (folder / 'relay.py').write_text(boxes.RELAY)
+    config = folder / 'config.toml'
+    repo = folder / name
+    cli = [str(boxes.BINARY), '--config', str(config), 'sandbox']
+    model, proxy_table = boxes.proxy_fixture(folder)
+    tag = None
+    try:
+        config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + f'''
+[sandboxes]
+runtime = "{runtime}"
+image = "{prefix}sandbox"
+registry = ""
+prefix = "{prefix}"
+memory = "1g"
+
+[hosts.lab]
+ssh = "admin"
+ssh_config = "{vm.config}"
+runtime = "podman"
+
+[plugins.relay]
+command = ["{sys.executable}", "{folder / 'relay.py'}"]
+listen = "{relay_socket}"
+''')
+        quiet = git_env.clean({'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null',
+                               'PATH': os.environ['PATH'], 'LANG': 'C.UTF-8'})
+        run(['git', 'init', '-q', '-b', 'main', str(repo)], env=quiet)
+        run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
+             '--allow-empty', '-m', 'init'], env=quiet)
+        run([*cli, 'image', 'build', '--local'], env=env, timeout=900)
+        tag = json.loads((folder / 'state/vendetta/sandboxes/image.json').read_text())['tag']
+        run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', 'home', 'sleep 3600'],
+            env=env)
+        with owned_worker.worker(boxes.BINARY, tmux_socket, config, env, folder.parent / 'sandbox-worker.log'):
+            control = boxes.Owner(relay_socket)
+            # The VM's first container of the image maps the image's files first: no timeout.
+            started = time.monotonic()
+            run([*cli, 'project', 'add', '--existing', str(repo), '--host', 'lab'], env=env, timeout=1200)
+            print(f'PASS project add --host makes the sandbox on the VM in one run '
+                  f'({time.monotonic() - started:.0f} s, its first container included)')
+
+            def listed():
+                return next((m for m in control.call('list_sandboxes')['sandboxes'] if m['name'] == name), {})
+            waiting.wait(lambda: listed().get('state') == 'running',
+                         lambda: f'the VM\'s sandbox did not link: {listed()}', timeout=90)
+            used = set()
+
+            def ask(text):
+                """Asks the newest agent: one started before the VM went keeps its last state a while."""
+                agent = waiting.wait(lambda: next((a for a in boxes.sandbox_agents(control)
+                                                   if a['state'] == 'idle' and a['process_key'] not in used), None),
+                                     'the VM\'s sandbox agent did not idle', timeout=180)
+                used.add(agent['process_key'])
+                cursor = control.call('read_agent_messages', {'id': agent['id']})['cursor']
+                control.call('send_message', {'id': agent['id'], 'text': text})
+                waiting.wait(lambda: any('SYNTHETIC REPLY' in m.get('text', '') for m in control.call(
+                    'read_agent_messages', {'id': agent['id'], 'cursor': cursor})['messages']),
+                    'the VM\'s sandbox agent did not reply', timeout=120)
+
+            control.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
+            ask('hello vm')
+            assert 'auth-prefix Bearer sk-ant-' in (folder / 'model.log').read_text()
+            print('PASS an agent in the VM\'s sandbox answers through the Claude proxy, carried by the link')
+
+            reboot()
+            waiting.wait(lambda: listed().get('state') == 'running',
+                         lambda: f'the sandbox was not back after a reboot: {listed()}', timeout=120)
+            print('PASS the VM reboots and its sandbox comes back by itself')
+
+            vm.power_cut()
+            waiting.wait(lambda: listed().get('state') not in (None, 'running'),
+                         lambda: f'the sandbox did not read unreachable: {listed()}', timeout=120)
+            status = run([*cli, 'status', name], env=env, check=False).stdout
+            assert 'The host admin cannot be reached over SSH' in status and 'image unknown' in status, status
+            vm.start()
+            waiting.wait(vm.up, 'the VM did not boot again', timeout=BOOT_S, every=2)
+            waiting.wait(lambda: listed().get('state') == 'running',
+                         lambda: f'the sandbox did not link once the VM was back: {listed()}', timeout=120)
+            control.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
+            ask('back again')
+            print('PASS the VM gone is named unreachable, and its sandbox works once it is back')
+
+            run([*cli, 'remove', name, '--purge', '--force'], env=env, timeout=300)
+            assert vm.ssh(f'podman container inspect {container}', user='admin', check=False).returncode != 0
+            volumes = vm.ssh('podman volume ls --format "{{.Name}}"', user='admin').stdout.split()
+            assert not [volume for volume in volumes if volume.startswith(prefix)], volumes
+            print('PASS remove --purge empties the VM')
+    finally:
+        model.kill()
+        run(['tmux', '-S', str(tmux_socket), 'kill-server'], check=False)
+        if tag:
+            run([runtime, 'image', 'rm', '--force', tag], check=False)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--keep', action='store_true')
     parser.add_argument('--no-shim', action='store_true')
+    parser.add_argument('--runtime', choices=['docker', 'podman'], default='docker')
+    parser.add_argument('--release', help='install GitHub release TAG in place of building main, and stop there')
     options = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)
     if not os.access('/dev/kvm', os.R_OK | os.W_OK) or not shutil.which('qemu-system-x86_64') \
@@ -350,7 +635,16 @@ def main():
     for name in ('vendetta', *PLUGINS):
         assert (build.BIN / name).is_file(), f'Build the test binaries first: {build.BUILD}'
     claude = shutil.which('claude')
-    assert claude, 'Claude Code must be installed here: its binary is copied into the VM'
+    if not options.release:
+        assert claude, 'Claude Code must be installed here: its binary is copied into the VM'
+        assert boxes.BINARY.is_file() and boxes.BINARY.with_name('vendetta-provision-ssh').is_file(), \
+            f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {boxes.BINARY}'
+        assert shutil.which(options.runtime), f'{options.runtime} builds the sandbox image here'
+    # The commit tested, read at the start: what changes while the VM boots is not in it.
+    # This checkout's HEAD when clean, else main.
+    clean = not run(['git', '-C', str(ROOT), 'status', '--porcelain']).stdout.strip()
+    commit = run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD' if clean else 'main']).stdout.strip()
+    print(f'testing {commit[:12]}')
     # Short: a worker's state folder names native bridges' sockets.
     scratch = Path(tempfile.mkdtemp(prefix='vfm', dir='/tmp'))
     runtime = Path(tempfile.mkdtemp(prefix='vfv-', dir='/tmp'))
@@ -460,36 +754,49 @@ credentials = "{home / 'no-credentials.json'}"
         started = time.monotonic()
         vm = Vm(vm_root)
         print(f'PASS the VM booted and provisioned in {time.monotonic() - started:.0f} s')
-        vm.ssh('mkdir -p /cache/owner/cargo /cache/owner/rustup /cache/owner/target ~/.local/bin '
-               '&& ln -sfn /cache/owner/cargo ~/.cargo && ln -sfn /cache/owner/rustup ~/.rustup')
-        vm.ssh('test -x ~/.cargo/bin/cargo || (curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal)',
-               timeout=900)
-        vm.ssh('sync')
+        vm.ssh('mkdir -p ~/.local/bin')
+        if options.release:
+            vm.copy(ROOT / 'integrations/get.sh', 'get.sh')
+            vm.ssh('mkdir -p ~/vendetta')
+        else:
+            # The toolchain alone outlives the VM; the build starts from nothing.
+            vm.ssh('mkdir -p /cache/owner/cargo /cache/owner/rustup && rm -rf /cache/owner/cargo/registry '
+                   '/cache/owner/target && ln -sfn /cache/owner/cargo ~/.cargo && ln -sfn /cache/owner/rustup ~/.rustup')
+            vm.ssh('test -x ~/.cargo/bin/cargo || (curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal)',
+                   timeout=900)
+            vm.ssh('sync')
+            # main, as a clone. A bundle takes refs: one of this run's own names the commit while it is made.
+            bundle = scratch / 'main.bundle'
+            ref = f'refs/fleet-vm/{os.getpid()}'
+            run(['git', '-C', str(ROOT), 'update-ref', ref, commit])
+            try:
+                run(['git', '-C', str(ROOT), 'bundle', 'create', str(bundle), ref], timeout=300)
+            finally:
+                run(['git', '-C', str(ROOT), 'update-ref', '-d', ref])
+            vm.copy(bundle, '/tmp/vendetta.bundle')
+            vm.ssh(f'git init -q ~/vendetta && git -C ~/vendetta fetch -q /tmp/vendetta.bundle {ref} '
+                   '&& git -C ~/vendetta checkout -q -B main FETCH_HEAD')
+        if not options.no_shim:
+            vm.ssh('sudo sh -s', user='admin', input=SHIM)
+        path = PATH
+        (vm_root / 'path').write_text(path)
+        installer, script = install(vm, scratch, options.release)
+        if options.release:
+            uninstall(vm, installer, script, options.release)
+            failed = False
+            return
+
         # Claude Code's binary alone: never a login.
         vm.copy(Path(claude).resolve(), '.local/bin/claude')
         vm.ssh('chmod 755 ~/.local/bin/claude && ~/.local/bin/claude --version')
-        # main, as a clone: this checkout's HEAD when clean, else main.
-        bundle = scratch / 'main.bundle'
-        revision = 'HEAD' if not run(['git', '-C', str(ROOT), 'status', '--porcelain']).stdout.strip() else 'main'
-        run(['git', '-C', str(ROOT), 'bundle', 'create', str(bundle), revision], timeout=300)
-        vm.copy(bundle, '/tmp/vendetta.bundle')
-        ref = 'HEAD' if revision == 'HEAD' else 'refs/heads/main'
-        vm.ssh(f'git init -q ~/vendetta && git -C ~/vendetta fetch -q /tmp/vendetta.bundle {ref} '
-               '&& git -C ~/vendetta checkout -q -B main FETCH_HEAD')
-        if not options.no_shim:
-            vm.ssh('sudo sh -s', user='admin', input=SHIM)
-        path = 'PATH=$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin'
-        (vm_root / 'path').write_text(path)
+        # Everything, for the fleet: any error fails.
         started = time.monotonic()
-        # The cargo target outlives the VM through CARGO_TARGET_DIR, as an owner's may be set:
-        # install.sh installs from where cargo built.
-        installed = vm.ssh(f'cd ~/vendetta && {path} CARGO_TARGET_DIR=/cache/owner/target bash install.sh --all',
-                           timeout=BUILD_S, check=False)
-        (scratch / 'install.log').write_text(installed.stdout + installed.stderr)
-        assert installed.returncode == 0, f'install.sh failed:\n{installed.stdout[-3000:]}\n{installed.stderr[-5000:]}'
+        installed = vm.ssh(f'cd ~/vendetta && {path} bash install.sh --all', timeout=BUILD_S, check=False)
+        (scratch / 'install-all.log').write_text(installed.stdout + installed.stderr)
+        assert installed.returncode == 0, f'install.sh --all failed:\n{installed.stdout[-3000:]}\n{installed.stderr[-5000:]}'
         noted = [line for line in (installed.stdout + installed.stderr).splitlines()
                  if any(word in line.lower() for word in ('error', 'failed', 'warning:', 'skipped'))]
-        print(f'PASS install.sh in {time.monotonic() - started:.0f} s; its notes:\n  ' + '\n  '.join(noted))
+        print(f'PASS install.sh --all in {time.monotonic() - started:.0f} s; its notes:\n  ' + '\n  '.join(noted))
 
         def shim_log():
             # The owner's alone: the VM's own boot scripts (growpart, e2scrub) are Debian's.
@@ -503,11 +810,19 @@ credentials = "{home / 'no-credentials.json'}"
         waiting.wait(lambda: 'Notification worker running' in vt('notify status', check=False).stdout,
                      lambda: 'the worker did not start:\n' + vm.ssh(
                          'journalctl --user -u vendetta-notify -n 60 --no-pager', check=False).stdout, timeout=60)
-        vm.reboot()
-        waiting.wait(lambda: 'Notification worker running' in vt('notify status', check=False).stdout,
-                     lambda: 'the worker did not come back after a reboot:\n' + vm.ssh(
-                         'journalctl --user -u vendetta-notify -n 60 --no-pager', check=False).stdout, timeout=120)
+
+        def rebooted():
+            vm.reboot()
+            waiting.wait(lambda: 'Notification worker running' in vt('notify status', check=False).stdout,
+                         lambda: 'the worker did not come back after a reboot:\n' + vm.ssh(
+                             'journalctl --user -u vendetta-notify -n 60 --no-pager', check=False).stdout, timeout=120)
+        rebooted()
         print('PASS the worker runs as its unit and again after a reboot')
+
+        # A sandbox on the VM, `admin` its remote; `admin`'s user manager has dbus since the reboot.
+        remote_sandbox(vm, scratch / 'sandbox', runtime / 's', base, options.runtime, rebooted)
+        waiting.wait(lambda: 'Notification worker running' in vt('notify status', check=False).stdout,
+                     'the worker did not come back with the VM', timeout=120)
 
         # Joined, its agents' Claude login the coordinator's.
         vt(f'coordinator join http://10.0.2.2:{port} {invite()} --name vm')
@@ -664,30 +979,7 @@ EOF''')
         answered(key_of(json.loads(done.stdout)), 'VM-PONG-reinstalled')
         print('PASS the Mod removed with rm -rf ~/.claude/skills/vendetta, reinstalled, and a new agent answers')
 
-        # Uninstall: Vendetta's pieces go, the owner's own hooks and config stay; --purge takes the rest.
-        vm.ssh('''python3 - <<'EOF'
-import json, pathlib
-path = pathlib.Path.home() / '.codex/hooks.json'
-value = json.loads(path.read_text())
-value['hooks'].setdefault('Stop', []).append({'hooks': [{'type': 'command', 'command': 'echo owners-own'}]})
-path.write_text(json.dumps(value))
-EOF''')
-        removed = vm.ssh('cd ~/vendetta && bash install.sh --uninstall --yes', check=False, timeout=180)
-        assert removed.returncode == 0, f'install.sh --uninstall failed:\n{removed.stdout}\n{removed.stderr}'
-        left = vm.ssh('ls ~/.local/bin | grep ^vendetta; ls ~/.config/systemd/user | grep ^vendetta; '
-                      'ls -d ~/.claude/skills/vendetta ~/.agents/skills/vendetta* ~/.omp/agent/extensions/vendetta.ts '
-                      '~/.config/opencode/plugins/vendetta.ts ~/.local/share/applications/vendetta-open.desktop '
-                      '~/.config/vendetta/install.toml 2>/dev/null; true').stdout.split()
-        assert not left, f'install.sh --uninstall left {left}\n{removed.stdout}'
-        hooks = vm.ssh('cat ~/.codex/hooks.json').stdout
-        assert 'owners-own' in hooks and "' hook" not in hooks, hooks
-        active = vm.ssh('systemctl --user is-active vendetta-notify.service', check=False).stdout.strip()
-        assert active != 'active', active
-        vm.ssh('test -f ~/.config/vendetta/config.toml && test -d ~/.local/state/vendetta')
-        purged = vm.ssh('cd ~/vendetta && bash install.sh --uninstall --purge --yes', check=False, timeout=120)
-        assert purged.returncode == 0, f'install.sh --uninstall --purge failed:\n{purged.stdout}\n{purged.stderr}'
-        vm.ssh('! test -e ~/.config/vendetta && ! test -e ~/.local/state/vendetta && ! test -e ~/.local/share/vendetta')
-        print('PASS install.sh --uninstall takes out Vendetta and keeps the owner\'s hooks and config; --purge the rest')
+        uninstall(vm, installer, script, None)
 
         refusals = shim_log()
         assert not refusals, f'GNU-only calls the macOS shim refused:\n{refusals}'

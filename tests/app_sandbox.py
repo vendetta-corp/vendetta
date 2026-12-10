@@ -9,8 +9,10 @@ the sandbox `groceries` as the host worker does (wrapped keys, pid 0, no host
 tmux fields, `sandbox`). Pairs a device and checks that the agent's chat and
 history entry carry the sandbox, that a prompt the worker refuses for the
 sandbox comes back with the worker's sentence and leaves the chat open, that a
-reply's image arrives inline, never from a file here, and that the chat follows
-the sandbox going unreachable. No credentials, tmux, container, or network.
+reply's image arrives inline, never from a file here, that `/photo` reads a file
+inside the sandbox, that a reply's page is copied here as `groceries--plan` and
+attached, and that the chat follows the sandbox going unreachable, then stopping.
+No credentials, tmux, container, or network.
 """
 import argparse
 import base64
@@ -72,7 +74,11 @@ class StandIn:
         self.state = 'running'
         self.refuse = False
         self.vanish = False
-        self.reply = None
+        self.stopped = False
+        self.replies = []
+        # What `read_agent_file_image` and `read_agent_page` read inside the sandbox.
+        self.files = {}
+        self.pages = {}
         self.subscribers = []
         self.server = socket.socket(socket.AF_UNIX)
         self.server.bind(str(path))
@@ -134,16 +140,26 @@ class StandIn:
                 self.subscribers.append((connection, counter))
             return {}
         if method == 'list_agents':
-            return {'agents': [agent]}
+            return {'agents': [] if self.stopped else [agent]}
         if method == 'list_history':
-            entry = dict(agent, id='history-1', exited=False, resumed=False, named=False)
+            entry = dict(agent, id='history-1', exited=self.stopped, resumed=False, named=False)
             return {'entries': [entry]}
         if method in ('read_agent_messages', 'prepare_agent_messages'):
-            messages = []
-            if method == 'read_agent_messages' and params.get('cursor') == 'c0' and self.reply:
-                messages = [self.reply]
-            return {'id': params['id'], 'cursor': 'c1' if messages else 'c0', 'supported': True,
+            # Cursor `cN`: the replies after the first N.
+            cursor = params.get('cursor')
+            messages = self.replies[int(cursor[1:]):] if method == 'read_agent_messages' and cursor else []
+            return {'id': params['id'], 'cursor': f'c{len(self.replies)}', 'supported': True,
                     'has_more': False, 'reset': False, 'untrusted': True, 'messages': messages}
+        if method == 'read_agent_file_image':
+            if params['path'] not in self.files:
+                raise LookupError('sandbox_unsupported: No such image in the sandbox.')
+            return {'id': params['id'], 'image': {'mime_type': 'image/png',
+                                                  'data': base64.b64encode(self.files[params['path']]).decode()}}
+        if method == 'read_agent_page':
+            if params['page'] not in self.pages:
+                raise LookupError('sandbox_unsupported: No such page in the sandbox.')
+            return {'id': params['id'], 'page': params['page'],
+                    'data': base64.b64encode(self.pages[params['page']]).decode()}
         if method == 'read_agent_progress':
             return {'id': params['id'], 'supported': False, 'cursor': '', 'text': '',
                     'turn_id': None, 'reset': False}
@@ -266,20 +282,54 @@ def main():
             worker.vanish = False
             print('PASS an interrupt whose sandbox link ended reaches the app as uncertain')
 
+            def attached(mime, what):
+                """The chat's next message with a MIME blob, and that blob's bytes."""
+                message = client.until(lambda f: seen.append(f) or (
+                    f['type'] == 'message' and f['message'].get('topic') == chat['id']
+                    and any(b['mime'] == mime for b in f['message'].get('blobs') or [])), what, timeout=30)['message']
+                blob = next(b for b in message['blobs'] if b['mime'] == mime)
+                client.send({'type': 'fetch', 'blob': blob['id'], 'request': blob['id']})
+                fetched = client.until(lambda f: seen.append(f) or f['type'] in ('blob', 'error') and blob['id'] in (
+                    f.get('blob'), f.get('id'), f.get('request')), f'{what}: its fetch')
+                return message, base64.b64decode(fetched['data'])
+
             image = png(32)
-            worker.reply = {'id': 'reply-1', 'text': 'Here is the list.',
-                            'images': [{'mime_type': 'image/png', 'data': base64.b64encode(image).decode()}]}
+            worker.replies.append({'id': 'reply-1', 'text': 'Here is the list.',
+                                   'images': [{'mime_type': 'image/png', 'data': base64.b64encode(image).decode()}]})
             worker.emit('transcript')
-            reply = client.until(lambda f: seen.append(f) or (f['type'] == 'message' and f['message'].get('blobs')
-                                                              and f['message'].get('topic') == chat['id']),
-                                 'the reply image', timeout=30)
-            blob = reply['message']['blobs'][0]
-            assert blob['mime'] == 'image/png', blob
-            client.send({'type': 'fetch', 'blob': blob['id'], 'request': 'image'})
-            fetched = client.until(lambda f: f['type'] in ('blob', 'error'), 'the image fetch')
-            assert base64.b64decode(fetched['data']) == image, 'the fetched image differs'
+            _, data = attached('image/png', 'the reply image')
+            assert data == image, 'the fetched image differs'
+
+            def said(text):
+                """The chat's message reading `text`."""
+                found = [f['message'] for f in seen if f['type'] == 'message' and f['message'].get('text') == text]
+                return found[0] if found else client.until(
+                    lambda f: seen.append(f) or (f['type'] == 'message' and f['message'].get('text') == text),
+                    f'the message {text!r}', timeout=30)['message']
+            assert said('Here is the list.')['format'] == 'markdown'
             assert not worker.called('read_agent_file_image'), 'the reply named a file'
             print('PASS a sandbox reply\'s image arrives inline')
+
+            # `/photo PATH`: the file inside the sandbox, never one here at that path.
+            inside = '/state/sandboxes/groceries/groceries/plot.png'
+            worker.files[inside] = png(24)
+            client.send({'type': 'send', 'client_id': 'photo', 'topic': chat['id'], 'text': f'/photo {inside}'})
+            _, data = attached('image/png', 'the /photo image')
+            assert data == worker.files[inside], 'the /photo image differs'
+            assert [call['path'] for call in worker.called('read_agent_file_image')] == [inside]
+            print('PASS /photo reads a file inside the sandbox')
+
+            worker.pages['plan'] = b'<p>sandbox plan</p>'
+            worker.replies.append({'id': 'reply-2', 'text': 'See [the plan]'
+                                   '(file:///home/agent/.local/state/vendetta/pages/plan.html).'})
+            worker.emit('transcript')
+            paged, data = attached('text/html', 'the reply with its page')
+            assert data == worker.pages['plan'], data
+            copied = Path(env['XDG_STATE_HOME']) / 'vendetta/pages/groceries--plan.html'
+            assert copied.read_bytes() == worker.pages['plan'], copied
+            assert copied.stat().st_mode & 0o777 == 0o600, oct(copied.stat().st_mode)
+            assert '/home/agent' not in paged['text'], paged['text']
+            print('PASS a sandbox reply\'s page is copied here as groceries--plan and attached')
 
             worker.state = 'unreachable'
             worker.emit('agents')
@@ -287,6 +337,14 @@ def main():
                                 == 'unreachable', 'the chat did not show the sandbox unreachable')
             assert unreachable['sandbox']['name'] == 'groceries'
             print('PASS the chat follows the sandbox going unreachable')
+
+            # Stopped: the agent leaves the listing and its history entry reads exited.
+            worker.state = 'stopped'
+            worker.stopped = True
+            worker.emit('agents')
+            topic(lambda t: t['id'] == chat['id'] and t.get('state') == 'exited',
+                  'the chat did not read exited once its sandbox stopped')
+            print('PASS the chat reads exited once its sandbox stops')
             client.close()
             print('app sandbox smoke passed')
         except BaseException:

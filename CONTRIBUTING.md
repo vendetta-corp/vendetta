@@ -8,8 +8,10 @@ Run every build and test through `tests/slot`, which every checkout on the host 
 bare `cargo build`, `test`, or `clippy` is refused in an agent's session.
 
 ```sh
-python3 tests/run.py --changed main          # the checks the diff from main needs
+python3 tests/run.py --changed main          # the gate: the checks the diff from main needs
 python3 tests/run.py --changed main --run    # run them, once, before you report or merge
+python3 tests/run.py --tier real --run       # real harnesses, containers, VMs: Deploy, once a round
+python3 tests/run.py --tier nightly --run    # everything, nightly
 ```
 
 While you work, test only what you touch:
@@ -20,14 +22,14 @@ tests/slot cargo nextest run -p CRATE NAME
 tests/slot --integration python3 tests/X.py   # the integration test you change
 ```
 
-Never run `--all` or the whole suite for one change. Rerun a failure alone; one that then
-passes is a flake to report.
+Never run `--tier real`, `--tier nightly`, or the whole suite for one change. `--run` reruns a
+failure once, alone; one that then passes is a flake to report.
 
 Rust changes:
 
 ```sh
 tests/slot cargo fmt --all --check
-tests/slot tests/rust-tests       # nextest when installed, then the doc tests
+tests/slot tests/rust-tests       # nextest when installed; doc tests run nightly
 tests/slot cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 

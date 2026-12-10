@@ -556,7 +556,6 @@ Every VM test: owned workers and coordinator, its own XDG folders and `[vms] dir
 writable `/dev/kvm`, no `qemu-system-x86_64` or `virsh`, no `cloud-hypervisor-static`, no
 `passt`, no libvirt session); teardown deletes every domain, unit, disk, base, and image it
 made and asserts its `[vms] dir` is empty. One base (~1.2 GiB) plus overlays per run.
-Names avoid `tests/sandboxes_vm.py`, which is the SSH host test on a VM.
 
 ## Order
 

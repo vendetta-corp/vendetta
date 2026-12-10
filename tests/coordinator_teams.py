@@ -3,8 +3,12 @@
 and two owned workers, A and B, with fixture agents (never a real provider). A manager on
 A starts a member on B, which A's `team` lists; the member's finished turn on B reaches
 the manager on A as a team update; a webhook on A runs a schedule for the manager's
-conversation while A lists B's member too; a mute made on B shows on A; and with the
-coordinator down, reads still work and a mute change is refused coordinator_unreachable."""
+conversation while A lists B's member too; a mute made on B shows on A. The team, its
+members muted, survives B changing teams and mutes from files behind the coordinator's copy
+(as a failed write leaves them), the manager's and A's member's processes starting again in
+their panes, resuming their conversations (the manager adopts the member again while it reads
+unknown), and worker A restarting. With the coordinator down, reads still work and a mute
+change is refused coordinator_unreachable."""
 import contextlib
 import http.client
 import json
@@ -110,8 +114,10 @@ def main():
                            env=env, check=True)
             stack.callback(lambda tmux=tmux, env=env: subprocess.run([*tmux, 'kill-server'], env=env,
                                                                     capture_output=True))
-            stack.enter_context(owned_worker.worker(BINARY, socket, config, env, temp / f'{name}.log'))
-            workers[name] = dict(env=env, config=config, tmux=tmux, hooks=hooks,
+            running = contextlib.ExitStack()
+            stack.callback(running.close)
+            running.enter_context(owned_worker.worker(BINARY, socket, config, env, temp / f'{name}.log'))
+            workers[name] = dict(env=env, config=config, tmux=tmux, hooks=hooks, socket=socket, running=running,
                                  control=owned_worker.Control(env, f'teams-{name}'))
         a, b = workers['a'], workers['b']
 
@@ -248,7 +254,11 @@ def main():
         # A webhook on A runs a schedule for the manager's conversation, while A's listing
         # holds B's member too: the run prompts the manager here, never fails on B's handle.
         assert a['control'].call('start_scheduler')['running'] is True
-        stack.callback(lambda: a['control'].call('stop_scheduler', timeout=30))
+
+        def stop_scheduler():
+            with contextlib.suppress(AssertionError, OSError):
+                a['control'].call('stop_scheduler', timeout=30)
+        stack.callback(stop_scheduler)
         a['control'].call('create_schedule', dict(id='to-lead', on_demand=True, provider=lead['provider'],
                                                   session_id=lead['session_id'], prompt='PROMPT TO LEAD',
                                                   cwd=str(work), tmux_session='Work'))
@@ -274,6 +284,7 @@ def main():
         assert entry['status'] == 'succeeded' and not entry.get('error'), entry
         waiting.wait(lambda: 'PROMPT TO LEAD' in typed()[len(before):], 'The hook\'s run did not prompt the manager', 30)
         print('PASS a webhook on a linked worker runs a schedule for its own agent while the fleet lists another\'s')
+        stop_scheduler()
 
         # A mute made on B shows on A.
         changed(b, 'mute_agents', {'agents': [f'vendetta:worker:v1/{len(a["id"])}:{a["id"]}/{len(lead_key)}:{lead_key}'],
@@ -282,6 +293,93 @@ def main():
                                    if agent['pid'] == lead_pid), {}).get('muted') is True,
                      'B\'s mute of A\'s manager does not show on A', 30)
         print('PASS a mute made on B shows on A')
+
+        # The team survives restarts: the manager leads the member on A and the one on B, both muted.
+        coordinator_teams = temp / 'coordinator/s/vendetta-coordinator/teams.json'
+        coordinator_mutes = temp / 'coordinator/s/vendetta-coordinator/mutes.json'
+        wrapped = lambda worker, key: f'vendetta:worker:v1/{len(worker["id"])}:{worker["id"]}/{len(key)}:{key}'
+
+        def listed(worker, pid):
+            return next((agent for agent in worker['control'].call('list_agents')['agents']
+                         if agent['pid'] == pid and agent['session_id']), None)
+        lead_agent = dict(pane=pane, pid=lead_pid, key=lead_key)
+        member = dict(pane=helper_pane, pid=helper_pid, key=helper['conversation_key'])
+        remote_key = waiting.wait(lambda: listed(b, member_pid), 'B does not list its member\'s conversation',
+                                  30)['conversation_key']
+        # Another agent on B, which B's member is to lead.
+        other_pane = subprocess.check_output([*b['tmux'], 'new-window', '-d', '-t', 'Work:', '-P', '-F', '#{pane_id}',
+                                              '-c', str(work), str(temp / 'b/bin/omp')], env=b['env'], text=True).strip()
+        other_pid = int(waiting.wait(lambda: (temp / f'b/fixture/pid-{other_pane}').exists()
+                                     and (temp / f'b/fixture/pid-{other_pane}').read_text(),
+                                     'Another agent on B did not start', 30))
+        stack.callback(lambda: coordinated.kill(other_pid))
+        other_key = waiting.wait(lambda: listed(b, other_pid), 'B does not list another agent', 30)['conversation_key']
+        # What the workers log from here on: the restarts drop no manager and unmute nothing.
+        logged = {name: len((temp / f'{name}.log').read_bytes()) for name in ('a', 'b')}
+        team_keys = [member['key'], wrapped(b, remote_key)]
+        changed(a, 'assign_agents', {'manager': lead_key, 'members': team_keys})
+        changed(a, 'mute_agents', {'agents': team_keys, 'muted': True})
+
+        def team_whole(why):
+            members = {entry['conversation_key'] for entry in a['control'].call('team', {'manager': lead_key})['members']}
+            assert members >= set(team_keys), f'{why}: A\'s team lost members: {members}'
+            held = json.loads(coordinator_teams.read_text())['value']['managers']
+            assert wrapped(a, lead_key) in held, f'{why}: the coordinator lost the team: {held}'
+            mine = listed(a, member['pid'])
+            assert mine and mine.get('muted') is True and lead_key in mine.get('managers', []), \
+                f'{why}: A\'s member lost its team or mute: {mine}'
+            muted = json.loads(coordinator_mutes.read_text())['value']
+            assert set(wrapped(a, key) if not key.startswith('vendetta:worker:') else key
+                       for key in team_keys) <= set(muted), f'{why}: the coordinator lost the mutes: {muted}'
+        waiting.wait(lambda: _quiet(team_whole, 'set up'), 'The team was not made', 30)
+
+        # B's own files fall behind the coordinator's copy, as a failed write leaves them.
+        (b['hooks'] / 'teams.json').write_text('{}')
+        (b['hooks'] / 'mutes.json').write_text('[]')
+        changed(b, 'assign_agents', {'manager': remote_key, 'members': [other_key]})
+        changed(b, 'mute_agents', {'agents': [other_key], 'muted': True})
+        waiting.wait(lambda: remote_key in json.dumps(json.loads(coordinator_teams.read_text())['value']),
+                     'B\'s team did not reach the coordinator', 30)
+        team_whole('after B changed the teams and mutes from a file behind the coordinator\'s copy')
+        print('PASS a worker whose files fell behind changes teams and mutes without losing another\'s')
+
+        def restart(agent, script, what):
+            """The agent's process on A starts again in its pane and resumes its conversation."""
+            (fixtures / f'session-{agent["pane"]}').write_text(f'relay-{agent["pid"]}')
+            pid_file = fixtures / f'pid-{agent["pane"]}'
+            pid_file.unlink()
+            subprocess.run([*a['tmux'], 'respawn-pane', '-k', '-t', agent['pane'], str(script)],
+                           env=a['env'], check=True)
+            pid = int(waiting.wait(lambda: pid_file.exists() and pid_file.read_text(), f'{what} did not start again', 30))
+            assert pid != agent['pid'], (what, pid)
+            stack.callback(lambda: coordinated.kill(pid))
+            again = waiting.wait(lambda: listed(a, pid), f'A does not list {what} again', 30)
+            assert again['conversation_key'] == agent['key'], (what, again)
+            return {**agent, 'pid': pid}
+
+        lead_agent = restart(lead_agent, lead_script, 'the manager')
+        lead_pid = lead_agent['pid']
+        member = restart(member, lead_script, 'the member on A')
+        (fixtures / f'state-{member["pid"]}').write_text(json.dumps(dict(state='unknown', detail='Restarted')))
+        waiting.wait(lambda: (listed(a, member['pid']) or {}).get('state') == 'unknown',
+                     'The member did not read unknown', 30)
+        waiting.wait(lambda: _quiet(team_whole, 'after the processes started again'),
+                     'The team did not survive its processes starting again', 30)
+        adopted = changed(a, 'assign_agents', {'manager': lead_key, 'members': [member['key']]})
+        assert adopted is not None, adopted
+        print('PASS the manager and a member start again: the team holds both, and a member reading '
+              'unknown is adopted by its conversation')
+
+        # Worker A restarts.
+        a['running'].close()
+        a['running'].enter_context(owned_worker.worker(BINARY, a['socket'], a['config'], a['env'], temp / 'a.log'))
+        waiting.wait(lambda: a['control'].call('coordinator_status')['state'] == 'linked', 'A did not link again', 30)
+        waiting.wait(lambda: _quiet(team_whole, 'after worker A restarted'),
+                     'The team did not survive the worker restarting', 30)
+        log = ''.join((temp / f'{name}.log').read_bytes()[start:].decode(errors='replace')
+                      for name, start in logged.items())
+        assert 'drops manager' not in log and 'unmutes' not in log, log[-4000:]
+        print('PASS worker A restarts: the team and its mutes are still there')
 
         # The coordinator down: reads work, changes are refused.
         coordinator[0].terminate()
@@ -294,6 +392,14 @@ def main():
                     if agent['pid'] == lead_pid).get('muted') is True
         assert a['control'].call('team', {'manager': lead_key})['members'], 'A\'s team is gone while down'
         print('PASS with the coordinator down, reads work and a mute change is refused coordinator_unreachable')
+
+
+def _quiet(check, why):
+    try:
+        check(why)
+        return True
+    except AssertionError:
+        return False
 
 
 if __name__ == '__main__':

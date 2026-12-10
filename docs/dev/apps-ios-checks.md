@@ -15,7 +15,7 @@ links the app, the extensions, and the test bundle; `--isim` then runs VendettaT
 runs only that. A test that crashes runs once more, its first log kept as `.log.crash`: isim's
 runtime now and then segfaults one that passes. Both builds are incremental: the arm64 one keeps an object a source under
 `target/ios-linux/obj`, and isim's runs through `scripts/isim-incremental.py`, which gives isim's
-build swiftc's incremental driver. `tests/run.py --changed` runs only the VendettaTests that ran
+build swiftc's incremental driver. `tests/run.py --tier real --changed` (isim is never in the gate) runs only the VendettaTests that ran
 what changed, or the build alone: isim's build of the app counts what runs
 (`scripts/isim-coverage.c`) and each passing test's functions are recorded by the lines of the
 source they ran (`scripts/isim-impact.py`, kept in the shared git folder's `vendetta-isim-impact`

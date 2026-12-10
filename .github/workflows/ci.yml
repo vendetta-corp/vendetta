@@ -1,6 +1,6 @@
 # Fast checks on every push and pull request: formatting, the macOS build (which Linux
 # machines cannot check), the macOS dictation helper's Swift tests, and the harness
-# extensions' tests. The full suite runs locally (tests/run.py); iOS builds on Forgejo.
+# extensions' tests. The full suite runs locally (tests/run.py --tier nightly); iOS builds on Forgejo.
 name: ci
 on:
   push:

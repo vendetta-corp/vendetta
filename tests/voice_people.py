@@ -40,7 +40,6 @@ from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from app_sandbox_live import listening  # noqa: E402
 from app_transport import Client  # noqa: E402
 from sandboxes import RELAY, Owner, run, wait  # noqa: E402
 from people import ADMIN, People, raw, short_runtime  # noqa: E402
@@ -52,6 +51,14 @@ KEY = 'SYNTHETIC-elevenlabs-key-' + 'k' * 24
 VOICE = 'TestVoice123'
 HEARD = 'the admin heard ana'
 spoken = []
+
+
+def listening(port):
+    try:
+        sockets.create_connection(('127.0.0.1', port), timeout=1).close()
+        return True
+    except OSError:
+        return False
 
 
 class Speech(http.server.BaseHTTPRequestHandler):

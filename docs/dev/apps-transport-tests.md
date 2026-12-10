@@ -26,10 +26,8 @@ connections, and in a burst of 20 at once, and checks every byte arrives.
 Job changes in messaging also run `python3 tests/app_jobs.py`, which has the real plugin carry a
 stand-in worker's just-started `instance_add` to a device, listed and through its events.
 Messaging changes for sandboxes also run `python3 tests/app_sandbox.py`, which runs
-the real plugin against a stand-in worker listing a sandbox agent. With Docker, also run
-`python3 tests/app_sandbox_live.py`, which pairs a device with an owned worker linking an owned
-sandbox (as `tests/sandboxes.py` builds it) and checks a chat, reply, image, `/photo`, page, and a
-refused and a resuming prompt.
+the real plugin against a stand-in worker listing a sandbox agent: its chat, a markdown reply,
+`/photo`, a reply's page, and the chat exited once the sandbox stops.
 Changes to how a message resumes an exited conversation also run `python3 tests/app_resume.py`,
 which stops real OMP through the app and sends its chat a message: the exact conversation
 resumes in the same chat, the model gets it once, and the reply arrives, on synthetic loopback

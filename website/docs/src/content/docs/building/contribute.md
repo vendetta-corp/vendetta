@@ -86,6 +86,8 @@ The root `AGENTS.md` lists behaviour no change may break. In short:
 python3 tests/run.py --changed main          # what the diff from main needs
 python3 tests/run.py PATH...                 # what changing these files needs
 python3 tests/run.py --changed main --run    # run them
+python3 tests/run.py --tier real --run       # real harnesses, containers, VMs: once a deploy round
+python3 tests/run.py --tier nightly --run    # everything, nightly
 python3 tests/run.py --check                 # the map covers every test, and its globs match files
 ```
 
@@ -102,11 +104,13 @@ Checks:
       for: plugins/dashboard/src/page.rs
 ```
 
-`--run` runs the `before` commands, then each check through `tests/slot`, and goes on past failures. It exits nonzero if any failed.
+Each check has a tier. A change runs the gate: quick checks, at most about five for any one file, with Podman, VMs, and the iOS simulator left out. The real tier holds real harnesses, containers, VMs, and the desktop; nightly runs everything.
+
+`--run` runs the `before` commands, then each check through `tests/slot`, and goes on past failures. It reruns each failure once, alone, and exits nonzero if one fails again; one that passes is reported as a flake.
 
 - **While you work**, test only what you touch: `tests/slot cargo check -p CRATE`, `tests/slot cargo nextest run -p CRATE NAME`, and the integration test you change, `tests/slot --integration python3 tests/X.py`.
-- **Before you report or merge**, run `python3 tests/run.py --changed main --run` once. Rerun a failure alone; one that then passes is a flake to report, no reason to rerun everything.
-- **Never** run `--all` or the whole suite for one change.
+- **Before you report or merge**, run `python3 tests/run.py --changed main --run` once. A flake it reports is to report, no reason to rerun everything.
+- **Never** run `--tier real`, `--tier nightly`, or the whole suite for one change.
 
 Some checks name what the host must have, such as a provider's CLI, Chrome, or Podman. A check with no paths in the map is run by hand.
 
@@ -116,7 +120,7 @@ Rust changes run:
 
 ```sh
 tests/slot cargo fmt --all --check
-tests/slot tests/rust-tests       # nextest when installed, then the doc tests
+tests/slot tests/rust-tests       # nextest when installed; doc tests run nightly
 tests/slot cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
