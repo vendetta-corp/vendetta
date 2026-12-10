@@ -239,6 +239,13 @@ listen = "{relay_socket}"
                   'token file in the state volume')
 
             ready(agent)
+            # A new agy asks for a color scheme first: its default, as the owner
+            # would pick it from the app.
+            if 'Choose your color scheme' in pane(agent):
+                run([*inside, 'tmux', '-L', 'vendetta', 'send-keys', '-t', agent['sandbox']['pane'], 'Enter'])
+                wait(lambda: 'Choose your color scheme' not in pane(agent),
+                     lambda: f'agy\'s color scheme picker to close: {seen_of(agent)}', timeout=WAIT_S)
+                ready(agent)
             sent = owner.call('send_message', {'id': agent['id'], 'text': 'Reply with the fixture text.'})
             assert 'error' not in sent and not sent.get('rejected'), f'{sent}\n{seen_of(agent)}'
 
