@@ -49,7 +49,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   (`blocker`), the owner alone, by the option's digit: `question_pending` stays false so the
   worker reads the dialog. agy has no event for its permission prompt, so it declares
   `screen_prompts`: a running agent quiet for a second has its tmux pane read, at most once a
-  second (`src/agents/screen_prompts.rs`), and reads as input, "Permission needed", while a
+  second (`agents::screen_prompts`), and reads as input, "Permission needed", while a
   numbered picker shows. An interrupt (Esc, Ctrl+C) runs no hook either: one cut short mid-step
   leaves a `CANCELED` record (`src/status.rs`); one before agy's first step leaves nothing, so the
   same pane reading makes it idle while "Interrupted · What should…" sits right above an empty

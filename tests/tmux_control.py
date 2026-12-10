@@ -1020,7 +1020,7 @@ while True:
             # overrides, never the inherited environment. Every mode runs for
             # Claude, whose resume names a session file; the other providers
             # take the custom one, so each still launches and resumes for real
-            # with literal args and env. How fields merge is src/config.rs's
+            # with literal args and env. How fields merge is crates/base/src/config.rs's
             # harness tests.
             rpc.close()
             literal_args = ['--fixture-option', 'two words', '$HOME; #{pane_id} | & *',

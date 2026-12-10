@@ -20,7 +20,7 @@
 
 use crate::base::proxies::{
     AGY_SOCKET, CLAUDE_PLUGIN, CLAUDE_SOCKET, CODEX_SOCKET, GIT_PLUGIN, GITCONFIG, claude, dir,
-    git, joined, offered, told,
+    git, granted, joined, offered, told,
 };
 use crate::base::proxies::{FILE, coordinator_dir};
 pub use crate::claude_proxy::claude_login_environment;
@@ -41,6 +41,9 @@ use std::{
     },
     thread,
     time::{Duration, Instant},
+};
+use vendetta_people::login_bridge::{
+    Bridge, agy_login_environment, codex_login_arguments, codex_login_environment,
 };
 use vendetta_protocol::rpc::coordinator::Proxies;
 
@@ -197,54 +200,6 @@ pub fn omp_codex_environment(socket: &Path) -> Vec<String> {
     ]
 }
 
-/// Where Codex's base URLs point under the bridge's origin, as the Claude
-/// proxy's Codex side serves them (`plugins/claude-proxy/src/codex`).
-const CODEX_AUTHAPI_PATH: &str = "/authapi";
-const CODEX_OPENAI_PATH: &str = "/backend-api/codex";
-const CODEX_CHATGPT_PATH: &str = "/backend-api/";
-
-/// The variables that give Codex the login behind `bridge`: its key as a
-/// personal access token, which only the bridge takes, and where Codex
-/// checks it. Neither is a credential of the owner's.
-pub fn codex_login_environment(bridge: &crate::worker::login_bridge::Bridge) -> Vec<String> {
-    vec![
-        format!("CODEX_ACCESS_TOKEN={}", bridge.codex_key),
-        format!(
-            "CODEX_AUTHAPI_BASE_URL={}{}",
-            bridge.origin(),
-            CODEX_AUTHAPI_PATH
-        ),
-    ]
-}
-
-/// Codex's base URLs on `bridge`, which it reads only from its config:
-/// `-c` overrides at launch, never kept in its own config.
-pub fn codex_login_arguments(bridge: &crate::worker::login_bridge::Bridge) -> Vec<String> {
-    let origin = bridge.origin();
-    vec![
-        "-c".into(),
-        format!("openai_base_url=\"{origin}{}\"", CODEX_OPENAI_PATH),
-        "-c".into(),
-        format!("chatgpt_base_url=\"{origin}{}\"", CODEX_CHATGPT_PATH),
-    ]
-}
-
-/// Where agy's user info goes under the bridge's origin, as the Claude
-/// proxy's Antigravity side serves it (`plugins/claude-proxy/src/agy`).
-const AGY_USERINFO_PATH: &str = "/userinfo";
-
-/// The variables that send agy to the login behind `bridge`: Cloud Code and
-/// its user info there, and its login read from its token file, which holds
-/// the bridge's key (`login_bridge::place_agy`), not the keyring.
-pub fn agy_login_environment(bridge: &crate::worker::login_bridge::Bridge) -> Vec<String> {
-    let origin = bridge.origin();
-    vec![
-        format!("CLOUD_CODE_URL={origin}"),
-        format!("USER_INFO_OVERRIDE_URL={origin}{AGY_USERINFO_PATH}"),
-        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1".into(),
-    ]
-}
-
 /// What `provider` starts with in a sandbox: Claude takes the admin's login
 /// from the image's variables, omp from these, the sandbox's own `claude.sock`
 /// that its link serves (`/run/vendetta-link/claude`), in token mode as well.
@@ -288,7 +243,7 @@ fn sandbox_login_environment(provider: &str, proxy: &str) -> Vec<String> {
 
 /// In a sandbox, the bridge for `provider`'s login while the link serves its
 /// socket, that is while the project is granted it.
-fn sandbox_bridge(provider: &str) -> Option<crate::worker::login_bridge::Bridge> {
+fn sandbox_bridge(provider: &str) -> Option<Bridge> {
     let socket = match provider {
         "codex" => CODEX_SOCKET,
         "agy" => AGY_SOCKET,
@@ -297,23 +252,6 @@ fn sandbox_bridge(provider: &str) -> Option<crate::worker::login_bridge::Bridge>
     granted(&Path::new(crate::claude_proxy::LINK).join(socket))
         .then(crate::worker::login_bridge::ensure)
         .flatten()
-}
-
-/// In a sandbox, whether its project is granted the admin's `login`: Codex's
-/// or Google's while its link serves that socket.
-pub(crate) fn sandbox_granted(login: vendetta_protocol::LoginProvider) -> bool {
-    use vendetta_protocol::LoginProvider;
-    let socket = match login {
-        LoginProvider::Codex => CODEX_SOCKET,
-        LoginProvider::Google => AGY_SOCKET,
-        LoginProvider::Claude => return false,
-    };
-    granted(&Path::new(crate::claude_proxy::LINK).join(socket))
-}
-
-/// Whether `socket` is a socket: the link serves it only while granted.
-fn granted(socket: &Path) -> bool {
-    std::fs::metadata(socket).is_ok_and(|meta| meta.file_type().is_socket())
 }
 
 /// Where the agents this worker starts on its host take their Claude login.

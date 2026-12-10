@@ -1,13 +1,13 @@
 # Git proxy
 
-Rules for `plugins/git-proxy` (the admin's git login), `src/git_proxy.rs`, and `crates/git-proxy`,
+Rules for `plugins/git-proxy` (the admin's git login), `git_proxy`, and `crates/git-proxy`,
 which the Claude proxy and the GitHub plugin also use.
 
 ## Files
 
 - `plugins/git-proxy`: the `vendetta-git-proxy` plugin, on the admin only: one `git.sock` per target
   (each of the admin's sandboxes and each sandbox of a person who takes the admin's git login) that
-  the worker names in `src/git_proxy.rs` (`git_targets`), and the `gitconfig` beside it, written
+  the worker names in `git_proxy` (`git_targets`), and the `gitconfig` beside it, written
   after the socket is served. It reports the hosts it serves and each target's counts
   (`git_report`), which `capabilities` and `vendetta git-proxy status` read, the plugin's
   command (`status.rs`), through the worker's `git_login`.
@@ -19,7 +19,7 @@ which the Claude proxy and the GitHub plugin also use.
 - A target's folder: `sandboxes/NAME/git` for the admin's sandboxes, `people/NAME/targets/git/M` for
   a person's, mounted at `/run/vendetta-git` in that sandbox alone, its `git.sock` served by the
   sandbox's link at `/run/vendetta-link/git`; the image's `/etc/gitconfig`
-  includes `/run/vendetta-git/gitconfig`. `src/people/sandboxes/cli.rs` (`proxies_ready`) makes it
+  includes `/run/vendetta-git/gitconfig`. `people::sandboxes::cli` (`proxies_ready`) makes it
   before the container starts, and the peer method `proxy_target` asks the admin for a person's.
 
 ## Behavior to preserve

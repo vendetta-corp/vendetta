@@ -33,7 +33,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
   `coordinator_unreachable` (`coordinator-state.md`). Apps, the relay, and pushes:
   `coordinator-apps.md`.
 - The Master runs on one chosen worker; the coordinator only routes to it. Which one is
-  decided only in `src/coordinator/master.rs`; a joined worker keeps the word, so it
+  decided only in `coordinator::master`; a joined worker keeps the word, so it
   starts none of its own while the coordinator is down, and a Master left by a move is
   never stopped for the owner.
 - A job that must run once (chat polling, forges, Personal Hub, a synced credential's
@@ -88,29 +88,29 @@ more at once than the sockets hold.
 
 ## Files
 
-- `src/base/`: what every area reads, using no area itself: config tables (`settings/`),
+- `crates/base/src/`: what every area reads, using no area itself: config tables (`settings/`),
   enrollment, identity, the link, the proxies' word, sealed credentials.
-- `src/coordinator/mod.rs`: the `vendetta coordinator` commands, `coordinator.toml`
+- `coordinator`: the `vendetta coordinator` commands, `coordinator.toml`
   (`[coordinator]` and `[plugins.app|ntfy|claude-proxy|git-proxy|tools|webhooks]` only), its state and socket paths,
   and the link's own lines (`Own`: hello, join, leave, welcome, joined, left, refused,
   ping, pong, connect, proxy_folders, and the rest) on `crates/link`'s envelope.
-- `src/coordinator/setup.rs`: `coordinator setup`: a minimal `coordinator.toml`, never
+- `coordinator::setup`: `coordinator setup`: a minimal `coordinator.toml`, never
   over one without `--force`, then the service enabled and restarted, its file
   (`integrations/vendetta-coordinator.service`, `dev.vendetta.coordinator.plist`)
   placed when install.sh has not (`coordinator-updates.md`).
-- `src/coordinator/status.rs`: `coordinator status`, the worker's `coordinator_status` as text
+- `coordinator::status`: `coordinator status`, the worker's `coordinator_status` as text
   or JSON; its `master` is `coordinator/master.json` while enrolled.
-- `src/coordinator/serve.rs`: `coordinator run`: its control socket (`hello`,
+- `coordinator::serve`: `coordinator run`: its control socket (`hello`,
   `subscribe`, `list_workers`, `coordinator_invite`, `coordinator_remove`) and the
   `/v1/worker` WebSocket on loopback `listen`. Owner methods take rule 1 of
   `control/owner.rs` (no agent runs the caller); a coordinator has no viewports.
-- `src/coordinator/registry.rs`: `workers.json` (0600, token digests only) and which
+- `coordinator::registry`: `workers.json` (0600, token digests only) and which
   workers are linked; a newer link of one worker replaces the older. A worker removed or
   gone is kept in `former` by its identity key, so joining again it gets its id and name
   back, and the apps' chats of its agents stay its own.
-- `src/coordinator/enroll.rs`: invites (one pending, 10 minutes, 5 tries, as the app's
+- `coordinator::enroll`: invites (one pending, 10 minutes, 5 tries, as the app's
   pairing) and the owner's commands through the control socket.
-- `src/coordinator/leases.rs`: grants and `leases.json` (each job's last epoch kept, so
+- `coordinator::leases`: grants and `leases.json` (each job's last epoch kept, so
   epochs only rise), the restart quiet TTL, the holder's link gone a TTL before a job
   moves, the Master's worker first, `fence` for any link call carrying `lease: {job,
   epoch}`, and `serve`, the `lease_*` calls on a worker-opened channel. `serve.rs`
@@ -124,17 +124,17 @@ more at once than the sockets hold.
   Hub's reminder acks) before a write elsewhere that its lease guards.
 - `crates/plugins`: `Manifest::lease` and a table's `lease`, `Plugin::lease_job`, and the
   supervisor's `standby` while the gate is shut.
-- `src/base/link/`: one link as either end runs it: leases on channels this end
+- `base::link`: one link as either end runs it: leases on channels this end
   opens, channels the other opens served by a local stream, events on channel 0, pipes to
   the coordinator's proxies (`coordinator-proxies.md`), and `drive`, the one thread that
   owns the WebSocket. Everything on a live link goes
   through it: fleet calls, lease calls, `leases` grants, and `update` and `rollback`.
-- `src/coordinator/route.rs`: the coordinator's sessions, `fleet_list` (the others'
+- `coordinator::route`: the coordinator's sessions, `fleet_list` (the others'
   listings, wrapped), `fleet_call` (one worker's agent, its handle that worker's own
   again: `people::remote::inner_handle`), `fleet_create`, and events passed on.
-- `src/coordinator/tools.rs`: a worker's pipe to another worker's gateway or the
+- `coordinator::tools`: a worker's pipe to another worker's gateway or the
   coordinator's own (`plugins/tools/AGENTS.md`), the consumer's name written first.
-- `src/coordinator/master.rs`: the Master's worker (`master_worker`, else the first
+- `coordinator::master`: the Master's worker (`master_worker`, else the first
   enrolled), reread from `coordinator.toml`; `serve.rs` tells each link at its welcome
   and on change, and answers `fleet_master` by sending the call to it.
 - `src/worker/fleet.rs`: a worker's fleet route: merged listings with this connection's
@@ -142,7 +142,7 @@ more at once than the sockets hold.
   who did not answer (a linked worker's failed call, or an enrolled one not linked, from
   `registry::fleet_places`), so every enrolled worker is a place of every project and a
   Resources host, unreachable ones refused `worker_unreachable`.
-- `src/base/enrollment.rs`: `enrollment.json` and the Master's place;
+- `base::enrollment`: `enrollment.json` and the Master's place;
   `src/worker/coordinator.rs`: the worker's `[coordinator] url`, `join` and `leave`,
   and the link thread `notifications.rs` starts: it rereads the table and enrollment
   every `COORDINATOR_POLL`, so a join or leave needs no restart.
@@ -150,7 +150,7 @@ more at once than the sockets hold.
   It keeps the coordinator's word on the Master's worker in `master.json`;
   `master_place` reads it (again whenever it or the enrollment changes), and
   `master_start::project` holds no Master on a worker that does not run it.
-- `src/base/identity.rs`: the worker's keys, `coordinator/identity.pk8` (Ed25519) and
+- `base::identity`: the worker's keys, `coordinator/identity.pk8` (Ed25519) and
   `seal.key` (X25519), 0600, made on first use: the one identity that join registers
   and releases are signed with.
 

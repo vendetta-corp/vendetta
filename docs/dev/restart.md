@@ -8,14 +8,14 @@ through the same restore a resume uses, declared ones paused while they stop and
 as the owner's. Refused mid-turn or with a question or approval open unless forced.
 Prompts the bridge held are withdrawn first and sent again exactly once, never on
 failure; their text and the newest read prompt's stay in memory only. The worker
-restarts on its own (`src/agents/restarts.rs`) only an agent whose turn ended on a
+restarts on its own (`agents::restarts`) only an agent whose turn ended on a
 refused login renewed since it started, once per 30 minutes, sending again only the
 prompt it read within ten minutes before; and, with `[harnesses]
 restart_stale_when_idle`, one idle ten minutes on an older build, once per build; and
 one whose native bridge (no Mod) reports `replaced`, its integration rewritten by a deploy
 with nothing typed, once idle a minute with no question open, once per process (owner,
 2026-12-08, #327); its bridge is asked only then. Each
-is noted in its chat and told to its managers. `src/agents/builds.rs` judges builds
+is noted in its chat and told to its managers. `agents::builds` judges builds
 from executables alone.
 
 ## Validation

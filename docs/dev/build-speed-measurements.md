@@ -34,9 +34,9 @@ Seconds, as cargo reports them; itest mean of 2.
 | edited file | itest | dev tests | clippy |
 |---|---|---|---|
 | src/main.rs | 4.8 | 6.3 | 6.1 |
-| src/people/sandboxes/route.rs | 5.0 | 6.8 | 6.2 |
+| people::sandboxes::route | 5.0 | 6.8 | 6.2 |
 | src/control/methods.rs | 5.3 | 6.3 | 5.6 |
-| src/agents/discovery.rs | 5.9 | 6.1 | 5.1 |
+| agents::discovery | 5.9 | 6.1 | 5.1 |
 | crates/secrets/src/lib.rs | 6.8 | 7.1 | 5.5 |
 | crates/protocol/src/agent.rs | 13.0 | 18.3 | 13.4 |
 | crates/kit/src/text.rs | 13.4 | 22.8 | 13.0 |
@@ -86,3 +86,31 @@ misses.
   binary needs. JsonSchema in `protocol` behind a flag would pay only if test and plain builds
   could share it; they can't (Plan, 2.2).
 
+
+## After Phase 3 (step 6, the layer crates), 2026-12-10
+
+main `264b144be` (steps 1-5) against step 6 with its fixes. Both measured while a check run
+loaded the machine (load 22-25), so walls are longer than the quiet ones above; compare the
+pairs, not across sections.
+
+| | main | step 6 |
+|---|---|---|
+| cold itest, wall (`--timings`) | 264 s | 192 s |
+| cold itest, `vendetta` bin unit | 166 s | 67.5 s |
+| cold itest, parallelism | 3.9 | 4.75 |
+| `cargo build` after `nextest --workspace --no-run` | 42.9 s, 66 units | 60.4 s, 70 units; 0.1 s, 0 units with smallvec pinned |
+| dev tests after a one-line edit in base (2 runs) | 7.7, 8.2 s | 8.0, 10.7 s |
+| dev tests after a one-line edit in agents (2 runs) | 6.7, 8.1 s | 5.6, 5.1 s |
+
+Critical path, step 6: `app-wire` 11.7 s → `protocol` 30.4 s → `secret-exec` → `secrets`
+16.4 s → `base` 12.8 s → `agents` 24.9 s → `people` 63.2 s → `vendetta` 67.5 s. `people`
+is now the longest layer on it (`people::sandboxes` is 13.5k of its 36k lines). Base waits on
+`secrets` (identity, credentials).
+
+Build after test: a workspace test run builds the HUD, whose glib turns on smallvec's `union`
+and `const_generics`; a plain build (default members) did not, so resvg, everything that
+depends on it (agents and every layer above, since step 6), and gtk's, pipewire's and
+ratatui's dependents compiled twice. `vendetta-agents` names smallvec with those features, so
+both resolve alike.
+
+A base edit rebuilds four layer crates and their test binaries; it gains nothing in dev tests.

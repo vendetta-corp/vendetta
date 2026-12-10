@@ -9,9 +9,9 @@ An agent whose turn ended on its provider's usage limit: `State::Limited` and it
   `src/bridge/limit.rs`, which reads the reset from the window Claude's words name, else their
   time in their zone, else the latest exhausted window; Codex's `src/status.rs`
   (`usage_limit_exceeded`, its exhausted window's reset); omp's `usageLimited`, with the reset its extension reads from omp's usage reports (`limitResets`).
-- `src/agents/discovery.rs`: `limit_shown`, the detail with the reset in the worker's time, and
+- `agents::discovery`: `limit_shown`, the detail with the reset in the worker's time, and
   idle (`Usage limit reset`) once it has passed.
-- `src/agents/limit_resume.rs`: `[harnesses] resume_after_limit`, the watched thread that
+- `agents::limit_resume`: `[harnesses] resume_after_limit`, the watched thread that
   prompts an agent once its limit has reset.
 - Clients: the app wire's `TopicState::Limited` and `limit_resets_ms`, the kit's
   `AgentState::Limited` and `words::limit_resets`, the chooser's `Shown::Limited`.

@@ -55,7 +55,7 @@ Remove; what waits for the owner (fetching, then Install or Update with what it 
 new lines marked, pinned to the commit shown); and the public index's plugins with Review.
 Install from a repository is a button whose ask takes the source.
 
-Workflows (`workflows`, advanced mode, `src/workflows/page.rs`): what waits for the owner
+Workflows (`workflows`, advanced mode, `workflows::page`): what waits for the owner
 first, a section per review with its whole text (or an update's changes) in `mono` text
 and Install (asking which projects) or Update pinned to the commit shown; then each
 installed workflow, a collapsed section with its on/off row (Scope, Update, Remove) and a

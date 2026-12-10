@@ -26,32 +26,32 @@ These rules are the owner's (2026-11-28): change them only when asked.
 
 ## Files
 
-- `src/coordinator/shared.rs`: teams and mutes (`teams.json`, `mutes.json`, each with
+- `coordinator::shared`: teams and mutes (`teams.json`, `mutes.json`, each with
   its version), `shared_set` against a base version (refused when it drops a team managed
   on another worker, or that team's members there; every drop logged) and `shared_merge`;
   `serve.rs` sends
   each store whole to a link whenever its version differs from what that link heard.
-- `src/agents/shared.rs`: a joined worker's teams and mutes: the coordinator's copy kept
+- `agents::shared`: a joined worker's teams and mutes: the coordinator's copy kept
   in its own files, keys wrapped on the way up and its own unwrapped on the way down,
   `teams::update` and `mutes::update` made on the copy last heard, held in memory with
   its version (never the file, which a failed write leaves behind), and sent with it (made
   again on a newer copy), refused `coordinator_unreachable` while unlinked, and the
   first link's merge (`coordinator/shared-merged`).
-- `src/base/places.rs`: the one reading of a place across workers (`host` and
+- `base::places`: the one reading of a place across workers (`host` and
   `SANDBOX` a worker's own, `WORKER[/SANDBOX]` another's; a worker's name wins over a
   sandbox's), for projects, `create_agent`, bindings, and schedules. A worker's own name
   (`NAME[/SANDBOX]`, as the apps relayed through it send) is its own place: `create_agent`
   starts there, and a `fleet_create` naming its caller goes back to it, its keys unwrapped.
-- `src/coordinator/schedules.rs`: `schedules.json`, every schedule with its target
+- `coordinator::schedules`: `schedules.json`, every schedule with its target
   (worker, epoch, its place there; epochs kept past removal), `commit` (all or none,
   each against the record it was made from), fenced `claim` (run fields only), and
   `retarget` each pass of `serve.rs`'s main loop; links get `schedules` on each version.
 - `crates/scheduler` with a coordinator: `state.json` caches it; changes go through
   `store` (`Agents::commit`), runs `fires_here` only and claim through `Agents::claim`;
   `cache` (an `unsynced` claim keeps its run fields; first time, records this worker's
-  own), `sync_claims` on relink, `left` on leave. `src/scheduling.rs` gives it the
+  own), `sync_claims` on relink, `left` on leave. `scheduling` gives it the
   link, from a scheduler or CLI through `schedule_sync`; `run_schedule` of another worker's goes `fleet_schedule`.
-- `src/coordinator/projects.rs`: the records, trust, and declared agents' bindings by
+- `coordinator::projects`: the records, trust, and declared agents' bindings by
   project id (`projects_*`), answered as each caller names places. A sync drops the
   `local:` records no worker has a checkout of (`registry::unused`) that no trust, binding,
   or schedule names, and a record a sandbox of its own took over (`registry::taken_over`)

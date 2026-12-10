@@ -1,11 +1,11 @@
 # Teams and the manager relay
 
 Rules for managers, their teams, mutes, and the relay of muted members' events
-(`src/agents/teams.rs`, `src/agents/mutes.rs`, `src/agents/joining.rs`, `src/agents/relay.rs`, the relay's routing in
+(`agents::teams`, `agents::mutes`, `agents::joining`, `agents::relay`, the relay's routing in
 `src/worker/notifications.rs`, `workflows/default/manager.md`). Launches and the rest of
 the agents area: `docs/dev/agents.md`.
 
-`src/agents/command_feed.rs` holds the devices in command mode (`set_command_mode`) and prompts
+`agents::command_feed` holds the devices in command mode (`set_command_mode`) and prompts
 the Master with the command feed, which the same router hands it beside the relay.
 
 ## Behavior to preserve
@@ -95,7 +95,7 @@ These rules are the owner's: change them only when asked, and add new ones here.
   (idle, no team at work, nothing asked, not kept) past `[teams] idle_after` (default 2h)
   is marked `idle_member_ms` in `list_agents`, shown on the Overview as "Idle member,
   nothing to do", and listed to each of its managers in one team update per idle
-  stretch (`src/agents/idle_members.rs`, polled by the relay each minute); a manager's
+  stretch (`agents::idle_members`, polled by the relay each minute); a manager's
   act on it, or `vendetta agent ack` (`acknowledge_members`), counts as told. A manager
   in no team that exits with members left alerts the owner; a muted one's exit tells its
   managers how many it left. Deleting a manager with members stays refused.

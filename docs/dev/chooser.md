@@ -18,8 +18,8 @@ Rules for the chooser, `vendetta tui` (`apps/tui`, binary `vendetta-tui`), and t
 - `apps/tui/src/plugin_page.rs`: the generic [plugin page](plugin-ui.md) renderer: the kit's kinds, filter, search, and focus; nothing one plugin's. A page without lanes is a document (`plugin_page/document.rs`): rows that scroll, diffs line by line, marks.
 - `src/chooser/navigation.rs`: the CLI's navigation (`master-focus`, `agent-focus`, `last-agent`, `agents-layout`): the worker's `master_location`, `agent_location`, and `previous_agent` name the pane, and the command shows it; the worker's `open_project` opens a project header's session for the chooser.
 - `src/chooser/choosers.rs` and the chooser's `announce` (`event_loop.rs`): it says it shows (`chooser_shown`), on a connection of its own, and the Master key where it shows reaches it as `focus_master`, so its own binding decides what that does.
-- `src/agents/history.rs`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
-- `src/agents/titles.rs`: terminal titles and Codex conversation names.
+- `agents::history`: bounded lifecycle journals, deduplication, server identity, and observed fallback.
+- `agents::titles`: terminal titles and Codex conversation names.
 - `apps/tui/src/graphics.rs`: optional Kitty graphics (glyph fallbacks live in `crates/ui-common`).
 - `apps/tui/src/preview.rs`: terminal emulator and viewport scrolling.
 - `apps/tui/src/keys.rs`, `config.example.toml`: shortcuts, defaults.

@@ -9,7 +9,7 @@ messaging is explicitly configured.
 
 ## Map
 
-- `src/`: the `vendetta` binary: worker, scheduler, and CLI, a module per area. Each file starts with a `//!` line saying what it holds.
+- `src/`: the `vendetta` binary: worker, scheduler, and CLI; lower areas are layer crates, `crates/{base,agents,people,projects,coordinator}`. Rows name modules (`agents::relay`). Each file starts with a `//!` line saying what it holds.
 - `apps/tui`: the chooser, binary `vendetta-tui`, run as `vendetta tui`: a client of the worker's and terminals' sockets, as the apps are.
 - `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `harness` (what the worker calls on a harness, the socket a harness plugin serves it on, and `Plugin`, the SDK each harness implements), `terminal`, `tmux`, `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `forge` (issues and PRs across forges), `secrets`, `secret-exec` (what `secret exec` and `save --from` run, output redacted), `http` (the strict client for writes), `chat-router`, `link` (a link's channels and pipes).
 - `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `terminal-{tmux,kitty}`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `{claude,git}-proxy`, `tools`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `apps`, `proton-pass`, `forges`, `harness-{agy,opencode,codex,omp,claude}` (`-claude` also the Mod's helper). `docs/plugins.md` says how to write one.
@@ -28,30 +28,30 @@ Each area's file holds its rules, file notes, and tests.
 | `plugins/telegram` | `plugins/telegram/AGENTS.md` and `crates/chat-router/AGENTS.md` |
 | `plugins/discord` | `plugins/discord/AGENTS.md` and `crates/chat-router/AGENTS.md` |
 | `plugins/app` (the app transport, media, marks), `web/`, `ios/` | `docs/dev/apps.md` (beside it: `web-impact.md` e2e map, `apps-ios-checks.md`, `apps-command.md`, `apps-ios-build.md`) and `crates/chat-router/AGENTS.md` |
-| `plugins/harness-claude` (the Mod in its `integrations/`), native bridges (`src/agents/native.rs`, `crates/harness/src/native.rs`) | `plugins/harness-claude/AGENTS.md` |
-| terminals and keys: `crates/terminal`, `crates/tmux`, `src/terminals/`, `plugins/terminal-*`, `plugins/shortcuts` | `crates/terminal/AGENTS.md` |
+| `plugins/harness-claude` (the Mod in its `integrations/`), native bridges (`agents::native`, `crates/harness/src/native.rs`) | `plugins/harness-claude/AGENTS.md` |
+| terminals and keys: `crates/terminal`, `crates/tmux`, `terminals`, `plugins/terminal-*`, `plugins/shortcuts` | `crates/terminal/AGENTS.md` |
 | `plugins/hud`, `crates/hyprland-ui` | `plugins/hud/AGENTS.md` |
 | `plugins/hud-kitty` | `plugins/hud-kitty/AGENTS.md` |
 | dictation and speech: `plugins/{dictation*,speech,voice-*}`, `crates/{dictation,transcription,voice}` | `plugins/dictation/AGENTS.md` |
-| `plugins/claude-proxy`, `src/claude_proxy.rs` | `plugins/claude-proxy/AGENTS.md` |
-| `plugins/tools`, `src/tools/` | `plugins/tools/AGENTS.md` |
-| `plugins/git-proxy`, `src/git_proxy.rs`, `crates/git-proxy` | `plugins/git-proxy/AGENTS.md` |
-| `plugins/tailscale`, `src/people/tailnet.rs` | `plugins/tailscale/AGENTS.md` |
+| `plugins/claude-proxy`, `claude_proxy` | `plugins/claude-proxy/AGENTS.md` |
+| `plugins/tools`, `tools` | `plugins/tools/AGENTS.md` |
+| `plugins/git-proxy`, `git_proxy`, `crates/git-proxy` | `plugins/git-proxy/AGENTS.md` |
+| `plugins/tailscale`, `people::tailnet` | `plugins/tailscale/AGENTS.md` |
 | `plugins/proton-pass` | `plugins/proton-pass/AGENTS.md` |
 | `plugins/{harness-{agy,opencode,codex,omp},scopes}` | that plugin's `AGENTS.md` |
-| the chooser: `apps/tui`, `src/chooser/` | `docs/dev/chooser.md`, `docs/dev/chooser-start.md` |
+| the chooser: `apps/tui`, `chooser` | `docs/dev/chooser.md`, `docs/dev/chooser-start.md` |
 | the chooser's secret requests and Settings tab: `apps/tui/src/secrets_ui.rs`, `apps/tui/src/plugin_page/controls.rs` | `docs/dev/chooser.md` and `docs/dev/chooser-secrets.md` |
-| agents: `src/agents/`, `src/control/methods*`, `src/projects/`, schedules (`crates/scheduler`, `src/scheduling*`), webhooks | `docs/dev/agents.md` |
-| teams, mutes, the manager relay: `src/agents/{teams,mutes,relay}.rs`, `workflows/default/` | `docs/dev/teams.md` and `docs/dev/agents.md` |
-| people, sharing, sandboxes, providers: `src/people/`, `plugins/github` | `docs/dev/people.md` |
-| worker: `src/worker/`, `src/control/server*`, `crates/secrets`, `crates/plugins`, `src/plugins*` (supervision, commands, services), `crates/protocol`, `crates/ui-common`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |
-| plugin UI: slots, plugin pages, `plugins/dashboard`, `crates/plugins/src/ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; the iOS and chooser renderers also `docs/dev/plugin-ui-clients.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `src/people/connections.rs`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md`; settings pages also `docs/dev/plugin-ui-settings.md`, and `crates/secrets/src/page.rs` `docs/dev/plugin-ui-secrets.md` |
+| agents: `agents`, `control::methods`, `projects`, schedules (`crates/scheduler`, `scheduling`), webhooks | `docs/dev/agents.md` |
+| teams, mutes, the manager relay: `agents::{teams,mutes,relay}`, `workflows/default/` | `docs/dev/teams.md` and `docs/dev/agents.md` |
+| people, sharing, sandboxes, providers: `people`, `plugins/github` | `docs/dev/people.md` |
+| worker: `worker`, `control::server`, `crates/secrets`, `crates/plugins`, `plugins` (supervision, commands, services), `crates/protocol`, `crates/ui-common`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |
+| plugin UI: slots, plugin pages, `plugins/dashboard`, `crates/plugins/src/ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; the iOS and chooser renderers also `docs/dev/plugin-ui-clients.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `people::connections`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md`; settings pages also `docs/dev/plugin-ui-settings.md`, and `crates/secrets/src/page.rs` `docs/dev/plugin-ui-secrets.md` |
 | diff elements, page marks, `plugins/diff` | `docs/dev/plugin-ui-diffs.md` and `docs/dev/plugin-ui.md` |
 | forges: `crates/forge`, `plugins/forges` | `docs/dev/forges.md`, `docs/dev/forges-pages.md`, and `docs/dev/plugin-ui.md` |
 | `plugins/apps`, `marketplace/` | `plugins/apps/AGENTS.md` |
-| `src/coordinator/` | `docs/dev/coordinator*.md` |
-| `src/hosts/` | `docs/dev/hosts.md` |
-| `src/workflows/` | `docs/dev/workflows.md` |
+| `coordinator` | `docs/dev/coordinator*.md` |
+| `hosts` | `docs/dev/hosts.md` |
+| `workflows` | `docs/dev/workflows.md` |
 | `website/` | `website/AGENTS.md` |
 | `.claude/`, `.omp/`, `.githooks/`, `scripts/dev-hooks/` | `docs/dev/dev-hooks.md` |
 

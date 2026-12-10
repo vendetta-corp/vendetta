@@ -1,47 +1,22 @@
 //! The `vendetta` binary: the CLI, and the worker and scheduler it starts. The
 //! chooser is `vendetta tui` (`apps/tui`), a command its plugin registers.
 
-mod agents;
-mod base;
+use vendetta_agents::{agents, terminals};
+use vendetta_base as base;
+use vendetta_coordinator::{coordinator, update};
+use vendetta_people::{claude_login, claude_proxy, git_proxy, hosts, people, proxies, secrets};
+use vendetta_projects::{projects, scheduling, workflows};
 mod chooser;
-mod claude_login;
-mod claude_proxy;
-mod config;
+use vendetta_base::config;
 #[cfg(test)]
 mod config_keys;
 mod control;
-mod coordinator;
-mod git_proxy;
-mod hosts;
-mod listing;
-mod people;
 mod plugins;
-mod projects;
-mod proxies;
-mod scheduling;
-mod secrets;
-mod terminals;
 mod tools;
-mod update;
 mod worker;
-mod workflows;
-
-use vendetta_media as media;
 
 #[cfg(test)]
-pub(crate) mod test_support {
-    /// A temporary directory with a short, canonical path. On macOS the usual
-    /// one lies behind the `/var` symlink and is long for a socket's path.
-    pub(crate) fn tempdir() -> std::io::Result<tempfile::TempDir> {
-        if cfg!(target_os = "macos") {
-            tempfile::Builder::new()
-                .prefix("mx")
-                .tempdir_in("/private/tmp")
-        } else {
-            tempfile::tempdir()
-        }
-    }
-}
+mod test_support;
 
 use anyhow::{Context, Result};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};

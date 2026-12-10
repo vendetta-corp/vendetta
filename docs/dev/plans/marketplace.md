@@ -234,7 +234,7 @@ plugin with the caller's key wrapped as that sandbox's, `sandbox` its name, and 
 do for a host agent, with the wrapped key as the chat. `new`, `check`, and `index` run
 inside the sandbox on its own files. The image carries `vendetta-apps` beside
 `vendetta-diff` (`integrations/sandbox/Dockerfile`, `sources.sh`, the binaries
-`src/people/sandboxes/cli.rs` copies). A sandbox picks it up at its next `vendetta sandbox
+`crates/people/src/people/sandboxes/cli.rs` copies). A sandbox picks it up at its next `vendetta sandbox
 update`.
 
 ### Where an instance lives

@@ -1,6 +1,6 @@
 # Deleting conversations
 
-Rules for `delete_agent` and the deletion path (`src/agents/deletion.rs`, `src/agents/lifecycle.rs`) beyond `agents.md` and `crates/chat-router/AGENTS.md`.
+Rules for `delete_agent` and the deletion path (`agents::deletion`, `agents::lifecycle`) beyond `agents.md` and `crates/chat-router/AGENTS.md`.
 
 ## Behavior to preserve
 

@@ -81,7 +81,10 @@ def sandbox_on_host(vms, cli, env, control, prefix):
     # The host's install is this one: its image is named `vendetta-sandbox`, with this tag.
     tag = 'vendetta-sandbox:' + parent['tag'].split(':', 1)[1]
     with subprocess.Popen(['podman', 'save', parent['tag']], stdout=subprocess.PIPE) as saved:
-        inside_host(vms, 'podman load', user='agent', stdin=saved.stdout, timeout=900, check=True)
+        # Loaded from a file on the home disk: from stdin, podman spools the archive to /var/tmp
+        # beside its own copy of the layers, two image sizes on the root disk.
+        inside_host(vms, 'cat > ~/sandbox.tar && podman load -i ~/sandbox.tar && rm ~/sandbox.tar',
+                    user='agent', stdin=saved.stdout, timeout=900, check=True)
     assert saved.returncode == 0, 'podman save'
     image_id = inside_host(vms, f'podman tag {parent["tag"]} {tag} && podman image inspect --format "{{{{.Id}}}}" {tag}',
                            user='agent', check=True).strip()

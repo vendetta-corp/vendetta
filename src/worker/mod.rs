@@ -17,3 +17,9 @@ pub(crate) mod origin;
 pub(crate) mod own_ui;
 pub(crate) mod proxies;
 pub(crate) mod relay;
+
+#[cfg(test)]
+mod team_choice_tests;
+
+#[cfg(test)]
+mod link_tests;

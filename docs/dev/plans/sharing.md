@@ -10,7 +10,7 @@ work builds against. The wire is [People and sharing](../../protocol.md#people-a
 ## The sharing store
 
 `sharing.json` (0600) in the admin's state directory, beside its own `sharing.lock`,
-written only by `src/people/sharing/store.rs`: from the admin's worker (`sharing_set`) and
+written only by `crates/people/src/people/sharing/store.rs`: from the admin's worker (`sharing_set`) and
 from the `vendetta people` steps (`add`'s defaults, `remove`'s forget). A change takes the
 lock (waits at most 3 s, else `sharing_busy`), reads, applies, and writes through a
 temporary and rename. Readers read the file, cached by mtime and size, never the lock; the
@@ -420,8 +420,8 @@ else is asked of its owner.
 
 | Member | Branch | Owns |
 |---|---|---|
-| Core | `sharing-core` | `src/people/sharing/` (new: `store.rs`, `resolve.rs`, `overview.rs`, `address.rs`, `cli.rs`), `src/people/instances/` (→ `src/people/people/`, the CLI `people`), `src/people/admin/`, `src/people/capabilities.rs` (removed), `src/people/connections.rs` (people pages removed), `src/people/shared_services.rs`, `src/people/peers/{cli,route,serve,link}.rs`, `src/claude_proxy.rs`, `src/claude_proxy/{shared_tools,shared_reload}.rs`, `src/git_proxy.rs`, `src/proxies.rs`, `src/people/tailnet.rs`, `src/people/sandboxes/{cli,mod,runtime}.rs` (own_claude per sandbox), `plugins/claude-proxy/src/people.rs` (removed), `plugins/app/src/app_server/sharing.rs` (request mapping, `people_overview` frames), `crates/app-wire` and the files it generates (`web/src/kit/wire.ts`, `ios/Packages/VendettaKit/Sources/VendettaKit/Wire.swift`), `crates/protocol` (event `Sharing`), `fixtures/kit/people_overview.json` (changes by agreement with web and iOS), `docs/app-protocol.md` (People), `docs/protocol.md`, `docs/dev/people.md`; tests below. |
-| Passwords | `sharing-passwords` | `src/people/secrets/`, `src/people/sandboxes/secrets.rs`, `crates/secrets/` and `src/secrets/` (visibility and approver per target), `docs/secrets.md`, `docs/dev/plans/secrets.md`, `tests/secrets_people.py`, `tests/secrets_sandboxes.py`. Reads the store through `sharing::resolve` (core's), never the file. |
+| Core | `sharing-core` | `crates/people/src/people/sharing/` (new: `store.rs`, `resolve.rs`, `overview.rs`, `address.rs`, `cli.rs`), `crates/people/src/people/instances/` (→ `crates/people/src/people/people/`, the CLI `people`), `crates/people/src/people/admin/`, `crates/people/src/people/capabilities.rs` (removed), `crates/people/src/people/connections.rs` (people pages removed), `crates/people/src/people/shared_services.rs`, `crates/people/src/people/peers/{cli,route,serve,link}.rs`, `crates/people/src/claude_proxy.rs`, `src/claude_proxy/{shared_tools,shared_reload}.rs`, `crates/people/src/git_proxy.rs`, `crates/people/src/proxies.rs`, `crates/people/src/people/tailnet.rs`, `crates/people/src/people/sandboxes/{cli,mod,runtime}.rs` (own_claude per sandbox), `plugins/claude-proxy/src/people.rs` (removed), `plugins/app/src/app_server/sharing.rs` (request mapping, `people_overview` frames), `crates/app-wire` and the files it generates (`web/src/kit/wire.ts`, `ios/Packages/VendettaKit/Sources/VendettaKit/Wire.swift`), `crates/protocol` (event `Sharing`), `fixtures/kit/people_overview.json` (changes by agreement with web and iOS), `docs/app-protocol.md` (People), `docs/protocol.md`, `docs/dev/people.md`; tests below. |
+| Passwords | `sharing-passwords` | `crates/people/src/people/secrets/`, `crates/people/src/people/sandboxes/secrets.rs`, `crates/secrets/` and `crates/people/src/secrets/` (visibility and approver per target), `docs/secrets.md`, `docs/dev/plans/secrets.md`, `tests/secrets_people.py`, `tests/secrets_sandboxes.py`. Reads the store through `sharing::resolve` (core's), never the file. |
 | Web | `sharing-web` | `web/src/ui/People*.tsx` (new), `web/src/ui/Sidebar.tsx` (People next to the layout toggle in `.sidebar__nav`, and the phone `Dock`), `web/src/ui/Sharing.tsx`, `Settings.tsx` (its People and Sharing rows go), `Connections.tsx` (`PeoplePickerLink` and the `people` slot go), `web/src/model/slices/sharing.ts`, `web/src/kit/sharing.ts`, `web/src/model/store.ts` routes (`#/people`, `#/people/NAME`, `#/project/NAME/sharing`; `#/sharing` goes), `web/mock/sharing.ts`, `web/e2e/{people,sharing,shared-tools,providers,qa-ui}.spec.ts`, `web/e2e/impact.jsonl`. |
 | iOS | `sharing-ios` | `ios/App/Sources/Views/{PeopleViews,SharingViews,SettingsView,ProviderViews}.swift` (`peoplePages` goes), new `ios/App/Sources/Views/People/`, `ios/App/Sources/Model/{SharingModel,MockSharing,AppModel}.swift` (routes), `ios/Packages/VendettaKit/Sources/VendettaKit/Sharing.swift` (`SharingRequest` cases), `VendettaKitTests/{SharingTests,PeopleFixturesTests}.swift`, isim checks. |
 | Chooser, docs | `sharing-docs` | `apps/tui` (people list), `docs/instances.md` → `docs/people.md` (and links to it), `docs/sandboxes.md`, `docs/voice.md`, `docs/plugins.md`, README, `integrations/skills/vendetta` (`vendetta share`, `vendetta people`), the carry-over script (in `~/projects/vendetta-wt/`, never the repo). |
@@ -461,17 +461,17 @@ New (map entries in `tests/map.toml`, People section):
 ```toml
 [[test]]
 run = "python3 tests/sharing_store.py"
-paths = ["src/people/sharing/**", "src/claude_proxy/shared_tools.rs", "src/git_proxy.rs", "src/people/shared_services.rs", "tests/sharing_store.py"]
+paths = ["crates/people/src/people/sharing/**", "src/claude_proxy/shared_tools.rs", "crates/people/src/git_proxy.rs", "crates/people/src/people/shared_services.rs", "tests/sharing_store.py"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/people_overview.py"
-paths = ["src/people/sharing/**", "src/people/peers/**", "src/people/tailnet.rs", "tests/people_overview.py"]
+paths = ["crates/people/src/people/sharing/**", "crates/people/src/people/peers/**", "crates/people/src/people/tailnet.rs", "tests/people_overview.py"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/secrets_sandboxes.py"
-paths = ["src/people/sandboxes/secrets.rs", "src/people/secrets/**", "src/secrets/**", "crates/secrets/**", "tests/secrets_sandboxes.py"]
+paths = ["crates/people/src/people/sandboxes/secrets.rs", "crates/people/src/people/secrets/**", "crates/people/src/secrets/**", "crates/secrets/**", "tests/secrets_sandboxes.py"]
 before = ["itest", "sandbox"]
 needs = "Docker or Podman"
 ```

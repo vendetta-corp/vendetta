@@ -53,16 +53,18 @@ license = "AGPL-3.0-only"
 
 [dependencies]
 vendetta-tools = { path = "plugins/tools" }
+vendetta-base = { path = "crates/base" }
+vendetta-agents = { path = "crates/agents" }
+vendetta-people = { path = "crates/people" }
+vendetta-projects = { path = "crates/projects" }
+vendetta-coordinator = { path = "crates/coordinator" }
 anyhow.workspace = true
 base64.workspace = true
-qrcode = { version = "0.15", default-features = false, features = ["std"] }
 chrono.workspace = true
 clap.workspace = true
 libc.workspace = true
 vendetta-harness = { path = "crates/harness" }
 vendetta-terminal = { path = "crates/terminal" }
-vendetta-provision = { path = "crates/provision" }
-vendetta-vm = { path = "crates/vm" }
 vendetta-media = { path = "crates/media" }
 vendetta-kit = { path = "crates/kit" }
 vendetta-link = { path = "crates/link" }
@@ -73,22 +75,17 @@ vendetta-scheduler = { path = "crates/scheduler" }
 vendetta-secrets = { path = "crates/secrets" }
 vendetta-ui-common = { path = "crates/ui-common" }
 png.workspace = true
-regex.workspace = true
 ring.workspace = true
-resvg = { version = "0.50", default-features = false }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-curve25519-dalek.workspace = true
 tungstenite.workspace = true
 zeroize = "1"
 toml.workspace = true
-vt100.workspace = true
 
 [dev-dependencies]
-vendetta-omp-records = { path = "crates/omp-records" }
-vendetta-tmux = { path = "crates/tmux" }
+vendetta-layers-testing = { path = "crates/layers-testing" }
 tempfile.workspace = true
 
 # Debug builds and tests keep file:line backtraces and no more: full debug info makes every

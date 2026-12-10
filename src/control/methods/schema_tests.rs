@@ -60,14 +60,22 @@ fn served() -> BTreeSet<&'static str> {
         "let result = match method.as_str() {",
     ));
     for source in [
-        route(include_str!("../../people/peers/route.rs")),
-        route(include_str!("../../people/sandboxes/route.rs")),
+        route(include_str!(
+            "../../../crates/people/src/people/peers/route.rs"
+        )),
+        route(include_str!(
+            "../../../crates/people/src/people/sandboxes/route.rs"
+        )),
         route(include_str!("../../worker/fleet.rs")),
     ] {
         served.extend(arms(source, "match name {"));
     }
-    served.extend(listed(include_str!("../../people/admin/mod.rs")));
-    served.extend(listed(include_str!("../../people/sharing/mod.rs")));
+    served.extend(listed(include_str!(
+        "../../../crates/people/src/people/admin/mod.rs"
+    )));
+    served.extend(listed(include_str!(
+        "../../../crates/people/src/people/sharing/mod.rs"
+    )));
     // Arms the server matches by constant or by prefix.
     served.insert(crate::people::remote_services::METHOD);
     served.extend(

@@ -8,13 +8,13 @@ not a coordinator runs the login.
 ## Files
 
 - `src/tools/mod.rs`: the plugin's targets (`tools_targets`, the Claude proxy's targets from
-  `src/claude_proxy.rs` that take tools, and `agents`, the worker's own agents', in
+  `claude_proxy` that take tools, and `agents`, the worker's own agents', in
   `tools/host`, which `worker::proxies::launch_environment` gives the Claude agents it
   starts) and its report (`tools_report`, `tools_status`: the picks each target is served, which `vendetta share` waits on, each
   target's state and each server's sessions, counts only).
-- `src/people/sharing/reported.rs`: the plugin's report of the admin's skills and MCP servers (names,
+- `people::sharing::reported`: the plugin's report of the admin's skills and MCP servers (names,
   states, each server's tool names), and what of them each target may take; who gets which is
-  the sharing store's (`src/people/sharing/`, `docs/dev/people.md`), each target's from its
+  the sharing store's (`people::sharing`, `docs/dev/people.md`), each target's from its
   resolver: skills, servers whole (`mcp:NAME`, every tool it lists, later ones too), and tools
   one by one (`tool:SERVER/TOOL`).
 - `plugins/tools/src/share/`: reads the admin's skills and servers as the admin
@@ -40,7 +40,7 @@ not a coordinator runs the login.
   connection through `coordinator/tools.sock`, the provider's `tools/provide.sock`, skills
   handed over and kept in `tools/fleet/PROVIDER/`); `src/tools/fleet.rs` (the worker's
   `coordinator/tools.sock` and the coordinator's pipes joined to `tools/provide.sock`);
-  `src/coordinator/tools.rs` (the coordinator joining a worker's pipe to another worker's,
+  `coordinator::tools` (the coordinator joining a worker's pipe to another worker's,
   or to its own tools plugin's socket).
 - `src/tools/page.rs`: the MCP gateway page in Settings and the tool pickers, which the worker
   publishes and answers (`docs/dev/plugin-ui-tools.md`); `share/added.rs` serves the servers

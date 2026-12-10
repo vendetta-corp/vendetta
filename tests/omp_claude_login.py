@@ -204,6 +204,14 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
         assert joined.returncode == 0, joined
         waiting.wait(lambda: claude_socket.exists(), 'the worker serves no claude.sock', 30)
 
+        def omp_claude_login():
+            omp_choice = [p for p in control.call('launch_options', {})['providers'] if p['provider'] == 'omp']
+            return [login['default'] for choice in omp_choice for login in choice.get('logins', [])
+                    if login['provider'] == 'claude']
+        # The worker takes the coordinator's login once it has read the joined config, which
+        # may be after the socket appears.
+        waiting.wait(lambda: omp_claude_login() == ['coordinator'], lambda: f'omp launches on {omp_claude_login()}', 30)
+
         def launch():
             before = set(temp.glob('env-*'))
             control.call('create_agent', {'provider': 'omp', 'cwd': str(workdir), 'project': 'work'},
@@ -230,8 +238,10 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
             assert 'oauth-2025-04-20' in (request['beta'] or ''), request
         assert not any(OWN_TOKEN in json.dumps(request) for request in proxy.seen), proxy.seen
         # The extension reads the login's usage for the plan's limits (#326).
+        # Its extension reads it on its own time after the launch.
+        waiting.wait(lambda: any(request['path'].startswith('/api/oauth') for request in proxy.seen),
+                     lambda: f'the extension read no usage: {proxy.seen}', WAIT_S)
         read_by_agent = len([request for request in proxy.seen if request['path'].startswith('/api/oauth')])
-        assert read_by_agent >= 1, proxy.seen
         print("PASS omp on the host takes the coordinator's login through the worker's claude.sock, "
               'its own never sent')
 

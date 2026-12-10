@@ -59,17 +59,17 @@ These rules are the owner's (2026-11-29): change them only when asked.
 
 ## Files
 
-- `src/coordinator/proxies.rs`: what `coordinator.toml` runs (`offered`), the plugins'
+- `coordinator::proxies`: what `coordinator.toml` runs (`offered`), the plugins'
   calls (`answer`: targets, reports, own names, `service_call`, `people`, each from the
   workers), the wrapping, the socket a pipe joins (`socket`), and the folders each link
   tells its worker (`Told`, `proxy_folders`, scanned every second).
-- `src/base/link/`: pipes on the link (`open_pipe`, `join_pipe`, at most `PIPES`)
+- `base::link`: pipes on the link (`open_pipe`, `join_pipe`, at most `PIPES`)
   and `drive`'s wait on the socket and a wake fd, so a queued line goes out at once.
-- `src/base/proxies.rs`: the coordinator's word (`told`) and the mirror's folder (`dir`);
+- `base::proxies`: the coordinator's word (`told`) and the mirror's folder (`dir`);
   `src/worker/proxies.rs`: `proxy_call`, `elsewhere` (the supervisor's standby), the mirror (`folders`, `mirror`), the sockets and their accept
   threads (`sync`, from the link's thread), and a host launch's environment
   (`launch_environment`).
-- `src/claude_proxy.rs`, `src/git_proxy.rs`: the worker's targets, with its host's while
+- `claude_proxy`, `git_proxy`: the worker's targets, with its host's while
   the coordinator runs that proxy.
 - `plugins/claude-proxy`, `plugins/git-proxy`: on a coordinator
   (`VENDETTA_COORDINATOR_PLUGIN`), larger limits per target.

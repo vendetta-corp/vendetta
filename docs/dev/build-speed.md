@@ -125,7 +125,7 @@ update, ~10k) < the binary (control, worker, chooser, plugins, tools, main, ~25k
 references to remove: base 27 items, agents 73, people 66, projects 35, coordinator 27.
 
 First untangle inside the one crate (each commit compiles, tests pass, `items.py` shows the
-edge gone), then cut crates. The bottom layer is `src/base/` (`core` clashes with Rust's).
+edge gone), then cut crates. The bottom layer is `crates/base/src/` (`core` clashes with Rust's).
 
 1. Done: each area's `Settings`/`validate` that `config` aggregates is in `base::settings`;
    the plugin source in `base::source`. Left: `config` → `agents::harnesses::validate`
@@ -152,10 +152,28 @@ edge gone), then cut crates. The bottom layer is `src/base/` (`core` clashes wit
    → `people::sharing::reported`, `plugins::tailnet` → `people::tailnet`; the worker's own UI
    loop to `worker::own_ui`; `vendetta coordinator join|leave` run from `main`. A unit test
    that reaches a registered trait calls `worker::above::install` first.
-6. Cut crates bottom up, one per commit: `vendetta-base`, `-agents`, `-people`, `-projects`,
-   `-coordinator`. Each is a `git mv` into `crates/NAME/src`, a manifest, `crate::` →
-   `vendetta_NAME::` in its users, and `pub(crate)` → `pub` where crossed. Tests move with
-   their modules; `tests/map.toml` paths and docs/dev area rows follow.
+6. Done: the layers are crates, `vendetta-base`, `-agents`, `-people`, `-projects`,
+   `-coordinator` (`crates/NAME/src`), each keeping its modules' paths (`agents::relay` is
+   `crates/agents/src/agents/relay.rs`); the binary names them as before (`use
+   vendetta_agents::{agents, terminals}`). No behaviour depends on a feature: a test that
+   reaches a harness, tmux, or the plugins first calls `vendetta_layers_testing::serve()`
+   (`crates/layers-testing`, a dev-dependency only), which serves the fixture harnesses over
+   loopback sockets and keeps terminals to in-process tmux. A lower crate's own tests
+   answer for the areas above with `agents::above::stand_in`; a test that needs the binary's
+   registered handles or areas sits in the binary (`control::dispatch_tests`,
+   `worker::{link_tests, team_choice_tests}`). Area docs name layer code by module.
+   Cold itest critical path 264 → 192 s and build after test 43 → 0.1 s (smallvec's features
+   pinned in agents), both under load: [measurements](build-speed-measurements.md).
+   One-line edit, seconds before → after (cargo's time, mean of 2, load 4-25):
+
+   | edited layer | itest | dev tests | clippy |
+   |---|---|---|---|
+   | base | 6.8 → 5.3 | 6.9 → 6.4 | 4.8 → 4.8 |
+   | agents | 9.1 → 4.5 | 7.4 → 7.5 | 5.0 → 4.0 |
+   | people | 5.8 → 3.7 | 13.7 → 7.7 | 4.9 → 3.3 |
+   | projects | 4.5 → 2.6 | 6.5 → 6.2 | 4.8 → 2.3 |
+   | coordinator | 9.6 → 2.2 | 7.3 → 5.1 | 4.8 → 1.8 |
+   | binary (`src/`) | 7.0 → 1.6 | 6.8 → 4.1 | 4.8 → 1.4 |
 
 Steps 1-4 conflict with almost any open src/ branch (they move items others import) and should
 land in one window with src/ work held, merged one by one. Step 5 can go area by area alongside

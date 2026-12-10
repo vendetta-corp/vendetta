@@ -7,3 +7,6 @@ pub(crate) mod delegated_cli;
 pub(crate) mod methods;
 pub(crate) mod requests;
 pub(crate) mod server;
+
+#[cfg(test)]
+mod dispatch_tests;

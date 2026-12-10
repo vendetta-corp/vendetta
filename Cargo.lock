@@ -4093,12 +4093,8 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "clap",
- "curve25519-dalek",
  "libc",
  "png",
- "qrcode",
- "regex",
- "resvg",
  "ring",
  "schemars",
  "serde",
@@ -4107,24 +4103,55 @@ dependencies = [
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "tungstenite",
+ "vendetta-agents",
  "vendetta-app-wire",
+ "vendetta-base",
+ "vendetta-coordinator",
  "vendetta-harness",
  "vendetta-kit",
+ "vendetta-layers-testing",
  "vendetta-link",
+ "vendetta-media",
+ "vendetta-people",
+ "vendetta-plugins",
+ "vendetta-projects",
+ "vendetta-protocol",
+ "vendetta-scheduler",
+ "vendetta-secrets",
+ "vendetta-terminal",
+ "vendetta-tools",
+ "vendetta-ui-common",
+ "zeroize",
+]
+
+[[package]]
+name = "vendetta-agents"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "clap",
+ "libc",
+ "resvg",
+ "serde",
+ "serde_json",
+ "sha2",
+ "smallvec",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-base",
+ "vendetta-harness",
+ "vendetta-layers-testing",
  "vendetta-media",
  "vendetta-omp-records",
  "vendetta-plugins",
  "vendetta-protocol",
- "vendetta-provision",
  "vendetta-scheduler",
- "vendetta-secrets",
  "vendetta-terminal",
  "vendetta-tmux",
- "vendetta-tools",
  "vendetta-ui-common",
- "vendetta-vm",
  "vt100",
- "zeroize",
 ]
 
 [[package]]
@@ -4188,6 +4215,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-base"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "curve25519-dalek",
+ "libc",
+ "regex",
+ "ring",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "tungstenite",
+ "vendetta-harness",
+ "vendetta-link",
+ "vendetta-plugins",
+ "vendetta-protocol",
+ "vendetta-scheduler",
+ "vendetta-secrets",
+ "vendetta-vm",
+]
+
+[[package]]
 name = "vendetta-chat-router"
 version = "0.1.0"
 dependencies = [
@@ -4226,6 +4279,32 @@ dependencies = [
  "vendetta-git-proxy",
  "vendetta-protocol",
  "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-coordinator"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "tungstenite",
+ "vendetta-agents",
+ "vendetta-base",
+ "vendetta-layers-testing",
+ "vendetta-link",
+ "vendetta-people",
+ "vendetta-plugins",
+ "vendetta-projects",
+ "vendetta-protocol",
+ "vendetta-scheduler",
+ "vendetta-secrets",
 ]
 
 [[package]]
@@ -4575,6 +4654,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-layers-testing"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "serde_json",
+ "vendetta-base",
+ "vendetta-harness",
+ "vendetta-omp-records",
+ "vendetta-protocol",
+]
+
+[[package]]
 name = "vendetta-link"
 version = "0.1.0"
 dependencies = [
@@ -4624,6 +4716,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-people"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "clap",
+ "libc",
+ "png",
+ "qrcode",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-agents",
+ "vendetta-base",
+ "vendetta-harness",
+ "vendetta-kit",
+ "vendetta-layers-testing",
+ "vendetta-link",
+ "vendetta-media",
+ "vendetta-plugins",
+ "vendetta-protocol",
+ "vendetta-provision",
+ "vendetta-secrets",
+ "vendetta-vm",
+]
+
+[[package]]
 name = "vendetta-personal-hub"
 version = "0.1.0"
 dependencies = [
@@ -4651,6 +4773,31 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "vendetta-kit",
  "vendetta-protocol",
+]
+
+[[package]]
+name = "vendetta-projects"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-agents",
+ "vendetta-app-wire",
+ "vendetta-base",
+ "vendetta-harness",
+ "vendetta-layers-testing",
+ "vendetta-people",
+ "vendetta-plugins",
+ "vendetta-protocol",
+ "vendetta-provision",
+ "vendetta-scheduler",
+ "vendetta-ui-common",
 ]
 
 [[package]]

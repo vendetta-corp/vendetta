@@ -32,11 +32,12 @@ fn a_key_names_one_conversation_and_listings_say_whether_it_is_muted() {
 
 #[test]
 fn only_a_harness_naming_at_launch_takes_a_one_line_name() {
-    use crate::agents::harness::registry::BRIDGED;
+    vendetta_layers_testing::serve();
+    use vendetta_layers_testing::BRIDGED;
     assert!(name_arguments("codex", None).unwrap().is_empty());
     assert!(name_arguments("fixture", Some("Gym refund")).is_err());
     assert_eq!(
-        name_arguments(crate::agents::harness::registry::STRICT, Some("Gym refund")).unwrap(),
+        name_arguments(vendetta_layers_testing::STRICT, Some("Gym refund")).unwrap(),
         ["--name", "Gym refund"]
     );
     let long = "x".repeat(MAX_AGENT_NAME + 1);
@@ -87,6 +88,7 @@ fn idle_activity_revision_tracks_transcript_and_exact_conversation() {
 
 #[test]
 fn idle_bookkeeping_records_are_not_activity() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let path = dir.path().join("transcript.jsonl");
     let turn = "{\"type\":\"assistant\",\"timestamp\":\"2026-10-22T08:06:13Z\"}\n";
@@ -99,7 +101,7 @@ fn idle_bookkeeping_records_are_not_activity() {
         pane_start: "2".into(),
         pid: 3,
         start: "4".into(),
-        provider: crate::agents::harness::registry::BRIDGED.parse().unwrap(),
+        provider: vendetta_layers_testing::BRIDGED.parse().unwrap(),
         session_id: "conversation".into(),
         executable: "/bin/bridged-agent".into(),
     };
@@ -129,6 +131,7 @@ fn scan_at(at: std::time::Instant, server: &str) -> Arc<Scan> {
 
 #[test]
 fn reads_reuse_the_workers_newest_scan_while_it_is_recent() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let host = crate::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
     let shared = SharedScan::default();
@@ -179,6 +182,7 @@ fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
 
 #[test]
 fn the_coordinators_link_is_no_sandboxes_link() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let host = crate::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
     let mut control = Control::new(host).coordinator_link(true);
@@ -195,6 +199,7 @@ fn the_coordinators_link_is_no_sandboxes_link() {
 
 #[test]
 fn a_prompt_to_a_sandbox_carries_the_origin_the_host_decided() {
+    vendetta_layers_testing::serve();
     let (_dir, mut control) = plugin_control(false);
     for claim in [
         json!({"kind": "agent", "conversation_key": "someone"}),
@@ -215,6 +220,7 @@ fn a_prompt_to_a_sandbox_carries_the_origin_the_host_decided() {
 
 #[test]
 fn a_relayed_prompt_to_a_sandbox_keeps_the_origin_its_relay_decided() {
+    vendetta_layers_testing::serve();
     // Over the coordinator's link, another worker decided who sent it, as
     // send_message takes it for this host's own agents: the owner's prompt,
     // relayed to a sandbox on a host, stays the owner's.
@@ -246,6 +252,7 @@ fn a_relayed_prompt_to_a_sandbox_keeps_the_origin_its_relay_decided() {
 
 #[test]
 fn only_a_schedule_or_dictation_says_it_sent_a_prompt_for_the_owner() {
+    vendetta_layers_testing::serve();
     use crate::agents::prompts::{Origin, OriginKind};
     assert!(claimed_origin(&Origin::of(OriginKind::Schedule, Some("daily".into()))).is_ok());
     assert!(claimed_origin(&Origin::of(OriginKind::Dictation, None)).is_ok());
@@ -274,6 +281,7 @@ fn only_a_schedule_or_dictation_says_it_sent_a_prompt_for_the_owner() {
 
 #[test]
 fn a_plugin_prompts_under_its_label_and_the_origin_ends_with_the_send() {
+    vendetta_layers_testing::serve();
     let (_dir, mut control) = plugin_control(true);
     // No such agent: nothing is sent, and the plugin's name goes with the call.
     let _ = control.send_as_plugin("agent-1", "hi", "Changes", true);
@@ -290,6 +298,7 @@ fn a_plugin_prompts_under_its_label_and_the_origin_ends_with_the_send() {
 
 #[test]
 fn a_prompt_record_names_its_conversation_hash_and_origin() {
+    vendetta_layers_testing::serve();
     let (_dir, control) = plugin_control(true);
     let prompts = std::sync::Arc::new(std::sync::Mutex::new(
         crate::agents::prompts::Prompts::default(),
@@ -318,6 +327,7 @@ fn a_prompt_record_names_its_conversation_hash_and_origin() {
 
 #[test]
 fn plugin_state_methods_require_a_supervised_caller() {
+    vendetta_layers_testing::serve();
     let (_dir, mut control) = plugin_control(false);
     for (name, arguments) in [
         ("deletions_list", json!({})),
@@ -334,6 +344,7 @@ fn plugin_state_methods_require_a_supervised_caller() {
 
 #[test]
 fn history_deletion_is_for_owners_and_one_exited_conversation() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let host = crate::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
     let mut stranger = Control::new(host);
@@ -384,6 +395,7 @@ fn history_deletion_is_for_owners_and_one_exited_conversation() {
 
 #[test]
 fn deletion_transitions_validate_before_touching_the_journal() {
+    vendetta_layers_testing::serve();
     let (_dir, mut control) = plugin_control(true);
     for arguments in [
         json!({"id":"../x","expected":"prepared","next":"ready"}),
@@ -407,6 +419,7 @@ fn deletion_transitions_validate_before_touching_the_journal() {
 
 #[test]
 fn final_reads_and_replacement_checks_validate_their_arguments() {
+    vendetta_layers_testing::serve();
     let (dir, mut control) = plugin_control(false);
     let reference = json!({
         "provider":"fixture","session_id":"s","conversation":"c",
@@ -518,6 +531,7 @@ fn replacement_recovery_requires_exact_live_and_exited_process_evidence() {
 
 #[test]
 fn a_handle_whose_process_exec_d_since_it_was_listed_is_stale() {
+    vendetta_layers_testing::serve();
     let (_dir, mut control) = plugin_control(false);
     let pid = std::process::id();
     // As listed while a wrapper ran, before it exec'd the provider: the
@@ -545,6 +559,7 @@ fn a_handle_whose_process_exec_d_since_it_was_listed_is_stale() {
 
 #[test]
 fn agent_info_reads_an_exact_listed_conversation() {
+    vendetta_layers_testing::serve();
     let (dir, mut control) = plugin_control(false);
     let id = "01a10c46-bcad-7172-95c1-f8d8e2f28d6f";
     let folder = dir.path().join("sessions/-project");
@@ -563,7 +578,7 @@ fn agent_info_reads_an_exact_listed_conversation() {
             .collect::<String>(),
     )
     .unwrap();
-    let mut entry = crate::agents::harness::sessions::tests::exited_entry(dir.path());
+    let mut entry = crate::test_support::exited_entry(dir.path());
     entry.provider = "fixture".into();
     entry.session_id = id.into();
     entry.session_file = transcript.to_string_lossy().into_owned();
@@ -597,8 +612,9 @@ fn agent_info_reads_an_exact_listed_conversation() {
 
 #[test]
 fn agent_commands_lists_a_recorded_conversations_provider_commands() {
+    vendetta_layers_testing::serve();
     let (dir, mut control) = plugin_control(false);
-    let mut entry = crate::agents::harness::sessions::tests::exited_entry(dir.path());
+    let mut entry = crate::test_support::exited_entry(dir.path());
     entry.provider = "fixture".into();
     let key = crate::agents::lifecycle::conversation(&entry);
     control.archives.insert("history-1".into(), entry);
@@ -636,7 +652,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
         provider: "claude".parse().unwrap(),
         title: String::new(),
         pid: u32::MAX,
-        session_id: crate::agents::harness::sessions::tests::CLAUDE_ID.into(),
+        session_id: crate::test_support::CLAUDE_ID.into(),
         state: State::Idle,
         question_pending: false,
         detail: String::new(),
@@ -649,7 +665,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
         background: None,
         turn_started_ms: None,
     };
-    let mut recorded = crate::agents::harness::sessions::tests::exited_entry(dir.path());
+    let mut recorded = crate::test_support::exited_entry(dir.path());
     recorded.session_file = "/saved/rollout.jsonl".into();
     let live_key = crate::agents::names::key(&live.provider, live.pid, &live.session_id);
     let hint = |_: &Agent| Some(PathBuf::from("/live/transcript.jsonl"));
@@ -717,6 +733,7 @@ fn each_method_has_one_handler() {
 
 #[test]
 fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods() {
+    vendetta_layers_testing::serve();
     let (_dir, mut control) = plugin_control(true);
     // Off, holding nothing; which worker runs the Master is the enrollment's,
     // which a host that joined a coordinator keeps whatever its link says.
@@ -741,6 +758,7 @@ fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods()
 
 #[test]
 fn deliver_first_checks_its_bounds_and_says_when_the_agent_is_gone() {
+    vendetta_layers_testing::serve();
     let (_dir, mut control) = plugin_control(true);
     let earlier =
         vendetta_protocol::process_key("00000000-0000-0000-0000-000000000000", "claude", 1, "1");

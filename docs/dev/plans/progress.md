@@ -44,7 +44,7 @@ Harness lists (Claude Code's TodoWrite and TaskCreate/TaskUpdate through the Mod
 `todo` through its extension) carry no links: their tools have no such field, and the
 readers send `{text, status}` only. Codex's `update_plan` is not read; a Codex agent
 keeps Progress with `vendetta agent plan`. Whichever of the harness and `plan set`
-wrote last shows (`src/agents/plans.rs`, unchanged).
+wrote last shows (`crates/agents/src/agents/plans.rs`, unchanged).
 
 ## Derived by the server
 

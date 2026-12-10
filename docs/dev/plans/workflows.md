@@ -18,7 +18,7 @@ merges: core, delivery per harness, the apps, migration. Built so far: see
 |---|---|---|
 | The `vendetta` skill line | the Mod's `prompt.compose` section `vendetta:owner` (`plugins/harness-claude/integrations/hooks/register.js`); omp's `before_agent_start` (`plugins/harness-omp/integrations/omp.ts`) | Claude and omp root sessions, each turn's system prompt; never a teammate, task agent, or `--bare` session. OpenCode, Codex, and Antigravity get nothing |
 | The Master's prompt | `~/.config/vendetta/master-prompt.md`, through its launcher's `--append-system-prompt-file` (Claude) or `--append-system-prompt` (omp), rebuilt at every start | the Master |
-| The manager prompt | `src/agents/teams.rs` `instructions()`: `~/.config/vendetta/manager-prompt.md`, else the shipped `integrations/manager-prompt.md`; `brief()` adds the project, team, relay, reporting, and request, sent once as the first prompt | managers, once; compaction can drop it |
+| The manager prompt | `crates/agents/src/agents/teams.rs` `instructions()`: `~/.config/vendetta/manager-prompt.md`, else the shipped `integrations/manager-prompt.md`; `brief()` adds the project, team, relay, reporting, and request, sent once as the first prompt | managers, once; compaction can drop it |
 | Team defaults | `[harnesses.PROVIDER] team = {model, effort}`; a team's `choices` set at creation or later; `harnesses::team_choice`: the create's, else the manager's team's, else the config's | agents a manager creates |
 | Sandbox instructions | `[sandboxes] instructions`, Claude's managed `CLAUDE.md` mounted read-only at `/etc/claude-code` | every Claude session in a sandbox, Vendetta's or not |
 | Project files | `vendetta.toml` agents with briefs, schedules; trust per project, approved ids, content digests | that project's declared agents |
@@ -81,8 +81,8 @@ sub_managers = true              # may start sub-managers
 
 Shared with plugins: `Source` parsing and fetch, bounded commands, staging and its sweep,
 config text edits (`config.rs`), and the index. The git half of `install::review` moves to
-`src/base/install/fetch.rs` (fetch a source to staging, return the commit); plugins and
-workflows both call it. Workflows add `src/workflows/` (manifest, store, resolve, page,
+`crates/base/src/install/fetch.rs` (fetch a source to staging, return the commit); plugins and
+workflows both call it. Workflows add `crates/projects/src/workflows/` (manifest, store, resolve, page,
 CLI).
 
 - **Review** (`vendetta workflow review SOURCE [--ref REF]`, the page's Review): fetch,
@@ -280,7 +280,7 @@ and the general manager merging. The format expresses it so:
 
 ## Phase 2 plan
 
-1. `fetch.rs` out of the plugin installer; `src/workflows/` manifest, store, CLI; official
+1. `fetch.rs` out of the plugin installer; `crates/projects/src/workflows/` manifest, store, CLI; official
    `workflows/default/`; `agent_instructions`; `config check` for the tables.
 2. Stacking and settings resolution into `team_choice`, create's default harness,
    `max_members`, `remind_after`; manager prompt moved; `[harnesses.P] team` removed.

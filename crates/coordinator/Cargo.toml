@@ -1,0 +1,30 @@
+[package]
+name = "vendetta-coordinator"
+version = "0.1.0"
+edition = "2024"
+description = "The coordinator layer of the vendetta binary: the coordinator that links an owner's workers, and updates"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+clap.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+tungstenite.workspace = true
+vendetta-agents = { path = "../agents" }
+vendetta-base = { path = "../base" }
+vendetta-link = { path = "../link" }
+vendetta-people = { path = "../people" }
+vendetta-plugins = { path = "../plugins" }
+vendetta-projects = { path = "../projects" }
+vendetta-protocol = { path = "../protocol" }
+vendetta-scheduler = { path = "../scheduler" }
+vendetta-secrets = { path = "../secrets" }
+
+[dev-dependencies]
+tempfile.workspace = true
+vendetta-layers-testing = { path = "../layers-testing" }

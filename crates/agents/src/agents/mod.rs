@@ -1,0 +1,52 @@
+//! Agents (docs/dev/agents.md): discovery, providers, launches, status and native
+//! interaction, transcripts, prompts, teams and mutes, keeping and deletion, and
+//! the `vendetta agent` CLI.
+
+pub mod above;
+pub mod agent_cli;
+pub mod annotations;
+pub mod auto_delete;
+pub mod builds;
+pub mod chats;
+pub mod command_feed;
+pub mod declared;
+pub mod deletion;
+pub mod dialogs;
+pub mod discovery;
+pub mod handle;
+pub mod harness;
+pub mod harness_link;
+pub mod harness_plugins;
+pub mod harnesses;
+pub mod held;
+pub mod history;
+pub mod hooks;
+pub mod idle_members;
+pub mod interactive;
+pub mod joining;
+pub mod kept;
+pub mod launch;
+pub mod lifecycle;
+pub mod limit_resume;
+pub mod logins;
+pub mod logos;
+pub mod master_start;
+pub mod mutes;
+pub mod names;
+pub mod native;
+pub mod overview;
+pub mod owner;
+pub mod pages;
+pub mod plans;
+pub mod programs;
+pub mod prompts;
+pub mod relay;
+pub mod restarts;
+pub mod screen_prompts;
+pub mod session_profiles;
+pub mod shared;
+pub mod stopping;
+pub mod teams;
+pub mod terminal;
+pub mod titles;
+pub mod transcripts;

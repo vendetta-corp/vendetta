@@ -18,7 +18,7 @@ pub(crate) fn reference() -> String {
     table(&schema, &[], &mut rows);
     let mut text = String::from(
         "# Configuration keys\n\n\
-         <!-- Generated from the config types (src/config.rs) by \
+         <!-- Generated from the config types (crates/base/src/config.rs) by \
          `UPDATE_SCHEMA=1 cargo test -p vendetta config_reference`. Do not edit. -->\n\n\
          Every key `~/.config/vendetta/config.toml` takes, with its default. \
          [Configuration](configuration.md) says how the file applies and links each table's \

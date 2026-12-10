@@ -71,6 +71,7 @@ fn a_status_stamp_from_the_records_written_matches_a_full_read() {
 
 #[test]
 fn socket_is_private_singleton_and_removed_on_drop() {
+    vendetta_layers_testing::serve();
     let (directory, server) = server();
     let path = server.path().to_path_buf();
     assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
@@ -110,6 +111,7 @@ fn socket_is_private_singleton_and_removed_on_drop() {
 
 #[test]
 fn calls_reach_a_per_connection_control_and_errors_stay_certain() {
+    vendetta_layers_testing::serve();
     let (directory, server) = server();
     let client = Client::connect(server.path(), "test").unwrap();
     assert_eq!(
@@ -267,6 +269,7 @@ fn lifecycle_events_tell_of_this_sandboxes_agents_starting_and_exiting() {
 
 #[test]
 fn only_registered_live_processes_are_supervised_and_report_health() {
+    vendetta_layers_testing::serve();
     let directory = crate::test_support::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
@@ -325,6 +328,7 @@ fn only_registered_live_processes_are_supervised_and_report_health() {
 
 #[test]
 fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cancels() {
+    vendetta_layers_testing::serve();
     let directory = crate::test_support::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
@@ -418,6 +422,7 @@ fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cance
 
 #[test]
 fn plugins_offer_actions_that_end_with_them() {
+    vendetta_layers_testing::serve();
     let directory = crate::test_support::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
@@ -481,6 +486,7 @@ fn plugins_offer_actions_that_end_with_them() {
 
 #[test]
 fn alerts_wait_for_a_plugin_that_shows_replies_until_it_reports_the_chat() {
+    vendetta_layers_testing::serve();
     let directory = crate::test_support::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
@@ -536,6 +542,7 @@ fn alerts_wait_for_a_plugin_that_shows_replies_until_it_reports_the_chat() {
 
 #[test]
 fn a_supervised_plugin_reports_the_dictation_any_display_reads() {
+    vendetta_layers_testing::serve();
     let directory = crate::test_support::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
@@ -595,6 +602,7 @@ fn a_supervised_plugin_reports_the_dictation_any_display_reads() {
 
 #[test]
 fn alerts_are_listed_as_they_are_set_fire_and_are_cancelled() {
+    vendetta_layers_testing::serve();
     let (_directory, server) = server();
     let display = Client::connect(server.path(), "messaging").unwrap();
     display.subscribe(&[Topic::Alerts]).unwrap();
@@ -734,6 +742,7 @@ fn alerts_are_listed_as_they_are_set_fire_and_are_cancelled() {
 
 #[test]
 fn live_activities_belong_to_their_caller_and_publish_live() {
+    vendetta_layers_testing::serve();
     let (_directory, server) = server();
     let display = Client::connect(server.path(), "messaging").unwrap();
     display.subscribe(&[Topic::Live]).unwrap();
@@ -783,6 +792,7 @@ fn live_activities_belong_to_their_caller_and_publish_live() {
 
 #[test]
 fn notifications_reach_the_hud_newest_first_and_bounded() {
+    vendetta_layers_testing::serve();
     let directory = crate::test_support::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
@@ -920,6 +930,7 @@ fn an_oversized_reply_becomes_an_error_instead_of_closing_the_connection() {
 
 #[test]
 fn image_batches_are_validated_before_dispatch() {
+    vendetta_layers_testing::serve();
     let (_directory, server) = server();
     let client = Client::connect(server.path(), "test").unwrap();
     for images in [
@@ -939,6 +950,7 @@ fn image_batches_are_validated_before_dispatch() {
 
 #[test]
 fn roles_are_granted_by_a_plugins_manifest_not_its_name() {
+    vendetta_layers_testing::serve();
     let directory = crate::test_support::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
@@ -992,6 +1004,7 @@ const SECRETS_CLIENT: &str = "VENDETTA_TEST_SECRETS_CLIENT";
 
 #[test]
 fn a_refused_read_of_the_secrets_page_is_answered_and_the_connection_serves_on() {
+    vendetta_layers_testing::serve();
     if let Some(path) = std::env::var_os(SECRETS_CLIENT) {
         let client = Client::connect(Path::new(&path), "test").unwrap();
         let error = client

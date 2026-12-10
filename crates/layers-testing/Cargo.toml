@@ -1,0 +1,16 @@
+[package]
+name = "vendetta-layers-testing"
+version = "0.1.0"
+edition = "2024"
+description = "What the layer crates' and the vendetta binary's tests share: the fixture harnesses a test process serves itself"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+serde_json.workspace = true
+vendetta-base = { path = "../base" }
+vendetta-harness = { path = "../harness" }
+vendetta-omp-records = { path = "../omp-records" }
+vendetta-protocol = { path = "../protocol" }

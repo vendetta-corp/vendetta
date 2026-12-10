@@ -12,7 +12,6 @@
 //! logins its project is granted (#342, #350).
 
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
 use std::{
     io::{Read, Write},
     net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
@@ -22,6 +21,7 @@ use std::{
     thread,
     time::Duration,
 };
+use vendetta_people::login_bridge::Bridge;
 
 /// Codex reads an `at-` access token as a personal access token, checked
 /// once with `whoami`, which the proxy answers.
@@ -33,20 +33,6 @@ const FILE: &str = "login-bridge.json";
 const MAX_HEAD: usize = 64 * 1024;
 /// How long that head may take.
 const HEAD_TIME: Duration = Duration::from_secs(10);
-
-/// The port and the keys, kept so agents started before a restart keep them.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Bridge {
-    pub port: u16,
-    pub codex_key: String,
-    pub agy_key: String,
-}
-
-impl Bridge {
-    pub fn origin(&self) -> String {
-        format!("http://127.0.0.1:{}", self.port)
-    }
-}
 
 fn file() -> PathBuf {
     vendetta_protocol::state_directory()

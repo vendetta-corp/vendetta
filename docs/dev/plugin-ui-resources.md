@@ -101,7 +101,7 @@ the chooser's tests draw them.
 - `snapshot.rs`: a host's figures, as `snapshot` answers and the fleet carries them.
 - `page.rs`: the page, warnings, nav entry, and summary; `format.rs` the figures.
 - `main.rs`: the loops, the service, and the fleet's states (off, unreachable since).
-- The worker's side: `src/control/methods/resources.rs`, `src/people/sandboxes/stats.rs`,
+- The worker's side: `src/control/methods/resources.rs`, `people::sandboxes::stats`,
   the provisioners' `stats`; the Overview's card: `plugins/dashboard/src/resources.rs`.
 
 ## Validation

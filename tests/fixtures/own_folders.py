@@ -17,7 +17,7 @@ of a process the check started. While it runs, the processes carrying its mark
 and workers beside it are none of its. It also fails when the state folder of a `vendetta`
 process of its is too long for the native bridges' sockets under it (`crates/harness/src/native.rs`
 `check_directory`): keep a check's temporary root short, `/tmp/vt-NAME-…`. A person's worker
-(`…/vendetta/people/NAME/state`, src/people/person.rs) is exempt: its agents run only in
+(`…/vendetta/people/NAME/state`, crates/people/src/people/person.rs) is exempt: its agents run only in
 containers, so it runs no native bridge.
 
 It fails, too, when it adds to the user's global git config (`GIT_CONFIG_GLOBAL`, else

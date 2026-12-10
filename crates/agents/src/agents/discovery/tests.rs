@@ -1,0 +1,434 @@
+use super::*;
+use std::fs;
+
+/// Not a test: what [`idler`] runs on macOS, idling until killed.
+#[test]
+#[ignore]
+fn idle_until_killed() {
+    if std::env::var_os("VENDETTA_TEST_IDLE").is_some() {
+        std::thread::sleep(std::time::Duration::from_secs(30));
+    }
+}
+
+/// Waits until `copy` can be run. A process another test forks while the
+/// copy is being written inherits its write handle until that process execs,
+/// and running the copy meanwhile fails with "Text file busy". The handle is
+/// closed once the copy is written, so no process takes it after: once one
+/// run succeeds, every later one does.
+fn settle(copy: &std::path::Path) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match std::process::Command::new(copy).arg("0").status() {
+            Ok(status) => {
+                assert!(status.success(), "{} 0: {status}", copy.display());
+                return;
+            }
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(error) => panic!("{}: {error}", copy.display()),
+        }
+    }
+}
+
+/// A harmless child that idles: `sleep`, or on macOS, which kills copies
+/// of its own programs and hides their environment, this test binary in
+/// [`idle_until_killed`]. With a `name`, a copy by that name in `dir` runs.
+fn idler(dir: &std::path::Path, name: Option<&str>) -> std::process::Command {
+    let program = if cfg!(target_os = "macos") {
+        std::env::current_exe().unwrap()
+    } else {
+        PathBuf::from("/bin/sleep")
+    };
+    let program = match name {
+        Some(name) => {
+            let copy = dir.join(name);
+            fs::copy(&program, &copy).unwrap();
+            settle(&copy);
+            copy
+        }
+        None => program,
+    };
+    let mut command = std::process::Command::new(program);
+    // This test process's own state folder, as a process of this worker has.
+    command.env(
+        "XDG_STATE_HOME",
+        vendetta_protocol::dirs::var_os("XDG_STATE_HOME").unwrap(),
+    );
+    if cfg!(target_os = "macos") {
+        command
+            .args(["--exact", "codex::tests::idle_until_killed", "--ignored"])
+            .env("VENDETTA_TEST_IDLE", "1")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+    } else {
+        command.arg("30");
+    }
+    command
+}
+
+/// A spawned process's environment, once the kernel has finished its
+/// exec: just after spawn returns it can still read as empty.
+fn environment(child: &std::process::Child) -> Vec<u8> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match vendetta_protocol::process::environment(child.id()) {
+            Some(environment) if !environment.is_empty() => return environment,
+            _ => {
+                assert!(std::time::Instant::now() < deadline, "the child never ran");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+}
+
+#[test]
+fn processes_marked_internal_are_recognized_by_their_environment() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let mut child = idler(dir.path(), None)
+        .env(INTERNAL_ENV, "1")
+        .spawn()
+        .unwrap();
+    let mut plain = idler(dir.path(), None).spawn().unwrap();
+    assert!(internal(&environment(&child)));
+    assert!(!internal(&environment(&plain)));
+    let _ = child.kill();
+    let _ = plain.kill();
+    let _ = child.wait();
+    let _ = plain.wait();
+}
+
+#[test]
+fn processes_reporting_to_another_state_directory_are_recognized_by_their_environment() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let mut other = idler(dir.path(), None)
+        .env("XDG_STATE_HOME", dir.path())
+        .spawn()
+        .unwrap();
+    let mut plain = idler(dir.path(), None).spawn().unwrap();
+    let state = vendetta_protocol::state_directory();
+    assert!(elsewhere(&environment(&other), &state));
+    assert!(!elsewhere(&environment(&plain), &state));
+    // An environment that names no state directory is this worker's.
+    assert!(!elsewhere(b"PATH=/bin\0", &state));
+    let _ = other.kill();
+    let _ = plain.kill();
+    let _ = other.wait();
+    let _ = plain.wait();
+}
+
+#[test]
+fn every_process_is_listed_with_its_parent() {
+    let all = processes();
+    let me = all.get(&std::process::id()).unwrap();
+    assert_eq!(me.0, std::os::unix::process::parent_id());
+}
+#[test]
+fn projects_are_git_roots_or_directories() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let nested = dir.path().join("repo/src/deep");
+    fs::create_dir_all(&nested).unwrap();
+    fs::create_dir(dir.path().join("repo/.git")).unwrap();
+    assert_eq!(project(nested.to_str().unwrap()), "repo");
+    let plain = dir.path().join("plain");
+    fs::create_dir(&plain).unwrap();
+    assert_eq!(project(plain.to_str().unwrap()), "plain");
+}
+
+#[test]
+fn an_agent_is_starting_until_its_provider_reports_for_a_few_minutes() {
+    let start = process_start(std::process::id());
+    assert!(starting(0, &start));
+    assert!(!starting(1, &start));
+    // A process started at boot, or one the clock cannot place.
+    let old = if cfg!(target_os = "macos") {
+        "1000000"
+    } else {
+        "1"
+    };
+    assert!(!starting(0, old));
+    assert!(!starting(0, ""));
+}
+
+#[test]
+fn agents_are_discovered_before_any_pane_places_them() {
+    vendetta_layers_testing::serve();
+    let dir = crate::test_support::tempdir().unwrap();
+    // A new session has no controlling terminal, like a headless agent.
+    let mut command = idler(dir.path(), Some("fixture"));
+    command.current_dir(dir.path());
+    // SAFETY: setsid takes no arguments and allocates nothing.
+    unsafe {
+        std::os::unix::process::CommandExt::pre_exec(&mut command, || {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().unwrap();
+    let pid = child.id();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let found = loop {
+        // Tests may themselves run under an agent, which discover() omits.
+        let found = Monitor::default()
+            .all_agents()
+            .into_iter()
+            .find(|found| found.agent.pid == pid);
+        if found.is_some() || std::time::Instant::now() > deadline {
+            break found;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let found = found.expect("discovered without a pane");
+    assert_eq!(found.agent.provider, "fixture");
+    assert_eq!(
+        found.agent.cwd,
+        dir.path().canonicalize().unwrap().to_str().unwrap()
+    );
+    assert!(!found.terminal);
+    let mut panes = crate::terminals::terminal::tests::panes();
+    assert!(place(vec![found.clone()], &mut panes).is_empty());
+    assert!(panes.iter().all(|pane| pane.agents.is_empty()));
+    panes[1].pid = std::process::id();
+    // Another worker's agent stays out of this worker's pane too.
+    let in_pane_elsewhere = Discovered {
+        elsewhere: true,
+        ..found.clone()
+    };
+    assert!(place(vec![in_pane_elsewhere], &mut panes).is_empty());
+    assert!(panes.iter().all(|pane| pane.agents.is_empty()));
+    assert!(place(vec![found.clone()], &mut panes).is_empty());
+    assert_eq!(panes[1].agents[0].pid, pid);
+    assert_eq!(panes[1].agents[0].title, "Terminal title");
+    let mut panes = crate::terminals::terminal::tests::panes();
+    let terminal = Discovered {
+        terminal: true,
+        multiplexed: false,
+        ..found
+    };
+    let unplaced = place(vec![terminal.clone()], &mut panes);
+    assert_eq!(
+        unplaced[0].agent.title,
+        dir.path().file_name().unwrap().to_str().unwrap()
+    );
+    let other_worker = Discovered {
+        elsewhere: true,
+        ..terminal.clone()
+    };
+    assert!(place(vec![other_worker], &mut panes).is_empty());
+    let other_server = Discovered {
+        multiplexed: true,
+        ..terminal
+    };
+    assert!(place(vec![other_server], &mut panes).is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn agents_in_another_pid_namespace_are_not_listed() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let claude = idler(dir.path(), Some("fixture"));
+    let program = claude.get_program().to_owned();
+    let spawn = |isolated: bool| {
+        let mut command = std::process::Command::new("unshare");
+        command.arg("--user");
+        if isolated {
+            command.args(["--pid", "--fork", "--kill-child"]);
+        }
+        command.arg(&program).arg("30").current_dir(dir.path());
+        command.spawn()
+    };
+    let find = || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let found = Monitor::default().all_agents().into_iter().any(|found| {
+                vendetta_protocol::process::cwd(found.agent.pid)
+                    .is_some_and(|cwd| cwd == dir.path().canonicalize().unwrap())
+                    && found.agent.provider == "fixture"
+            });
+            if found || std::time::Instant::now() > deadline {
+                return found;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    let Ok(mut shared) = spawn(false) else {
+        eprintln!("skipped: no unshare");
+        return;
+    };
+    let listed = find();
+    shared.kill().unwrap();
+    shared.wait().unwrap();
+    if !listed {
+        eprintln!("skipped: this kernel refuses unprivileged user namespaces");
+        return;
+    }
+    let mut isolated = spawn(true).unwrap();
+    // The namespace's process exists before discovery looks.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !vendetta_protocol::process::table()
+        .iter()
+        .any(|(_, (parent, name))| *parent == isolated.id() && name == "fixture")
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "isolated agent never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let listed = find();
+    isolated.kill().unwrap();
+    isolated.wait().unwrap();
+    assert!(!listed, "an agent in another PID namespace was listed");
+}
+
+#[test]
+fn agents_started_by_another_agent_are_not_listed() {
+    let found = |pid: u32, ancestry: Vec<u32>| Discovered {
+        ancestry,
+        ..Discovered::outside_tmux(Agent {
+            provider: "claude".parse().unwrap(),
+            title: String::new(),
+            pid,
+            session_id: String::new(),
+            state: State::Unknown,
+            question_pending: false,
+            detail: String::new(),
+            updated_ms: 0,
+            source: "process".into(),
+            cwd: "/project".into(),
+            bridge_stale_ms: None,
+            limit_resets_ms: None,
+            auth_failed: None,
+            background: None,
+            turn_started_ms: None,
+        })
+    };
+    // 30 runs `claude -p` (50) from a Bash tool shell (40); 60 is separate.
+    let kept = without_nested(vec![
+        found(50, vec![50, 40, 30, 20, 1]),
+        found(30, vec![30, 20, 1]),
+        found(60, vec![60, 20, 1]),
+    ]);
+    let pids: Vec<_> = kept.iter().map(|found| found.agent.pid).collect();
+    assert_eq!(pids, [30, 60]);
+}
+
+#[test]
+fn a_stale_bridge_reads_stale_since_its_first_stale_heartbeat_until_it_is_fresh() {
+    // A pid no other test uses: the latch is the process's own.
+    let (pid, start) = (u32::MAX - 7, "77");
+    assert_eq!(stale_since(pid, start, "s", Some(1_000)), Some(1_000));
+    // Its stale records' heartbeat moves on; what is listed does not.
+    assert_eq!(stale_since(pid, start, "s", Some(2_500)), Some(1_000));
+    assert_eq!(stale_since(pid, start, "s", Some(4_000)), Some(1_000));
+    // Another conversation of the process is its own.
+    assert_eq!(stale_since(pid, start, "t", Some(4_000)), Some(4_000));
+    // Fresh again, then stale again: since the new time.
+    assert_eq!(stale_since(pid, start, "s", None), None);
+    assert_eq!(stale_since(pid, start, "s", Some(9_000)), Some(9_000));
+}
+
+#[test]
+fn a_reused_table_reads_only_the_processes_records_name_and_their_ancestors() {
+    let mut monitor = Monitor::default();
+    let (whole, reused) = monitor.table(std::iter::empty());
+    assert!(!reused && whole.contains_key(&std::process::id()));
+    // A table the last read found, without this process or its parent.
+    let me = std::process::id();
+    let parent = whole[&me].0;
+    let mut last = whole.clone();
+    last.remove(&me);
+    last.remove(&parent);
+    monitor.processes = std::sync::Arc::new(last);
+    monitor.reuse_table(Some(std::time::Duration::from_secs(60)));
+    let (table, reused) = monitor.table([me].into_iter());
+    assert!(reused);
+    assert_eq!(table[&me], whole[&me]);
+    assert!(table.contains_key(&parent), "its ancestors too");
+    // Off again: read whole.
+    monitor.reuse_table(None);
+    assert!(!monitor.table(std::iter::empty()).1);
+}
+
+#[test]
+fn a_limited_agent_says_when_its_limit_resets_and_reads_idle_once_it_has() {
+    let limited = |resets: Option<i64>| Signal {
+        state: State::Limited,
+        detail: "claude-native-limited".into(),
+        updated_ms: 1,
+        limit_resets_ms: resets,
+        ..Signal::default()
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    let later = now + 3_600_000;
+    let shown = limit_shown(limited(Some(later)), now);
+    assert_eq!(shown.state, State::Limited);
+    assert_eq!(shown.limit_resets_ms, Some(later));
+    assert_eq!(shown.detail, limited_detail(Some(later)));
+    assert!(shown.detail.starts_with("Usage limit reached · resets "));
+    // No known reset: limited until its next turn.
+    let unknown = limit_shown(limited(None), now);
+    assert_eq!(
+        (unknown.state, unknown.detail.as_str()),
+        (State::Limited, LIMITED)
+    );
+    // Past its reset: idle, ready for a prompt.
+    let reset = limit_shown(limited(Some(now - 1)), now);
+    assert_eq!(
+        (reset.state, reset.detail.as_str(), reset.limit_resets_ms),
+        (State::Idle, LIMIT_RESET, None)
+    );
+    // Another state carries no reset time.
+    let running = limit_shown(
+        Signal {
+            state: State::Running,
+            ..limited(Some(later))
+        },
+        now,
+    );
+    assert_eq!(running.limit_resets_ms, None);
+}
+
+#[test]
+fn an_unknown_agent_waiting_on_claudes_policy_says_so() {
+    let record = |state: &str, wait: bool| -> vendetta_harness::status::HookRecord {
+        serde_json::from_value(serde_json::json!({
+            "provider": "claude", "pid": 1, "process_start": "1", "session_id": "s",
+            "state": state, "detail": format!("claude-native-{state}"), "updated_ms": 0,
+            "policy_wait": wait,
+        }))
+        .unwrap()
+    };
+    assert_eq!(hook_detail(&record("unknown", true)), POLICY_WAIT);
+    assert_eq!(
+        hook_detail(&record("unknown", false)),
+        "claude-native-unknown"
+    );
+    // Only while unknown: a state the Mod reported stands.
+    assert_eq!(hook_detail(&record("idle", true)), "claude-native-idle");
+}
+
+#[test]
+fn an_open_transcript_is_named_by_its_prefix_or_its_folder() {
+    let open = |path: &str, prefix: &str| super::open_transcript(Path::new(path), prefix);
+    assert!(open("/h/.codex/sessions/rollout-1.jsonl", "rollout-"));
+    assert!(!open("/h/.codex/sessions/other.jsonl", "rollout-"));
+    assert!(open(
+        "/h/.gemini/antigravity-cli/conversations/a.db",
+        "conversations/"
+    ));
+    assert!(!open(
+        "/h/.gemini/antigravity-cli/log/cli.log",
+        "conversations/"
+    ));
+    assert!(open("/h/x/conversations/a.db", "conversations/a"));
+    assert!(!open("/h/x/conversations/b.db", "conversations/a"));
+}

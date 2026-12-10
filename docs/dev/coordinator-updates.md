@@ -24,14 +24,14 @@ These rules are the owner's (2026-11-28): change them only when asked.
 
 ## Files
 
-- `src/update/sandboxes.rs`: the sandboxes' step after a healthy update: the worker's
+- `update::sandboxes`: the sandboxes' step after a healthy update: the worker's
   `sandboxes_update_all` started (it takes any caller no agent runs, as the worker starts it
   itself), followed to its end in a rollout, and kept in `last.json` (`sandboxes`).
-- `src/update/`: `layout.rs` (the install, `VENDETTA_INSTALL_PREFIX`, and
+- `update`: `layout.rs` (the install, `VENDETTA_INSTALL_PREFIX`, and
   `integrations/binaries.txt` as units), `publish.rs`, `apply.rs` (check, unpack, place,
   snapshot, rollback, `releases/last.json`), `restart.rs` (the scheduler then the worker,
   and health), and `sandboxes.rs` (the sandboxes' entry point after a healthy update).
-- `src/coordinator/rollout.rs`: uploaded releases (`releases/`, the newest two per
+- `coordinator::rollout`: uploaded releases (`releases/`, the newest two per
   platform) and the rollout (`rollout.json`): the coordinator's own update and restart,
   then every worker's together, and every one rolled back, the coordinator first,
   when any is not healthy.

@@ -1,10 +1,10 @@
 # Sandboxes
 
-Read with people.md, which points here. File notes for sandboxes (`src/people/sandboxes/`, `crates/provision`, `plugins/provision-*`, `crates/link`). Their rules and tests are in [people.md](people.md) and [people-tests.md](people-tests.md).
+Read with people.md, which points here. File notes for sandboxes (`people::sandboxes`, `crates/provision`, `plugins/provision-*`, `crates/link`). Their rules and tests are in [people.md](people.md) and [people-tests.md](people-tests.md).
 
 ## Files
 
-- `src/people/sandboxes/provisioner.rs`: the sandbox's provisioner as the core calls it
+- `people::sandboxes::provisioner`: the sandbox's provisioner as the core calls it
   (`[sandboxes] runtime`): each sandbox's spec (mounts, labels, limits), the image's
   programs, and the argvs of the link, attach panes, shells, and builds. Nothing else in
   the core names Docker or Podman. `crates/provision` is the contract (docs/plugins.md,
@@ -14,7 +14,7 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   `plugins/provision-podman` is its Podman binary, and `plugins/provision-ssh` an SSH host's, over
   SSH (`provision-docker/src/ssh.rs`: the owner's agent and known hosts, a master connection in
   the runtime folder, nothing written to `~/.ssh`).
-- `src/people/sandboxes/mod.rs` `Sandbox`: `remote()` is an SSH host (the image lives
+- `people::sandboxes` `Sandbox`: `remote()` is an SSH host (the image lives
   there), `mounts()` whether anything of this host is mounted: false on an SSH host and for a
   runtime whose `describe` says `no_binds` (the VMs; `provisioner::no_binds`, cached per
   runtime). Every copy-in, clone-volume, and fetch path asks `mounts()`; image copies and
@@ -36,7 +36,7 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   `make_mount_points` makes them there as the image's user first, since the runtime would
   make the folders as root. Inside, `refuse_clone` lets through the sandbox's own clone
   (`VENDETTA_PROJECT_DIR`, resolved, no `..`) and nothing else under its state's `sandboxes`.
-- `src/people/sandboxes/ssh_hosts.rs`: sandboxes on an SSH host (`[hosts]`, a project's `host`):
+- `people::sandboxes::ssh_hosts`: sandboxes on an SSH host (`[hosts]`, a project's `host`):
   nothing of this host is mounted there; before each container is made, its volumes are
   given back to the image's user as root in a throwaway run (an earlier one may have written
   them in another user mapping). The image is copied (`save` into the SSH host's
@@ -47,7 +47,7 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   stream, each layer file the host's `images` already hold (the archive's `manifest.json`
   and config say which file is which layer), so an SSH host gets only what it lacks; one that
   refuses that stream gets the whole image.
-- `src/people/sandboxes/attached.rs`: sandboxes of a host running its own Vendetta
+- `people::sandboxes::attached`: sandboxes of a host running its own Vendetta
   (`vendetta = true`; Forgejo #42): `sandbox attach` records one (`origin: attached`, its
   clone as the host names it), `detach` forgets it, and `sandbox attached …` is the host's
   side, which `provision-ssh`'s attached mode (`plugins/provision-ssh/src/attached.rs`)
@@ -57,7 +57,7 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   renames an attach pane's `VENDETTA_ATTACH` to `VENDETTA_ATTACHED` inside, so its
   reaper leaves ours alone), and reads its records by its own ids; proxies, sharing,
   project files, and `update-all` leave it out, and the CLI refuses what only its host does.
-- `src/people/sandboxes/attach.rs`: the host's attach pane (`vendetta sandbox attach-pane NAME --
+- `people::sandboxes::attach`: the host's attach pane (`vendetta sandbox attach-pane NAME --
   ARGV`): the runtime's attach run again whenever the sandbox runs again, a placeholder
   meanwhile; it never ends on its own, so a session it is the only pane of, and the
   owner's client, survive a stop (tmux's `detach-on-destroy`). Its argv keeps the attach's
@@ -67,7 +67,7 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   failed exec keeps the old image. `stale_panes` finds the panes of this state directory
   still on a replaced binary (builds before this, `machine attach-pane` too) for `notify
   status`. Test: `tests/attach_pane_install.py`.
-- `src/people/sandboxes/updates.rs`: moving every sandbox onto this install's image, the
+- `people::sandboxes::updates`: moving every sandbox onto this install's image, the
   one entry point for it: `vendetta sandbox update-all` (the worker's `sandboxes_update_all`,
   a `sandboxes_update` job running `update-all --run`). Whatever updates a worker (the
   coordinator's release apply) calls it after; the worker also starts it itself after an
@@ -82,7 +82,7 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   writes `.updating` (its pid and start time) in the sandbox's folder; while that process
   lives the link reads the sandbox `updating`, whatever the runtime says, and refuses
   writes and starts (`sandbox_updating`).
-- `src/people/sandboxes/link.rs` and `report.rs`: a host's link to each sandbox, `vendetta
+- `people::sandboxes::link` and `report.rs`: a host's link to each sandbox, `vendetta
   sandbox-report` inside, run through the runtime's Engine API socket the provisioner's
   `endpoint` names (`engine.rs`, the worker holding the exec's stream, no CLI process per
   sandbox) or else its `exec_command` argv, JSON lines (`LINK_PROTOCOL`) on `crates/link`'s
@@ -102,7 +102,7 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   a sandbox whose link still answers stays running, and while another sandbox on that host
   is being recreated the rest keep their last state; only then does a sandbox read
   `unavailable`.
-- `src/people/sandboxes/stats.rs`: `sandbox_stats` for the Resources page: one provisioner
+- `people::sandboxes::stats`: `sandbox_stats` for the Resources page: one provisioner
   `stats` call per runtime and SSH host, side by side; a sandbox's CPU as a share of its
   `cpus`, else of this host's cores.
 - `crates/link`: either end opens channels and pipes (`Side`); payloads stay opaque to it.

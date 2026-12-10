@@ -1,6 +1,6 @@
 # Configuration keys
 
-<!-- Generated from the config types (src/config.rs) by `UPDATE_SCHEMA=1 cargo test -p vendetta config_reference`. Do not edit. -->
+<!-- Generated from the config types (crates/base/src/config.rs) by `UPDATE_SCHEMA=1 cargo test -p vendetta config_reference`. Do not edit. -->
 
 Every key `~/.config/vendetta/config.toml` takes, with its default. [Configuration](configuration.md) says how the file applies and links each table's guide. `NAME` in a table stands for any name, as in `[plugins.NAME]`; a table listed as `table` takes keys of its own, which its guide lists.
 

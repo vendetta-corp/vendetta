@@ -271,7 +271,7 @@ pub(crate) fn chooser_command(
 mod tests {
     use super::*;
     use crate::agents::discovery::Agent;
-    use crate::terminals::terminal::tests::master_pane;
+    use crate::test_support::master_pane;
 
     #[test]
     fn master_focus_targets_the_master_agent_not_the_selected_terminal() {
