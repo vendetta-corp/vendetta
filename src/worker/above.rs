@@ -86,6 +86,14 @@ impl crate::agents::above::Above for Areas {
         super::proxies::launch_environment(provider, logins)
     }
 
+    fn host_login(&self) -> crate::base::logins::Login {
+        super::proxies::host_login()
+    }
+
+    fn coordinator_login(&self) -> bool {
+        crate::claude_proxy::available(crate::base::logins::Login::Coordinator)
+    }
+
     fn launch_arguments(
         &self,
         provider: &str,

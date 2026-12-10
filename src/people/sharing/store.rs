@@ -99,31 +99,7 @@ impl fmt::Display for To {
     }
 }
 
-/// Where a target's Claude login comes from: this worker's own proxy (or,
-/// for its own agents, their own login), or the coordinator's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Login {
-    Own,
-    Coordinator,
-}
-
-impl Login {
-    pub(crate) fn parse(text: &str) -> Result<Self> {
-        match text {
-            "own" => Ok(Self::Own),
-            "coordinator" => Ok(Self::Coordinator),
-            _ => bail!("sharing_unknown: Claude's source is own or coordinator, not {text:?}"),
-        }
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Own => "own",
-            Self::Coordinator => "coordinator",
-        }
-    }
-}
+pub use crate::base::logins::Login;
 
 /// What an entry gives.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

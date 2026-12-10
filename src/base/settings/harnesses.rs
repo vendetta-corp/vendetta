@@ -20,8 +20,8 @@ pub(crate) struct Harness {
     /// config names the arguments or environment itself.
     pub(crate) unattended: bool,
     /// Where its agents take each provider's login, when not where the
-    /// host's agents take Claude's (`crate::agents::logins`).
-    pub(crate) logins: crate::agents::logins::Logins,
+    /// host's agents take Claude's (`crate::base::logins`).
+    pub(crate) logins: crate::base::logins::Logins,
 }
 
 #[derive(Default, Deserialize, schemars::JsonSchema)]
@@ -111,7 +111,7 @@ impl Settings {
             environment: Vec::new(),
             models: None,
             unattended: self.sandbox,
-            logins: crate::agents::logins::Logins::new(),
+            logins: crate::base::logins::Logins::new(),
         }
     }
 
@@ -193,7 +193,7 @@ impl<'de> Deserialize<'de> for Settings {
                 harness.models = Some(models);
             }
             if let Some(logins) = overrides.logins {
-                harness.logins = crate::agents::logins::parse(&logins).map_err(|error| {
+                harness.logins = crate::base::logins::parse(&logins).map_err(|error| {
                     D::Error::custom(format!("harnesses.{provider}.logins: {error}"))
                 })?;
             }
@@ -233,7 +233,7 @@ pub(crate) fn validate(settings: &Settings, plugins: &[String]) -> anyhow::Resul
     // A login of a provider the harness does not use, once it is known.
     for (provider, harness) in &settings.harnesses {
         if let Some(known) = crate::base::harnesses::get(provider.as_str()) {
-            crate::agents::logins::check_uses(
+            crate::base::logins::check_uses(
                 provider.as_str(),
                 &known.declaration.logins,
                 &harness.logins,

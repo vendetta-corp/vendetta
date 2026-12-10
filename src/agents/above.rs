@@ -44,6 +44,10 @@ pub(crate) trait Above: Send + Sync {
         provider: &str,
         logins: &crate::agents::logins::Logins,
     ) -> Vec<String>;
+    /// Where the agents this worker starts on its host take their Claude login.
+    fn host_login(&self) -> crate::base::logins::Login;
+    /// Whether the coordinator's proxy serves its logins now.
+    fn coordinator_login(&self) -> bool;
     fn launch_arguments(
         &self,
         provider: &str,

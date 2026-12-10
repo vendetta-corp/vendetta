@@ -11,6 +11,7 @@ pub(crate) mod harnesses;
 pub(crate) mod identity;
 pub(crate) mod install;
 pub(crate) mod link;
+pub(crate) mod logins;
 pub(crate) mod peer;
 pub(crate) mod places;
 pub(crate) mod project_identity;
