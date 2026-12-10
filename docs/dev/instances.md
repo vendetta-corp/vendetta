@@ -27,5 +27,10 @@ no dependencies, so every crate can use it.
 worker's real main loop in an instance of its own, with its own `HOME` and XDG folders
 and no tmux server. `call` reaches its control socket, `run(|| ..)` runs code as its
 code runs, `configure` rewrites and applies its config, and dropping it stops it.
+`world::coordinator::Coordinator::start(name, toml)` runs a coordinator's real `serve`
+the same way, on a loopback port of its own; `Worker::join(&coordinator, name)` joins it
+through an invite as `vendetta coordinator join` does and waits until it is linked. A
+coordinator's `serve::stop` ends its instance's main loop; `run` alone takes signals and
+exits on a panic.
 The worker side's statics are `instance_local!`, so a process's workers share only process
 facts (boot, namespace), install-once code tables, static data, and signal handling.

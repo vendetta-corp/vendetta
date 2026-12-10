@@ -136,8 +136,17 @@ impl Connection {
     }
 }
 
+/// `vendetta coordinator run`: [`serve`] as its own process, which any panic
+/// and SIGTERM, SIGINT, or SIGHUP end.
 pub fn run() -> Result<()> {
     vendetta_protocol::exit_on_panic();
+    stop_on_signals();
+    serve()
+}
+
+/// The coordinator of the calling thread's folders, until a signal or [`stop`].
+/// Its listeners and loops outlive it; only a test runs it without [`run`].
+pub fn serve() -> Result<()> {
     let config = super::Config::load(&super::config_path())?;
     let state = super::state_directory();
     std::fs::DirBuilder::new()
@@ -238,7 +247,6 @@ pub fn run() -> Result<()> {
                 }
             })?;
     }
-    stop_on_signals();
     eprintln!(
         "Coordinator running (pid {}): workers link at ws://{address}/v1/worker, control socket {}",
         std::process::id(),
@@ -290,7 +298,20 @@ fn stop_on_signals() {
     }
 }
 
+vendetta_instance::instance_local! {
+    /// [`stop`] asked this instance's coordinator to stop.
+    static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+}
+
+/// Has the calling thread's instance's [`serve`] return within [`STOP_CHECK`].
+pub fn stop() {
+    STOPPED.store(true, Ordering::Release);
+}
+
 fn stopping() -> Option<&'static str> {
+    if STOPPED.load(Ordering::Acquire) {
+        return Some("stop");
+    }
     match STOP.load(Ordering::Acquire) {
         0 => None,
         libc::SIGTERM => Some("SIGTERM"),

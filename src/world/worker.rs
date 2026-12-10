@@ -22,6 +22,22 @@ const FOLDERS: [(&str, &str); 5] = [
     ("XDG_DATA_HOME", "data"),
 ];
 
+/// A new instance `name` with its own home and XDG folders in a new
+/// folder, outside every tmux server and config the process names.
+pub(crate) fn folders(name: &str) -> (tempfile::TempDir, Arc<Instance>) {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let instance = Instance::new(name);
+    for (variable, folder) in FOLDERS {
+        let path = dir.path().join(folder);
+        super::private(&path);
+        instance.set_var(variable, &path);
+    }
+    for variable in ["TMUX", "TMUX_PANE", "VENDETTA_CONFIG"] {
+        instance.remove_var(variable);
+    }
+    (dir, instance)
+}
+
 pub(crate) struct Worker {
     pub(crate) instance: Arc<Instance>,
     pub(crate) dir: tempfile::TempDir,
@@ -37,16 +53,7 @@ impl Worker {
         vendetta_layers_testing::serve();
         crate::control::methods::install_handles();
         vendetta_projects::above::install();
-        let dir = vendetta_layers_testing::tempdir().unwrap();
-        let instance = Instance::new(name);
-        for (variable, folder) in FOLDERS {
-            let path = dir.path().join(folder);
-            super::private(&path);
-            instance.set_var(variable, &path);
-        }
-        for variable in ["TMUX", "TMUX_PANE", "VENDETTA_CONFIG"] {
-            instance.remove_var(variable);
-        }
+        let (dir, instance) = folders(name);
         let config = dir.path().join("config.toml");
         std::fs::write(
             &config,
@@ -128,6 +135,40 @@ impl Worker {
             format!("{toml}\n[plugins.terminal-tmux]{tmux}"),
         )?;
         self.call("config_reload", serde_json::json!({}))
+    }
+
+    /// Joins `coordinator` as `vendetta coordinator join` does with an invite
+    /// for `name`, and waits until it is linked there; gives its worker id.
+    pub(crate) fn join(
+        &self,
+        coordinator: &super::coordinator::Coordinator,
+        name: &str,
+    ) -> Result<String> {
+        let code = coordinator.invite(name)?;
+        self.run(|| {
+            crate::worker::coordinator::join(
+                Some(self.config.clone()),
+                &coordinator.url(),
+                &code,
+                Some(name.into()),
+                vec![],
+            )
+        })?;
+        self.call("config_reload", serde_json::json!({}))?;
+        let mut id = String::new();
+        super::wait(&format!("{name} linked to the coordinator"), || {
+            coordinator.workers().is_ok_and(|workers| {
+                workers.iter().any(|worker| {
+                    let linked = worker.name == name
+                        && worker.state == vendetta_protocol::rpc::coordinator::WorkerState::Linked;
+                    if linked {
+                        id.clone_from(&worker.id);
+                    }
+                    linked
+                })
+            })
+        });
+        Ok(id)
     }
 
     /// Stops it as `vendetta notify stop` does, and waits for its loop to end.
