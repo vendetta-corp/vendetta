@@ -1700,6 +1700,7 @@ note = "Real omp asking before every tool: its root's one open permission dialog
 
 [[test]]
 run = "python3 tests/omp_talk.py"
+tier = "real"
 paths = ["plugins/harness-omp/src/talk.rs", "plugins/harness-omp/src/main.rs", "tests/omp_talk.py"]
 before = ["itest"]
 needs = "omp"
