@@ -6,6 +6,7 @@ mod support;
 mod titles;
 mod transcripts;
 mod usage;
+mod watch;
 
 use super::*;
 
