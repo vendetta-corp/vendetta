@@ -1,7 +1,7 @@
 ---
 title: "Configuration"
 description: "All settings live in ~/.config/vendetta/config.toml."
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-10
 lead: false
 ---
 
