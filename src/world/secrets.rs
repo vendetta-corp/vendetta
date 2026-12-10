@@ -174,11 +174,12 @@ struct Held {
 }
 
 type Shared = std::sync::Arc<Mutex<Held>>;
+/// Each service's connection, scheme, and holdings.
+type Served = std::collections::HashMap<String, (u64, String, Shared)>;
 
 /// The stand-ins serving now, by service: their connection, scheme, and holdings.
-fn served() -> &'static Mutex<std::collections::HashMap<String, (u64, String, Shared)>> {
-    static SERVED: OnceLock<Mutex<std::collections::HashMap<String, (u64, String, Shared)>>> =
-        OnceLock::new();
+fn served() -> &'static Mutex<Served> {
+    static SERVED: OnceLock<Mutex<Served>> = OnceLock::new();
     SERVED.get_or_init(Mutex::default)
 }
 
