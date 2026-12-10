@@ -29,7 +29,7 @@ TITLE = 'Synthetic fixture rename'
 REPLY = 'SYNTHETIC RENAME REPLY'
 # The Mod's own title request, as plugins/harness-claude/integrations/hooks/titles.js asks it.
 TITLE_ASK = 'Write a title of 3 to 6 words'
-# A manager's brief, as src/agents/teams.rs `brief` begins.
+# A manager's brief, as crates/agents/src/agents/teams.rs `brief` begins.
 BRIEF = 'You are the manager for the'
 OWNER = 'SYNTHETIC OWNER REQUEST for the manager'
 OWNER_TITLE = 'Synthetic owner request'

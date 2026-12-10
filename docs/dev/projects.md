@@ -5,7 +5,7 @@ Rules for projects as records across places (Forgejo #40): `crates/protocol/src/
 what joins agents, checkouts, and the project file to a record.
 The project file's reconciler, state, and identity: [project-file.md](project-file.md).
 
-- `crates/base/src/project_identity.rs`: the checkout a folder is in and its repository's id, read
+- `base::project_identity`: the checkout a folder is in and its repository's id, read
   from `.git`, `commondir`, and `config`, never by running git. A remote naming another
   repository on this host takes that one's id.
 - `src/projects/registry.rs`: the records in `projects.json` (lock `projects.lock`),

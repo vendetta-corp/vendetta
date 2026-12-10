@@ -31,13 +31,13 @@ These rules are the owner's (2026-11-28): change them only when asked.
   on another worker, or that team's members there; every drop logged) and `shared_merge`;
   `serve.rs` sends
   each store whole to a link whenever its version differs from what that link heard.
-- `src/agents/shared.rs`: a joined worker's teams and mutes: the coordinator's copy kept
+- `agents::shared`: a joined worker's teams and mutes: the coordinator's copy kept
   in its own files, keys wrapped on the way up and its own unwrapped on the way down,
   `teams::update` and `mutes::update` made on the copy last heard, held in memory with
   its version (never the file, which a failed write leaves behind), and sent with it (made
   again on a newer copy), refused `coordinator_unreachable` while unlinked, and the
   first link's merge (`coordinator/shared-merged`).
-- `crates/base/src/places.rs`: the one reading of a place across workers (`host` and
+- `base::places`: the one reading of a place across workers (`host` and
   `SANDBOX` a worker's own, `WORKER[/SANDBOX]` another's; a worker's name wins over a
   sandbox's), for projects, `create_agent`, bindings, and schedules. A worker's own name
   (`NAME[/SANDBOX]`, as the apps relayed through it send) is its own place: `create_agent`

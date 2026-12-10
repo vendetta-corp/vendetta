@@ -153,7 +153,7 @@ deleted conversations' grants are pruned each minute.
 - Worker restart: grants are on disk and stay; open requests are memory only and end
   (their CLIs get `secrets_expired` and may ask again), as do saves' held values.
 - Rekeying: a session grant follows its conversation the way teams do
-  (`src/agents/teams.rs`): kept by process key until the provider names a conversation,
+  (`crates/agents/src/agents/teams.rs`): kept by process key until the provider names a conversation,
   then moved to it, and carried across resumes. Claude's `/clear` starts a new conversation
   in the same process; it gets no grant, since the owner approved the earlier task.
 

@@ -1,7 +1,7 @@
 //! The `vendetta` binary: the CLI, and the worker and scheduler it starts. The
 //! chooser is `vendetta tui` (`apps/tui`), a command its plugin registers.
 
-mod agents;
+use vendetta_agents::{agents, terminals};
 use vendetta_base as base;
 mod chooser;
 mod claude_login;
@@ -13,20 +13,16 @@ mod control;
 mod coordinator;
 mod git_proxy;
 mod hosts;
-use vendetta_base::listing;
 mod people;
 mod plugins;
 mod projects;
 mod proxies;
 mod scheduling;
 mod secrets;
-mod terminals;
 mod tools;
 mod update;
 mod worker;
 mod workflows;
-
-use vendetta_media as media;
 
 #[cfg(test)]
 pub(crate) mod test_support {

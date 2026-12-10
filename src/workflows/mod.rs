@@ -13,3 +13,6 @@ pub(crate) mod store;
 
 pub(crate) use crate::base::settings::workflows::{Configured, MAX_ADD, check};
 pub(crate) use resolve::configure;
+
+#[cfg(test)]
+mod team_choice_tests;

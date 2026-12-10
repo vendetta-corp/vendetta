@@ -31,7 +31,7 @@ use vendetta_protocol::{Answer, Question};
 const FRESH: Duration = Duration::from_secs(5);
 /// How often a record whose state stands is written again for its heartbeat:
 /// the Mod polls every 250 ms, and each write wakes the worker. Well inside
-/// the worker's own 5 s freshness (`src/agents/native.rs`): at 5 s, a record
+/// the worker's own 5 s freshness (`crates/agents/src/agents/native.rs`): at 5 s, a record
 /// went stale for a moment before each beat, and its chat flipped stale and back.
 const BEAT: Duration = Duration::from_secs(2);
 /// How often a helper removes records its root's gone helpers left.

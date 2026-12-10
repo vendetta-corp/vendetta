@@ -117,12 +117,12 @@ paths = ["plugins/harness-claude/integrations/**"]
 
 [[test]]
 run = "python3 tests/tmux_smoke.py"
-paths = ["apps/tui/src/ui.rs", "apps/tui/src/*_ui.rs", "src/chooser/navigation.rs", "apps/tui/src/keys.rs", "apps/tui/src/preview.rs", "src/agents/history.rs", "apps/tui/src/chooser_layout.rs", "apps/tui/src/dialog.rs", "apps/tui/src/graphics.rs", "src/agents/titles.rs", "src/chooser/choosers.rs", "apps/tui/src/terminal.rs", "apps/tui/src/config.rs", "apps/tui/src/server.rs", "src/terminals/terminal.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/terminal-tmux/**"]
+paths = ["apps/tui/src/ui.rs", "apps/tui/src/*_ui.rs", "src/chooser/navigation.rs", "apps/tui/src/keys.rs", "apps/tui/src/preview.rs", "crates/agents/src/agents/history.rs", "apps/tui/src/chooser_layout.rs", "apps/tui/src/dialog.rs", "apps/tui/src/graphics.rs", "crates/agents/src/agents/titles.rs", "src/chooser/choosers.rs", "apps/tui/src/terminal.rs", "apps/tui/src/config.rs", "apps/tui/src/server.rs", "crates/agents/src/terminals/terminal.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/terminal-tmux/**"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_history.py"
-paths = ["apps/tui/src/ui.rs", "src/chooser/navigation.rs", "apps/tui/src/keys.rs", "src/agents/history.rs", "src/agents/lifecycle.rs", "src/agents/discovery.rs", "crates/protocol/src/state.rs", "src/agents/deletion.rs", "src/agents/launch.rs", "apps/tui/src/chooser_layout.rs", "src/agents/titles.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/terminal-tmux/**", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["apps/tui/src/ui.rs", "src/chooser/navigation.rs", "apps/tui/src/keys.rs", "crates/agents/src/agents/history.rs", "crates/agents/src/agents/lifecycle.rs", "crates/agents/src/agents/discovery.rs", "crates/protocol/src/state.rs", "crates/agents/src/agents/deletion.rs", "crates/agents/src/agents/launch.rs", "apps/tui/src/chooser_layout.rs", "crates/agents/src/agents/titles.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/terminal-tmux/**", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
@@ -145,13 +145,13 @@ note = "The chooser in a linked worker's tmux, on the coordinator's app: A's app
 
 [[test]]
 run = "python3 tests/tmux_input.py"
-paths = ["apps/tui/src/preview.rs", "apps/tui/src/ui.rs", "apps/tui/src/keys.rs", "crates/tmux/src/input.rs", "src/agents/discovery.rs", "src/agents/history.rs", "tests/tmux_input.py"]
+paths = ["apps/tui/src/preview.rs", "apps/tui/src/ui.rs", "apps/tui/src/keys.rs", "crates/tmux/src/input.rs", "crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/history.rs", "tests/tmux_input.py"]
 before = ["itest"]
 note = "Also with `--socket` on the live server after installing its documented extended-key settings. Never type into user panes."
 
 [[test]]
 run = "python3 tests/tmux_pages.py"
-paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "src/agents/overview.rs", "src/control/methods/overview.rs", "src/projects/colors.rs", "crates/plugins/src/ui.rs", "plugins/dashboard/**", "plugins/apps/src/pages.rs", "plugins/apps/src/main.rs", "crates/kit/src/ui.rs", "apps/tui/src/keys.rs", "tests/tmux_pages.py"]
+paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "crates/agents/src/agents/overview.rs", "src/control/methods/overview.rs", "src/projects/colors.rs", "crates/plugins/src/ui.rs", "plugins/dashboard/**", "plugins/apps/src/pages.rs", "plugins/apps/src/main.rs", "crates/kit/src/ui.rs", "apps/tui/src/keys.rs", "tests/tmux_pages.py"]
 before = ["itest"]
 
 [[test]]
@@ -161,12 +161,12 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_session_ui.py"
-paths = ["apps/tui/src/session_ui.rs", "apps/tui/src/dialog.rs", "src/terminals/terminal.rs", "crates/tmux/**"]
+paths = ["apps/tui/src/session_ui.rs", "apps/tui/src/dialog.rs", "crates/agents/src/terminals/terminal.rs", "crates/tmux/**"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_master_focus.py"
-paths = ["src/chooser/navigation.rs", "src/chooser/choosers.rs", "apps/tui/src/terminal.rs", "apps/tui/src/config.rs", "src/agents/master_start.rs", "apps/tui/src/ui/event_loop.rs"]
+paths = ["src/chooser/navigation.rs", "src/chooser/choosers.rs", "apps/tui/src/terminal.rs", "apps/tui/src/config.rs", "crates/agents/src/agents/master_start.rs", "apps/tui/src/ui/event_loop.rs"]
 before = ["itest"]
 
 [[test]]
@@ -194,35 +194,35 @@ note = "What three open plugin pages of a busy owner's size cost the app plugin,
 
 [[test]]
 run = "python3 tests/tmux_omp_submit.py"
-paths = ["src/control/methods.rs", "src/agents/interactive.rs", "src/agents/prompts.rs", "plugins/harness-omp/integrations/**", "crates/harness/integrations/**", "crates/tmux/src/input.rs", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs"]
+paths = ["src/control/methods.rs", "crates/agents/src/agents/interactive.rs", "crates/agents/src/agents/prompts.rs", "plugins/harness-omp/integrations/**", "crates/harness/integrations/**", "crates/tmux/src/input.rs", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs"]
 before = ["itest"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/harness_transcripts.py"
-paths = ["plugins/harness-codex/**", "crates/harness/src/served/**", "crates/harness/src/**", "src/agents/transcripts.rs", "src/agents/harness_link.rs", "src/agents/harness_plugins.rs", "src/control/methods/conversation.rs", "tests/harness_transcripts.py"]
+paths = ["plugins/harness-codex/**", "crates/harness/src/served/**", "crates/harness/src/**", "crates/agents/src/agents/transcripts.rs", "crates/agents/src/agents/harness_link.rs", "crates/agents/src/agents/harness_plugins.rs", "src/control/methods/conversation.rs", "tests/harness_transcripts.py"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/transcript_status.py"
-paths = ["src/agents/discovery.rs", "src/agents/discovery/**", "src/agents/hooks.rs", "src/agents/harness_link.rs", "crates/harness/src/served/**", "crates/harness/src/transcript_status.rs", "plugins/harness-codex/**", "crates/harness/src/**", "tests/transcript_status.py"]
+paths = ["crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/discovery/**", "crates/agents/src/agents/hooks.rs", "crates/agents/src/agents/harness_link.rs", "crates/harness/src/served/**", "crates/harness/src/transcript_status.rs", "plugins/harness-codex/**", "crates/harness/src/**", "tests/transcript_status.py"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/coordinator_teams.py"
-paths = ["src/agents/shared.rs", "src/coordinator/shared.rs", "src/coordinator/serve.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "src/agents/teams.rs", "src/agents/mutes.rs", "src/agents/kept.rs", "src/agents/relay.rs", "src/control/methods/teams.rs", "src/scheduling/dispatch.rs", "plugins/webhooks/**", "tests/coordinator_teams.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/teams.rs", "src/projects/handle.rs", "src/agents/above.rs", "src/worker/above.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["crates/agents/src/agents/shared.rs", "src/coordinator/shared.rs", "src/coordinator/serve.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/agents/src/agents/teams.rs", "crates/agents/src/agents/mutes.rs", "crates/agents/src/agents/kept.rs", "crates/agents/src/agents/relay.rs", "src/control/methods/teams.rs", "src/scheduling/dispatch.rs", "plugins/webhooks/**", "tests/coordinator_teams.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/teams.rs", "src/projects/handle.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
 note = "An owned coordinator and two owned workers with fixture agents: a manager on A starts a member on B, its turn reaches the manager as a team update, a webhook on A runs a schedule for the manager while the fleet lists B's member, a mute on B shows on A, and with the coordinator down reads work and changes are refused."
 
 [[test]]
 run = "python3 tests/team_restarts.py"
-paths = ["src/agents/shared.rs", "src/coordinator/shared.rs", "src/coordinator/serve.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/agents/teams.rs", "src/agents/mutes.rs", "src/agents/kept.rs", "src/agents/deletion.rs", "src/control/methods.rs", "src/control/methods/agents.rs", "tests/team_relay.py", "tests/team_restarts.py", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "src/agents/above.rs", "src/worker/above.rs", "crates/base/src/link/**"]
+paths = ["crates/agents/src/agents/shared.rs", "src/coordinator/shared.rs", "src/coordinator/serve.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "crates/agents/src/agents/teams.rs", "crates/agents/src/agents/mutes.rs", "crates/agents/src/agents/kept.rs", "crates/agents/src/agents/deletion.rs", "src/control/methods.rs", "src/control/methods/agents.rs", "tests/team_relay.py", "tests/team_restarts.py", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/base/src/link/**"]
 before = ["itest"]
 note = "An owned coordinator and two owned workers with fixture agents: a team across both survives a worker changing teams and mutes from files behind the coordinator's copy, the manager's and a member's processes starting again (the member adopted while it reads unknown), and the worker restarting."
 
 [[test]]
 run = "python3 tests/coordinator_master.py"
-paths = ["src/coordinator/master.rs", "src/coordinator/serve.rs", "src/coordinator/route.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "src/agents/master_start.rs", "src/agents/command_feed.rs", "src/control/methods/launch.rs", "src/control/methods/desktop.rs", "src/control/methods/agents.rs", "tests/coordinator_master.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
+paths = ["src/coordinator/master.rs", "src/coordinator/serve.rs", "src/coordinator/route.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/agents/src/agents/master_start.rs", "crates/agents/src/agents/command_feed.rs", "src/control/methods/launch.rs", "src/control/methods/desktop.rs", "src/control/methods/agents.rs", "tests/coordinator_master.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
 note = "An owned coordinator and two owned workers with their own tmux servers and the fixture Master: only the master worker starts one, start_master from B reaches A, the coordinator down leaves B with none, and master_worker moves it."
 
@@ -252,28 +252,28 @@ note = "The coordinator's Claude and git proxies on an owned coordinator and an 
 
 [[test]]
 run = "python3 tests/omp_claude_login.py"
-paths = ["src/worker/proxies.rs", "crates/base/src/proxies.rs", "src/claude_proxy.rs", "plugins/harness-omp/integrations/omp.ts", "plugins/claude-proxy/src/forward.rs", "src/agents/launch.rs", "tests/omp_claude_login.py", "crates/base/src/settings/claude.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["src/worker/proxies.rs", "crates/base/src/proxies.rs", "src/claude_proxy.rs", "plugins/harness-omp/integrations/omp.ts", "plugins/claude-proxy/src/forward.rs", "crates/agents/src/agents/launch.rs", "tests/omp_claude_login.py", "crates/base/src/settings/claude.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 needs = "omp"
 note = "omp on the coordinator's Claude login: an owned coordinator with the real Claude proxy on a synthetic login and a stand-in API, an owned worker joined to it starting omp through create_agent; the launch names claude.sock and an unresolvable base URL, no token; the real omp with Vendetta's extension answers through the socket with the coordinator's token and the OAuth beta, its own login never sent; its usage meter reads the shared login once for two expired stored logins, offline and traced: no refresh, no connect but the socket; its Anthropic model list is the login's, GET /v1/models through the socket, a model omp's catalog lacks listed beside its bundled ones, its turn reaching no api.anthropic.com address; on the host's own login omp launches as before."
 
 [[test]]
 run = "python3 tests/omp_codex_login.py"
-paths = ["src/worker/proxies.rs", "src/claude_proxy.rs", "src/agents/logins.rs", "crates/base/src/logins.rs", "src/agents/harnesses.rs", "src/control/methods/launch.rs", "plugins/harness-omp/integrations/omp.ts", "plugins/claude-proxy/src/codex/**", "src/agents/launch.rs", "tests/omp_codex_login.py"]
+paths = ["src/worker/proxies.rs", "src/claude_proxy.rs", "crates/agents/src/agents/logins.rs", "crates/base/src/logins.rs", "crates/agents/src/agents/harnesses.rs", "src/control/methods/launch.rs", "plugins/harness-omp/integrations/omp.ts", "plugins/claude-proxy/src/codex/**", "crates/agents/src/agents/launch.rs", "tests/omp_codex_login.py"]
 before = ["itest"]
 needs = "omp"
 note = "omp's Codex models on the coordinator's Codex login (#370): an owned coordinator with the real Claude proxy on synthetic logins and a stand-in ChatGPT, an owned worker joined to it, its host on its own Claude login and its config naming the coordinator's Codex login for omp; launch_options offers both logins; the launch names codex.sock with omp's WebSocket off; the real omp with Vendetta's extension answers on a Codex model through the socket with the coordinator's token and account; a create naming other logins launches that way; one naming a login omp does not use is refused."
 
 [[test]]
 run = "python3 tests/codex_login.py"
-paths = ["src/worker/proxies.rs", "crates/base/src/proxies.rs", "src/worker/login_bridge.rs", "src/claude_proxy.rs", "plugins/claude-proxy/src/codex/**", "plugins/claude-proxy/src/login_proxy.rs", "plugins/claude-proxy/src/main.rs", "src/coordinator/proxies.rs", "src/agents/launch.rs", "tests/codex_login.py", "crates/base/src/settings/claude.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["src/worker/proxies.rs", "crates/base/src/proxies.rs", "src/worker/login_bridge.rs", "src/claude_proxy.rs", "plugins/claude-proxy/src/codex/**", "plugins/claude-proxy/src/login_proxy.rs", "plugins/claude-proxy/src/main.rs", "src/coordinator/proxies.rs", "crates/agents/src/agents/launch.rs", "tests/codex_login.py", "crates/base/src/settings/claude.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 needs = "codex"
 note = "Codex on the coordinator's ChatGPT login (#298): an owned coordinator with the real Claude proxy on a synthetic Codex login and a stand-in ChatGPT, an owned worker joined to it starting Codex through create_agent; codex.sock served beside claude.sock; the launch carries the bridge's placeholder and base URLs, no token; real Codex answers with the coordinator's token and account, never the placeholder, nothing off the allow list forwarded, no connect but loopback; the bridge refuses a stranger; on the host's own login Codex launches as before."
 
 [[test]]
 run = "python3 tests/agy_login.py"
-paths = ["src/worker/proxies.rs", "crates/base/src/proxies.rs", "src/worker/login_bridge.rs", "src/claude_proxy.rs", "plugins/claude-proxy/src/agy/**", "plugins/claude-proxy/src/login_proxy.rs", "plugins/claude-proxy/src/main.rs", "plugins/harness-agy/src/cached.rs", "src/coordinator/proxies.rs", "src/agents/launch.rs", "tests/agy_login.py", "crates/base/src/settings/claude.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["src/worker/proxies.rs", "crates/base/src/proxies.rs", "src/worker/login_bridge.rs", "src/claude_proxy.rs", "plugins/claude-proxy/src/agy/**", "plugins/claude-proxy/src/login_proxy.rs", "plugins/claude-proxy/src/main.rs", "plugins/harness-agy/src/cached.rs", "src/coordinator/proxies.rs", "crates/agents/src/agents/launch.rs", "tests/agy_login.py", "crates/base/src/settings/claude.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 needs = "agy, bwrap (it runs in its own mount and network namespace: agy's folders are empty stand-ins, the keyring unreachable, no network)"
 note = "agy on the coordinator's Antigravity login (#299): an owned coordinator with the real Claude proxy on a synthetic agy login and a stand-in Cloud Code, an owned worker joined to it starting agy through create_agent; agy.sock served beside claude.sock; the placeholder in agy's token file and Cloud Code on the bridge, no token; real agy answers with the coordinator's token, never the placeholder, nothing off the allow list forwarded; the bridge refuses a stranger; on the host's own login agy launches as before and the placeholder leaves its token file."
@@ -342,60 +342,60 @@ note = "The coordinator's own app relayed to a worker: a device paired with it s
 
 [[test]]
 run = "python3 tests/plain_terminal_control.py"
-paths = ["src/agents/discovery.rs", "src/agents/harness/**", "plugins/harness-*/**", "crates/harness/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/terminals/terminal.rs", "src/agents/launch.rs", "src/agents/terminal.rs", "crates/base/src/settings/launch.rs", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/harness/**", "plugins/harness-*/**", "crates/harness/**", "src/control/methods.rs", "crates/agents/src/agents/agent_cli.rs", "crates/agents/src/agents/interactive.rs", "crates/agents/src/terminals/terminal.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/terminal.rs", "crates/base/src/settings/launch.rs", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_control.py"
-paths = ["src/control/methods/agents.rs", "src/projects/colors.rs", "src/agents/harnesses.rs", "src/agents/discovery.rs", "src/agents/harness/**", "crates/harness/**", "plugins/harness-*/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/terminals/terminal.rs", "src/agents/launch.rs", "crates/tmux/**", "crates/base/src/settings/harnesses.rs", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["src/control/methods/agents.rs", "src/projects/colors.rs", "crates/agents/src/agents/harnesses.rs", "crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/harness/**", "crates/harness/**", "plugins/harness-*/**", "src/control/methods.rs", "crates/agents/src/agents/agent_cli.rs", "crates/agents/src/agents/interactive.rs", "crates/agents/src/terminals/terminal.rs", "crates/agents/src/agents/launch.rs", "crates/tmux/**", "crates/base/src/settings/harnesses.rs", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/harness_down.py"
-paths = ["src/agents/harness_plugins.rs", "src/agents/harness_link.rs", "src/agents/harnesses.rs", "src/agents/launch.rs", "crates/base/src/harnesses/**", "src/agents/harness/registry_tests.rs", "src/agents/harness/detect.rs", "src/agents/hooks.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "crates/harness/src/run.rs", "crates/harness/src/rpc.rs", "plugins/harness-*/**", "tests/harness_down.py", "crates/base/src/settings/harnesses.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["crates/agents/src/agents/harness_plugins.rs", "crates/agents/src/agents/harness_link.rs", "crates/agents/src/agents/harnesses.rs", "crates/agents/src/agents/launch.rs", "crates/base/src/harnesses/**", "crates/agents/src/agents/harness/registry_tests.rs", "crates/agents/src/agents/harness/detect.rs", "crates/agents/src/agents/hooks.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "crates/harness/src/run.rs", "crates/harness/src/rpc.rs", "plugins/harness-*/**", "tests/harness_down.py", "crates/base/src/settings/harnesses.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/harness_command.py"
-paths = ["src/agents/harnesses.rs", "crates/base/src/harnesses/**", "src/agents/harness/registry_tests.rs", "src/agents/harness/detect.rs", "src/agents/declared.rs", "src/agents/launch.rs", "src/agents/discovery.rs", "src/agents/hooks.rs", "crates/harness/src/detect.rs", "crates/harness/src/hooks.rs", "plugins/harness-codex/**", "tests/harness_command.py", "crates/base/src/settings/harnesses.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["crates/agents/src/agents/harnesses.rs", "crates/base/src/harnesses/**", "crates/agents/src/agents/harness/registry_tests.rs", "crates/agents/src/agents/harness/detect.rs", "crates/agents/src/agents/declared.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/hooks.rs", "crates/harness/src/detect.rs", "crates/harness/src/hooks.rs", "plugins/harness-codex/**", "tests/harness_command.py", "crates/base/src/settings/harnesses.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/harness_race.py"
-paths = ["src/agents/harness_plugins.rs", "src/agents/harness_link.rs", "src/agents/harnesses.rs", "crates/base/src/harnesses/**", "src/agents/harness/registry_tests.rs", "src/control/methods/agents.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "plugins/harness-codex/**", "tests/harness_race.py", "crates/base/src/settings/harnesses.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["crates/agents/src/agents/harness_plugins.rs", "crates/agents/src/agents/harness_link.rs", "crates/agents/src/agents/harnesses.rs", "crates/base/src/harnesses/**", "crates/agents/src/agents/harness/registry_tests.rs", "src/control/methods/agents.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "plugins/harness-codex/**", "tests/harness_race.py", "crates/base/src/settings/harnesses.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 note = "A call that needs the default harness before any harness plugin declared one waits for it, or fails as harness_unavailable; the worker never panics."
 
 [[test]]
 run = "python3 tests/tmux_providers.py"
-paths = ["src/agents/discovery.rs", "src/agents/harness/**", "crates/harness/**", "plugins/harness-*/**", "src/agents/hooks.rs", "crates/base/src/listing.rs"]
+paths = ["crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/harness/**", "crates/harness/**", "plugins/harness-*/**", "crates/agents/src/agents/hooks.rs", "crates/base/src/listing.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/omp_subagents.py"
-paths = ["plugins/harness-omp/integrations/omp.ts", "crates/harness/integrations/interactive.ts", "src/agents/interactive.rs", "src/control/methods/conversation.rs"]
+paths = ["plugins/harness-omp/integrations/omp.ts", "crates/harness/integrations/interactive.ts", "crates/agents/src/agents/interactive.rs", "src/control/methods/conversation.rs"]
 before = ["itest"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_native.py"
-paths = ["src/agents/launch.rs", "crates/tmux/src/managed.rs", "src/agents/session_profiles.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["crates/agents/src/agents/launch.rs", "crates/tmux/src/managed.rs", "crates/agents/src/agents/session_profiles.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_native_capacity.py"
-paths = ["src/agents/launch.rs", "crates/tmux/src/managed.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["crates/agents/src/agents/launch.rs", "crates/tmux/src/managed.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_managed_ui.py"
-paths = ["apps/tui/src/launch_ui.rs", "src/agents/launch.rs", "crates/tmux/src/managed.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["apps/tui/src/launch_ui.rs", "crates/agents/src/agents/launch.rs", "crates/tmux/src/managed.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/auto_delete.py"
-paths = ["src/agents/auto_delete.rs", "src/agents/kept.rs", "src/agents/deletion.rs", "crates/base/src/settings/auto_delete.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["crates/agents/src/agents/auto_delete.rs", "crates/agents/src/agents/kept.rs", "crates/agents/src/agents/deletion.rs", "crates/base/src/settings/auto_delete.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
@@ -405,28 +405,28 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/app_fast_create.py"
-paths = ["src/control/methods/launch.rs", "src/control/methods.rs", "src/people/sandboxes/route.rs", "crates/protocol/src/rpc/launch.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/transport.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app_server/starting.rs", "plugins/app/src/app_server/handle.rs", "tests/app_fast_create.py", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "src/people/above.rs", "src/worker/above.rs"]
+paths = ["src/control/methods/launch.rs", "src/control/methods.rs", "src/people/sandboxes/route.rs", "crates/protocol/src/rpc/launch.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/transport.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app_server/starting.rs", "plugins/app/src/app_server/handle.rs", "tests/app_fast_create.py", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "src/people/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/agent_plan.py"
-paths = ["src/agents/plans.rs", "src/control/methods/conversation.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/worker/alerts.rs", "crates/protocol/src/plan.rs", "crates/protocol/src/rpc/conversation.rs", "tests/agent_plan.py"]
+paths = ["crates/agents/src/agents/plans.rs", "src/control/methods/conversation.rs", "crates/agents/src/agents/agent_cli.rs", "crates/agents/src/agents/interactive.rs", "src/worker/alerts.rs", "crates/protocol/src/plan.rs", "crates/protocol/src/rpc/conversation.rs", "tests/agent_plan.py"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/owner_agents.py"
-paths = ["src/control/delegated.rs", "src/control/delegated_cli.rs", "src/control/methods.rs", "src/control/methods/workflows.rs", "src/control/methods/agents.rs", "crates/base/src/config.rs", "crates/protocol/src/rpc/owner.rs", "crates/secrets/src/asks.rs", "tests/owner_agents.py", "crates/base/src/settings/owner.rs", "crates/base/src/settings/mod.rs", "crates/base/src/lib.rs", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs"]
+paths = ["src/control/delegated.rs", "src/control/delegated_cli.rs", "src/control/methods.rs", "src/control/methods/workflows.rs", "src/control/methods/agents.rs", "crates/base/src/config.rs", "crates/protocol/src/rpc/owner.rs", "crates/secrets/src/asks.rs", "tests/owner_agents.py", "crates/base/src/settings/owner.rs", "crates/base/src/settings/mod.rs", "crates/base/src/lib.rs", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs"]
 before = ["itest"]
 note = "An owned worker and a fixture agent: [owner] agents_may applies only once the owner confirms it, an agent's owner confirm puts a card in its chat saying what each name does that it cannot decide, the owner's decision confirms it, a confirmed install runs and is logged and noted in the agent's chat, a method left out stays refused, a name taken out stops at once and one added or put back waits."
 
 [[test]]
 run = "python3 tests/ephemeral.py"
-paths = ["src/agents/auto_delete.rs", "src/agents/kept.rs", "src/agents/deletion.rs", "src/agents/prompts.rs", "src/agents/lifecycle.rs", "crates/chat-router/src/service.rs", "tests/ephemeral.py", "crates/base/src/settings/auto_delete.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["crates/agents/src/agents/auto_delete.rs", "crates/agents/src/agents/kept.rs", "crates/agents/src/agents/deletion.rs", "crates/agents/src/agents/prompts.rs", "crates/agents/src/agents/lifecycle.rs", "crates/chat-router/src/service.rs", "tests/ephemeral.py", "crates/base/src/settings/auto_delete.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/projects.py"
-paths = ["src/projects/registry.rs", "crates/base/src/project_identity.rs", "src/projects/placing.rs", "src/people/admin/jobs.rs", "src/control/methods/projects.rs", "crates/protocol/src/rpc/projects.rs", "src/control/methods/agents.rs", "src/control/methods/launch.rs", "src/agents/overview.rs", "src/scheduling/dispatch.rs", "crates/schedule/**", "tests/projects.py", "src/projects/handle.rs"]
+paths = ["src/projects/registry.rs", "crates/base/src/project_identity.rs", "src/projects/placing.rs", "src/people/admin/jobs.rs", "src/control/methods/projects.rs", "crates/protocol/src/rpc/projects.rs", "src/control/methods/agents.rs", "src/control/methods/launch.rs", "crates/agents/src/agents/overview.rs", "src/scheduling/dispatch.rs", "crates/schedule/**", "tests/projects.py", "src/projects/handle.rs"]
 before = ["itest"]
 
 [[test]]
@@ -438,17 +438,17 @@ note = "list_projects on 60 repositories, 30 open in terminal sessions: its medi
 
 [[test]]
 run = "python3 tests/chats.py"
-paths = ["src/agents/chats.rs", "src/agents/master_start.rs", "crates/protocol/src/chats.rs", "src/control/methods/launch.rs", "tests/chats.py"]
+paths = ["crates/agents/src/agents/chats.rs", "crates/agents/src/agents/master_start.rs", "crates/protocol/src/chats.rs", "src/control/methods/launch.rs", "tests/chats.py"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/teams.py"
-paths = ["src/agents/teams.rs", "src/agents/overview.rs", "workflows/default/**", "src/scheduling.rs"]
+paths = ["crates/agents/src/agents/teams.rs", "crates/agents/src/agents/overview.rs", "workflows/default/**", "src/scheduling.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/team_create.py"
-paths = ["src/agents/joining.rs", "src/agents/teams.rs", "src/agents/mutes.rs", "src/control/methods/launch.rs", "src/people/sandboxes/route.rs", "src/worker/fleet.rs", "tests/team_create.py", "src/people/handle.rs", "src/people/above.rs", "src/worker/above.rs"]
+paths = ["crates/agents/src/agents/joining.rs", "crates/agents/src/agents/teams.rs", "crates/agents/src/agents/mutes.rs", "src/control/methods/launch.rs", "src/people/sandboxes/route.rs", "src/worker/fleet.rs", "tests/team_create.py", "src/people/handle.rs", "src/people/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
@@ -458,17 +458,17 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_teams.py"
-paths = ["src/agents/teams.rs", "apps/tui/src/ui.rs", "apps/tui/src/ui/rebuild.rs", "tests/tmux_teams.py"]
+paths = ["crates/agents/src/agents/teams.rs", "apps/tui/src/ui.rs", "apps/tui/src/ui/rebuild.rs", "tests/tmux_teams.py"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/team_relay.py"
-paths = ["src/agents/mutes.rs", "src/agents/relay.rs", "src/agents/teams.rs", "src/agents/idle_members.rs", "tests/team_relay.py", "crates/base/src/settings/teams.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["crates/agents/src/agents/mutes.rs", "crates/agents/src/agents/relay.rs", "crates/agents/src/agents/teams.rs", "crates/agents/src/agents/idle_members.rs", "tests/team_relay.py", "crates/base/src/settings/teams.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/command_feed.py"
-paths = ["src/agents/command_feed.rs", "src/agents/relay.rs", "src/worker/notifications.rs", "tests/command_feed.py", "crates/base/src/settings/notifications.rs", "crates/base/src/settings/teams.rs", "src/agents/above.rs", "src/worker/above.rs", "crates/base/src/files.rs"]
+paths = ["crates/agents/src/agents/command_feed.rs", "crates/agents/src/agents/relay.rs", "src/worker/notifications.rs", "tests/command_feed.py", "crates/base/src/settings/notifications.rs", "crates/base/src/settings/teams.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/base/src/files.rs"]
 before = ["itest"]
 
 [[test]]
@@ -478,27 +478,27 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/limit_resume.py"
-paths = ["src/agents/limit_resume.rs", "src/agents/discovery.rs", "src/agents/harnesses.rs", "tests/limit_resume.py", "tests/team_relay.py", "crates/base/src/settings/harnesses.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["crates/agents/src/agents/limit_resume.rs", "crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/harnesses.rs", "tests/limit_resume.py", "tests/team_relay.py", "crates/base/src/settings/harnesses.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/command_app.py"
-paths = ["src/agents/command_feed.rs", "plugins/app/src/app/command.rs", "plugins/app/src/app_server/watchers.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app/topics.rs", "tests/command_app.py"]
+paths = ["crates/agents/src/agents/command_feed.rs", "plugins/app/src/app/command.rs", "plugins/app/src/app_server/watchers.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app/topics.rs", "tests/command_app.py"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/owner_check.py"
-paths = ["src/agents/owner.rs", "src/control/server.rs", "src/control/methods.rs", "crates/protocol/src/process/**", "crates/terminal/src/lib.rs", "plugins/terminal-kitty/src/kitty.rs", "tests/owner_check.py", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "crates/base/src/peer.rs"]
+paths = ["crates/agents/src/agents/owner.rs", "src/control/server.rs", "src/control/methods.rs", "crates/protocol/src/process/**", "crates/terminal/src/lib.rs", "plugins/terminal-kitty/src/kitty.rs", "tests/owner_check.py", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "crates/base/src/peer.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/project_file.py"
-paths = ["src/projects/file.rs", "src/projects/reconcile.rs", "src/agents/owner.rs", "src/control/methods/projects.rs", "src/projects/handle.rs"]
+paths = ["src/projects/file.rs", "src/projects/reconcile.rs", "crates/agents/src/agents/owner.rs", "src/control/methods/projects.rs", "src/projects/handle.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/project_file_idle.py"
-paths = ["src/projects/file.rs", "src/projects/reconcile.rs", "src/control/methods.rs", "src/control/methods/launch.rs", "src/scheduling/dispatch.rs", "src/agents/relay.rs", "crates/base/src/settings/teams.rs", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["src/projects/file.rs", "src/projects/reconcile.rs", "src/control/methods.rs", "src/control/methods/launch.rs", "src/scheduling/dispatch.rs", "crates/agents/src/agents/relay.rs", "crates/base/src/settings/teams.rs", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 note = "Declared agents that stop while idle, and what starts them again."
 
@@ -510,7 +510,7 @@ note = "`--screens` prints the views."
 
 [[test]]
 run = "python3 tests/agent_cli.py"
-paths = ["src/agents/agent_cli.rs"]
+paths = ["crates/agents/src/agents/agent_cli.rs"]
 before = ["itest"]
 needs = "omp"
 
@@ -522,7 +522,7 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_schedule_control.py --binary target/itest/vendetta"
-paths = ["crates/scheduler/**", "src/control/server.rs", "plugins/personal-hub/src/main.rs", "src/scheduling.rs", "src/scheduling/dispatch.rs", "src/agents/agent_cli.rs", "crates/base/src/peer.rs", "src/projects/handle.rs"]
+paths = ["crates/scheduler/**", "src/control/server.rs", "plugins/personal-hub/src/main.rs", "src/scheduling.rs", "src/scheduling/dispatch.rs", "crates/agents/src/agents/agent_cli.rs", "crates/base/src/peer.rs", "src/projects/handle.rs"]
 before = ["itest", "harness-echo"]
 
 [[test]]
@@ -538,19 +538,19 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/claude_master.py"
-paths = ["src/agents/master_start.rs", "plugins/harness-claude/integrations/master"]
+paths = ["crates/agents/src/agents/master_start.rs", "plugins/harness-claude/integrations/master"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/master_launcher.py"
-paths = ["src/agents/master_start.rs", "plugins/harness-omp/integrations/master", "integrations/master-autostart", "integrations/dev.vendetta.auth-broker.plist", "tests/master_launcher.py"]
+paths = ["crates/agents/src/agents/master_start.rs", "plugins/harness-omp/integrations/master", "integrations/master-autostart", "integrations/dev.vendetta.auth-broker.plist", "tests/master_launcher.py"]
 before = ["itest"]
 
 # Messaging and apps (crates/chat-router/AGENTS.md, plugins/telegram/AGENTS.md, plugins/discord/AGENTS.md, docs/dev/apps.md)
 
 [[test]]
 run = "python3 tests/tmux_telegram_lifecycle.py"
-paths = ["src/agents/harnesses.rs", "plugins/telegram/**", "crates/chat-router/**", "plugins/speech/**", "src/agents/deletion.rs", "src/agents/lifecycle.rs", "src/worker/notifications.rs", "crates/base/src/settings/harnesses.rs", "crates/base/src/settings/notifications.rs", "src/agents/above.rs", "src/worker/above.rs", "crates/base/src/files.rs"]
+paths = ["crates/agents/src/agents/harnesses.rs", "plugins/telegram/**", "crates/chat-router/**", "plugins/speech/**", "crates/agents/src/agents/deletion.rs", "crates/agents/src/agents/lifecycle.rs", "src/worker/notifications.rs", "crates/base/src/settings/harnesses.rs", "crates/base/src/settings/notifications.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/base/src/files.rs"]
 before = ["itest", "test-binary"]
 needs = "omp, magick"
 
@@ -562,7 +562,7 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_message_resume.py"
-paths = ["crates/chat-router/src/router.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/running.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/reset.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/voice.rs", "crates/chat-router/src/status.rs", "crates/chat-router/src/input.rs", "src/agents/launch.rs", "src/agents/master_start.rs", "crates/chat-router/src/router/tests/resuming.rs", "src/agents/hooks.rs", "src/agents/hooks/**", "src/agents/history.rs", "plugins/harness-codex/src/hooks.rs", "crates/harness/src/status.rs", "crates/terminal/src/rpc.rs", "crates/tmux/src/lib.rs", "tests/tmux_message_resume.py", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["crates/chat-router/src/router.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/running.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/reset.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/voice.rs", "crates/chat-router/src/status.rs", "crates/chat-router/src/input.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/master_start.rs", "crates/chat-router/src/router/tests/resuming.rs", "crates/agents/src/agents/hooks.rs", "crates/agents/src/agents/hooks/**", "crates/agents/src/agents/history.rs", "plugins/harness-codex/src/hooks.rs", "crates/harness/src/status.rs", "crates/terminal/src/rpc.rs", "crates/tmux/src/lib.rs", "tests/tmux_message_resume.py", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest", "test-binary"]
 needs = "omp"
 
@@ -573,24 +573,24 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/page_template.py"
-paths = ["integrations/skills/vendetta-pages/**", "src/agents/pages.rs"]
+paths = ["integrations/skills/vendetta-pages/**", "crates/agents/src/agents/pages.rs"]
 before = ["itest"]
 needs = "Chrome"
 
 [[test]]
 run = "python3 tests/app_transport.py"
-paths = ["plugins/app/src/app*.rs", "plugins/app/src/app/**", "plugins/app/src/app_server/**", "crates/chat-router/src/app_wire.rs", "crates/app-wire/**", "src/worker/origin.rs", "crates/chat-router/src/reset.rs", "src/agents/lifecycle.rs"]
+paths = ["plugins/app/src/app*.rs", "plugins/app/src/app/**", "plugins/app/src/app_server/**", "crates/chat-router/src/app_wire.rs", "crates/app-wire/**", "src/worker/origin.rs", "crates/chat-router/src/reset.rs", "crates/agents/src/agents/lifecycle.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/orphan_chat_delete.py"
-paths = ["src/control/methods.rs", "src/agents/deletion.rs", "src/agents/lifecycle.rs", "crates/chat-router/src/service.rs", "crates/protocol/src/services.rs", "tests/orphan_chat_delete.py", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["src/control/methods.rs", "crates/agents/src/agents/deletion.rs", "crates/agents/src/agents/lifecycle.rs", "crates/chat-router/src/service.rs", "crates/protocol/src/services.rs", "tests/orphan_chat_delete.py", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 note = "A chat whose conversation the history no longer lists reads exited and is deleted with its agent, live or exited."
 
 [[test]]
 run = "python3 tests/kept_deletion.py"
-paths = ["src/control/methods/deletions.rs", "src/agents/deletion.rs", "src/agents/kept.rs", "src/control/server.rs", "crates/chat-router/src/reset.rs", "tests/kept_deletion.py", "crates/base/src/peer.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["src/control/methods/deletions.rs", "crates/agents/src/agents/deletion.rs", "crates/agents/src/agents/kept.rs", "src/control/server.rs", "crates/chat-router/src/reset.rs", "tests/kept_deletion.py", "crates/base/src/peer.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 note = "Only the owner, or a plugin relaying them (app, Telegram, Discord), deletes a kept conversation."
 
@@ -640,13 +640,13 @@ needs = "Docker"
 
 [[test]]
 run = "python3 tests/app_resume.py"
-paths = ["crates/chat-router/src/router.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/running.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/reset.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/voice.rs", "crates/chat-router/src/status.rs", "crates/chat-router/src/input.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "src/agents/launch.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["crates/chat-router/src/router.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/running.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/reset.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/voice.rs", "crates/chat-router/src/status.rs", "crates/chat-router/src/input.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/app_mute_references.py"
-paths = ["src/agents/mutes.rs", "crates/chat-router/src/references.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/projections.rs"]
+paths = ["crates/agents/src/agents/mutes.rs", "crates/chat-router/src/references.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/projections.rs"]
 before = ["itest"]
 needs = "omp"
 
@@ -915,7 +915,7 @@ note = "Each case is its own isim process under MemoryMax=6G, all at once; SHOTS
 
 [[test]]
 run = "python3 tests/claude_trust.py"
-paths = ["src/agents/launch.rs", "plugins/harness-claude/src/install.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["crates/agents/src/agents/launch.rs", "plugins/harness-claude/src/install.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 needs = "claude"
 
@@ -927,7 +927,7 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_restart.py"
-paths = ["src/control/methods/restart.rs", "src/agents/restarts.rs", "src/agents/prompts.rs", "src/agents/builds.rs", "src/agents/annotations.rs", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "tests/claude_restart.py"]
+paths = ["src/control/methods/restart.rs", "crates/agents/src/agents/restarts.rs", "crates/agents/src/agents/prompts.rs", "crates/agents/src/agents/builds.rs", "crates/agents/src/agents/annotations.rs", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "tests/claude_restart.py"]
 before = ["itest"]
 needs = "claude"
 
@@ -965,7 +965,7 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_subagent.py"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 
@@ -977,31 +977,31 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_reload.py"
-paths = ["plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/host.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "tests/claude_reload.py"]
+paths = ["plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/host.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "tests/claude_reload.py"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_idle_reload.py"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/host.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "tests/claude_idle_reload.py"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/host.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "tests/claude_idle_reload.py"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_stale_idle.py"
-paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "plugins/harness-claude/src/composer.rs", "src/agents/hooks.rs", "src/control/methods.rs", "src/projects/reconcile.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "tests/claude_stale_idle.py", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs"]
+paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "plugins/harness-claude/src/composer.rs", "crates/agents/src/agents/hooks.rs", "src/control/methods.rs", "src/projects/reconcile.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "tests/claude_stale_idle.py", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_deploy.py"
-paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "src/agents/hooks.rs", "plugins/harness-claude/src/install.rs", "plugins/harness-claude/integrations/hooks/**", "src/worker/notifications.rs", "src/agents/agent_cli.rs", "install.sh", "tests/claude_deploy.py", "crates/base/src/settings/notifications.rs", "crates/base/src/files.rs"]
+paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "crates/agents/src/agents/hooks.rs", "plugins/harness-claude/src/install.rs", "plugins/harness-claude/integrations/hooks/**", "src/worker/notifications.rs", "crates/agents/src/agents/agent_cli.rs", "install.sh", "tests/claude_deploy.py", "crates/base/src/settings/notifications.rs", "crates/base/src/files.rs"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_upgrade.py"
-paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "src/agents/hooks.rs", "crates/protocol/src/process/**", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "tests/claude_upgrade.py"]
+paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "crates/agents/src/agents/hooks.rs", "crates/protocol/src/process/**", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "tests/claude_upgrade.py"]
 before = ["itest"]
 needs = "claude"
 
@@ -1019,34 +1019,34 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_panels.py"
-paths = ["plugins/harness-claude/integrations/hooks/answers.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge.rs", "src/agents/interactive.rs", "src/control/methods/conversation.rs", "tests/claude_panels.py"]
+paths = ["plugins/harness-claude/integrations/hooks/answers.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge.rs", "crates/agents/src/agents/interactive.rs", "src/control/methods/conversation.rs", "tests/claude_panels.py"]
 before = ["itest"]
 needs = "claude"
 note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: /mcp, /memory, /hooks, and /doctor come back as send_message's output; /config and a bare /model are refused terminal_only; no panel opens and the next prompt goes."
 
 [[test]]
 run = "python3 tests/opencode_unblock.py"
-paths = ["plugins/harness-opencode/src/blocker.rs", "plugins/harness-opencode/src/lib.rs", "plugins/harness-opencode/integrations/opencode.ts", "src/agents/dialogs.rs", "src/control/methods.rs", "src/control/methods/conversation.rs", "tests/opencode_unblock.py", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs"]
+paths = ["plugins/harness-opencode/src/blocker.rs", "plugins/harness-opencode/src/lib.rs", "plugins/harness-opencode/integrations/opencode.ts", "crates/agents/src/agents/dialogs.rs", "src/control/methods.rs", "src/control/methods/conversation.rs", "tests/opencode_unblock.py", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs"]
 before = ["itest"]
 needs = "opencode, and the network once: OpenCode installs its plugin package into the owned config folder on its first start"
 note = "Real OpenCode with Vendetta's plugin in owned folders: listed with its session; with its model picker open, a message goes natively and no dialog is told; a slash command is refused, the picker read with screen: true and dismissed with Esc, and the command then goes."
 
 [[test]]
 run = "python3 tests/omp_unblock.py"
-paths = ["plugins/harness-omp/src/blocker.rs", "plugins/harness-omp/src/lib.rs", "src/agents/dialogs.rs", "src/control/methods.rs", "src/control/methods/conversation.rs", "crates/protocol/src/rpc/conversation.rs", "tests/omp_unblock.py", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs"]
+paths = ["plugins/harness-omp/src/blocker.rs", "plugins/harness-omp/src/lib.rs", "crates/agents/src/agents/dialogs.rs", "src/control/methods.rs", "src/control/methods/conversation.rs", "crates/protocol/src/rpc/conversation.rs", "tests/omp_unblock.py", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs"]
 before = ["itest"]
 needs = "omp"
 note = "Real omp with the extension, an owned worker, and a loopback model: with /tree's selector open in its terminal, a message goes natively and no dialog is told; a slash command is refused, the selector read with screen: true and dismissed with Esc, and the command then runs."
 
 [[test]]
 run = "python3 tests/codex_unblock.py"
-paths = ["plugins/harness-codex/src/blocker.rs", "plugins/harness-codex/src/lib.rs", "src/agents/dialogs.rs", "src/control/methods.rs", "src/control/methods/conversation.rs", "crates/protocol/src/harness.rs", "tests/codex_unblock.py", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs"]
+paths = ["plugins/harness-codex/src/blocker.rs", "plugins/harness-codex/src/lib.rs", "crates/agents/src/agents/dialogs.rs", "src/control/methods.rs", "src/control/methods/conversation.rs", "crates/protocol/src/harness.rs", "tests/codex_unblock.py", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs"]
 before = ["itest"]
 note = "A stand-in Codex on an owned worker: with its model picker open, the owner's message is refused, never typed into it; the picker is mirrored with its options and picked by digit; an unknown list is dismissed with Esc; each message then goes."
 
 [[test]]
 run = "python3 tests/claude_unblock.py"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/blocker.rs", "plugins/harness-claude/src/bridge.rs", "src/agents/dialogs.rs", "src/agents/interactive.rs", "src/control/methods/conversation.rs", "crates/protocol/src/harness.rs", "tests/claude_unblock.py"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/blocker.rs", "plugins/harness-claude/src/bridge.rs", "crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/interactive.rs", "src/control/methods/conversation.rs", "crates/protocol/src/harness.rs", "tests/claude_unblock.py"]
 before = ["itest"]
 needs = "claude"
 note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: with /mcp, /model's picker, and /resume opened in its terminal, the owner's message closes /mcp's panel and goes; the picker, its Switch model?, and the unknown list are answered from their mirrored options, and each held message then goes."
@@ -1059,71 +1059,71 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_cancel.py"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "src/agents/prompts.rs", "src/agents/interactive.rs", "tests/claude_cancel.py", "tests/claude_slash.py"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/agents/src/agents/prompts.rs", "crates/agents/src/agents/interactive.rs", "tests/claude_cancel.py", "tests/claude_slash.py"]
 before = ["itest"]
 needs = "claude"
 note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: a prompt and a slash command held mid-turn are withdrawn with cancel_prompt and never reach the model, while one beside them still goes."
 
 [[test]]
 run = "python3 tests/claude_approval.py"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_answer.py"
-paths = ["plugins/harness-claude/integrations/hooks/questions.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/protocol/src/questions.rs", "src/agents/interactive.rs", "src/agents/native.rs"]
+paths = ["plugins/harness-claude/integrations/hooks/questions.js", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/protocol/src/questions.rs", "crates/agents/src/agents/interactive.rs", "crates/agents/src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: `vendetta agent answer` answers AskUserQuestion with a note and multi-select words, then --cancel dismisses the next."
 
 [[test]]
 run = "python3 tests/claude_permission.py"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_background.py"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_usage.py"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_dialog.py"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge.rs", "src/agents/dialogs.rs", "src/agents/interactive.rs", "src/control/methods/conversation.rs", "crates/protocol/src/harness.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/questions.rs", "plugins/app/src/app/transport.rs", "src/terminals/terminal.rs", "crates/tmux/src/input.rs", "tests/claude_dialog.py", "tests/fixtures/elicit_mcp.py"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge.rs", "crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/interactive.rs", "src/control/methods/conversation.rs", "crates/protocol/src/harness.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/questions.rs", "plugins/app/src/app/transport.rs", "crates/agents/src/terminals/terminal.rs", "crates/tmux/src/input.rs", "tests/claude_dialog.py", "tests/fixtures/elicit_mcp.py"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_team_delete.py"
-paths = ["src/agents/deletion.rs", "src/agents/agent_cli.rs", "src/agents/teams.rs", "tests/claude_team_delete.py", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["crates/agents/src/agents/deletion.rs", "crates/agents/src/agents/agent_cli.rs", "crates/agents/src/agents/teams.rs", "tests/claude_team_delete.py", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 needs = "claude"
 note = "Real Claude members on an owned worker that never took a prompt, so have no transcript or history: deleting a live one drops it from its team, and an ended one is released or deleted by its key."
 
 [[test]]
 run = "python3 tests/claude_master_start.py"
-paths = ["plugins/harness-claude/integrations/master", "plugins/harness-claude/src/lib.rs", "crates/harness/src/install.rs", "integrations/master-prompt.md", "src/agents/master_start.rs", "tests/claude_master_start.py"]
+paths = ["plugins/harness-claude/integrations/master", "plugins/harness-claude/src/lib.rs", "crates/harness/src/install.rs", "integrations/master-prompt.md", "crates/agents/src/agents/master_start.rs", "tests/claude_master_start.py"]
 before = ["itest"]
 needs = "claude"
 note = "A real Claude Master on an owned worker against a synthetic loopback model, with no master-prompt.md of the owner's: it starts on the default prompt and is listed as the Master."
 
 [[test]]
 run = "python3 tests/claude_model_choice.py"
-paths = ["src/control/methods/conversation.rs", "src/agents/harnesses.rs", "src/agents/launch.rs", "plugins/harness-claude/src/usage.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "src/agents/interactive.rs", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "crates/base/src/settings/harnesses.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["src/control/methods/conversation.rs", "crates/agents/src/agents/harnesses.rs", "crates/agents/src/agents/launch.rs", "plugins/harness-claude/src/usage.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "crates/agents/src/agents/interactive.rs", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs", "crates/base/src/settings/harnesses.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_interrupt.py"
-paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "crates/agents/src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 
@@ -1131,17 +1131,17 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/no_tmux.py"
-paths = ["src/terminals/terminal.rs", "crates/terminal/**", "crates/tmux/**", "plugins/terminal-tmux/**"]
+paths = ["crates/agents/src/terminals/terminal.rs", "crates/terminal/**", "crates/tmux/**", "plugins/terminal-tmux/**"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/shortcuts.py"
-paths = ["plugins/shortcuts/**", "src/chooser/shortcut.rs", "src/terminals/desktop.rs", "src/control/methods/desktop.rs", "crates/terminal/src/keys.rs", "crates/ui-common/src/hyprland.rs", "crates/protocol/src/rpc/desktop.rs"]
+paths = ["plugins/shortcuts/**", "src/chooser/shortcut.rs", "crates/agents/src/terminals/desktop.rs", "src/control/methods/desktop.rs", "crates/terminal/src/keys.rs", "crates/ui-common/src/hyprland.rs", "crates/protocol/src/rpc/desktop.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/program_status.py"
-paths = ["crates/terminal/src/program.rs", "crates/terminal/src/rpc.rs", "plugins/terminal-tmux/**", "src/agents/programs.rs", "src/agents/discovery.rs", "crates/base/src/harnesses/**", "src/agents/harness/registry_tests.rs"]
+paths = ["crates/terminal/src/program.rs", "crates/terminal/src/rpc.rs", "plugins/terminal-tmux/**", "crates/agents/src/agents/programs.rs", "crates/agents/src/agents/discovery.rs", "crates/base/src/harnesses/**", "crates/agents/src/agents/harness/registry_tests.rs"]
 before = ["itest"]
 
 [[test]]
@@ -1151,21 +1151,21 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/foreign_state.py"
-paths = ["src/agents/discovery.rs", "src/agents/discovery/**", "src/projects/registry.rs", "plugins/terminal-kitty/src/discover.rs", "tests/foreign_state.py"]
+paths = ["crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/discovery/**", "src/projects/registry.rs", "plugins/terminal-kitty/src/discover.rs", "tests/foreign_state.py"]
 before = ["itest"]
 needs = "a Wayland or X11 display, not a lit monitor"
 exclusive = "desktop"  # the real display
 
 [[test]]
 run = "python3 tests/kitty_terminal.py"
-paths = ["crates/terminal/**", "src/terminals/terminal.rs", "src/chooser/shortcut.rs", "plugins/terminal-kitty/**", "plugins/terminal-tmux/**", "apps/tui/src/ui.rs"]
+paths = ["crates/terminal/**", "crates/agents/src/terminals/terminal.rs", "src/chooser/shortcut.rs", "plugins/terminal-kitty/**", "plugins/terminal-tmux/**", "apps/tui/src/ui.rs"]
 before = ["itest"]
 needs = "a Wayland or X11 display, not a lit monitor"
 exclusive = "desktop"  # the real display
 
 [[test]]
 run = "python3 tests/kitty_input.py"
-paths = ["integrations/kitty.conf", "integrations/tmux-master.conf", "apps/tui/src/keys.rs", "apps/tui/src/preview.rs", "src/agents/discovery.rs", "src/agents/history.rs", "tests/kitty_input.py"]
+paths = ["integrations/kitty.conf", "integrations/tmux-master.conf", "apps/tui/src/keys.rs", "apps/tui/src/preview.rs", "crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/history.rs", "tests/kitty_input.py"]
 before = ["itest"]
 needs = "Kitty and a Wayland or X11 display; it starts its own hidden Kitty"
 note = "Add `--socket` for the live tmux server, `--to` for a running Kitty."
@@ -1281,14 +1281,14 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/sandboxes.py --runtime podman --people"
-paths = ["plugins/apps/**", "src/agents/harnesses.rs", "src/people/person.rs", "src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "src/people/members/**", "src/people/sharing/resolve.rs", "src/claude_proxy.rs", "src/git_proxy.rs", "src/people/remote.rs", "crates/base/src/settings/claude.rs", "crates/base/src/settings/harnesses.rs", "crates/base/src/settings/person.rs", "crates/base/src/settings/sandboxes.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["plugins/apps/**", "crates/agents/src/agents/harnesses.rs", "src/people/person.rs", "src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "src/people/members/**", "src/people/sharing/resolve.rs", "src/claude_proxy.rs", "src/git_proxy.rs", "src/people/remote.rs", "crates/base/src/settings/claude.rs", "crates/base/src/settings/harnesses.rs", "crates/base/src/settings/person.rs", "crates/base/src/settings/sandboxes.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest", "sandbox"]
 needs = "Podman"
 dirs = "real"  # rootless Podman
 
 [[test]]
 run = "python3 tests/sandboxes.py"
-paths = ["plugins/apps/**", "plugins/harness-claude/src/install.rs", "plugins/harness-claude/integrations/hooks/register.js", "integrations/skills/**", "src/agents/harnesses.rs", "crates/harness/src/session.rs", "src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "src/projects/file.rs", "src/projects/placing.rs", "src/projects/reconcile.rs", "src/scheduling/dispatch.rs", "integrations/sandbox/**", "plugins/claude-proxy/**", "plugins/tools/**", "src/claude_proxy.rs", "src/tools/**", "plugins/git-proxy/**", "src/git_proxy.rs", "plugins/github/**", "crates/git-proxy/**", "src/people/remote.rs", "src/workflows/host.rs", "crates/base/src/settings/claude.rs", "crates/base/src/settings/harnesses.rs", "crates/base/src/settings/sandboxes.rs", "src/projects/handle.rs", "src/agents/above.rs", "src/worker/above.rs", "src/people/sharing/reported.rs"]
+paths = ["plugins/apps/**", "plugins/harness-claude/src/install.rs", "plugins/harness-claude/integrations/hooks/register.js", "integrations/skills/**", "crates/agents/src/agents/harnesses.rs", "crates/harness/src/session.rs", "src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "src/projects/file.rs", "src/projects/placing.rs", "src/projects/reconcile.rs", "src/scheduling/dispatch.rs", "integrations/sandbox/**", "plugins/claude-proxy/**", "plugins/tools/**", "src/claude_proxy.rs", "src/tools/**", "plugins/git-proxy/**", "src/git_proxy.rs", "plugins/github/**", "crates/git-proxy/**", "src/people/remote.rs", "src/workflows/host.rs", "crates/base/src/settings/claude.rs", "crates/base/src/settings/harnesses.rs", "crates/base/src/settings/sandboxes.rs", "src/projects/handle.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "src/people/sharing/reported.rs"]
 before = ["itest", "sandbox"]
 needs = "Docker or Podman"
 
@@ -1341,7 +1341,7 @@ exclusive = true  # a 4 GB VM
 
 [[test]]
 run = "python3 tests/fleet_vm.py"
-paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "src/agents/launch.rs", "src/agents/launch/**", "crates/base/src/places.rs", "src/coordinator/proxies.rs", "src/coordinator/tools.rs", "src/worker/proxies.rs", "crates/base/src/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py", "src/agents/above.rs", "src/worker/above.rs", "src/claude_proxy.rs"]
+paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/launch/**", "crates/base/src/places.rs", "src/coordinator/proxies.rs", "src/coordinator/tools.rs", "src/worker/proxies.rs", "crates/base/src/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "src/claude_proxy.rs"]
 before = ["itest"]
 needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages and Rust (skipped without the first three); Claude Code installed here, whose binary alone it copies in; a cache disk in ~/.cache/vendetta-tests kept between runs"
 exclusive = true  # an 8-CPU, 10 GB VM that builds Vendetta
@@ -1431,13 +1431,13 @@ before = ["debug"]
 
 [[test]]
 run = "python3 tests/plugin_supervision.py"
-paths = ["src/agents/discovery.rs", "src/agents/discovery/**", "crates/harness/src/served/watch.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "src/control/server.rs", "crates/protocol/**", "docs/plugin-authoring.md", "crates/chat-router/src/plugin.rs", "crates/chat-router/src/service.rs", "tests/plugin_supervision.py", "src/agents/harness_plugins.rs", "src/agents/declared.rs", "crates/harness/**", "crates/base/src/peer.rs"]
+paths = ["crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/discovery/**", "crates/harness/src/served/watch.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "src/control/server.rs", "crates/protocol/**", "docs/plugin-authoring.md", "crates/chat-router/src/plugin.rs", "crates/chat-router/src/service.rs", "tests/plugin_supervision.py", "crates/agents/src/agents/harness_plugins.rs", "crates/agents/src/agents/declared.rs", "crates/harness/**", "crates/base/src/peer.rs"]
 before = ["itest", "harness-echo"]
 
 [[test]]
 run = "python3 tests/plugin_install.py"
 note = "vendetta plugin install from a local repository's subfolder, the worker running it, an update and Remove from Settings' Plugins page."
-paths = ["src/plugins/install/**", "src/control/server.rs", "src/control/methods.rs", "src/people/connections.rs", "examples/plugins/**", "docs/plugin-authoring.md", "tests/plugin_install.py", "docs/dev/plugin-install.md", "crates/base/src/source.rs", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "crates/base/src/peer.rs", "src/worker/own_ui.rs", "crates/base/src/install/**"]
+paths = ["src/plugins/install/**", "src/control/server.rs", "src/control/methods.rs", "src/people/connections.rs", "examples/plugins/**", "docs/plugin-authoring.md", "tests/plugin_install.py", "docs/dev/plugin-install.md", "crates/base/src/source.rs", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "crates/base/src/peer.rs", "src/worker/own_ui.rs", "crates/base/src/install/**"]
 before = ["itest"]
 
 [[test]]
@@ -1449,7 +1449,7 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/workflow_delivery.py"
 note = "Workflow delivery with fixture agents: agent_instructions roles, a Codex agent's first prompt and manager's brief carrying the workflows once, none typed to omp, max_members and sub_managers refusing a manager's create, and a project file's workflows gated by trust and approval."
-paths = ["src/control/methods/workflows.rs", "src/control/methods.rs", "src/control/methods/launch.rs", "src/workflows/resolve.rs", "src/projects/{file,reconcile}.rs", "crates/protocol/src/project_file.rs", "crates/harness/src/plugin.rs", "plugins/harness-{codex,omp,opencode,claude}/src/lib.rs", "tests/workflow_delivery.py", "tests/teams.py", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs"]
+paths = ["src/control/methods/workflows.rs", "src/control/methods.rs", "src/control/methods/launch.rs", "src/workflows/resolve.rs", "src/projects/{file,reconcile}.rs", "crates/protocol/src/project_file.rs", "crates/harness/src/plugin.rs", "plugins/harness-{codex,omp,opencode,claude}/src/lib.rs", "tests/workflow_delivery.py", "tests/teams.py", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs"]
 before = ["itest"]
 
 [[test]]
@@ -1466,7 +1466,7 @@ note = "The reviewer App setup, without GitHub: its manifest, its state check, a
 [[test]]
 run = "python3 tests/workflow_agents.py"
 note = "A format-2 workflow's agent starts in a trusted project as NAME.ID and in no untrusted one; a webhook naming workflow:NAME/ID runs its trigger-only schedule once, to that agent, with the body, in a quiet turn; an event the hook leaves out runs nothing."
-paths = ["src/workflows/{manifest,resolve}.rs", "src/projects/{file,reconcile}.rs", "src/control/methods/schedules.rs", "src/scheduling/dispatch.rs", "src/agents/relay.rs", "crates/schedule/**", "plugins/webhooks/**", "tests/workflow_agents.py", "tests/project_file.py", "crates/base/src/settings/teams.rs", "src/projects/handle.rs", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["src/workflows/{manifest,resolve}.rs", "src/projects/{file,reconcile}.rs", "src/control/methods/schedules.rs", "src/scheduling/dispatch.rs", "crates/agents/src/agents/relay.rs", "crates/schedule/**", "plugins/webhooks/**", "tests/workflow_agents.py", "tests/project_file.py", "crates/base/src/settings/teams.rs", "src/projects/handle.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
@@ -1482,7 +1482,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/annotations.py"
-paths = ["src/agents/annotations.rs", "src/control/server.rs", "src/control/methods/agents.rs", "tests/annotations.py", "crates/base/src/peer.rs"]
+paths = ["crates/agents/src/agents/annotations.rs", "src/control/server.rs", "src/control/methods/agents.rs", "tests/annotations.py", "crates/base/src/peer.rs"]
 before = ["itest"]
 
 [[test]]
@@ -1646,7 +1646,7 @@ note = "By hand, under vendetta secret exec --file VENDETTA_TEST_ELEVENLABS_KEY_
 
 [[test]]
 run = "python3 tests/plugin_prompt.py"
-paths = ["src/control/server.rs", "src/control/methods.rs", "src/agents/prompts.rs", "crates/protocol/src/rpc/conversation.rs", "tests/plugin_prompt.py", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "crates/base/src/peer.rs"]
+paths = ["src/control/server.rs", "src/control/methods.rs", "crates/agents/src/agents/prompts.rs", "crates/protocol/src/rpc/conversation.rs", "tests/plugin_prompt.py", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "crates/base/src/peer.rs"]
 before = ["itest"]
 
 # Websites (website/AGENTS.md)
@@ -1664,7 +1664,7 @@ note = "The build downloads the site's videos from R2 (website/README.md, \"Medi
 
 [[test]]
 run = "cd website/docs && VENDETTA_BIN=../../target/itest/vendetta bun scripts/commands.ts --check"
-paths = ["src/**/*.rs", "crates/base/src/**/*.rs", "crates/plugins/src/lib.rs", "apps/tui/src/**/*.rs", "plugins/{app,apps,diff,telegram,discord,claude-proxy,git-proxy}/src/**/*.rs", "website/docs/scripts/commands.ts", "website/docs/src/content/docs/running/commands.md"]
+paths = ["src/**/*.rs", "crates/{base,agents}/src/**/*.rs", "crates/plugins/src/lib.rs", "apps/tui/src/**/*.rs", "plugins/{app,apps,diff,telegram,discord,claude-proxy,git-proxy}/src/**/*.rs", "website/docs/scripts/commands.ts", "website/docs/src/content/docs/running/commands.md"]
 before = ["itest"]
 note = "Fails when running/commands.md differs from the binary's --help, in a world of its own with no worker: rerun the command without --check and commit the page."
 
@@ -1775,7 +1775,7 @@ note = "The ElevenLabs provider plugin on an owned worker with a scripted hub an
 
 [[test]]
 run = "python3 tests/held_restart.py"
-paths = ["src/agents/held.rs", "src/agents/annotations.rs", "src/control/methods.rs", "src/worker/notifications.rs", "tests/held_restart.py", "crates/base/src/settings/notifications.rs", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "crates/base/src/files.rs"]
+paths = ["crates/agents/src/agents/held.rs", "crates/agents/src/agents/annotations.rs", "src/control/methods.rs", "src/worker/notifications.rs", "tests/held_restart.py", "crates/base/src/settings/notifications.rs", "crates/agents/src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "crates/base/src/files.rs"]
 before = ["itest"]
 note = "omp stand-ins that stay starting, on an owned worker and tmux server: create_agent's first message and a new manager's brief are held and recorded in held.json by key and kind only; after a worker restart each conversation has its not-sent note, the holds are forgotten, and once the agents take input only a later message arrives."
 
@@ -1797,14 +1797,14 @@ note = "Codex and agy in an owned sandbox: the image build checks Codex on the l
 
 [[test]]
 run = "python3 tests/agy_live.py"
-paths = ["plugins/harness-agy/**", "crates/harness/src/served/**", "crates/harness/src/plugin.rs", "crates/harness/src/rpc.rs", "src/agents/dialogs.rs", "src/agents/discovery.rs", "src/agents/screen_prompts.rs", "tests/agy_live.py"]
+paths = ["plugins/harness-agy/**", "crates/harness/src/served/**", "crates/harness/src/plugin.rs", "crates/harness/src/rpc.rs", "crates/agents/src/agents/dialogs.rs", "crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/screen_prompts.rs", "tests/agy_live.py"]
 before = ["itest"]
 needs = "agy"
 note = "The real agy (signed in; skipped when absent) under an owned worker with Vendetta's plugin in its own workspace: listed idle from its hooks with the owner note given, a turn's reply read, its question and a permission prompt answered from the dialog, a broken vendetta:// link sent back once, an interrupt read idle off its transcript."
 
 [[test]]
 run = "python3 tests/omp_approval.py"
-paths = ["plugins/harness-omp/integrations/omp.ts", "crates/harness/integrations/interactive.ts", "src/agents/interactive.rs", "src/control/methods/conversation.rs", "tests/omp_approval.py"]
+paths = ["plugins/harness-omp/integrations/omp.ts", "crates/harness/integrations/interactive.ts", "crates/agents/src/agents/interactive.rs", "src/control/methods/conversation.rs", "tests/omp_approval.py"]
 before = ["itest"]
 needs = "omp"
 note = "Real omp asking before every tool: its root's one open permission dialog is offered to the apps with the call's command, allowed through answer_agent_approval it runs once, denied it never runs, and omp's dialog closes either way."
@@ -1818,7 +1818,7 @@ note = "A voice call's model process on real omp in RPC mode: turns stream and e
 
 [[test]]
 run = "python3 tests/omp_reload.py"
-paths = ["src/agents/restarts.rs", "src/control/methods/restart.rs", "src/agents/interactive.rs", "plugins/harness-omp/integrations/omp.ts", "crates/harness/integrations/interactive.ts", "tests/omp_reload.py"]
+paths = ["crates/agents/src/agents/restarts.rs", "src/control/methods/restart.rs", "crates/agents/src/agents/interactive.rs", "plugins/harness-omp/integrations/omp.ts", "crates/harness/integrations/interactive.ts", "tests/omp_reload.py"]
 before = ["itest"]
 needs = "omp"
 note = "Real omp whose extension a deploy rewrites: never restarted mid-turn; once idle the worker restarts it onto the new extension, resuming its conversation, once."
@@ -1830,7 +1830,7 @@ note = "Fails when a generated reference or a skill's generated block is stale, 
 
 [[test]]
 run = "cargo test --locked -p vendetta --bin vendetta config_reference_is_current"
-paths = ["crates/base/src/config.rs", "src/config_keys.rs", "src/**/*.rs", "crates/base/src/**/*.rs", "crates/protocol/src/**/*.rs", "crates/vm/src/settings.rs", "docs/configuration-keys.md", "crates/base/src/settings/mod.rs", "crates/base/src/lib.rs"]
+paths = ["crates/base/src/config.rs", "src/config_keys.rs", "src/**/*.rs", "crates/{base,agents}/src/**/*.rs", "crates/protocol/src/**/*.rs", "crates/vm/src/settings.rs", "docs/configuration-keys.md", "crates/base/src/settings/mod.rs", "crates/base/src/lib.rs"]
 note = "Fails when docs/configuration-keys.md differs from the config types: UPDATE_SCHEMA=1 cargo test -p vendetta config_reference."
 
 [[test]]

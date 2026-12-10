@@ -78,9 +78,9 @@ pub fn member_spoken(names: &[String], also: bool) -> String {
 const LEAD: &str = "Vendetta team update: ";
 const CHAT: &str = ") [chat](";
 /// The line before the members still waiting on the manager
-/// (src/agents/relay.rs `WAITING_LINE`).
+/// (crates/agents/src/agents/relay.rs `WAITING_LINE`).
 const WAITING: &str = "Still waiting on you, idle since you were told:";
-/// How a reminder's line begins (src/agents/relay.rs `REMINDER_LINE`).
+/// How a reminder's line begins (crates/agents/src/agents/relay.rs `REMINDER_LINE`).
 const REMINDER: &str = "Reminder: ";
 
 /// The update as Markdown for the apps; none when the text is not one.

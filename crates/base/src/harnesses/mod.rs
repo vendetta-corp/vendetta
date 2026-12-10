@@ -19,7 +19,7 @@ fn fixtures() -> Vec<&'static dyn Plugin> {
 }
 
 /// Programs no harness knows that report their own status with OSC 7501
-/// (`src/agents/programs.rs`): a declaration alone, every capability absent.
+/// (`crates/agents/src/agents/programs.rs`): a declaration alone, every capability absent.
 pub const PROGRAM: &str = "program";
 
 fn program() -> &'static dyn Plugin {

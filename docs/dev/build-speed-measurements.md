@@ -36,7 +36,7 @@ Seconds, as cargo reports them; itest mean of 2.
 | src/main.rs | 4.8 | 6.3 | 6.1 |
 | src/people/sandboxes/route.rs | 5.0 | 6.8 | 6.2 |
 | src/control/methods.rs | 5.3 | 6.3 | 5.6 |
-| src/agents/discovery.rs | 5.9 | 6.1 | 5.1 |
+| agents::discovery | 5.9 | 6.1 | 5.1 |
 | crates/secrets/src/lib.rs | 6.8 | 7.1 | 5.5 |
 | crates/protocol/src/agent.rs | 13.0 | 18.3 | 13.4 |
 | crates/kit/src/text.rs | 13.4 | 22.8 | 13.0 |

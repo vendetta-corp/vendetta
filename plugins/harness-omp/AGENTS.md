@@ -9,7 +9,7 @@ Rules for `plugins/harness-omp`.
 - `src/records.rs`, `src/usage.rs`, `src/commands.rs`: its transcript records (finals, blobs and images, rewrites it recovers from with `recover_offset`; what a record says of turns, tool calls, and progress is `crates/omp-records`, which the worker's fixture harness reads too), its usage, and its slash commands.
 - `integrations/omp.ts`: the extension omp loads. It imports the interactive helper `install` writes beside it, `./.vendetta/interactive.ts`: the harness SDK's `install::interactive_helper`, shared with OpenCode; its `processIdentity` reads the boot and process starts from `/proc`, or where there is none (macOS) from `vendetta process-identity`, the worker's own reading. The bun tests resolve that import to the SDK's copy (`tests/interactive-helper.ts`); live tests load the extension laid out as installed (`tests/fixtures/omp_extension.py`).
 - `integrations/master`: the Master's launcher, an isolated YOLO omp profile, which starts the auth broker through systemd, or launchd on macOS (`integrations/dev.vendetta.auth-broker.plist`, placed by install.sh); `master_command` writes it to Vendetta's state directory (`tests/master_launcher.py`).
-- The worker's own tests do not use omp: they reach their fixture harness (`crates/base/src/harnesses/fixture.rs`). What omp itself reads is tested here.
+- The worker's own tests do not use omp: they reach their fixture harness (`base::harnesses::fixture`). What omp itself reads is tested here.
 
 ## Behavior to preserve
 
@@ -76,7 +76,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   end is `auth_failed` while omp sits idle, until its next turn starts.
 - A deploy that rewrites the extension: `inspect` reports `replaced` (its file's digest
   differs from the one loaded, and the editor is empty), and the worker
-  (`src/agents/restarts.rs`) restarts the agent once idle a minute with no question open,
+  (`agents::restarts`) restarts the agent once idle a minute with no question open,
   once per process (`tests/omp_reload.py`). omp cannot restart itself: the worker refuses
   input from inside an agent's own terminal, and extensions get no restart call.
 - A model or effort change goes natively (`choice`: `ctx.models.resolve`, `setModel`,

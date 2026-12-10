@@ -7,9 +7,9 @@ finds the Master. Read with the area file of what you touch.
 
 - `crates/protocol/src/chats.rs`: the name (`CHATS`, from `vendetta-app-wire`, also in the
   kit's constants), the data directory, the Master's folder, and chats' folders.
-- `src/agents/chats.rs`: where an agent started without a project goes, and the folder
+- `agents::chats`: where an agent started without a project goes, and the folder
   made for each chat.
-- `src/agents/master_start.rs` `is_master`: the Master's identity.
+- `agents::master_start` `is_master`: the Master's identity.
 
 ## Behavior to preserve
 

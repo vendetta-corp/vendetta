@@ -4107,6 +4107,7 @@ dependencies = [
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "tungstenite",
+ "vendetta-agents",
  "vendetta-app-wire",
  "vendetta-base",
  "vendetta-harness",
@@ -4126,6 +4127,34 @@ dependencies = [
  "vendetta-vm",
  "vt100",
  "zeroize",
+]
+
+[[package]]
+name = "vendetta-agents"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "clap",
+ "libc",
+ "resvg",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-base",
+ "vendetta-harness",
+ "vendetta-media",
+ "vendetta-omp-records",
+ "vendetta-plugins",
+ "vendetta-protocol",
+ "vendetta-scheduler",
+ "vendetta-terminal",
+ "vendetta-tmux",
+ "vendetta-ui-common",
+ "vt100",
 ]
 
 [[package]]

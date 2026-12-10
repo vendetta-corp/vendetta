@@ -1,6 +1,6 @@
 # Claude
 
-Rules for the Claude Mod (`plugins/harness-claude/integrations/`), its helper and installer (`plugins/harness-claude`), and the worker's side of native bridges (`src/agents/native.rs`, `crates/harness/src/native.rs`).
+Rules for the Claude Mod (`plugins/harness-claude/integrations/`), its helper and installer (`plugins/harness-claude`), and the worker's side of native bridges (`agents::native`, `crates/harness/src/native.rs`).
 
 ## Files
 
