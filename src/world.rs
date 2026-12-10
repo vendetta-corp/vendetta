@@ -30,6 +30,7 @@ mod tests;
 pub(crate) mod worker;
 mod workflow_agents;
 mod workflow_delivery;
+mod workflows;
 
 /// A fixture agent: a real process named as the fixture harness detects it.
 pub(crate) struct Agent {
@@ -123,6 +124,8 @@ pub(crate) struct World {
     pub(crate) socket: PathBuf,
     tmux: bool,
     server: std::cell::OnceCell<crate::control::server::Server>,
+    /// The plugins its socket's server trusts.
+    supervision: vendetta_plugins::Supervision,
 }
 
 impl Drop for World {
@@ -195,6 +198,7 @@ impl World {
             socket,
             tmux,
             server: Default::default(),
+            supervision: Default::default(),
         };
         if tmux {
             world
@@ -221,11 +225,26 @@ impl World {
     /// the socket's server starts with the first.
     pub(crate) fn events(&self, topics: &[vendetta_protocol::Topic]) -> vendetta_protocol::Client {
         let server = self.server.get_or_init(|| {
-            crate::control::server::Server::start(self.socket.clone(), Default::default()).unwrap()
+            crate::control::server::Server::start(self.socket.clone(), self.supervision.clone())
+                .unwrap()
         });
         let client = vendetta_protocol::Client::connect(server.path(), "world-events").unwrap();
         client.subscribe(topics).unwrap();
         client
+    }
+
+    /// A connection to the worker's control socket as a plugin it
+    /// supervises that relays the owner's decisions, as the apps do: this
+    /// test process, trusted as one.
+    pub(crate) fn plugin(&self) -> vendetta_protocol::Client {
+        let pid = std::process::id();
+        let start = vendetta_protocol::process::process_start(pid);
+        let manifest = vendetta_plugins::Manifest {
+            approves_secrets: true,
+            ..Default::default()
+        };
+        self.supervision.trust("world", manifest, pid, start);
+        self.events(&[])
     }
 
     /// A fixture agent the owner started in tmux session `session`'s new
@@ -664,8 +683,9 @@ pub(crate) fn commit(repo: &Path, name: &str, text: &str) {
     );
 }
 
-/// git in `folder`, with no system or user config but a name to commit as.
-pub(crate) fn git(folder: &Path, args: &[&str]) {
+/// git in `folder`, with no system or user config but a name to commit as:
+/// what it printed.
+pub(crate) fn git(folder: &Path, args: &[&str]) -> String {
     let done = std::process::Command::new("git")
         .args([
             "-c",
@@ -688,6 +708,7 @@ pub(crate) fn git(folder: &Path, args: &[&str]) {
         "git {args:?}: {}",
         String::from_utf8_lossy(&done.stderr)
     );
+    String::from_utf8(done.stdout).unwrap()
 }
 
 pub(crate) fn expect_event(client: &vendetta_protocol::Client, kind: &str) {
