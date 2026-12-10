@@ -1158,6 +1158,7 @@ fn mismatch(name: &str, speaks: &str) -> String {
 /// and everything every few seconds, at most once per [`REFRESH_GAP`].
 fn refresh_loop(link: &Link, links: &Links, conn: &Arc<Conn>) {
     let mut last = Instant::now() - REFRESH_GAP;
+    let mut tried = false;
     while !conn.closed.load(Ordering::Acquire) {
         let dirty = {
             let (lock, signal) = &link.dirty;
@@ -1167,8 +1168,9 @@ fn refresh_loop(link: &Link, links: &Links, conn: &Arc<Conn>) {
                 || dirty.teams
                 || dirty.prompts
                 || !dirty.transcripts.is_empty());
-            // A new link reads everything at once, whatever was said before.
-            if idle && conn.fresh.load(Ordering::Acquire) {
+            // A new link reads everything at once, whatever was said before;
+            // a failed first read is tried again only every REFRESH.
+            if idle && tried {
                 dirty = signal
                     .wait_timeout(dirty, vendetta_protocol::timer("LINK_REFRESH", REFRESH))
                     .unwrap()
@@ -1186,6 +1188,7 @@ fn refresh_loop(link: &Link, links: &Links, conn: &Arc<Conn>) {
         if conn.closed.load(Ordering::Acquire) {
             break;
         }
+        tried = true;
         let first = !conn.fresh.load(Ordering::Acquire);
         let dirty = if first { Dirty::all() } else { dirty };
         if link.refresh(links, dirty) && first {
