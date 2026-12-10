@@ -20,3 +20,11 @@ no dependencies, so every crate can use it.
   which gives them the instance's variables.
 - A process of no instance, as every installed one, keeps one of each local: nothing
   changes outside tests.
+
+## Workers in a test
+
+`world::worker::Worker::start(name, toml)` (in the `vendetta` crate's tests) starts a
+worker's real main loop in an instance of its own, with its own `HOME` and XDG folders
+and no tmux server. `call` reaches its control socket, `run(|| ..)` runs code as its
+code runs, `configure` rewrites and applies its config, and dropping it stops it.
+Statics not yet `instance_local!` are still shared between a process's workers.

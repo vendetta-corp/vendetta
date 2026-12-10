@@ -21,6 +21,7 @@ mod plain_terminal;
 mod team_create;
 mod teams;
 mod tests;
+pub(crate) mod worker;
 
 /// A fixture agent: a real process named as the fixture harness detects it.
 pub(crate) struct Agent {

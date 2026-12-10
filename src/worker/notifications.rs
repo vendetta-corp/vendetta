@@ -284,7 +284,11 @@ fn status(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
-fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) -> Result<()> {
+pub(crate) fn run(
+    paths: &Paths,
+    config_path: Option<PathBuf>,
+    startup_id: Option<String>,
+) -> Result<()> {
     // A native bridge's helper could bind no socket under a longer one; a
     // worker that never runs one, as most tests', still works.
     if let Err(error) =
