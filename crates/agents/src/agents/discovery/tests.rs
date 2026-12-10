@@ -432,3 +432,95 @@ fn an_open_transcript_is_named_by_its_prefix_or_its_folder() {
     assert!(open("/h/x/conversations/a.db", "conversations/a"));
     assert!(!open("/h/x/conversations/b.db", "conversations/a"));
 }
+
+#[test]
+fn a_status_record_counts_only_for_its_own_harness_process_and_start() {
+    vendetta_layers_testing::serve();
+    let dir = crate::test_support::tempdir().unwrap();
+    let mut fixture = idler(dir.path(), Some("fixture")).spawn().unwrap();
+    let mut bridged = idler(dir.path(), Some("bridged-agent")).spawn().unwrap();
+    let mut monitor = Monitor::default();
+    let mut find = |pid: u32| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if let Some(found) = monitor
+                .all_agents()
+                .into_iter()
+                .find(|found| found.agent.pid == pid)
+            {
+                return found.agent;
+            }
+            assert!(std::time::Instant::now() < deadline, "{pid} not discovered");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    let state = crate::agents::hooks::directory();
+    fs::create_dir_all(&state).unwrap();
+    let record = |name: &str, provider: &str, pid: u32, start: &str, state_: &str, updated: i64| {
+        for old in fs::read_dir(&state).unwrap() {
+            let path = old.unwrap().path();
+            if path
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("case-")
+            {
+                fs::remove_file(path).unwrap();
+            }
+        }
+        let value = serde_json::json!({
+            "provider": provider, "pid": pid, "process_start": start,
+            "session_id": format!("fixture-{name}"), "state": state_, "detail": "Working",
+            "updated_ms": updated,
+        });
+        fs::write(
+            state.join(format!("case-{name}.json")),
+            serde_json::to_vec(&value).unwrap(),
+        )
+        .unwrap();
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    let (pid, start) = (fixture.id(), process_start(fixture.id()));
+
+    let before = find(pid);
+    assert_eq!(before.provider, "fixture");
+    assert_eq!(before.source, "process");
+    // Another harness's record of the same process, or one of a process
+    // that reused its pid, is never its status.
+    record("claimed", "strict", pid, &start, "approval", now);
+    let claimed = find(pid);
+    assert_eq!(
+        (claimed.state, claimed.source.as_str()),
+        (before.state, "process")
+    );
+    record("stale", "fixture", pid, "0", "approval", now);
+    assert_eq!(find(pid).state, before.state, "a reused pid's record");
+    record("own", "fixture", pid, &start, "approval", now);
+    let own = find(pid);
+    assert_eq!(own.state, State::Approval);
+    assert_eq!(own.source, "extension");
+    // Age alone never turns a quiet running agent idle.
+    record("old", "fixture", pid, &start, "running", 1);
+    assert_eq!(find(pid).state, State::Running);
+    // A harness with a Mod reports only through its native bridge.
+    let bridged_pid = bridged.id();
+    record(
+        "classic",
+        "bridged",
+        bridged_pid,
+        &process_start(bridged_pid),
+        "approval",
+        now,
+    );
+    let native_only = find(bridged_pid);
+    assert_eq!(native_only.provider, "bridged");
+    assert_eq!(
+        (native_only.state, native_only.source.as_str()),
+        (State::Unknown, "process")
+    );
+    for child in [&mut fixture, &mut bridged] {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+}
