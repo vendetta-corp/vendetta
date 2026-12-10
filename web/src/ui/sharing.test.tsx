@@ -4,7 +4,7 @@
 // projects are shared, in full. The Sharing lists, pickers, and project screens
 // read the shared fixture (fixtures/kit/people_overview.json, mock/people.ts).
 import { describe, expect, test } from "vitest";
-import { agentsSent, all, go, mock, openApp, poll, reloadApp, row, screen, sentFrames, waitFor, within, type OpenOptions } from "../test/app";
+import { agentsSent, all, go, mock, openApp, poll, row, screen, sentFrames, waitFor, within, type OpenOptions } from "../test/app";
 
 /** Opens the app with sharing on, after the mock paths in `setup`. */
 const open = (route = "#/", setup: string[] = [], options: OpenOptions = {}) =>
