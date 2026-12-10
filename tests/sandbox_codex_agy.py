@@ -155,7 +155,12 @@ listen = "{relay_socket}"
                 inner = run([*inside, 'sh', '-c', 'echo "clone: $VENDETTA_PROJECT_DIR"; '
                                                   'cat "$CODEX_HOME/config.toml"; ls "$CODEX_HOME"; '
                                                   'head -c 1500 "$CODEX_HOME/hooks.json"; echo; '
-                                                  'vendetta agent list | head -c 3000'], check=False).stdout
+                                                  'vendetta agent list | head -c 3000; echo; '
+                                                  'find "$CODEX_HOME" -name "*.jsonl" | head; '
+                                                  'ls -l /proc/$(pgrep -n -x codex)/fd | grep -i jsonl; '
+                                                  'for p in $(pgrep -f vendetta-harness-codex); do '
+                                                  'tr "\\0" "\\n" < /proc/$p/environ | grep -E "^(CODEX_HOME|HOME)="; '
+                                                  'done'], check=False).stdout
                 return (f'host: {sandbox_agents(owner)}\nits screen:\n{pane(agent)}\n{inner}\n'
                         f'upstream: {[r["path"] for r in codex.seen + agy.seen]}')
 
