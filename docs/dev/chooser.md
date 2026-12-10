@@ -123,8 +123,14 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+The chooser's flows are tested in process: `App` drawn into ratatui's `TestBackend`, keys
+through `keys::event`, and the worker a scripted one (`server::fake::Worker`, serving the
+test's tmux socket over the real wire), whose recorded calls the tests assert; flows
+that end in a worker call go in `ui/flow_tests.rs`. The tmux tests drive the real worker
+and tmux: `tests/tmux_smoke.py` on every chooser change, the rest nightly.
+
 For navigation, input handling, or terminal rendering, build with
-`cargo build --profile itest --locked` and run `python3 tests/tmux_smoke.py` and `python3 tests/tmux_history.py`.
+`cargo build --profile itest --locked` and run `python3 tests/tmux_smoke.py`.
 Preview changes also run `python3 tests/tmux_preview.py`; use `--socket` for an
 owned-session animation check on the live server and `--fps` to check overrides.
 Input changes run `python3 tests/tmux_input.py`, also with `--socket` on the live
