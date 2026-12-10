@@ -87,11 +87,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
 Agent prompt submission changes also run `python3 tests/tmux_omp_submit.py`, using
 real OMP with an isolated model configuration and synthetic loopback model traffic.
 
-Agent discovery or control changes also run `python3 tests/hostless_control.py`, which
-controls an owned agent in a plain terminal outside every tmux server, and
-`world::control` and `world::plain_terminal` (waits, guarded input, Stop and Force stop, stale
-handles, agents outside tmux) in process; `python3 tests/tmux_control.py` (nightly) controls
-harmless fixture agents on an owned tmux server through an owned worker.
+Agent discovery and control: `world::control` and `world::plain_terminal` (waits, guarded input,
+Stop and Force stop, stale handles, agents outside tmux) in process; nightly,
+`tests/plain_terminal_control.py` drives the chooser with no tmux server and `tests/tmux_control.py`
+controls harmless fixture agents on an owned tmux server through an owned worker.
 A harness plugin down, starting, or late: `harness_plugins::tests`, `harness_link::tests`, and the
 supervisor's backoff in `vendetta-plugins`; `tests/harness_down.py` and `tests/harness_race.py`
 (nightly) kill and delay the real plugin on an owned worker.
