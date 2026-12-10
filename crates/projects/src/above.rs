@@ -1,0 +1,113 @@
+//! What agents and people ask of the areas above them ([`crate::agents::above`],
+//! [`crate::people::above`]), answered here: the binary registers it at startup
+//! ([`install`]).
+
+use anyhow::Result;
+use serde_json::Value;
+use std::collections::BTreeSet;
+use vendetta_protocol::rpc::projects::ProjectRecord;
+use vendetta_protocol::rpc::workflows::Settings;
+
+struct Areas;
+
+impl crate::agents::above::Above for Areas {
+    fn forget(&self, gone: &[String], processes: &[String]) {
+        for key in gone {
+            crate::people::peers::notes::forget(key);
+        }
+        // A deleted conversation's grants end with it.
+        crate::secrets::worker().forget(|key| gone.iter().any(|deleted| deleted == key));
+        crate::workflows::assigned::forget(|key| {
+            gone.iter().chain(processes).any(|deleted| deleted == key)
+        });
+    }
+
+    fn project_name(&self, id: &str) -> Option<String> {
+        crate::projects::registry::name_of(id)
+    }
+
+    fn launch_instructions(
+        &self,
+        provider: &str,
+        project: &str,
+        conversation: &str,
+    ) -> Option<(Vec<String>, String)> {
+        let named = crate::workflows::assigned::of(conversation, "");
+        crate::workflows::launch::arguments(
+            provider,
+            project,
+            &crate::workflows::launch::roles_of(conversation),
+            named.as_deref(),
+        )
+    }
+
+    fn carried(&self, conversation: &str, digest: &str) {
+        crate::workflows::launch::carried(conversation, digest);
+    }
+
+    fn team_settings(&self, project: &str) -> Settings {
+        crate::workflows::resolve::team_settings(project)
+    }
+
+    fn scoped_projects(&self) -> BTreeSet<String> {
+        crate::workflows::resolve::scoped_projects()
+    }
+
+    fn app_address(&self) -> (Option<String>, Option<u16>) {
+        crate::people::tailnet::ask_app_address()
+    }
+
+    fn launch_environment(
+        &self,
+        provider: &str,
+        logins: &crate::agents::logins::Logins,
+    ) -> Vec<String> {
+        vendetta_people::proxies::launch_environment(provider, logins)
+    }
+
+    fn host_login(&self) -> crate::base::logins::Login {
+        vendetta_people::proxies::host_login()
+    }
+
+    fn coordinator_login(&self) -> bool {
+        vendetta_people::claude_proxy::available(crate::base::logins::Login::Coordinator)
+    }
+
+    fn launch_arguments(
+        &self,
+        provider: &str,
+        logins: &crate::agents::logins::Logins,
+    ) -> Vec<String> {
+        vendetta_people::proxies::launch_arguments(provider, logins)
+    }
+}
+
+impl crate::people::above::Above for Areas {
+    fn merge_place(
+        &self,
+        place: &str,
+        reported: &[ProjectRecord],
+        repo: Option<&str>,
+    ) -> Result<()> {
+        crate::projects::registry::merge_place(place, reported, repo)
+    }
+
+    fn serve_workflows(
+        &self,
+        link: &crate::people::sandboxes::link::Link,
+        payload: &Value,
+    ) -> Option<Result<Value>> {
+        crate::workflows::host::is_ask(payload)
+            .then(|| crate::workflows::host::serve(link, payload))
+    }
+}
+
+/// Lets agents and people ask the areas above them: once, at startup, or in
+/// a test, which may call it again.
+pub fn install() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        crate::agents::above::install(&Areas);
+        crate::people::above::install(&Areas);
+    });
+}

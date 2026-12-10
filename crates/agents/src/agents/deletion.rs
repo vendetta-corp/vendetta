@@ -148,12 +148,12 @@ impl Carry for Deletion {
             .collect();
         // Unreadable declared agents never block the owner's deletion: then
         // nothing restarts one either.
-        let paused = crate::agents::above::above()
-            .pause(&keys.iter().map(String::as_str).collect::<Vec<_>>())
-            .unwrap_or_else(|error| {
-                eprintln!("Declared agents unreadable; deleting without pausing: {error:#}");
-                Vec::new()
-            });
+        let paused =
+            crate::agents::bindings::pause(&keys.iter().map(String::as_str).collect::<Vec<_>>())
+                .unwrap_or_else(|error| {
+                    eprintln!("Declared agents unreadable; deleting without pausing: {error:#}");
+                    Vec::new()
+                });
         // The agents no close has gone out to yet (an exited one never needs
         // one): only theirs is a pause to take back if this fails. One whose
         // close went out stays paused, exited by now or not.
@@ -252,7 +252,7 @@ impl Carry for Deletion {
                 .into_iter()
                 .flat_map(|(conversation, process)| [conversation, process])
                 .collect();
-            let _ = crate::agents::above::above().unpause(&paused, &unclosed);
+            let _ = crate::agents::bindings::unpause(&paused, &unclosed);
             for request in &requests {
                 if !crate::agents::lifecycle::recover_prepared(&directory, request).unwrap_or(false)
                 {
@@ -331,6 +331,10 @@ pub fn forget(gone: &[String], processes: &[String]) {
             Ok(())
         });
     }
-    // Notes, grants, workflow roles, and declarations, above agents.
+    // A declared agent whose conversation the owner deleted is paused, and
+    // starts fresh when they start it again.
+    let deleted: Vec<String> = gone.iter().chain(processes).cloned().collect();
+    let _ = crate::agents::bindings::forget_conversations(&deleted);
+    // Notes, grants, and workflow roles, above agents.
     crate::agents::above::above().forget(gone, processes);
 }

@@ -232,7 +232,7 @@ pub(super) struct Judge {
     kept: Result<Arc<crate::agents::kept::Kept>, String>,
     /// The ephemeral ones; unreadable, none are.
     ephemeral: Arc<crate::agents::kept::Kept>,
-    declared: Result<crate::agents::above::Declared, String>,
+    declared: Result<crate::agents::bindings::Store, String>,
     teams: Result<Arc<crate::agents::teams::Teams>, String>,
     /// Each schedule's id, provider, and the session it reuses or targets.
     schedules: Result<Vec<(String, String, String)>, String>,
@@ -279,8 +279,7 @@ impl Judge {
             ephemeral: crate::agents::kept::EPHEMERAL.current(),
             kept: crate::agents::kept::checked()
                 .map_err(|error| format!("Kept conversations: {error}")),
-            declared: crate::agents::above::above()
-                .declared()
+            declared: crate::agents::bindings::store()
                 .map_err(|error| format!("Declared agents: {error:#}")),
             teams: crate::agents::teams::checked().map_err(|error| format!("Teams: {error}")),
             schedules,
@@ -338,9 +337,14 @@ impl Judge {
             .declared
             .as_ref()
             .map_err(|why| Reason::Unreadable(why.clone()))?;
-        if declared(candidate.conversation)
-            || (!candidate.process.is_empty() && declared(candidate.process))
-        {
+        let names = |key: &str| {
+            !key.is_empty()
+                && declared
+                    .agents
+                    .iter()
+                    .any(|agent| agent.active() && agent.names(key))
+        };
+        if names(candidate.conversation) || names(candidate.process) {
             return Err(Reason::Declared);
         }
         if crate::agents::master_start::is_master(
@@ -857,7 +861,7 @@ mod tests {
                 "kept-process".to_owned(),
             ]))),
             teams: Ok(Arc::new(teams)),
-            declared: Ok(Box::new(|_| false)),
+            declared: Ok(Default::default()),
             schedules: Ok(vec![(
                 "daily".into(),
                 "fixture".into(),

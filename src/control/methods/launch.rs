@@ -707,10 +707,10 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         &current.process_start,
     );
     // One stopped while idle starts again for anyone who prompts it.
-    let declared = if crate::projects::file::is_declared(&conversation, &process) {
+    let declared = if crate::agents::bindings::is_declared(&conversation, &process) {
         match control.owner_check() {
-            Ok(()) => crate::projects::file::claim_owner_resume(&[&conversation, &process])?,
-            Err(why) => match crate::projects::file::claim_wake(&[&conversation, &process])? {
+            Ok(()) => crate::agents::bindings::claim_owner_resume(&[&conversation, &process])?,
+            Err(why) => match crate::agents::bindings::claim_wake(&[&conversation, &process])? {
                 Some(claim) => Some(claim),
                 None => bail!(
                     "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared): {why}"
@@ -728,7 +728,7 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             .as_ref()
             .err()
             .map(|error| format!("the owner's resume may have started it ({error:#})"));
-        let _ = crate::projects::file::settle_owner_resume(claim, failed);
+        let _ = crate::agents::bindings::settle_owner_resume(claim, failed);
     }
     let receipt = receipt?;
     Ok(serde_json::to_value(Resumed {

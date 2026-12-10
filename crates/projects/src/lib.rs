@@ -1,6 +1,7 @@
 //! The projects layer of the `vendetta` binary: projects and their files,
 //! workflows, and schedules. It builds on `vendetta-people`.
 
+pub mod above;
 pub mod projects;
 pub mod scheduling;
 pub mod workflows;

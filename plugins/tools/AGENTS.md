@@ -9,7 +9,7 @@ not a coordinator runs the login.
 
 - `src/tools/mod.rs`: the plugin's targets (`tools_targets`, the Claude proxy's targets from
   `claude_proxy` that take tools, and `agents`, the worker's own agents', in
-  `tools/host`, which `worker::proxies::launch_environment` gives the Claude agents it
+  `tools/host`, which `people::proxies::launch_environment` gives the Claude agents it
   starts) and its report (`tools_report`, `tools_status`: the picks each target is served, which `vendetta share` waits on, each
   target's state and each server's sessions, counts only).
 - `people::sharing::reported`: the plugin's report of the admin's skills and MCP servers (names,

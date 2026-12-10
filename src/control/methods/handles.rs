@@ -42,6 +42,11 @@ impl Control {
 
 /// Lets every area open handles: once, before any opens one.
 pub(crate) fn install_handles() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(install_once);
+}
+
+fn install_once() {
     agents::install(Box::new(|terminals, open| {
         Box::new(Control::opened(terminals, open))
     }));

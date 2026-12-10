@@ -6,6 +6,7 @@ pub mod above;
 pub mod agent_cli;
 pub mod annotations;
 pub mod auto_delete;
+pub mod bindings;
 pub mod builds;
 pub mod chats;
 pub mod command_feed;

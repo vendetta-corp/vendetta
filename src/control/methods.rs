@@ -1410,7 +1410,7 @@ impl Control {
             else {
                 // An idle-stopped declared manager starts again for its
                 // team's update, and gets it once it takes input.
-                if update && crate::projects::file::hold_for_wake(manager, text)? {
+                if update && crate::agents::bindings::hold_for_wake(manager, text)? {
                     return Ok(None);
                 }
                 return Ok(Some("The manager is not running".into()));
@@ -2459,7 +2459,7 @@ impl Control {
                     "Another manager leads it too; release it from your team instead",
                 ));
             }
-            if crate::projects::file::is_declared(&conversation, "") {
+            if crate::agents::bindings::is_declared(&conversation, "") {
                 return Ok(rejected(
                     "Its project's vendetta.toml declares it; only the owner deletes it",
                 ));
@@ -3491,7 +3491,7 @@ impl Control {
         }
         // A declared agent the owner stops is paused; nobody else stops one.
         let keys = self.identity_keys(id)?;
-        if crate::projects::file::is_declared(&keys.0, &keys.1) {
+        if crate::agents::bindings::is_declared(&keys.0, &keys.1) {
             // A schedule or a shell is no owner either.
             if !self.is_owner() {
                 return Ok(Closed {
@@ -3502,10 +3502,11 @@ impl Control {
                     ..rejected()
                 });
             }
-            let paused = crate::projects::file::pause(&[&keys.0, &keys.1])?;
+            let paused = crate::agents::bindings::pause(&[&keys.0, &keys.1])?;
             // Not stopped after all: not paused either.
             if let Err(error) = process.terminate() {
-                let _ = crate::projects::file::unpause(&paused, &[keys.0.clone(), keys.1.clone()]);
+                let _ =
+                    crate::agents::bindings::unpause(&paused, &[keys.0.clone(), keys.1.clone()]);
                 return Err(error);
             }
         } else {
@@ -3783,7 +3784,7 @@ impl Control {
             .identity_keys(id)
             .ok()
             .filter(|(conversation, process)| {
-                crate::projects::file::is_declared(conversation, process)
+                crate::agents::bindings::is_declared(conversation, process)
             });
         if declared.is_some() != declared_stop {
             return Ok(rejected());
@@ -3866,7 +3867,7 @@ impl Control {
         }
         let marked = match &declared {
             Some((conversation, process)) => {
-                let marked = crate::projects::file::idle_stopping(&[conversation, process])?;
+                let marked = crate::agents::bindings::idle_stopping(&[conversation, process])?;
                 if marked.is_empty() {
                     return Ok(rejected());
                 }
@@ -3875,7 +3876,7 @@ impl Control {
             None => Vec::new(),
         };
         if let Err(error) = process.terminate() {
-            let _ = crate::projects::file::idle_unstop(&marked);
+            let _ = crate::agents::bindings::idle_unstop(&marked);
             return Err(error);
         }
         process.wait_for_exit(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))?;

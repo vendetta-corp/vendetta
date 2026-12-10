@@ -86,7 +86,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - The model picker offers what the last root session started could run (`ctx.models.list()`,
   written to `omp-models.json` in the state directory, 512 at most); the plugin reads it.
 - omp starts with `--plugin-dir` on the worker's shared tools plugin when it exists
-  (`src/worker/proxies.rs` `launch_arguments`): the shared skills and MCP servers, taken at start.
+  (`people::proxies::launch_arguments`): the shared skills and MCP servers, taken at start.
 
 ## Validation
 

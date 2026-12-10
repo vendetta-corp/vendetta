@@ -457,7 +457,7 @@ export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, en
 
 // The shared Codex login for omp's Codex models (#370), as Claude's: the worker
 // names the coordinator's Codex socket and turns omp's WebSocket transport off
-// (`PI_CODEX_WEBSOCKET=0`, src/worker/proxies.rs `omp_codex_environment`), the
+// (`PI_CODEX_WEBSOCKET=0`, people::proxies `omp_codex_environment`), the
 // proxy speaking plain HTTP. omp's `openai-codex` provider goes to `codexBase`,
 // which resolves nowhere, with a placeholder the proxy drops for the login and
 // its account. Its bundled models name the canonical base, which they keep

@@ -232,9 +232,205 @@ pub fn request_instance_sandbox(person: &str, sandbox: &str) -> Result<bool> {
     Ok(merged(&known) != before)
 }
 
+// ---------------------------------------------- launches on this worker
+
+use crate::base::proxies::{AGY_SOCKET, CLAUDE_SOCKET, CODEX_SOCKET, GITCONFIG, dir, git, granted};
+use crate::claude_proxy::claude_login_environment;
+use crate::login_bridge::{
+    Bridge, agy_login_environment, codex_login_arguments, codex_login_environment,
+};
+
+/// What an agent this worker starts on its host runs with: each provider's
+/// login `logins` takes from the coordinator's proxy (`agents::logins`),
+/// and git to its hosts through the coordinator's, by an include of this
+/// worker's `gitconfig`. Sandboxes take theirs from the image, but for
+/// omp's login (`sandbox_login_environment`).
+pub fn launch_environment(provider: &str, logins: &crate::agents::logins::Logins) -> Vec<String> {
+    use vendetta_protocol::LoginProvider;
+    let mut environment: Vec<String> = crate::agents::logins::marker(logins).into_iter().collect();
+    if crate::people::sandboxes::inside::inside() {
+        let proxy = std::env::var("VENDETTA_CLAUDE_PROXY").unwrap_or_default();
+        environment.extend(sandbox_login_environment(provider, &proxy));
+        return environment;
+    }
+    // The skills and tools the owner picked for this worker's own agents.
+    let plugin = crate::claude_proxy::host_tools_dir().join("shared/plugin");
+    if provider == "claude" && plugin.join(".claude-plugin/plugin.json").is_file() {
+        environment.push(format!("CLAUDE_CODE_PLUGIN_DIRS={}", plugin.display()));
+    }
+    let dir = dir();
+    let coordinator = |login| logins.get(&login) == Some(&crate::claude_proxy::Login::Coordinator);
+    // The coordinator's login, when this agent takes it: a refusal naming
+    // why while it cannot serve them.
+    if coordinator(LoginProvider::Claude) {
+        environment.extend(claude_login_environment(provider, &dir.join(CLAUDE_SOCKET)));
+    }
+    // omp's Codex models on the coordinator's Codex login, through the
+    // socket its extension routes them to.
+    if provider == "omp" && coordinator(LoginProvider::Codex) {
+        environment.extend(omp_codex_environment(&dir.join(CODEX_SOCKET)));
+    }
+    // Codex's and agy's own CLIs through the worker's loopback bridge
+    // (#298, #299).
+    if ((provider == "codex" && coordinator(LoginProvider::Codex))
+        || (provider == "agy" && coordinator(LoginProvider::Google)))
+        && let Some(bridge) = crate::login_bridge::ensure()
+    {
+        if provider == "codex" {
+            environment.extend(codex_login_environment(&bridge));
+        } else if crate::login_bridge::place_agy(&bridge.agy_key) {
+            environment.extend(agy_login_environment(&bridge));
+        }
+    }
+    // agy on its own login reads no placeholder an earlier launch left.
+    if provider == "agy" && !coordinator(LoginProvider::Google) {
+        crate::login_bridge::clear_agy();
+    }
+    if git() {
+        environment.extend([
+            "GIT_CONFIG_COUNT=1".into(),
+            "GIT_CONFIG_KEY_0=include.path".into(),
+            format!("GIT_CONFIG_VALUE_0={}", dir.join(GITCONFIG).display()),
+        ]);
+    }
+    environment
+}
+
+/// The arguments an agent this worker starts on its host takes after its own:
+/// Codex's base URLs on the bridge while it takes the coordinator's login;
+/// omp, which reads no variable for it, loads the plugin of the skills and
+/// tools the owner picked for this worker's agents with `--plugin-dir`, as
+/// Claude does through `CLAUDE_CODE_PLUGIN_DIRS`.
+pub fn launch_arguments(provider: &str, logins: &crate::agents::logins::Logins) -> Vec<String> {
+    if crate::people::sandboxes::inside::inside() {
+        return match sandbox_bridge(provider) {
+            Some(bridge) if provider == "codex" => codex_login_arguments(&bridge),
+            _ => Vec::new(),
+        };
+    }
+    if provider == "codex"
+        && logins.get(&vendetta_protocol::LoginProvider::Codex)
+            == Some(&crate::claude_proxy::Login::Coordinator)
+        && let Some(bridge) = crate::login_bridge::ensure()
+    {
+        return codex_login_arguments(&bridge);
+    }
+    let plugin = crate::claude_proxy::host_tools_dir().join("shared/plugin");
+    if provider == "omp" && plugin.join(".claude-plugin/plugin.json").is_file() {
+        return vec!["--plugin-dir".into(), plugin.display().to_string()];
+    }
+    Vec::new()
+}
+
+/// The variable naming the socket omp's extension sends its Codex
+/// (`openai-codex`) requests to (`plugins/harness-omp/integrations/omp.ts`).
+pub const OMP_CODEX_SOCKET: &str = "VENDETTA_CODEX_UNIX_SOCKET";
+
+/// The variables that give omp's Codex models the login behind `socket`:
+/// the socket for its extension, and plain HTTP, which the proxy speaks,
+/// in place of omp's WebSocket transport. None holds a credential.
+pub fn omp_codex_environment(socket: &Path) -> Vec<String> {
+    vec![
+        format!("{OMP_CODEX_SOCKET}={}", socket.display()),
+        "PI_CODEX_WEBSOCKET=0".into(),
+    ]
+}
+
+/// What `provider` starts with in a sandbox: Claude takes the admin's login
+/// from the image's variables, omp from these, the sandbox's own `claude.sock`
+/// that its link serves (`/run/vendetta-link/claude`), in token mode as well.
+/// A sandbox with a login of its own (`VENDETTA_CLAUDE_PROXY=own`) gives omp
+/// none: omp keeps its own, as it does its Codex login unless the project is
+/// granted the admin's. Codex and agy take the admin's logins through
+/// the sandbox's own loopback bridge while its project is granted them, its
+/// link serving `codex.sock` or `agy.sock` (#342, #350); else their own.
+fn sandbox_login_environment(provider: &str, proxy: &str) -> Vec<String> {
+    match provider {
+        "omp" => {
+            let link = Path::new(crate::claude_proxy::LINK);
+            let mut environment = if proxy == "own" {
+                Vec::new()
+            } else {
+                claude_login_environment(provider, &link.join(CLAUDE_SOCKET))
+            };
+            // Its Codex models on the admin's Codex login while granted (#370).
+            if granted(&link.join(CODEX_SOCKET)) {
+                environment.extend(omp_codex_environment(&link.join(CODEX_SOCKET)));
+            }
+            environment
+        }
+        "codex" => sandbox_bridge(provider)
+            .map(|bridge| codex_login_environment(&bridge))
+            .unwrap_or_default(),
+        "agy" => match sandbox_bridge(provider) {
+            Some(bridge) if crate::login_bridge::place_agy(&bridge.agy_key) => {
+                agy_login_environment(&bridge)
+            }
+            Some(_) => Vec::new(),
+            None => {
+                // Not granted (any more): agy signs in on its own again.
+                crate::login_bridge::clear_agy();
+                Vec::new()
+            }
+        },
+        _ => Vec::new(),
+    }
+}
+
+/// In a sandbox, the bridge for `provider`'s login while the link serves its
+/// socket, that is while the project is granted it.
+fn sandbox_bridge(provider: &str) -> Option<Bridge> {
+    let socket = match provider {
+        "codex" => CODEX_SOCKET,
+        "agy" => AGY_SOCKET,
+        _ => return None,
+    };
+    granted(&Path::new(crate::claude_proxy::LINK).join(socket))
+        .then(crate::login_bridge::ensure)
+        .flatten()
+}
+
+/// Where the agents this worker starts on its host take their Claude login.
+pub fn host_login() -> crate::claude_proxy::Login {
+    let store = crate::people::sharing::store::read(&vendetta_protocol::state_directory())
+        .unwrap_or_default();
+    let items =
+        crate::people::sharing::resolve::resolve_in(&store, &crate::people::sharing::To::Host);
+    crate::people::sharing::resolve::claude_source(&items)
+        .unwrap_or_else(crate::claude_proxy::default_login)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn omp_in_a_sandbox_takes_its_claude_sock_unless_it_has_its_own_login() {
+        for proxy in ["", "socket", "token"] {
+            let omp = sandbox_login_environment("omp", proxy);
+            assert!(
+                omp.contains(
+                    &"VENDETTA_ANTHROPIC_UNIX_SOCKET=/run/vendetta-link/claude/claude.sock"
+                        .to_owned()
+                ),
+                "{omp:?}"
+            );
+            assert!(omp.contains(&format!(
+                "ANTHROPIC_BASE_URL={}",
+                crate::claude_proxy::OMP_CLAUDE_ORIGIN
+            )));
+            assert!(!omp.iter().any(|variable| variable.contains("sk-ant")));
+        }
+        assert!(sandbox_login_environment("omp", "own").is_empty());
+        // Claude's come with the image.
+        assert!(sandbox_login_environment("claude", "socket").is_empty());
+        // Codex takes the admin's login only while the link serves codex.sock.
+        if !granted(&Path::new(crate::claude_proxy::LINK).join(CODEX_SOCKET)) {
+            assert!(sandbox_login_environment("codex", "socket").is_empty());
+            assert!(sandbox_bridge("codex").is_none());
+        }
+        assert!(sandbox_bridge("claude").is_none());
+    }
 
     #[test]
     fn person_sandbox_reports_say_when_they_change() {

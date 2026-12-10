@@ -4726,6 +4726,7 @@ dependencies = [
  "libc",
  "png",
  "qrcode",
+ "ring",
  "serde",
  "serde_json",
  "sha2",

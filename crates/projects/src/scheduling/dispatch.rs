@@ -606,9 +606,9 @@ fn declared_agent(
     schedule: &Schedule,
     folder: &str,
     id: &str,
-) -> Result<crate::projects::file::Declared> {
+) -> Result<crate::agents::bindings::Declared> {
     validate_prompt(&schedule.prompt)?;
-    crate::projects::file::store()?
+    crate::agents::bindings::store()?
         .agents
         .into_iter()
         .find(|agent| agent.folder == folder && agent.id == id && agent.active())
@@ -616,7 +616,7 @@ fn declared_agent(
 }
 
 /// Why a declared agent's run found nothing running it.
-fn not_running(declared: &crate::projects::file::Declared) -> String {
+fn not_running(declared: &crate::agents::bindings::Declared) -> String {
     format!(
         "declared_not_running: {} is {}",
         declared.id,
@@ -635,7 +635,7 @@ fn not_running(declared: &crate::projects::file::Declared) -> String {
 fn wake_declared(
     control: &mut dyn Handle,
     schedule: &Schedule,
-    declared: &crate::projects::file::Declared,
+    declared: &crate::agents::bindings::Declared,
     session: &str,
     before: &[Value],
 ) -> Result<Value> {

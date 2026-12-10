@@ -283,7 +283,7 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         &working,
     );
     crate::agents::auto_delete::mark(&mut agents, control.master_project());
-    crate::projects::file::mark(&mut agents);
+    crate::agents::bindings::mark(&mut agents);
     let now_ms = chrono::Utc::now().timestamp_millis();
     crate::agents::relay::observe_quiet(&mut agents, now_ms);
     crate::agents::idle_members::observe(&mut agents, now_ms);
@@ -350,7 +350,7 @@ fn rename_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     );
     // Inside a sandbox its host's link names it as the file does.
     ensure!(
-        control.sandbox_link || !crate::projects::file::is_declared(&conversation, ""),
+        control.sandbox_link || !crate::agents::bindings::is_declared(&conversation, ""),
         "named_in_file: its project's vendetta.toml names it; rename it there"
     );
     let name = crate::agents::names::set(&conversation, &args.name)?;
@@ -908,7 +908,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         &live_working(&panes, &control.unplaced),
     );
     crate::agents::auto_delete::mark(&mut entries, master);
-    crate::projects::file::mark(&mut entries);
+    crate::agents::bindings::mark(&mut entries);
     crate::agents::annotations::mark(&mut entries);
     // The marks are the shared listing's; the answer is read back as typed.
     let entries = entries

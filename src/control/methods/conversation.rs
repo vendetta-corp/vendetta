@@ -606,7 +606,7 @@ fn send_once(control: &mut Control, _name: &str, arguments: Value) -> Result<Val
     if quits(&args.text)
         && !control.is_owner()
         && let Ok((conversation, process)) = control.identity_keys(&args.id)
-        && crate::projects::file::is_declared(&conversation, &process)
+        && crate::agents::bindings::is_declared(&conversation, &process)
     {
         return Ok(serde_json::to_value(Sent {
             reason: Some(SendRefusal::Other(

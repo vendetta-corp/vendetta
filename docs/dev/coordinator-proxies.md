@@ -46,7 +46,7 @@ These rules are the owner's (2026-11-29): change them only when asked.
   for its own targets.
 - `codex.sock` and `agy.sock` are bound beside `claude.sock` for the targets whose `codex`
   and `agy` flags are set (`host` alone for now), and Codex and agy reach them through the
-  worker's loopback bridge (`src/worker/login_bridge.rs`), which their TCP-only clients
+  worker's loopback bridge (`people::login_bridge`), which their TCP-only clients
   need; started once the host is listed, its port and keys kept for agents already running.
 - Agents it starts on its host get Claude's socket mode, or omp's routed base URL
   (`plugins/harness-omp/AGENTS.md`), or Codex's placeholder and base URLs to the bridge, or

@@ -942,7 +942,7 @@ impl Session {
                 || !shown
                     .keys
                     .iter()
-                    .any(|key| crate::people::above::above().is_declared(key, "")),
+                    .any(|key| crate::agents::bindings::is_declared(key, "")),
             "sharer_only: its project's vendetta.toml runs it; only the person who shares it starts it"
         );
         if matches!(method, "send_message" | "send_image") {

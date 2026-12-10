@@ -3,6 +3,7 @@
 //! project's default place. A choice sticks across restarts until its place is
 //! gone or the selector no longer matches it.
 
+use crate::agents::bindings::Placed;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
@@ -96,17 +97,6 @@ pub struct Places {
     pub candidates: Vec<Candidate>,
     /// The project's default place, for an agent with no `on`.
     pub default: String,
-}
-
-/// Where a declared agent was placed, kept with its binding.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Placed {
-    pub place: String,
-    pub root: String,
-    /// The [`digest`] of the selector it was placed by.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub selector: String,
 }
 
 impl Places {

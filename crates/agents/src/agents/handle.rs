@@ -91,9 +91,13 @@ type Opener = Box<dyn Fn(Arc<Terminals>, Open) -> Box<dyn Handle> + Send + Sync>
 
 static OPENER: OnceLock<Opener> = OnceLock::new();
 
-/// How handles open: the control registers it before any area opens one.
+/// How handles open: the control registers it before any area opens one. A
+/// second registration panics.
 pub fn install(opener: Opener) {
-    let _ = OPENER.set(opener);
+    assert!(
+        OPENER.set(opener).is_ok(),
+        "agents's control handles are installed once"
+    );
 }
 
 /// A new control handle on `terminals`.

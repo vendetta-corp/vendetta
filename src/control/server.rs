@@ -3140,7 +3140,10 @@ fn scan(control: &mut Control, host: &Terminals, observed: &mut Observed) -> Vec
         )),
     );
     // And a project file's agents.
-    let projects = changed(&mut observed.projects, crate::projects::file::generation());
+    let projects = changed(
+        &mut observed.projects,
+        crate::agents::bindings::generation(),
+    );
     if projects {
         events.push(Event::ProjectFiles);
     }

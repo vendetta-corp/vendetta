@@ -14,7 +14,7 @@ Rules for `plugins/claude-proxy` (the admin's Claude login) and `claude_proxy`. 
 - `claude_login`: Settings' Logins page (`claude-login`), which the worker
   publishes as plugin `vendetta` from `claude_login`: the default, both sides' Claude and
   Codex and Antigravity logins, and each target with its source.
-- `src/worker/login_bridge.rs`: the worker's loopback port for its host's Codex and agy
+- `people::login_bridge`: the worker's loopback port for its host's Codex and agy
   agents, admitting only its kept placeholder keys and piping each to the socket its key
   names (`coordinator/proxies/codex.sock`, `agy.sock`); and agy's token file, which holds
   agy's key while the host takes the coordinator's login.

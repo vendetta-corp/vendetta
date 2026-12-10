@@ -2,18 +2,17 @@
 //! reading and checking it, the owner's trust in project folders, the
 //! declared agents' bindings to their conversations, and what the worker's
 //! reconciler last saw of each file. See `docs/project-file.md`.
+use crate::agents::bindings::{
+    self, Declared, MAX_DECLARED, RESTARTS, Spec, bump, directory, load, update, update_in,
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Mutex,
 };
 
 pub const MAX_FILE: u64 = 64 * 1024;
@@ -25,13 +24,9 @@ const MAX_BRIEF: usize = 32 * 1024;
 const MAX_PROMPT: usize = 64 * 1024;
 const MAX_TRUSTED: usize = 256;
 const MAX_WORKFLOWS: usize = crate::workflows::resolve::MAX_APPLIED;
-pub(super) const MAX_DECLARED: usize = 1024;
-const MAX_STATE: u64 = 2 * 1024 * 1024;
 /// By project id; a folder's trust of before is not read.
 const TRUST: &str = "projects-trust.json";
 const TRUST_LOCK: &str = "project-trust.lock";
-const AGENTS: &str = "project-agents.json";
-const AGENTS_LOCK: &str = "project-agents.lock";
 
 // ---------------------------------------------------------------- the file
 
@@ -942,54 +937,6 @@ pub(super) fn root_of(cwd: &Path) -> Option<PathBuf> {
     fs::canonicalize(main).ok().filter(|path| path.is_dir())
 }
 
-// ---------------------------------------------------------- private stores
-
-fn directory() -> PathBuf {
-    vendetta_protocol::state_directory()
-}
-
-fn load<T: serde::de::DeserializeOwned + Default>(dir: &Path, name: &str) -> Result<T> {
-    vendetta_protocol::load_state(
-        dir,
-        name,
-        MAX_STATE,
-        format!("{name} exceeds its size limit"),
-        format!("Invalid {name}"),
-    )
-}
-
-fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
-    let raw = serde_json::to_vec(value)?;
-    ensure!(
-        raw.len() as u64 <= MAX_STATE,
-        "{name} exceeds its size limit"
-    );
-    let temporary = format!(".{}.{name}.tmp", vendetta_protocol::process::uuid()?);
-    vendetta_protocol::write_state(dir, name, &temporary, &raw)
-}
-
-fn update_in<S, T>(
-    dir: &Path,
-    name: &str,
-    lock: &str,
-    change: impl FnOnce(&mut S) -> Result<T>,
-) -> Result<T>
-where
-    S: serde::de::DeserializeOwned + Serialize + Default + PartialEq + Clone,
-{
-    vendetta_protocol::private_state_directory(dir)?;
-    let lock = vendetta_protocol::open_state_file(dir, lock, true)?;
-    lock.lock()?;
-    let before: S = load(dir, name)?;
-    let mut store = before.clone();
-    let result = change(&mut store)?;
-    if store != before {
-        save(dir, name, &store)?;
-        bump();
-    }
-    Ok(result)
-}
-
 // ------------------------------------------------------------------ trust
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1384,220 +1331,35 @@ pub(super) fn keep_approvals(folder: &str, present: &BTreeSet<String>) -> Result
     })
 }
 
-// ------------------------------------------------------- declared agents
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Store {
-    #[serde(default)]
-    pub agents: Vec<Declared>,
+/// The agent as its binding last recorded it, without its brief, and its
+/// project: what resumes it while its file is gone or invalid.
+pub(super) fn recorded(declared: &Declared) -> Option<(Agent, String)> {
+    let provider = crate::agents::harness::registry::get(&declared.provider)?
+        .id()
+        .clone();
+    let project = declared
+        .spec
+        .project
+        .clone()
+        .unwrap_or_else(|| crate::agents::discovery::project(&declared.folder));
+    Some((
+        Agent {
+            id: declared.id.clone(),
+            name: declared.spec.name.clone(),
+            provider,
+            model: declared.spec.model.clone(),
+            effort: declared.spec.effort.clone(),
+            cwd: declared.cwd.clone(),
+            brief: None,
+            manager: declared.spec.manager,
+            managed_by: declared.spec.managed_by.clone(),
+            idle_stop: declared.spec.idle_stop,
+            on: None,
+            role: declared.spec.role.clone(),
+        },
+        project,
+    ))
 }
-
-/// One declared agent's binding to its conversation.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Declared {
-    pub folder: String,
-    pub id: String,
-    pub provider: String,
-    pub(super) cwd: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) process_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) conversation_key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub paused: bool,
-    /// Stopped while idle: it starts again when something needs it, not
-    /// on its own.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub idle_stopped: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub failed: Option<Failure>,
-    /// Left running unmanaged after its provider or folder changed.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) superseded: bool,
-    /// Its folder is no longer trusted: it runs on unmanaged until trusted again.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) untrusted: bool,
-    /// A start in flight: its outcome is unknown until it clears.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) starting: Option<i64>,
-    /// Where it runs, and the checkout `cwd` is in there; none from before
-    /// agents were placed, in `folder`, or while no place matches its `on`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) place: Option<super::placement::Placed>,
-    pub(super) spec: Spec,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Failure {
-    pub(super) reason: String,
-    pub(super) at_ms: i64,
-    /// What happened, for the owner.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) detail: Option<String>,
-}
-
-impl Failure {
-    pub(super) fn new(reason: &str, detail: Option<String>) -> Self {
-        Self {
-            reason: reason.into(),
-            at_ms: chrono::Utc::now().timestamp_millis(),
-            detail: detail.map(|detail| detail.chars().take(300).collect()),
-        }
-    }
-
-    /// The reason, with what happened.
-    pub(super) fn shown(&self) -> String {
-        match &self.detail {
-            Some(detail) => format!("{}: {detail}", self.reason),
-            None => self.reason.clone(),
-        }
-    }
-}
-
-/// What the last checked file said, but its brief.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Spec {
-    /// The project its Agents window is in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) project: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) effort: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) manager: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) managed_by: Option<String>,
-    /// Seconds idle before it stops until needed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) idle_stop: Option<u64>,
-    /// Its workflow's named role.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) role: Option<String>,
-}
-
-impl Declared {
-    /// The agent as its binding last recorded it, without its brief, and its
-    /// project: what resumes it while its file is gone or invalid.
-    pub(super) fn recorded(&self) -> Option<(Agent, String)> {
-        let provider = crate::agents::harness::registry::get(&self.provider)?
-            .id()
-            .clone();
-        let project = self
-            .spec
-            .project
-            .clone()
-            .unwrap_or_else(|| crate::agents::discovery::project(&self.folder));
-        Some((
-            Agent {
-                id: self.id.clone(),
-                name: self.spec.name.clone(),
-                provider,
-                model: self.spec.model.clone(),
-                effort: self.spec.effort.clone(),
-                cwd: self.cwd.clone(),
-                brief: None,
-                manager: self.spec.manager,
-                managed_by: self.spec.managed_by.clone(),
-                idle_stop: self.spec.idle_stop,
-                on: None,
-                role: self.spec.role.clone(),
-            },
-            project,
-        ))
-    }
-
-    /// The checkout it runs in: its place's, else its file's root.
-    pub fn root(&self) -> &str {
-        self.place
-            .as_ref()
-            .map_or(self.folder.as_str(), |placed| placed.root.as_str())
-    }
-
-    /// Its key in teams, mutes, and names: the conversation's, else the process's.
-    pub(super) fn key(&self) -> Option<&str> {
-        self.conversation_key
-            .as_deref()
-            .or(self.process_key.as_deref())
-    }
-
-    /// Its recorded conversation's key, once its provider named it.
-    pub fn conversation_key(&self) -> Option<&str> {
-        self.conversation_key.as_deref()
-    }
-
-    pub fn names(&self, key: &str) -> bool {
-        self.conversation_key.as_deref() == Some(key) || self.process_key.as_deref() == Some(key)
-    }
-
-    /// Managed: neither superseded nor left by an untrusted file.
-    pub fn active(&self) -> bool {
-        !self.superseded && !self.untrusted
-    }
-
-    /// Its recorded conversation and process keys.
-    pub fn keys(&self) -> Vec<String> {
-        [&self.conversation_key, &self.process_key]
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect()
-    }
-}
-
-pub fn store() -> Result<Store> {
-    load(&directory(), AGENTS)
-}
-
-/// The declared agents, reread only when their file changes; for listings.
-pub(super) fn current() -> Result<std::sync::Arc<Store>, String> {
-    // Each save renames a new file in: its inode tells.
-    type Stamp = Option<(std::time::SystemTime, u64, u64)>;
-    type Cached = Option<(Stamp, Result<std::sync::Arc<Store>, String>)>;
-    static CACHE: Mutex<Cached> = Mutex::new(None);
-    let stamp: Stamp = fs::metadata(directory().join(AGENTS))
-        .ok()
-        .and_then(|meta| Some((meta.modified().ok()?, meta.len(), meta.ino())));
-    let mut cache = CACHE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((cached, store)) = cache.as_ref()
-        && *cached == stamp
-    {
-        return store.clone();
-    }
-    let store = store()
-        .map(std::sync::Arc::new)
-        .map_err(|error| format!("{error:#}"));
-    *cache = Some((stamp, store.clone()));
-    store
-}
-
-pub(super) fn update<T>(change: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
-    update_in(&directory(), AGENTS, AGENTS_LOCK, |store: &mut Store| {
-        let result = change(store)?;
-        ensure!(
-            store.agents.len() <= MAX_DECLARED,
-            "Too many declared agents"
-        );
-        Ok(result)
-    })
-}
-
-/// Inside a sandbox: its own keys of the agents its host's project file
-/// declares here, as the host last told it. In memory only: the host tells
-/// it again often.
-static SANDBOX_DECLARED: Mutex<Option<BTreeSet<String>>> = Mutex::new(None);
-/// The most keys a sandbox is told: two for each agent a file may declare.
-const MAX_SANDBOX_DECLARED: usize = 2 * MAX_DECLARED;
 
 /// Inside a sandbox, its host's word of which agents are declared, so this
 /// worker refuses its agents what the host refuses them.
@@ -1606,307 +1368,7 @@ pub fn set_sandbox_declared(keys: Vec<String>) -> Result<()> {
         crate::people::sandboxes::inside::inside(),
         "set_declared is only answered inside a sandbox"
     );
-    ensure!(
-        keys.len() <= MAX_SANDBOX_DECLARED && keys.iter().all(|key| key.len() <= 1024),
-        "set_declared: at most {MAX_SANDBOX_DECLARED} keys"
-    );
-    *SANDBOX_DECLARED.lock().unwrap() = Some(keys.into_iter().collect());
-    Ok(())
-}
-
-fn sandbox_declares(keys: &[&str]) -> bool {
-    SANDBOX_DECLARED
-        .lock()
-        .unwrap()
-        .as_ref()
-        .is_some_and(|declared| {
-            keys.iter()
-                .any(|key| !key.is_empty() && declared.contains(*key))
-        })
-}
-
-/// Whether either key of an agent is a managed declared agent's: inside a
-/// sandbox, one its host declares.
-pub fn is_declared(conversation: &str, process: &str) -> bool {
-    if sandbox_declares(&[conversation, process]) {
-        return true;
-    }
-    let Ok(store) = current() else {
-        return false;
-    };
-    store.agents.iter().any(|agent| {
-        agent.active()
-            && ([conversation, process]
-                .iter()
-                .any(|key| !key.is_empty() && agent.names(key)))
-    })
-}
-
-/// The owner stopped it: it is not started again until they start it.
-/// Returns the bindings this paused, which `unpause` takes back.
-pub fn pause(keys: &[&str]) -> Result<Vec<(String, String)>> {
-    update(|store| {
-        let mut paused = Vec::new();
-        for agent in &mut store.agents {
-            if agent.active()
-                && !agent.paused
-                && keys.iter().any(|key| !key.is_empty() && agent.names(key))
-            {
-                agent.paused = true;
-                paused.push((agent.folder.clone(), agent.id.clone()));
-            }
-        }
-        Ok(paused)
-    })
-}
-
-/// Its file lets it stop while idle: marked idle-stopped, so it is not
-/// started again until something needs it. Returns the bindings this
-/// marked, which `idle_unstop` takes back.
-pub fn idle_stopping(keys: &[&str]) -> Result<Vec<(String, String)>> {
-    update(|store| Ok(mark_idle_stopping(store, keys))).inspect(|marked| {
-        if !marked.is_empty() {
-            bump();
-        }
-    })
-}
-
-fn mark_idle_stopping(store: &mut Store, keys: &[&str]) -> Vec<(String, String)> {
-    let mut marked = Vec::new();
-    for agent in &mut store.agents {
-        if agent.active()
-            && agent.spec.idle_stop.is_some()
-            && !agent.paused
-            && agent.failed.is_none()
-            && agent.starting.is_none()
-            && keys.iter().any(|key| !key.is_empty() && agent.names(key))
-        {
-            agent.idle_stopped = true;
-            marked.push((agent.folder.clone(), agent.id.clone()));
-        }
-    }
-    marked
-}
-
-/// Takes back `idle_stopping`'s mark: the stop was refused, and it runs on.
-pub fn idle_unstop(marked: &[(String, String)]) -> Result<()> {
-    if marked.is_empty() {
-        return Ok(());
-    }
-    update(|store| {
-        for agent in &mut store.agents {
-            if marked
-                .iter()
-                .any(|(folder, id)| agent.folder == *folder && agent.id == *id)
-            {
-                agent.idle_stopped = false;
-            }
-        }
-        Ok(())
-    })?;
-    bump();
-    Ok(())
-}
-
-/// Something needs an idle-stopped agent: a prompt resumes its
-/// conversation. As the owner's resume, the start fence is set for it, but
-/// nothing the owner decided clears: only an idle stop that is all that
-/// keeps it from running. Returns the binding it claimed, or none when no
-/// idle-stopped binding names `keys`.
-pub fn claim_wake(keys: &[&str]) -> Result<Option<(String, String, i64)>> {
-    update(|store| Ok(wake_in(store, keys, chrono::Utc::now().timestamp_millis()))).inspect(
-        |claim| {
-            if let Some((folder, id, _)) = claim {
-                RESTARTS.lock().unwrap().push((folder.clone(), id.clone()));
-                bump();
-            }
-        },
-    )
-}
-
-fn wake_in(store: &mut Store, keys: &[&str], now: i64) -> Option<(String, String, i64)> {
-    let agent = store.agents.iter_mut().find(|agent| {
-        agent.active()
-            && agent.idle_stopped
-            && keys.iter().any(|key| !key.is_empty() && agent.names(key))
-    })?;
-    if agent.paused || agent.failed.is_some() || agent.starting.is_some() {
-        return None;
-    }
-    agent.idle_stopped = false;
-    agent.starting = Some(now);
-    Some((agent.folder.clone(), agent.id.clone(), now))
-}
-
-/// Team updates held for an idle-stopped manager the relay wakes: the
-/// reconciler starts it and gives them once it takes input. In memory: a
-/// worker restart loses them.
-pub(super) static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
-/// The most updates held for one agent; older ones give way.
-pub(super) const MAX_HELD: usize = 16;
-
-pub(super) struct Held {
-    pub(super) folder: String,
-    pub(super) id: String,
-    /// When the first was held: given up on after a while.
-    pub(super) since: std::time::Instant,
-    pub(super) updates: Vec<String>,
-}
-
-/// A team update for `manager`, a declared agent that is idle-stopped or
-/// starting again: held, and the agent woken, so it gets the update once it
-/// takes input. False when no such binding names it.
-pub fn hold_for_wake(manager: &str, text: &str) -> Result<bool> {
-    let woken = update(|store| {
-        let Some(agent) = store.agents.iter_mut().find(|agent| {
-            agent.active()
-                && agent.names(manager)
-                && !agent.paused
-                && agent.failed.is_none()
-                && (agent.idle_stopped || agent.starting.is_some())
-        }) else {
-            return Ok(None);
-        };
-        agent.idle_stopped = false;
-        Ok(Some((agent.folder.clone(), agent.id.clone())))
-    })?;
-    let Some((folder, id)) = woken else {
-        return Ok(false);
-    };
-    RESTARTS.lock().unwrap().push((folder.clone(), id.clone()));
-    let mut held = HELD.lock().unwrap();
-    match held
-        .iter_mut()
-        .find(|held| held.folder == folder && held.id == id)
-    {
-        Some(held) => {
-            if held.updates.len() >= MAX_HELD {
-                held.updates.remove(0);
-            }
-            held.updates.push(text.to_owned());
-        }
-        None => held.push(Held {
-            folder,
-            id,
-            since: std::time::Instant::now(),
-            updates: vec![text.to_owned()],
-        }),
-    }
-    drop(held);
-    bump();
-    Ok(true)
-}
-
-/// Takes back `pause`'s pause of those bindings among `paused` that `keys`
-/// name: their stop failed, and they still run.
-pub fn unpause(paused: &[(String, String)], keys: &[String]) -> Result<()> {
-    if paused.is_empty() {
-        return Ok(());
-    }
-    update(|store| {
-        for agent in &mut store.agents {
-            if paused
-                .iter()
-                .any(|(folder, id)| agent.folder == *folder && agent.id == *id)
-                && keys.iter().any(|key| !key.is_empty() && agent.names(key))
-            {
-                agent.paused = false;
-            }
-        }
-        Ok(())
-    })
-}
-
-/// The owner deleted its conversation: paused, and its next start fresh.
-pub fn forget_conversations(keys: &[String]) -> Result<()> {
-    update(|store| {
-        store
-            .agents
-            .retain(|agent| !(agent.superseded && keys.iter().any(|key| agent.names(key))));
-        for agent in &mut store.agents {
-            if keys.iter().any(|key| agent.names(key)) {
-                agent.paused = true;
-                agent.idle_stopped = false;
-                agent.conversation_key = None;
-                agent.process_key = None;
-                agent.session_id = None;
-                agent.starting = None;
-            }
-        }
-        Ok(())
-    })
-}
-
-/// A start found its conversation gone from its sandbox: it fails, and
-/// forgets that conversation, so the owner's next start is a fresh one with
-/// its brief. Only while the start's claim holds.
-pub fn conversation_gone(folder: &str, id: &str, claimed: i64, detail: &str) -> Result<()> {
-    update(|store| {
-        if let Some(agent) = store.agents.iter_mut().find(|agent| {
-            agent.folder == folder
-                && agent.id == id
-                && !agent.superseded
-                && agent.starting == Some(claimed)
-        }) {
-            agent.starting = None;
-            agent.conversation_key = None;
-            agent.process_key = None;
-            agent.session_id = None;
-            agent.failed = Some(Failure::new(
-                "conversation_gone",
-                Some(format!("{detail}; starting it again starts a fresh one")),
-            ));
-        }
-        Ok(())
-    })
-}
-
-/// The owner resumes a declared agent's conversation by hand: its pause and
-/// failure clear, and the start fence is set for that resume, so the
-/// reconciler waits for it rather than starting its own. Returns the binding
-/// it claimed, or none when no managed binding names `keys`.
-pub fn claim_owner_resume(keys: &[&str]) -> Result<Option<(String, String, i64)>> {
-    update(|store| {
-        let Some(agent) = store.agents.iter_mut().find(|agent| {
-            agent.active() && keys.iter().any(|key| !key.is_empty() && agent.names(key))
-        }) else {
-            return Ok(None);
-        };
-        ensure!(
-            agent.starting.is_none(),
-            "declared: {} is starting already",
-            agent.id
-        );
-        let now = chrono::Utc::now().timestamp_millis();
-        agent.paused = false;
-        agent.idle_stopped = false;
-        agent.failed = None;
-        agent.starting = Some(now);
-        Ok(Some((agent.folder.clone(), agent.id.clone(), now)))
-    })
-    .inspect(|claim| {
-        // As start_declared, the owner's start resets its backoff.
-        if let Some((folder, id, _)) = claim {
-            RESTARTS.lock().unwrap().push((folder.clone(), id.clone()));
-        }
-    })
-}
-
-/// Settles an owner's resume: a failed one may have launched, so it is not
-/// repeated on its own.
-pub fn settle_owner_resume(claim: &(String, String, i64), failed: Option<String>) -> Result<()> {
-    let Some(detail) = failed else {
-        return Ok(());
-    };
-    update(|store| {
-        if let Some(agent) = store.agents.iter_mut().find(|agent| {
-            agent.folder == claim.0 && agent.id == claim.1 && agent.starting == Some(claim.2)
-        }) {
-            agent.starting = None;
-            agent.failed = Some(Failure::new("start_uncertain", Some(detail.clone())));
-        }
-        Ok(())
-    })
+    bindings::set_sandbox_declared(keys)
 }
 
 /// The owner starts a paused or failed agent.
@@ -2058,10 +1520,6 @@ pub fn adopt(
     })
 }
 
-/// Starts the owner asked for since the reconciler last looked: they reset
-/// an agent's backoff.
-pub(super) static RESTARTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-
 // ------------------------------------------------------------- the status
 
 pub(super) use vendetta_protocol::project_file::{
@@ -2108,18 +1566,6 @@ pub(super) fn agent_status(
 }
 
 static STATUS: Mutex<Vec<FileStatus>> = Mutex::new(Vec::new());
-static GENERATION: AtomicU64 = AtomicU64::new(0);
-
-fn bump() {
-    GENERATION.fetch_add(1, Ordering::Relaxed);
-}
-
-/// Changes whenever a project file's status or a declared agent changes, so
-/// the worker's watcher can tell subscribers.
-pub fn generation() -> u64 {
-    GENERATION.load(Ordering::Relaxed)
-}
-
 pub(super) fn publish(files: Vec<FileStatus>) {
     let mut status = STATUS.lock().unwrap();
     if *status != files {
@@ -2159,31 +1605,6 @@ pub fn overview() -> Vec<vendetta_protocol::rpc::overview::FileSummary> {
             pending: file.pending,
         })
         .collect()
-}
-
-/// `declared` for a `list_agents` or `list_history` entry, from one store read.
-pub fn mark(entries: &mut [Value]) {
-    let Ok(store) = current() else {
-        return;
-    };
-    for entry in entries {
-        let conversation = entry["conversation_key"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        let process = entry["process_key"].as_str().unwrap_or_default().to_owned();
-        let found = store.agents.iter().find(|agent| {
-            agent.active()
-                && [&conversation, &process]
-                    .iter()
-                    .any(|key| !key.is_empty() && agent.names(key))
-        });
-        if let Some(agent) = found {
-            entry["declared"] = json!({"folder": agent.folder, "id": agent.id, "paused": agent.paused,
-                "idle_stopped": agent.idle_stopped,
-                "failed": agent.failed.as_ref().map(|failed| &failed.reason)});
-        }
-    }
 }
 
 // -------------------------------------------------------------------- CLI
@@ -2661,14 +2082,8 @@ manager = \"b\"",
     }
 
     #[test]
-    fn a_sandbox_knows_only_what_its_host_declares() {
-        assert!(!sandbox_declares(&["claude:abc"]));
-        // Only inside a sandbox.
+    fn a_sandbox_declaration_is_only_taken_inside_one() {
         assert!(set_sandbox_declared(vec!["claude:abc".into()]).is_err());
-        *SANDBOX_DECLARED.lock().unwrap() = Some(["claude:abc".to_owned()].into());
-        assert!(sandbox_declares(&["", "claude:abc"]));
-        assert!(!sandbox_declares(&["claude:other", ""]));
-        *SANDBOX_DECLARED.lock().unwrap() = None;
     }
 
     #[test]
@@ -2740,55 +2155,6 @@ manager = \"b\"",
         ] {
             assert!(check(&folder, bad, None, None).is_err(), "{bad}");
         }
-    }
-
-    #[test]
-    fn an_idle_stop_marks_only_an_opted_in_agent_and_a_wake_claims_it_once() {
-        let bound = |id: &str, idle_stop: Option<u64>| Declared {
-            folder: "/p".into(),
-            id: id.into(),
-            provider: "claude".into(),
-            cwd: "/p".into(),
-            process_key: Some(format!("process-{id}")),
-            conversation_key: Some(format!("conversation-{id}")),
-            session_id: Some(id.into()),
-            paused: false,
-            idle_stopped: false,
-            failed: None,
-            superseded: false,
-            untrusted: false,
-            starting: None,
-            place: None,
-            spec: Spec {
-                idle_stop,
-                ..Spec::default()
-            },
-        };
-        let mut store = Store {
-            agents: vec![bound("always", None), bound("idle", Some(60))],
-        };
-        assert!(mark_idle_stopping(&mut store, &["conversation-always"]).is_empty());
-        assert_eq!(
-            mark_idle_stopping(&mut store, &["process-idle"]),
-            [("/p".to_owned(), "idle".to_owned())]
-        );
-        assert!(store.agents[1].idle_stopped && !store.agents[1].paused);
-        assert!(wake_in(&mut store, &["conversation-always"], 1).is_none());
-        assert_eq!(
-            wake_in(&mut store, &["conversation-idle"], 7),
-            Some(("/p".into(), "idle".into(), 7))
-        );
-        assert!(!store.agents[1].idle_stopped);
-        assert_eq!(store.agents[1].starting, Some(7));
-        assert!(
-            wake_in(&mut store, &["conversation-idle"], 8).is_none(),
-            "a second sender finds it starting"
-        );
-        // The owner's pause wins over a wake.
-        store.agents[1].starting = None;
-        store.agents[1].idle_stopped = true;
-        store.agents[1].paused = true;
-        assert!(wake_in(&mut store, &["conversation-idle"], 9).is_none());
     }
 
     #[test]

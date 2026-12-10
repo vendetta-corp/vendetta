@@ -5,7 +5,8 @@
 use crate::agents::handle::Open;
 use crate::projects::handle::Handle;
 use crate::{
-    projects::file::{self, Checked, Declared, FileStatus, agent_status, schedule_status},
+    agents::bindings::{self, Declared},
+    projects::file::{self, Checked, FileStatus, agent_status, schedule_status},
     terminals::terminal::Terminal,
 };
 use anyhow::{Context, Result};
@@ -361,7 +362,7 @@ impl Reconciler {
         let Some(trust) = &self.last_trust else {
             return false;
         };
-        file::current().is_ok_and(|store| {
+        bindings::current().is_ok_and(|store| {
             store
                 .agents
                 .iter()
@@ -389,7 +390,7 @@ impl Reconciler {
             self.first = false;
         }
         let trust = file::trust()?;
-        let bound: HashSet<String> = file::current()
+        let bound: HashSet<String> = bindings::current()
             .map(|store| {
                 store
                     .agents
@@ -423,7 +424,7 @@ impl Reconciler {
         }
         // Before any file applies: bindings this worker now runs, taken up.
         self.hand_over(heartbeat);
-        let restarts: Vec<_> = std::mem::take(&mut *file::RESTARTS.lock().unwrap());
+        let restarts: Vec<_> = std::mem::take(&mut *bindings::RESTARTS.lock().unwrap());
         for key in restarts {
             self.runs.remove(&key);
         }
@@ -580,7 +581,7 @@ impl Reconciler {
             .filter_map(|root| root.to_str().map(str::to_owned))
             .take(MAX_ROOTS)
             .collect();
-        let store = file::store().unwrap_or_default();
+        let store = bindings::store().unwrap_or_default();
         let mut root_of: HashMap<String, Option<String>> = HashMap::new();
         let mut names: HashMap<String, Vec<(u8, String)>> = HashMap::new();
         for (cwd, project, tier) in found {
@@ -762,7 +763,7 @@ impl Reconciler {
             wanted.insert(folder.clone(), checked);
         }
         // Without a file: only folders with bindings or file schedules left.
-        let store = file::store()?;
+        let store = bindings::store()?;
         let mut held: BTreeSet<String> = store
             .agents
             .iter()
@@ -845,7 +846,7 @@ impl Reconciler {
         heartbeat: &vendetta_protocol::Heartbeat,
     ) -> Result<()> {
         let live = self.everyone();
-        let store = file::current().map_err(anyhow::Error::msg)?;
+        let store = bindings::current().map_err(anyhow::Error::msg)?;
         let now = Instant::now();
         // Whether this worker runs each folder's project's file, asked once a pass.
         let mut runs_here: HashMap<String, bool> = HashMap::new();
@@ -1148,10 +1149,10 @@ impl Reconciler {
     fn deliver_held(
         &mut self,
         live: &[Value],
-        store: &file::Store,
+        store: &bindings::Store,
         heartbeat: &vendetta_protocol::Heartbeat,
     ) {
-        let held = std::mem::take(&mut *file::HELD.lock().unwrap());
+        let held = std::mem::take(&mut *bindings::HELD.lock().unwrap());
         let mut keep = Vec::new();
         for entry in held {
             let Some(binding) = store.agents.iter().find(|agent| {
@@ -1208,7 +1209,7 @@ impl Reconciler {
             }
         }
         if !keep.is_empty() {
-            let mut held = file::HELD.lock().unwrap();
+            let mut held = bindings::HELD.lock().unwrap();
             for entry in keep.into_iter().rev() {
                 match held
                     .iter_mut()
@@ -1217,7 +1218,7 @@ impl Reconciler {
                     Some(newer) => {
                         let mut updates = entry.updates;
                         updates.append(&mut newer.updates);
-                        let over = updates.len().saturating_sub(file::MAX_HELD);
+                        let over = updates.len().saturating_sub(bindings::MAX_HELD);
                         updates.drain(..over);
                         newer.updates = updates;
                         newer.since = entry.since;
@@ -1234,7 +1235,7 @@ impl Reconciler {
         declared: &Declared,
         spec: &file::Agent,
         project: &str,
-        store: &file::Store,
+        store: &bindings::Store,
         heartbeat: &vendetta_protocol::Heartbeat,
     ) -> Result<()> {
         let key = (declared.folder.clone(), declared.id.clone());
@@ -1256,7 +1257,7 @@ impl Reconciler {
         }
         // The fence, set only while it is as this pass saw it: an owner who
         // paused or deleted it since wins. Until it clears, its outcome is unknown.
-        let Some(declared) = file::update(|store| {
+        let Some(declared) = bindings::update(|store| {
             // Trust and approval as they are now, not as the pass saw them.
             let trust = file::trust()?;
             Ok(claim_start(
@@ -1352,7 +1353,7 @@ impl Reconciler {
             }
             Err(Failed::Gone(error)) => {
                 eprintln!("Project files: {folder} {id}: conversation gone: {error:#}");
-                file::conversation_gone(&folder, &id, claimed, &format!("{error:#}"))?;
+                bindings::conversation_gone(&folder, &id, claimed, &format!("{error:#}"))?;
                 (self.alert)(
                     "Vendetta",
                     &format!(
@@ -1366,7 +1367,7 @@ impl Reconciler {
                 run.note = Some(format!("{error:#}").chars().take(300).collect());
                 run.quick += 1;
                 run.next = Some(Instant::now() + backoff(run.quick));
-                file::update(|store| {
+                bindings::update(|store| {
                     if let Some(agent) = claimed_binding(store, &folder, &id, claimed) {
                         agent.starting = None;
                     }
@@ -1726,7 +1727,7 @@ impl Reconciler {
 
     /// Members in their declared managers' teams, and names as the file gives them.
     fn teams_and_names(&mut self, heartbeat: &vendetta_protocol::Heartbeat) -> Result<()> {
-        let store = file::store()?;
+        let store = bindings::store()?;
         let teams = crate::agents::teams::current();
         let names = crate::agents::names::current();
         for declared in store.agents.iter().filter(|agent| agent.active()) {
@@ -1852,9 +1853,7 @@ impl Reconciler {
                 .find(|agent| agent.id == declared.id)
                 .map(|agent| (agent.clone(), checked.project.clone(), true)),
             Some(_) => None,
-            None => declared
-                .recorded()
-                .map(|(agent, project)| (agent, project, false)),
+            None => file::recorded(declared).map(|(agent, project)| (agent, project, false)),
         }
     }
 
@@ -1900,7 +1899,7 @@ impl Reconciler {
             return Ok(checked);
         }
         let changed = |item: &str| is_new(item) && !unversioned(item);
-        let store = file::store()?;
+        let store = bindings::store()?;
         checked.agents = std::mem::take(&mut checked.agents)
             .into_iter()
             .filter_map(|agent| {
@@ -1913,7 +1912,7 @@ impl Reconciler {
                     .find(|bound| {
                         bound.folder == folder && bound.id == agent.id && !bound.superseded
                     })
-                    .and_then(Declared::recorded)
+                    .and_then(file::recorded)
                     .map(|(recorded, _)| recorded)
             })
             .collect();
@@ -1975,7 +1974,7 @@ impl Reconciler {
     /// declares, when that changed and every [`TELL_AGAIN`], as its worker
     /// keeps that in memory only.
     fn tell_sandboxes(&mut self) {
-        let Ok(store) = file::current() else {
+        let Ok(store) = bindings::current() else {
             return;
         };
         let now = Instant::now();
@@ -2055,7 +2054,7 @@ impl Reconciler {
                 .unwrap_or_default()
         };
         let mut sends: Vec<(String, Vec<Value>)> = Vec::new();
-        let handed = file::update(|store| {
+        let handed = bindings::update(|store| {
             let key_of = |declared: &Declared| file::project_key(&declared.folder);
             store.agents.retain(|declared| match key_of(declared) {
                 Some(id) => {
@@ -2114,7 +2113,7 @@ impl Reconciler {
             .collect();
         self.fleet_live.clear();
         let placed = !self.fleet.is_empty()
-            && file::current().is_ok_and(|store| {
+            && bindings::current().is_ok_and(|store| {
                 store.agents.iter().any(|agent| {
                     agent.active()
                         && agent
@@ -2167,7 +2166,7 @@ impl Reconciler {
     }
 
     fn publish(&self, trust: &file::Trust) {
-        let store = file::current().unwrap_or_default();
+        let store = bindings::current().unwrap_or_default();
         let live = self.everyone();
         let mut files = Vec::new();
         for (folder, seen) in &self.files {
@@ -2224,7 +2223,7 @@ impl Reconciler {
                     .agents
                     .iter()
                     .filter(|agent| agent.folder == *folder && !agent.superseded)
-                    .filter_map(|agent| agent.recorded().map(|(agent, _)| agent))
+                    .filter_map(|agent| file::recorded(agent).map(|(agent, _)| agent))
                     .collect(),
             };
             for declared in &declared {
@@ -2252,7 +2251,7 @@ impl Reconciler {
                     ),
                     Some(binding) if binding.failed.is_some() => (
                         "failed",
-                        binding.failed.as_ref().map(file::Failure::shown),
+                        binding.failed.as_ref().map(bindings::Failure::shown),
                     ),
                     Some(binding) if binding.paused => ("paused", None),
                     Some(binding) if binding.starting.is_some() => ("starting", None),
@@ -2297,7 +2296,7 @@ impl Reconciler {
                 .iter()
                 .filter(|agent| agent.folder == *folder && agent.superseded && runs(agent))
             {
-                let Some((recorded, _)) = old.recorded() else {
+                let Some((recorded, _)) = file::recorded(old) else {
                     continue;
                 };
                 agents.push(agent_status(
@@ -2634,7 +2633,7 @@ pub(super) fn place_in_team(control: &mut dyn Handle, manager: &str, member: &st
 }
 
 /// The sandbox's own keys of what a folder's file declares in sandbox `name`.
-fn declared_in(store: &file::Store, folder: &str, name: &str) -> Vec<String> {
+fn declared_in(store: &bindings::Store, folder: &str, name: &str) -> Vec<String> {
     let mut keys: Vec<String> = store
         .agents
         .iter()
@@ -2659,7 +2658,7 @@ fn declared_in(store: &file::Store, folder: &str, name: &str) -> Vec<String> {
 /// manager's team choices, else the workflows' `[team]`.
 fn choice_for(
     spec: &file::Agent,
-    store: &file::Store,
+    store: &bindings::Store,
     folder: &str,
     project: &str,
 ) -> crate::agents::harnesses::Choice {
@@ -2701,7 +2700,7 @@ fn approved_only(mut checked: Checked, trust: &file::Trust) -> Checked {
 }
 
 /// The key of a declared agent's declared manager, once it has one.
-fn manager_key(spec: &file::Agent, store: &file::Store, folder: &str) -> Option<String> {
+fn manager_key(spec: &file::Agent, store: &bindings::Store, folder: &str) -> Option<String> {
     let manager = spec.managed_by.as_ref()?;
     store
         .agents
@@ -2714,7 +2713,7 @@ fn manager_key(spec: &file::Agent, store: &file::Store, folder: &str) -> Option<
 /// unless it changed since: paused, failed, already starting, no longer
 /// trusted or managed, or its conversation forgotten or replaced.
 fn claim_start(
-    store: &mut file::Store,
+    store: &mut bindings::Store,
     seen: &Declared,
     now_ms: i64,
     trust: &file::Trust,
@@ -2736,7 +2735,7 @@ fn claim_start(
     Some(agent.clone())
 }
 
-fn find<'a>(store: &'a mut file::Store, folder: &str, id: &str) -> Option<&'a mut Declared> {
+fn find<'a>(store: &'a mut bindings::Store, folder: &str, id: &str) -> Option<&'a mut Declared> {
     store
         .agents
         .iter_mut()
@@ -2755,7 +2754,7 @@ fn fail(declared: &Declared, reason: &str) -> Result<()> {
 /// The binding a start claimed, while that claim still holds: an owner who
 /// deleted or restarted it since wins.
 fn claimed_binding<'a>(
-    store: &'a mut file::Store,
+    store: &'a mut bindings::Store,
     folder: &str,
     id: &str,
     claimed: i64,
@@ -2772,7 +2771,7 @@ fn record_found(
     session_id: Option<&str>,
     done: bool,
 ) -> Result<()> {
-    file::update(|store| {
+    bindings::update(|store| {
         if let Some(agent) = claimed_binding(store, &claim.0, &claim.1, claim.2) {
             if done {
                 agent.starting = None;
@@ -2792,10 +2791,10 @@ fn record_found(
 }
 
 fn fail_keys(folder: &str, id: &str, reason: &str, detail: Option<String>) -> Result<()> {
-    file::update(|store| {
+    bindings::update(|store| {
         if let Some(agent) = find(store, folder, id) {
             agent.starting = None;
-            agent.failed = Some(file::Failure::new(reason, detail.clone()));
+            agent.failed = Some(bindings::Failure::new(reason, detail.clone()));
         }
         Ok(())
     })
@@ -2803,10 +2802,10 @@ fn fail_keys(folder: &str, id: &str, reason: &str, detail: Option<String>) -> Re
 
 /// A start recorded by a worker that ended before it settled: never repeated.
 fn settle_uncertain_starts() -> Result<()> {
-    file::update(|store| {
+    bindings::update(|store| {
         for agent in &mut store.agents {
             if agent.starting.take().is_some() && agent.failed.is_none() {
-                agent.failed = Some(file::Failure::new(
+                agent.failed = Some(bindings::Failure::new(
                     "start_uncertain",
                     Some("the worker stopped while starting it; check, then start it again".into()),
                 ));
@@ -2839,7 +2838,7 @@ fn record_live(declared: &Declared, agent: &Value) -> Result<()> {
     {
         return Ok(());
     }
-    file::update(|store| {
+    bindings::update(|store| {
         record_seen(store, declared, process, conversation, session);
         Ok(())
     })
@@ -2850,7 +2849,7 @@ fn record_live(declared: &Declared, agent: &Value) -> Result<()> {
 /// conversation, or restarted it since the listing, and the next pass
 /// decides from what is then.
 fn record_seen(
-    store: &mut file::Store,
+    store: &mut bindings::Store,
     seen: &Declared,
     process: Option<&str>,
     conversation: Option<&str>,
@@ -3040,8 +3039,9 @@ fn bind(
     trusted: bool,
     places: &crate::projects::placement::Places,
 ) -> Result<()> {
-    use crate::projects::placement::{Placed, decide, random};
-    file::update(|store| {
+    use crate::agents::bindings::Placed;
+    use crate::projects::placement::{decide, random};
+    bindings::update(|store| {
         let Some(checked) = checked else {
             for agent in store
                 .agents
@@ -3137,7 +3137,7 @@ fn bind(
                 continue;
             }
             // The store is bounded: the oldest superseded binding goes first.
-            if store.agents.len() >= file::MAX_DECLARED
+            if store.agents.len() >= bindings::MAX_DECLARED
                 && let Some(oldest) = store.agents.iter().position(|bound| bound.superseded)
             {
                 store.agents.remove(oldest);
@@ -3235,7 +3235,7 @@ mod tests {
             untrusted: false,
             starting: None,
             place: None,
-            spec: file::Spec::default(),
+            spec: bindings::Spec::default(),
         }
     }
 
@@ -3261,7 +3261,7 @@ mod tests {
         };
         let trust = trusted(&["agent:a"]);
         let seen = bound(&folder, Some("s1"));
-        let mut store = file::Store {
+        let mut store = bindings::Store {
             agents: vec![seen.clone()],
         };
         // Untrusted or unapproved now, though the pass saw it otherwise.
@@ -3280,12 +3280,12 @@ mod tests {
         for change in [
             |agent: &mut Declared| agent.paused = true,
             |agent: &mut Declared| agent.session_id = None,
-            |agent: &mut Declared| agent.failed = Some(file::Failure::new("crash_loop", None)),
+            |agent: &mut Declared| agent.failed = Some(bindings::Failure::new("crash_loop", None)),
             |agent: &mut Declared| agent.untrusted = true,
         ] {
             let mut agent = seen.clone();
             change(&mut agent);
-            let mut store = file::Store {
+            let mut store = bindings::Store {
                 agents: vec![agent],
             };
             assert!(claim_start(&mut store, &seen, 9, &trust).is_none());
@@ -3296,7 +3296,7 @@ mod tests {
     #[test]
     fn a_listed_agent_is_recorded_only_while_its_binding_is_as_seen() {
         let seen = bound("/r/shop", Some("s1"));
-        let mut store = file::Store {
+        let mut store = bindings::Store {
             agents: vec![seen.clone()],
         };
         assert!(record_seen(
@@ -3323,7 +3323,7 @@ mod tests {
             let mut agent = listed.clone();
             change(&mut agent);
             let now = agent.clone();
-            let mut store = file::Store {
+            let mut store = bindings::Store {
                 agents: vec![agent],
             };
             assert!(!record_seen(
@@ -3361,7 +3361,7 @@ mod tests {
         let (a, b) = ("00112233aabbccdd", "ffeeddccbbaa9988");
         let mut on_b = bound("/a/shop", None);
         on_b.conversation_key = vendetta_protocol::worker_key(b, &inner);
-        on_b.place = Some(crate::projects::placement::Placed {
+        on_b.place = Some(crate::agents::bindings::Placed {
             place: "b".into(),
             root: "/b/shop".into(),
             selector: "sandbox = \"b\"".into(),

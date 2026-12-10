@@ -141,14 +141,14 @@ impl Control {
         let keys = [conversation.as_str(), process_key.as_str()];
         // A declared agent is paused while it stops, so its project file's
         // reconciler starts none beside the resume.
-        let declared = crate::projects::file::is_declared(keys[0], keys[1]);
+        let declared = crate::agents::bindings::is_declared(keys[0], keys[1]);
         let paused = if declared {
-            crate::projects::file::pause(&keys)?
+            crate::agents::bindings::pause(&keys)?
         } else {
             Vec::new()
         };
         if let Err(error) = process.terminate() {
-            let _ = crate::projects::file::unpause(&paused, &[keys[0].into(), keys[1].into()]);
+            let _ = crate::agents::bindings::unpause(&paused, &[keys[0].into(), keys[1].into()]);
             return Err(error);
         }
         if !process.exited(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))? {
@@ -156,7 +156,7 @@ impl Control {
             process.wait_for_exit(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))?;
         }
         let claim = if declared {
-            crate::projects::file::claim_owner_resume(&keys)?
+            crate::agents::bindings::claim_owner_resume(&keys)?
         } else {
             None
         };
@@ -189,7 +189,7 @@ impl Control {
                 .as_ref()
                 .err()
                 .map(|error| format!("the restart's resume may have started it ({error:#})"));
-            let _ = crate::projects::file::settle_owner_resume(claim, failed);
+            let _ = crate::agents::bindings::settle_owner_resume(claim, failed);
         }
         let receipt = receipt.map_err(|error| {
             error.context(
