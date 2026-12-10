@@ -496,11 +496,12 @@ pub fn watch() {
                     crate::worker::login_bridge::ensure();
                 }
                 // agy run by hand here signs in on its own again, unless agy's
-                // agents take the coordinator's Google login by default.
+                // agents take the coordinator's Google login by default: on
+                // the host, or in a sandbox granted it.
                 let agy = crate::agents::logins::defaults("agy")
                     .get(&vendetta_protocol::LoginProvider::Google)
                     == Some(&crate::claude_proxy::Login::Coordinator);
-                if !(host && agy) {
+                if !(agy && (host || crate::base::settings::sandboxes::inside())) {
                     crate::worker::login_bridge::clear_agy();
                 }
                 *CLAUDE_SOCKETS.lock().unwrap() = Some(wanted);
