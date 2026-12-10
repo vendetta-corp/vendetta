@@ -17,6 +17,7 @@ mod auto_delete;
 mod control;
 mod create_photos;
 mod ephemeral;
+mod held_restart;
 mod owner_agents;
 mod plain_terminal;
 mod team_create;
@@ -692,6 +693,10 @@ pub(crate) fn agent_main() {
         "detail": "Fixture ready",
         "updated_ms": chrono::Utc::now().timestamp_millis(),
     });
+    // Still starting while the test's `starting` file is there: no status yet.
+    while dir.join("starting").exists() {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     let status = hooks.join(format!("{pid}.json"));
     std::fs::write(status.with_extension("tmp"), record.to_string()).unwrap();
     std::fs::rename(status.with_extension("tmp"), status).unwrap();

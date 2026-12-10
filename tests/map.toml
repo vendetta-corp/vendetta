@@ -1844,13 +1844,6 @@ before = ["itest"]
 note = "The ElevenLabs provider plugin on an owned worker with a scripted hub and brain, a stand-in REST API, a scripted upstream, and the Tailscale plugin on the stand-in: its path published with Funnel, engine kept to that address with privacy on, caller checks, signed upstream only, owner and floor turns, stale and cut words, silent and repeated turns, pings, stop, and ElevenLabs' close."
 
 [[test]]
-run = "python3 tests/held_restart.py"
-tier = "deploy"
-paths = ["crates/agents/src/agents/held.rs", "crates/agents/src/agents/annotations.rs", "src/control/methods.rs", "src/worker/notifications.rs", "tests/held_restart.py", "crates/base/src/settings/notifications.rs", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs", "crates/base/src/files.rs", "crates/base/src/worker_state.rs"]
-before = ["itest"]
-note = "omp stand-ins that stay starting, on an owned worker and tmux server: create_agent's first message and a new manager's brief are held and recorded in held.json by key and kind only; after a worker restart each conversation has its not-sent note, the holds are forgotten, and once the agents take input only a later message arrives."
-
-[[test]]
 run = "python3 tests/sandbox_omp.py"
 tier = "deploy"
 paths = ["plugins/harness-omp/src/lib.rs", "plugins/harness-omp/integrations/omp.ts", "src/worker/proxies.rs", "crates/base/src/proxies.rs", "crates/people/src/people/sandboxes/proxy_check.rs", "crates/people/src/people/sandboxes/cli.rs", "crates/people/src/people/sandboxes/link.rs", "crates/people/src/people/sandboxes/route.rs", "integrations/sandbox/**", "tests/fixtures/sandbox_build.py", "tests/sandbox_omp.py", "crates/people/src/people/handle.rs", "crates/people/src/people/above.rs", "crates/projects/src/above.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/proxies.rs", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
@@ -1953,7 +1946,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/owner_check.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/held_restart.py",
 ]
 "crates/agents/src/agents/master_start.rs" = [
   "python3 tests/tmux_master_focus.py",
@@ -2476,7 +2468,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/owner_check.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/held_restart.py",
 ]
 "src/control/methods/launch.rs" = [
   "python3 tests/chats.py",
@@ -2487,19 +2478,16 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/claude_links.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/held_restart.py",
 ]
 "src/control/methods/restart.rs" = [
   "python3 tests/claude_restart.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/held_restart.py",
   "python3 tests/omp_reload.py",
 ]
 "src/control/methods/credentials.rs" = [
   "python3 tests/coordinator_credentials.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/held_restart.py",
 ]
 "src/control/methods/resources.rs" = [
   "python3 tests/coordinator_fleet_places.py",
@@ -2517,7 +2505,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/coordinator_schedules.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/held_restart.py",
 ]
 "src/control/methods/coordinator.rs" = [
   "python3 tests/coordinator_teams.py",
@@ -2529,7 +2516,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/coordinator_teams.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/held_restart.py",
 ]
 "src/control/methods/conversation.rs" = [
   "python3 tests/omp_subagents.py",
@@ -2541,7 +2527,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/kept_deletion.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/held_restart.py",
 ]
 "src/control/methods/agents.rs" = [
   "python3 tests/omp_unblock.py",
@@ -2559,13 +2544,11 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
   "python3 tests/workflows.py",
-  "python3 tests/held_restart.py",
 ]
 "src/control/methods/{handles.rs,hosts.rs,overview.rs,schema_tests.rs}" = [
   "python3 tests/owner_check.py",
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/held_restart.py",
 ]
 "src/plugins/page_letters.rs" = [
   "python3 tests/plugin_commands.py",
