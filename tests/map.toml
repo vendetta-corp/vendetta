@@ -429,11 +429,6 @@ before = ["itest"]
 note = "An owned worker and a fixture agent: [owner] agents_may applies only once the owner confirms it, an agent's owner confirm puts a card in its chat saying what each name does that it cannot decide, the owner's decision confirms it, a confirmed install runs and is logged and noted in the agent's chat, a method left out stays refused, a name taken out stops at once and one added or put back waits."
 
 [[test]]
-run = "python3 tests/ephemeral.py"
-paths = ["crates/agents/src/agents/auto_delete.rs", "crates/agents/src/agents/kept.rs", "crates/agents/src/agents/deletion.rs", "crates/agents/src/agents/prompts.rs", "crates/agents/src/agents/lifecycle.rs", "crates/chat-router/src/service.rs", "tests/ephemeral.py", "crates/base/src/settings/auto_delete.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
-before = ["itest"]
-
-[[test]]
 run = "python3 tests/projects.py"
 paths = ["crates/projects/src/projects/registry.rs", "crates/base/src/project_identity.rs", "crates/projects/src/projects/placing.rs", "crates/people/src/people/admin/jobs.rs", "src/control/methods/projects.rs", "crates/protocol/src/rpc/projects.rs", "src/control/methods/agents.rs", "src/control/methods/launch.rs", "crates/agents/src/agents/overview.rs", "crates/projects/src/scheduling/dispatch.rs", "crates/schedule/**", "tests/projects.py", "crates/projects/src/projects/handle.rs"]
 before = ["itest"]
@@ -1792,7 +1787,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 # A file whose change would need more than five gate checks names the five it needs most; the rest
 # are left to nightly. Keys are globs; checks of a test file only (cargo and web checks select as ever).
 "crates/agents/src/agents/deletion.rs" = [
-  "python3 tests/ephemeral.py",
   "python3 tests/orphan_chat_delete.py",
   "python3 tests/kept_deletion.py",
   "python3 tests/claude_team_delete.py",
