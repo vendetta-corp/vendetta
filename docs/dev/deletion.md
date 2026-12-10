@@ -11,7 +11,8 @@ Rules for `delete_agent` and the deletion path (`agents::deletion`, `agents::lif
 
 ## Validation
 
-Auto-delete or keep changes also run `python3 tests/auto_delete.py`; ephemeral changes
+Auto-delete and keeping are checked in process by `world::auto_delete` (`cargo nextest run -p vendetta
+world::`); `python3 tests/auto_delete.py` (nightly) adds the chooser's keep key. Ephemeral changes
 `python3 tests/ephemeral.py` (owned workers and fixture conversations).
 `delete_agent` or `bound_topics` changes also run `python3 tests/orphan_chat_delete.py`: an
 owned worker and the real app plugin delete chats whose history entries aged out, live and exited.

@@ -657,6 +657,27 @@ pub(super) fn pass(
     Ok(deleted)
 }
 
+/// What the worker's thread runs when a pass or a check is due: a `full`
+/// pass, while auto-delete is on, deletes up to 16 due conversations; else
+/// a check deletes up to 4 ephemeral ones, if there are any. Returns the
+/// conversation keys it deleted.
+pub fn tick(
+    control: &mut dyn crate::agents::handle::Handle,
+    heartbeat: &vendetta_protocol::Heartbeat,
+    full: bool,
+) -> Result<Vec<String>> {
+    let enabled = full && matches!(configured(), Ok((true, _)));
+    if !enabled && crate::agents::kept::EPHEMERAL.current().is_empty() {
+        return Ok(Vec::new());
+    }
+    let (limit, ephemeral_only) = if enabled {
+        (PER_PASS, false)
+    } else {
+        (PER_CHECK, true)
+    };
+    pass(control, heartbeat, limit, ephemeral_only)
+}
+
 /// Runs a full pass soon after the worker starts, soon after `[auto_delete]`
 /// changes, and every ten minutes while auto-delete is on, and a check of
 /// ephemeral conversations every minute while there are any, on its own
@@ -690,8 +711,7 @@ pub fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                     next = Instant::now() + INTERVAL;
                 }
                 next_check = Instant::now() + every;
-                let enabled = full && matches!(configured(), Ok((true, _)));
-                if !enabled && crate::agents::kept::EPHEMERAL.current().is_empty() {
+                if !full && crate::agents::kept::EPHEMERAL.current().is_empty() {
                     continue;
                 }
                 if control.is_none() {
@@ -710,12 +730,7 @@ pub fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                 let Some(control) = control.as_deref_mut() else {
                     continue;
                 };
-                let (limit, ephemeral_only) = if enabled {
-                    (PER_PASS, false)
-                } else {
-                    (PER_CHECK, true)
-                };
-                if let Err(error) = pass(control, &heartbeat, limit, ephemeral_only) {
+                if let Err(error) = tick(control, &heartbeat, full) {
                     eprintln!("Auto-delete: pass stopped: {error:#}");
                 }
             }

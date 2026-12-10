@@ -25,5 +25,8 @@ fn a_fixture_agent_is_listed_takes_prompts_and_its_caller_is_no_owner() {
             json!({"agents": [listed["conversation_key"]], "kept": true}),
         )
         .unwrap_err();
-    assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
+    assert!(
+        format!("{refused:#}").contains("an agent may not"),
+        "{refused:#}"
+    );
 }

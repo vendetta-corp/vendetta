@@ -13,6 +13,7 @@ use std::{
 };
 use vendetta_agents::agents::owner::{Gate, Owner};
 
+mod auto_delete;
 mod tests;
 
 /// A fixture agent: a real process named as the fixture harness detects it.
@@ -67,6 +68,9 @@ pub(crate) struct World {
 impl World {
     pub(crate) fn new() -> Self {
         vendetta_layers_testing::serve();
+        crate::control::methods::install_handles();
+        vendetta_projects::above::install();
+        private(&vendetta_protocol::state_directory());
         let dir = crate::test_support::tempdir().unwrap();
         let terminals =
             vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
@@ -84,6 +88,76 @@ impl World {
             terminals,
             bin,
         }
+    }
+
+    /// The worker's state folder.
+    pub(crate) fn state(&self) -> PathBuf {
+        vendetta_protocol::state_directory()
+    }
+
+    /// Writes `value` to `name` in the state folder, private, as the worker does.
+    pub(crate) fn write(&self, name: &str, value: &Value) {
+        let path = self.state().join(name);
+        let mut folder = self.state();
+        for part in Path::new(name).parent().unwrap().components() {
+            folder.push(part);
+            private(&folder);
+        }
+        std::fs::write(&path, value.to_string()).unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
+    }
+
+    /// `name` in the state folder, read.
+    pub(crate) fn read(&self, name: &str) -> Value {
+        serde_json::from_slice(&std::fs::read(self.state().join(name)).unwrap()).unwrap()
+    }
+
+    /// Writes the config file the worker reads and applies it, as the
+    /// worker does as it starts or reloads it.
+    pub(crate) fn configure(&self, toml: &str) {
+        let path = vendetta_base::config::default_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, toml).unwrap();
+        let config = vendetta_base::config::Config::load(None).unwrap();
+        vendetta_agents::agents::master_start::configure(
+            &config.master,
+            Some(self.terminals.socket()),
+            None,
+        )
+        .unwrap();
+        vendetta_agents::agents::harnesses::configure(&config.harnesses);
+        vendetta_agents::agents::terminal::configure(&config.launch);
+        vendetta_agents::agents::terminal::configure_plugins(&config.plugins);
+        vendetta_agents::agents::relay::configure(&config.teams);
+        vendetta_projects::workflows::configure(&config.workflows);
+    }
+
+    /// The worker's own handle, as its background threads open one.
+    pub(crate) fn worker(&self) -> Box<dyn vendetta_agents::agents::handle::Handle> {
+        vendetta_agents::agents::handle::open(
+            self.terminals.clone(),
+            vendetta_agents::agents::handle::Open {
+                local_only: true,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// `list_history`'s entries by conversation key.
+    pub(crate) fn history(&self) -> std::collections::HashMap<String, Value> {
+        let listing = self.call("list_history", json!({"limit": 200})).unwrap();
+        listing["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                (
+                    entry["conversation_key"].as_str().unwrap().to_owned(),
+                    entry.clone(),
+                )
+            })
+            .collect()
     }
 
     /// A git project folder under the world.
