@@ -146,14 +146,18 @@ listen = "{relay_socket}"
                                           if a['provider'] == provider and a['id'] not in before), None),
                             lambda: f'the sandbox\'s {provider} agent: {sandbox_agents(owner)}', timeout=WAIT_S)
 
-            def ready(agent):
-                def screen():
+            # Ready once listed idle, or once its prompt shows: Codex reports
+            # its session with its first turn.
+            def ready(agent, prompt=None):
+                def pane():
                     return run([*inside, 'tmux', '-L', 'vendetta', 'capture-pane', '-p', '-t',
-                                agent['sandbox']['pane']], check=False).stdout + run(
-                        [*inside, 'sh', '-c', 'echo "clone: $VENDETTA_PROJECT_DIR"; '
-                                              'cat "$CODEX_HOME/config.toml"'], check=False).stdout
-                wait(lambda: any(a['id'] == agent['id'] and a['state'] in ('idle', 'input')
-                                 for a in sandbox_agents(owner)),
+                                agent['sandbox']['pane']], check=False).stdout
+
+                def screen():
+                    return pane() + run([*inside, 'sh', '-c', 'echo "clone: $VENDETTA_PROJECT_DIR"; '
+                                                              'cat "$CODEX_HOME/config.toml"'], check=False).stdout
+                wait(lambda: (prompt and prompt in pane()) or any(a['id'] == agent['id'] and a['state'] in ('idle', 'input')
+                                                     for a in sandbox_agents(owner)),
                      lambda: f'the {agent["provider"]} agent to idle: {sandbox_agents(owner)}\n'
                              f'its screen:\n{screen()}\nupstream: {[r["path"] for r in codex.seen + agy.seen]}',
                      timeout=WAIT_S)
@@ -192,7 +196,7 @@ listen = "{relay_socket}"
             print('PASS a granted sandbox\'s Codex starts on its own loopback bridge: its key and base URLs, '
                   'no token')
 
-            ready(agent)
+            ready(agent, 'Ask Codex')
             cursor = owner.call('read_agent_messages', {'id': agent['id']})['cursor']
             sent = owner.call('send_message', {'id': agent['id'], 'text': 'Reply with the fixture text.'})
             assert 'error' not in sent, sent
