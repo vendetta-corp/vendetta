@@ -1,7 +1,7 @@
 // How an agent's Progress strip and its plan fit a phone, which needs a browser's layout. What
 // the strip, card, and updates say, and replying to an item: src/ui/progress.test.tsx.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, test } from "./helpers";
+import { MOCK, open, settled, test } from "./helpers";
 
 const SHOTS = process.env.PROGRESS_SHOTS;
 
@@ -12,7 +12,7 @@ async function step(topic: string, n: number) {
 async function shot(page: Page, name: string) {
   if (!SHOTS) return;
   // After the list's opening fade.
-  await page.waitForTimeout(400);
+  await settled(page);
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
 }
 

@@ -1,4 +1,4 @@
-import { holdToRecord, test, recordId, online } from "./helpers";
+import { holdToRecord, settled, test, recordId, online } from "./helpers";
 // The new chat screen where a browser is needed: where its mic, To Master, and chips sit, Ctrl+B
 // bold, a voice note, and a pasted photo. Projects, To Master, and a manager's request:
 // src/ui/new-chat.test.tsx.
@@ -20,7 +20,7 @@ async function open(page: Page, route = "", setup: string[] = []) {
 async function shot(page: Page, name: string) {
   const dir = process.env.COMPOSER_SHOTS;
   if (dir) {
-    await page.waitForTimeout(300);
+    await settled(page);
     await page.screenshot({ path: `${dir}/${name}.png` });
   }
 }
