@@ -1,7 +1,7 @@
 ---
 title: "Sandboxes"
 description: "A project can run its agents in a sandbox: one container per project, on a private clone of the project, never your checkout."
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-10
 lead: false
 ---
 
