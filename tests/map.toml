@@ -1565,10 +1565,10 @@ note = "{ secret } config references end to end. A check core does not serve yet
 
 [[test]]
 run = "python3 tests/secrets_agents.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/people/src/secrets/**", "crates/secrets/**", "crates/protocol/src/secrets.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "tests/secrets_agents.py"]
 before = ["itest"]
-note = "Visibility, requests, grants and scopes, YOLO, revoke, audit. PENDING fails unless SECRETS_ALLOW_PENDING=1."
+note = "Nightly: the in-process `world::secrets` covers visibility, scopes, deciding, revoking, YOLO, the owner's reveal, limits, a provider down or locked, a project grant's end, a new conversation, and the audit; this keeps a worker restart, the `secrets` event, and the upkeep's pruning. Visibility, requests, grants and scopes, YOLO, revoke, audit. PENDING fails unless SECRETS_ALLOW_PENDING=1."
 
 [[test]]
 run = "python3 tests/coordinator_secrets.py"
