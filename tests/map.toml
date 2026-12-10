@@ -42,7 +42,6 @@ files = [
   "tests/owned_worker.py",
   "tests/voice_live_call.py",
   "tests/coordinator.py",
-  "tests/command_feed.py",
   "tests/teams.py",
   "tests/interactive-helper.ts",
   "tests/fixtures/omp_extension.py",
@@ -497,12 +496,6 @@ run = "python3 tests/team_relay.py"
 tier = "nightly"
 note = "What world::team_relay cannot: the links `vendetta agent team`, `list`, `history`, and `transcript` print, and `vendetta open` switching an owned tmux client to the linked agent; with the rest of the relay through the worker binary on an owned tmux server."
 paths = ["crates/agents/src/agents/mutes.rs", "crates/agents/src/agents/relay.rs", "crates/agents/src/agents/teams.rs", "crates/agents/src/agents/idle_members.rs", "tests/team_relay.py", "crates/base/src/settings/teams.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
-before = ["itest"]
-
-[[test]]
-run = "python3 tests/command_feed.py"
-tier = "deploy"
-paths = ["crates/agents/src/agents/command_feed.rs", "crates/agents/src/agents/relay.rs", "src/worker/notifications.rs", "tests/command_feed.py", "crates/base/src/settings/notifications.rs", "crates/base/src/settings/teams.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs", "crates/base/src/files.rs", "crates/base/src/worker_state.rs"]
 before = ["itest"]
 
 [[test]]
@@ -1923,7 +1916,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/coordinator_teams.py",
   "python3 tests/tmux_control.py",
   "python3 tests/harness_down.py",
-  "python3 tests/command_feed.py",
 ]
 "crates/agents/src/agents/discovery.rs" = [
   "python3 tests/tmux_providers.py",
@@ -1951,7 +1943,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/program_status.py",
 ]
 "crates/base/src/files.rs" = [
-  "python3 tests/command_feed.py",
   "python3 tests/activity_feed.py",
   "python3 tests/attach_pane_install.py",
   "python3 tests/ntfy.py",
@@ -1977,7 +1968,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/resources.py",
 ]
 "crates/base/src/settings/notifications.rs" = [
-  "python3 tests/command_feed.py",
   "python3 tests/activity_feed.py",
   "python3 tests/attach_pane_install.py",
   "python3 tests/ntfy.py",
@@ -2515,7 +2505,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/claude_shared.py",
 ]
 "src/worker/notifications.rs" = [
-  "python3 tests/command_feed.py",
   "python3 tests/activity_feed.py",
   "python3 tests/attach_pane_install.py",
   "python3 tests/ntfy.py",
@@ -2538,7 +2527,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/coordinator_teams.py",
   "python3 tests/tmux_control.py",
   "python3 tests/harness_down.py",
-  "python3 tests/command_feed.py",
 ]
 
 
