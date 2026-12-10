@@ -895,7 +895,7 @@ fn a_reply_file_is_kept_and_shown_as_a_document() {
         (message.kind, message.from, message.text.as_str()),
         (Kind::Document, Sender::Agent, "Meeting plan")
     );
-    assert_eq!(message.blobs, [blob.clone()]);
+    assert_eq!(message.blobs, std::slice::from_ref(&blob));
     assert_eq!(message.same, [wire::media_key(&anchor, &blob.id)]);
     // Streamed through media, never fetch.
     assert!(app.blob(&blob.id).is_err());
