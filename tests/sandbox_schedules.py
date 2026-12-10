@@ -3,7 +3,7 @@
 (tests/sandbox_model.py) only.
 
 An owned host worker links an owned sandbox (`vendetta-test-*` container, volumes, and
-image) and starts a Claude agent in it. Schedules are added inside, as its agents add
+image: the fake provisioner's unless `--runtime` names Docker or Podman) and starts a Claude agent in it. Schedules are added inside, as its agents add
 them, to its own worker:
 
 - one a few seconds out fires into its agent, through the scheduler the sandbox's
@@ -18,7 +18,7 @@ its agent rather than failing on the sandbox agent's handle.
 
 Everything it creates is removed by exact name; nothing is pruned.
 
-Usage: tests/sandbox_schedules.py [--runtime docker|podman] [--keep]
+Usage: tests/sandbox_schedules.py [--runtime fake|docker|podman] [--keep]
 """
 import argparse
 import http.client
@@ -32,6 +32,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fixtures.boxes import Boxes, runtime_choice  # noqa: E402
 import owned_worker  # noqa: E402
 from fixtures import waiting  # noqa: E402
 from sandboxes import BINARY, RELAY, Owner, sandbox_agents, proxy_fixture, run, wait  # noqa: E402
@@ -46,13 +47,13 @@ def at(seconds):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--runtime', default='podman' if shutil.which('podman') else 'docker')
+    runtime_choice(parser)
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
     assert BINARY.is_file() and (BINARY.parent / 'vendetta-webhooks').is_file(), \
         f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {BINARY}'
-    assert shutil.which(runtime), f'{runtime} is not installed'
+    assert runtime == 'fake' or shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'sched'
     container = prefix + name
@@ -63,6 +64,7 @@ def main():
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_FAST_RESTARTS='1', HOOK_TOKEN=HOOK_TOKEN)
     hooks_port = waiting.free_port()
+    boxes = Boxes(runtime, scratch, env)
     tmux_socket = runtime_dir / 'tmux.sock'
     repo = scratch / name
     relay_socket = runtime_dir / 'relay.sock'
@@ -92,7 +94,7 @@ secret = {{ env = "HOOK_TOKEN" }}
     cli = [str(BINARY), '--config', str(config), 'sandbox']
     tag = None
     base = 'quay.io/fedora/fedora-bootc:45'
-    had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
+    had_base = boxes.fake or run([runtime, 'image', 'inspect', base], check=False).returncode == 0
     try:
         run(['git', 'init', '-q', '-b', 'main', str(repo)])
         run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
@@ -100,7 +102,7 @@ secret = {{ env = "HOOK_TOKEN" }}
         run([*cli, 'image', 'build'], env=env, timeout=900)
         tag = json.loads((scratch / 'state/vendetta/sandboxes/image.json').read_text())['tag']
         run([*cli, 'create', name], env=env)
-        inside = [runtime, 'exec', container]
+        inside = boxes.enter(container)
         clone = scratch / 'state/vendetta/sandboxes' / name / name
         wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'has-session', '-t', name],
                          check=False).returncode == 0, 'the sandbox\'s tmux session')
@@ -199,18 +201,14 @@ secret = {{ env = "HOOK_TOKEN" }}
     finally:
         model.terminate()
         model.wait()
-        run([runtime, 'rm', '--force', container], check=False)
-        for volume in (f'{container}-claude', f'{container}-state', f'{container}-tools'):
-            run([runtime, 'volume', 'rm', volume], check=False)
-        if tag:
-            run([runtime, 'image', 'rm', tag], check=False)
+        boxes.remove(prefix, tag)
         if not had_base:
             run([runtime, 'image', 'rm', base], check=False)
         run(['tmux', '-S', str(tmux_socket), 'kill-server'], check=False)
         shutil.rmtree(runtime_dir, ignore_errors=True)
         if not options.keep:
             shutil.rmtree(scratch, ignore_errors=True)
-        left = run([runtime, 'ps', '-a', '--format', '{{.Names}}'], check=False).stdout.split()
+        left = boxes.containers()
         assert container not in left, f'{container} was left behind'
     print('sandbox_schedules: ok')
 

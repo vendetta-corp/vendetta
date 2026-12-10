@@ -2,7 +2,7 @@
 """The chooser with a real project sandbox, on owned containers and tmux only.
 
 As in tests/sandboxes.py: an owned host worker on an owned tmux server links an
-owned sandbox (`vendetta-test-*` container, volumes, and image) whose Claude
+owned sandbox (`vendetta-test-*` container, volumes, and image: the fake provisioner's unless `--runtime` names Docker or Podman) whose Claude
 talks to a synthetic loopback model inside it. The chooser, in an owned client,
 lists the sandbox's agent under its project with the sandbox badge, previews its
 screen read-only, opens it in the host attach pane through focus_sandbox_agent,
@@ -10,7 +10,7 @@ stops it, restores its conversation from the history, keeps the attach pane (alo
 in its session, a client on it) as a placeholder while the sandbox is stopped, and
 shows refusals' sentences in its error line. Everything is removed by exact name.
 
-Usage: tests/tmux_sandboxes.py [--runtime docker|podman] [--keep] [--keep-image]
+Usage: tests/tmux_sandboxes.py [--runtime fake|docker|podman] [--keep] [--keep-image]
 """
 import argparse
 import fcntl
@@ -29,6 +29,7 @@ import termios
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fixtures.boxes import Boxes, runtime_choice  # noqa: E402
 import owned_worker  # noqa: E402
 from sandboxes import BINARY, RELAY, Owner, sandbox_agents, proxy_fixture, run, wait  # noqa: E402
 
@@ -37,13 +38,13 @@ TUI = BINARY.with_name('vendetta-tui')
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--runtime', choices=['docker', 'podman'], default='docker')
+    runtime_choice(parser)
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     parser.add_argument('--keep-image', action='store_true', help='keep the built image, for reruns')
     options = parser.parse_args()
     runtime = options.runtime
     assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {BINARY}'
-    assert shutil.which(runtime), f'{runtime} is not installed'
+    assert runtime == 'fake' or shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'demo'
     container = prefix + name
@@ -56,6 +57,7 @@ def main():
                XDG_RUNTIME_DIR=str(runtime_dir))
     # A linked sandbox is read again every 5 s when nothing changed; here every second.
     env['VENDETTA_TEST_LINK_REFRESH_MS'] = '1000'
+    boxes = Boxes(runtime, scratch, env)
     tmux_socket = runtime_dir / 'tmux.sock'
     repo = scratch / name
     relay_socket = runtime_dir / 'relay.sock'
@@ -83,7 +85,7 @@ listen = "{relay_socket}"
     cli = [str(BINARY), '--config', str(config), 'sandbox']
     tag = None
     base = 'quay.io/fedora/fedora-bootc:45'
-    had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
+    had_base = boxes.fake or run([runtime, 'image', 'inspect', base], check=False).returncode == 0
     client = None
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 45, 160, 0, 0))
@@ -169,7 +171,7 @@ listen = "{relay_socket}"
         tag = json.loads((scratch / 'state/vendetta/sandboxes/image.json').read_text())['tag']
         run([*cli, 'create', name], env=env)
         clone = scratch / 'state/vendetta/sandboxes' / name / name
-        inside = [runtime, 'exec', container]
+        inside = boxes.enter(container)
         wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'has-session', '-t', name],
                          check=False).returncode == 0, 'the sandbox\'s tmux session')
         print('PASS owned sandbox created')
@@ -328,7 +330,7 @@ listen = "{relay_socket}"
             print('PASS Enter on its history entry restores it in the sandbox and opens it there')
 
             # A paused sandbox is unreachable: its agent is dimmed, with that state.
-            run([runtime, 'pause', container])
+            boxes.pause(container)
             try:
                 waited(lambda: any(a['sandbox']['state'] == 'unreachable' for a in listed()),
                        'the paused sandbox to read unreachable', timeout=60)
@@ -341,7 +343,7 @@ listen = "{relay_socket}"
                 print('PASS an unreachable sandbox\'s agent shows that state, and the chooser keeps taking keys')
                 key('q')
             finally:
-                run([runtime, 'unpause', container], check=False)
+                boxes.unpause(container)
             waited(lambda: listed() and all(a['sandbox']['state'] == 'running' for a in listed()),
                    'the sandbox to read running again', timeout=60)
 
@@ -392,18 +394,14 @@ listen = "{relay_socket}"
         model.wait()
         if client:
             client.terminate()
-        run([runtime, 'rm', '--force', container], check=False)
-        for volume in (f'{container}-claude', f'{container}-state', f'{container}-tools'):
-            run([runtime, 'volume', 'rm', volume], check=False)
-        if tag and not options.keep_image:
-            run([runtime, 'image', 'rm', tag], check=False)
+        boxes.remove(prefix, None if options.keep_image else tag)
         if not had_base and not options.keep_image:
             run([runtime, 'image', 'rm', base], check=False)
         subprocess.run(['tmux', '-S', str(tmux_socket), 'kill-server'], env=env, capture_output=True)
         shutil.rmtree(runtime_dir, ignore_errors=True)
         if not options.keep:
             shutil.rmtree(scratch, ignore_errors=True)
-        left = run([runtime, 'ps', '-a', '--format', '{{.Names}}'], check=False).stdout.split()
+        left = boxes.containers()
         assert container not in left, f'{container} was left behind'
 
 

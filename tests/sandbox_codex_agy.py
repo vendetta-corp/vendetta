@@ -4,7 +4,7 @@
 Cloud Code) only.
 
 An owned host worker, its Claude proxy holding a synthetic Claude, Codex, and Google
-login, links an owned sandbox (`vendetta-test-*` container, volumes, and image). What
+login, links an owned sandbox (`vendetta-test-*` container, volumes, and image: the fake provisioner's unless `--runtime` names Docker or Podman). What
 runs in the container only (tests/coordinator_logins.py checks the bridge's upstream
 side on the host): the image build checks Codex on the login bridge's
 base URLs; the sandbox offers Codex and agy; granted both (`vendetta share PROJECT
@@ -16,7 +16,7 @@ synthetic token in the sandbox.
 
 Everything it creates is removed by exact name; nothing is pruned.
 
-Usage: tests/sandbox_codex_agy.py [--runtime docker|podman] [--keep]
+Usage: tests/sandbox_codex_agy.py [--runtime fake|docker|podman] [--keep]
 """
 import argparse
 import json
@@ -29,6 +29,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fixtures.boxes import Boxes, runtime_choice  # noqa: E402
 import owned_worker  # noqa: E402
 import coordinator_logins as logins  # noqa: E402
 from sandboxes import BINARY, RELAY, TOKEN, Owner, sandbox_agents, proxy_fixture, run, wait  # noqa: E402
@@ -49,12 +50,12 @@ def environ_of(inside, name):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--runtime', default='podman' if shutil.which('podman') else 'docker')
+    runtime_choice(parser)
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
     assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {BINARY}'
-    assert shutil.which(runtime), f'{runtime} is not installed'
+    assert runtime == 'fake' or shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'loginbox'
     container = prefix + name
@@ -64,6 +65,7 @@ def main():
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '6000'
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_FAST_RESTARTS='1')
+    boxes = Boxes(runtime, scratch, env)
     tmux_socket = runtime_dir / 'tmux.sock'
     repo = scratch / name
     relay_socket = runtime_dir / 'relay.sock'
@@ -110,7 +112,7 @@ listen = "{relay_socket}"
     cli = [str(BINARY), '--config', str(config), 'sandbox']
     tag = None
     base = 'quay.io/fedora/fedora-bootc:45'
-    had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
+    had_base = boxes.fake or run([runtime, 'image', 'inspect', base], check=False).returncode == 0
     try:
         run(['git', 'init', '-q', '-b', 'main', str(repo)])
         run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
@@ -120,7 +122,7 @@ listen = "{relay_socket}"
         print('PASS the image build checks Codex on the login bridge\'s base URLs')
         tag = json.loads((scratch / 'state/vendetta/sandboxes/image.json').read_text())['tag']
         run([*cli, 'create', name], env=env)
-        inside = [runtime, 'exec', container]
+        inside = boxes.enter(container)
         wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'has-session', '-t', name],
                          check=False).returncode == 0, 'the sandbox\'s tmux session')
         run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', name,
@@ -132,7 +134,9 @@ listen = "{relay_socket}"
                  'the sandbox to link')
             folder = scratch / 'state/vendetta/sandboxes' / name / 'claude'
             wait((folder / 'claude.sock').exists, 'the Claude proxy\'s socket for the sandbox')
-            harnesses = {h['id']: h for h in owner.call('harnesses')['harnesses']}
+            # Each harness's plugin registers once it starts.
+            harnesses = wait(lambda: (lambda listed: {'codex', 'agy'} <= listed.keys() and listed)(
+                {h['id']: h for h in owner.call('harnesses')['harnesses']}), 'the Codex and agy harnesses', timeout=60)
             for harness in ('codex', 'agy'):
                 assert 'sandboxes' in harnesses[harness]['capabilities'], harnesses[harness]
             print('PASS Codex and agy are harnesses sandboxes run')
@@ -250,18 +254,14 @@ listen = "{relay_socket}"
         model.wait()
         chatgpt.shutdown()
         google.shutdown()
-        run([runtime, 'rm', '--force', container], check=False)
-        for volume in (f'{container}-claude', f'{container}-state', f'{container}-tools'):
-            run([runtime, 'volume', 'rm', volume], check=False)
-        if tag:
-            run([runtime, 'image', 'rm', tag], check=False)
+        boxes.remove(prefix, tag)
         if not had_base:
             run([runtime, 'image', 'rm', base], check=False)
         run(['tmux', '-S', str(tmux_socket), 'kill-server'], check=False)
         shutil.rmtree(runtime_dir, ignore_errors=True)
         if not options.keep:
             shutil.rmtree(scratch, ignore_errors=True)
-        left = run([runtime, 'ps', '-a', '--format', '{{.Names}}'], check=False).stdout.split()
+        left = boxes.containers()
         assert container not in left, f'{container} was left behind'
     print('sandbox_codex_agy: ok')
 

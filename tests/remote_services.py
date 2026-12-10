@@ -3,7 +3,7 @@
 containers only.
 
 An owned host worker links an owned sandbox (`vendetta-test-*` container,
-volumes, and image). Inside, a scripted plugin added to the sandbox's config
+volumes, and image: the fake provisioner's unless `--runtime` names Docker or Podman). Inside, a scripted plugin added to the sandbox's config
 serves `remote-echo`: `echo` and `hold` for the host, `admin` for the admin
 alone, `local` for no other worker, and `sideways`, which itself calls a
 sandbox from inside. The host's owner calls it through the relay plugin.
@@ -14,7 +14,7 @@ ends while it runs is `service_uncertain`, the plugin hears it cancelled and it
 is never resent, and a new call after the relink answers.
 Everything it creates is removed by exact name; nothing is pruned.
 
-Usage: tests/remote_services.py [--runtime docker|podman] [--keep]
+Usage: tests/remote_services.py [--runtime fake|docker|podman] [--keep]
 """
 import argparse
 import json
@@ -26,6 +26,7 @@ import tempfile
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fixtures.boxes import Boxes, runtime_choice  # noqa: E402
 import owned_worker  # noqa: E402
 from sandboxes import BINARY, RELAY, Owner, proxy_fixture, run, wait  # noqa: E402
 
@@ -95,12 +96,12 @@ while True:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--runtime', default='podman' if shutil.which('podman') else 'docker')
+    runtime_choice(parser)
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
     assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {BINARY}'
-    assert shutil.which(runtime), f'{runtime} is not installed'
+    assert runtime == 'fake' or shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'remote'
     container = prefix + name
@@ -110,6 +111,7 @@ def main():
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '6000'
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_FAST_RESTARTS='1')
+    boxes = Boxes(runtime, scratch, env)
     tmux_socket = runtime_dir / 'tmux.sock'
     repo = scratch / name
     relay_socket = runtime_dir / 'relay.sock'
@@ -132,8 +134,8 @@ listen = "{relay_socket}"
     cli = [str(BINARY), '--config', str(config), 'sandbox']
     tag = None
     base = 'quay.io/fedora/fedora-bootc:45'
-    had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
-    inside = [runtime, 'exec', container]
+    had_base = boxes.fake or run([runtime, 'image', 'inspect', base], check=False).returncode == 0
+    inside = boxes.enter(container)
     try:
         run(['git', 'init', '-q', '-b', 'main', str(repo)])
         run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
@@ -152,8 +154,8 @@ listen = "{relay_socket}"
                  'the sandbox to link', timeout=120)
             # The scripted plugin, in the sandbox's own config, which its worker applies;
             # after the container's restart, whose entrypoint writes that config afresh.
-            run([runtime, 'exec', '-i', container, 'sh', '-c', f'cat > {SCRIPT}'], input=PLUGIN)
-            run([runtime, 'exec', '-i', container, 'sh', '-c', 'cat >> "$HOME/.config/vendetta/config.toml"'],
+            run([*inside, 'sh', '-c', f'cat > {SCRIPT}'], input=PLUGIN)
+            run([*inside, 'sh', '-c', 'cat >> "$HOME/.config/vendetta/config.toml"'],
                 input=f'\n[plugins.remote-echo]\ncommand = ["/usr/bin/python3", "{SCRIPT}", "{LOG}"]\n')
 
             def said():
@@ -162,8 +164,7 @@ listen = "{relay_socket}"
             ready = wait(lambda: next((line for line in said().splitlines() if line.startswith('ready')), None),
                          lambda: f'the sandbox\'s plugin to start: {said()}\n'
                          + run([*inside, 'sh', '-c', 'cat "$HOME/.config/vendetta/config.toml"'], check=False).stdout
-                         + run([runtime, 'logs', '--tail', '60', container], check=False).stdout[-4000:]
-                         + run([runtime, 'logs', '--tail', '60', container], check=False).stderr[-4000:],
+                         + boxes.logs(container)[-8000:],
                          timeout=60)
             assert ready == 'ready null', ready
 
@@ -224,18 +225,14 @@ listen = "{relay_socket}"
     finally:
         model.terminate()
         model.wait()
-        run([runtime, 'rm', '--force', container], check=False)
-        for volume in (f'{container}-claude', f'{container}-state', f'{container}-tools'):
-            run([runtime, 'volume', 'rm', volume], check=False)
-        if tag:
-            run([runtime, 'image', 'rm', tag], check=False)
+        boxes.remove(prefix, tag)
         if not had_base:
             run([runtime, 'image', 'rm', base], check=False)
         run(['tmux', '-S', str(tmux_socket), 'kill-server'], check=False)
         shutil.rmtree(runtime_dir, ignore_errors=True)
         if not options.keep:
             shutil.rmtree(scratch, ignore_errors=True)
-        left = run([runtime, 'ps', '-a', '--format', '{{.Names}}'], check=False).stdout.split()
+        left = boxes.containers()
         assert container not in left, f'{container} was left behind'
     print('remote_services: ok')
 
