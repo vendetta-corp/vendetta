@@ -17,7 +17,7 @@ only Deploy does heavy work.
 - Web: `bun run check:gate` (tsc, incremental, against a debug build of the kit) and
   `bun run test:related FILES` (the Node unit tests importing a changed `web/src` file, four
   workers; an app-rendering `*.test.tsx`, ~12 s each, only when it changed itself).
-- Doc caps and the map's coverage (`tests/agents_docs.rs`, `run.py --check` in 0.5 s), and the
+- Doc caps and the map's coverage (`tests/agents_docs.py`, 1 s, builds nothing), and the
   few light scripts left at `tier = "gate"` (`run.py --check` refuses a gate entry that needs
   an itest or release build, a fixed port, the desktop, a container or VM, isim, or the e2e).
 
@@ -27,7 +27,8 @@ builds, iOS builds, Podman, VMs. They are `tier = "deploy"`, which Deploy runs o
 
 ## Slots
 
-The gate's checks take no shared build slot. Light ones run at once in the tests slice
+The gate's checks take no shared build slot and run in `vendetta_tests-gate.slice`, a child of
+the tests slice weighted ten times a check's scope, so they go ahead of Deploy's work. Light ones run at once in the tests slice
 (`tests/slot --light`); a gate's cargo checks run one after another (they lock one target
 folder anyway) in one of `VENDETTA_GATE_SLOTS` (4) gate slots (`tests/slot --gate`). Before
 this, a warm gate waited 3-6 minutes behind members' builds on the two build slots.
@@ -35,38 +36,59 @@ this, a warm gate waited 3-6 minutes behind members' builds on the two build slo
 ## Numbers
 
 2026-12-10, 32 cores, every command in the tests slice (half the cores). A one-line edit to
-each file, `scripts/build-speed/gate_bench.sh` (wall time of `run.py FILE --run`). Host load
-from other agents and a Deploy round as given.
+each file, `scripts/build-speed/gate_bench.sh` (wall time of `run.py FILE --run`), bytes written
+by the gate slice and sccache from `scripts/build-speed/gate_io.sh`. Other agents' builds ran
+throughout (load as given).
 
-Alone, warm target (load 17-22):
+Alone, warm target, final settings (load 37-55):
 
-| change | wall | of it |
-|---|---|---|
-| `src/worker/alerts.rs` | 15 s* | nextest 13 s (157 tests), clippy 1.3 s |
-| `crates/agents/.../annotations.rs` (5 packages) | 29 s | nextest 26 s (812 tests), clippy 5 s |
-| `crates/base/src/listing.rs` (7 packages) | 29 s | nextest 17-26 s, clippy 4 s |
-| `web/src/ui/AlertBanner.tsx` | 2 s | related tests 1.3 s, tsc 0.5 s |
-| `docs/dev/hosts.md` | 5-13 s | agents_docs (relinks the `vendetta` test binary if stale) |
-| `crates/protocol/src/agent.rs` (57 packages) | 83 s | build 38 s, 3,764 tests 40 s, clippy 16 s |
+| change | wall | written | of it |
+|---|---|---|---|
+| `src/worker/alerts.rs` (1 package) | 18 s | 168 MiB | nextest 158 tests, clippy |
+| `crates/agents/.../annotations.rs` (5 packages) | 34-39 s | 0.9 GiB | nextest ~810 tests, clippy 5 s |
+| `crates/base/src/listing.rs` (7 packages) | 28 s | 1.0 GiB | nextest ~830 tests, clippy 4 s |
+| `web/src/ui/AlertBanner.tsx` | 2.6 s | 6 MiB | related tests 1.3 s, tsc 0.5 s |
+| `docs/dev/hosts.md` | 1.1 s | 0 | `tests/agents_docs.py` |
+| `crates/protocol/src/agent.rs` (57 packages) | 83 s* | | build 38 s, 3,764 tests 40 s, clippy 16 s |
 
-\* the measured run waited 216 s for a build slot first, before gate slots.
+\* before the test-profile and slow-test changes.
 
-With three other gates started at the same moment (b1-b3: worker, agents, base edits in their
-own warm worktrees):
+What a warm Rust gate writes, after them: each recompiled crate's incremental state
+(`dep-graph.bin` 25-64 MiB and `query-cache.bin` 20-33 MiB, per profile: test lib, test
+harness, clippy lib, clippy tests), the relinked test binaries (30-100 MiB) and rlibs. Before:
+the src/worker gate wrote 388 MiB in 29 s and the agents gate 1.2 GiB, with test binaries ~40%
+DWARF and the 192 MiB `vendetta` binary relinked for the doc caps test.
 
-ROUND3
+With three other gates started at the same moment (their own warm worktrees, edits to
+src/worker, agents, base):
+
+| change | gate slots, load 20-55 | + slow tests out, cargo serialized; a Deploy round, load 42-70 | + gate slice weighted, load 76 |
+|---|---|---|---|
+| src/worker | 59 s (clippy re-checked a rebase) | 93 s | 47 s |
+| agents | 56 s | 129 s | |
+| base | 46 s | 84 s | |
+| protocol | 237 s | | |
+| web | 7 s | 4 s | |
+| docs | 31 s (Rust doc test) | 18 s | |
+
+The others' gates took 19-104 s in the same rounds. With a Deploy round in the same slice the
+gates competed with its integration tests at equal weight; the gate slice's weight (last
+column) puts them first. Under that load the long poles are tests that stretch with CPU
+contention (#421: `world::auto_delete` and `world::ephemeral`, 0.7-1.6 s alone, 35-65 s there).
 
 A new worktree's first gate (cold target, dependencies from sccache): 110 s for the src/worker,
-agents or base edit (nextest build ~110 s, clippy 40-47 s alongside).
+agents or base edit (test build ~110 s, clippy 40-47 s alongside).
 
 The protocol edit is the outlier: 56 crates depend on `vendetta-protocol` directly, so its
-gate builds and tests most of the workspace (83 s alone, 180-240 s beside three gates at load
-50-70).
+gate builds and tests most of the workspace.
 
 ## Builds
 
-- Profiles: dev and test already build dependencies at `opt-level = 2` without debug info and
-  our crates with line tables, incrementally; dependencies come from sccache. Linking is under
+- Test builds carry no debug info (`.cargo/config.toml`; a user's `~/.cargo/config.toml`
+  profile would override Cargo.toml's): test binaries ~40% smaller, a failing test still names
+  its file and line. Builds to run (dev) and clippy keep line tables. Dependencies build at
+  `opt-level = 2` without debug info and come from sccache; our crates build incrementally,
+  whose state is most of what a warm gate writes (4-10x faster rebuilds). Linking is under
   0.5 s per binary with LLD ([build-speed-measurements.md](build-speed-measurements.md)), so
   linker or `split-debuginfo` changes have nothing to win. The gate's gain is building less:
   no `itest` (release code), no release or wasm-profile builds, the packages a change reaches.

@@ -65,7 +65,7 @@ Every area has a file with its rules, notes on its files, and its tests. The tab
 | These sites | `website/AGENTS.md` |
 | People, sharing, sandboxes, providers | `docs/dev/people.md` |
 
-A new rule goes in its area's file, never in the root `AGENTS.md`. A new area gets a file of its own and a row in the table. `tests/agents_docs.rs` caps the root `AGENTS.md` below 10 KiB and each area file below 12 KiB.
+A new rule goes in its area's file, never in the root `AGENTS.md`. A new area gets a file of its own and a row in the table. `tests/agents_docs.py` caps the root `AGENTS.md` below 10 KiB and each area file below 12 KiB.
 
 ## What every change keeps
 
