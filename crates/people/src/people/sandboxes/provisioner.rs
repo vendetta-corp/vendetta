@@ -26,8 +26,15 @@ pub const TMUX: &str = "/usr/bin/tmux";
 pub const GIT: &str = "/usr/bin/git";
 pub(crate) const BASH: &str = "/bin/bash";
 
-/// The provisioner people's sandboxes always use: the admin's rootless Podman.
-pub(crate) const PEOPLE: &str = "podman";
+/// The provisioner people's sandboxes always use: the admin's rootless Podman
+/// (tests name another, the fake, in `VENDETTA_TEST_PEOPLE_RUNTIME`).
+pub(crate) fn people() -> String {
+    std::env::var("VENDETTA_TEST_PEOPLE_RUNTIME")
+        .ok()
+        .filter(|runtime| !runtime.is_empty())
+        .unwrap_or_else(|| "podman".to_owned())
+}
+
 /// The provisioner of sandboxes on hosts.
 pub(crate) const SSH_HOSTS: &str = "ssh";
 

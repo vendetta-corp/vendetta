@@ -492,8 +492,9 @@ impl Sandboxes {
     /// `people/image.json`, never the admin's own sandboxes' image.
     pub(crate) fn for_people(config: Option<PathBuf>) -> Result<Self> {
         let mut settings = super::settings(config)?;
-        if settings.runtime != super::provisioner::PEOPLE {
-            settings.runtime = super::provisioner::PEOPLE.into();
+        let people = super::provisioner::people();
+        if settings.runtime != people {
+            settings.runtime = people;
             settings.runtime_path = None;
         }
         settings.projects.clear();
