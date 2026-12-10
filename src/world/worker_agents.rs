@@ -123,6 +123,86 @@ impl Worker {
         }
     }
 
+    /// A fixture agent the owner started in tmux session `tmux_session`, a
+    /// new one or a new window of it, on the tmux server at `tmux`, in `cwd`,
+    /// with conversation `session`, once it reported to this worker.
+    pub(crate) fn start_agent_in_tmux(
+        &self,
+        tmux: &Path,
+        tmux_session: &str,
+        cwd: &Path,
+        session: &str,
+    ) -> Agent {
+        let launcher = self.launcher(false);
+        let run = |args: &[&std::ffi::OsStr]| {
+            vendetta_instance::command("tmux")
+                .arg("-S")
+                .arg(tmux)
+                .args(args)
+                .env_remove("TMUX")
+                .env_remove("TMUX_PANE")
+                .output()
+                .unwrap()
+        };
+        let exists = run(&[
+            "has-session".as_ref(),
+            "-t".as_ref(),
+            format!("={tmux_session}").as_ref(),
+        ])
+        .status
+        .success();
+        let target = format!("{tmux_session}:");
+        let named = format!("{AGENT_SESSION}={session}");
+        let mut args: Vec<&std::ffi::OsStr> = if exists {
+            vec![
+                "new-window".as_ref(),
+                "-d".as_ref(),
+                "-t".as_ref(),
+                target.as_ref(),
+            ]
+        } else {
+            vec![
+                "new-session".as_ref(),
+                "-d".as_ref(),
+                "-s".as_ref(),
+                tmux_session.as_ref(),
+            ]
+        };
+        args.extend::<[&std::ffi::OsStr; 5]>([
+            "-c".as_ref(),
+            cwd.as_os_str(),
+            "-e".as_ref(),
+            named.as_ref(),
+            launcher.as_os_str(),
+        ]);
+        let done = run(&args);
+        assert!(
+            done.status.success(),
+            "{}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+        let hooks = self.run(vendetta_agents::agents::hooks::directory);
+        let mut found = None;
+        wait("the agent reports", || {
+            found = std::fs::read_dir(&hooks).ok().and_then(|entries| {
+                entries.flatten().find_map(|entry| {
+                    let record: Value =
+                        serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
+                    (record["session_id"] == session).then_some(record)
+                })
+            });
+            found.is_some()
+        });
+        let record = found.unwrap();
+        Agent {
+            _terminal: None,
+            pid: record["pid"].as_u64().unwrap() as u32,
+            start: record["process_start"].as_str().unwrap().to_owned(),
+            session: session.to_owned(),
+            dir: self.agents_dir(),
+        }
+    }
+
     /// The owner at a terminal of their own, outside tmux, to call this
     /// worker as [`Self::as_agent`] calls it for an agent.
     pub(crate) fn owner(&self) -> Agent {

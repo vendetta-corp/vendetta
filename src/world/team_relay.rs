@@ -23,20 +23,36 @@ pub(super) struct Team {
     pub(super) owner: Agent,
     /// Kept subscribed: a worker keeps notifications only while one is.
     _listener: vendetta_protocol::Client,
+    _tmux: Tmux,
+}
+
+/// The tmux server a test owns, at this socket, ended when dropped.
+pub(super) struct Tmux(PathBuf);
+
+impl Drop for Tmux {
+    fn drop(&mut self) {
+        let _ = vendetta_instance::command("tmux")
+            .arg("-S")
+            .arg(&self.0)
+            .arg("kill-server")
+            .env_remove("TMUX")
+            .output();
+    }
 }
 
 impl Team {
     /// A worker with `toml` as its config, shortened relay timers, and an
     /// agent named for each of `names` in its `work` folder.
     pub(super) fn start(toml: &str, names: &[&str]) -> Self {
-        Self::placed(toml, names, |worker, _| worker.dir.join("work"))
+        Self::placed(toml, names, |worker, _| (worker.dir.join("work"), None))
     }
 
-    /// As [`Self::start`], each agent in the folder `place` gives it.
+    /// As [`Self::start`], each agent in the folder `place` gives it, and in
+    /// the tmux session it names, if any, on a tmux server the test owns.
     pub(super) fn placed(
         toml: &str,
         names: &[&str],
-        place: impl Fn(&Worker, &str) -> PathBuf,
+        place: impl Fn(&Worker, &str) -> (PathBuf, Option<&'static str>),
     ) -> Self {
         // SAFETY: set before the worker starts any thread of this test process.
         unsafe {
@@ -50,16 +66,39 @@ impl Team {
                 std::env::set_var(name, value);
             }
         }
-        let worker = Worker::start("relay", toml);
+        let (dir, instance) = super::worker::folders("relay");
+        let path = dir.path().to_path_buf();
+        let tmux = path.join("tmux.sock");
+        let tmux_owned = Tmux(tmux.clone());
+        vendetta_instance::command("tmux")
+            .arg("-S")
+            .arg(&tmux)
+            .args([
+                "-f",
+                "/dev/null",
+                "new-session",
+                "-d",
+                "-s",
+                "home",
+                "sleep 600",
+            ])
+            .env_remove("TMUX")
+            .status()
+            .unwrap();
+        let worker = Worker::start_in(instance, &path, Some(dir), toml, Some(&tmux)).unwrap();
         let agents: HashMap<String, Agent> = names
             .iter()
             .map(|name| {
-                let folder = place(&worker, name);
+                let (folder, session) = place(&worker, name);
                 std::fs::create_dir_all(&folder).unwrap();
-                (
-                    name.to_string(),
-                    worker.start_agent(&folder, &format!("relay-{name}")),
-                )
+                let conversation = format!("relay-{name}");
+                let agent = match session {
+                    Some(session) => {
+                        worker.start_agent_in_tmux(&tmux, session, &folder, &conversation)
+                    }
+                    None => worker.start_agent(&folder, &conversation),
+                };
+                (name.to_string(), agent)
             })
             .collect();
         let mut key = HashMap::new();
@@ -94,6 +133,7 @@ impl Team {
             key,
             owner,
             _listener: listener,
+            _tmux: tmux_owned,
         }
     }
 

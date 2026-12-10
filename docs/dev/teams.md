@@ -128,7 +128,7 @@ idle members, and the owner's notifications. `python3 tests/team_relay.py` (nigh
 CLI's links and `vendetta open`.
 A host team with sandbox members also runs `python3 tests/sandbox_logic.py`, where a host
 agent's agent in an owned sandbox is its member, its turn relayed to it, then released.
-Command feed changes also run `python3 tests/command_feed.py`, which has a scripted plugin put a
-device in command mode on an owned worker and checks a fixture Master gets a top-level agent's
-question within the short window and its finished turn after the batch window, a member's
-approval but not its turn, and nothing out of command mode or once the plugin's connection ends.
+`world::command_feed` checks the command feed on a worker's real loop: a scripted plugin puts a
+device in command mode, and a fixture Master in tmux gets a top-level agent's question within the
+short window and its finished turn after the batch window, a member's approval but not its turn,
+and nothing out of command mode or once the plugin's connection ends.
