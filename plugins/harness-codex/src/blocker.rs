@@ -200,4 +200,95 @@ mod tests {
             None
         );
     }
+
+    /// The screens a chat meets as Codex draws them under its header: each
+    /// read as the owner answers it from a chat, and each answer's keys.
+    #[test]
+    fn the_owner_answers_a_picker_by_digit_and_a_list_with_esc() {
+        use vendetta_harness::native::{Dialog, DialogAnswer, DialogChoice, DialogKey};
+        let head = "╭──────────────────────────────╮\n│ >_ OpenAI Codex (v0.153.4)   │\n╰──────────────────────────────╯\n\n";
+        let open = |blocker: Blocker| {
+            blocker.fill(Dialog {
+                id: "0".repeat(32),
+                header: None,
+                question: None,
+                options: Vec::new(),
+                answer: None,
+            })
+        };
+        let labels = |dialog: &Dialog| {
+            dialog
+                .options
+                .iter()
+                .map(|option| option.label.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            blocker(&format!(
+                "{head}› Ask Codex to do anything\n\n  gpt-6 xhigh · ~/project"
+            )),
+            None,
+            "the composer takes typed messages"
+        );
+
+        let picker = blocker(&format!(
+            "{head}  Select Model and Effort\n\n› 1. alpha-model (default)  The first model.\n  2. beta-model  The second model.\n\n  Press enter to confirm or esc to go back"
+        ))
+        .expect("the picker holds the terminal");
+        let shown = open(picker);
+        shown.validate().unwrap();
+        assert_eq!(
+            labels(&shown),
+            [
+                "alpha-model (default)",
+                "beta-model",
+                "Cancel (Esc)",
+                "Leave it"
+            ]
+        );
+        assert_eq!(
+            shown.answer,
+            Some(DialogAnswer::Screen {
+                picks: 2,
+                panel: false
+            })
+        );
+        assert!(
+            shown
+                .question
+                .as_deref()
+                .unwrap()
+                .starts_with("Select Model and Effort")
+        );
+        let leave = DialogChoice::Option(3);
+        assert!(shown.leaves(&leave) && shown.keys(&leave).unwrap().is_empty());
+        assert_eq!(
+            shown.keys(&DialogChoice::Option(1)).unwrap(),
+            [DialogKey::Char('2')]
+        );
+        assert_eq!(
+            shown.keys(&DialogChoice::Option(2)).unwrap(),
+            [DialogKey::Escape]
+        );
+
+        let list = blocker(&format!(
+            "{head} Resume a previous session\n Type to search    Filter: [Cwd] All\n  Loading sessions…\n\n enter resume   esc exit"
+        ))
+        .expect("the session list holds the terminal");
+        let shown = open(list);
+        shown.validate().unwrap();
+        assert_eq!(labels(&shown), ["Dismiss (Esc)", "Leave it"]);
+        assert!(
+            shown
+                .question
+                .as_deref()
+                .unwrap()
+                .contains("Resume a previous session")
+        );
+        assert_eq!(
+            shown.keys(&DialogChoice::Option(0)).unwrap(),
+            [DialogKey::Escape]
+        );
+        assert!(shown.leaves(&DialogChoice::Option(1)));
+    }
 }
