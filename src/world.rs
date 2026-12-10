@@ -24,6 +24,7 @@ mod plain_terminal;
 mod project_file;
 mod project_file_idle;
 pub(crate) mod sandbox;
+mod secrets;
 mod team_create;
 mod teams;
 mod tests;

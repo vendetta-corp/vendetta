@@ -788,7 +788,7 @@ impl Control {
 
     /// Which supervised callers relay the owner's own decisions, checked
     /// on every call as `supervised` is.
-    pub(super) fn relays_owner(
+    pub(crate) fn relays_owner(
         mut self,
         check: impl Fn() -> bool + std::marker::Send + Sync + 'static,
     ) -> Self {
