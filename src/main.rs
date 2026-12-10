@@ -11,6 +11,8 @@ mod worker;
 
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod world;
 
 use anyhow::{Context, Result};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};

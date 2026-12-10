@@ -817,7 +817,7 @@ impl Control {
     }
 
     /// The process on the other end of a socket connection.
-    pub(super) fn peer(mut self, pid: u32) -> Self {
+    pub(crate) fn peer(mut self, pid: u32) -> Self {
         self.peer = Some(pid);
         self
     }
