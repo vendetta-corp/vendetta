@@ -352,14 +352,12 @@ impl World {
     /// The owner calls `method`, on one connection for the world.
     pub(crate) fn call(&self, method: &str, arguments: Value) -> anyhow::Result<Value> {
         let mut owner = self.owner.borrow_mut();
-        let t = std::time::Instant::now();
-        let r = owner
+        let started = std::time::Instant::now();
+        let result = owner
             .get_or_insert_with(|| Control::new(self.terminals.clone()).owner(Owner::Always))
             .call(method, arguments);
-        if t.elapsed() > std::time::Duration::from_millis(100) {
-            eprintln!("SLOW {method} {:?}", t.elapsed());
-        }
-        r
+        trace(method, started);
+        result
     }
 
     /// `agent` calls `method`, on a connection of its own.
@@ -370,14 +368,17 @@ impl World {
         arguments: Value,
     ) -> anyhow::Result<Value> {
         let mut agents = self.agents.borrow_mut();
-        agents
+        let started = std::time::Instant::now();
+        let result = agents
             .entry(agent.pid)
             .or_insert_with(|| {
                 Control::new(self.terminals.clone())
                     .owner(Owner::Gate(Arc::new(Gate::new(agent.pid))))
                     .peer(agent.pid)
             })
-            .call(method, arguments)
+            .call(method, arguments);
+        trace(method, started);
+        result
     }
 
     /// A fixture agent running in `cwd` with conversation `session`, idle,
@@ -569,13 +570,25 @@ pub(crate) fn drain_events(client: &vendetta_protocol::Client) {
     {}
 }
 
+/// With `VENDETTA_WORLD_TRACE` set, says how long each call slower than
+/// 100 ms took, and each wait.
+fn trace(what: &str, started: std::time::Instant) {
+    if std::env::var_os("VENDETTA_WORLD_TRACE").is_some()
+        && started.elapsed() > std::time::Duration::from_millis(100)
+    {
+        eprintln!("world: {what} took {:?}", started.elapsed());
+    }
+}
+
 /// Waits up to five seconds for `done`.
 pub(crate) fn wait(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let started = std::time::Instant::now();
+    let deadline = started + std::time::Duration::from_secs(5);
     while !done() {
         assert!(std::time::Instant::now() < deadline, "timed out: {what}");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    trace(what, started);
 }
 
 /// A fixture agent's process, when this test binary runs as one: its native
