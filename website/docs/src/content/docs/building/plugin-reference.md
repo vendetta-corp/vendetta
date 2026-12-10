@@ -1,7 +1,7 @@
 ---
 title: "Writing a plugin"
 description: "A plugin is a program the worker starts, keeps running, and stops with itself; it reaches Vendetta only through the worker's control socket (Control protocol)."
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-10
 lead: false
 ---
 
@@ -232,7 +232,7 @@ method that declares `remote: ["host"]` or `["admin"]` also takes calls from a s
 host or the admin's worker (`service_call` with `at`, [protocol](/building/protocol/#calls-across-workers)). A
 plugin that serves something may also raise its change event (`raise_event`) and keep
 schedules of its own under its name (`schedule_upsert`, `schedule_remove`). See
-[protocol](/building/protocol/#services); `tests/services.py` runs a scripted one.
+[protocol](/building/protocol/#services).
 
 Serving the [`tasks` service](/building/protocol/#tasks) (`projection`, `task_mutate`, and the
 `tasks` event) makes a plugin the task source every client shows.
