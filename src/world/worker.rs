@@ -144,11 +144,21 @@ impl Worker {
         coordinator: &super::coordinator::Coordinator,
         name: &str,
     ) -> Result<String> {
+        self.join_at(coordinator, &coordinator.url(), name)
+    }
+
+    /// [`Self::join`], dialing it at `url`: a relay to it a test can cut.
+    pub(crate) fn join_at(
+        &self,
+        coordinator: &super::coordinator::Coordinator,
+        url: &str,
+        name: &str,
+    ) -> Result<String> {
         let code = coordinator.invite(name)?;
         self.run(|| {
             crate::worker::coordinator::join(
                 Some(self.config.clone()),
-                &coordinator.url(),
+                url,
                 &code,
                 Some(name.into()),
                 vec![],

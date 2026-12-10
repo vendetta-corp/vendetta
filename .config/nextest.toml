@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves the 55 tests that took 2 s or more to Deploy, which runs every test.
+# leaves the 57 tests that took 2 s or more to Deploy, which runs every test.
 [profile.gate]
 default-filter = """not (
   (binary_id(=vendetta-agents) & test(=agents::discovery::tests::agents_in_another_pid_namespace_are_not_listed)) |
@@ -55,6 +55,8 @@ default-filter = """not (
   (binary_id(=vendetta-voice) & test(=command::tests::it_is_bounded_in_time_size_and_by_a_stop)) |
   (binary_id(=vendetta::bin/vendetta) & test(=control::server::tests::alerts_are_listed_as_they_are_set_fire_and_are_cancelled)) |
   (binary_id(=vendetta::bin/vendetta) & test(=control::server::tests::an_oversized_reply_becomes_an_error_instead_of_closing_the_connection)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::leases::a_leased_plugin_runs_on_its_holder_alone_and_a_strict_one_stops_with_the_coordinator)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::schedules::schedules_fire_once_on_their_target_and_a_claim_waits_out_the_coordinator)) |
   (binary_id(=vendetta::bin/vendetta) & test(=worker::config_reload::tests::a_burst_of_writes_is_one_change_and_an_untouched_file_none)) |
   (binary_id(=vendetta::bin/vendetta) & test(=worker::link_tests::both_ends_sending_more_than_the_socket_holds_keep_the_link))
 )"""

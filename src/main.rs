@@ -10,6 +10,8 @@ mod tools;
 mod worker;
 
 #[cfg(test)]
+mod fleet_tests;
+#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod world;
