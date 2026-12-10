@@ -175,7 +175,8 @@ impl Worker {
 
     /// Calls `method` on this worker's control socket from `agent`'s own
     /// process, as the agent's `vendetta agent` does; from [`Self::owner`]'s,
-    /// as the owner's.
+    /// as the owner's. An `id` given as a conversation key is resolved by
+    /// the caller's own listing, as the CLI resolves it.
     pub(crate) fn as_agent(
         &self,
         agent: &Agent,

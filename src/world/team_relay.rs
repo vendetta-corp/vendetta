@@ -326,3 +326,159 @@ fn muted_members_reach_their_manager_in_one_notice_and_the_owner_only_their_appr
     );
     assert!(!json!(prompts).to_string().contains("RELAY_REPLY_ONE"));
 }
+
+#[test]
+fn a_notices_turn_is_quiet_unless_flagged_a_read_reply_is_not_relayed_and_a_refused_one_goes_to_the_owner()
+ {
+    let team = Team::start("", &["manager", "finisher", "approver", "loud"]);
+    team.assign("manager", &["finisher", "approver"]);
+    let key = &team.key;
+    // Each caller resolves a conversation key to its own listing's id.
+    let id = |name: &str| json!(key[name]);
+    let manager = team.agent("manager");
+    let quiet = || team.listed("manager")["quiet"].clone();
+    // A turn, its run seen and its end too.
+    let turn = |name: &str, text: &str| {
+        team.turn(name, text);
+        wait(&format!("{name} finishes"), || team.state(name) == "idle");
+    };
+    // A member's turn, once its notice is typed.
+    let relayed = |name: &str, text: &str| {
+        let before = team.typed("manager").len();
+        team.turn(name, text);
+        team.typed_after("manager", before, "the notice", |told| told.contains(text))
+    };
+
+    // What an agent sends another is the agent's.
+    let sent = team
+        .worker
+        .as_agent(
+            manager,
+            "send_message",
+            json!({"id": id("loud"), "text": "ORIGIN_CHECK from the manager"}),
+        )
+        .unwrap();
+    assert_eq!(sent["submitted"], true, "{sent}");
+    let mut prompt = Value::Null;
+    wait("the agent's prompt is listed", || {
+        prompt = team.worker.call("prompts", json!({})).unwrap()["prompts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|prompt| prompt["conversation_key"] == key["loud"].as_str())
+            .cloned()
+            .unwrap_or(Value::Null);
+        !prompt.is_null()
+    });
+    assert_eq!(prompt["origin"]["kind"], "agent", "{prompt}");
+    assert_eq!(
+        prompt["origin"]["conversation_key"],
+        key["manager"].as_str(),
+        "{prompt}"
+    );
+    {
+        use sha2::Digest;
+        let hash = format!(
+            "{:x}",
+            sha2::Sha256::digest(b"ORIGIN_CHECK from the manager")
+        );
+        assert_eq!(prompt["text_hash"], hash.as_str(), "{prompt}");
+    }
+
+    // The manager's turn a notice starts is quiet, after it ends too: its
+    // reply alerts nobody, as an unmuted agent's later turn shows.
+    relayed("finisher", "RELAY_FIRST");
+    assert_eq!(quiet(), true, "{}", team.listed("manager"));
+    turn("manager", "MANAGER_QUIET");
+    assert_eq!(quiet(), true);
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(1500));
+    pause();
+    turn("loud", "LOUD_SENTINEL");
+    wait("the sentinel alerts", || !team.alerted("loud").is_empty());
+    assert!(team.alerted("manager").is_empty());
+
+    // Flagged during its turn, it alerts as any reply.
+    relayed("finisher", "RELAY_REPLY_FLAGGED");
+    assert_eq!(quiet(), true);
+    team.run("manager");
+    let flagged = team
+        .worker
+        .as_agent(manager, "notify_reply", json!({}))
+        .unwrap();
+    assert_eq!(
+        flagged,
+        json!({"conversation_key": key["manager"], "flagged": true})
+    );
+    team.worker.reply(manager, "MANAGER_FLAGGED");
+    team.set("manager", json!({"state": "idle", "detail": "Done"}));
+    assert_eq!(quiet(), false);
+    wait("the flagged reply alerts", || {
+        !team.alerted("manager").is_empty()
+    });
+
+    // Outside a quiet turn notify changes nothing; an owner's prompt is never quiet.
+    let refused = team.worker.as_agent(manager, "notify_reply", json!({}));
+    assert!(
+        format!("{refused:?}").contains("No quiet turn"),
+        "{refused:?}"
+    );
+    let sent = team
+        .as_owner(
+            "send_message",
+            json!({"id": id("manager"), "text": "OWNER_PROMPT", "require_idle": false}),
+        )
+        .unwrap();
+    assert_eq!(sent["submitted"], true, "{sent}");
+    let count = team.alerted("manager").len();
+    pause();
+    turn("manager", "OWNER_STARTED");
+    assert_eq!(quiet(), false);
+    wait("the owner-started turn alerts", || {
+        team.alerted("manager").len() > count
+    });
+
+    // A reply the manager read already is not relayed.
+    let second = "RELAY_REPLY_TWO: read by the manager already.";
+    let before = team.typed("manager").len();
+    turn("finisher", second);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let read = team
+        .worker
+        .as_agent(
+            manager,
+            "read_agent_history",
+            json!({"id": id("finisher"), "limit": 1}),
+        )
+        .unwrap();
+    let messages = read["messages"].as_array().unwrap();
+    assert_eq!(messages.last().unwrap()["text"], second, "{read}");
+    turn("approver", "RELAY_AFTER_READ");
+    let after = team.typed_after("manager", before, "the later turn", |told| {
+        told.contains("RELAY_AFTER_READ")
+    });
+    assert_eq!(after.matches(NOTICE).count(), 1, "{after}");
+    assert!(!after.contains("RELAY_REPLY_TWO"), "{after}");
+    assert!(team.alerted("finisher").is_empty());
+
+    // A manager that does not take a notice leaves its events to the owner.
+    team.set(
+        "manager",
+        json!({"state": "input", "question_pending": true, "detail": "Manager asks the owner"}),
+    );
+    wait("the manager asks", || team.state("manager") == "input");
+    let before = team.typed("manager").len();
+    team.turn("finisher", "RELAY_REPLY_THREE");
+    let mut fallback = Vec::new();
+    wait("the owner gets the refused event", || {
+        fallback = team.alerted("finisher");
+        !fallback.is_empty()
+    });
+    assert_eq!(fallback[0]["event"], "finished", "{fallback:?}");
+    assert!(
+        fallback[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("RELAY_REPLY_THREE")
+    );
+    assert!(!team.typed("manager")[before..].contains(NOTICE));
+}

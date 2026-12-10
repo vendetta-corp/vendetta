@@ -953,7 +953,23 @@ fn answer_calls(dir: &Path, pid: u32) {
                     .map_or_else(vendetta_protocol::socket_path, Ok)
                     .and_then(|socket| vendetta_protocol::Client::connect(&socket, "fixture"))
                     .and_then(|client| {
-                        client.call(asked["method"].as_str().unwrap(), asked["params"].clone())
+                        // A connection knows the ids it listed: an `id` given as a
+                        // conversation key is resolved by its listing, as the CLI does.
+                        let listed = client.call("list_agents", json!({}))?;
+                        let mut params = asked["params"].clone();
+                        if let Some(key) = params["id"]
+                            .as_str()
+                            .filter(|id| id.starts_with("vendetta:"))
+                            .map(str::to_owned)
+                            && let Some(found) = listed["agents"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .find(|agent| agent["conversation_key"] == key.as_str())
+                        {
+                            params["id"] = found["id"].clone();
+                        }
+                        client.call(asked["method"].as_str().unwrap(), params)
                     });
                 let written = match called {
                     Ok(result) => json!({"result": result}),
