@@ -1,0 +1,42 @@
+//! A scheduled run checked through the worker's control handles (`scheduling::dispatch`).
+
+use serde_json::json;
+use vendetta_scheduler::Schedule;
+
+#[test]
+fn wrong_saved_header_is_rejected_before_tmux_creation() {
+    crate::control::methods::install_handles();
+    let directory = crate::test_support::tempdir().unwrap();
+    let saved = directory.path().join("saved.jsonl");
+    std::fs::write(
+        &saved,
+        format!(
+            "{}\n",
+            json!({
+                "type": "session", "id": "other-session", "cwd": directory.path(),
+            })
+        ),
+    )
+    .unwrap();
+    let schedule: Schedule = serde_json::from_value(json!({
+        "id": "test", "cron": "* * * * *", "enabled": true,
+        "provider": "fixture", "session_id": "expected-session",
+        "session_file": saved, "cwd": directory.path(),
+        "tmux_session": "isolated-test", "prompt": "never delivered",
+    }))
+    .unwrap();
+    let socket = directory.path().join("absent.sock");
+    let host = crate::terminals::terminal::at(&socket);
+    let error = crate::scheduling::dispatch::dispatch(&host, &schedule).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Transcript header does not match"),
+        "{error:#}"
+    );
+    assert!(!socket.exists());
+    std::fs::remove_file(saved).unwrap();
+    let error = crate::scheduling::dispatch::dispatch(&host, &schedule).unwrap_err();
+    assert!(error.to_string().contains("Transcript file is unavailable"));
+    assert!(!socket.exists());
+}

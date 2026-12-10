@@ -1,6 +1,6 @@
 # Workflows
 
-Rules for `src/workflows/`, `src/control/methods/workflows.rs`, and
+Rules for `workflows`, `src/control/methods/workflows.rs`, and
 `crates/protocol/src/rpc/workflows.rs`. The owner's guide: `docs/workflows.md`; the design
 and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md, "Workflows".
 
@@ -10,7 +10,7 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
   plugins; `config.rs`'s `*_in` edits take a `Section` (`[plugins.*]`, `[workflows.*]`).
 - `workflows/default/`: the built-in `default` (`resolve::DEFAULT`, `resolve::builtin`), the
   manager's text, compiled in; always loaded, `[workflows.default]` its settings alone.
-- `src/workflows/mod.rs`: `[workflows.NAME]` (`Configured`) and its checks.
+- `workflows`: `[workflows.NAME]` (`Configured`) and its checks.
   `manifest.rs`: `vendetta-workflow.toml`, its files, bounds, params, named roles, digest;
   format 2's `[agents]`/`[schedules]` as TOML tables, checked without a folder by
   `projects::file::check_declared`, and `declared()` (a review's one line each).
@@ -25,7 +25,7 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
   `link.rs`'s `serve_host_call`) takes only the agent's key and named role, finds it in the sandbox's
   listing, and composes for its project as the host lists it (`route::listed_as`) and its
   roles by the sandbox's teams and the host's.
-- `src/workflows/page.rs`: Settings → Workflows (`docs/dev/plugin-ui-settings.md`), answered in
+- `workflows::page`: Settings → Workflows (`docs/dev/plugin-ui-settings.md`), answered in
   `control/server.rs` as the Plugins page is, the owner's alone.
 - `src/control/methods/workflows.rs`: the methods, `roles` of a listed agent, and
   `check_create` (`max_members`, `sub_managers`) for `create_agent`.
@@ -34,12 +34,12 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
   omp's `before_agent_start`, OpenCode's `experimental.chat.system.transform`; root sessions
   only, 30 s cache, the last text kept on a failed read). One declaring `launch_instructions`
   (Codex) gets them as launch arguments at create and at each restore
-  (`src/workflows/launch.rs`, at most 8 KiB, never in the launch journal), noted by process
+  (`workflows::launch`, at most 8 KiB, never in the launch journal), noted by process
   or conversation key and digest. Others, and any whose text changed since, get
   `workflows::preamble` ahead of `send_first` and `brief`, once per process and digest.
 - Named roles: `create_agent {role}` checks a workflow applying in the project declares it,
   takes its harness, model, and effort under the create's own, and saves it by key
-  (`src/workflows/assigned.rs`, `workflow-roles.json`, renamed and forgotten as mutes are).
+  (`workflows::assigned`, `workflow-roles.json`, renamed and forgotten as mutes are).
   Composition adds the role's `base` (member unless named) and its text.
 - `launch_options` `project_teams`: each project a workflow names or skips whose team
   settings differ from every project's (`resolve::scoped_projects`), for the creation sheets.
@@ -48,7 +48,7 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
 
 ## Behavior to preserve
 
-- A project file's `workflows` (`src/projects/file.rs`) name installed workflows and are
+- A project file's `workflows` (`projects::file`) name installed workflows and are
   approved as its agents are (`workflow:NAME` in its trust's `approved`, a later name
   `pending` with kind `workflow`); only the approved apply, the last applied while the file
   does not check. The owner's `enabled = false` and `skip_projects` hold over a file. A name

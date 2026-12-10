@@ -19,10 +19,10 @@ use std::{
 };
 
 /// Tells the owner something: a title and a line.
-pub(crate) type Alerter = Arc<dyn Fn(&str, &str) + Send + Sync>;
+pub type Alerter = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 /// Starts watching the worker's agent listings; dropping the receiver ends it.
-pub(crate) type Watcher = Arc<dyn Fn() -> Receiver<crate::agents::handle::Listing> + Send + Sync>;
+pub type Watcher = Arc<dyn Fn() -> Receiver<crate::agents::handle::Listing> + Send + Sync>;
 
 /// How often candidate roots are found again and untrusted files read.
 const COLD: Duration = Duration::from_secs(60);
@@ -143,7 +143,7 @@ fn fetch_change(
 }
 
 /// Starts the reconciler on its own watched thread.
-pub(crate) fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> std::io::Result<()> {
+pub fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> std::io::Result<()> {
     // Inside a sandbox its host runs the project's file: an agent here could
     // act as this worker, and its agents would start twice.
     if crate::people::sandboxes::inside::inside() {

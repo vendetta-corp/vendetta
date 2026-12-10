@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 /// The most agents with a named role the store holds.
 const LIMIT: usize = 4096;
 
-pub(crate) type Assigned = BTreeMap<String, String>;
+pub type Assigned = BTreeMap<String, String>;
 
 static ROLES: Store<Assigned> = Store::new(
     "workflow-roles.json",
@@ -17,7 +17,7 @@ static ROLES: Store<Assigned> = Store::new(
 );
 
 /// The named role of the agent with these keys, if it took one.
-pub(crate) fn of(conversation: &str, process: &str) -> Option<String> {
+pub fn of(conversation: &str, process: &str) -> Option<String> {
     let roles = ROLES.current();
     [conversation, process]
         .into_iter()
@@ -26,7 +26,7 @@ pub(crate) fn of(conversation: &str, process: &str) -> Option<String> {
 }
 
 /// Gives the agent `key` the named role `role`.
-pub(crate) fn set(key: &str, role: &str) -> Result<()> {
+pub fn set(key: &str, role: &str) -> Result<()> {
     ensure!(!key.is_empty(), "An agent's role needs its key");
     ROLES.update(|roles| {
         roles.insert(key.to_owned(), role.to_owned());
@@ -36,7 +36,7 @@ pub(crate) fn set(key: &str, role: &str) -> Result<()> {
 }
 
 /// Moves each `(process, conversation)` pair's role to its conversation key.
-pub(crate) fn rename(pairs: &[(String, String)]) {
+pub fn rename(pairs: &[(String, String)]) {
     if !pairs
         .iter()
         .any(|(from, _)| ROLES.current().contains_key(from))
@@ -56,7 +56,7 @@ pub(crate) fn rename(pairs: &[(String, String)]) {
 }
 
 /// Drops the roles of every key `gone` names.
-pub(crate) fn forget(gone: impl Fn(&str) -> bool) {
+pub fn forget(gone: impl Fn(&str) -> bool) {
     if !ROLES.current().keys().any(|key| gone(key)) {
         return;
     }

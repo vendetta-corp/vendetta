@@ -5,8 +5,8 @@ docs/protocol.md "Project files" and docs/app-protocol.md).
 
 ## Code
 
-`src/projects/file.rs` (parse, check, discovery, trust, the declared store) and
-`src/projects/reconcile.rs` (the worker's thread). Team calls go through one function,
+`projects::file` (parse, check, discovery, trust, the declared store) and
+`projects::reconcile` (the worker's thread). Team calls go through one function,
 `project_reconcile::place_in_team(manager, member)`, which calls the worker's own
 `assign_agents` and `mute_agents`; a refused placement shows as that agent's
 `reason`. A member whose manager has a conversation is created in its team, through

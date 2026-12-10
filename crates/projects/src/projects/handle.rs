@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::sync::{Arc, OnceLock};
 
 /// What projects and schedules call on a control handle.
-pub(crate) trait Handle: crate::people::handle::Handle {
+pub trait Handle: crate::people::handle::Handle {
     fn close_idle_declared(
         &mut self,
         id: &str,
@@ -24,12 +24,12 @@ type Opener = Box<dyn Fn(Arc<Terminals>, Open) -> Box<dyn Handle> + Send + Sync>
 static OPENER: OnceLock<Opener> = OnceLock::new();
 
 /// How handles open: the control registers it before any area opens one.
-pub(crate) fn install(opener: Opener) {
+pub fn install(opener: Opener) {
     let _ = OPENER.set(opener);
 }
 
 /// A new control handle on `terminals`.
-pub(crate) fn open(terminals: Arc<Terminals>, open: Open) -> Box<dyn Handle> {
+pub fn open(terminals: Arc<Terminals>, open: Open) -> Box<dyn Handle> {
     OPENER
         .get()
         .expect("control handles are installed at startup")(terminals, open)

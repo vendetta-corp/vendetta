@@ -1,7 +1,7 @@
 //! A sandbox project's `vendetta.toml` as the host worker runs it: the host
-//! reads the file from the project's repository here (`src/projects/branch.rs`),
+//! reads the file from the project's repository here (`crates/projects/src/projects/branch.rs`),
 //! never the sandbox's clone, and keeps trust, approval, and every start its
-//! own (`src/projects/`); this is what it asks of the sandbox: its agents and
+//! own (`crates/projects/src/projects/`); this is what it asks of the sandbox: its agents and
 //! teams, a declared agent's name, and which agents are declared. Inside a
 //! sandbox, nothing of project files runs.
 

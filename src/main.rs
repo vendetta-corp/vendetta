@@ -4,6 +4,7 @@
 use vendetta_agents::{agents, terminals};
 use vendetta_base as base;
 use vendetta_people::{claude_login, claude_proxy, git_proxy, hosts, people, proxies, secrets};
+use vendetta_projects::{projects, scheduling, workflows};
 mod chooser;
 use vendetta_base::config;
 #[cfg(test)]
@@ -11,12 +12,9 @@ mod config_keys;
 mod control;
 mod coordinator;
 mod plugins;
-mod projects;
-mod scheduling;
 mod tools;
 mod update;
 mod worker;
-mod workflows;
 
 #[cfg(test)]
 pub(crate) mod test_support {

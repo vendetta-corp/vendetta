@@ -1,6 +1,6 @@
 # Agents and launches
 
-Rules for discovering, launching, and controlling agents (`agents`, the worker's methods in `src/control/methods*`, `integrations/`), auto-delete, project files (`src/projects/`), schedules (`crates/scheduler`; its `Agents` and dispatch: `src/scheduling*`), and webhooks. Teams, mutes, and the manager relay: `teams.md`; usage limits: `usage-limits.md`; deleting conversations: `deletion.md`.
+Rules for discovering, launching, and controlling agents (`agents`, the worker's methods in `src/control/methods*`, `integrations/`), auto-delete, project files (`projects`), schedules (`crates/scheduler`; its `Agents` and dispatch: `crates/projects/src/scheduling*`), and webhooks. Teams, mutes, and the manager relay: `teams.md`; usage limits: `usage-limits.md`; deleting conversations: `deletion.md`.
 
 ## Files
 

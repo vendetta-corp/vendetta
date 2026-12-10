@@ -1,0 +1,33 @@
+[package]
+name = "vendetta-projects"
+version = "0.1.0"
+edition = "2024"
+description = "The projects layer of the vendetta binary: projects and their files, workflows, and schedules"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+vendetta-agents = { path = "../agents" }
+vendetta-app-wire = { path = "../app-wire" }
+vendetta-base = { path = "../base" }
+vendetta-harness = { path = "../harness" }
+vendetta-people = { path = "../people" }
+vendetta-plugins = { path = "../plugins" }
+vendetta-protocol = { path = "../protocol" }
+vendetta-provision = { path = "../provision" }
+vendetta-scheduler = { path = "../scheduler" }
+vendetta-ui-common = { path = "../ui-common" }
+
+[features]
+# What the binary's unit tests borrow from this crate and the layers under it.
+testing = ["vendetta-people/testing"]
+
+[dev-dependencies]
+tempfile.workspace = true
+vendetta-people = { path = "../people", features = ["testing"] }

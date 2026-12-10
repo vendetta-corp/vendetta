@@ -16,7 +16,7 @@ use std::{
     },
 };
 
-pub(crate) const MAX_FILE: u64 = 64 * 1024;
+pub const MAX_FILE: u64 = 64 * 1024;
 const MAX_AGENTS: usize = 32;
 const MAX_SCHEDULES: usize = 64;
 const MAX_ID: usize = 64;
@@ -621,7 +621,7 @@ fn check_raw(
 // ------------------------------------------------- a workflow's declarations
 
 /// A workflow's `[agents]` or `[schedules]`, by id, as its manifest has them.
-pub(crate) type Tables = BTreeMap<String, toml::Table>;
+pub type Tables = BTreeMap<String, toml::Table>;
 
 /// Its agents with the `role` each names taken out, so the rest reads as a
 /// project file's.
@@ -657,7 +657,7 @@ fn raw_of(agents: toml::Table, schedules: &Tables) -> Result<Raw> {
 /// A workflow's agents and schedules as written, with no project at hand:
 /// what a project file's checks need no folder for. `roles` are its named
 /// roles; the rest is checked in each project it applies in.
-pub(crate) fn check_declared(agents: &Tables, schedules: &Tables, roles: &[&str]) -> Result<()> {
+pub fn check_declared(agents: &Tables, schedules: &Tables, roles: &[&str]) -> Result<()> {
     let (rest, named) = without_roles(agents)?;
     for (id, role) in &named {
         ensure!(
@@ -785,7 +785,7 @@ pub(super) fn from_workflow(id: &str) -> bool {
 /// The schedules a trigger's `workflow:NAME/ID` names: that workflow's
 /// schedule in each trusted project it applies in, or with `@PROJECT`, in
 /// that one. None: `target` is a schedule's own id.
-pub(crate) fn workflow_schedules(target: &str) -> Result<Option<Vec<String>>> {
+pub fn workflow_schedules(target: &str) -> Result<Option<Vec<String>>> {
     let Some(rest) = target.strip_prefix("workflow:") else {
         return Ok(None);
     };
@@ -829,7 +829,7 @@ pub(crate) fn workflow_schedules(target: &str) -> Result<Option<Vec<String>>> {
 /// Checks a `vendetta.toml` as an agent just wrote it, in its working copy,
 /// as the worker checks one it reads from the default branch: why not, when
 /// it does not check. Trust, which only the owner gives, is not looked at.
-pub(crate) fn check_written(path: &Path, master: Option<&str>) -> Result<Option<String>> {
+pub fn check_written(path: &Path, master: Option<&str>) -> Result<Option<String>> {
     use std::io::Read;
     ensure!(
         path.is_absolute() && path.file_name().is_some_and(|name| name == "vendetta.toml"),
@@ -1238,7 +1238,7 @@ fn as_shown(folder: &str, shown: &str, master: Option<&str>) -> Result<Option<St
     Ok(text)
 }
 
-pub(crate) fn set_trust(
+pub fn set_trust(
     folder: &str,
     project_id: Option<&str>,
     trusted: bool,
@@ -1316,7 +1316,7 @@ fn keyed(folder: &str) -> Result<String> {
 
 /// The owner approves an agent, schedule, or workflow added to a trusted
 /// folder's file.
-pub(crate) fn approve(
+pub fn approve(
     folder: &str,
     kind: &str,
     id: &str,
@@ -1388,33 +1388,33 @@ pub(super) fn keep_approvals(folder: &str, present: &BTreeSet<String>) -> Result
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Store {
+pub struct Store {
     #[serde(default)]
-    pub(crate) agents: Vec<Declared>,
+    pub agents: Vec<Declared>,
 }
 
 /// One declared agent's binding to its conversation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Declared {
-    pub(crate) folder: String,
-    pub(crate) id: String,
-    pub(crate) provider: String,
+pub struct Declared {
+    pub folder: String,
+    pub id: String,
+    pub provider: String,
     pub(super) cwd: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) process_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) conversation_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) session_id: Option<String>,
+    pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) paused: bool,
+    pub paused: bool,
     /// Stopped while idle: it starts again when something needs it, not
     /// on its own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) idle_stopped: bool,
+    pub idle_stopped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) failed: Option<Failure>,
+    pub failed: Option<Failure>,
     /// Left running unmanaged after its provider or folder changed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) superseded: bool,
@@ -1433,7 +1433,7 @@ pub(crate) struct Declared {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Failure {
+pub struct Failure {
     pub(super) reason: String,
     pub(super) at_ms: i64,
     /// What happened, for the owner.
@@ -1516,7 +1516,7 @@ impl Declared {
     }
 
     /// The checkout it runs in: its place's, else its file's root.
-    pub(crate) fn root(&self) -> &str {
+    pub fn root(&self) -> &str {
         self.place
             .as_ref()
             .map_or(self.folder.as_str(), |placed| placed.root.as_str())
@@ -1530,21 +1530,21 @@ impl Declared {
     }
 
     /// Its recorded conversation's key, once its provider named it.
-    pub(crate) fn conversation_key(&self) -> Option<&str> {
+    pub fn conversation_key(&self) -> Option<&str> {
         self.conversation_key.as_deref()
     }
 
-    pub(crate) fn names(&self, key: &str) -> bool {
+    pub fn names(&self, key: &str) -> bool {
         self.conversation_key.as_deref() == Some(key) || self.process_key.as_deref() == Some(key)
     }
 
     /// Managed: neither superseded nor left by an untrusted file.
-    pub(crate) fn active(&self) -> bool {
+    pub fn active(&self) -> bool {
         !self.superseded && !self.untrusted
     }
 
     /// Its recorded conversation and process keys.
-    pub(crate) fn keys(&self) -> Vec<String> {
+    pub fn keys(&self) -> Vec<String> {
         [&self.conversation_key, &self.process_key]
             .into_iter()
             .flatten()
@@ -1553,7 +1553,7 @@ impl Declared {
     }
 }
 
-pub(crate) fn store() -> Result<Store> {
+pub fn store() -> Result<Store> {
     load(&directory(), AGENTS)
 }
 
@@ -1601,7 +1601,7 @@ const MAX_SANDBOX_DECLARED: usize = 2 * MAX_DECLARED;
 
 /// Inside a sandbox, its host's word of which agents are declared, so this
 /// worker refuses its agents what the host refuses them.
-pub(crate) fn set_sandbox_declared(keys: Vec<String>) -> Result<()> {
+pub fn set_sandbox_declared(keys: Vec<String>) -> Result<()> {
     ensure!(
         crate::people::sandboxes::inside::inside(),
         "set_declared is only answered inside a sandbox"
@@ -1627,7 +1627,7 @@ fn sandbox_declares(keys: &[&str]) -> bool {
 
 /// Whether either key of an agent is a managed declared agent's: inside a
 /// sandbox, one its host declares.
-pub(crate) fn is_declared(conversation: &str, process: &str) -> bool {
+pub fn is_declared(conversation: &str, process: &str) -> bool {
     if sandbox_declares(&[conversation, process]) {
         return true;
     }
@@ -1644,7 +1644,7 @@ pub(crate) fn is_declared(conversation: &str, process: &str) -> bool {
 
 /// The owner stopped it: it is not started again until they start it.
 /// Returns the bindings this paused, which `unpause` takes back.
-pub(crate) fn pause(keys: &[&str]) -> Result<Vec<(String, String)>> {
+pub fn pause(keys: &[&str]) -> Result<Vec<(String, String)>> {
     update(|store| {
         let mut paused = Vec::new();
         for agent in &mut store.agents {
@@ -1663,7 +1663,7 @@ pub(crate) fn pause(keys: &[&str]) -> Result<Vec<(String, String)>> {
 /// Its file lets it stop while idle: marked idle-stopped, so it is not
 /// started again until something needs it. Returns the bindings this
 /// marked, which `idle_unstop` takes back.
-pub(crate) fn idle_stopping(keys: &[&str]) -> Result<Vec<(String, String)>> {
+pub fn idle_stopping(keys: &[&str]) -> Result<Vec<(String, String)>> {
     update(|store| Ok(mark_idle_stopping(store, keys))).inspect(|marked| {
         if !marked.is_empty() {
             bump();
@@ -1689,7 +1689,7 @@ fn mark_idle_stopping(store: &mut Store, keys: &[&str]) -> Vec<(String, String)>
 }
 
 /// Takes back `idle_stopping`'s mark: the stop was refused, and it runs on.
-pub(crate) fn idle_unstop(marked: &[(String, String)]) -> Result<()> {
+pub fn idle_unstop(marked: &[(String, String)]) -> Result<()> {
     if marked.is_empty() {
         return Ok(());
     }
@@ -1713,7 +1713,7 @@ pub(crate) fn idle_unstop(marked: &[(String, String)]) -> Result<()> {
 /// nothing the owner decided clears: only an idle stop that is all that
 /// keeps it from running. Returns the binding it claimed, or none when no
 /// idle-stopped binding names `keys`.
-pub(crate) fn claim_wake(keys: &[&str]) -> Result<Option<(String, String, i64)>> {
+pub fn claim_wake(keys: &[&str]) -> Result<Option<(String, String, i64)>> {
     update(|store| Ok(wake_in(store, keys, chrono::Utc::now().timestamp_millis()))).inspect(
         |claim| {
             if let Some((folder, id, _)) = claim {
@@ -1756,7 +1756,7 @@ pub(super) struct Held {
 /// A team update for `manager`, a declared agent that is idle-stopped or
 /// starting again: held, and the agent woken, so it gets the update once it
 /// takes input. False when no such binding names it.
-pub(crate) fn hold_for_wake(manager: &str, text: &str) -> Result<bool> {
+pub fn hold_for_wake(manager: &str, text: &str) -> Result<bool> {
     let woken = update(|store| {
         let Some(agent) = store.agents.iter_mut().find(|agent| {
             agent.active()
@@ -1799,7 +1799,7 @@ pub(crate) fn hold_for_wake(manager: &str, text: &str) -> Result<bool> {
 
 /// Takes back `pause`'s pause of those bindings among `paused` that `keys`
 /// name: their stop failed, and they still run.
-pub(crate) fn unpause(paused: &[(String, String)], keys: &[String]) -> Result<()> {
+pub fn unpause(paused: &[(String, String)], keys: &[String]) -> Result<()> {
     if paused.is_empty() {
         return Ok(());
     }
@@ -1818,7 +1818,7 @@ pub(crate) fn unpause(paused: &[(String, String)], keys: &[String]) -> Result<()
 }
 
 /// The owner deleted its conversation: paused, and its next start fresh.
-pub(crate) fn forget_conversations(keys: &[String]) -> Result<()> {
+pub fn forget_conversations(keys: &[String]) -> Result<()> {
     update(|store| {
         store
             .agents
@@ -1840,7 +1840,7 @@ pub(crate) fn forget_conversations(keys: &[String]) -> Result<()> {
 /// A start found its conversation gone from its sandbox: it fails, and
 /// forgets that conversation, so the owner's next start is a fresh one with
 /// its brief. Only while the start's claim holds.
-pub(crate) fn conversation_gone(folder: &str, id: &str, claimed: i64, detail: &str) -> Result<()> {
+pub fn conversation_gone(folder: &str, id: &str, claimed: i64, detail: &str) -> Result<()> {
     update(|store| {
         if let Some(agent) = store.agents.iter_mut().find(|agent| {
             agent.folder == folder
@@ -1865,7 +1865,7 @@ pub(crate) fn conversation_gone(folder: &str, id: &str, claimed: i64, detail: &s
 /// failure clear, and the start fence is set for that resume, so the
 /// reconciler waits for it rather than starting its own. Returns the binding
 /// it claimed, or none when no managed binding names `keys`.
-pub(crate) fn claim_owner_resume(keys: &[&str]) -> Result<Option<(String, String, i64)>> {
+pub fn claim_owner_resume(keys: &[&str]) -> Result<Option<(String, String, i64)>> {
     update(|store| {
         let Some(agent) = store.agents.iter_mut().find(|agent| {
             agent.active() && keys.iter().any(|key| !key.is_empty() && agent.names(key))
@@ -1894,10 +1894,7 @@ pub(crate) fn claim_owner_resume(keys: &[&str]) -> Result<Option<(String, String
 
 /// Settles an owner's resume: a failed one may have launched, so it is not
 /// repeated on its own.
-pub(crate) fn settle_owner_resume(
-    claim: &(String, String, i64),
-    failed: Option<String>,
-) -> Result<()> {
+pub fn settle_owner_resume(claim: &(String, String, i64), failed: Option<String>) -> Result<()> {
     let Some(detail) = failed else {
         return Ok(());
     };
@@ -1913,7 +1910,7 @@ pub(crate) fn settle_owner_resume(
 }
 
 /// The owner starts a paused or failed agent.
-pub(crate) fn start(folder: &str, id: &str) -> Result<DeclaredStarted> {
+pub fn start(folder: &str, id: &str) -> Result<DeclaredStarted> {
     refuse_inside()?;
     let folder = canonical(folder)?;
     update(|store| {
@@ -1951,7 +1948,7 @@ pub(crate) fn start(folder: &str, id: &str) -> Result<DeclaredStarted> {
 /// a live agent as `list_agents` gave it, of the declared provider, with its
 /// conversation named, in the folder's sandbox or, for a host folder, in the
 /// folder. Allowed before trust; the file is the one the owner was shown.
-pub(crate) fn adopt(
+pub fn adopt(
     folder: &str,
     id: &str,
     shown: &str,
@@ -2119,7 +2116,7 @@ fn bump() {
 
 /// Changes whenever a project file's status or a declared agent changes, so
 /// the worker's watcher can tell subscribers.
-pub(crate) fn generation() -> u64 {
+pub fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
 }
 
@@ -2136,12 +2133,12 @@ pub(super) fn files() -> Vec<FileStatus> {
 }
 
 /// `project_files`.
-pub(crate) fn listing() -> Listing {
+pub fn listing() -> Listing {
     Listing { files: files() }
 }
 
 /// Each project file's project and folder.
-pub(crate) fn folders() -> Vec<(String, String)> {
+pub fn folders() -> Vec<(String, String)> {
     files()
         .into_iter()
         .map(|file| (file.project, file.folder))
@@ -2149,7 +2146,7 @@ pub(crate) fn folders() -> Vec<(String, String)> {
 }
 
 /// The untrusted and invalid files, for the overview.
-pub(crate) fn overview() -> Vec<vendetta_protocol::rpc::overview::FileSummary> {
+pub fn overview() -> Vec<vendetta_protocol::rpc::overview::FileSummary> {
     files()
         .into_iter()
         .filter(|file| file.state != "trusted" || !file.pending.is_empty())
@@ -2165,7 +2162,7 @@ pub(crate) fn overview() -> Vec<vendetta_protocol::rpc::overview::FileSummary> {
 }
 
 /// `declared` for a `list_agents` or `list_history` entry, from one store read.
-pub(crate) fn mark(entries: &mut [Value]) {
+pub fn mark(entries: &mut [Value]) {
     let Ok(store) = current() else {
         return;
     };
@@ -2192,7 +2189,7 @@ pub(crate) fn mark(entries: &mut [Value]) {
 // -------------------------------------------------------------------- CLI
 
 #[derive(clap::Subcommand)]
-pub(crate) enum Command {
+pub enum Command {
     /// Project files Vendetta found, and each declared agent's state. Trust a
     /// project, or start a paused or failed agent, from the chooser or the
     /// Vendetta app: only the owner may, and a shell cannot prove it is them.
@@ -2212,7 +2209,7 @@ pub(crate) enum Command {
     },
 }
 
-pub(crate) fn command(command: Command) -> Result<()> {
+pub fn command(command: Command) -> Result<()> {
     let client = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "project")
         .context("The worker is not running")?;
     match command {

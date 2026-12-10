@@ -8,7 +8,7 @@ The project file's reconciler, state, and identity: [project-file.md](project-fi
 - `base::project_identity`: the checkout a folder is in and its repository's id, read
   from `.git`, `commondir`, and `config`, never by running git. A remote naming another
   repository on this host takes that one's id.
-- `src/projects/registry.rs`: the records in `projects.json` (lock `projects.lock`),
+- `projects::registry`: the records in `projects.json` (lock `projects.lock`),
   `locate` (a folder's project and checkout, cached 30 s, which `list_agents` and
   `list_history` call, and `list_projects` for each open terminal session's own folder,
   never a pane's current one; a folder that is gone, or a process's removed one that `/proc`
@@ -23,13 +23,13 @@ The project file's reconciler, state, and identity: [project-file.md](project-fi
   change; a worker that comes to run it, with none, takes them up under its own root;
   one that no longer runs it drops its copy once the coordinator holds them.
   Colours stay `colors.rs`'s, by name.
-- `src/projects/branch.rs`: the project file from the default branch: refs read from the
+- `projects::branch`: the project file from the default branch: refs read from the
   repository's files, the blob through `git ls-tree` and `cat-file` (bounded, no hooks),
   cached by commit; and the fetch `reconcile.rs`'s `project-fetch` thread runs every
   5 minutes (`VENDETTA_TEST_PROJECT_FETCH_MS`). `file.rs` keeps trust by project id
   (`projects-trust.json`) and one root per project: its main checkout, or a container
   project's clone, whose file is read from its repository here.
-- `src/projects/placement.rs`: an agent's `on` (`Selector`), the places a project has a
+- `projects::placement`: an agent's `on` (`Selector`), the places a project has a
   checkout on (`Candidate`, built in `reconcile.rs`'s `places_for`: this host, the
   sandbox whose own project it is, and with a coordinator each other worker's
   checkout, `WORKER` or `WORKER/SANDBOX`, started and resumed through it), and `decide`: keep a placement while its
@@ -48,7 +48,7 @@ docs/protocol.md, "Projects". Read with `agents.md` and, for sandboxes, `people.
   them: its checkouts on its place, a record new here defaulting to it, what it stops
   reporting forgotten, and a sandbox no longer configured keeping none. Its wrapped entries
   show their record's name (`registry::name_of`).
-- `src/projects/placing.rs`: where a project's agent starts. `decide` reads a record and a
+- `projects::placing`: where a project's agent starts. `decide` reads a record and a
   place into a run in a checkout, a clone (on the host into `[sandboxes] checkouts`, or the
   project's own container, named after it), or a refusal, with nothing run: `list_projects`
   offers its places from it (`kind` host or sandbox; a sandbox running another project never), and `Control::call_local` turns a `create_agent` by

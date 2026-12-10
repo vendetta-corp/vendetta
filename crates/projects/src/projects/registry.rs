@@ -90,7 +90,7 @@ static PUBLISH: OnceLock<Publish> = OnceLock::new();
 static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
 
 /// How the worker announces a changed record; set once it serves.
-pub(crate) fn install(publish: Publish) {
+pub fn install(publish: Publish) {
     let _ = PUBLISH.set(publish);
 }
 
@@ -110,7 +110,7 @@ use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// The project and checkout of `cwd` on this worker, the record made or the
 /// checkout added when new. Cached for a while per folder.
-pub(crate) fn locate(cwd: &str) -> Located {
+pub fn locate(cwd: &str) -> Located {
     {
         let cache = CACHE
             .lock()
@@ -163,7 +163,7 @@ fn forget_cached() {
 
 /// The path a process's removed working folder had: Linux names it with
 /// " (deleted)" after. None for a folder that is there.
-pub(crate) fn removed(cwd: &str) -> Option<&str> {
+pub fn removed(cwd: &str) -> Option<&str> {
     if Path::new(cwd).exists() {
         return None;
     }
@@ -171,7 +171,7 @@ pub(crate) fn removed(cwd: &str) -> Option<&str> {
 }
 
 /// Whether `cwd` is gone: a removed process folder, or a path no longer there.
-pub(crate) fn gone(cwd: &str) -> bool {
+pub fn gone(cwd: &str) -> bool {
     !cwd.is_empty() && !Path::new(cwd).exists()
 }
 
@@ -332,7 +332,7 @@ fn sandbox_own(id: &str, place: &str) -> bool {
 /// something names it, the sandbox's project taking its name and colour. A
 /// coordinator, which never sees a folder move, files a take-over so. The ids
 /// gone.
-pub(crate) fn taken_over(
+pub fn taken_over(
     records: &mut Vec<ProjectRecord>,
     keeps: &dyn Fn(&ProjectRecord, &ProjectRecord) -> bool,
 ) -> Vec<String> {
@@ -453,7 +453,7 @@ fn free_name(saved: &Saved, id: &str, base: &str) -> String {
 }
 
 /// [`free_name`] among `records`.
-pub(crate) fn free_name_in(records: &[ProjectRecord], id: &str, base: &str) -> String {
+pub fn free_name_in(records: &[ProjectRecord], id: &str, base: &str) -> String {
     let taken = |name: &str| {
         name.eq_ignore_ascii_case(vendetta_protocol::CHATS)
             || records
@@ -580,7 +580,7 @@ fn drop_shadowed(records: &mut [ProjectRecord]) -> bool {
 }
 
 /// Every record, Chats first, after a sweep of gone checkouts.
-pub(crate) fn records() -> Result<Vec<ProjectRecord>> {
+pub fn records() -> Result<Vec<ProjectRecord>> {
     // The places a checkout can be on: this worker and its configured sandboxes.
     let places =
         crate::people::sandboxes::settings(crate::config::running().map(ToOwned::to_owned))
@@ -615,7 +615,7 @@ fn named_elsewhere(id: &str) -> bool {
 /// A record nothing points at: a `local:` project with no checkout left
 /// anywhere, which no place can clone (a `git:` one, or a sandbox project
 /// with its origin, can, so it stays).
-pub(crate) fn unused(record: &ProjectRecord) -> bool {
+pub fn unused(record: &ProjectRecord) -> bool {
     !record.chats
         && record.id.starts_with("local:")
         && record.origin.is_none()
@@ -678,7 +678,7 @@ fn records_in(
     Ok(records)
 }
 
-pub(crate) fn chats_record() -> ProjectRecord {
+pub fn chats_record() -> ProjectRecord {
     ProjectRecord {
         id: CHATS_ID.into(),
         name: vendetta_protocol::CHATS.into(),
@@ -689,7 +689,7 @@ pub(crate) fn chats_record() -> ProjectRecord {
 }
 
 /// What `project_set` changes; each field given is set.
-pub(crate) struct Change<'a> {
+pub struct Change<'a> {
     pub name: Option<&'a str>,
     pub default_place: Option<&'a str>,
 }
@@ -708,7 +708,7 @@ fn set_in(dir: &Path, id: &str, change: &Change) -> Result<ProjectRecord> {
 
 /// Sets `change` on record `id` of `records`, as `project_set` may: the
 /// record as it is now. The coordinator's records take it the same way.
-pub(crate) fn change_in(
+pub fn change_in(
     records: &mut Vec<ProjectRecord>,
     id: &str,
     change: &Change,
@@ -756,11 +756,7 @@ pub(crate) fn change_in(
 /// `place`, a record made for a project new here (by default on `place`),
 /// and every other checkout on `place` forgotten, since the sandbox says
 /// what it has.
-pub(crate) fn merge_place(
-    place: &str,
-    reported: &[ProjectRecord],
-    repo: Option<&str>,
-) -> Result<()> {
+pub fn merge_place(place: &str, reported: &[ProjectRecord], repo: Option<&str>) -> Result<()> {
     if merge_from(
         &vendetta_protocol::state_directory(),
         place,
@@ -891,13 +887,13 @@ fn merge_from(
 
 /// The name of the record `cwd` is in, which its repository's worktrees
 /// share; Chats for a folder in no repository.
-pub(crate) fn shown_name(cwd: &str) -> Option<String> {
+pub fn shown_name(cwd: &str) -> Option<String> {
     name_of(&locate(cwd).id)
 }
 
 /// Each record's name by its id, read again at most every two seconds: what
 /// a sandbox's wrapped entries show as their `project`.
-pub(crate) fn name_of(id: &str) -> Option<String> {
+pub fn name_of(id: &str) -> Option<String> {
     static NAMES: Mutex<Option<(HashMap<String, String>, Instant)>> = Mutex::new(None);
     let mut names = NAMES
         .lock()
@@ -940,14 +936,14 @@ fn check_own_place(place: &str) -> Result<()> {
 }
 
 /// Whether this worker joined a coordinator, which then holds the records.
-pub(crate) fn coordinated() -> bool {
+pub fn coordinated() -> bool {
     crate::base::enrollment::enrolled()
 }
 
 /// Where the records are held. Both keep `projects.json` here and read it;
 /// they differ in who may change a record and who runs a project's declared
 /// agents.
-pub(crate) trait Projects {
+pub trait Projects {
     /// Sets a record's name or default place: the record as it is now.
     fn set(&self, id: &str, change: &Change) -> Result<ProjectRecord>;
     /// Checks a place `project_set` may name.
@@ -961,14 +957,14 @@ pub(crate) trait Projects {
 }
 
 /// A worker alone: the records are its own.
-pub(crate) struct Local;
+pub struct Local;
 
 /// A worker joined to a coordinator, which holds the records: changes go
 /// there, refused `coordinator_unreachable` while it is down.
-pub(crate) struct Coordinated;
+pub struct Coordinated;
 
 /// This worker's store.
-pub(crate) fn store() -> &'static dyn Projects {
+pub fn store() -> &'static dyn Projects {
     if coordinated() { &Coordinated } else { &Local }
 }
 
@@ -1103,7 +1099,7 @@ fn runs_declared_in(saved: &Saved, id: &str, master: Option<&str>) -> bool {
 }
 
 /// The other workers' places, as last synced: none while alone.
-pub(crate) fn fleet_places() -> Vec<WorkerPlace> {
+pub fn fleet_places() -> Vec<WorkerPlace> {
     if !coordinated() {
         return Vec::new();
     }
@@ -1113,7 +1109,7 @@ pub(crate) fn fleet_places() -> Vec<WorkerPlace> {
 }
 
 /// Each project's bindings as the coordinator holds them, by id: none while alone.
-pub(crate) fn bindings() -> serde_json::Map<String, serde_json::Value> {
+pub fn bindings() -> serde_json::Map<String, serde_json::Value> {
     if !coordinated() {
         return serde_json::Map::new();
     }
@@ -1124,7 +1120,7 @@ pub(crate) fn bindings() -> serde_json::Map<String, serde_json::Value> {
 
 /// The workflows each project's file applies, by id, as the coordinator
 /// holds them: none while alone.
-pub(crate) fn shared_workflows() -> BTreeMap<String, Vec<String>> {
+pub fn shared_workflows() -> BTreeMap<String, Vec<String>> {
     if !coordinated() {
         return BTreeMap::new();
     }
@@ -1135,7 +1131,7 @@ pub(crate) fn shared_workflows() -> BTreeMap<String, Vec<String>> {
 
 /// Sends the workflows project `id`'s file applies to the coordinator, and
 /// keeps them as sent.
-pub(crate) fn share_workflows(id: &str, workflows: Vec<String>) -> Result<()> {
+pub fn share_workflows(id: &str, workflows: Vec<String>) -> Result<()> {
     let request = vendetta_protocol::rpc::coordinator::ProjectsWorkflows {
         id: id.into(),
         workflows: workflows.clone(),
@@ -1153,14 +1149,14 @@ pub(crate) fn share_workflows(id: &str, workflows: Vec<String>) -> Result<()> {
 }
 
 /// This worker's name, as the coordinator last said: empty before then.
-pub(crate) fn me() -> String {
+pub fn me() -> String {
     read(&vendetta_protocol::state_directory())
         .map(|saved| saved.me)
         .unwrap_or_default()
 }
 
 /// Sends project `id`'s bindings to the coordinator, and keeps them as sent.
-pub(crate) fn share_bindings(id: &str, agents: Vec<serde_json::Value>) -> Result<()> {
+pub fn share_bindings(id: &str, agents: Vec<serde_json::Value>) -> Result<()> {
     let request = vendetta_protocol::rpc::coordinator::ProjectsBindings {
         id: id.into(),
         agents: agents.clone(),
@@ -1183,12 +1179,12 @@ static WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 
 /// Asks for a sync at the link's next pass: this worker's records changed,
 /// the coordinator's did, or the link came up.
-pub(crate) fn want_sync() {
+pub fn want_sync() {
     WANTED.store(true, std::sync::atomic::Ordering::Release);
 }
 
 /// Whether a sync was asked for since the last time this said so.
-pub(crate) fn sync_wanted() -> bool {
+pub fn sync_wanted() -> bool {
     WANTED.swap(false, std::sync::atomic::Ordering::AcqRel)
 }
 
@@ -1218,9 +1214,7 @@ fn own_places() -> Vec<WorkerPlace> {
 /// Files this worker's records with the coordinator's through `call`, and
 /// keeps what it answers: every record, the other workers' places, and the
 /// project-file trust.
-pub(crate) fn sync(
-    call: &dyn Fn(&str, serde_json::Value) -> Result<serde_json::Value>,
-) -> Result<()> {
+pub fn sync(call: &dyn Fn(&str, serde_json::Value) -> Result<serde_json::Value>) -> Result<()> {
     let dir = vendetta_protocol::state_directory();
     let saved = read(&dir)?;
     let records = saved

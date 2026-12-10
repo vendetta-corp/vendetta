@@ -1,7 +1,7 @@
 //! The worker's side of the scheduler (`crates/scheduler`): what it says of
 //! agents ([`Worker`]), and how a due run reaches one (`dispatch`).
 
-pub(crate) mod dispatch;
+pub mod dispatch;
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -11,7 +11,7 @@ use vendetta_protocol::rpc::coordinator::{COORDINATOR_UNREACHABLE, LEASE_STALE};
 use vendetta_scheduler::{Change, Claimed, Committed, Record, Schedule};
 
 /// The scheduler's view of this Vendetta's agents and harnesses.
-pub(crate) struct Worker;
+pub struct Worker;
 
 impl vendetta_scheduler::Agents for Worker {
     fn knows_harness(&self, provider: &str) -> bool {

@@ -127,7 +127,7 @@ fn asked(slot: &str, payload: Value) -> Value {
 /// Inside a sandbox: the instructions for its agent `key` (its own key, as
 /// this sandbox lists it), as the host composes them; none while the host
 /// does not answer.
-pub(crate) fn instructions(key: &str, role: Option<&str>) -> Instructions {
+pub fn instructions(key: &str, role: Option<&str>) -> Instructions {
     let answer = asked(
         &format!("instructions:{key}:{}", role.unwrap_or_default()),
         json!({"workflows": "instructions", "args": {"key": key, "role": role}}),
@@ -139,7 +139,7 @@ pub(crate) fn instructions(key: &str, role: Option<&str>) -> Instructions {
 
 /// Inside a sandbox: the named role `name` as the host's workflows for its
 /// project declare it, with the workflow's name.
-pub(crate) fn named_role(name: &str) -> Option<(String, NamedRole)> {
+pub fn named_role(name: &str) -> Option<(String, NamedRole)> {
     let answer = asked(
         &format!("role:{name}"),
         json!({"workflows": "role", "args": {"name": name}}),
@@ -148,12 +148,12 @@ pub(crate) fn named_role(name: &str) -> Option<(String, NamedRole)> {
 }
 
 /// Inside a sandbox: the team settings of its project, as the host has them.
-pub(crate) fn team_settings() -> Settings {
+pub fn team_settings() -> Settings {
     serde_json::from_value(asked("team", json!({"workflows": "team"}))).unwrap_or_default()
 }
 
 /// Whether a call the host's link took is a sandbox's workflows ask.
-pub(crate) fn is_ask(payload: &Value) -> bool {
+pub fn is_ask(payload: &Value) -> bool {
     payload.get("workflows").is_some()
 }
 
@@ -190,7 +190,7 @@ fn roles(master: bool, entry: &Value, wrapped: &[String]) -> Vec<Role> {
 /// On the host: a sandbox's ask, answered from this worker's workflows for
 /// the agent it names, found in the sandbox's listing; nothing else the
 /// sandbox says is taken.
-pub(crate) fn serve(link: &Link, payload: &Value) -> Result<Value> {
+pub fn serve(link: &Link, payload: &Value) -> Result<Value> {
     let sandbox = &link.sandbox;
     match payload["workflows"].as_str() {
         Some("team") => {

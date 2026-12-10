@@ -7,7 +7,7 @@
 use super::Configured;
 use super::manifest::{self, Workflow};
 use super::store::{self, Record};
-pub(crate) use crate::base::settings::workflows::DEFAULT;
+pub use crate::base::settings::workflows::DEFAULT;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -36,11 +36,11 @@ pub fn builtin() -> Workflow {
     manifest::from_files(&[
         (
             manifest::FILE.to_owned(),
-            include_str!("../../workflows/default/vendetta-workflow.toml").to_owned(),
+            include_str!("../../../../workflows/default/vendetta-workflow.toml").to_owned(),
         ),
         (
             "manager.md".to_owned(),
-            include_str!("../../workflows/default/manager.md").to_owned(),
+            include_str!("../../../../workflows/default/manager.md").to_owned(),
         ),
     ])
     .expect("the default workflow reads")
@@ -216,7 +216,7 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 }
 
 /// Takes `[workflows]` at start and on each config reload, reading each.
-pub(crate) fn configure(workflows: &BTreeMap<String, Configured>) {
+pub fn configure(workflows: &BTreeMap<String, Configured>) {
     let default = Configured::default();
     let loaded: Vec<Loaded> =
         std::iter::once((DEFAULT, workflows.get(DEFAULT).unwrap_or(&default)))
@@ -236,7 +236,7 @@ pub(crate) fn configure(workflows: &BTreeMap<String, Configured>) {
 
 /// Reads every workflow again, as after an install the config has not yet
 /// reloaded: `configured` is what was just written.
-pub(crate) fn refresh(name: &str, configured: Option<&Configured>) {
+pub fn refresh(name: &str, configured: Option<&Configured>) {
     let mut workflows = with(|state| state.configured.clone());
     match configured {
         Some(table) => {
@@ -251,7 +251,7 @@ pub(crate) fn refresh(name: &str, configured: Option<&Configured>) {
 
 /// Takes the workflows the trusted project files name, by project, as the
 /// reconciler applied them; each pass, kept only when changed.
-pub(crate) fn set_project_files(files: HashMap<String, Vec<String>>) {
+pub fn set_project_files(files: HashMap<String, Vec<String>>) {
     with(|state| {
         if state.files != files {
             state.files = files;
@@ -265,12 +265,12 @@ fn named_in(project: &str) -> Vec<String> {
 }
 
 /// Whether the owner's config has a workflow `name`.
-pub(crate) fn known(name: &str) -> bool {
+pub fn known(name: &str) -> bool {
     name == DEFAULT || with(|state| state.configured.contains_key(name))
 }
 
 /// Every configured workflow, local folders read again once stale.
-pub(crate) fn loaded() -> Arc<Vec<Loaded>> {
+pub fn loaded() -> Arc<Vec<Loaded>> {
     let current = with(|state| state.loaded.clone());
     if !current
         .iter()
@@ -309,7 +309,7 @@ fn applied<'a>(loaded: &'a [Loaded], project: &str, named: &[String]) -> Vec<&'a
 }
 
 /// What a workflow declares for a project: its agents and schedules.
-pub(crate) struct Declares {
+pub struct Declares {
     pub name: String,
     pub agents: crate::projects::file::Tables,
     pub schedules: crate::projects::file::Tables,
@@ -317,7 +317,7 @@ pub(crate) struct Declares {
 
 /// The agents and schedules of the workflows that apply in a project known
 /// as any of `projects`, whose file names `named`, in order.
-pub(crate) fn declares(projects: &[&str], named: &[String]) -> Vec<Declares> {
+pub fn declares(projects: &[&str], named: &[String]) -> Vec<Declares> {
     let loaded = loaded();
     let mut found: Vec<Declares> = Vec::new();
     for project in projects {
@@ -343,7 +343,7 @@ pub(crate) fn declares(projects: &[&str], named: &[String]) -> Vec<Declares> {
 
 /// What every configured workflow is, as read: a change to one is a reason
 /// to apply the project files again.
-pub(crate) fn digests() -> Vec<(String, String)> {
+pub fn digests() -> Vec<(String, String)> {
     loaded()
         .iter()
         .map(|loaded| {
@@ -475,7 +475,7 @@ fn apply_manager(settings: &mut Settings, manager: &Manager, from: &str) {
 
 /// What applies in `project` to an agent of `roles`: its text, its digest,
 /// and the team settings.
-pub(crate) fn effective(project: &str, roles: &[Role], named: &[String]) -> Effective {
+pub fn effective(project: &str, roles: &[Role], named: &[String]) -> Effective {
     let loaded = loaded();
     let applied = applied(&loaded, project, &named_in(project));
     let sections: Vec<Section> = applied
@@ -539,7 +539,7 @@ fn compose(applied: &[&Loaded], sections: &[Section], roles: &[Role]) -> String 
 }
 
 /// The team settings that apply in `project`.
-pub(crate) fn team_settings(project: &str) -> Settings {
+pub fn team_settings(project: &str) -> Settings {
     if crate::people::sandboxes::inside::inside() {
         return super::host::team_settings();
     }
@@ -549,7 +549,7 @@ pub(crate) fn team_settings(project: &str) -> Settings {
 
 /// The named role `name` as the first workflow applying in `project` that
 /// has it declares it, with that workflow's name.
-pub(crate) fn named_role(
+pub fn named_role(
     project: &str,
     name: &str,
 ) -> Option<(String, vendetta_protocol::rpc::workflows::NamedRole)> {
@@ -569,7 +569,7 @@ pub(crate) fn named_role(
 
 /// The projects some enabled workflow names or skips, or whose file names
 /// workflows: only theirs can differ from what every project reads.
-pub(crate) fn scoped_projects() -> std::collections::BTreeSet<String> {
+pub fn scoped_projects() -> std::collections::BTreeSet<String> {
     let mut projects = scoped(&loaded());
     projects.extend(with(|state| {
         state
@@ -599,7 +599,7 @@ fn scoped(loaded: &[Loaded]) -> std::collections::BTreeSet<String> {
 }
 
 /// Every configured workflow as the apps and `vendetta workflow list` show it.
-pub(crate) fn entries() -> Vec<WorkflowEntry> {
+pub fn entries() -> Vec<WorkflowEntry> {
     loaded().iter().map(Loaded::entry).collect()
 }
 

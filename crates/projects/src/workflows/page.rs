@@ -948,7 +948,7 @@ mod tests {
     fn the_apps_fixture_is_current() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/web/mock/fixtures/workflows-page.json"
+            "/../../web/mock/fixtures/workflows-page.json"
         );
         let built = serde_json::to_string_pretty(&page(&sample())).unwrap() + "\n";
         if std::env::var_os("UPDATE_FIXTURES").is_some() {

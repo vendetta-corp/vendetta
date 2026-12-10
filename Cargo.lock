@@ -4117,6 +4117,7 @@ dependencies = [
  "vendetta-omp-records",
  "vendetta-people",
  "vendetta-plugins",
+ "vendetta-projects",
  "vendetta-protocol",
  "vendetta-provision",
  "vendetta-scheduler",
@@ -4738,6 +4739,30 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "vendetta-kit",
  "vendetta-protocol",
+]
+
+[[package]]
+name = "vendetta-projects"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-agents",
+ "vendetta-app-wire",
+ "vendetta-base",
+ "vendetta-harness",
+ "vendetta-people",
+ "vendetta-plugins",
+ "vendetta-protocol",
+ "vendetta-provision",
+ "vendetta-scheduler",
+ "vendetta-ui-common",
 ]
 
 [[package]]

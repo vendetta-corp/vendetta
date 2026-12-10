@@ -82,7 +82,7 @@ sub_managers = true              # may start sub-managers
 Shared with plugins: `Source` parsing and fetch, bounded commands, staging and its sweep,
 config text edits (`config.rs`), and the index. The git half of `install::review` moves to
 `crates/base/src/install/fetch.rs` (fetch a source to staging, return the commit); plugins and
-workflows both call it. Workflows add `src/workflows/` (manifest, store, resolve, page,
+workflows both call it. Workflows add `crates/projects/src/workflows/` (manifest, store, resolve, page,
 CLI).
 
 - **Review** (`vendetta workflow review SOURCE [--ref REF]`, the page's Review): fetch,
@@ -280,7 +280,7 @@ and the general manager merging. The format expresses it so:
 
 ## Phase 2 plan
 
-1. `fetch.rs` out of the plugin installer; `src/workflows/` manifest, store, CLI; official
+1. `fetch.rs` out of the plugin installer; `crates/projects/src/workflows/` manifest, store, CLI; official
    `workflows/default/`; `agent_instructions`; `config check` for the tables.
 2. Stacking and settings resolution into `team_choice`, create's default harness,
    `max_members`, `remind_after`; manager prompt moved; `[harnesses.P] team` removed.

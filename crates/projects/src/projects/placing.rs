@@ -26,7 +26,7 @@ const MAX_SUBDIR: usize = 512;
 
 /// What a launch of a project on a place does.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Decision {
+pub enum Decision {
     /// Starts in this checkout: on the host under the project's name, in a
     /// sandbox under the sandbox's.
     Run {
@@ -44,7 +44,7 @@ pub(crate) enum Decision {
 /// `[sandboxes]` with its sandbox projects, this worker's tags, the
 /// sandboxes' links, and, when asked, the git hosts
 /// sandboxes reach and each record's clone URL.
-pub(crate) struct Known {
+pub struct Known {
     settings: Result<crate::people::sandboxes::Settings, String>,
     sandboxes: Vec<String>,
     worker_tags: Vec<String>,
@@ -56,7 +56,7 @@ pub(crate) struct Known {
 }
 
 impl Known {
-    pub(crate) fn read() -> Self {
+    pub fn read() -> Self {
         let settings =
             crate::people::sandboxes::settings(crate::config::running().map(ToOwned::to_owned))
                 .map_err(|error| format!("{error:#}"));
@@ -168,7 +168,7 @@ fn present<'a>(record: &'a ProjectRecord, place: &str) -> Option<&'a str> {
 
 /// The URL a clone of the project comes from: a host checkout's origin as it
 /// is written, else the id's, over https.
-pub(crate) fn clone_url(record: &ProjectRecord) -> Option<String> {
+pub fn clone_url(record: &ProjectRecord) -> Option<String> {
     let Some(normalized) = record.id.strip_prefix("git:") else {
         // A sandbox project's, which its sandbox is made from.
         return record.origin.clone();
@@ -214,7 +214,7 @@ fn refused(code: &str, why: impl std::fmt::Display) -> anyhow::Error {
 
 /// What launching `record` on `place` does, from what is known now: nothing
 /// is run, so it serves listings as well as launches.
-pub(crate) fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Result<Decision> {
+pub fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Result<Decision> {
     ensure!(
         !record.chats,
         "Chats has no checkouts: start a chat without a project"
@@ -309,7 +309,7 @@ pub(crate) fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Resu
 }
 
 /// Every place `record` could start on, as `list_projects` offers them.
-pub(crate) fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> {
+pub fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> {
     let sandboxes = &known.sandboxes;
     let (worker_tags, listed) = (&known.worker_tags, &known.links);
     let mut names: Vec<String> = vec![HOST.into()];
@@ -421,7 +421,7 @@ fn reachable(url: &str) -> Result<()> {
 }
 
 /// What a launch by record became.
-pub(crate) enum Placed {
+pub enum Placed {
     /// The launch, now naming its checkout: `cwd`, and `project` as its
     /// session; `extra` goes into a check's answer.
     Launch { args: Value, extra: Value },
@@ -431,7 +431,7 @@ pub(crate) enum Placed {
 
 /// A `create_agent` with `project_id` or `place`, made a launch in a
 /// checkout, a clone job, or a refusal. One with neither is left as it is.
-pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
+pub fn place_launch(mut args: Value) -> Result<Placed> {
     let id = args["project_id"].as_str().unwrap_or_default().to_owned();
     let place = args["place"].as_str().map(str::to_owned);
     let sub = subdir(args["subdir"].as_str())?.map(str::to_owned);

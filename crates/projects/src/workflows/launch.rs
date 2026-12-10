@@ -17,7 +17,7 @@ static CARRIED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
 /// `roles`, with the base role of the named role `named` added, when a
 /// workflow applying in `project` declares it.
-pub(crate) fn with_base(project: &str, mut roles: Vec<Role>, named: Option<&str>) -> Vec<Role> {
+pub fn with_base(project: &str, mut roles: Vec<Role>, named: Option<&str>) -> Vec<Role> {
     let Some((_, role)) = named.and_then(|name| resolve::named_role(project, name)) else {
         return roles;
     };
@@ -32,7 +32,7 @@ pub(crate) fn with_base(project: &str, mut roles: Vec<Role>, named: Option<&str>
 
 /// The roles of the conversation `key` by its teams alone: the Master is
 /// never launched this way.
-pub(crate) fn roles_of(key: &str) -> Vec<Role> {
+pub fn roles_of(key: &str) -> Vec<Role> {
     let teams = crate::agents::teams::current();
     let mut roles = Vec::new();
     if teams.is_manager(key) {
@@ -50,7 +50,7 @@ pub(crate) fn roles_of(key: &str) -> Vec<Role> {
 /// The arguments that give `provider`'s new process in `project` its
 /// workflows for `roles` and `named`, and their digest; none when it takes
 /// none at launch, none apply, or they are too long for one.
-pub(crate) fn arguments(
+pub fn arguments(
     provider: &str,
     project: &str,
     roles: &[Role],
@@ -72,7 +72,7 @@ pub(crate) fn arguments(
 }
 
 /// Notes that `key`'s launch carried text with `digest`.
-pub(crate) fn carried(key: &str, digest: &str) {
+pub fn carried(key: &str, digest: &str) {
     let mut carried = CARRIED.lock().unwrap_or_else(|poison| poison.into_inner());
     carried.retain(|(held, _)| held != key);
     if carried.len() >= 512 {
@@ -82,7 +82,7 @@ pub(crate) fn carried(key: &str, digest: &str) {
 }
 
 /// Whether a launch of any of `keys` carried text with `digest`.
-pub(crate) fn has(keys: &[&str], digest: &str) -> bool {
+pub fn has(keys: &[&str], digest: &str) -> bool {
     let carried = CARRIED.lock().unwrap_or_else(|poison| poison.into_inner());
     carried
         .iter()

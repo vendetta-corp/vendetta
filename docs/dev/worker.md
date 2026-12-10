@@ -34,7 +34,7 @@ The worker (`src/worker/`), its control socket (`src/control/server.rs`), plugin
   captures as Master schedules with a `guard` (`hub.rs`: binding, reconciliation, delivery, acknowledgement,
   and `run_status`/`run_receipt` by schedule id), and `tasks` raised when the vault changes; `gate.rs` skips a pass, and reuses the projection, while what the hub
   reads is unchanged, for at most a minute, since each adapter call starts the hub's program. The core's part is
-  `src/scheduling/dispatch.rs`'s `master`/`guard` and its `[vendetta-schedule ID]` run marker. The core and clients
+  `scheduling::dispatch`'s `master`/`guard` and its `[vendetta-schedule ID]` run marker. The core and clients
   name no task plugin: they find the `tasks` service in `services {}`.
 - `install.sh`: binary, config, integrations. `src/plugins/install/`: plugin-install.md.
 

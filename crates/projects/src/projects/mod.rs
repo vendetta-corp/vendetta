@@ -4,12 +4,12 @@
 //! repository a folder is in (`identity`), where a project's agent starts
 //! (`placing`), and where a declared agent runs (`placement`).
 
-pub(crate) mod branch;
-pub(crate) mod colors;
-pub(crate) mod file;
-pub(crate) mod handle;
-pub(crate) use crate::base::project_identity as identity;
-pub(crate) mod placement;
-pub(crate) mod placing;
-pub(crate) mod reconcile;
-pub(crate) mod registry;
+pub mod branch;
+pub mod colors;
+pub mod file;
+pub mod handle;
+pub use crate::base::project_identity as identity;
+pub mod placement;
+pub mod placing;
+pub mod reconcile;
+pub mod registry;

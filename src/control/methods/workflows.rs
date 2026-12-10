@@ -1,5 +1,5 @@
 //! Workflows: list, review, install, update, remove, and the owner's
-//! settings (`src/workflows/`), and what an agent's instructions are.
+//! settings (`crates/projects/src/workflows/`), and what an agent's instructions are.
 
 use super::*;
 use crate::plugins::install::source::Source;

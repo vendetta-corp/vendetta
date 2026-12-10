@@ -37,7 +37,7 @@ struct Saved {
 /// The name a project another person shares is kept under: apart from a
 /// same-named project of the owner's, and from anyone else's. A NUL is in no
 /// project name.
-pub(crate) fn shared_project(person: &str, project: &str) -> String {
+pub fn shared_project(person: &str, project: &str) -> String {
     format!("{project}\0{person}")
 }
 
@@ -99,7 +99,7 @@ fn prune(saved: &mut Saved, live: &[String]) -> bool {
 
 /// Gives any project another of the colours, kept from then on, whether or
 /// not it is listed now.
-pub(crate) fn recolor(project: &str, color: u32, now_ms: i64) -> Result<()> {
+pub fn recolor(project: &str, color: u32, now_ms: i64) -> Result<()> {
     ensure!(
         COLORS.contains(&color),
         "A project color is 0 to {}",
@@ -138,10 +138,7 @@ fn set_color(saved: &mut Saved, project: &str, color: u32, now_ms: i64) -> bool 
 
 /// Every kept project colour, after giving each of `projects` without one
 /// its own: `{project, person?, color}`.
-pub(crate) fn colors(
-    projects: &[String],
-    now_ms: i64,
-) -> Result<Vec<vendetta_app_wire::ProjectColor>> {
+pub fn colors(projects: &[String], now_ms: i64) -> Result<Vec<vendetta_app_wire::ProjectColor>> {
     let saved = update(|saved| color(saved, projects, now_ms))?;
     Ok(saved
         .projects
@@ -160,7 +157,7 @@ pub(crate) fn colors(
 /// Keeps the folder each of `found`'s projects, by name, was last seen in:
 /// one new to the list gets its colour too. A shared project, or a folder
 /// that is not an absolute path, is not kept.
-pub(crate) fn remember(found: &[(String, String)], now_ms: i64) -> Result<()> {
+pub fn remember(found: &[(String, String)], now_ms: i64) -> Result<()> {
     update(|saved| learn(saved, found, now_ms))?;
     Ok(())
 }
@@ -190,7 +187,7 @@ fn learn(saved: &mut Saved, found: &[(String, String)], now_ms: i64) -> bool {
 }
 
 /// Every kept project's folder, by name: the owner's own projects only.
-pub(crate) fn folders() -> Result<Vec<(String, String)>> {
+pub fn folders() -> Result<Vec<(String, String)>> {
     Ok(known(&update(|_| false)?))
 }
 
