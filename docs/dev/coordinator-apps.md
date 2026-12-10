@@ -119,5 +119,7 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `python3 tests/coordinator_apps.py` (the coordinator's own app, a device, and a stand-in push service).
 `python3 tests/coordinator_webhooks.py` (the coordinator's webhooks running a schedule on its worker, and a worker's own).

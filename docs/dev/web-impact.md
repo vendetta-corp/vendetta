@@ -1,6 +1,6 @@
 # Web e2e impact
 
-`tests/run.py --changed` (the gate) runs at most ten of the e2e specs that ran what changed, on Chrome, from the impact map
+`tests/run.py --tier deploy --changed BASE` (Deploy) runs at most ten of the e2e specs that ran what changed, on Chrome, from the impact map
 `web/e2e/impact.jsonl`: per spec, the declarations of `web/src` and `web/mock` its tests ran
 (V8 coverage in Chrome; the mock marks its functions, routes, and request cases under
 `mock/impact.ts`), down to a class's members and the functions inside a declaration.

@@ -84,6 +84,8 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `cargo nextest run -p vendetta workflows team_choice relay plugins::install`,
 `python3 tests/workflows.py` (owned worker, a local repository: review, install, a live
 folder, stacking, settings, the owner's text and params, scope, reload, update, remove),

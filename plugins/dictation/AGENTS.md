@@ -33,6 +33,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 Dictation or transcription changes also run `python3 tests/dictation.py`, which has an
 owned worker supervise the real plugin, records an owned PipeWire loopback source,
 logs a scripted frontend, and prompts fixture agents on an owned tmux server through an

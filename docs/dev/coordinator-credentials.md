@@ -51,5 +51,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `python3 tests/coordinator_credentials.py`: sealed sync on owned workers, fixture values only.
 `python3 tests/coordinator_claude.py`: the Claude login synced, on synthetic credentials and stand-in `claude`s.

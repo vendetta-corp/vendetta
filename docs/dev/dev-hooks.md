@@ -49,6 +49,8 @@ One checker, `scripts/dev-hooks/check.py`, holds the rules; each harness calls i
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `python3 tests/scrub_hooks.py` checks the scrub hooks on owned repositories with stand-in
 rules; `python3 tests/dev_hooks.py` checks the rules on synthetic input and owned repositories;
 `python3 tests/claude_dev_hooks.py` under real Claude Code with the hooks copied into an owned

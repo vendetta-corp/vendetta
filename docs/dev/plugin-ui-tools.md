@@ -54,5 +54,7 @@ The apps' mocks draw samples the builder writes (`samples` in `src/tools/page.rs
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `python3 tests/tools_pages.py` (the real pages on an owned worker), `ios/scripts/isim-tools.sh`,
 `cd web && bun run e2e e2e/tools.spec.ts`, and `cargo test -p vendetta-tui the_mcp_gateway`.

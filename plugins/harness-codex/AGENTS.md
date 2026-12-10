@@ -23,4 +23,6 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `cargo test -p vendetta-harness-codex`; `tests/harness_transcripts.py` and `tests/transcript_status.py`, and `tests/codex_unblock.py` (a stand-in Codex) with the real plugin under an owned worker.

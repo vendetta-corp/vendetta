@@ -86,7 +86,7 @@ The root `AGENTS.md` lists behaviour no change may break. In short:
 python3 tests/run.py --changed main          # what the diff from main needs
 python3 tests/run.py PATH...                 # what changing these files needs
 python3 tests/run.py --changed main --run    # run them
-python3 tests/run.py --tier real --run       # real harnesses, containers, VMs: once a deploy round
+python3 tests/run.py --tier deploy --run     # integration tests, web e2e, containers, VMs: once a deploy round
 python3 tests/run.py --tier nightly --run    # everything, nightly
 python3 tests/run.py --check                 # the map covers every test, and its globs match files
 ```
@@ -94,23 +94,22 @@ python3 tests/run.py --check                 # the map covers every test, and it
 `--changed` counts committed, staged, unstaged, and untracked changes. The output names what to build first, then each check and the files that call for it:
 
 ```text
-First:
-  cargo build --profile itest --locked
 Checks:
-  cargo fmt --all --check
+  rustfmt --check --edition 2024 plugins/dashboard/src/page.rs
+      runs: 1 changed files
       for: plugins/dashboard/src/page.rs
-  python3 tests/plugin_ui.py
-      Plugin UI end to end: an owned worker running the real messaging and
+  tests/rust-tests -p vendetta-dashboard
+      runs: 1 packages: 1 changed and their direct dependents
       for: plugins/dashboard/src/page.rs
 ```
 
-Each check has a tier. A change runs the gate: quick checks, at most about five for any one file, with Podman, VMs, and the iOS simulator left out. The real tier holds real harnesses, containers, VMs, and the desktop; nightly runs everything.
+Each check has a tier. A change runs the gate, about a minute: rustfmt on the changed files, clippy and unit tests of the changed crates and those depending on them directly, the web app's type check and related unit tests, and the docs' size caps. Deploy runs the rest once a round: integration tests with real workers, the web end-to-end tests, containers, VMs, and the desktop. Nightly runs everything.
 
 `--run` runs the `before` commands, then each check through `tests/slot`, and goes on past failures. It reruns each failure once, alone, and exits nonzero if one fails again; one that passes is reported as a flake.
 
 - **While you work**, test only what you touch: `tests/slot cargo check -p CRATE`, `tests/slot cargo nextest run -p CRATE NAME`, and the integration test you change, `tests/slot --integration python3 tests/X.py`.
 - **Before you report or merge**, run `python3 tests/run.py --changed main --run` once. A flake it reports is to report, no reason to rerun everything.
-- **Never** run `--tier real`, `--tier nightly`, or the whole suite for one change.
+- **Never** run `--tier deploy`, `--tier nightly`, or the whole suite for one change.
 
 Some checks name what the host must have, such as a provider's CLI, Chrome, or Podman. A check with no paths in the map is run by hand.
 

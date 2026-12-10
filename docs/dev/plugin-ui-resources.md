@@ -106,6 +106,8 @@ the chooser's tests draw them.
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `cargo nextest run -p vendetta-resources -p vendetta-dashboard -p vendetta-provision-docker`,
 `python3 tests/resources.py` (owned worker, a fixture agent in its scope, an owned
 coordinator with three workers), `python3 tests/sandboxes.py` (`sandbox_stats` on an owned

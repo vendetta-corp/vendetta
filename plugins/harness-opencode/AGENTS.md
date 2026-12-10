@@ -20,5 +20,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `bun test tests/opencode.test.ts` (after `bun install --frozen-lockfile --ignore-scripts`)
 for the plugin; `cargo test -p vendetta-harness-opencode` for conformance, resume, `install`, and `blocker`; live, `tests/opencode_unblock.py`.

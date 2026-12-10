@@ -47,6 +47,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 Git proxy changes also run `python3 tests/git_proxy.py`, which has an owned worker supervise the
 real plugin, without the Claude proxy, on a synthetic token command and a loopback stand-in git
 host (`git http-backend` behind a Basic login check): real git clones, lists, and pushes through a

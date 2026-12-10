@@ -26,6 +26,8 @@
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `cargo nextest run -p vendetta-scopes`, and `python3 tests/agent_scopes.py`: an owned worker
 on an owned tmux server starts a fixture agent with the plugin on: the agent and its `setsid`
 daemons in one scope with the limits, launched as they were, and the scope stopped with

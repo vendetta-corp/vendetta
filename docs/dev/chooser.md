@@ -123,10 +123,12 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 Flows are tested in process: `App` drawn into `TestBackend`, keys through `keys::event`,
 and a scripted worker (`server::fake::Worker`, the real wire) whose recorded calls the
 tests assert; flows ending in a worker call go in `ui/flow_tests.rs`. Of the tmux tests,
-`tests/tmux_smoke.py` runs in the real tier, most others nightly.
+`tests/tmux_smoke.py` and most tmux tests run at Deploy, others nightly.
 
 For navigation, input, or rendering, build with `cargo build --profile itest --locked`
 and run `python3 tests/tmux_smoke.py`; preview changes `tests/tmux_preview.py`

@@ -46,6 +46,8 @@ These rules are the owner's (2026-11-28): change them only when asked.
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `python3 tests/update.py`: owned installs (`VENDETTA_INSTALL_PREFIX`) and an owned worker and
 scheduler: publish, refusals, apply with restarts, and a release that never becomes healthy
 rolled back. `install.sh` or `binaries.txt` changes also run `python3 tests/install_binary.py`.

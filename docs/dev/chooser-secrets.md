@@ -52,6 +52,8 @@ These are the owner's rules.
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `cargo test -p vendetta-tui` (the card, its keys and hold, the requests page, and the
 Settings tab with a page shaped as the worker's Secrets page), and the chooser's own
 checks ([Chooser](chooser.md#validation)).

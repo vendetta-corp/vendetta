@@ -70,6 +70,8 @@ These rules are the owner's: change them only when asked, and add new ones here.
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 The tmux tests give each fixture project its own `git init` folder and start other
 sessions outside every repository: a session in this checkout would join its record.
 `python3 tests/tmux_jump.py`: the snapshot drawn before the worker's first read

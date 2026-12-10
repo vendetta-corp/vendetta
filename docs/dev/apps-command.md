@@ -9,6 +9,8 @@ Command mode in the app plugin, the web client, and the iOS app ([Apps](apps.md)
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 Command mode changes also run `python3 tests/command_app.py`, which pairs two devices with
 the real plugin on an owned worker: topics carry their conversation hash, `transcribe`
 answers the words alone, the marker and looking-at title reach a fixture Master,

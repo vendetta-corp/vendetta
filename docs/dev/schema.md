@@ -25,6 +25,8 @@ The control socket's and the app protocol's machine-readable schemas (`vendetta 
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 Method changes, and edits to `docs/protocol.md` or `docs/app-protocol.md`, run the schema
 checks (`tests/map.toml`): `src/control/methods/schema_tests.rs` fails while a method the
 worker serves (its tables, the server's arms, the people and sandbox routes) is missing from
