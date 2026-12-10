@@ -651,7 +651,8 @@ def main():
 
     def builds():
         for name in befores:
-            ok = run(config['before'][name], integration=False, timings=timings) == 0
+            # Installs build nothing: no slot to wait for.
+            ok = run(config['before'][name], integration=False, timings=timings, light=name in LIGHT_BEFORE) == 0
             if not ok:
                 failed.append(config['before'][name])
             with wake:
