@@ -76,13 +76,14 @@ pub(crate) fn merged(
     *local != before
 }
 
-/// Merges `given` into the app's devices in `directory`, under its lock.
+/// Merges `given` into the app's devices in `directory`, under its lock,
+/// dropping those `revoked`, which it calls under the lock too.
 /// Says whether they changed.
 /// With `coordinator` given, the coordinator's web push key is set too.
 pub(crate) fn merge_into(
     directory: &Path,
     given: &[Value],
-    revoked: impl FnOnce() -> Vec<String>,
+    revoked: impl FnOnce() -> Result<Vec<String>>,
     merge: Merge,
     coordinator: Option<Option<&str>>,
 ) -> Result<bool> {
@@ -102,7 +103,7 @@ pub(crate) fn merge_into(
     let mut file = read(directory);
     let mut devices = file["devices"].as_array().cloned().unwrap_or_default();
     // Read under the lock, which a revoke takes too: never one step behind it.
-    let revoked = revoked();
+    let revoked = revoked()?;
     let revoked: HashSet<&str> = revoked.iter().map(String::as_str).collect();
     let mut changed = merged(&mut devices, given, &revoked, merge);
     if let Some(key) = coordinator
@@ -161,7 +162,7 @@ pub(crate) fn take(devices: &Value, revoked: &[String], key: Option<String>) -> 
     merge_into(
         &vendetta_protocol::notifications_directory(),
         given,
-        || revoked.to_vec(),
+        || Ok(revoked.to_vec()),
         Merge {
             add: true,
             ties: false,

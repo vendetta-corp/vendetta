@@ -113,7 +113,9 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
   directly on a worker reach the coordinator. A device registering a push token, a web
   push subscription, or Live Activities counts as seen then (`last_seen_ms`, in the app's
   `handle.rs`), so its new tokens win on the other side too. Only `coordinator revoke` removes a device:
-  its digest joins the revoked list each `devices` line carries, and every worker drops it.
+  it adds the digest to the revoked list and drops the device in one step under the app's device lock,
+  which a worker's report merges under too. Each `devices` line carries the revoked list, and
+  every worker drops it.
 
 ## Validation
 
