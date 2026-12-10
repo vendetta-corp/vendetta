@@ -87,7 +87,10 @@ toml.workspace = true
 
 [dev-dependencies]
 vendetta-layers-testing = { path = "crates/layers-testing" }
-vendetta-provision = { path = "crates/provision" }
+# World's in-process sandboxes and coordinator (`docs/dev/instances.md`).
+vendetta-provision = { path = "crates/provision", features = ["test-hooks"] }
+vendetta-people = { path = "crates/people", features = ["test-hooks"] }
+vendetta-coordinator = { path = "crates/coordinator", features = ["test-hooks"] }
 tempfile.workspace = true
 
 # Debug builds and tests keep file:line backtraces and no more: full debug info makes every

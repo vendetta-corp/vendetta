@@ -656,6 +656,7 @@ impl Runtime {
     }
 
     /// The reporter as one stream, from an in-process provisioner.
+    #[cfg(feature = "test-hooks")]
     pub(crate) fn reporter_stream(
         &self,
         container: &str,

@@ -91,20 +91,10 @@ pub enum FromSandbox {
 
 type Out = Arc<Mutex<Box<dyn Write + Send>>>;
 
-/// How a reporter reaches its worker: its control socket's path, or a
-/// connection the worker in this process serves as its reporter's.
-type Connect = Box<dyn Fn() -> std::io::Result<UnixStream> + Send + Sync>;
-
-vendetta_instance::instance_local! {
-    /// The worker of this process's connections for a reporter here, which
-    /// only a test runs in the worker's process.
-    static HERE: Mutex<Option<Arc<Connect>>> = Mutex::new(None);
-}
-
-/// Has a reporter in this instance reach its worker through `connect`.
-pub fn serve_here(connect: Connect) {
-    *HERE.lock().unwrap() = Some(Arc::new(connect));
-}
+/// How a reporter reaches its worker: its control socket's path, or, for
+/// a test's reporter in the worker's process, a connection that worker
+/// serves as its reporter's.
+pub type Connect = Box<dyn Fn() -> std::io::Result<UnixStream> + Send + Sync>;
 
 fn send(out: &Out, line: &[u8]) {
     let mut out = out.lock().unwrap();
@@ -203,22 +193,32 @@ pub fn run() -> Result<()> {
     unsafe {
         libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0)
     };
-    serve(std::io::stdin().lock(), Box::new(std::io::stdout()))?;
+    let socket = vendetta_protocol::socket_path()?;
+    serve(
+        std::io::stdin().lock(),
+        Box::new(std::io::stdout()),
+        Box::new(move || UnixStream::connect(&socket)),
+    )?;
     // The host is gone: end every connection with this process.
     std::process::exit(0);
 }
 
+/// A test's reporter in this process, on `input` and `output`, reaching
+/// its worker through `connect`.
+#[cfg(feature = "test-hooks")]
+pub fn serve_with(
+    input: impl std::io::Read,
+    output: Box<dyn Write + Send>,
+    connect: Connect,
+) -> Result<()> {
+    serve(input, output, connect)
+}
+
 /// The reporter on `input` and `output`, until the host ends `input`.
-pub fn serve(input: impl std::io::Read, output: Box<dyn Write + Send>) -> Result<()> {
+fn serve(input: impl std::io::Read, output: Box<dyn Write + Send>, connect: Connect) -> Result<()> {
     let sandbox =
         vendetta_instance::var(INSIDE_ENV).context("sandbox-report runs only in a sandbox")?;
-    let connect: Arc<Connect> = match HERE.lock().unwrap().clone() {
-        Some(connect) => connect,
-        None => {
-            let socket = vendetta_protocol::socket_path()?;
-            Arc::new(Box::new(move || UnixStream::connect(&socket)))
-        }
-    };
+    let connect: Arc<Connect> = Arc::new(connect);
     // The worker may still be starting.
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while connect().is_err() {

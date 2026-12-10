@@ -1086,6 +1086,7 @@ pub(crate) fn installed_exe() -> Result<PathBuf> {
     )
 }
 
+#[cfg(feature = "test-hooks")]
 vendetta_instance::instance_local! {
     /// A test's install, which has no build context: its images' hash.
     static INSTALL_HASH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -1093,6 +1094,7 @@ vendetta_instance::instance_local! {
 
 /// Judges this instance's images by `hash`, as its install's build context's:
 /// for a test, whose binary is no install.
+#[cfg(feature = "test-hooks")]
 pub fn install_as(hash: &str) {
     *INSTALL_HASH.lock().unwrap() = Some(hash.to_owned());
 }
@@ -1100,6 +1102,7 @@ pub fn install_as(hash: &str) {
 /// The hash of this install's build context for `target`, read again only
 /// when its binaries change: a worker asks on every listing.
 fn install_hash(target: Target) -> Result<String> {
+    #[cfg(feature = "test-hooks")]
     if let Some(hash) = INSTALL_HASH.lock().unwrap().clone() {
         return Ok(hash);
     }

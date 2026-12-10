@@ -5,6 +5,11 @@ edition = "2024"
 description = "What a sandbox provisioner provides to Vendetta, and how the core calls one"
 license = "AGPL-3.0-only"
 
+[features]
+# What tests in another crate run in their own process (an in-process
+# provisioner): enabled only by dev-dependencies.
+test-hooks = []
+
 [dependencies]
 vendetta-instance = { path = "../instance" }
 anyhow.workspace = true

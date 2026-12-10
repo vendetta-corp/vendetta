@@ -431,6 +431,9 @@ impl Boxes {
         let worker = self
             .worker(name)
             .with_context(|| format!("{name} is not running"))?;
+        let connect = worker
+            .run(crate::control::server::reporter_connect)
+            .with_context(|| format!("{name}'s worker does not serve"))?;
         let (near, far) = UnixStream::pair()?;
         let output = far.try_clone()?;
         if let Some(running) = self
@@ -447,9 +450,11 @@ impl Boxes {
             vendetta_instance::Builder::new()
                 .name(format!("reporter {name}"))
                 .spawn(move || {
-                    if let Err(error) =
-                        vendetta_people::people::sandboxes::report::serve(far, Box::new(output))
-                    {
+                    if let Err(error) = vendetta_people::people::sandboxes::report::serve_with(
+                        far,
+                        Box::new(output),
+                        connect,
+                    ) {
                         eprintln!("world: the reporter ended: {error:#}");
                     }
                 })

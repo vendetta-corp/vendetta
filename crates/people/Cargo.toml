@@ -5,6 +5,11 @@ edition = "2024"
 description = "The people layer of the vendetta binary: people and sharing, sandboxes, hosts, the Claude and git proxies, logins, and secrets"
 license = "AGPL-3.0-only"
 
+[features]
+# What tests in another crate run in their own process (a sandbox runtime
+# and its reporter, an install's hash): enabled only by dev-dependencies.
+test-hooks = ["vendetta-provision/test-hooks"]
+
 [dependencies]
 vendetta-instance = { path = "../instance" }
 anyhow.workspace = true
