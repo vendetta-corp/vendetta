@@ -41,6 +41,10 @@ use std::{
 mod rendering;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(8);
+/// The largest linked document a reply sends: one upload stays within
+/// [`FILE_TIMEOUT`] on a slow link, well below Telegram's 50 MB.
+const MAX_REPLY_FILE_BYTES: u64 = 20 * 1024 * 1024;
+const FILE_TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
 const STOP_INTERVAL: Duration = Duration::from_millis(25);
 const MAX_RETRY_AFTER: u64 = 3;
@@ -91,6 +95,8 @@ pub(crate) struct Telegram {
     /// The newest message seen in each topic, sent or received: IDs grow
     /// across the owner's chat.
     newest: std::sync::Mutex<HashMap<Option<String>, i64>>,
+    /// A final reply's linked documents, checked and sent as documents.
+    files: crate::linked_files::LinkedFiles,
     #[cfg(test)]
     endpoint: Option<String>,
     #[cfg(test)]
@@ -132,6 +138,7 @@ impl Telegram {
             quiet: false,
             alerting: false,
             newest: Default::default(),
+            files: crate::linked_files::LinkedFiles::new(MAX_REPLY_FILE_BYTES),
             #[cfg(test)]
             endpoint: None,
             #[cfg(test)]
@@ -584,6 +591,7 @@ impl Transport for Telegram {
             owner_chat: true,
             settles_unbound_deletions: true,
             retries_voice: true,
+            takes_files: true,
             ..Capabilities::default()
         }
     }
@@ -1044,6 +1052,79 @@ impl Transport for Telegram {
                 content_type: &content_type,
             },
             self.deadline(),
+        )?;
+        self.check_sent(&result, &payload)
+    }
+
+    fn pin_media(
+        &mut self,
+        _destination: &Destination,
+        anchor: &str,
+        kind: vendetta_media::video::Linked,
+        path: &std::path::Path,
+    ) -> std::result::Result<crate::app_wire::BlobRef, vendetta_media::video::Refusal> {
+        self.files.pin(anchor, kind, path)
+    }
+
+    fn send_media(
+        &mut self,
+        destination: &Destination,
+        anchor: &str,
+        media: &crate::Attached,
+    ) -> Result<()> {
+        let file = self.files.read(anchor, &media.blob)?;
+        let payload = self.destination(destination, false)?;
+        // The link's text, when it says more than the file's name.
+        let caption = Some(media.label.as_str()).filter(|label| {
+            !label.is_empty()
+                && *label != file.name
+                && label.encode_utf16().count() <= 1024
+                && !label.chars().any(char::is_control)
+        });
+        let boundary = format!("vendetta-file-{:016x}", RandomState::new().hash_one(0_u8));
+        ensure!(
+            !file
+                .bytes
+                .windows(boundary.len())
+                .any(|part| part == boundary.as_bytes())
+                && !caption.is_some_and(|caption| caption.contains(&boundary))
+                && !file.name.contains(&boundary),
+            "Telegram document multipart delimiter collision"
+        );
+        let mut prefix = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{}\r\n",
+            self.owner_id
+        );
+        if let Some(thread) = payload["message_thread_id"].as_i64() {
+            prefix.push_str(&format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"message_thread_id\"\r\n\r\n{thread}\r\n"
+            ));
+        }
+        if self.silent(destination) {
+            prefix.push_str(&format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"disable_notification\"\r\n\r\ntrue\r\n"
+            ));
+        }
+        if let Some(caption) = caption {
+            prefix.push_str(&format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n{caption}\r\n"
+            ));
+        }
+        prefix.push_str(&format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"document\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
+            file.name, file.mime
+        ));
+        let suffix = format!("\r\n--{boundary}--\r\n");
+        let content_type = format!("multipart/form-data; boundary={boundary}");
+        let result = self.request_body(
+            "sendDocument",
+            RequestBody::Multipart {
+                prefix: &prefix,
+                image: &file.bytes,
+                suffix: &suffix,
+                content_type: &content_type,
+            },
+            Instant::now() + FILE_TIMEOUT,
         )?;
         self.check_sent(&result, &payload)
     }

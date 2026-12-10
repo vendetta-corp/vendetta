@@ -11,6 +11,7 @@ use std::{
 };
 
 pub mod audio;
+pub mod file;
 pub mod subtitles;
 pub mod video;
 

@@ -40,6 +40,10 @@ mod transport;
 pub(crate) use inbound::callback_data;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(8);
+/// The largest linked document a reply sends: Discord's upload limit for a
+/// server without boosts.
+const MAX_REPLY_FILE_BYTES: u64 = 10 * 1024 * 1024;
+const FILE_TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
 const MAX_POLL: usize = 16;
 const MAX_FILES: usize = 64;
@@ -134,6 +138,8 @@ pub(crate) struct Discord {
     /// The newest message seen in each channel, sent or received: snowflakes
     /// grow with time.
     newest: std::cell::RefCell<HashMap<String, u64>>,
+    /// A final reply's linked documents, checked and sent as files.
+    reply_files: vendetta_chat_router::linked_files::LinkedFiles,
     #[cfg(test)]
     endpoint: Option<String>,
     #[cfg(test)]
@@ -211,6 +217,7 @@ impl Discord {
             muted: HashSet::new(),
             quiet: false,
             alerting: false,
+            reply_files: vendetta_chat_router::linked_files::LinkedFiles::new(MAX_REPLY_FILE_BYTES),
             #[cfg(test)]
             endpoint: None,
             #[cfg(test)]

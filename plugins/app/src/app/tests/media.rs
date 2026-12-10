@@ -848,3 +848,55 @@ fn a_track_shared_by_two_videos_takes_a_cue_mark_on_each() {
         ]
     );
 }
+
+#[test]
+fn a_reply_file_is_kept_and_shown_as_a_document() {
+    use vendetta_media::video::{Linked, Refusal};
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let files = tempfile::tempdir().unwrap();
+    let pdf = files.path().join("Intro-Meeting-Plan.pdf");
+    fs::write(&pdf, b"%PDF-1.7\n5 pages").unwrap();
+    let fake = files.path().join("page.pdf");
+    fs::write(&fake, b"<html>").unwrap();
+    let anchor = vendetta_protocol::reference::reply_anchor("the plan");
+    let blob = app
+        .pin_media(&destination, &anchor, Linked::File, &pdf)
+        .unwrap();
+    assert!(crate::media_store::is_pinned(&blob.id));
+    assert_eq!(
+        (
+            blob.mime.as_str(),
+            blob.size,
+            blob.file_name.as_deref(),
+            blob.width
+        ),
+        ("application/pdf", 16, Some("Intro-Meeting-Plan.pdf"), None)
+    );
+    assert_eq!(
+        app.pin_media(&destination, &anchor, Linked::File, &fake),
+        Err(Refusal::UnsupportedFile)
+    );
+    app.send_media(
+        &destination,
+        &anchor,
+        &crate::Attached {
+            blob: blob.clone(),
+            label: "Meeting plan".into(),
+            notify: true,
+        },
+    )
+    .unwrap();
+    let live: Vec<wire::Message> = hub.lock().messages.values().flatten().cloned().collect();
+    let [message] = live.as_slice() else {
+        panic!("{live:?}")
+    };
+    assert_eq!(
+        (message.kind, message.from, message.text.as_str()),
+        (Kind::Document, Sender::Agent, "Meeting plan")
+    );
+    assert_eq!(message.blobs, [blob.clone()]);
+    assert_eq!(message.same, [wire::media_key(&anchor, &blob.id)]);
+    // Streamed through media, never fetch.
+    assert!(app.blob(&blob.id).is_err());
+}

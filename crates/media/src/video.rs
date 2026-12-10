@@ -1,4 +1,4 @@
-//! Videos and audio files an agent links in a final reply: which links name
+//! Videos, audio files, and documents an agent links in a final reply: which links name
 //! one, and what a video holds, read from its MP4/QuickTime boxes without
 //! decoding anything. Only what iPhones and browsers play natively passes:
 //! H.264 or HEVC video, AAC audio or none. An MP4 without a video track is an
@@ -37,6 +37,8 @@ pub enum Linked {
     Audio,
     /// An SRT or WebVTT track for one of the reply's videos.
     Subtitles,
+    /// A document ([`crate::file`]): linked by an absolute path only.
+    File,
 }
 
 impl Linked {
@@ -46,6 +48,7 @@ impl Linked {
             Self::Video => "Video",
             Self::Audio => "Audio",
             Self::Subtitles => "Subtitles",
+            Self::File => "File",
         }
     }
 }
@@ -70,6 +73,12 @@ pub enum Refusal {
     Busy,
     /// Its conversion failed, ran out of time, or came out too large.
     NotConverted,
+    /// A file past [`crate::file::MAX_FILE_BYTES`].
+    FileTooLarge,
+    /// A file whose bytes are not what its name says.
+    UnsupportedFile,
+    /// A file past what the chat service takes.
+    TooLargeHere,
 }
 
 impl Refusal {
@@ -86,6 +95,9 @@ impl Refusal {
             Self::NoConverter => "no_converter",
             Self::Busy => "busy",
             Self::NotConverted => "not_converted",
+            Self::FileTooLarge => "file_too_large",
+            Self::UnsupportedFile => "unsupported_file",
+            Self::TooLargeHere => "too_large_here",
         }
     }
 
@@ -101,6 +113,9 @@ impl Refusal {
             Self::NoConverter,
             Self::Busy,
             Self::NotConverted,
+            Self::FileTooLarge,
+            Self::UnsupportedFile,
+            Self::TooLargeHere,
         ]
         .into_iter()
         .find(|refusal| refusal.code() == code)
@@ -122,6 +137,9 @@ impl std::fmt::Display for Refusal {
             }
             Self::Busy => "other videos are being converted; link it again later",
             Self::NotConverted => "it could not be converted to play here",
+            Self::FileTooLarge => "larger than 64 MiB",
+            Self::UnsupportedFile => "its contents are not what its name says",
+            Self::TooLargeHere => "larger than this chat service takes",
         })
     }
 }
@@ -227,7 +245,12 @@ pub fn media_reference_path(target: &str) -> Option<(Linked, PathBuf)> {
         return None;
     }
     let path = Path::new(decoded.as_ref());
-    Some((linked(path)?, path.to_owned()))
+    let kind = linked(path)?;
+    // Relative links to documents are mostly a project's own files.
+    if kind == Linked::File && !path.is_absolute() {
+        return None;
+    }
+    Some((kind, path.to_owned()))
 }
 
 /// What a file's extension makes it a candidate for, if anything.
@@ -243,6 +266,8 @@ pub fn linked(path: &Path) -> Option<Linked> {
         Some(Linked::Audio)
     } else if crate::subtitles::is_subtitle(path) {
         Some(Linked::Subtitles)
+    } else if crate::file::is_file(path) {
+        Some(Linked::File)
     } else {
         None
     }
@@ -283,6 +308,7 @@ pub fn probe_linked<R: Read + Seek>(kind: Linked, reader: &mut R, len: u64) -> R
     match kind {
         Linked::Audio => crate::audio::probe(reader, len).map(Probed::Audio),
         Linked::Subtitles => bail!("A subtitle file is text, not media"),
+        Linked::File => bail!("A document is checked by its name: file::probe"),
         Linked::Video => {
             let (ftyp, moov) = read_boxes(reader, len)?;
             let movie = parse_moov(&moov)?;
@@ -821,6 +847,24 @@ pub(crate) mod tests {
         let mut quicktime = m4a.clone();
         quicktime[8..12].copy_from_slice(b"qt  ");
         assert!(linked(Linked::Video, &quicktime).is_err());
+    }
+
+    #[test]
+    fn documents_are_linked_by_absolute_paths_only() {
+        let found = media_references(
+            "[Intro plan](/home/a/Intro-Meeting-Plan.pdf) [notes](file:///tmp/n%201.md) \
+             [src](docs/plan.pdf) [code](/tmp/main.rs) `/tmp/x.pdf`",
+        );
+        let targets: Vec<&str> = found.iter().map(|found| found.target.as_str()).collect();
+        assert_eq!(
+            targets,
+            ["/home/a/Intro-Meeting-Plan.pdf", "file:///tmp/n%201.md"]
+        );
+        assert_eq!(
+            media_reference_path("file:///tmp/n%201.md"),
+            Some((Linked::File, PathBuf::from("/tmp/n 1.md")))
+        );
+        assert_eq!(media_reference_path("docs/plan.pdf"), None);
     }
 
     #[test]

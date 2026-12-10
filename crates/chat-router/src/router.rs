@@ -3328,8 +3328,8 @@ fn quote_excerpt(text: &str) -> String {
 }
 
 impl Router {
-    /// The videos and audio files a final reply links, kept by the
-    /// transport, in link order; each one that stays a link adds a line
+    /// The videos, audio files, and documents a final reply links, kept by
+    /// the transport, in link order; each one that stays a link adds a line
     /// saying why to the reply's parts. Only the reply's first audio sounds.
     fn reply_media(
         &mut self,
@@ -3340,7 +3340,8 @@ impl Router {
         parts: &mut Vec<super::Rendered>,
     ) -> Result<Vec<super::Attached>> {
         use vendetta_media::video::{Linked, MAX_AUDIO, MAX_VIDEOS, Refusal};
-        if !self.transport.capabilities().takes_media {
+        let capabilities = self.transport.capabilities();
+        if !capabilities.takes_media && !capabilities.takes_files {
             return Ok(Vec::new());
         }
         let mut attached = Vec::new();
@@ -3350,6 +3351,14 @@ impl Router {
             .filter_map(|reference| {
                 let (kind, path) = vendetta_media::video::media_reference_path(&reference.target)?;
                 Some((kind, path, reference.label))
+            })
+            // A chat service takes a reply's documents, never its videos.
+            .filter(|(kind, ..)| {
+                if *kind == Linked::File {
+                    capabilities.takes_files
+                } else {
+                    capabilities.takes_media
+                }
             })
             .collect();
         let count = |kind: Linked, references: &[(Linked, PathBuf, String)]| {
@@ -3374,6 +3383,10 @@ impl Router {
             );
             references.retain(|(kind, ..)| *kind != Linked::Subtitles);
         }
+        if count(Linked::File, &references) > vendetta_media::file::MAX_FILES {
+            notes.push("This reply links more than ten files; none were attached.".to_owned());
+            references.retain(|(kind, ..)| *kind != Linked::File);
+        }
         let mut sounded = false;
         // Each linked video, resolved, with its place among `attached` once kept.
         let mut videos: Vec<(PathBuf, Option<usize>)> = Vec::new();
@@ -3396,6 +3409,7 @@ impl Router {
                         Linked::Video => "videos",
                         Linked::Audio => "audio files",
                         Linked::Subtitles => "subtitles",
+                        Linked::File => "files",
                     }
                 ));
                 continue;

@@ -525,8 +525,8 @@ pub enum Format {
     Question,
 }
 
-/// A final reply's video or audio file as kept: its blob, its link's text
-/// when that says more than the file's name, and whether it sounds.
+/// A final reply's video, audio file, or document as kept: its blob, its
+/// link's text when that says more than the file's name, and whether it sounds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Attached {
     pub blob: app_wire::BlobRef,
@@ -866,6 +866,9 @@ pub struct Capabilities {
     /// Whether a final reply's local videos and audio files attach here;
     /// elsewhere they stay links.
     pub takes_media: bool,
+    /// Whether a final reply's linked documents (PDFs, archives, text)
+    /// attach here as files; elsewhere they stay links.
+    pub takes_files: bool,
     /// Whether progress after an owner prompt starts a new message below it,
     /// rather than editing the one above.
     pub progress_follows_input: bool,
@@ -899,6 +902,7 @@ impl Default for Capabilities {
             secret_cards: false,
             native_references: false,
             takes_media: false,
+            takes_files: false,
             progress_follows_input: false,
             wants_history: false,
             shows_from_memory: false,
@@ -1176,7 +1180,7 @@ pub trait Transport: Send {
     ) -> Result<()>;
     /// A router tick begins: budgets that bound one tick's work start over.
     fn new_tick(&mut self) {}
-    /// Keeps a final reply's linked video or audio file (`kind` by its link),
+    /// Keeps a final reply's linked video, audio file, or document (`kind` by its link),
     /// the same copy each time for that reply (`anchor`) and file; a refusal
     /// is told beside the reply.
     fn pin_media(
@@ -1202,7 +1206,7 @@ pub trait Transport: Send {
     ) -> Vec<String> {
         Vec::new()
     }
-    /// Shows a video or audio file `pin_media` kept, after its reply's text,
+    /// Shows a video, audio file, or document `pin_media` kept, after its reply's text,
     /// with its link's text; `notify` false arrives without a sound.
     fn send_media(
         &mut self,
