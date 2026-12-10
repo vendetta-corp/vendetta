@@ -937,3 +937,160 @@ fn no_plugin_acts_for_the_owner_on_secrets() {
         .expect_err("telegram decided");
     assert_eq!(world.leaks(&vault, &[]), Vec::<(PathBuf, String)>::new());
 }
+
+impl World {
+    /// `secret_caller` as `agent` asks it: its caller token.
+    pub(crate) fn caller_token(&self, agent: &Agent) -> String {
+        let listed = self
+            .agents
+            .borrow_mut()
+            .entry(agent.pid)
+            .or_insert_with(|| {
+                Control::new(self.terminals.clone())
+                    .owner(Owner::Gate(Arc::new(Gate::new(agent.pid))))
+                    .peer(agent.pid)
+            })
+            .calling_agent()
+            .expect("the agent is listed");
+        let answer = vendetta_secrets::methods::serve_caller(
+            vendetta_people::secrets::worker(),
+            &json!({}),
+            listed["process_key"].as_str().unwrap(),
+        )
+        .unwrap();
+        answer["token"].as_str().unwrap().to_owned()
+    }
+
+    /// `secret_fill` from a confirmed filler, as the worker's socket serves it
+    /// once it found the caller one.
+    pub(crate) fn fill(&self, params: Value) -> anyhow::Result<Value> {
+        let secrets = vendetta_people::secrets::worker();
+        let args = vendetta_secrets::methods::fill_args(params)?;
+        let mut control = Control::new(self.terminals.clone()).owner(Owner::Always);
+        let agent = secrets
+            .caller_process(&args.caller)
+            .and_then(|key| crate::control::server::caller_agent(&mut control, &key))
+            .map(|(_, agent)| agent)
+            .ok_or_else(|| {
+                anyhow::anyhow!("secrets_denied: the caller token names no running agent")
+            })?;
+        vendetta_secrets::methods::serve_fill(
+            secrets,
+            &agent,
+            args,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+    }
+}
+
+/// `secret_caller` and `secret_fill` past the filler check (once
+/// `tests/secrets_fill.py`, whose systemd units stay nightly): a forged token
+/// names no agent; a page off the item's site is refused before any card; the
+/// read takes YOLO, a card that names the page, or the grant it made; each
+/// fill is audited with its origin; and no value is kept.
+#[test]
+fn a_fill_reads_for_a_live_agent_on_its_items_site_alone() {
+    const GITHUB: &str = "test://Agents/GitHub PAT";
+    let world = World::new();
+    let vault = Vault::serve();
+    world.configure("[secrets]\nagent_vaults = [\"test://Agents\"]\n");
+    world.trust();
+    let agent = world.spawn(&world.project("alpha"), "a1");
+    let fill = |caller: &str, origin: &str, extra: Value| {
+        let mut params = json!({"caller": caller, "reference": GITHUB, "origin": origin,
+                                "wait_ms": 0, "reason": "sign in"});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        world.fill(params)
+    };
+    let refused = |result: anyhow::Result<Value>, code: &str| {
+        let error = format!("{:#}", result.expect_err(code));
+        assert!(error.starts_with(code), "{error}");
+    };
+    let read = |result: anyhow::Result<Value>| {
+        let answer = result.unwrap();
+        assert!(
+            answer["value"] == vault.value(GITHUB).as_str(),
+            "another value was filled"
+        );
+        answer["granted"].clone()
+    };
+    let login = "https://github.com/login";
+
+    // YOLO fills for a live agent; a forged token names none.
+    world.reset_secrets(&vault);
+    world
+        .secret(None, "secret_policy_set", json!({"policy": {"yolo": true}}))
+        .unwrap();
+    let caller = world.caller_token(&agent);
+    assert!(caller.starts_with("vc1."), "{caller}");
+    refused(
+        fill(
+            &format!("{}AAA", &caller[..caller.len() - 3]),
+            login,
+            json!({}),
+        ),
+        "secrets_denied",
+    );
+    assert_eq!(read(fill(&caller, login, json!({}))), json!({"by": "yolo"}));
+
+    // A page off the item's site is refused before any card.
+    world.reset_secrets(&vault);
+    let caller = world.caller_token(&agent);
+    for page in [
+        "https://github.com.example.invalid/login",
+        "http://github.com/login",
+        "https://example.invalid/",
+    ] {
+        refused(fill(&caller, page, json!({})), "secrets_origin");
+    }
+    assert_eq!(world.secret_requests(), Vec::<Value>::new());
+    let audit = |limit: u64| {
+        world
+            .secret(None, "secret_audit", json!({"limit": limit}))
+            .unwrap()["entries"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let entry = &audit(1)[0];
+    assert!(
+        entry["outcome"] == "secrets_origin" && entry["program"] == "type_secret",
+        "{entry}"
+    );
+
+    // A card names the page; its grant covers later fills; the audit has the origin.
+    world.reset_secrets(&vault);
+    let caller = world.caller_token(&agent);
+    refused(fill(&caller, login, json!({})), "secrets_pending");
+    let [request] = <[Value; 1]>::try_from(world.secret_requests()).unwrap();
+    assert_eq!(
+        request["command"], "type_secret https://github.com",
+        "{request}"
+    );
+    world
+        .secret(
+            None,
+            "secret_decide",
+            json!({"request": request["id"], "allow": true, "scope": "session"}),
+        )
+        .unwrap();
+    read(fill(&caller, login, json!({"request": request["id"]})));
+    assert_eq!(read(fill(&caller, login, json!({})))["by"], "grant");
+    let entry = audit(200)
+        .into_iter()
+        .find(|entry| entry["action"] == "reveal" && entry["outcome"] == "ok")
+        .unwrap();
+    assert!(
+        entry["origin"] == "https://github.com" && entry["program"] == "type_secret",
+        "{entry}"
+    );
+    assert_eq!(
+        entry["actor"]["conversation_key"],
+        agent.key().as_str(),
+        "{entry}"
+    );
+    assert_eq!(world.leaks(&vault, &[]), Vec::<(PathBuf, String)>::new());
+}

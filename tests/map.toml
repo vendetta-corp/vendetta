@@ -1586,10 +1586,10 @@ note = "vendetta secret exec and save as agents run them, with the stand-in pass
 
 [[test]]
 run = "python3 tests/secrets_fill.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/people/src/secrets/**", "crates/secrets/**", "crates/protocol/src/secrets.rs", "src/control/server.rs", "tests/stand_in_secrets.py", "tests/secrets_fill.py", "crates/base/src/peer.rs"]
 before = ["itest"]
-note = "secret_caller and secret_fill, as brave-mcp's type_secret uses them, with a filler in a transient systemd user unit of the test's own."
+note = "Nightly: the in-process `world::secrets` covers tokens, origins, cards, grants, and the audit; this keeps the server finding fillers by systemd unit and refusing the agent, the owner, and scripts. secret_caller and secret_fill, as brave-mcp's type_secret uses them, with a filler in a transient systemd user unit of the test's own."
 
 [[test]]
 run = "python3 tests/ntfy.py"
