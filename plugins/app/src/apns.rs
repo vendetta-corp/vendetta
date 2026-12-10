@@ -42,6 +42,9 @@ pub struct ApnsSettings {
     /// Include a short message preview; otherwise only the topic and kind.
     #[serde(default = "preview_default")]
     pub preview: bool,
+    /// A loopback `http://` stand-in pushes go to instead of Apple: a test's own.
+    #[serde(skip)]
+    pub(crate) stand_in: Option<String>,
 }
 
 fn preview_default() -> bool {
@@ -309,6 +312,7 @@ fn worker(
                 token: &push.token,
                 sandbox: push.sandbox,
                 push_type: "alert",
+                stand_in: settings.stand_in.as_deref(),
                 // A clear shows nothing, so it waits for the device's convenience.
                 priority: if notice.is_clear() { 5 } else { 10 },
                 payload: &payload,
@@ -478,6 +482,8 @@ pub(crate) struct Request<'a> {
     pub sandbox: bool,
     /// `alert` or `liveactivity`.
     pub push_type: &'a str,
+    /// The settings' stand-in for Apple, a test's.
+    pub stand_in: Option<&'a str>,
     /// 10 now, 5 when the device likes (a Live Activity's, not budgeted).
     pub priority: u8,
     pub payload: &'a str,
@@ -496,7 +502,7 @@ pub(crate) fn deliver(request: &Request) -> Result<Delivery> {
         crate::app_devices::valid_push_token(request.token),
         "Invalid push token"
     );
-    let stand_in = stand_in();
+    let stand_in = request.stand_in.map(str::to_owned).or_else(stand_in);
     let base = stand_in.clone().unwrap_or_else(|| {
         if request.sandbox {
             "https://api.sandbox.push.apple.com".into()
@@ -632,6 +638,7 @@ mod tests {
             topics: vec!["dev.example.app".into()],
             key: source.clone(),
             preview: true,
+            stand_in: None,
         };
         let stop = Arc::new(AtomicBool::new(false));
         let retry = KeyRetry {
@@ -715,6 +722,7 @@ mod tests {
                 env: "UNUSED".into(),
             },
             preview: true,
+            stand_in: None,
         };
         validate(&settings).unwrap();
         let notice = Notice {
@@ -773,6 +781,7 @@ mod tests {
                 env: "UNUSED".into(),
             },
             preview: true,
+            stand_in: None,
         };
         for (sound, file) in [
             (crate::app_wire::AlertSound::Ping, "alert-ping.wav"),
@@ -832,6 +841,7 @@ mod tests {
                 env: "UNUSED".into(),
             },
             preview: true,
+            stand_in: None,
         };
         let clear = Notice::clearing(
             vec![Cleared {
@@ -866,6 +876,7 @@ mod tests {
                 env: "UNUSED".into(),
             },
             preview: true,
+            stand_in: None,
         };
         validate(&settings).unwrap();
         let push = |bundle: Option<&str>| crate::app_devices::PushToken {

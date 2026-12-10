@@ -273,8 +273,11 @@ fn serve_control(
 
 mod agents;
 mod handle;
+mod live_activity;
 mod page_state;
+mod plugin;
 mod projections;
+mod sandbox;
 mod schedule;
 mod serve;
 mod session;

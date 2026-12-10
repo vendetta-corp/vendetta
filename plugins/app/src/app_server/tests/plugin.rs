@@ -1,0 +1,263 @@
+//! The whole plugin in process: the router on its runtime over the app's own
+//! transport, the endpoint, and a stand-in worker on a control socket, as the
+//! worker supervises the real plugin.
+
+use super::*;
+use std::io::{BufRead, BufReader, Write as _};
+use std::os::unix::net::{UnixListener, UnixStream};
+
+/// What the stand-in answers a call with.
+pub(super) enum Reply {
+    Ok(Value),
+    Err(String),
+    /// The connection ends after the request arrives, unanswered.
+    Cut,
+}
+
+type Writer = Arc<Mutex<UnixStream>>;
+
+/// A worker's control socket: answers each call through `answer`, records
+/// every call, and sends events to whoever subscribed.
+pub(super) struct Worker {
+    calls: Mutex<Vec<(String, Value)>>,
+    subscribers: Mutex<Vec<(Writer, u64)>>,
+}
+
+impl Worker {
+    pub(super) fn serve(
+        path: PathBuf,
+        answer: impl Fn(&str, &Value) -> Reply + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        let worker = Arc::new(Self {
+            calls: Mutex::new(Vec::new()),
+            subscribers: Mutex::new(Vec::new()),
+        });
+        let listener = UnixListener::bind(&path).unwrap();
+        let answer = Arc::new(answer);
+        let serving = worker.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let answer = answer.clone();
+                let worker = serving.clone();
+                thread::spawn(move || worker.connection(stream, &*answer));
+            }
+        });
+        worker
+    }
+
+    fn connection(&self, stream: UnixStream, answer: &dyn Fn(&str, &Value) -> Reply) {
+        let writer: Writer = Arc::new(Mutex::new(stream.try_clone().unwrap()));
+        for line in BufReader::new(stream).lines() {
+            let Ok(line) = line else { break };
+            let frame: Value = serde_json::from_str(&line).unwrap();
+            let method = frame["method"].as_str().unwrap_or_default().to_owned();
+            let params = frame["params"].clone();
+            self.calls
+                .lock()
+                .unwrap()
+                .push((method.clone(), params.clone()));
+            let reply = match method.as_str() {
+                "hello" => {
+                    Reply::Ok(json!({"protocol":vendetta_protocol::PROTOCOL,"tmux_socket":""}))
+                }
+                "subscribe" => {
+                    self.subscribers.lock().unwrap().push((writer.clone(), 0));
+                    Reply::Ok(json!({}))
+                }
+                _ => answer(&method, &params),
+            };
+            let response = match reply {
+                Reply::Ok(result) => json!({"type":"response","id":frame["id"],"result":result}),
+                Reply::Err(error) => json!({"type":"response","id":frame["id"],"error":error}),
+                Reply::Cut => {
+                    let _ = writer.lock().unwrap().shutdown(std::net::Shutdown::Both);
+                    self.subscribers
+                        .lock()
+                        .unwrap()
+                        .retain(|(held, _)| !Arc::ptr_eq(held, &writer));
+                    return;
+                }
+            };
+            if writeln!(writer.lock().unwrap(), "{response}").is_err() {
+                return;
+            }
+        }
+    }
+
+    /// An event of `kind` to every subscriber.
+    pub(super) fn emit(&self, kind: &str) {
+        self.event(json!({ "kind": kind }));
+    }
+
+    pub(super) fn event(&self, event: Value) {
+        for (writer, seq) in self.subscribers.lock().unwrap().iter_mut() {
+            *seq += 1;
+            let frame = json!({"type":"event","seq":*seq,"event":event});
+            let _ = writeln!(writer.lock().unwrap(), "{frame}");
+        }
+    }
+
+    /// Each call of `method`'s params, in order.
+    pub(super) fn called(&self, method: &str) -> Vec<Value> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, _)| name == method)
+            .map(|(_, params)| params.clone())
+            .collect()
+    }
+}
+
+/// Polls `check` until it gives a value, within [`PATIENCE`].
+pub(super) fn wait_for<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        if let Some(found) = check() {
+            return found;
+        }
+        assert!(Instant::now() < deadline, "{what}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The plugin: its endpoint and hub, and the router on its runtime.
+pub(super) struct Plugin {
+    /// Dropped first: the router stops before the endpoint.
+    _runtime: crate::Runtime,
+    pub(super) fixture: Fixture,
+    /// The worker's control socket.
+    pub(super) control: PathBuf,
+}
+
+/// The plugin's state folder; the worker's socket goes in it as `control.sock`.
+pub(super) fn state() -> (tempfile::TempDir, PathBuf) {
+    let directory = tempfile::tempdir().unwrap();
+    fs_private(directory.path());
+    let state = directory.path().to_path_buf();
+    (directory, state)
+}
+
+impl Plugin {
+    /// Starts the endpoint and the router against the worker at `state/control.sock`.
+    pub(super) fn start(
+        directory: tempfile::TempDir,
+        apns: Option<crate::apns::ApnsSettings>,
+        voice_calls: Option<crate::voice::Calls>,
+    ) -> Self {
+        let state = directory.path().to_path_buf();
+        let control = state.join("control.sock");
+        let pages = state.join("pages");
+        std::fs::create_dir_all(&pages).unwrap();
+        fs_private(&pages);
+        let hub = Arc::new(Hub::open(state.clone()).unwrap());
+        hub.lock().pages = pages.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let web = state.join("web");
+        std::fs::create_dir_all(&web).unwrap();
+        std::fs::write(web.join("index.html"), "<title>Vendetta</title>").unwrap();
+        let public_url = "wss://example.invalid/v1".to_owned();
+        let settings = crate::AppSettings {
+            listen: ([127, 0, 0, 1], 0).into(),
+            public_url: public_url.clone(),
+            apns,
+            web_push: Default::default(),
+            web: Some(web),
+        };
+        let options = Options {
+            directory: state.clone(),
+            control: control.clone(),
+            teams: true,
+            voice_max_seconds: 900,
+            voice_calls,
+            rewrite: None,
+            has_master: false,
+            idle: IDLE,
+        };
+        let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
+        let transport_hub = hub.clone();
+        let url = public_url.clone();
+        let runtime = crate::Runtime::start(
+            &vendetta_chat_router::plugin::Serving {
+                control: control.clone(),
+                directory: state.clone(),
+            },
+            vendetta_chat_router::run::Platform {
+                name: crate::PLUGIN,
+                secret_approvals: true,
+                progress: crate::progress(Default::default()),
+                connect: Box::new(move |stop| {
+                    Ok(Box::new(
+                        crate::app::App::with_hub(transport_hub.clone(), stop)
+                            .with_public_url(&url)
+                            .with_pages(pages.clone()),
+                    ) as Box<dyn Transport>)
+                }),
+            },
+            vendetta_protocol::Master::default(),
+            Default::default(),
+            Default::default(),
+            Some(public_url),
+        )
+        .unwrap();
+        Self {
+            _runtime: runtime,
+            fixture: Fixture {
+                _directory: directory,
+                directory: state,
+                hub,
+                address,
+                stop,
+            },
+            control,
+        }
+    }
+}
+
+impl Client {
+    /// The next frame `matches` takes, the frames before it kept in `seen`.
+    pub(super) fn until(
+        &mut self,
+        seen: &mut Vec<Value>,
+        what: &str,
+        matches: impl Fn(&Value) -> bool,
+    ) -> Value {
+        if let Some(index) = seen.iter().position(&matches) {
+            return seen.remove(index);
+        }
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            assert!(Instant::now() < deadline, "no {what}");
+            let frame = next(self);
+            assert_ne!(frame["type"], "closed", "closed waiting for {what}");
+            if matches(&frame) {
+                return frame;
+            }
+            seen.push(frame);
+        }
+    }
+}
+
+/// `vendetta:KIND:v1/<len>:<part>/…`, as vendetta-protocol writes keys.
+pub(super) fn key(kind: &str, parts: &[&str]) -> String {
+    let mut key = format!("vendetta:{kind}:v1");
+    for part in parts {
+        key.push_str(&format!("/{}:{part}", part.len()));
+    }
+    key
+}
+
+/// A square PNG of one colour.
+pub(super) fn png(side: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, side, side);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&[200, 80, 40].repeat((side * side) as usize))
+            .unwrap();
+    }
+    bytes
+}
