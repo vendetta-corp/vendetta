@@ -5,9 +5,13 @@
 (V8 coverage in Chrome; the mock marks its functions, routes, and request cases under
 `mock/impact.ts`), down to a class's members and the functions inside a declaration.
 `web/scripts/impact.ts` says how a change is matched; `bun scripts/impact.ts select main` prints
-what it picks and why. It runs every spec for config, helpers, the kit, assets, code that runs
-as a module loads, and a rule no class narrows; and a spec the map has not recorded at its
-current text.
+what it picks and why. A change to the Rust kit (`crates/kit`, `crates/app-wire`) counts by the
+WebAssembly exports that name what it changed, followed by name (`scripts/impact-rust.ts`), and
+the web code that calls them; the kit's tests, iOS bindings (`ffi*.rs`), and the wire's JSON
+Schema need no spec. A mock fixture counts by the mock code that reads it, and a constant read
+into another constant by what reads that one. It runs every spec for config, helpers, assets,
+code that runs as a module loads, and a rule no class narrows; and a spec the map has not
+recorded at its current text.
 - Specs take `test` from `./helpers`, never `@playwright/test`, or nothing records them
   (`run.py --check` says so).
 - `E2E_IMPACT=1 bun run e2e [SPEC...]` (`tests/run.py … --record-impact`; `bun run e2e:impact`

@@ -98,3 +98,80 @@ test("a spec's lines at one text fold into one that selects at least what each d
   expect(fold([a, { ...b, commit: undefined }], history).commit).toBeUndefined();
   expect(fold([a, a], history)).toEqual(a);
 });
+
+// The Rust kit: from a changed item to the WebAssembly exports that may behave differently.
+import { follow, items, rustNeeds } from "./impact-rust";
+
+const kit = `use crate::stop;
+
+/// A Stop control.
+#[derive(
+    Clone, Debug,
+)]
+pub struct Control {
+    pub label: String,
+}
+
+pub fn control(ms: i64) -> Control {
+    Control { label: if ms > 0 { "Stopping".into() } else { "Stop".into() } }
+}
+
+fn unrelated() -> u8 {
+    1
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn it_works() {}
+}
+`;
+const wasm = `use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen(js_name = stopControl)]
+pub fn stop_control(ms: f64) -> String {
+    crate::stop::control(ms as i64).label
+}
+
+#[wasm_bindgen(js_name = Engine)]
+pub struct WebEngine {}
+
+#[wasm_bindgen(js_class = Engine)]
+impl WebEngine {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> WebEngine {
+        WebEngine {}
+    }
+    pub fn apply(&mut self) -> u8 {
+        crate::stop::unrelated_two()
+    }
+}
+`;
+const crate = [{ path: "crates/kit/src/stop.rs", text: kit }, { path: "crates/kit/src/wasm.rs", text: wasm }];
+const rust = (line: string) => {
+  const at = kit.split("\n").findIndex((l) => l.includes(line)) + 1;
+  const need = rustNeeds("crates/kit/src/stop.rs", kit, kit, { old: [at], new: [at] }, crate);
+  return "all" in need ? need : [...need.exports].sort();
+};
+
+test("a Rust function's change reaches the exports that call it", () => {
+  expect(rust('"Stopping"')).toEqual(["stopControl"]);
+});
+
+test("a struct's field, or a line of its multi-line derive, reaches what names the struct", () => {
+  expect(rust("pub label")).toEqual(["stopControl"]);
+  expect(rust("Clone, Debug,")).toEqual(["stopControl"]);
+});
+
+test("Rust tests, imports, and comments need nothing; an unused function no export", () => {
+  expect(rust("fn it_works")).toEqual([]);
+  expect(rust("use crate::stop")).toEqual([]);
+  expect(rust("/// A Stop control")).toEqual([]);
+  expect(rust("    1")).toEqual([]);
+});
+
+test("an exported class's methods are the class's, by its JavaScript name", () => {
+  const engine = items(wasm).filter((i) => i.kind === "fn").map((i) => [i.name, i.js]);
+  expect(engine).toEqual([["stop_control", "stopControl"], ["new", "Engine"], ["apply", "Engine"]]);
+  expect([...follow(new Set(["unrelated_two"]), crate)]).toEqual(["Engine"]);
+});
