@@ -38,7 +38,7 @@ What a screen shows for a state is a VendettaTests test on the model it draws fr
 `MockServer`, the mock's knobs set as statics or with `setenv`; `AppModelTests`), never a scenario:
 they run in seconds where a scenario takes minutes and fails under load. Logic a view decides
 inline moves to a type the test can call (`ComposerButtons`). The scenarios keep what only the
-running app shows: `scripts/isim-smoke.sh` (the real tier: launch, a chat sent, a dialog answered,
+running app shows: `scripts/isim-smoke.sh` (the real tier: launch, a chat sent, a dialog pick,
 a plugin page, the fleet's fallback) and, nightly, the web engine's pages and screens drawn whole.
 
 The `scripts/isim-*.sh` scenarios drive the app on its own mock: `--build` builds it as `--isim`
