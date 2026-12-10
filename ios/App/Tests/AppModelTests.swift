@@ -1961,6 +1961,10 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(exited)
         XCTAssertNil(model.state.topics[id]?.stoppingMs)
         XCTAssertEqual(stopControl(model.state.topics[id]).phase, "stop")
+        // Exited, its menu offers Delete, and auto-delete counts down.
+        let gone = try XCTUnwrap(model.state.topics[id])
+        XCTAssertTrue(ChatAction.menu(for: gone, interrupt: false, pinned: false).joined().contains(.delete))
+        XCTAssertTrue(deletesIn(gone.deletesMs)?.hasPrefix("Deletes in") == true)
         // Another chat's Stop ends it at once, as before.
         await model.stop(topic: "t-running")
         let ended = await wait { model.state.topics["t-running"]?.state == .exited }
@@ -2042,6 +2046,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(forcedAsks)
         XCTAssertEqual(MockSocket.restarted["t-running"], true)
         XCTAssertEqual(model.toast?.isError, false)
+        XCTAssertEqual(model.toast?.text, "Restarted Fix flaky tests")
         model.toast = nil
         // Any other refusal shows its words, without a leading code.
         _ = await model.restart(topic: "t-docs")
@@ -2651,3 +2656,351 @@ extension AppModelTests {
         XCTAssertGreaterThan(Self.drawn(SubagentsBar(feed: feed).environment(model)).height, none + 100)
     }
 }
+
+/// What the isim scenarios once drove on screen, read from the model the screens draw from.
+extension AppModelTests {
+    /// Through the coordinator each project header names its chats' workers and each row its
+    /// own (#381); it goes down and the app moves to desk, saying so, where vm's chats are out of
+    /// reach with no terminal or stop; back up, the app moves back and they take input again.
+    func testTheFleetFallsBackToDeskAndBackMarkingVmsChats() async throws {
+        let model = await fleetModel()
+        XCTAssertNil(model.direct, "on the coordinator: no banner")
+        let sections = model.state.tree().sections
+        let names = Set(sections.flatMap { model.workerNames($0.topics) })
+        XCTAssertEqual(names, ["desk", "vm"])
+        XCTAssertTrue(sections.contains { model.workerNames($0.topics) == ["desk", "vm"] }, "a project on both names both")
+        let running = try XCTUnwrap(model.state.topics["t-running"])
+        let thinking = try XCTUnwrap(model.state.topics["t-thinking"])
+        XCTAssertEqual(model.place(of: running)?.short, "vm")
+        XCTAssertEqual(model.place(of: thinking)?.short, "desk")
+        XCTAssertNil(model.unreachableWorker(running))
+        let menu = { (topic: Topic) in
+            ChatAction.menu(for: topic, interrupt: false, pinned: false, unreachable: model.unreachableWorker(topic) != nil).joined()
+        }
+        XCTAssertTrue(menu(running).contains(.stop))
+        MockFleet.setDown(true)
+        let direct = await wait { model.direct?.name == "desk" && model.isOnline && model.unreachableWorker(model.state.topics["t-running"]) != nil }
+        XCTAssertTrue(direct, "direct to desk")
+        XCTAssertTrue(model.unreachableDirect)
+        let away = try XCTUnwrap(model.state.topics["t-running"])
+        XCTAssertEqual(model.unreachableWorker(away)?.name, "vm")
+        XCTAssertTrue(workerUnreachableNote(name: "vm", direct: true).hasPrefix("vm can't be reached while the coordinator is down."))
+        XCTAssertEqual(model.place(of: try XCTUnwrap(model.state.topics["t-thinking"]))?.short, "desk")
+        XCTAssertFalse(menu(away).contains(.terminal))
+        XCTAssertFalse(menu(away).contains(.stop))
+        XCTAssertFalse(menu(away).contains(.restart))
+        MockFleet.setDown(false)
+        let back = await wait { model.direct == nil && model.isOnline && model.unreachableWorker(model.state.topics["t-running"]) == nil }
+        XCTAssertTrue(back, "back on the coordinator")
+        XCTAssertEqual(Set(model.state.tree().sections.flatMap { model.workerNames($0.topics) }), ["desk", "vm"])
+    }
+
+    /// With the coordinator up, a `workers` event that says it no longer hears vm puts vm's
+    /// chats out of reach the same way, the note saying vm isn't linked; linked again, back.
+    func testAWorkerTheCoordinatorNoLongerHearsIsOutOfReach() async throws {
+        let model = await fleetModel()
+        addTeardownBlock { @MainActor in MockFleet.vmLinked = true }
+        MockFleet.setVmLinked(false)
+        let off = await wait { model.unreachableWorker(model.state.topics["t-running"]) != nil }
+        XCTAssertTrue(off)
+        XCTAssertNil(model.direct)
+        XCTAssertFalse(model.unreachableDirect)
+        XCTAssertTrue(workerUnreachableNote(name: "vm", direct: false).hasPrefix("vm isn't linked to the coordinator"))
+        XCTAssertNil(model.unreachableWorker(model.state.topics["t-thinking"]))
+        MockFleet.setVmLinked(true)
+        let on = await wait { model.unreachableWorker(model.state.topics["t-running"]) == nil }
+        XCTAssertTrue(on)
+    }
+
+    /// A coordinator whose snapshot lists no workers, its chats on two: the marks count the
+    /// chats' workers, not its list.
+    func testACoordinatorListingNoWorkersStillMarksTheChatsWorkers() async throws {
+        setenv("MUX_FLEET_UNLISTED", "1", 1)
+        addTeardownBlock { unsetenv("MUX_FLEET_UNLISTED") }
+        let model = await fleetModel()
+        XCTAssertEqual(Set(model.state.tree().sections.flatMap { model.workerNames($0.topics) }), ["desk", "vm"])
+        XCTAssertNotNil(model.state.tree().master)
+    }
+
+    /// Direct to desk, which names vm's chats' worker by its id: the marks say vm, never the id.
+    func testAWorkerNamedByItsIdReadsByTheCoordinatorsName() async throws {
+        setenv("MUX_FLEET_ID_NAMES", "1", 1)
+        addTeardownBlock { unsetenv("MUX_FLEET_ID_NAMES") }
+        let model = await fleetModel()
+        MockFleet.setDown(true)
+        let direct = await wait { model.direct != nil && model.isOnline && model.state.topics["t-running"]?.worker?.name == "8899aabbccddeeff" }
+        XCTAssertTrue(direct)
+        let running = try XCTUnwrap(model.state.topics["t-running"])
+        XCTAssertEqual(model.unreachableWorker(running)?.name, "vm")
+        XCTAssertEqual(model.place(of: running)?.short, "vm")
+        XCTAssertFalse(model.state.tree().sections.flatMap { model.workerNames($0.topics) }.contains("8899aabbccddeeff"))
+    }
+
+    /// A new chat in Chats through the coordinator picks among the workers that take one: desk
+    /// by default, vm, and build on vm; a place it does not know is not offered.
+    func testANewChatInChatsPicksAmongTheCoordinatorsWorkers() async throws {
+        let model = await fleetModel()
+        await model.refreshProjects()
+        let chats = try XCTUnwrap(launchable(model).first(where: \.isChats))
+        XCTAssertTrue(chats.picksPlace)
+        let place = try XCTUnwrap(chats.place(nil))
+        XCTAssertEqual(ProjectPlace.chip(place, project: chats.name), "On desk")
+        let offered = chats.places.filter { ProjectPlace.starts($0, chats: true) }.map(\.place)
+        XCTAssertEqual(offered, ["desk", "vm", "vm/build"])
+        XCTAssertEqual(ProjectPlace.chip(try XCTUnwrap(chats.place("vm/build")), project: chats.name), "On build on vm")
+    }
+
+    /// Its projects never read, a new chat says why where its place goes, and Try Again reads them.
+    func testANewChatWhoseProjectsFailedSaysWhyAndReadsThemAgain() async throws {
+        MockSocket.projectsFailing = 1
+        MockSocket.projectReads = 0
+        addTeardownBlock { @MainActor in MockSocket.projectsFailing = 0 }
+        let model = await fleetModel()
+        await model.refreshProjects()
+        XCTAssertFalse(model.projectsLoaded)
+        XCTAssertEqual(model.projectsError, "Vendetta couldn't read the projects.")
+        await model.refreshProjects()
+        XCTAssertTrue(model.projectsLoaded)
+        XCTAssertNil(model.projectsError)
+        let chats = try XCTUnwrap(launchable(model).first(where: \.isChats))
+        XCTAssertEqual(ProjectPlace.chip(try XCTUnwrap(chats.place(nil)), project: chats.name), "On desk")
+    }
+
+    func launchable(_ model: AppModel) -> [ProjectSession] {
+        ProjectSession.launchable(model.projects, sandboxes: model.sandboxProjects[""] ?? [], jobs: model.jobs)
+    }
+
+    /// A running Claude chat's Switch model lists models by name, never an id, and a pick says
+    /// which by its name.
+    func testSwitchModelListsClaudesModelsByNameAndAPickSaysItsName() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        await model.refreshLaunchOptions()
+        let topic = try XCTUnwrap(model.listing.topics["t-running"])
+        let choices = try XCTUnwrap(model.launchOptions?.choices(for: "claude"))
+        XCTAssertTrue(AgentChoice.offered(topic, choices))
+        let names = choices.models.map(\.name)
+        for name in ["Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "Fable 5.2 (1M context)"] {
+            XCTAssertTrue(names.contains(name), name)
+        }
+        XCTAssertFalse(names.contains { $0.hasPrefix("claude-") })
+        let long = try XCTUnwrap(choices.models.first { $0.name == "Fable 5.2 (1M context)" })
+        let taken = await model.setAgentChoice(topic: "t-running", LaunchPick(model: long.id), choices: choices)
+        XCTAssertTrue(taken)
+        XCTAssertEqual(model.toast?.isError, false)
+        XCTAssertTrue(model.toast?.text.contains("Switches to Fable 5.2 (1M context)") == true, model.toast?.text ?? "")
+        XCTAssertFalse(model.toast?.text.contains("claude-") == true)
+        guard case .success(let info) = await model.agentInfo(topic: "t-running") else { return XCTFail("no info") }
+        XCTAssertEqual(info.model?.name, "Fable 5.2 (1M context)")
+    }
+
+    /// A press on a question or approval that can no longer be answered is refused: the card
+    /// loses its buttons and says why, a message for an exited agent, none for a restarted one.
+    func testAPressThatCanNoLongerBeAnsweredSaysWhyOnItsCard() async throws {
+        defer {
+            MockSocket.unanswerable = nil
+            MockSocket.asked = MockSocket.Asked()
+            MockSocket.approvalDecisions["deploy"] = nil
+        }
+        MockSocket.unanswerable = "exited"
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let menu = try XCTUnwrap(menus(model).last)
+        let card = try XCTUnwrap(QuestionCard(message: menu))
+        model.press(card.options[1].button, on: menu)
+        let cleared = await wait { model.state.find("t-question", id: menu.id)?.buttons.isEmpty == true }
+        XCTAssertTrue(cleared)
+        let closed = try XCTUnwrap(model.state.find("t-question", id: menu.id))
+        XCTAssertEqual(
+            Approvals.note(closed.question?.answerable), "The agent exited. Send a message to continue its conversation.")
+        XCTAssertNil(QuestionCard(message: closed)?.actions.first { $0.text == "Cancel" })
+        MockSocket.unanswerable = "restarted"
+        let open = try XCTUnwrap(model.state.messages["t-approval"]?.last { $0.approval != nil })
+        let allow = try XCTUnwrap(open.buttons.flatMap { $0 }.first { $0.text == "Allow once" })
+        model.press(allow, on: open)
+        let refused = await wait { model.state.find("t-approval", id: open.id)?.buttons.isEmpty == true }
+        XCTAssertTrue(refused)
+        let now = try XCTUnwrap(model.state.find("t-approval", id: open.id))
+        XCTAssertEqual(Approvals.note(now.approval?.answerable), "No longer answerable: the agent restarted.")
+    }
+
+    /// The composer's buttons: a running turn with text typed shows Queue beside Send, and
+    /// queued, Stop again; Simple mode never queues; attachments go by Send alone.
+    func testTheComposerQueuesWhileATurnRunsButNotInSimpleMode() async throws {
+        let typed = ComposerButtons(
+            recording: false, running: true, drafted: true, canSend: true, attached: false, simple: false, note: false,
+            queues: false, transcription: true)
+        XCTAssertEqual(typed, [.queue, .send])
+        let queued = ComposerButtons(
+            recording: false, running: true, drafted: false, canSend: false, attached: false, simple: false, note: false,
+            queues: false, transcription: true)
+        XCTAssertEqual(queued, [.stop, .voice])
+        XCTAssertEqual(ComposerButtons(
+            recording: false, running: true, drafted: true, canSend: true, attached: false, simple: true, note: false,
+            queues: false, transcription: true), [.send])
+        XCTAssertEqual(ComposerButtons(
+            recording: false, running: true, drafted: true, canSend: true, attached: true, simple: false, note: false,
+            queues: false, transcription: true), [.send])
+        XCTAssertEqual(ComposerButtons(
+            recording: false, running: false, drafted: false, canSend: false, attached: false, simple: false, note: false,
+            queues: false, transcription: false), [.send], "no transcription: Send stands in for the voice button")
+        XCTAssertEqual(ComposerButtons(
+            recording: true, running: true, drafted: false, canSend: false, attached: false, simple: false, note: false,
+            queues: false, transcription: true), [.voice])
+        // Queued, the text goes after the two the mock starts with.
+        let saved = MockSocket.queues
+        defer { MockSocket.queues = saved }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        XCTAssertEqual(model.feed("t-running").queue?.items.first?.text, "Then run the full suite on CI")
+        let added = await model.queue("add", topic: "t-running", text: "after this")
+        XCTAssertTrue(added)
+        let listed = await wait { model.feed("t-running").queue?.items.last?.text == "after this" }
+        XCTAssertTrue(listed)
+        XCTAssertEqual(model.feed("t-running").queue?.items.count, 3)
+        XCTAssertEqual(QueueCount.summary(model.feed("t-running").queue, dropped: 0), "3 queued")
+        XCTAssertEqual(QueueCount.summary(nil, dropped: 0), "Sending the last queued message")
+    }
+
+    /// Deploy (shop) is on Release lead's team (vendetta): shop's list has it at its top
+    /// managed by Release lead, vendetta's beneath Release lead marked with its own project.
+    func testAMemberWhoseManagerRunsInAnotherProjectShowsInBoth() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let tree = model.state.tree()
+        let shop = try XCTUnwrap(tree.sections.first { $0.title == "shop" })
+        let deploy = try XCTUnwrap(shop.rows.first { $0.id == "t-approval" })
+        XCTAssertEqual(deploy.managedBy, "t-lead")
+        XCTAssertEqual(model.state.displayName("t-lead"), "Release lead")
+        XCTAssertTrue(shop.topics.contains { $0.id == "t-store" })
+        let vendetta = try XCTUnwrap(tree.sections.first { $0.title == "vendetta" })
+        let lead = try XCTUnwrap(vendetta.rows.first { $0.id == "t-lead" })
+        let member = try XCTUnwrap(lead.team.first { $0.id == "t-approval" })
+        XCTAssertTrue(member.elsewhere)
+    }
+
+    /// The chat list says a manager whose team works is Team working, and a limited agent when it resets.
+    func testATeamWorkingAndALimitedAgentSayWhatTheyAre() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        XCTAssertEqual(model.shownState(try XCTUnwrap(model.state.topics["t-store"])), .teamWorking)
+        let tax = try XCTUnwrap(model.state.topics["t-tax"])
+        XCTAssertEqual(tax.state, .limited)
+        XCTAssertTrue(limitedLine(tax.limitResetsMs).hasPrefix("Usage limit · Resets in 2h"), limitedLine(tax.limitResetsMs))
+    }
+
+    /// A running chat whose turn ended with background jobs says so in place of a turn's timer;
+    /// one whose turn the worker says began fifteen minutes ago counts from then.
+    func testBackgroundJobsAndATurnsStartComeFromTheWorker() async throws {
+        setenv("MUX_BACKGROUND", "t-running", 1)
+        setenv("MUX_TURN_STARTED", "t-thinking", 1)
+        addTeardownBlock {
+            unsetenv("MUX_BACKGROUND")
+            unsetenv("MUX_TURN_STARTED")
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let running = try XCTUnwrap(model.state.topics["t-running"])
+        let work = try XCTUnwrap(running.background)
+        XCTAssertEqual(backgroundLine(work), "Background · 2 jobs · 12m")
+        XCTAssertNil(running.turnStartedMs)
+        let thinking = try XCTUnwrap(model.state.topics["t-thinking"])
+        let started = try XCTUnwrap(thinking.turnStartedMs)
+        XCTAssertEqual(Double(started) / 1000, Date().timeIntervalSince1970 - 15 * 60, accuracy: 60)
+    }
+
+    /// A chat whose history failed while its newest message was kept shows that one alone, and a
+    /// Retry that fails again says so again.
+    func testAFailedHistoryKeepsItsNewestMessageAndFailsAgainOnRetry() async throws {
+        defer {
+            MockSocket.historyFailed = [:]
+            MockSocket.historyKept = 0
+            MockSocket.historyRetries = []
+            MockSocket.historyRetryFails = false
+            MockSocket.historyRetryTakes = 1_500_000_000
+        }
+        MockSocket.historyFailed = ["t-pantry": "failed"]
+        MockSocket.historyKept = 1
+        MockSocket.historyRetryFails = true
+        MockSocket.historyRetryTakes = 300_000_000
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        XCTAssertEqual(model.state.topics["t-pantry"]?.history, .failed)
+        XCTAssertEqual(model.feed("t-pantry").messages.map(\.text), ["Rice, olive oil, and coffee are running low."])
+        model.retryHistory("t-pantry")
+        let retrying = await wait { model.state.topics["t-pantry"]?.history == .retrying }
+        XCTAssertTrue(retrying)
+        let again = await wait { model.state.topics["t-pantry"]?.history == .failed }
+        XCTAssertTrue(again)
+    }
+
+    /// An exited chat whose saved conversation is gone says so in the composer's place.
+    func testAnEndedChatSaysItsConversationIsGone() async throws {
+        MockSocket.ended = ["t-legacy"]
+        defer { MockSocket.ended = [] }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let ended = try XCTUnwrap(model.state.topics["t-legacy"]?.ended)
+        XCTAssertTrue(ended.contains("its saved conversation is gone"))
+        XCTAssertNil(model.state.topics["t-running"]?.ended)
+    }
+
+    /// The Apps page is in the home's places only where the worker runs the apps plugin, and
+    /// lists the app in use and the marketplace's.
+    func testTheAppsPageIsAPlaceWhereItsPluginRunsAndListsItsApps() async throws {
+        let plain = model()
+        plain.start()
+        _ = await wait { plain.isOnline && plain.synced }
+        XCTAssertFalse(HomePlaces.items(plain).contains { $0.label == "Apps" })
+        let model = await appsModel()
+        let apps = await wait { HomePlaces.items(model).contains { $0.label == "Apps" } }
+        XCTAssertTrue(apps)
+        model.openUiPage("apps", "apps")
+        let key = AppModel.uiKey("apps", "apps")
+        _ = await wait { model.uiPages[key]?.data != nil }
+        let nodes = try XCTUnwrap(model.uiPages[key]?.data?.nodes)
+        XCTAssertNotNil(nodes["u:\(MockApps.instance)"])
+        XCTAssertNotNil(nodes["a:vendetta/gym-log"])
+        XCTAssertNotNil(nodes["a:local/stretches"])
+    }
+
+    /// A project's place as a new agent's sheet words it: shop starts on gpu-box, cloning there
+    /// first; peak-coach's default refuses, saying why; a worker linked to a coordinator lists
+    /// the fleet's other workers (mac clones, edge not linked now) and a sandbox not made yet.
+    func testANewAgentsPlaceSaysWhatStartingThereDoes() async throws {
+        setenv("MUX_FLEET_PLACES", "1", 1)
+        addTeardownBlock { unsetenv("MUX_FLEET_PLACES") }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        await model.refreshProjects()
+        let projects = launchable(model)
+        let shop = try XCTUnwrap(projects.first { $0.name == "shop" })
+        let gpu = try XCTUnwrap(shop.place(nil))
+        XCTAssertEqual(ProjectPlace.chip(gpu, project: "shop"), "On gpu-box")
+        XCTAssertEqual(ProjectPlace.note(gpu, project: "shop"), "Clones shop there first")
+        let coach = try XCTUnwrap(projects.first { $0.name == "peak-coach" })
+        let mini = try XCTUnwrap(coach.place(nil))
+        XCTAssertEqual(ProjectPlace.chip(mini, project: "peak-coach"), "On mac-mini")
+        XCTAssertFalse(ProjectPlace.starts(mini))
+        XCTAssertEqual(ProjectPlace.note(mini, project: "peak-coach"), "Can't start here: forge.example does not answer from mac-mini")
+        let mac = try XCTUnwrap(shop.place("mac"))
+        XCTAssertEqual(ProjectPlace.chip(mac, project: "shop"), "On mac")
+        XCTAssertEqual(ProjectPlace.note(mac, project: "shop"), "Clones shop there first")
+        let edge = try XCTUnwrap(shop.place("edge"))
+        XCTAssertFalse(ProjectPlace.starts(edge))
+        XCTAssertTrue(ProjectPlace.note(edge, project: "shop").contains("Not linked to the coordinator now"))
+        let groups = ProjectPlace.groups(shop.places)
+        let sandbox = try XCTUnwrap(groups.sandboxes.first)
+        XCTAssertEqual(ProjectPlace.note(sandbox, project: "shop"), "Makes a sandbox for shop on this host first")
+    }
+}
+
