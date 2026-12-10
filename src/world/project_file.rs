@@ -224,16 +224,19 @@ impl Shop {
         if let Some(backoff) = backoff {
             std::thread::sleep(backoff);
         }
+        use sha2::Digest;
+        let read = |text: &str| {
+            let hash = format!("{:x}", sha2::Sha256::digest(text.as_bytes()));
+            move |shop: &Self| shop.ours()["hash"] == hash.as_str()
+        };
         let text = self.text();
-        let before = self.ours()["hash"].clone();
-        self.write(&format!("{text}\n# a later pass\n"));
-        wait("the reconciler reads the file again", || {
-            self.ours()["hash"] != before
-        });
+        let later = format!("{text}\n# a later pass\n");
+        self.write(&later);
+        let again = read(&later);
+        wait("the reconciler reads the file again", || again(self));
         self.write(&text);
-        wait("the reconciler reads the file back", || {
-            self.ours()["hash"] == before
-        });
+        let back = read(&text);
+        wait("the reconciler reads the file back", || back(self));
     }
 
     pub(super) fn trust(&self) {
