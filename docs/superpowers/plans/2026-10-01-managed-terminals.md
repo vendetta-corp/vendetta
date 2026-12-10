@@ -22,7 +22,7 @@ An isolated tmux probe confirmed `new-window -d` remains in `list-windows -t pro
 
 ## Task 1: Shared placement and provenance
 
-**Files:** `src/tmux.rs`, optional focused managed-storage module.
+**Files:** `crates/tmux/src/lib.rs`, optional focused managed-storage module.
 
 **Interfaces:** `Pane.session` and `Pane.session_name` remain physical; add `managed_project: Option<String>` and `Pane::project(&self) -> &str`. Existing launch destination selection resolves/validates a logical project; shared launch allocates storage instead of a project tab. `Tmux::restore` preserves saved provider/profile/session arguments but uses shared hidden placement.
 
@@ -33,7 +33,7 @@ An isolated tmux probe confirmed `new-window -d` remains in `list-windows -t pro
 
 ## Task 2: Logical project consumers and MCP contract
 
-**Files:** `src/history.rs`, `src/mcp_control.rs`, `src/mcp.rs`, `src/hud.rs`, applicable notification/ranking consumers.
+**Files:** `crates/agents/src/agents/history.rs`, `crates/agents/src/agents/agent_cli.rs`, `crates/agents/src/agents/agent_cli.rs`, `plugins/hud/src/`, applicable notification/ranking consumers.
 
 - [x] Use `pane.project()` for logical labels/filtering, never for physical target construction.
 - [x] Persist logical project in history, retain physical IDs for live identity, and restore saved conversations into storage.
@@ -42,7 +42,7 @@ An isolated tmux probe confirmed `new-window -d` remains in `list-windows -t pro
 
 ## Task 3: Complete TUI creation and inspection
 
-**Files:** `src/ui.rs`, `src/keys.rs`, optional `src/launch_ui.rs`, module declaration and example config.
+**Files:** `apps/tui/src/ui.rs`, `apps/tui/src/keys.rs`, optional `apps/tui/src/launch_ui.rs`, module declaration and example config.
 
 - [x] Group manual and managed agents by logical project while preserving exact target IDs.
 - [x] Open project headers in an ordinary project session, not arbitrary storage.
