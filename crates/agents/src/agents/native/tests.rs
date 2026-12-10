@@ -61,6 +61,7 @@ fn record(dir: &Path, helper: u32, state: State, known: Option<Known>, heartbeat
 
 #[test]
 fn a_stale_mod_is_read_by_the_state_it_last_knew() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     // Helpers long gone: their lifetimes no longer match.
     let idle = Known {
@@ -92,6 +93,7 @@ fn a_stale_mod_is_read_by_the_state_it_last_knew() {
 
 #[test]
 fn only_a_harness_with_a_helper_names_native_records() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     record(dir.path(), 4_000_000, State::Unknown, None, 1);
     let path = dir.path().join("bridged-native-1-1-4000000-1.json");

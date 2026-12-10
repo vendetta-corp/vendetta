@@ -4113,9 +4113,9 @@ dependencies = [
  "vendetta-coordinator",
  "vendetta-harness",
  "vendetta-kit",
+ "vendetta-layers-testing",
  "vendetta-link",
  "vendetta-media",
- "vendetta-omp-records",
  "vendetta-people",
  "vendetta-plugins",
  "vendetta-projects",
@@ -4124,7 +4124,6 @@ dependencies = [
  "vendetta-scheduler",
  "vendetta-secrets",
  "vendetta-terminal",
- "vendetta-tmux",
  "vendetta-tools",
  "vendetta-ui-common",
  "vendetta-vm",
@@ -4149,6 +4148,7 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "vendetta-base",
  "vendetta-harness",
+ "vendetta-layers-testing",
  "vendetta-media",
  "vendetta-omp-records",
  "vendetta-plugins",
@@ -4239,7 +4239,6 @@ dependencies = [
  "tungstenite",
  "vendetta-harness",
  "vendetta-link",
- "vendetta-omp-records",
  "vendetta-plugins",
  "vendetta-protocol",
  "vendetta-scheduler",
@@ -4304,6 +4303,7 @@ dependencies = [
  "tungstenite",
  "vendetta-agents",
  "vendetta-base",
+ "vendetta-layers-testing",
  "vendetta-link",
  "vendetta-people",
  "vendetta-plugins",
@@ -4660,6 +4660,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-layers-testing"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "serde_json",
+ "vendetta-base",
+ "vendetta-harness",
+ "vendetta-omp-records",
+ "vendetta-protocol",
+]
+
+[[package]]
 name = "vendetta-link"
 version = "0.1.0"
 dependencies = [
@@ -4728,6 +4741,7 @@ dependencies = [
  "vendetta-base",
  "vendetta-harness",
  "vendetta-kit",
+ "vendetta-layers-testing",
  "vendetta-link",
  "vendetta-media",
  "vendetta-plugins",
@@ -4783,6 +4797,7 @@ dependencies = [
  "vendetta-app-wire",
  "vendetta-base",
  "vendetta-harness",
+ "vendetta-layers-testing",
  "vendetta-people",
  "vendetta-plugins",
  "vendetta-protocol",

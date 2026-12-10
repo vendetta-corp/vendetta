@@ -2353,6 +2353,7 @@ mod tests {
 
     #[test]
     fn a_file_without_a_project_takes_the_one_its_folder_is_known_as() {
+        vendetta_layers_testing::serve();
         let (_temp, folder) = folder();
         let text = "[schedules.daily]\ncron = \"0 9 * * *\"\nprompt = \"Go\"\n";
         let known = check(&folder, text, None, Some("Shop Company")).unwrap();
@@ -2375,6 +2376,7 @@ mod tests {
 
     #[test]
     fn a_file_checks_its_agents_teams_and_schedules() {
+        vendetta_layers_testing::serve();
         let (_temp, folder) = folder();
         let checked = check(
             &folder,
@@ -2487,6 +2489,7 @@ prompt = "Deps"
 
     #[test]
     fn a_workflows_agents_and_schedules_check_as_a_files_under_its_name() {
+        vendetta_layers_testing::serve();
         let (_temp, folder) = folder();
         let (agents, schedules) = tables(
             r#"
@@ -2592,6 +2595,7 @@ manager = \"b\"",
 
     #[test]
     fn bad_files_say_why() {
+        vendetta_layers_testing::serve();
         let (_temp, folder) = folder();
         for (text, why) in [
             ("[agents.a]\nbogus = 1", "unknown field"),
@@ -2691,6 +2695,7 @@ manager = \"b\"",
 
     #[test]
     fn idle_stop_is_off_unless_the_agent_or_the_files_defaults_turn_it_on() {
+        vendetta_layers_testing::serve();
         let (_temp, folder) = folder();
         let stops = |text: &str| -> Vec<(String, Option<u64>)> {
             check(&folder, text, None, None)

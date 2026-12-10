@@ -241,6 +241,7 @@ fn rejects_malicious_and_oversized_questions() {
 
 #[test]
 fn inspects_owned_socket_without_emitting_mutations() {
+    vendetta_layers_testing::serve();
     let fixture = Fixture::new();
     let server = fixture.serve(vec![fixture.response(Some(question()), None)]);
     let inspection = fixture.client.inspect().unwrap().unwrap();
@@ -266,6 +267,7 @@ fn reads_a_whole_reply_whose_peer_already_closed() {
 
 #[test]
 fn reads_bounded_native_commands_without_emitting_mutations() {
+    vendetta_layers_testing::serve();
     let fixture = Fixture::new();
     let mut listed = fixture.response(None, None);
     listed["supported"] = json!(true);
@@ -301,6 +303,7 @@ fn reads_bounded_native_commands_without_emitting_mutations() {
 
 #[test]
 fn rejects_stale_nonce_and_unauthorized_answer_without_dispatch() {
+    vendetta_layers_testing::serve();
     // A stale question is closed; an answer it does not offer, refused.
     for (nonce, answer, why) in [
         (OTHER_NONCE, selection(), Refusal::Closed),
@@ -330,6 +333,7 @@ fn rejects_stale_nonce_and_unauthorized_answer_without_dispatch() {
 
 #[test]
 fn rejects_foreign_and_rejected_responses_without_leaking_payloads() {
+    vendetta_layers_testing::serve();
     for field in ["provider", "pid", "process_start", "session_id", "error"] {
         let fixture = Fixture::new();
         let mut response = fixture.response(Some(question()), None);
@@ -357,6 +361,7 @@ fn rejects_foreign_and_rejected_responses_without_leaking_payloads() {
 
 #[test]
 fn requires_acknowledgement_for_answer_and_cancellation() {
+    vendetta_layers_testing::serve();
     for cancel in [false, true] {
         for acknowledged in [None, Some(false), Some(true)] {
             let fixture = Fixture::new();
@@ -385,6 +390,7 @@ fn requires_acknowledgement_for_answer_and_cancellation() {
 
 #[test]
 fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
+    vendetta_layers_testing::serve();
     for receipt in [
         "rejected",
         "unmarked",
@@ -463,6 +469,7 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
 
 #[test]
 fn classifies_missing_question_and_invalid_cancel_as_preflight_rejections() {
+    vendetta_layers_testing::serve();
     let fixture = Fixture::new();
     let server = fixture.serve(vec![fixture.response(None, None)]);
     let error = fixture
@@ -487,6 +494,7 @@ fn classifies_missing_question_and_invalid_cancel_as_preflight_rejections() {
 
 #[test]
 fn rejects_malformed_and_unbounded_inspection_before_any_answer() {
+    vendetta_layers_testing::serve();
     for bytes in [b"{not-json}\n".to_vec(), vec![b'x'; MAX_RESPONSE_BYTES + 1]] {
         let fixture = Fixture::new();
         let server = fixture.serve_bytes(vec![bytes]);
@@ -505,6 +513,7 @@ fn rejects_malformed_and_unbounded_inspection_before_any_answer() {
 
 #[test]
 fn rejects_insecure_paths_and_stale_processes_before_connecting() {
+    vendetta_layers_testing::serve();
     let fixture = Fixture::new();
     fs::set_permissions(
         fixture.client.socket_path(),
@@ -533,6 +542,7 @@ fn rejects_insecure_paths_and_stale_processes_before_connecting() {
 
 #[test]
 fn distinguishes_absent_socket_from_symlink_or_regular_file() {
+    vendetta_layers_testing::serve();
     let fixture = Fixture::new();
     let path = fixture.client.socket_path();
     fs::remove_file(&path).unwrap();
@@ -556,6 +566,7 @@ fn distinguishes_absent_socket_from_symlink_or_regular_file() {
 #[cfg(target_os = "linux")]
 #[test]
 fn verifies_kernel_peer_pid_and_owner() {
+    vendetta_layers_testing::serve();
     let fixture = Fixture::new();
     let (stream, _other) = UnixStream::pair().unwrap();
     let owner = vendetta_protocol::process::uid();
@@ -595,6 +606,7 @@ fn image() -> Image {
 
 #[test]
 fn delivers_image_batches_and_caption_with_one_native_acknowledgement() {
+    vendetta_layers_testing::serve();
     for count in [1, 2, 10] {
         let fixture = Fixture::new();
         let server = fixture.serve(vec![
@@ -634,6 +646,7 @@ fn delivers_image_batches_and_caption_with_one_native_acknowledgement() {
 
 #[test]
 fn interrupts_with_one_acknowledgement_and_never_over_a_question() {
+    vendetta_layers_testing::serve();
     let fixture = Fixture::new();
     let server = fixture.serve(vec![
         fixture.response(None, None),
@@ -679,6 +692,7 @@ fn interrupts_with_one_acknowledgement_and_never_over_a_question() {
 
 #[test]
 fn rejects_invalid_image_batches_and_captions_before_dispatch() {
+    vendetta_layers_testing::serve();
     let fixture = Fixture::new();
     let mut maximum = image().bytes().to_vec();
     maximum.resize(8 * 1024 * 1024, 0);
@@ -706,6 +720,7 @@ fn rejects_invalid_image_batches_and_captions_before_dispatch() {
 
 #[test]
 fn refuses_images_while_question_pending_or_capability_unavailable() {
+    vendetta_layers_testing::serve();
     for pending in [true, false] {
         let fixture = Fixture::new();
         let mut response = fixture.response(if pending { Some(question()) } else { None }, None);

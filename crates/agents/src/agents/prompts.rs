@@ -789,6 +789,7 @@ mod tests {
 
     #[test]
     fn a_prompt_reads_once_its_transcript_shows_it_as_user_input() {
+        vendetta_layers_testing::serve();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("session.jsonl");
         std::fs::write(

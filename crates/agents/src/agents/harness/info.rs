@@ -56,6 +56,7 @@ pub mod tests {
 
     #[test]
     fn a_harness_reads_its_model_and_effort_and_a_change_is_the_model_from_then_on() {
+        vendetta_layers_testing::serve();
         let dir = crate::test_support::tempdir().unwrap();
         let folder = dir.path().join("sessions/-project");
         fs::create_dir_all(&folder).unwrap();
@@ -98,6 +99,7 @@ pub mod tests {
 
     #[test]
     fn providers_without_records_give_only_their_provider() {
+        vendetta_layers_testing::serve();
         for provider in ["opencode", "agy", "unknown"] {
             let (info, path) = read(provider, "session", None).unwrap();
             assert_eq!(

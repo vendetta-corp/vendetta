@@ -69,10 +69,9 @@ pub fn above() -> &'static dyn Above {
         .expect("the areas above agents are installed at startup")
 }
 
-/// What the areas above answer in this crate's own tests, where none is
-/// linked: nothing declared, no workflows or project names, the host's own
-/// logins.
-#[cfg(any(test, feature = "testing"))]
+/// What the areas above answer in the tests of the crates below the binary,
+/// where none is linked: nothing declared, no workflows or project names, the
+/// host's own logins. Only tests install it.
 pub fn stand_in() {
     struct None_;
     impl Above for None_ {

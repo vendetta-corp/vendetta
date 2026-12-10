@@ -5,6 +5,7 @@ use crate::terminals::terminal::tests::master_pane;
 
 #[test]
 fn a_restore_requires_matching_persisted_metadata() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let id = "01a10c46-bcad-7172-95c1-f8d8e2f28d6f";
     let path = dir.path().join(format!("{id}.jsonl"));
@@ -115,6 +116,7 @@ fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
 
 #[test]
 fn rejected_launch_does_not_consume_resume() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let guard = ResumeGuard::at(dir.path(), "thread").unwrap();
     let terminals = crate::terminals::terminal::Terminals::new(dir.path().join("unused.sock"));
@@ -146,6 +148,7 @@ fn rejected_launch_does_not_consume_resume() {
 
 #[test]
 fn saved_profile_cannot_be_missing_or_substituted() {
+    vendetta_layers_testing::serve();
     let profile: crate::agents::session_profiles::Profile = serde_json::from_value(
         serde_json::json!({"name": "restricted", "provider": "fixture", "tools": []}),
     )
@@ -470,6 +473,7 @@ fn a_live_choice_replaces_the_saved_launch_flags_in_place() {
 
 #[test]
 fn a_launch_readies_the_harness_its_command_runs() {
+    vendetta_layers_testing::serve();
     assert_eq!(
         launches(&["fixture", "--resume", "x"]),
         Some("fixture".parse().unwrap())

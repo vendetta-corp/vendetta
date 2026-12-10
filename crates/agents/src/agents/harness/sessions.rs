@@ -70,7 +70,7 @@ pub fn resolve_session_file(
     Ok(locate(provider, id, hint)?.map(|found| found.path))
 }
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
     #[cfg(test)]
@@ -140,6 +140,7 @@ pub mod tests {
 
     #[test]
     fn stale_exited_flag_cannot_resume_a_live_process() {
+        vendetta_layers_testing::serve();
         let dir = crate::test_support::tempdir().unwrap();
         let mut entry = exited_entry(dir.path());
         entry.provider = "fixture".into();
@@ -159,6 +160,7 @@ pub mod tests {
     #[test]
     fn a_harness_resuming_from_its_file_uses_the_exact_saved_file_and_never_falls_back_from_a_missing_file()
      {
+        vendetta_layers_testing::serve();
         let dir = crate::test_support::tempdir().unwrap();
         let session = dir.path().join("literal ; 'session'.jsonl");
         std::fs::write(&session, b"").unwrap();
@@ -187,12 +189,13 @@ pub mod tests {
 
     #[test]
     fn strict_recovery_needs_the_exact_transcript_and_its_directory() {
+        vendetta_layers_testing::serve();
         let dir = crate::test_support::tempdir().unwrap();
         let session = dir.path().join("strict session.jsonl");
         let header = serde_json::json!({"type": "session", "id": "thread-123", "cwd": dir.path()});
         fs::write(&session, format!("{header}\n")).unwrap();
         let mut entry = exited_entry(dir.path());
-        entry.provider = crate::agents::harness::registry::STRICT.into();
+        entry.provider = vendetta_layers_testing::STRICT.into();
         entry.session_file = session.to_string_lossy().into_owned();
         // The transcript's directory, and its exact path, fill in what is missing.
         entry.cwd.clear();
@@ -214,6 +217,7 @@ pub mod tests {
 
     #[test]
     fn recovery_reads_exact_fixture_header_after_title_slot_not_messages() {
+        vendetta_layers_testing::serve();
         let dir = crate::test_support::tempdir().unwrap();
         let session = dir.path().join("literal session.jsonl");
         let header = serde_json::json!({"type": "session", "id": "thread-123", "cwd": dir.path()});

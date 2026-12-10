@@ -197,6 +197,7 @@ fn concurrent_startup_receipt_blocks_until_exact_ready_confirmation() {
 
 #[test]
 fn rejected_master_launch_is_atomic_and_unknown_launch_never_replays() {
+    vendetta_layers_testing::serve();
     let dir = directory();
     let guard = Guard::at(dir.clone()).unwrap();
     let terminals = crate::terminals::terminal::Terminals::new(dir.join("absent.sock"));
@@ -361,6 +362,7 @@ fn start(command: Vec<String>) -> Settings {
 
 #[test]
 fn the_masters_command_is_the_owners_or_comes_from_a_harness_that_runs_the_master() {
+    vendetta_layers_testing::serve();
     let dir = std::env::temp_dir();
     let cwd = format!("VENDETTA_MASTER_CWD={}", dir.display());
     let owners = start(vec!["/bin/my-master".into(), "--yes".into()]);

@@ -227,10 +227,11 @@ pub fn link(id: &str) -> Result<HarnessLink> {
         .iter()
         .position(|harness| harness.declaration.id == id)
     {
-        #[cfg(any(test, feature = "testing"))]
+        ensure!(
+            crate::base::harnesses::in_process(),
+            "{id} has no harness to call"
+        );
         return Ok(HarnessLink::Remote(loopback::remote(index)?));
-        #[cfg(not(any(test, feature = "testing")))]
-        bail!("{id} has no harness to call: {index}");
     }
     if !crate::base::in_worker() {
         ensure!(
@@ -245,7 +246,8 @@ pub fn link(id: &str) -> Result<HarnessLink> {
     }
 }
 
-#[cfg(any(test, feature = "testing"))]
+/// The harnesses a test process serves itself
+/// (`harnesses::serve_in_process`), each on a socket of this process.
 mod loopback {
     use super::*;
     use std::sync::Mutex;
@@ -331,6 +333,7 @@ mod tests {
 
     #[test]
     fn fixture_harnesses_answer_over_loopback_sockets() {
+        vendetta_layers_testing::serve();
         let link = link("fixture").unwrap();
         assert!(matches!(link, HarnessLink::Remote(_)));
         assert_eq!(link.get().hello().unwrap().id, "fixture");
@@ -339,6 +342,7 @@ mod tests {
 
     #[test]
     fn harness_call_gives_each_completing_harness_its_own_command() {
+        vendetta_layers_testing::serve();
         let call = |id: &str, request: serde_json::Value| {
             let request: vendetta_harness::rpc::Request = serde_json::from_value(request).unwrap();
             vendetta_harness::rpc::answer(link(id).unwrap().get(), request)

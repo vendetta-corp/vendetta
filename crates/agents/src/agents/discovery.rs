@@ -225,7 +225,7 @@ pub struct Discovered {
     conversation_title: Option<String>,
 }
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 impl Discovered {
     /// An agent in a terminal of its own, outside every tmux server.
     pub fn outside_tmux(agent: Agent) -> Self {

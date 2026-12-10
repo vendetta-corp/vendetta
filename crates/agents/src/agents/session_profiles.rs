@@ -391,6 +391,7 @@ mod tests {
 
     #[test]
     fn a_snapshot_preserves_flags_and_rejects_provider_and_capability_changes() {
+        vendetta_layers_testing::serve();
         let dir = crate::test_support::tempdir().unwrap();
         let root = dir.path().join("private");
         let p = Profile {
@@ -424,6 +425,7 @@ mod tests {
 
     #[test]
     fn inheritance_empty_and_explicit_capabilities_are_distinct() {
+        vendetta_layers_testing::serve();
         let mut p = profile();
         assert_eq!(arguments(&p).unwrap(), Vec::<String>::new());
         p.skills = Some(vec![]);
@@ -449,6 +451,7 @@ mod tests {
 
     #[test]
     fn snapshot_binding_is_exact_immutable_and_survives_reopen() {
+        vendetta_layers_testing::serve();
         let dir = crate::test_support::tempdir().unwrap();
         let root = dir.path().join("private");
         let p = profile();
@@ -480,6 +483,7 @@ mod tests {
 
     #[test]
     fn launch_guard_rejects_replacements_before_binding() {
+        vendetta_layers_testing::serve();
         let dir = crate::test_support::tempdir().unwrap();
         let root = dir.path().join("private");
         let mut store = Store::open(&root).unwrap();
@@ -529,6 +533,7 @@ mod tests {
 
     #[test]
     fn corrupt_or_public_metadata_never_becomes_default() {
+        vendetta_layers_testing::serve();
         use std::os::unix::fs::PermissionsExt;
         let dir = crate::test_support::tempdir().unwrap();
         let root = dir.path().join("private");

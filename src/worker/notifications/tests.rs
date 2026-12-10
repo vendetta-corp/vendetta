@@ -69,6 +69,7 @@ fn a_status_probe_does_not_make_a_starting_worker_quit() {
 
 #[test]
 fn baseline_legacy_and_linked_panes_do_not_generate_notifications() {
+    vendetta_layers_testing::serve();
     let mut scanner = Scanner::new(1000);
     assert!(
         scanner
@@ -91,6 +92,7 @@ fn baseline_legacy_and_linked_panes_do_not_generate_notifications() {
 
 #[test]
 fn changed_journals_preserve_every_new_attention_transition() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let journal = dir.path().join("hook-codex-42-100.json");
     let mut entries = vec![entry(Some(Activity::Completed), 999)];
@@ -159,6 +161,7 @@ fn changed_journals_preserve_every_new_attention_transition() {
 
 #[test]
 fn payload_is_private_by_default_and_title_is_explicitly_sanitized() {
+    vendetta_layers_testing::serve();
     let mut event = entry(Some(Activity::Approval), 1001);
     let message = Message::from_entry(&event, None, &Settings::default()).unwrap();
     assert!(!message.title.contains("PRIVATE"));
@@ -201,6 +204,7 @@ fn kinds(alerts: Vec<Observed>) -> Vec<(String, u8)> {
 
 #[test]
 fn an_agent_exits_when_it_leaves_the_listing_and_its_process_is_gone() {
+    vendetta_layers_testing::serve();
     let boot = vendetta_ui_common::process::boot_id();
     let mut child = std::process::Command::new("true").spawn().unwrap();
     let dead = child.id();
@@ -278,6 +282,7 @@ fn alerts_wait_until_their_chat_is_shown_or_the_wait_ends() {
 
 #[test]
 fn a_quiet_turn_ends_without_an_alert_or_holding_back_the_next() {
+    vendetta_layers_testing::serve();
     let start = Instant::now();
     let mut transitions = Transitions::default();
     let quiet = |state: &str, quiet: bool| {
@@ -300,6 +305,7 @@ fn a_quiet_turn_ends_without_an_alert_or_holding_back_the_next() {
 
 #[test]
 fn a_turn_that_ends_while_its_state_is_unknown_is_told() {
+    vendetta_layers_testing::serve();
     let start = Instant::now();
     let mut transitions = Transitions::default();
     transitions.observe(&listing(&[("a", "running", false, "")]), start);
@@ -319,6 +325,7 @@ fn a_turn_that_ends_while_its_state_is_unknown_is_told() {
 
 #[test]
 fn a_restarted_worker_tells_of_turns_that_ended_while_it_was_down() {
+    vendetta_layers_testing::serve();
     let start = Instant::now();
     let now_ms = chrono::Utc::now().timestamp_millis();
     let boot = vendetta_ui_common::process::boot_id();
@@ -380,6 +387,7 @@ fn a_restarted_worker_tells_of_turns_that_ended_while_it_was_down() {
 
 #[test]
 fn observed_turns_alert_once_after_the_hold_unless_a_hook_did() {
+    vendetta_layers_testing::serve();
     let start = Instant::now();
     let mut transitions = Transitions::default();
     transitions.observe(
@@ -418,6 +426,7 @@ fn observed_turns_alert_once_after_the_hold_unless_a_hook_did() {
 /// question its hook already told does not.
 #[test]
 fn questions_apart_in_time_alert_though_seen_together() {
+    vendetta_layers_testing::serve();
     let start = Instant::now();
     let mut transitions = Transitions::default();
     let asking = |state: &str, question: bool, at_ms: i64| {
@@ -448,6 +457,7 @@ fn questions_apart_in_time_alert_though_seen_together() {
 
 #[test]
 fn observed_questions_approvals_and_flickers() {
+    vendetta_layers_testing::serve();
     let start = Instant::now();
     let mut transitions = Transitions::default();
     transitions.observe(
@@ -498,6 +508,7 @@ fn observed_questions_approvals_and_flickers() {
 
 #[test]
 fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
+    vendetta_layers_testing::serve();
     let notice = hud_notice(
         "fixture",
         Activity::Completed,
@@ -552,6 +563,7 @@ fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
 
 #[test]
 fn finished_alerts_show_the_reply_as_plain_text() {
+    vendetta_layers_testing::serve();
     assert_eq!(
         excerpt("## Done\n\n**Fixed** the `alert` path.\u{202e}\n- one\n- two"),
         "Done Fixed the alert path. - one - two"
@@ -616,6 +628,7 @@ fn finished_alerts_show_the_reply_as_plain_text() {
 
 #[test]
 fn app_links_name_the_conversation_by_hash_alone() {
+    vendetta_layers_testing::serve();
     let mut event = entry(Some(Activity::Completed), 1001);
     event.session_id = "019a-session".into();
     let chat = Message::from_entry(&event, None, &Settings::default())
@@ -662,6 +675,7 @@ fn startup_ids_from_start_pass_the_check_in_run() {
 
 #[test]
 fn an_agent_at_its_usage_limit_alerts_once_saying_when_it_resets() {
+    vendetta_layers_testing::serve();
     let start = Instant::now();
     let mut transitions = Transitions::default();
     let detail = "Usage limit reached · resets 17:50";
@@ -699,6 +713,7 @@ fn an_agent_at_its_usage_limit_alerts_once_saying_when_it_resets() {
 
 #[test]
 fn a_turn_that_ends_with_background_work_alerts_its_managers_at_once_and_the_owner_once_it_ends() {
+    vendetta_layers_testing::serve();
     let start = Instant::now();
     let mut transitions = Transitions::default();
     let with_work = |jobs: Option<u64>| {
@@ -762,6 +777,7 @@ fn a_worker_whose_binary_an_install_replaced_says_so() {
 /// activity entries. A host agent's listing says nothing the host's mutes do not.
 #[test]
 fn a_sandbox_agent_its_sandbox_mutes_alerts_as_muted_on_the_host() {
+    vendetta_layers_testing::serve();
     let start = Instant::now();
     let inner = vendetta_protocol::process_key("boot", "fixture", 7, "11");
     let sandboxed = vendetta_protocol::sandbox_key("groceries", &inner).unwrap();
@@ -808,6 +824,7 @@ fn a_sandbox_agent_listed_here_is_told_by_its_activity_feed_only() {
 
 #[test]
 fn another_workers_agent_listed_here_is_told_by_its_own_worker_only() {
+    vendetta_layers_testing::serve();
     let start = Instant::now();
     let mut transitions = Transitions::default();
     let boot = vendetta_ui_common::process::boot_id();

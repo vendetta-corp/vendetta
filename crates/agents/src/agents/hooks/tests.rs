@@ -4,6 +4,7 @@ use crate::agents::history::Activity;
 
 #[test]
 fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let mut record = HookRecord {
         provider: "bridged".into(),

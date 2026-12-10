@@ -29,6 +29,7 @@ fn an_agent_gone_since_the_scan_is_neither_live_nor_observed() {
 
 #[test]
 fn an_observation_without_a_start_time_never_stands_for_its_conversation() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let mut exact = entry();
     exact.state = State::Unknown;
@@ -184,6 +185,7 @@ fn transcript(dir: &Path, id: &str, title: &str) -> String {
 
 #[test]
 fn archive_titles_recover_exact_conversations_without_mutating_transcripts_or_journals() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let mut first = entry();
     first.provider = "fixture".into();
@@ -225,6 +227,7 @@ fn archive_titles_recover_exact_conversations_without_mutating_transcripts_or_jo
 
 #[test]
 fn shared_file_never_merges_distinct_ids_but_reboot_incarnations_deduplicate() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let mut first = entry();
     first.provider = "fixture".into();
@@ -264,6 +267,7 @@ fn shared_file_never_merges_distinct_ids_but_reboot_incarnations_deduplicate() {
 
 #[test]
 fn reused_live_pane_does_not_supply_a_conversation_title() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let mut old = entry();
     old.provider = "fixture".into();
@@ -315,7 +319,7 @@ fn reused_live_pane_does_not_supply_a_conversation_title() {
     );
     // A harness that titles its pane is named by it.
     let mut titled = pane.clone();
-    titled.agents[0].provider = crate::agents::harness::registry::BRIDGED.parse().unwrap();
+    titled.agents[0].provider = vendetta_layers_testing::BRIDGED.parse().unwrap();
     titled.agents[0].title = "Generic agent label".into();
     titled.title = "Observed native title".into();
     assert_eq!(
@@ -421,6 +425,7 @@ fn entry() -> Entry {
 
 #[test]
 fn a_recovered_title_is_read_again_once_its_transcript_changes() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let transcript = dir.path().join("2026-11-04_recovered-1.jsonl");
     let write = |title: &str| {
@@ -1102,7 +1107,7 @@ fn a_resumed_agent_seen_before_it_titles_its_pane_keeps_the_conversations_title(
     let transcript = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
     fs::write(&transcript, format!("{}\n", claude_record(dir.path()))).unwrap();
     let mut first = entry();
-    first.provider = crate::agents::harness::registry::BRIDGED.into();
+    first.provider = vendetta_layers_testing::BRIDGED.into();
     first.session_id = CLAUDE_ID.into();
     first.session_file = transcript.to_string_lossy().into_owned();
     first.title = "hello sandbox".into();
@@ -1130,7 +1135,7 @@ fn a_resumed_agent_seen_before_it_titles_its_pane_keeps_the_conversations_title(
         dead: false,
         program: None,
         agents: vec![crate::agents::discovery::Agent {
-            provider: crate::agents::harness::registry::BRIDGED.parse().unwrap(),
+            provider: vendetta_layers_testing::BRIDGED.parse().unwrap(),
             title: String::new(),
             pid: std::process::id(),
             session_id: CLAUDE_ID.into(),

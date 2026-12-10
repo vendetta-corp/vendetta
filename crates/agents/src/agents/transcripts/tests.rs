@@ -8,6 +8,7 @@ use std::io::Write;
 
 #[test]
 fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
     let update = format!(
@@ -71,6 +72,7 @@ fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
 
 #[test]
 fn a_peek_is_reused_until_its_transcript_changes() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
     write!(
@@ -157,6 +159,7 @@ fn progress_comment(text: &str) -> String {
 
 #[test]
 fn progress_lists_the_turns_open_tool_calls_or_its_newest_done() {
+    vendetta_layers_testing::serve();
     let call = |name: &str, detail: &str| ToolCall {
         name: name.into(),
         detail: Some(detail.into()),
@@ -282,6 +285,7 @@ fn subagents_calls_join_the_agents_own_newest_last() {
 
 #[test]
 fn progress_bounds_unicode_tail_and_fails_closed_without_turn_metadata() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
     write!(file, "{}", fixture_header("bounded-progress", dir.path())).unwrap();

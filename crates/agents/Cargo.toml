@@ -25,14 +25,9 @@ vendetta-protocol = { path = "../protocol" }
 vendetta-scheduler = { path = "../scheduler" }
 vendetta-terminal = { path = "../terminal" }
 vendetta-ui-common = { path = "../ui-common" }
-vendetta-tmux = { path = "../tmux", optional = true }
-
-[features]
-# What the binary's unit tests borrow: the harness fixtures and these tests' panes and sessions.
-testing = ["vendetta-base/testing", "dep:vendetta-tmux"]
+vendetta-tmux = { path = "../tmux" }
 
 [dev-dependencies]
 tempfile.workspace = true
-vendetta-base = { path = "../base", features = ["testing"] }
+vendetta-layers-testing = { path = "../layers-testing" }
 vendetta-omp-records = { path = "../omp-records" }
-vendetta-tmux = { path = "../tmux" }

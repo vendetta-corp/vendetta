@@ -98,7 +98,13 @@ mod tests {
     fn every_built_in_logo_is_kept() {
         for (harness, variants) in registry::all().iter().zip(LOGOS.iter()) {
             let id = harness.id().as_str();
-            if [registry::BRIDGED, registry::STRICT, registry::PROGRAM].contains(&id) {
+            if [
+                vendetta_layers_testing::BRIDGED,
+                vendetta_layers_testing::STRICT,
+                registry::PROGRAM,
+            ]
+            .contains(&id)
+            {
                 continue;
             }
             let (light, dark) = variants.as_ref().expect("a logo");
@@ -119,9 +125,11 @@ mod tests {
 
     #[test]
     fn listed_harnesses_carry_launchable_and_logo_hashes() {
+        vendetta_layers_testing::serve();
         let listed = list();
         let ids: Vec<_> = listed.iter().map(|harness| harness.id.as_str()).collect();
-        use crate::agents::harness::registry::{BRIDGED, PROGRAM, STRICT};
+        use crate::agents::harness::registry::PROGRAM;
+        use vendetta_layers_testing::{BRIDGED, STRICT};
         assert_eq!(ids, ["fixture", BRIDGED, STRICT, PROGRAM]);
         for harness in &listed {
             // Launchable only while its program, here its id, is on PATH.
@@ -142,6 +150,7 @@ mod tests {
 
     #[test]
     fn a_bad_logo_leaves_the_harness_without_one_and_a_bad_icon_is_refused() {
+        vendetta_layers_testing::serve();
         let mut declaration = registry::get("fixture").unwrap().declaration.clone();
         declaration.icon.logo.as_mut().unwrap().svg_dark = Some("<svg><script/></svg>".into());
         assert!(vendetta_harness::check(&declaration).is_ok());

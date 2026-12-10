@@ -158,6 +158,7 @@ fn an_agent_is_starting_until_its_provider_reports_for_a_few_minutes() {
 
 #[test]
 fn agents_are_discovered_before_any_pane_places_them() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     // A new session has no controlling terminal, like a headless agent.
     let mut command = idler(dir.path(), Some("fixture"));

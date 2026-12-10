@@ -155,9 +155,10 @@ edge gone), then cut crates. The bottom layer is `crates/base/src/` (`core` clas
 6. Done: the layers are crates, `vendetta-base`, `-agents`, `-people`, `-projects`,
    `-coordinator` (`crates/NAME/src`), each keeping its modules' paths (`agents::relay` is
    `crates/agents/src/agents/relay.rs`); the binary names them as before (`use
-   vendetta_agents::{agents, terminals}`). What the binary's unit tests borrow from a lower
-   crate (harness fixtures, loopback harnesses, the tests' tmux, sample panes) is behind its
-   `testing` feature, which the binary enables for tests only. A lower crate's own tests
+   vendetta_agents::{agents, terminals}`). No behaviour depends on a feature: a test that
+   reaches a harness, tmux, or the plugins first calls `vendetta_layers_testing::serve()`
+   (`crates/layers-testing`, a dev-dependency only), which serves the fixture harnesses over
+   loopback sockets and keeps terminals to in-process tmux. A lower crate's own tests
    answer for the areas above with `agents::above::stand_in`; a test that needs the binary's
    registered handles or areas sits in the binary (`control::dispatch_tests`,
    `worker::{link_tests, team_choice_tests}`). Area docs name layer code by module.

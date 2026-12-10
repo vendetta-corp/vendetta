@@ -1273,6 +1273,7 @@ mod tests {
 
     #[test]
     fn existing_schedule_validates_identity_and_metadata_cwd() {
+        vendetta_layers_testing::serve();
         let dir = crate::test_support::tempdir().unwrap();
         let id = "977e0895-9d0d-429f-976b-2241cf573f0a";
         let path = dir.path().join(format!("{id}.jsonl"));
@@ -1334,6 +1335,7 @@ mod tests {
 
     #[test]
     fn master_resume_uses_exact_header_cwd_not_live_pane_cwd() {
+        vendetta_layers_testing::serve();
         let directory = crate::test_support::tempdir().unwrap();
         let launch_cwd = directory.path().join("original");
         let pane_cwd = directory.path().join("later-pane-cwd");
@@ -1360,6 +1362,7 @@ mod tests {
 
     #[test]
     fn master_resume_rejects_mismatched_saved_conversation() {
+        vendetta_layers_testing::serve();
         let directory = crate::test_support::tempdir().unwrap();
         let saved = directory.path().join("wrong.jsonl");
         std::fs::write(

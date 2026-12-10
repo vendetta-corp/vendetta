@@ -69,7 +69,7 @@ impl Terminals {
                 raise: Box::new(|pid| {
                     let _ = crate::terminals::desktop::focus_window(pid);
                 }),
-                discover: !cfg!(test),
+                discover: !crate::base::harnesses::in_process(),
                 expected: Box::new(crate::agents::terminal::expected),
                 local,
             },
@@ -91,17 +91,15 @@ impl Terminals {
 
 pub use client::{pinned, resolve_socket};
 
-/// Unit tests reach tmux in this process, never the terminals the owner runs.
-#[cfg(any(test, feature = "testing"))]
+/// A test process (`harnesses::serve_in_process`) reaches tmux in this
+/// process, never the terminals the owner runs.
 fn local_tmux(socket: &Path) -> Vec<Arc<dyn Backend>> {
+    if !crate::base::harnesses::in_process() {
+        return Vec::new();
+    }
     vec![Arc::new(vendetta_tmux::Tmux {
         socket: socket.to_owned(),
     })]
-}
-
-#[cfg(not(any(test, feature = "testing")))]
-fn local_tmux(_: &Path) -> Vec<Arc<dyn Backend>> {
-    Vec::new()
 }
 
 pub trait Terminal: Send + Sync {
@@ -329,7 +327,7 @@ impl Input for PinnedPane {
     }
 }
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
 

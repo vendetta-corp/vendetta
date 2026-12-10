@@ -25,12 +25,6 @@ vendetta-protocol = { path = "../protocol" }
 vendetta-scheduler = { path = "../scheduler" }
 vendetta-secrets = { path = "../secrets" }
 vendetta-vm = { path = "../vm" }
-vendetta-omp-records = { path = "../omp-records", optional = true }
-
-[features]
-# The harness fixtures the binary's unit tests register (`harnesses::fixture`).
-testing = ["dep:vendetta-omp-records"]
 
 [dev-dependencies]
 tempfile.workspace = true
-vendetta-omp-records = { path = "../omp-records" }

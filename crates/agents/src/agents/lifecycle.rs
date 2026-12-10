@@ -402,8 +402,8 @@ fn ask_services_for(conversation: &str, process: Option<&str>) -> Result<Vec<Bou
     };
     let mut topics = Vec::new();
     let serving = serving(&vendetta_plugins::services::list());
-    if serving.is_empty() && cfg!(test) {
-        // Unit tests have no plugins, and keep out of the state folder.
+    if serving.is_empty() && crate::base::harnesses::in_process() {
+        // Tests have no plugins, and keep out of the state folder.
         return Ok(topics);
     }
     // A binder that is enabled but not serving now stops the plan.
@@ -746,6 +746,7 @@ mod tests {
 
     #[test]
     fn a_kept_listing_is_read_again_once_a_request_is_saved_or_added() {
+        vendetta_layers_testing::serve();
         let root = crate::test_support::tempdir().unwrap();
         let directory = root.path().join("notifications");
         let entry = entry();
@@ -773,6 +774,7 @@ mod tests {
 
     #[test]
     fn recovery_never_deletes_a_live_process_history() {
+        vendetta_layers_testing::serve();
         let root = crate::test_support::tempdir().unwrap();
         let directory = root.path().join("notifications");
         let mut entry = entry();

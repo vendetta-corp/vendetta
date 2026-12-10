@@ -158,7 +158,7 @@ pub fn due(now_ms: i64) -> Vec<(String, Vec<Stretch>)> {
     })
 }
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 impl Stretch {
     pub fn for_test(member: &str, title: &str, since_ms: i64) -> Self {
         Self {
@@ -173,7 +173,7 @@ impl Stretch {
     }
 }
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 pub fn forget_all() {
     stretches(HashMap::clear);
 }

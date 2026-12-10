@@ -3,19 +3,40 @@
 //! declaration read and checked once. Adding a harness is its crate and one
 //! line in `PLUGINS`, or a plugin that declares it (`harness_plugins`).
 
-#[cfg(any(test, feature = "testing"))]
-pub mod fixture;
-
 use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
 use vendetta_harness::{Capabilities, Plugin, detect};
 use vendetta_protocol::{Declaration, ProviderId};
 
-/// The harnesses of this process: in the worker only [`PROGRAM`], every
-/// other its plugins'; its tests' fixtures too, served over loopback sockets.
-#[cfg(not(any(test, feature = "testing")))]
-fn fixtures() -> Vec<&'static dyn Plugin> {
-    vec![program()]
+/// The harnesses of this process: those a test process serves itself
+/// ([`serve_in_process`]), then [`PROGRAM`]; every other is its plugin's.
+fn own() -> Vec<&'static dyn Plugin> {
+    let mut own: Vec<_> = IN_PROCESS.get().into_iter().flatten().copied().collect();
+    own.push(program());
+    own
+}
+
+/// What a test process serves itself in place of the owner's plugins.
+static IN_PROCESS: OnceLock<Vec<&'static dyn Plugin>> = OnceLock::new();
+
+/// Makes this a test process: it serves `harnesses` itself, over loopback
+/// sockets as plugins serve theirs, reaches tmux in-process, never the
+/// owner's terminals, and calls no plugin. Only tests call it, once, before
+/// anything reads the registry.
+pub fn serve_in_process(harnesses: Vec<&'static dyn Plugin>) {
+    assert!(
+        LazyLock::get(&HARNESSES).is_none(),
+        "the harness registry was read before the test harnesses were served"
+    );
+    assert!(
+        IN_PROCESS.set(harnesses).is_ok(),
+        "the test harnesses were served twice"
+    );
+}
+
+/// Whether this is a test process ([`serve_in_process`]).
+pub fn in_process() -> bool {
+    IN_PROCESS.get().is_some()
 }
 
 /// Programs no harness knows that report their own status with OSC 7501
@@ -37,86 +58,6 @@ fn program() -> &'static dyn Plugin {
     }))
 }
 
-/// The harness the tests of what the worker does for a harness with a native
-/// bridge reach: its declaration alone, and none built in declares one.
-#[cfg(any(test, feature = "testing"))]
-pub const BRIDGED: &str = "bridged";
-
-#[cfg(any(test, feature = "testing"))]
-fn fixtures() -> Vec<&'static dyn Plugin> {
-    let declaration = serde_json::from_value(serde_json::json!({
-        "id": BRIDGED,
-        "name": "Bridged",
-        "icon": {"glyph": "B", "fallback": "Bridged", "color": "#123456"},
-        "capabilities": [
-            "mod_bridge",
-            "native_interaction",
-            "names_at_launch",
-            "idle_bookkeeping",
-            "titles_pane",
-        ],
-        "detect": {"names": ["bridged-agent"]},
-    }))
-    .unwrap();
-    vec![
-        &fixture::Fixture,
-        Box::leak(Box::new(Declared {
-            id: BRIDGED,
-            declaration,
-        })),
-        &Strict,
-        program(),
-    ]
-}
-
-/// The harness the tests of what the worker does for a harness whose
-/// transcript header holds the directory a conversation resumes in reach:
-/// the fixture's transcripts, declared `transcript_cwd`; it takes a name at launch.
-#[cfg(any(test, feature = "testing"))]
-pub const STRICT: &str = "strict";
-
-#[cfg(any(test, feature = "testing"))]
-struct Strict;
-
-#[cfg(any(test, feature = "testing"))]
-impl Plugin for Strict {
-    fn id(&self) -> &'static str {
-        STRICT
-    }
-    fn declaration(&self) -> Declaration {
-        serde_json::from_value(serde_json::json!({
-            "id": STRICT,
-            "name": "Strict",
-            "icon": {"glyph": "S", "fallback": "Strict", "color": "#654321"},
-            "capabilities": ["launch", "transcripts", "transcript_cwd", "names_at_launch"],
-            "detect": {"names": ["strict-agent"]},
-        }))
-        .unwrap()
-    }
-    fn session_roots(&self, home: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
-        fixture::Fixture.session_roots(home)
-    }
-    fn session_layout(&self, id: &str) -> Option<vendetta_harness::SessionLayout> {
-        fixture::Fixture.session_layout(id)
-    }
-    fn session_header(
-        &self,
-        reader: &mut dyn std::io::BufRead,
-        id: &str,
-    ) -> Option<(String, String)> {
-        fixture::Fixture.session_header(reader, id)
-    }
-    fn resume_arguments<'a>(
-        &self,
-        target: &vendetta_harness::ResumeTarget<'a>,
-    ) -> anyhow::Result<Vec<&'a str>> {
-        fixture::Fixture.resume_arguments(target)
-    }
-    fn name_arguments(&self, name: &str) -> Vec<String> {
-        vec!["--name".into(), name.into()]
-    }
-}
-
 /// A registered harness: its implementation and what it declared.
 pub struct Harness {
     pub plugin: &'static dyn Plugin,
@@ -131,7 +72,7 @@ impl Harness {
 }
 
 static HARNESSES: LazyLock<Vec<Harness>> = LazyLock::new(|| {
-    fixtures()
+    own()
         .into_iter()
         .filter_map(|plugin| {
             let declaration = plugin.declaration();

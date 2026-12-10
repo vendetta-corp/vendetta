@@ -6,11 +6,13 @@ use crate::base::harnesses::*;
 use std::collections::BTreeMap;
 use vendetta_harness::Capabilities;
 use vendetta_harness::ResumeTarget;
+use vendetta_layers_testing::{BRIDGED, STRICT};
 use vendetta_protocol::Declaration;
 use vendetta_protocol::Runtime;
 
 #[test]
 fn each_harness_registers_under_its_own_id_in_order() {
+    vendetta_layers_testing::serve();
     let ids: Vec<_> = all().iter().map(|harness| harness.id().as_str()).collect();
     assert_eq!(ids, ["fixture", BRIDGED, STRICT, PROGRAM]);
     for harness in all() {
@@ -56,6 +58,7 @@ fn each_declared_detection_rule_finds_its_harness() {
 
 #[test]
 fn resume_arguments_match_the_core_dispatch() {
+    vendetta_layers_testing::serve();
     let dir = crate::test_support::tempdir().unwrap();
     let session = dir.path().join("fixture session.jsonl");
     std::fs::write(&session, b"").unwrap();
@@ -96,6 +99,7 @@ fn declaration(id: &str, names: &[&str]) -> Declaration {
 
 #[test]
 fn plugin_declared_harnesses_are_identified_after_this_processs_own() {
+    vendetta_layers_testing::serve();
     let declared = with_declared(
         vec![
             declaration("agy", &["fixture-agent"]),
@@ -138,6 +142,7 @@ fn plugin_declared_harnesses_are_identified_after_this_processs_own() {
 
 #[test]
 fn a_configured_command_is_its_harness_and_its_own_name_still_is() {
+    vendetta_layers_testing::serve();
     let commands = BTreeMap::from([
         ("agy".to_owned(), vec!["/opt/b/agy-b".to_owned()]),
         (

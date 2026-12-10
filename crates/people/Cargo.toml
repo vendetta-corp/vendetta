@@ -29,10 +29,6 @@ vendetta-provision = { path = "../provision" }
 vendetta-secrets = { path = "../secrets" }
 vendetta-vm = { path = "../vm" }
 
-[features]
-# What the binary's unit tests borrow from this crate and the layers under it.
-testing = ["vendetta-agents/testing"]
-
 [dev-dependencies]
 tempfile.workspace = true
-vendetta-agents = { path = "../agents", features = ["testing"] }
+vendetta-layers-testing = { path = "../layers-testing" }

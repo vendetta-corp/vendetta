@@ -491,6 +491,7 @@ mod tests {
 
     #[test]
     fn harness_defaults_ask_and_yolo_is_opt_in_per_provider() {
+        vendetta_layers_testing::serve();
         let providers = [("fixture", "args = [\"--approval-mode=yolo\"]")];
         for source in ["", "[harnesses]", "[harnesses.fixture]"] {
             let config: Config = toml::from_str(source).unwrap();
@@ -517,6 +518,7 @@ mod tests {
 
     #[test]
     fn harness_default_is_the_first_launchable_and_configurable() {
+        vendetta_layers_testing::serve();
         let config: Config = toml::from_str("").unwrap();
         let mut launchable = crate::agents::harness::registry::launchable();
         assert_eq!(
@@ -563,6 +565,7 @@ mod tests {
 
     #[test]
     fn harness_fields_override_independently_and_preserve_literal_values() {
+        vendetta_layers_testing::serve();
         let config: Config = toml::from_str(
             r#"
             [harnesses.fixture]
@@ -632,6 +635,7 @@ mod tests {
 
     #[test]
     fn choices_become_each_providers_flags() {
+        vendetta_layers_testing::serve();
         let choice = |model: Option<&str>, effort: Option<&str>| Choice {
             model: model.map(str::to_owned),
             effort: effort.map(str::to_owned),
@@ -655,6 +659,7 @@ mod tests {
 
     #[test]
     fn live_changes_use_each_providers_own_commands() {
+        vendetta_layers_testing::serve();
         let choice = |model: Option<&str>, effort: Option<&str>| Choice {
             model: model.map(str::to_owned),
             effort: effort.map(str::to_owned),
@@ -696,6 +701,7 @@ mod tests {
 
     #[test]
     fn logins_are_configured_per_harness_and_checked_against_what_it_uses() {
+        vendetta_layers_testing::serve();
         use crate::base::logins::Login;
         use vendetta_protocol::LoginProvider;
         let settings: Settings =
@@ -720,6 +726,7 @@ mod tests {
 
     #[test]
     fn models_are_configured_per_provider_and_team_defaults_are_workflows() {
+        vendetta_layers_testing::serve();
         let settings: Settings =
             toml::from_str("[fixture]\nmodels = [\"anthropic/opus\"]").unwrap();
         assert_eq!(
@@ -744,6 +751,7 @@ mod tests {
 
     #[test]
     fn host_defaults_ask_for_approval_and_a_sandbox_keeps_yolo() {
+        vendetta_layers_testing::serve();
         let host = Settings::defaults(false);
         let sandbox = Settings::defaults(true);
         let policy = host.policy("fixture").unwrap();
@@ -770,6 +778,7 @@ mod tests {
 
     #[test]
     fn a_configured_command_runs_its_program_with_its_leading_arguments() {
+        vendetta_layers_testing::serve();
         let settings: Settings = toml::from_str(
             "[fixture]\ncommand = [\"/bin/sh\", \"-c\", \"exec agent\"]\nargs = [\"--yolo\"]",
         )

@@ -84,7 +84,7 @@ pub fn shown(
     })
 }
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 pub fn reset() {
     plans(HashMap::clear);
 }

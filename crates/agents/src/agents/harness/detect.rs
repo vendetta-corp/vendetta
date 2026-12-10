@@ -77,6 +77,7 @@ mod tests {
 
     #[test]
     fn service_words_in_prompts_and_flag_values_remain_agents() {
+        vendetta_layers_testing::serve();
         for args in [
             b"fixture\0".as_slice(),
             b"fixture\0--continue\0",
@@ -144,6 +145,7 @@ mod tests {
 
     #[test]
     fn declared_rules_detect_exactly_what_detection_did_before() {
+        vendetta_layers_testing::serve();
         let names = [
             "codex",
             "fixture",
@@ -237,6 +239,7 @@ mod tests {
 
     #[test]
     fn only_runtimes_versions_and_harnesses_with_services_need_a_command_line() {
+        vendetta_layers_testing::serve();
         for name in [
             "node",
             "nodejs",
@@ -256,6 +259,7 @@ mod tests {
 
     #[test]
     fn a_versioned_executable_is_its_harness_by_the_name_it_was_started_as() {
+        vendetta_layers_testing::serve();
         // As Claude's native install: `~/.local/bin/claude` -> `versions/2.1.335`.
         assert_eq!(
             id("2.1.335", b"/home/me/.local/bin/fixture\0--continue\0"),

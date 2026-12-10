@@ -92,12 +92,7 @@ toml.workspace = true
 vt100.workspace = true
 
 [dev-dependencies]
-vendetta-agents = { path = "crates/agents", features = ["testing"] }
-vendetta-people = { path = "crates/people", features = ["testing"] }
-vendetta-projects = { path = "crates/projects", features = ["testing"] }
-vendetta-base = { path = "crates/base", features = ["testing"] }
-vendetta-omp-records = { path = "crates/omp-records" }
-vendetta-tmux = { path = "crates/tmux" }
+vendetta-layers-testing = { path = "crates/layers-testing" }
 tempfile.workspace = true
 
 # Debug builds and tests keep file:line backtraces and no more: full debug info makes every
