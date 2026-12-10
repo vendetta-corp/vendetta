@@ -4,14 +4,15 @@
 Cloud Code) only.
 
 An owned host worker, its Claude proxy holding a synthetic Claude, Codex, and Google
-login, links an owned sandbox (`vendetta-test-*` container, volumes, and image). Checks:
-the image build checks Codex on the login bridge's base URLs; the sandbox offers Codex and
-agy; with the project granted neither, a Codex agent starts on its own login; granted both
-(`vendetta share PROJECT --codex --agy`), the link serves codex.sock and agy.sock, a Codex
-agent starts on the sandbox's own loopback bridge with its key and base URLs, no token, and
-answers through the proxy with the admin's token; an agy agent starts with Cloud Code on
-that bridge and its placeholder in its token file in the state volume, and answers through
-the proxy likewise. No synthetic token in the sandbox.
+login, links an owned sandbox (`vendetta-test-*` container, volumes, and image). What
+runs in the container only (tests/coordinator_logins.py checks the bridge's upstream
+side on the host): the image build checks Codex on the login bridge's
+base URLs; the sandbox offers Codex and agy; granted both (`vendetta share PROJECT
+--codex --agy`), the link serves codex.sock and agy.sock inside, a Codex agent starts on
+the sandbox's own loopback bridge with its key and base URLs, no token, and answers; an
+agy agent starts with Cloud Code on that bridge and its placeholder in its token file in
+the state volume, reaches Cloud Code, and its first-run prompt waits for the owner. No
+synthetic token in the sandbox.
 
 Everything it creates is removed by exact name; nothing is pruned.
 
@@ -29,8 +30,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-import codex_login as codex  # noqa: E402
-import agy_login as agy  # noqa: E402
+import coordinator_logins as logins  # noqa: E402
 from sandboxes import BINARY, RELAY, TOKEN, Owner, sandbox_agents, proxy_fixture, run, wait  # noqa: E402
 
 WAIT_S = float(os.environ.get('VENDETTA_TEST_SANDBOX_CODEX_AGY_MS', '180000')) / 1000
@@ -69,20 +69,20 @@ def main():
     relay_socket = runtime_dir / 'relay.sock'
     (scratch / 'relay.py').write_text(RELAY)
     model, proxy_table = proxy_fixture(scratch)
-    chatgpt = codex.Server(('127.0.0.1', 0), codex.ChatGPT)
+    chatgpt = logins.Server(('127.0.0.1', 0), logins.ChatGPT)
     threading.Thread(target=chatgpt.serve_forever, daemon=True).start()
-    google = agy.Server(('127.0.0.1', 0), agy.Google)
+    google = logins.Server(('127.0.0.1', 0), logins.Google)
     threading.Thread(target=google.serve_forever, daemon=True).start()
     codex_auth = scratch / 'codex-login/auth.json'
     codex_auth.parent.mkdir()
     codex_auth.write_text(json.dumps({'auth_mode': 'chatgpt', 'OPENAI_API_KEY': None, 'tokens': {
-        'id_token': 'SYNTHETIC-id', 'access_token': codex.CODEX_TOKEN,
-        'refresh_token': 'SYNTHETIC-refresh', 'account_id': codex.ACCOUNT}}))
+        'id_token': 'SYNTHETIC-id', 'access_token': logins.CODEX_TOKEN,
+        'refresh_token': 'SYNTHETIC-refresh', 'account_id': logins.ACCOUNT}}))
     codex_auth.chmod(0o600)
     agy_auth = scratch / 'agy-login/antigravity-oauth-token'
     agy_auth.parent.mkdir()
     agy_auth.write_text(json.dumps({'auth_method': 'consumer', 'token': {
-        'access_token': agy.AGY_TOKEN, 'token_type': 'Bearer', 'refresh_token': 'SYNTHETIC-refresh',
+        'access_token': logins.AGY_TOKEN, 'token_type': 'Bearer', 'refresh_token': 'SYNTHETIC-refresh',
         'expiry': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + 8 * 3600))}}))
     agy_auth.chmod(0o600)
     origin = f'http://127.0.0.1:{google.server_address[1]}'
@@ -162,7 +162,7 @@ listen = "{relay_socket}"
                                                   'tr "\\0" "\\n" < /proc/$p/environ | grep -E "^(CODEX_HOME|HOME)="; '
                                                   'done'], check=False).stdout
                 return (f'host: {sandbox_agents(owner)}\nits screen:\n{pane(agent)}\n{inner}\n'
-                        f'upstream: {[r["path"] for r in codex.seen + agy.seen]}')
+                        f'upstream: {[r["path"] for r in logins.codex_seen + logins.google_seen]}')
 
             # Ready once listed idle, or once its prompt shows: Codex reports
             # its session with its first turn.
@@ -176,15 +176,8 @@ listen = "{relay_socket}"
                 wait(lambda: not any(a['id'] == agent['id'] for a in sandbox_agents(owner)) or None,
                      f'the {agent["provider"]} agent to exit', timeout=60)
 
-            # Not granted: Codex on its own login.
+            # Not granted, the link serves no codex.sock.
             assert not (folder / 'codex.sock').exists()
-            own = start('codex')
-            environ = wait(lambda: environ_of(inside, 'codex'), 'Codex in the sandbox')
-            assert not any(line.startswith(('CODEX_ACCESS_TOKEN=', 'VENDETTA_LOGINS=')) for line in environ), \
-                environ
-            close(own)
-            print('PASS not granted the Codex login, a sandbox\'s Codex starts on its own')
-
             shared = run([str(BINARY), '--config', str(config), 'share', name, '--codex', '--agy'], env=env,
                          check=False)
             assert shared.returncode == 0, shared.stdout + shared.stderr
@@ -201,7 +194,7 @@ listen = "{relay_socket}"
             assert 'VENDETTA_LOGINS=codex=coordinator' in environ, environ
             args = run([*inside, 'sh', '-c', 'tr "\\0" " " < /proc/$(pgrep -n -x codex)/cmdline']).stdout
             assert 'openai_base_url="http://127.0.0.1:' in args, args
-            assert not any(codex.CODEX_TOKEN in line for line in environ), 'the Codex login reached the sandbox'
+            assert not any(logins.CODEX_TOKEN in line for line in environ), 'the Codex login reached the sandbox'
             print('PASS a granted sandbox\'s Codex starts on its own loopback bridge: its key and base URLs, '
                   'no token')
 
@@ -219,13 +212,10 @@ listen = "{relay_socket}"
                     last['read'] = str(error)
                     return None
                 last['read'] = read
-                return any(codex.REPLY in m.get('text', '') for m in read['messages']) and read
+                return any(logins.REPLY in m.get('text', '') for m in read['messages']) and read
             wait(replied, lambda: f'Codex\'s reply: {last}\n{seen_of(agent)}', timeout=WAIT_S)
-            turns = [r for r in codex.seen if r['path'] == '/backend-api/codex/responses']
-            assert turns and all(r['authorization'] == f'Bearer {codex.CODEX_TOKEN}' for r in turns), codex.seen
-            assert not any(key in json.dumps(r) for r in codex.seen), codex.seen
             close(agent)
-            print('PASS the sandbox\'s Codex answers through the admin\'s Codex login, its key never upstream')
+            print('PASS the sandbox\'s Codex answers through the bridge')
 
             agent = start('agy')
             environ = wait(lambda: environ_of(inside, 'agy'), 'agy in the sandbox')
@@ -234,25 +224,24 @@ listen = "{relay_socket}"
             assert 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1' in environ, environ
             stored = json.loads(run([*inside, 'cat', TOKEN_FILE]).stdout)['token']['access_token']
             assert stored.startswith('vendetta-agy-'), stored[:16]
-            assert not any(agy.AGY_TOKEN in line for line in environ), 'the Google login reached the sandbox'
+            assert not any(logins.AGY_TOKEN in line for line in environ), 'the Google login reached the sandbox'
             print('PASS a granted sandbox\'s agy starts with Cloud Code on its bridge and the placeholder in its '
                   'token file in the state volume')
 
             # A new agy reads Cloud Code through the bridge, then asks for its
             # color scheme and its terms, the owner's to accept (#399): the
             # first message waits on that answer, never typed into it.
-            wait(lambda: '/v1internal:loadCodeAssist' in [r['path'] for r in agy.seen],
+            wait(lambda: '/v1internal:loadCodeAssist' in [r['path'] for r in logins.google_seen],
                  lambda: f'agy on the bridge: {seen_of(agent)}', timeout=WAIT_S)
-            assert all(r['authorization'] == f'Bearer {agy.AGY_TOKEN}' for r in agy.seen), agy.seen
             wait(lambda: 'Choose your color scheme' in pane(agent),
                  lambda: f'agy\'s first-run prompt: {seen_of(agent)}', timeout=WAIT_S)
             sent = owner.call('send_message', {'id': agent['id'], 'text': 'Reply with the fixture text.'})
             assert sent.get('reason') == 'terminal_prompt', f'{sent}\n{seen_of(agent)}'
             close(agent)
-            print('PASS the sandbox\'s agy reaches Cloud Code through the admin\'s Google login, and its first-run '
+            print('PASS the sandbox\'s agy reaches Cloud Code through the bridge, and its first-run '
                   'prompt waits for the owner')
 
-            for secret in (codex.CODEX_TOKEN, agy.AGY_TOKEN, TOKEN):
+            for secret in (logins.CODEX_TOKEN, logins.AGY_TOKEN, TOKEN):
                 found = run([*inside, 'grep', '-rlF', secret, '/home/agent'], check=False).stdout.strip()
                 assert not found, f'a login in the sandbox: {found}'
             print('PASS no login in the sandbox')

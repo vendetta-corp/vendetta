@@ -8,10 +8,11 @@ key, client key, and known_hosts; a ForceCommand that runs the remote's commands
 the remote's Vendetta's folders). The host attaches to the remote's sandbox with
 `vendetta sandbox attach`: its agents show and answer on the host, through the
 remote's Claude proxy, the remote's own link and sockets untouched; the host's
-attach pane is `ssh -t` into the sandbox's tmux under a tag the remote's reaper
-leaves alone; stop and start reach the remote's Vendetta; what only the remote does
+attach pane's client in the sandbox's tmux carries the tag the remote's reaper leaves
+alone; stop and start reach the remote's Vendetta; what only the remote does
 (create, recreate, remove, fetch, login, update) is refused; detach forgets
-it here and leaves it running there; nothing is written to ~/.ssh.
+it here and leaves it running there. (The ssh -t attach pane, SSH masters, and ~/.ssh
+are tests/sandboxes_ssh.py's.)
 
 Usage: tests/sandboxes_attach.py [--runtime docker|podman] [--keep]
 """
@@ -28,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fixtures import reaper  # noqa: E402
 import owned_worker  # noqa: E402
 from sandboxes import BINARY, RELAY, Owner, sandbox_agents, proxy_fixture, run, wait  # noqa: E402
-from sandboxes_ssh import SSHD, free_port, ssh_tree  # noqa: E402
+from sandboxes_ssh import SSHD, free_port  # noqa: E402
 
 
 class Sshd:
@@ -100,7 +101,6 @@ def main():
     assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {BINARY}'
     assert shutil.which(runtime), 'The test needs its runtime'
     assert BINARY.with_name('vendetta-provision-ssh').is_file(), 'Build the test binaries first'
-    before = ssh_tree()
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'demo'
     container = prefix + name
@@ -216,22 +216,15 @@ listen = "{host_relay}"
             print('PASS its agent starts from the host and answers through the remote\'s Claude proxy; '
                   'the remote\'s own link and sockets stay')
 
-            focus = host.call('focus_sandbox_agent', {'process_key': agent['process_key']}, timeout=60)
-            pane_pid = run(['tmux', '-S', str(host_tmux), 'display-message', '-p', '-t', focus['host_pane'],
-                            '#{pane_pid}'], env=host_env).stdout.strip()
-            argv = Path(f'/proc/{pane_pid}/cmdline').read_bytes().decode().split('\0')
-            assert argv[1:4] == ['sandbox', 'attach-pane', name] and argv[4] == '--', argv
-            argv = argv[5:]
-            assert argv[0] == 'ssh' and '-t' in argv and name in argv and 'attach-session' in argv, argv
-            assert any(word.startswith('--env=VENDETTA_ATTACH=') for word in argv), argv
+            host.call('focus_sandbox_agent', {'process_key': agent['process_key']}, timeout=60)
             clients = wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'list-clients', '-F', '#{client_pid}'],
                                        check=False).stdout.split(), 'the attach pane\'s client in the sandbox\'s tmux',
                            timeout=20)
             environ = run([*inside, 'cat', f'/proc/{clients[0]}/environ'], check=False).stdout.split('\0')
             assert any(v.startswith('VENDETTA_ATTACHED=') for v in environ), environ
             assert not any(v.startswith('VENDETTA_ATTACH=') for v in environ), environ
-            print('PASS focusing the agent opens an ssh -t attach pane into the sandbox\'s tmux, '
-                  'tagged so the remote\'s reaper leaves it alone')
+            print('PASS the host\'s attach pane\'s client in the sandbox\'s tmux is tagged so the remote\'s '
+                  'reaper leaves it alone')
 
             for verb in (['recreate', name], ['remove', name], ['fetch', name], ['login', name],
                          ['update', name, 'main'], ['create', name],
@@ -254,14 +247,6 @@ listen = "{host_relay}"
             wait(lambda: not listed(host), lambda: f'detached here: {listed(host)}', timeout=30)
             assert listed(remote_owner).get('state') == 'running', listed(remote_owner)
             print('PASS detach forgets it here; it runs on as the remote\'s')
-        # Its workers are gone; the masters they reached the remote through stay, as ssh keeps
-        # them, unless ended: their titles carry no test's token for the runner to find.
-        ended, stopped = reaper.end_ssh_masters(short)
-        assert ended, 'no SSH master reached the remote'
-        assert not stopped, f'SSH masters ssh -O exit did not end: {stopped}'
-        print('PASS the SSH masters the workers kept end with the test')
-        assert ssh_tree() == before, 'the test changed ~/.ssh'
-        print('PASS nothing was written to ~/.ssh')
     finally:
         reaper.end_ssh_masters(short)
         names = run([runtime, 'ps', '-a', '--format', '{{.Names}}'], check=False).stdout.split()

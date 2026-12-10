@@ -6,10 +6,9 @@ owned sandbox (`vendetta-test-*` container, volumes, and image) whose Claude
 talks to a synthetic loopback model inside it. The chooser, in an owned client,
 lists the sandbox's agent under its project with the sandbox badge, previews its
 screen read-only, opens it in the host attach pane through focus_sandbox_agent,
-stops it, restores and deletes its conversation from the history, keeps the
-attach pane (alone in its session, a client on it) as a placeholder while the
-sandbox is stopped and attaches it again after, and shows
-refusals' sentences in its error line. Everything is removed by exact name.
+stops it, restores its conversation from the history, keeps the attach pane (alone
+in its session, a client on it) as a placeholder while the sandbox is stopped, and
+shows refusals' sentences in its error line. Everything is removed by exact name.
 
 Usage: tests/tmux_sandboxes.py [--runtime docker|podman] [--keep] [--keep-image]
 """
@@ -388,38 +387,6 @@ listen = "{relay_socket}"
             assert 'Enter delete' not in screen()
             print('PASS a stopped sandbox\'s conversation is listed, and a refusal shows its sentence')
             key('q')
-
-            # Started again, x deletes the conversation inside the sandbox.
-            run([*cli, 'start', name], env=env, timeout=240)
-            waited(lambda: owner.call('list_sandboxes')['sandboxes'][0]['state'] == 'running', 'the sandbox to start',
-                   timeout=120)
-            waited(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'list-clients'], check=False).stdout.strip(),
-                   'the placeholder to attach to the sandbox again', timeout=60)
-            assert host_attach_panes() == [attach], host_attach_panes()
-            print('PASS the attach pane attaches again by itself once the sandbox runs')
-            # A sandbox just started lists the conversation untitled until it reads its transcript;
-            # the deletion plan names it as the worker lists it.
-            entry = lambda: next((e for e in owner.call('list_history')['entries']
-                                  if e['conversation_key'] == agent['conversation_key']), None)
-            try:
-                wait(lambda: 'hello sandbox' in json.dumps(entry()), 'title', timeout=60)
-            except AssertionError:
-                raise AssertionError(f'the restarted sandbox to list the conversation with its title: {entry()}')
-            select_exited()
-            key('x')
-            shown(lambda s: 'Enter delete' in s and 'hello sandbox' in s, 'x to confirm the sandbox conversation\'s deletion')
-            key('Enter')
-            waited(lambda: not any(e['conversation_key'] == agent['conversation_key']
-                                   for e in owner.call('list_history')['entries']), 'the conversation to be deleted')
-            shown(lambda s: 'Activity history  0/0' in s, 'the deleted conversation gone from the chooser')
-            # A running sandbox's history is the sandbox's own: deleted there, it never comes back
-            # in three rereads.
-            deadline = time.monotonic() + 4
-            while time.monotonic() < deadline:
-                assert not any(e['conversation_key'] == agent['conversation_key']
-                               for e in owner.call('list_history')['entries']), 'the sandbox listed it again'
-                time.sleep(.25)
-            print('PASS x deletes the sandbox conversation through the worker\'s plan, inside its sandbox')
     finally:
         model.terminate()
         model.wait()

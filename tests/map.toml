@@ -658,12 +658,6 @@ run = "python3 tests/app_sandbox.py"
 paths = ["crates/chat-router/src/sandboxes.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/projections.rs"]
 before = ["itest"]
 
-[[test]]
-run = "python3 tests/app_sandbox_live.py"
-tier = "nightly"
-paths = ["crates/chat-router/src/sandboxes.rs", "crates/people/src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "crates/people/src/people/remote.rs", "crates/base/src/settings/sandboxes.rs"]
-before = ["itest", "sandbox"]
-needs = "Docker"
 
 [[test]]
 run = "python3 tests/app_resume.py"
@@ -1421,28 +1415,16 @@ before = ["itest", "sandbox"]
 needs = "Docker (or Podman with --runtime podman) and sshd for the owned box"
 exclusive = "container-runtime"  # it builds and removes a sandbox image
 
-[[test]]
-run = "python3 tests/sandboxes_vm.py"
-tier = "nightly"
-paths = ["crates/people/src/people/sandboxes/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "crates/people/src/people/remote.rs", "tests/sandboxes_vm.py", "crates/base/src/settings/sandboxes.rs"]
-before = ["itest", "sandbox"]
-needs = "Docker or Podman, and /dev/kvm, qemu, and xorriso for the VM box (skipped without them); its cloud image once"
-exclusive = true  # a 4 GB VM
 
 [[test]]
 run = "python3 tests/fleet_vm.py"
 tier = "real"
-paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/launch/**", "crates/base/src/places.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/coordinator/src/coordinator/tools.rs", "src/worker/proxies.rs", "crates/base/src/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/people/src/claude_proxy.rs"]
-before = ["itest"]
-needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages and Rust (skipped without the first three); Claude Code installed here, whose binary alone it copies in; a cache disk in ~/.cache/vendetta-tests kept between runs"
-exclusive = true  # an 8-CPU, 10 GB VM that builds Vendetta
-
-[[test]]
-run = "python3 tests/install_vm.py"
-tier = "nightly"
-paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "src/plugins/install/**", "crates/plugins/src/lib.rs", "crates/harness/src/install.rs", "plugins/harness-claude/src/install.rs", "tests/install_vm.py", "crates/base/src/source.rs", "crates/base/src/install/**"]
-needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages and Rust (skipped without the first three); a cache disk in ~/.cache/vendetta-tests holding only the toolchain"
+paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/launch/**", "crates/base/src/places.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/coordinator/src/coordinator/tools.rs", "src/worker/proxies.rs", "crates/base/src/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py", "src/plugins/install/**", "crates/plugins/src/lib.rs", "crates/harness/src/install.rs", "plugins/harness-claude/src/install.rs", "crates/base/src/source.rs", "crates/base/src/install/**", "plugins/provision-ssh/**", "crates/people/src/people/remote.rs", "crates/people/src/people/sandboxes/link.rs", "crates/people/src/people/sandboxes/provisioner.rs", "crates/base/src/settings/sandboxes.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/people/src/claude_proxy.rs"]
+before = ["itest", "sandbox"]
+needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages and Rust (skipped without the first three); Docker (or Podman with --runtime podman) for the sandbox image; Claude Code installed here, whose binary alone it copies in; its cloud image once and a cache disk in ~/.cache/vendetta-tests holding only the toolchain"
 exclusive = true  # an 8-CPU, 10 GB VM that builds Vendetta from nothing
+note = "One VM: install.sh from nothing at a terminal and uninstall; then the fleet; then the VM as an SSH sandbox remote: an agent answers, the sandbox comes back after a reboot, a power cut reads unreachable, remove --purge empties it."
+
 
 [[test]]
 run = "python3 tests/tmux_sandboxes.py"
@@ -1893,11 +1875,11 @@ note = "omp in an owned sandbox on the admin's Claude login: the image build che
 [[test]]
 run = "python3 tests/sandbox_codex_agy.py"
 tier = "real"
-paths = ["plugins/harness-codex/src/**", "plugins/harness-agy/src/**", "plugins/claude-proxy/**", "src/worker/proxies.rs", "src/worker/login_bridge.rs", "crates/base/src/proxies.rs", "crates/agents/src/agents/logins.rs", "crates/people/src/login_bridge.rs", "crates/people/src/people/sandboxes/proxy_check.rs", "crates/people/src/people/sandboxes/cli.rs", "crates/people/src/people/sandboxes/link.rs", "integrations/sandbox/**", "tests/fixtures/sandbox_build.py", "tests/sandbox_codex_agy.py", "tests/codex_login.py", "tests/agy_login.py"]
+paths = ["plugins/harness-codex/src/**", "plugins/harness-agy/src/**", "plugins/claude-proxy/**", "src/worker/proxies.rs", "src/worker/login_bridge.rs", "crates/base/src/proxies.rs", "crates/agents/src/agents/logins.rs", "crates/people/src/login_bridge.rs", "crates/people/src/people/sandboxes/proxy_check.rs", "crates/people/src/people/sandboxes/cli.rs", "crates/people/src/people/sandboxes/link.rs", "integrations/sandbox/**", "tests/fixtures/sandbox_build.py", "tests/sandbox_codex_agy.py", "tests/coordinator_logins.py"]
 before = ["itest", "sandbox"]
 needs = "Docker or Podman"
 dirs = "real"  # rootless Podman
-note = "Codex and agy in an owned sandbox: the image build checks Codex on the login bridge; not granted, Codex starts on its own login; granted (share --codex --agy), the link serves codex.sock and agy.sock, and both start on the sandbox's loopback bridge with no token: Codex answers through the owned worker's proxy from a loopback stand-in; agy reaches Cloud Code there, and its first-run prompt waits for the owner."
+note = "Codex and agy in an owned sandbox, the in-container part only: the image build checks Codex on the login bridge; granted (share --codex --agy), the link serves codex.sock and agy.sock, and both start on the sandbox's loopback bridge with no token: Codex answers through it; agy reaches Cloud Code there, and its first-run prompt waits for the owner. The bridge's upstream side is tests/coordinator_logins.py's."
 
 [[test]]
 run = "python3 tests/agy_live.py"

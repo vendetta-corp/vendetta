@@ -39,13 +39,121 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from app_sandbox_live import PAGES, Device, connect, listening  # noqa: E402
-from app_transport import free_port  # noqa: E402
+from app_transport import Client, free_port  # noqa: E402
 from sandboxes import BINARY, RELAY, TOKEN, Owner, proxy_fixture, run, tiny_png, wait  # noqa: E402
 from people import ADMIN, People, short_runtime  # noqa: E402
 from web_push import PushService, bun  # noqa: E402
 
 PEOPLE = ('georgi', 'ana')
+
+PAGES = '/home/agent/.local/state/vendetta/pages'
+
+
+class Device:
+    """A paired app connection that keeps every frame it saw."""
+
+    def __init__(self, port, code):
+        self.port = port
+        self.client = Client(port)
+        self.client.send({'type': 'pair', 'code': code, 'device_name': 'Sharing'})
+        self.token = self.client.until(lambda f: f['type'] == 'paired', 'paired')['token']
+        snapshot = self.client.until(lambda f: f['type'] == 'snapshot', 'snapshot')
+        self.topics = {}
+        self.messages = []
+        self.take(snapshot)
+        self.frames = []
+        self.counter = 0
+        self.reconnects = 0
+
+    def take(self, snapshot):
+        self.epoch, self.seq = snapshot['epoch'], snapshot['seq']
+        self.topics.update({topic['id']: topic for topic in snapshot['topics']})
+        self.messages.extend(snapshot['messages'])
+
+    def reconnect(self):
+        """As the apps do when the endpoint closes: resume from the last event."""
+        self.reconnects += 1
+        self.client.close()
+        self.client = wait(lambda: connect(self.port), 'the app endpoint again', timeout=60)
+        self.client.send({'type': 'hello', 'token': self.token, 'epoch': self.epoch, 'cursor': str(self.seq)})
+        first = self.client.until(lambda f: f['type'] in ('welcome', 'snapshot', 'error'), 'resume')
+        print(f'reconnect {self.reconnects}: {first["type"]} {first.get("code", "")}', flush=True)
+        if first['type'] == 'snapshot':
+            self.take(first)
+
+    def note(self, frame):
+        if isinstance(frame.get('seq'), int):
+            self.seq = max(self.seq, frame['seq'])
+        self.frames.append(frame)
+        if frame['type'] == 'topic':
+            self.topics[frame['topic']['id']] = frame['topic']
+        if frame['type'] in ('message', 'edit'):
+            self.messages.append(frame['message'])
+        if frame['type'] == 'messages':
+            self.messages.extend(frame['messages'])
+
+    def until(self, predicate, what, timeout=120):
+        """Waits for a state `predicate` finds in what the device holds."""
+        found = predicate()
+        if found:
+            return found
+        holder = []
+
+        def seen(frame):
+            if frame.get('type') == 'closed':
+                raise ConnectionResetError
+            self.note(frame)
+            value = predicate()
+            holder.append(value)
+            return value
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                # As the apps do, a ping every so often keeps the connection.
+                self.client.until(seen, what, timeout=min(15, max(1, deadline - time.monotonic())))
+                return holder[-1]
+            except AssertionError:
+                if time.monotonic() >= deadline:
+                    raise
+                self.client.send({'type': 'ping'})
+            except (ConnectionResetError, EOFError, OSError) as error:
+                print(f'connection ended: {error!r}', flush=True)
+                assert time.monotonic() < deadline and self.reconnects < 5, f'{what}: the endpoint kept closing'
+                self.reconnect()
+                found = predicate()
+                if found:
+                    return found
+
+    def agent_messages(self, topic, since):
+        return [m for m in self.messages[since:] if m.get('topic') == topic and m['from'] == 'agent'
+                and not m.get('history')]
+
+    def send(self, topic, text):
+        self.counter += 1
+        self.client.send({'type': 'send', 'client_id': f'live-{self.counter}', 'topic': topic, 'text': text})
+        return len(self.messages)
+
+    def fetch(self, blob):
+        self.client.send({'type': 'fetch', 'blob': blob, 'request': blob})
+        return self.client.until(lambda f: self.note(f) or (f['type'] in ('blob', 'error')
+                                                            and blob in (f.get('blob'), f.get('id'))),
+                                 f'fetch {blob}')
+
+
+def connect(port):
+    try:
+        return Client(port)
+    except OSError:
+        return None
+
+
+def listening(port):
+    import socket
+    try:
+        socket.create_connection(('127.0.0.1', port), timeout=1).close()
+        return True
+    except OSError:
+        return False
 
 
 def request(device, kind, action=None, args=None, timeout=90):
