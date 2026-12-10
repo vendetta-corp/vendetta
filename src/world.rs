@@ -21,6 +21,7 @@ mod ephemeral;
 mod held_restart;
 mod owner_agents;
 mod plain_terminal;
+mod project_file;
 mod team_create;
 mod teams;
 mod tests;
@@ -162,6 +163,8 @@ impl World {
             &launcher,
             format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$@\" > {dir}/args-$$\n\
+                 case \" $* \" in *\" --resume \"*) ;; *) [ -e {dir}/vanish ] && \
+                 {{ printf x >> {dir}/vanished; exit 1; }} ;; esac\n\
                  export XDG_STATE_HOME={state} {DIR}={dir} {NATIVE}={native} {HOOKS}={hooks}\n\
                  unset TMUX TMUX_PANE\n\
                  exec {program} --exact world::tests::fixture_agent --nocapture\n",
@@ -739,15 +742,38 @@ pub(crate) fn agent_main() {
     let log = dir.join(format!("input-{pid}.log"));
     let args = std::fs::read_to_string(dir.join(format!("args-{pid}"))).unwrap_or_default();
     let args: Vec<&str> = args.lines().collect();
-    // A resume continues its conversation; else a new one.
+    // A resume continues its conversation, named or by its transcript;
+    // else a new one.
+    let resumed = args
+        .iter()
+        .position(|arg| *arg == "--resume")
+        .and_then(|at| args.get(at + 1))
+        .map(|id| {
+            std::fs::read_to_string(id)
+                .ok()
+                .and_then(|text| {
+                    let header: Value = serde_json::from_str(text.lines().next()?).ok()?;
+                    header["id"].as_str().map(str::to_owned)
+                })
+                .unwrap_or_else(|| (*id).to_owned())
+        });
     let session = vendetta_instance::var(AGENT_SESSION)
         .ok()
-        .unwrap_or_else(|| {
-            args.iter()
-                .position(|arg| *arg == "--resume")
-                .and_then(|at| args.get(at + 1))
-                .map_or_else(|| format!("fixture-{pid}"), |id| (*id).to_owned())
-        });
+        .or_else(|| resumed.clone())
+        .unwrap_or_else(|| format!("fixture-{pid}"));
+    // With `fixture-home`, a new conversation keeps a transcript there
+    // (`FIXTURE_AGENT_DIR`), which a resume names.
+    let home = dir.join("fixture-home/sessions/fixture");
+    if resumed.is_none() && home.is_dir() {
+        let cwd = std::env::current_dir().unwrap();
+        let header = json!({"type": "session", "id": session, "cwd": cwd});
+        let ms = chrono::Utc::now().timestamp_millis();
+        std::fs::write(
+            home.join(format!("{ms}_{session}.jsonl")),
+            format!("{header}\n"),
+        )
+        .unwrap();
+    }
     let path = native.join(format!(
         "{}-{pid}-{start}.sock",
         vendetta_layers_testing::fixture::ID
@@ -771,6 +797,19 @@ pub(crate) fn agent_main() {
     let status = hooks.join(format!("{pid}.json"));
     std::fs::write(status.with_extension("tmp"), record.to_string()).unwrap();
     std::fs::rename(status.with_extension("tmp"), status).unwrap();
+    // With `crash`, a resume exits once the worker records its start: a quick
+    // exit, not a start that never showed.
+    if resumed.is_some() && dir.join("crash").exists() {
+        let mine = format!("/{}:{pid}/{}:{start}", pid.to_string().len(), start.len());
+        let store = hooks.join("project-agents.json");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::time::Instant::now() < deadline
+            && !std::fs::read_to_string(&store).is_ok_and(|text| text.contains(&mine))
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::process::exit(1);
+    }
     vendetta_instance::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(60));
         std::process::exit(0);

@@ -530,7 +530,8 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/project_file.py"
-tier = "deploy"
+tier = "nightly"
+note = "What world::project_file cannot: `project status`, `project check` and the refused `project trust` through the CLI, owner-only refusals from a window detached from the caller's ancestry; with the rest of the flow through the worker binary on an owned tmux server."
 paths = ["crates/projects/src/projects/file.rs", "crates/projects/src/projects/reconcile.rs", "crates/agents/src/agents/owner.rs", "src/control/methods/projects.rs", "crates/projects/src/projects/handle.rs", "crates/agents/src/agents/bindings.rs"]
 before = ["itest"]
 
