@@ -1167,7 +1167,8 @@ fn refresh_loop(link: &Link, links: &Links, conn: &Arc<Conn>) {
                 || dirty.teams
                 || dirty.prompts
                 || !dirty.transcripts.is_empty());
-            if idle {
+            // A new link reads everything at once, whatever was said before.
+            if idle && conn.fresh.load(Ordering::Acquire) {
                 dirty = signal
                     .wait_timeout(dirty, vendetta_protocol::timer("LINK_REFRESH", REFRESH))
                     .unwrap()
@@ -1540,11 +1541,15 @@ impl Links {
                 continue;
             }
             let known = match containers.get(&link.sandbox.container) {
-                None => Known {
-                    state: None,
-                    error: None,
-                    image: String::new(),
-                },
+                None => {
+                    // No container to link: the one made next links at once.
+                    link.retry.lock().unwrap().reset();
+                    Known {
+                        state: None,
+                        error: None,
+                        image: String::new(),
+                    }
+                }
                 // An attached sandbox's host answers for its own only.
                 Some(container)
                     if !link.sandbox.attached
@@ -1594,6 +1599,9 @@ impl Links {
                     }
                     Status::Stopped => {
                         link.drop_conn();
+                        // A link that ended with its container is no failure:
+                        // it links at once when the container runs again.
+                        link.retry.lock().unwrap().reset();
                         Known {
                             state: Some(SandboxState::Stopped),
                             error: None,

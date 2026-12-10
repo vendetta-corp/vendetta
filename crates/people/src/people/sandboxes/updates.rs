@@ -203,7 +203,7 @@ pub(super) fn resume(context: &Sandboxes, sandbox: &super::Sandbox, restore: &Re
             match ran {
                 Ok(output) if output.success() || already_running(&output.stderr) => break,
                 Ok(_) | Err(_) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_secs(3));
+                    std::thread::sleep(vendetta_protocol::timer("RESUME_AGAIN", RESUME_AGAIN));
                 }
                 Ok(output) => {
                     println!("Not resumed {key}: {}", output.stderr.trim());
@@ -217,6 +217,9 @@ pub(super) fn resume(context: &Sandboxes, sandbox: &super::Sandbox, restore: &Re
         }
     }
 }
+
+/// How soon a resume its sandbox's worker refused is asked again.
+const RESUME_AGAIN: Duration = Duration::from_secs(3);
 
 fn already_running(stderr: &str) -> bool {
     stderr.contains("Conversation is already running")

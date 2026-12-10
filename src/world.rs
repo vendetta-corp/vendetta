@@ -24,6 +24,7 @@ mod plain_terminal;
 mod project_file;
 mod project_file_idle;
 pub(crate) mod sandbox;
+mod sandbox_recreate;
 mod secrets;
 mod team_create;
 mod team_relay;
@@ -34,6 +35,47 @@ mod worker_agents;
 mod workflow_agents;
 mod workflow_delivery;
 mod workflows;
+
+/// Writes `dir/launch-fixture`, the fixture harness's program for the calling
+/// thread's instance's worker, and gives its path.
+pub(crate) fn fixture_launcher(dir: &Path) -> PathBuf {
+    // The fixture harness's program: a script that notes its arguments
+    // and runs this binary as the agent, named as the harness detects it.
+    let agent = dir.join("agent");
+    std::fs::create_dir_all(&agent).unwrap();
+    let program = agent.join(vendetta_layers_testing::fixture::ID);
+    let _ = std::fs::remove_file(&program);
+    std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &program).unwrap();
+    let launcher = dir.join("launch-fixture");
+    let state = PathBuf::from(vendetta_protocol::dirs::var_os("XDG_STATE_HOME").unwrap());
+    let quote = |path: &Path| format!("'{}'", path.display());
+    std::fs::write(
+        &launcher,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > {dir}/args-$$\n\
+             case \" $* \" in *\" --resume \"*) ;; *) [ -e {dir}/vanish ] && \
+             {{ printf x >> {dir}/vanished; exit 1; }} ;; esac\n\
+             export XDG_STATE_HOME={state} {DIR}={dir} {NATIVE}={native} {HOOKS}={hooks}\n\
+             unset TMUX TMUX_PANE\n\
+             exec {program} --exact world::tests::fixture_agent --nocapture\n",
+            dir = quote(dir),
+            state = quote(&state),
+            native = quote(&vendetta_agents::agents::interactive::directory().unwrap()),
+            hooks = quote(&vendetta_agents::agents::hooks::directory()),
+            program = quote(&program),
+            DIR = AGENT_DIR,
+            NATIVE = AGENT_NATIVE,
+            HOOKS = AGENT_HOOKS,
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        &launcher,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    launcher
+}
 
 /// A fixture agent: a real process named as the fixture harness detects it.
 pub(crate) struct Agent {
@@ -158,40 +200,7 @@ impl World {
         private(&vendetta_agents::agents::interactive::directory().unwrap());
         let dir = vendetta_layers_testing::tempdir().unwrap();
         let socket = dir.path().join(if tmux { "tmux.sock" } else { "no-tmux" });
-        // The fixture harness's program: a script that notes its arguments
-        // and runs this binary as the agent, named as the harness detects it.
-        let agent = dir.path().join("agent");
-        std::fs::create_dir(&agent).unwrap();
-        let program = agent.join(vendetta_layers_testing::fixture::ID);
-        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &program).unwrap();
-        let launcher = dir.path().join("launch-fixture");
-        let state = PathBuf::from(vendetta_protocol::dirs::var_os("XDG_STATE_HOME").unwrap());
-        let quote = |path: &Path| format!("'{}'", path.display());
-        std::fs::write(
-            &launcher,
-            format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$@\" > {dir}/args-$$\n\
-                 case \" $* \" in *\" --resume \"*) ;; *) [ -e {dir}/vanish ] && \
-                 {{ printf x >> {dir}/vanished; exit 1; }} ;; esac\n\
-                 export XDG_STATE_HOME={state} {DIR}={dir} {NATIVE}={native} {HOOKS}={hooks}\n\
-                 unset TMUX TMUX_PANE\n\
-                 exec {program} --exact world::tests::fixture_agent --nocapture\n",
-                dir = quote(dir.path()),
-                state = quote(&state),
-                native = quote(&vendetta_agents::agents::interactive::directory().unwrap()),
-                hooks = quote(&vendetta_agents::agents::hooks::directory()),
-                program = quote(&program),
-                DIR = AGENT_DIR,
-                NATIVE = AGENT_NATIVE,
-                HOOKS = AGENT_HOOKS,
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(
-            &launcher,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
+        fixture_launcher(dir.path());
         let terminals = vendetta_agents::terminals::terminal::open(Some(socket.clone())).unwrap();
         let world = Self {
             dir,
@@ -817,7 +826,8 @@ pub(crate) fn agent_main() {
     // With `fixture-home`, a new conversation keeps a transcript there
     // (`FIXTURE_AGENT_DIR`), which a resume names.
     let home = dir.join("fixture-home/sessions/fixture");
-    if resumed.is_none() && home.is_dir() {
+    // With `untranscribed` too, none: as an agent before its first turn.
+    if resumed.is_none() && home.is_dir() && !dir.join("untranscribed").exists() {
         let cwd = std::env::current_dir().unwrap();
         let header = json!({"type": "session", "id": session, "cwd": cwd});
         let ms = chrono::Utc::now().timestamp_millis();
