@@ -124,21 +124,37 @@ pub fn revoke(id: &str) -> Result<()> {
                 .and_then(|device| device["token_sha256"].as_str().map(str::to_owned))
         })
         .with_context(|| format!("No device {id} is paired with the coordinator's app"))?;
-    // Revoked first: a worker telling its devices meanwhile never hands it back.
-    let before = revoked();
-    let mut list = before.clone();
-    if !list.contains(&token) {
-        list.push(token);
-    }
-    // The oldest go first, once there are more than a fleet's devices can be.
-    let excess = list.len().saturating_sub(MAX_REVOKED);
-    list.drain(..excess);
-    vendetta_protocol::write_private(&revoked_file(), &serde_json::to_vec_pretty(&list)?)?;
-    // An id may begin with `-`: never read as a flag.
-    if let Err(error) = app(&["revoke", "--", id]) {
+    // Revoked and dropped in one step under the app's device lock, which a
+    // worker's report merges under too: it never hands the device back, nor
+    // drops it between the two.
+    let mut before = None;
+    let merged = crate::base::app_devices::merge_into(
+        &notifications(),
+        &[],
+        || {
+            let old = revoked();
+            let mut list = old.clone();
+            if !list.contains(&token) {
+                list.push(token);
+            }
+            // The oldest go first, once there are more than a fleet's devices can be.
+            let excess = list.len().saturating_sub(MAX_REVOKED);
+            list.drain(..excess);
+            vendetta_protocol::write_private(&revoked_file(), &serde_json::to_vec_pretty(&list)?)?;
+            before = Some(old);
+            Ok(list)
+        },
+        crate::base::app_devices::Merge {
+            add: false,
+            ties: false,
+        },
+        None,
+    );
+    if let (Err(_), Some(before)) = (&merged, before) {
         vendetta_protocol::write_private(&revoked_file(), &serde_json::to_vec_pretty(&before)?)?;
-        return Err(error);
     }
+    merged?;
+    println!("Revoked {id}");
     Ok(())
 }
 
@@ -425,7 +441,7 @@ pub fn adopt(
     let added = merge_into(
         &directory,
         &devices,
-        revoked,
+        || Ok(revoked()),
         Merge {
             add: true,
             ties: true,

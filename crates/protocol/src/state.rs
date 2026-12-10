@@ -70,17 +70,41 @@ pub fn notifications_directory() -> PathBuf {
 /// Create a state directory if needed and require that it is private, owned by
 /// the caller, and not a symlink.
 pub fn private_state_directory(dir: &Path) -> Result<()> {
-    fs::DirBuilder::new()
+    match fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)
-        .context("Create notification state directory")?;
-    let meta = fs::symlink_metadata(dir)?;
-    ensure!(
-        meta.is_dir() && meta.uid() == crate::process::uid() && meta.mode() & 0o077 == 0,
-        "Notification state directory must be owned by you, not a symlink, and private (mode 0700)"
-    );
-    Ok(())
+    {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+            return Err(error).with_context(|| format!("Create state folder {}", dir.display()));
+        }
+        _ => {}
+    }
+    let meta = fs::symlink_metadata(dir)
+        .with_context(|| format!("Read state folder {}", dir.display()))?;
+    match not_private(&meta) {
+        Some(problem) => anyhow::bail!("State folder {} {problem}", dir.display()),
+        None => Ok(()),
+    }
+}
+
+/// What keeps a state folder from being private, if anything.
+fn not_private(meta: &fs::Metadata) -> Option<String> {
+    let uid = crate::process::uid();
+    if meta.file_type().is_symlink() {
+        Some("is a symlink; it must be a real folder".into())
+    } else if !meta.is_dir() {
+        Some("is not a folder".into())
+    } else if meta.uid() != uid {
+        Some(format!("is owned by user {}, not you ({uid})", meta.uid()))
+    } else if meta.mode() & 0o077 != 0 {
+        Some(format!(
+            "has mode {:04o}; it must be private: chmod 700 it",
+            meta.mode() & 0o7777
+        ))
+    } else {
+        None
+    }
 }
 
 /// Makes `dir` 0700 when missing, then requires it private, this user's,
@@ -402,6 +426,32 @@ mod tests {
         for refused in [&file, &link, &open] {
             let error = private_directory(refused, "refused").unwrap_err();
             assert_eq!(error.to_string(), "refused", "{}", refused.display());
+        }
+    }
+
+    #[test]
+    fn a_refused_state_folder_is_named_with_what_is_wrong() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("state");
+        private_state_directory(&dir).unwrap();
+        let file = temp.path().join("file");
+        fs::write(&file, "").unwrap();
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        let open = temp.path().join("open");
+        fs::create_dir(&open).unwrap();
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
+        for (refused, problem) in [
+            (&file, "is not a folder"),
+            (&link, "is a symlink; it must be a real folder"),
+            (&open, "has mode 0755; it must be private: chmod 700 it"),
+        ] {
+            let error = private_state_directory(refused).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("State folder {} {problem}", refused.display())
+            );
         }
     }
 

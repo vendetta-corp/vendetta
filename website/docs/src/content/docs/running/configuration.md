@@ -1,7 +1,7 @@
 ---
 title: "Configuration"
 description: "All settings live in ~/.config/vendetta/config.toml."
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-10
 lead: false
 ---
 
@@ -77,7 +77,7 @@ secrets policy, vault settings.
 
 A name applies only once you confirm it, at your terminal or on the card in an agent's chat
 in the Vendetta app or the chooser, so an agent that edits the file grants itself nothing.
-Removing a name applies at once.
+Removing a name applies at once; put back later, it waits for your confirm again.
 
 ```sh
 vendetta owner status    # what each name lets agents do, what is in force, what waits for you

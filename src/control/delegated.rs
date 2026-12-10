@@ -72,9 +72,37 @@ fn configured() -> Result<Vec<String>> {
     Ok(crate::config::load_current()?.owner.agents_may)
 }
 
+/// The confirmed names still configured, dropping the rest from the owner's
+/// confirmed list: a name taken out of `agents_may` and put back waits for
+/// the owner again.
+fn confirmed_of(configured: &[String]) -> Vec<String> {
+    let confirmed = confirmed();
+    let kept: Vec<String> = confirmed
+        .iter()
+        .filter(|name| configured.contains(name))
+        .cloned()
+        .collect();
+    if kept.len() != confirmed.len()
+        && let Err(error) = serde_json::to_vec_pretty(&kept)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| vendetta_protocol::write_private(&confirmed_path(), &bytes))
+    {
+        eprintln!("vendetta: owner-agents.json: {error:#}");
+    }
+    kept
+}
+
+/// Drops names `agents_may` no longer holds from the confirmed list, as the
+/// worker reads a changed config.
+pub(crate) fn forget_removed(configured: &[String]) {
+    confirmed_of(configured);
+}
+
 /// `owner_agents`: as configured, as confirmed, and what applies.
 pub(crate) fn current() -> Result<OwnerAgentsState> {
-    Ok(state(configured()?, confirmed()))
+    let configured = configured()?;
+    let confirmed = confirmed_of(&configured);
+    Ok(state(configured, confirmed))
 }
 
 /// `owner_agents_confirm`: the owner confirms the list they were shown,
@@ -140,8 +168,10 @@ impl vendetta_secrets::OwnerAgents for Card {
 /// Whether agents may call `name` now: configured and confirmed both.
 pub(crate) fn allows(name: &str) -> bool {
     DELEGABLE.contains(&name)
-        && configured().is_ok_and(|configured| configured.iter().any(|n| n == name))
-        && confirmed().iter().any(|n| n == name)
+        && configured().is_ok_and(|configured| {
+            let confirmed = confirmed_of(&configured);
+            configured.iter().any(|n| n == name) && confirmed.iter().any(|n| n == name)
+        })
 }
 
 #[cfg(test)]
