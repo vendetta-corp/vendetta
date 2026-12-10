@@ -15,6 +15,7 @@ use vendetta_agents::agents::owner::{Gate, Owner};
 
 mod auto_delete;
 mod ephemeral;
+mod plain_terminal;
 mod tests;
 
 /// A fixture agent: a real process named as the fixture harness detects it.

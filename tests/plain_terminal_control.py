@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Control an owned agent in a plain terminal, with no tmux server running."""
+"""The chooser lists, previews, renames, and launches an agent in a plain terminal,
+with no tmux server running. The worker's side: world::plain_terminal."""
 import contextlib
 import json
 import os
@@ -49,11 +50,6 @@ while True:
     except OSError:
         break
 '''
-
-
-def cli(env, *arguments):
-    """`vendetta ARGUMENTS`, as an agent's shell runs it."""
-    return subprocess.run([str(BINARY), *arguments], env=env, capture_output=True, text=True, timeout=30)
 
 
 def wait_for(predicate, message, timeout=10):
@@ -121,39 +117,8 @@ def main():
             assert agent['session_id'] == f'hostless-{pid}' and agent['process_key'], agent
             print('PASS agents outside every tmux server are listed under their git project')
 
-            key = agent['conversation_key']
-            renamed = rpc.call('rename_agent', {'id': agent['id'], 'name': '  Plain\n agent '})
-            assert renamed == {'conversation_key': key, 'name': 'Plain agent'}, renamed
             named = lambda title: next((agent for agent in rpc.call('list_agents')['agents']
                                         if agent['pid'] == pid and agent['title'] == title), None)
-            wait_for(lambda: named('Plain agent'), 'the name did not retitle the agent')
-            entries = rpc.call('list_history')['entries']
-            assert any(entry['conversation_key'] == key and entry['title'] == 'Plain agent'
-                       for entry in entries), entries
-            rpc.call('rename_agent', {'conversation_key': 'vendetta:conversation:v1/5:codex/7:missing',
-                                      'name': 'Nobody'}, error=True)
-            rpc.call('rename_agent', {'conversation_key': key, 'name': ''})
-            wait_for(lambda: named(agent['title']), 'an empty name did not restore the title')
-            print('PASS rename_agent names a conversation in listings and history; empty removes it')
-
-            sent = rpc.call('send_message', {'id': agent['id'], 'text': 'must not be typed'})
-            assert sent['submitted'] is False and sent['reason'] == 'no_terminal', sent
-            unread = rpc.call('read_agent', {'id': agent['id']}, error=True)
-            assert 'no terminal' in unread, unread
-            # A readiness check answers from native state, with no terminal text.
-            checked = rpc.call('read_agent', {'id': agent['id'], 'lines': 1, 'check_input': True})
-            assert checked == {'id': agent['id'], 'text': '', 'truncated': False, 'untrusted': True,
-                               'input_ready': False, 'input_blocked_reason': 'no_terminal'}, checked
-            interrupted = rpc.call('interrupt_agent', {'id': agent['id']})
-            assert interrupted['interrupt_sent'] is False and interrupted['rejected'] is True, interrupted
-            time.sleep(.2)
-            assert not received.exists() or received.read_bytes() == b'', 'terminal input reached the agent'
-            refused = cli(env, 'agent', 'send', agent['process_key'], 'must not be typed either')
-            assert refused.returncode == 1, refused
-            assert json.loads(refused.stdout) == {'submitted': False, 'rejected': True,
-                                                  'reason': 'no_terminal'}, refused
-            print('PASS terminal input, capture, and interrupt reject without a host; readiness checks answer')
-
             # The chooser renders in an owned tmux used only as a screen; its
             # own --socket names a server that is not running. It lists agents
             # through the owned worker for that socket, which starts no server.
@@ -205,29 +170,6 @@ def main():
             subprocess.run([*screen, 'send-keys', '-t', '=0:', 'q'], env=env, check=True)
             print('PASS the chooser lists, previews, records, renames, and launches agents outside tmux with no tmux server')
 
-            # Alerts and timers outside every agent, with no tmux server: tests/app_transport.py.
-
-            rpc.call('create_agent', {'provider': 'codex', 'cwd': str(workdir), 'project': 'x',
-                                      'placement': 'terminal'}, error=True)
-            assert not terminal_log.exists(), 'a rejected launch reached the terminal'
-            launched = rpc.call('create_agent', {'provider': 'codex', 'cwd': str(workdir),
-                                                 'placement': 'terminal'})
-            assert launched['placement'] == 'terminal' and launched['project'] == 'plain-project', launched
-            assert 'target' not in launched and 'server_key' not in launched, launched
-            record = json.loads(wait_for(lambda: terminal_log.exists() and terminal_log.read_text(),
-                                         'terminal did not start'))
-            assert record['argv'][:3] == ['--directory', str(workdir), '--'], record
-            assert Path(record['argv'][3]).name == 'codex' and record['cwd'] == str(workdir), record
-            assert record['tmux'] is None and record['pane'] is None, record
-            print('PASS create_agent opens a configured terminal outside tmux')
-
-            # Guarded, as a chat's /stop asks, by the agent's key.
-            closed = cli(env, 'agent', 'close', agent['process_key'], '--guard-state')
-            assert closed.returncode == 0 and json.loads(closed.stdout) == {'terminated': True}, closed
-            assert not Path(f'/proc/{pid}').exists() or \
-                Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] == 'Z'
-            pid = None
-            print('PASS vendetta agent close stops the exact process without a host')
         finally:
             subprocess.run([*screen, 'kill-server'], env=env, capture_output=True, timeout=10)
             stack.close()
