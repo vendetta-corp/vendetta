@@ -713,7 +713,10 @@ pub fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                     next = Instant::now() + INTERVAL;
                 }
                 next_check = Instant::now() + every;
-                if !full && crate::agents::kept::EPHEMERAL.current().is_empty() {
+                // Off with nothing ephemeral: no terminal host is opened for it.
+                if !(full && matches!(configured(), Ok((true, _))))
+                    && crate::agents::kept::EPHEMERAL.current().is_empty()
+                {
                     continue;
                 }
                 if control.is_none() {
