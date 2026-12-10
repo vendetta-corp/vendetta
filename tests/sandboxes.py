@@ -572,7 +572,7 @@ checkouts = "{scratch}/checkouts"
 
 # A harness the sandbox's image lacks: one naming none takes the image's.
 [harnesses]
-default = "codex"
+default = "opencode"
 
 [plugins.diff]
 
