@@ -17,6 +17,8 @@ mod auto_delete;
 mod control;
 mod create_photos;
 mod ephemeral;
+mod held_restart;
+mod owner_agents;
 mod plain_terminal;
 mod team_create;
 mod teams;
@@ -381,6 +383,44 @@ impl World {
         result
     }
 
+    /// A secrets method, served as the worker's socket serves it: to the
+    /// owner, or to `agent`.
+    pub(crate) fn secret(
+        &self,
+        agent: Option<&Agent>,
+        method: &str,
+        arguments: Value,
+    ) -> anyhow::Result<Value> {
+        let secrets = vendetta_people::secrets::worker();
+        secrets.install_owner_agents(Arc::new(crate::control::delegated::Card));
+        let who = match agent {
+            None => vendetta_secrets::Who::Owner,
+            Some(agent) => {
+                let mut agents = self.agents.borrow_mut();
+                let listed = agents
+                    .entry(agent.pid)
+                    .or_insert_with(|| {
+                        Control::new(self.terminals.clone())
+                            .owner(Owner::Gate(Arc::new(Gate::new(agent.pid))))
+                            .peer(agent.pid)
+                    })
+                    .calling_agent()
+                    .ok_or_else(|| anyhow::anyhow!("{} is not listed", agent.pid))?;
+                vendetta_secrets::Who::Agent(crate::control::server::agent_ref(&listed))
+            }
+        };
+        let started = std::time::Instant::now();
+        let result = vendetta_secrets::methods::serve(
+            secrets,
+            method,
+            arguments,
+            Ok(who),
+            &std::sync::atomic::AtomicBool::new(false),
+        );
+        trace(method, started);
+        result
+    }
+
     /// `agent` calls `method`, on a connection of its own.
     pub(crate) fn call_as(
         &self,
@@ -653,6 +693,10 @@ pub(crate) fn agent_main() {
         "detail": "Fixture ready",
         "updated_ms": chrono::Utc::now().timestamp_millis(),
     });
+    // Still starting while the test's `starting` file is there: no status yet.
+    while dir.join("starting").exists() {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     let status = hooks.join(format!("{pid}.json"));
     std::fs::write(status.with_extension("tmp"), record.to_string()).unwrap();
     std::fs::rename(status.with_extension("tmp"), status).unwrap();
