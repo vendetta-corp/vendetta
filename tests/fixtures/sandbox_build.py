@@ -1,7 +1,8 @@
 """Builds the sandbox image's binaries for the tests that build an image (`[before] sandbox`).
 
 `vendetta sandbox image build --local` copies the running vendetta and the vendetta-terminal-tmux,
-vendetta-diff, vendetta-apps, vendetta-harness-claude, and vendetta-harness-omp beside it into the image, so they must run on its
+vendetta-diff, vendetta-apps, vendetta-harness-claude, vendetta-harness-omp, vendetta-harness-codex, and
+vendetta-harness-agy beside it into the image, so they must run on its
 Fedora. A host with a newer glibc builds binaries the image cannot run, so this builds those from this tree
 with the itest profile in the image's own Rust base (the Dockerfile's `build` stage, as CI
 does), into `target/sandbox/itest`, and puts them in `target/sandbox/bin` beside links to
@@ -22,7 +23,7 @@ except ImportError:  # run as a script
     import build  # noqa: E402
 
 IMAGE_BINARIES = ('vendetta', 'vendetta-terminal-tmux', 'vendetta-diff', 'vendetta-apps', 'vendetta-harness-claude',
-                  'vendetta-harness-omp')
+                  'vendetta-harness-omp', 'vendetta-harness-codex', 'vendetta-harness-agy')
 TARGET = build.ROOT / 'target/sandbox'
 SANDBOX_BIN = Path(os.environ.get('VENDETTA_SANDBOX_BIN') or TARGET / 'bin')
 

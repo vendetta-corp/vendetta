@@ -1,13 +1,15 @@
 //! The Codex and Antigravity logins for this worker's own agents while they
 //! take the coordinator's (#298, #299): both CLIs speak HTTP over TCP only,
 //! so the worker serves one loopback port that pipes each connection to the
-//! host's `codex.sock` or `agy.sock` (`worker::proxies`), and on to the
+//! host's `codex.sock` or `agy.sock` (`base::proxies`), and on to the
 //! coordinator's proxy. Each CLI runs on a placeholder, a key of this port,
 //! which every connection's first request must carry, and which names the
 //! socket: another local account reaching the port gets nothing. Codex takes
 //! its key as a personal access token; agy reads its from its token file
 //! (`agy_slot`), written only where no login of its own is. Neither side
-//! holds a token.
+//! holds a token. In a sandbox the sandbox's worker serves it the same way,
+//! piping to the sockets its link serves (`claude_proxy::LINK`) for the
+//! logins its project is granted (#342, #350).
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -211,7 +213,7 @@ fn serve(mut stream: TcpStream, keys: &[(String, &'static str); 2]) -> Result<()
         );
         return Ok(());
     };
-    let path = crate::base::proxies::dir().join(socket);
+    let path = sockets().join(socket);
     let Ok(upstream) = UnixStream::connect(&path) else {
         answer(
             stream,
@@ -235,6 +237,16 @@ fn serve(mut stream: TcpStream, keys: &[(String, &'static str); 2]) -> Result<()
     let _ = stream.shutdown(Shutdown::Both);
     let _ = pump.join();
     Ok(())
+}
+
+/// Where the login sockets are: the link's folder in a sandbox, else the
+/// host's mirror of the coordinator's.
+pub fn sockets() -> PathBuf {
+    if crate::people::sandboxes::inside::inside() {
+        PathBuf::from(crate::claude_proxy::LINK)
+    } else {
+        crate::base::proxies::dir()
+    }
 }
 
 /// agy's token file, where it keeps a login without a keyring and where

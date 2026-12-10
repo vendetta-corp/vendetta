@@ -110,7 +110,7 @@ prefix = "{prefix}"
 
 [vms]
 dir = "{folder / 'vms-local'}"
-budget = "12G"
+budget = "14G"
 min_free = "0"
 ''')
     # A short state folder: native bridges' sockets live under it (tests/fixtures/own_folders.py).
@@ -154,7 +154,7 @@ class World:
         self.tool = tool
         self.folder = folder
         self.vms = folder / 'vms'
-        self.env = dict(os.environ, VENDETTA_VMS_DIR=str(self.vms), VENDETTA_VMS_BUDGET='12G')
+        self.env = dict(os.environ, VENDETTA_VMS_DIR=str(self.vms), VENDETTA_VMS_BUDGET='14G')
         self.processes = []
 
     def call(self, *args, check=True, timeout=600):

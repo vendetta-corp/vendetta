@@ -81,11 +81,11 @@ while True:
         wait_for(lambda: set(agents()) == set(providers), 'native provider detection failed')
         listed = agents()
         assert all(agent['source'] == 'process' for agent in listed.values()), listed
-        # agy runs its first hook with its first prompt: until then it waits for one.
-        assert all(agent['state'] == ('idle' if provider == 'agy' else 'unknown')
+        # agy and Codex run their first hook with their first prompt: until then they wait for one.
+        assert all(agent['state'] == ('idle' if provider in ('agy', 'codex') else 'unknown')
                    for provider, agent in listed.items()), listed
-        assert listed['agy']['detail'] == 'Ready for a prompt', listed['agy']
-        print('PASS native Claude/OpenCode/Antigravity detection without guessed activity; agy waits for its first prompt')
+        assert listed['agy']['detail'] == listed['codex']['detail'] == 'Ready for a prompt', listed
+        print('PASS native Claude/OpenCode/Antigravity detection without guessed activity; agy and Codex wait for their first prompt')
         elsewhere = [str(BINARY), '--socket', str(temp / 'other-server'), '--config', str(config), 'snapshot']
         assert json.loads(subprocess.check_output(elsewhere, env=ENV, text=True, timeout=5)) == [], \
             'A process naming another tmux server reached this one'

@@ -74,7 +74,7 @@ class ChatGPT(http.server.BaseHTTPRequestHandler):
         if self.command == 'POST' and self.path.startswith('/backend-api/codex/responses'):
             events = [{'type': 'response.created', 'response': {'id': 'r1'}},
                       {'type': 'response.output_item.done', 'item': {
-                          'type': 'message', 'role': 'assistant', 'id': 'm1',
+                          'type': 'message', 'role': 'assistant', 'id': 'm1', 'phase': 'final_answer',
                           'content': [{'type': 'output_text', 'text': REPLY}]}},
                       {'type': 'response.completed', 'response': {'id': 'r1', 'usage': {
                           'input_tokens': 1, 'input_tokens_details': None, 'output_tokens': 1,

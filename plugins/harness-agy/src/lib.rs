@@ -117,6 +117,7 @@ impl Plugin for Agy {
                 Launch,
                 Transcripts,
                 UsageLimits,
+                Sandboxes,
                 ConversationTitles,
                 ReadsSinceStart,
                 ChangesModelLive,

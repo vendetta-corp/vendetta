@@ -1,7 +1,7 @@
 #!/bin/sh
 # A project sandbox's main process: its tmux, worker, and scheduler. Claude's
-# settings are seeded only where missing; the Mod and omp's extension are
-# refreshed on every start.
+# settings are seeded only where missing; the Mod, omp's extension, and Codex's
+# and agy's hooks are refreshed on every start.
 set -e
 : "${VENDETTA_SANDBOX:?the sandbox name}"
 : "${VENDETTA_PROJECT_DIR:?the clone}"
@@ -35,6 +35,29 @@ PY
 /usr/local/bin/vendetta install claude
 # omp's extension, in its folder in the state volume (PI_CODING_AGENT_DIR).
 /usr/local/bin/vendetta install omp
+# Codex's hooks in CODEX_HOME and agy's plugin in ~/.gemini, both in the state volume.
+mkdir -p "$CODEX_HOME" ~/.local/state/gemini
+/usr/local/bin/vendetta install codex
+# Codex asks to trust a folder, and to update, before it starts: the clone is
+# trusted and the pinned Codex never offers an update, where not set already.
+/usr/bin/python3 - <<'PY'
+import json, os, tomllib
+path = os.path.join(os.environ["CODEX_HOME"], "config.toml")
+clone = os.environ["VENDETTA_PROJECT_DIR"]
+try:
+    with open(path, "rb") as file: text = file.read().decode()
+except FileNotFoundError:
+    text = ""
+data = tomllib.loads(text)
+if "check_for_update_on_startup" not in data:
+    text = "check_for_update_on_startup = false\n" + text
+if clone not in data.get("projects", {}):
+    text += f'\n[projects.{json.dumps(clone)}]\ntrust_level = "trusted"\n'
+tmp = path + ".tmp"
+with open(tmp, "w") as file: file.write(text)
+os.replace(tmp, path)
+PY
+/usr/local/bin/vendetta install agy
 # Claude's login is the admin's, through the proxy: a credentials file here
 # would be adopted on a 401, so none stays. A sandbox of an instance with its
 # own account ("own") keeps its /login.

@@ -1,8 +1,10 @@
 //! The image check for the Claude proxy: a fresh image's Claude, then its omp
-//! with Vendetta's extension, with no network, ask a stand-in on a socket like
+//! with Vendetta's extension, then its Codex on the base URLs a sandbox's
+//! login bridge gives it, with no network, ask a stand-in on a socket like
 //! the proxy's and must get its reply. It needs no runtime network and no
-//! credentials. A Claude version whose socket mode changed, or an omp the
-//! extension no longer routes, fails here, not in a sandbox.
+//! credentials. A Claude version whose socket mode changed, an omp the
+//! extension no longer routes, or a Codex that no longer takes the bridge's
+//! base URLs fails here, not in a sandbox.
 
 use super::{ProxyMode, provisioner::Runtime};
 use anyhow::{Context, Result, ensure};
@@ -67,6 +69,32 @@ fn answer(method: &str, path: &str, body: &[u8]) -> (u16, &'static str, String) 
                 event("message_delta", serde_json::json!({"type": "message_delta",
                     "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": 1}})),
                 event("message_stop", serde_json::json!({"type": "message_stop"})),
+            ]
+            .concat();
+            (200, "text/event-stream", body)
+        }
+        ("POST", "/backend-api/codex/responses") => {
+            let text = serde_json::json!({"type": "output_text", "text": REPLY, "annotations": []});
+            let item = serde_json::json!({"type": "message", "role": "assistant", "id": "m1",
+                "status": "completed", "content": [text]});
+            let usage = serde_json::json!({"input_tokens": 1, "input_tokens_details": null,
+                "output_tokens": 1, "output_tokens_details": null, "total_tokens": 2});
+            let body = [
+                event(
+                    "response.created",
+                    serde_json::json!({"type": "response.created",
+                    "response": {"id": "r1"}}),
+                ),
+                event(
+                    "response.output_item.done",
+                    serde_json::json!({"type": "response.output_item.done",
+                    "item": item}),
+                ),
+                event(
+                    "response.completed",
+                    serde_json::json!({"type": "response.completed",
+                    "response": {"id": "r1", "usage": usage}}),
+                ),
             ]
             .concat();
             (200, "text/event-stream", body)
@@ -201,12 +229,16 @@ impl Stand {
     pub fn start(scratch: &Path) -> Result<Self> {
         std::fs::create_dir_all(scratch)?;
         std::fs::set_permissions(scratch, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-        let socket = scratch.join(crate::claude_proxy::SOCKET);
-        let _ = std::fs::remove_file(&socket);
-        let listener = UnixListener::bind(&socket)
-            .with_context(|| format!("The Claude proxy check's socket {}", socket.display()))?;
         let seen = Arc::new(Mutex::new(Vec::new()));
-        {
+        // Claude's socket, and Codex's that a sandbox's login bridge pipes to.
+        for name in [
+            crate::claude_proxy::SOCKET,
+            crate::base::proxies::CODEX_SOCKET,
+        ] {
+            let socket = scratch.join(name);
+            let _ = std::fs::remove_file(&socket);
+            let listener = UnixListener::bind(&socket)
+                .with_context(|| format!("The Claude proxy check's socket {}", socket.display()))?;
             let seen = seen.clone();
             thread::Builder::new()
                 .name("proxy check".into())
@@ -296,6 +328,106 @@ impl Stand {
     }
 }
 
+impl Stand {
+    /// Runs image `tag`'s Codex, launched as a sandbox's worker launches it
+    /// on its login bridge (`codex_login_environment`, `codex_login_arguments`),
+    /// against the stand-in in `scratch`: a relay in the check stands in for
+    /// the bridge, piping loopback to the link's `codex.sock`.
+    pub fn check_codex(&self, runtime: &Runtime, tag: &str, scratch: &Path) -> Result<()> {
+        use super::provisioner::check_binds;
+        let bridge = crate::worker::login_bridge::Bridge {
+            port: CODEX_PORT,
+            codex_key: CODEX_KEY.into(),
+            agy_key: String::new(),
+        };
+        let socket = Path::new(crate::claude_proxy::LINK).join(crate::base::proxies::CODEX_SOCKET);
+        let relay = format!(
+            "import socket, threading\n\
+             def pipe(a, b):\n\
+             \x20   try:\n\
+             \x20       while data := a.recv(65536): b.sendall(data)\n\
+             \x20   except OSError: pass\n\
+             \x20   try: b.shutdown(socket.SHUT_WR)\n\
+             \x20   except OSError: pass\n\
+             server = socket.create_server((\"127.0.0.1\", {CODEX_PORT}))\n\
+             while True:\n\
+             \x20   client, _ = server.accept()\n\
+             \x20   upstream = socket.socket(socket.AF_UNIX)\n\
+             \x20   upstream.connect(\"{}\")\n\
+             \x20   for ends in ((client, upstream), (upstream, client)):\n\
+             \x20       threading.Thread(target=pipe, args=ends, daemon=True).start()\n",
+            socket.display()
+        );
+        let quote = |words: &[String]| {
+            words
+                .iter()
+                .map(|word| format!("'{}'", word.replace('\'', "'\\''")))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let script = format!(
+            "python3 -c {} & sleep 1; export CODEX_HOME=$(mktemp -d); exec env {} codex exec --ephemeral \
+             --skip-git-repo-check -c 'otel.metrics_exporter=\"none\"' {} ok",
+            quote(&[relay]),
+            quote(&crate::worker::proxies::codex_login_environment(&bridge)),
+            quote(&crate::worker::proxies::codex_login_arguments(&bridge)),
+        );
+        self.seen.lock().unwrap().clear();
+        let output = runtime.run_once(
+            tag,
+            "/bin/sh",
+            &["-c", &script],
+            check_binds(scratch),
+            Vec::new(),
+            false,
+            Duration::from_secs(120),
+        )?;
+        let seen = self.seen.lock().unwrap().clone();
+        let judged = judge_codex(&seen, &output.stdout);
+        ensure!(
+            output.success() || judged.is_ok(),
+            "Codex exited with code {} in the check: {}",
+            output.code,
+            format!("{}{}", output.stdout, output.stderr)
+                .trim()
+                .chars()
+                .take(400)
+                .collect::<String>()
+        );
+        judged
+    }
+}
+
+/// Codex's check: its key on the relay standing in for a sandbox's bridge.
+const CODEX_PORT: u16 = 41455;
+const CODEX_KEY: &str = "at-vendetta-check";
+
+/// Whether what the stand-in saw is Codex on the bridge's base URLs: its turn,
+/// only the key it was given, and the reply printed.
+pub fn judge_codex(seen: &[Seen], output: &str) -> Result<()> {
+    for request in seen {
+        if let Some(credential) = &request.authorization {
+            ensure!(
+                credential == &format!("Bearer {CODEX_KEY}"),
+                "Codex sent a credential other than its key on {} {}",
+                request.method,
+                request.path
+            );
+        }
+    }
+    ensure!(
+        seen.iter()
+            .any(|request| request.method == "POST"
+                && request.path == "/backend-api/codex/responses"),
+        "Codex sent no /backend-api/codex/responses request on the socket"
+    );
+    ensure!(
+        output.contains(REPLY),
+        "Codex did not print the stand-in's reply"
+    );
+    Ok(())
+}
+
 /// The model omp's check asks for: one omp's bundled catalog has.
 const OMP_MODEL: &str = "anthropic/claude-haiku-4-5";
 
@@ -366,6 +498,23 @@ mod tests {
             ..turn
         };
         assert!(judge_omp(&[leaked], REPLY).is_err());
+    }
+
+    #[test]
+    fn codexs_judge_wants_its_turn_and_only_its_key() {
+        let turn = Seen {
+            method: "POST".into(),
+            path: "/backend-api/codex/responses".into(),
+            authorization: Some(format!("Bearer {CODEX_KEY}")),
+        };
+        judge_codex(std::slice::from_ref(&turn), REPLY).unwrap();
+        assert!(judge_codex(std::slice::from_ref(&turn), "nothing").is_err());
+        assert!(judge_codex(&[], REPLY).is_err());
+        let leaked = Seen {
+            authorization: Some("Bearer other".into()),
+            ..turn
+        };
+        assert!(judge_codex(&[leaked], REPLY).is_err());
     }
 
     #[test]

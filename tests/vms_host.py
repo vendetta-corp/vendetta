@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A host made as a VM, end to end through the core (docs/hosts.md; Forgejo #61, #62,
 #113, #116), on an owned coordinator and an owned parent worker with its own `[vms] dir`
-(12 GiB).
+(20 GiB).
 
 `vendetta host create box --kind KIND` gets the host image here, asks the coordinator for
 a code made for box, and boots the VM, whose worker joins with it, the code handed in on
@@ -176,7 +176,7 @@ prefix = "{prefix}"
 
 [vms]
 dir = "{vms.dir}"
-budget = "12G"
+budget = "20G"
 min_free = "8G"
 images = "podman"
 
@@ -204,7 +204,7 @@ listen = "{relay_socket}"
             print('PASS a host is refused until the parent is joined; joined with its code on stdin, it may make one')
 
             made = run([*cli, 'host', 'create', HOST, '--kind', kind, '--cpus', '2', '--memory', '2g',
-                        '--disk', '12G'], env=env, timeout=1800)
+                        '--disk', '16G'], env=env, timeout=1800)
             for step in ('image', 'disks', 'boot', 'enroll', 'linked'):
                 assert f'== {HOST}: {step}' in made.stdout, made.stdout
             listed = control.call('host_list')['hosts']
