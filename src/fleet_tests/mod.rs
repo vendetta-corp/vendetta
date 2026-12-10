@@ -178,11 +178,17 @@ impl Relay {
 }
 
 /// A worker of the test's ([`crate::world::worker::Worker`]) that joins.
-pub(crate) struct Worker(pub crate::world::worker::Worker);
+pub(crate) struct Worker(
+    pub crate::world::worker::Worker,
+    std::sync::OnceLock<crate::world::Agent>,
+);
 
 impl Worker {
     pub(crate) fn start(name: &str, config: &str) -> Self {
-        Self(crate::world::worker::Worker::start(name, config))
+        Self(
+            crate::world::worker::Worker::start(name, config),
+            std::sync::OnceLock::new(),
+        )
     }
 
     pub(crate) fn call(&self, method: &str, params: Value) -> Value {
@@ -194,52 +200,15 @@ impl Worker {
         self.0.call(method, params)
     }
 
-    /// `method` as its owner's terminal calls it.
+    /// `method` as its owner calls it, from a terminal of their own.
     pub(crate) fn owner(&self, method: &str, params: Value) -> Value {
-        self.0
-            .owner(method, params)
+        self.try_owner(method, params)
             .unwrap_or_else(|error| panic!("{method}: {error:#}"))
     }
 
-    /// A secrets method as its owner's terminal asks it.
-    pub(crate) fn secret(&self, method: &str, params: Value) -> Result<Value> {
-        self.0.run(|| {
-            vendetta_secrets::methods::serve(
-                vendetta_people::secrets::worker(),
-                method,
-                params,
-                Ok(vendetta_secrets::Who::Owner),
-                &AtomicBool::new(false),
-            )
-        })
-    }
-
-    /// Its Secrets page, as its owner's `ui_page` reads it.
-    pub(crate) fn secrets_page(&self) -> Result<Value> {
-        self.0.run(|| {
-            crate::worker::own_ui::republish()?;
-            Ok(serde_json::to_value(vendetta_plugins::ui::read_page(
-                vendetta_plugins::ui::WORKER,
-                vendetta_secrets::page::PAGE,
-                None,
-            )?)?)
-        })
-    }
-
-    /// Its owner presses `press` on its Secrets page, as `ui_call` does.
-    pub(crate) fn press_secrets(&self, press: &Value) -> Result<Value> {
-        self.0.run(|| {
-            let secrets = vendetta_people::secrets::worker();
-            let (_, action, args) = vendetta_plugins::ui::worker_action(press)?;
-            let status = vendetta_secrets::page::cached_status();
-            vendetta_secrets::page::act(
-                secrets,
-                &vendetta_secrets::Who::Owner,
-                &action,
-                &args,
-                status.as_ref(),
-            )
-        })
+    pub(crate) fn try_owner(&self, method: &str, params: Value) -> Result<Value> {
+        let owner = self.1.get_or_init(|| self.0.owner());
+        self.0.as_agent(owner, method, params)
     }
 
     /// Its state folder.

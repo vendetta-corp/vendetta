@@ -91,7 +91,7 @@ fn a_synced_credential_reaches_each_worker_sealed_and_the_coordinator_never_read
 
     // B reads it through its synced provider, as its agents and sandboxes do.
     let found = b
-        .secret(
+        .try_owner(
             "secret_search",
             json!({"query": "fixture", "scheme": "synced"}),
         )
@@ -108,7 +108,7 @@ fn a_synced_credential_reaches_each_worker_sealed_and_the_coordinator_never_read
         .collect();
     assert_eq!(references, [&json!("synced://synced/fixture")]);
     let read = b
-        .secret(
+        .try_owner(
             "secret_reveal",
             json!({"references": ["synced://synced/fixture"], "any_vault": true}),
         )
@@ -130,7 +130,9 @@ fn a_synced_credential_reaches_each_worker_sealed_and_the_coordinator_never_read
     let row = wait(
         || "A's Secrets page does not offer C the credential".into(),
         || {
-            let page = a.secrets_page().ok()?;
+            let page = a
+                .try_owner("ui_page", json!({"plugin": "vendetta", "page": "secrets"}))
+                .ok()?;
             let row = page["nodes"]["synced:fixture"].clone();
             row["actions"]
                 .as_array()?
@@ -140,11 +142,10 @@ fn a_synced_credential_reaches_each_worker_sealed_and_the_coordinator_never_read
         },
     );
     assert_eq!(row["detail"], "Version 1 · on 2 workers", "{row}");
-    let given = a
-        .press_secrets(
-            &json!({"plugin": "vendetta", "page": "secrets", "node": "synced:fixture", "item": 0, "choice": 0}),
-        )
-        .unwrap();
+    let given = a.owner(
+        "ui_call",
+        json!({"plugin": "vendetta", "page": "secrets", "node": "synced:fixture", "item": 0, "choice": 0}),
+    );
     assert!(given.to_string().contains("Gave"), "{given}");
     let record = wait(
         || "C did not get the credential once given".into(),
@@ -154,8 +155,8 @@ fn a_synced_credential_reaches_each_worker_sealed_and_the_coordinator_never_read
         record["version"] == 2 && keys(&record).contains(&c_id),
         "{record}"
     );
-    let refused =
-        b.0.owner(
+    let refused = b
+        .try_owner(
             "credential_approve",
             json!({"name": "fixture", "worker": "c"}),
         )

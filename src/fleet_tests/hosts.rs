@@ -137,7 +137,7 @@ fn a_workers_host_is_its_own_and_contained() {
     let there = wait(
         || format!("B could not reach E's hosts: {}", last.borrow()),
         || {
-            b.0.owner("host_list", json!({"at": "e"}))
+            b.try_owner("host_list", json!({"at": "e"}))
                 .map_err(|error| *last.borrow_mut() = format!("{error:#}"))
                 .ok()
         },
@@ -154,9 +154,9 @@ fn a_workers_host_is_its_own_and_contained() {
         "{there}"
     );
     assert_eq!(b.owner("jobs", json!({"at": "e"})), json!({"jobs": []}));
-    let gone = error(b.0.owner("host_start", json!({"name": "nothere", "at": "e"})));
+    let gone = error(b.try_owner("host_start", json!({"name": "nothere", "at": "e"})));
     assert!(gone.contains("nothere"), "{gone}");
-    let unknown = error(b.0.owner("host_list", json!({"at": "nobody"})));
+    let unknown = error(b.try_owner("host_list", json!({"at": "nobody"})));
     assert!(unknown.contains("worker_unreachable"), "{unknown}");
     // The coordinator passes on host calls only.
     let other = error(link_c.call(
