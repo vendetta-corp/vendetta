@@ -952,7 +952,7 @@ impl Session {
         if matches!(method, "send_message" | "send_image") {
             let text = params["text"].as_str().unwrap_or_default();
             ensure!(
-                !vendetta_agents::agents::handle::quits(text),
+                !vendetta_agents::agents::prompts::quits(text),
                 "sharer_only: only the person who shares it stops an agent"
             );
             ensure!(

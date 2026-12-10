@@ -505,7 +505,7 @@ fn declared_guard(
             }
             result.map(Some)
         }
-        "send_message" if !owner && vendetta_agents::agents::handle::quits(text(args, "text")) => {
+        "send_message" if !owner && vendetta_agents::agents::prompts::quits(text(args, "text")) => {
             use vendetta_protocol::rpc::conversation::{SendRefusal, Sent};
             Ok(Some(serde_json::to_value(Sent {
                 reason: Some(SendRefusal::Other(KEPT.into())),
@@ -1196,7 +1196,7 @@ fn marks(chats: bool, on: bool, clone: &std::path::Path, cwd: &str, entry: &mut 
         map.insert("master".into(), json!(true));
         map.insert(
             "title".into(),
-            json!(vendetta_agents::agents::handle::MASTER),
+            json!(vendetta_agents::agents::listed::MASTER),
         );
     }
 }
@@ -1869,7 +1869,7 @@ fn start_master(control: &mut dyn Handle, links: &Arc<Links>) -> Result<wire::Ma
     let args = json!({
         "project": super::CHATS_SANDBOX,
         "cwd": folder,
-        "name": vendetta_agents::agents::handle::MASTER,
+        "name": vendetta_agents::agents::listed::MASTER,
         "provider": start.harness,
     });
     let mut receipt =
@@ -2143,7 +2143,7 @@ mod tests {
         let master = listed(true, true, "/s/sandboxes/chats/chats/master/");
         assert_eq!(master["project"], vendetta_protocol::CHATS);
         assert_eq!(master["master"], true);
-        assert_eq!(master["title"], vendetta_agents::agents::handle::MASTER);
+        assert_eq!(master["title"], vendetta_agents::agents::listed::MASTER);
         // Every other agent there is a chat.
         let chat = listed(true, true, "/s/sandboxes/chats/chats/chats/2026-11-25-k3f9");
         assert_eq!(chat["project"], vendetta_protocol::CHATS);

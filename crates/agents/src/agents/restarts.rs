@@ -60,7 +60,7 @@ impl Seen {
         let key = agent["conversation_key"]
             .as_str()
             .filter(|key| !key.is_empty())?;
-        if !crate::agents::handle::listed_quiet(agent) || agent["state"] == "unknown" {
+        if !crate::agents::listed::listed_quiet(agent) || agent["state"] == "unknown" {
             return None;
         }
         if agent["auth_failed"]["login_renewed"] == true {
@@ -166,7 +166,7 @@ pub fn start(
                         .flatten()
                         .filter(|agent| {
                             replaced_due(agent, now_ms)
-                                && crate::agents::handle::listed_quiet(agent)
+                                && crate::agents::listed::listed_quiet(agent)
                         })
                         .filter_map(|agent| agent["id"].as_str())
                         .filter(|id| control.integration_replaced(id))

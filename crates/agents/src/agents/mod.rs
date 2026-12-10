@@ -29,6 +29,7 @@ pub mod kept;
 pub mod launch;
 pub mod lifecycle;
 pub mod limit_resume;
+pub mod listed;
 pub mod logins;
 pub mod logos;
 pub mod master_start;

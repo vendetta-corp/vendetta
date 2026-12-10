@@ -1057,7 +1057,7 @@ impl Reconciler {
         for (declared, agent, timeout, manager) in candidates {
             let key = (declared.folder.clone(), declared.id.clone());
             // Idle as `close_idle_agent` judges it, a stale Mod's last known state too.
-            let quiet = vendetta_agents::agents::handle::listed_quiet(&agent);
+            let quiet = vendetta_agents::agents::listed::listed_quiet(&agent);
             // A manager stays while its team works: their updates go to it.
             let team_busy = manager
                 && declared.key().is_some_and(|manager| {
@@ -1118,7 +1118,7 @@ impl Reconciler {
                 }
             };
             if now.duration_since(since) < Duration::from_secs(timeout)
-                || !vendetta_agents::agents::handle::stale_long_enough(
+                || !vendetta_agents::agents::listed::stale_long_enough(
                     &agent,
                     Duration::from_secs(timeout).as_millis() as i64,
                     chrono::Utc::now().timestamp_millis(),

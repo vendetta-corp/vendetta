@@ -1161,7 +1161,7 @@ fn await_startup(
                     // or gone: nothing was sent, so list again.
                     Err(error)
                         if error
-                            .downcast_ref::<vendetta_agents::agents::handle::Stale>()
+                            .downcast_ref::<vendetta_agents::agents::listed::Stale>()
                             .is_some() =>
                     {
                         last_reason = "the launched process changed before it took input".into();
