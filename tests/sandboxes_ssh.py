@@ -59,16 +59,21 @@ def ssh_tree():
 class Remote:
     """The owned remote: an sshd as this user, and its rootless Podman's own storage."""
 
-    def __init__(self, root):
+    def __init__(self, root, env=None):
+        """`env` is the remote shell's environment; else its own rootless Podman storage's."""
         self.root = root
         self.port = free_port()
-        storage = root / 'podman'
-        for folder in ('run', 'graph', 'tmp', 'xdg'):
-            (storage / folder).mkdir(parents=True, mode=0o700)
-        (root / 'storage.conf').write_text(
-            f'[storage]\ndriver = "overlay"\nrunroot = "{storage / "run"}"\ngraphroot = "{storage / "graph"}"\n')
-        self.env = {'CONTAINERS_STORAGE_CONF': str(root / 'storage.conf'), 'TMPDIR': str(storage / 'tmp'),
-                    'XDG_RUNTIME_DIR': str(storage / 'xdg')}
+        if env is None:
+            storage = root / 'podman'
+            for folder in ('run', 'graph', 'tmp', 'xdg'):
+                (storage / folder).mkdir(parents=True, mode=0o700)
+            (root / 'storage.conf').write_text(
+                f'[storage]\ndriver = "overlay"\nrunroot = "{storage / "run"}"\ngraphroot = "{storage / "graph"}"\n')
+            env = {'CONTAINERS_STORAGE_CONF': str(root / 'storage.conf'), 'TMPDIR': str(storage / 'tmp'),
+                   'XDG_RUNTIME_DIR': str(storage / 'xdg')}
+        else:
+            root.mkdir(parents=True, exist_ok=True)
+        self.env = env
         exports = ''.join(f'export {key}={value}\n' for key, value in self.env.items())
         wrapper = root / 'remote-shell'
         # An image load's stream is counted on its way in: what crossed SSH.

@@ -356,8 +356,9 @@ pub fn validate(settings: &Settings) -> Result<()> {
             !settings.ssh.is_empty() && !settings.ssh.starts_with('-'),
             "hosts.{name}: ssh must be a destination such as user@host"
         );
+        // `fake` is the tests' provisioner (plugins/provision-fake), never shipped.
         ensure!(
-            matches!(settings.runtime.as_str(), "docker" | "podman"),
+            matches!(settings.runtime.as_str(), "docker" | "podman" | "fake"),
             "hosts.{name}: runtime must be docker or podman"
         );
         ensure!(

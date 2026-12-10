@@ -805,8 +805,11 @@ listen = "{relay_socket}"
             try:
                 event = wait(finished, 'the sandbox member\'s finished turn in the activity feed', timeout=180)
             except AssertionError:
-                raise AssertionError(json.dumps({'activity': owner.call('activity', {'after': 0}),
-                                                 'teams': owner.call('teams')})[:6000])
+                members = [a for a in sandbox_agents(owner) if a['process_key'] == member_process]
+                raise AssertionError(json.dumps({
+                    'activity': owner.call('activity', {'after': 0}), 'teams': owner.call('teams'),
+                    'member': members, 'history': members and owner.call(
+                        'read_agent_history', {'id': members[0]['id']})['messages'][-6:]})[:8000])
             assert event['route']['managers'] == [manager] and not event['route']['owner'], event
             assert 'SYNTHETIC REPLY' in event['text'], event
             member = next(a for a in sandbox_agents(owner) if a['process_key'] == member_process)

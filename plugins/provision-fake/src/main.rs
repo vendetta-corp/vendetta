@@ -34,6 +34,8 @@ use vendetta_provision::{
 const ROOT_ENV: &str = "VENDETTA_PROVISION_FAKE_ROOT";
 const BWRAP: &str = "bwrap";
 const HOME: &str = "/home/agent";
+/// Where `root_shims` are inside, first on the `PATH` of a command run as root.
+const ROOT_SHIMS: &str = "/run/vendetta-fake-root";
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -186,7 +188,7 @@ impl Fake {
         let folder = self.container(name);
         let mut command = Command::new(BWRAP);
         command.args(namespaces(Some(name)));
-        command.args(self.root_args(&folder.join("layer"), &image.dir));
+        command.args(self.root_args(&folder.join("layer"), &image.dir)?);
         for volume in &made.spec.volumes {
             command
                 .arg("--bind")
@@ -229,8 +231,9 @@ impl Fake {
         Ok(())
     }
 
-    /// The writable folders over this host's read-only root, and the image's programs.
-    fn root_args(&self, layer: &Path, image: &Path) -> Vec<String> {
+    /// The writable folders over this host's read-only root, the image's
+    /// programs, and its user `agent`, this user's ids here.
+    fn root_args(&self, layer: &Path, image: &Path) -> Result<Vec<String>> {
         let path = |path: &Path| path.display().to_string();
         let mut args: Vec<String> = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
             .map(str::to_owned)
@@ -248,7 +251,18 @@ impl Fake {
             }
         }
         args.extend(["--bind".into(), path(&layer.join("home")), HOME.into()]);
-        args.extend(["--tmpfs".into(), "/run".into()]);
+        // What an image's root makes under /run (proxies' folders copied in), anyone may here.
+        args.extend([
+            "--perms".into(),
+            "1777".into(),
+            "--tmpfs".into(),
+            "/run".into(),
+        ]);
+        args.extend([
+            "--ro-bind".into(),
+            path(&self.root_shims()?),
+            ROOT_SHIMS.into(),
+        ]);
         args.extend(
             [
                 "--ro-bind-try",
@@ -271,12 +285,50 @@ impl Fake {
             path(&layer.join("etc-work")),
             "/etc".into(),
         ]);
+        // SAFETY: getuid and getgid read no memory.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        for (file, line) in [
+            ("passwd", format!("agent:x:{uid}:{gid}::{HOME}:/bin/bash\n")),
+            ("group", format!("agent:x:{gid}:\n")),
+        ] {
+            let host = fs::read_to_string(Path::new("/etc").join(file)).unwrap_or_default();
+            let kept: String = host
+                .lines()
+                .filter(|entry| !entry.starts_with("agent:"))
+                .map(|entry| format!("{entry}\n"))
+                .collect();
+            fs::write(layer.join(file), kept + &line)?;
+            args.extend([
+                "--ro-bind".into(),
+                path(&layer.join(file)),
+                format!("/etc/{file}"),
+            ]);
+        }
         args.extend([
             "--ro-bind".into(),
             path(&image.join("bin")),
             "/usr/local/bin".into(),
         ]);
-        args
+        Ok(args)
+    }
+
+    /// Where `root`'s commands find `chown` and `chgrp`: this user stays
+    /// the owner, as nothing here is root's.
+    fn root_shims(&self) -> Result<PathBuf> {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = self.root.join("root-bin");
+        fs::create_dir_all(&folder)?;
+        for name in ["chown", "chgrp"] {
+            let path = folder.join(name);
+            if !path.exists() {
+                fs::write(
+                    &path,
+                    format!("#!/bin/sh\n/usr/bin/{name} \"$@\" 2>/dev/null\nexit 0\n"),
+                )?;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+            }
+        }
+        Ok(folder)
     }
 
     /// `pause ROOT NAME` and `unpause ROOT NAME`: every process of a running
@@ -299,7 +351,8 @@ impl Fake {
         Ok(())
     }
 
-    fn stop(&self, name: &str) -> Result<()> {
+    fn stop(&self, name: &str, deadline: Duration) -> Result<()> {
+        let started = Instant::now();
         ensure!(self.made(name)?.is_some(), "no such container: {name}");
         let Some(running) = self.running(name) else {
             return Ok(());
@@ -336,24 +389,41 @@ impl Fake {
         }
         // SAFETY: PID 1 of this sandbox, checked by its start time above.
         unsafe { libc::kill(running.pid, libc::SIGKILL) };
-        ensure!(gone(Duration::from_secs(10)), "{name} did not stop");
+        let stopped = gone(
+            deadline
+                .saturating_sub(started.elapsed())
+                .max(Duration::from_secs(10)),
+        );
+        let _ = fs::OpenOptions::new()
+            .append(true)
+            .open(self.container(name).join("log"))
+            .and_then(|mut log| {
+                use std::io::Write;
+                writeln!(log, "provision-fake: stop took {:?}", started.elapsed())
+            });
+        ensure!(stopped, "{name} did not stop");
         let _ = fs::remove_file(self.container(name).join("running.json"));
         Ok(())
     }
 
-    fn remove(&self, name: &str, force: bool) -> Result<()> {
+    fn remove(&self, name: &str, force: bool, deadline: Duration) -> Result<()> {
         ensure!(self.made(name)?.is_some(), "no such container: {name}");
         if self.running(name).is_some() {
             ensure!(force, "{name} is running: stop it first or force");
-            self.stop(name)?;
+            self.stop(name, deadline)?;
         }
-        remove_tree(&self.container(name))
+        // Its output stays beside, for a failed test to show.
+        let folder = self.container(name);
+        let _ = fs::create_dir_all(self.root.join("logs"));
+        let _ = fs::rename(folder.join("log"), self.root.join("logs").join(safe(name)));
+        remove_tree(&folder)
     }
 
     /// `command` inside a running container, as `enter` runs it.
     fn enter_command(
         &self,
         name: &str,
+        root: bool,
         workdir: Option<&Path>,
         terminal: Option<&[(String, String)]>,
         command: &[String],
@@ -366,6 +436,9 @@ impl Fake {
         ];
         if let Some(workdir) = workdir {
             argv.extend(["--workdir".into(), workdir.display().to_string()]);
+        }
+        if root {
+            argv.push("--root".into());
         }
         if let Some(env) = terminal {
             argv.push("--terminal".into());
@@ -387,6 +460,7 @@ impl Fake {
         bind_list: &[Bind],
         volumes: &[vendetta_provision::Volume],
         network: bool,
+        root: bool,
         deadline: Duration,
     ) -> Result<vendetta_provision::Ran> {
         let found =
@@ -400,7 +474,7 @@ impl Fake {
         if !network {
             command.arg("--unshare-net");
         }
-        command.args(self.root_args(&scratch, &found.dir));
+        command.args(self.root_args(&scratch, &found.dir)?);
         for volume in volumes {
             self.ensure_volume(&volume.volume, &[])?;
             command
@@ -412,7 +486,11 @@ impl Fake {
         command.arg("--chdir").arg(HOME);
         let mut env = found.env.clone();
         env.extend(std::env::vars().filter(|(name, _)| name.starts_with("VENDETTA_TEST_")));
-        environment(&mut command, &dedup(env));
+        let mut env = dedup(env);
+        if root {
+            as_root(&mut env);
+        }
+        environment(&mut command, &env);
         command
             .args(["--", "/bin/sh", "-c", ONCE, "sh", entrypoint])
             .args(args);
@@ -523,11 +601,11 @@ impl Provisioner for Fake {
                 null()
             }
             Request::Stop { name } => {
-                self.stop(&name)?;
+                self.stop(&name, deadline)?;
                 null()
             }
             Request::Remove { name, force } => {
-                self.remove(&name, force)?;
+                self.remove(&name, force, deadline)?;
                 null()
             }
             Request::VolumeCreate { name, labels } => {
@@ -570,7 +648,7 @@ impl Provisioner for Fake {
                 binds,
                 volumes,
                 network,
-                user: _,
+                user,
             } => json!(self.run_once(
                 &image,
                 &entrypoint,
@@ -578,28 +656,31 @@ impl Provisioner for Fake {
                 &binds,
                 &volumes,
                 network,
+                user.as_deref() == Some("root"),
                 deadline
             )?),
             Request::Exec {
                 name,
-                user: _,
+                user,
                 workdir,
                 command,
             } => {
-                let argv = self.enter_command(&name, workdir.as_deref(), None, &command);
+                let root = user.as_deref() == Some("root");
+                let argv = self.enter_command(&name, root, workdir.as_deref(), None, &command);
                 let mut process = Command::new(&argv[0]);
                 process.args(&argv[1..]);
                 json!(bounded(process, deadline)?)
             }
             Request::ExecCommand {
                 name,
-                user: _,
+                user,
                 workdir,
                 command,
                 terminal,
             } => json!(Argv {
                 argv: self.enter_command(
                     &name,
+                    user.as_deref() == Some("root"),
                     workdir.as_deref(),
                     terminal.as_ref().map(|terminal| terminal.env.as_slice()),
                     &command
@@ -635,7 +716,7 @@ impl Provisioner for Fake {
     }
 }
 
-/// `enter ROOT NAME [--workdir DIR] [--env K=V] [--terminal]... -- COMMAND...`:
+/// `enter ROOT NAME [--workdir DIR] [--env K=V] [--terminal] [--root]... -- COMMAND...`:
 /// runs COMMAND in a running container with its environment, and ends with
 /// its code. Without `--terminal`, COMMAND ends when this process does, as a
 /// runtime's exec ends when its client goes; a terminal's stays, as theirs do.
@@ -653,6 +734,7 @@ fn enter(root: &Path, words: &[&str]) -> Result<()> {
     let mut workdir = made.spec.workdir.clone();
     let mut env = made.env.clone();
     let mut terminal = false;
+    let mut root = false;
     let mut rest = rest;
     loop {
         match rest {
@@ -667,6 +749,10 @@ fn enter(root: &Path, words: &[&str]) -> Result<()> {
             }
             ["--terminal", tail @ ..] => {
                 terminal = true;
+                rest = tail;
+            }
+            ["--root", tail @ ..] => {
+                root = true;
                 rest = tail;
             }
             ["--", tail @ ..] => {
@@ -703,11 +789,15 @@ fn enter(root: &Path, words: &[&str]) -> Result<()> {
         "Join {name}'s namespaces: {}",
         std::io::Error::last_os_error()
     );
+    let mut env = dedup(env);
+    if root {
+        as_root(&mut env);
+    }
     let mut command = Command::new(program);
     command
         .args(arguments.iter())
         .env_clear()
-        .envs(dedup(env))
+        .envs(env)
         .current_dir(&workdir);
     // SAFETY: only async-signal-safe calls between fork and exec.
     unsafe {
@@ -729,6 +819,15 @@ fn enter(root: &Path, words: &[&str]) -> Result<()> {
             .code()
             .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
     );
+}
+
+/// A command run as root: the root shims first on its `PATH`.
+fn as_root(env: &mut [(String, String)]) {
+    for (key, value) in env.iter_mut() {
+        if key == "PATH" {
+            *value = format!("{ROOT_SHIMS}:{value}");
+        }
+    }
 }
 
 fn namespaces(hostname: Option<&str>) -> Vec<String> {
@@ -832,9 +931,14 @@ fn stat_fields(pid: i32) -> Option<Vec<String>> {
     Some(after.split_whitespace().map(str::to_owned).collect())
 }
 
-/// A process's start time in clock ticks since boot (`/proc/PID/stat` field 22).
+/// A live process's start time in clock ticks since boot (`/proc/PID/stat`
+/// field 22); none for a zombie, whose container is down.
 fn start_time(pid: i32) -> Option<u64> {
-    stat_fields(pid)?.get(19)?.parse().ok()
+    let fields = stat_fields(pid)?;
+    if fields.first().is_some_and(|state| state == "Z") {
+        return None;
+    }
+    fields.get(19)?.parse().ok()
 }
 
 fn cpu_ticks(pid: i32) -> Option<u64> {

@@ -352,7 +352,7 @@ pub fn save(fake: &Fake, reference: &str) -> Result<()> {
     let status = std::process::Command::new("tar")
         .arg("-C")
         .arg(&found.dir)
-        .args(["-ch", "."])
+        .args(["-c", "."])
         .status()
         .context("Run tar")?;
     ensure!(status.success(), "tar failed");

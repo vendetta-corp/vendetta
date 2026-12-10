@@ -264,8 +264,13 @@ pub fn make_clone(runtime: &Runtime, sandbox: &Sandbox, origin: Option<&str>) ->
         let origin = origin
             .map(str::to_owned)
             .unwrap_or_else(|| sandbox.repo.display().to_string());
-        let script = "f=$(mktemp) && cat > \"$f\" && git clone --quiet --no-tags \"$f\" \"$1\" \
-            && git -C \"$1\" remote set-url origin \"$2\"; s=$?; rm -f \"$f\"; exit $s";
+        // Made aside and moved in whole, its origin already set: the sandbox's
+        // worker never sees the clone naming the bundle, which would file it
+        // as a local project.
+        let script = "f=$(mktemp) && cat > \"$f\" && t=\"$1/.vendetta-clone\" && rm -rf \"$t\" \
+            && git clone --quiet --no-tags --no-checkout \"$f\" \"$t\" \
+            && git -C \"$t\" remote set-url origin \"$2\" && mv \"$t/.git\" \"$1/.git\" && rmdir \"$t\" \
+            && git -C \"$1\" reset --quiet --hard; s=$?; rm -f \"$f\"; exit $s";
         let command = runtime.pipe_command(
             container,
             false,
@@ -379,8 +384,10 @@ pub fn sync(runtime: &Runtime, sandbox: &Sandbox) -> Result<()> {
             }
             mounts.push(mount);
         }
+        // Only the copied folders: the folders above them, `/` itself, stay as they are.
         let mut tar = Command::new("tar");
-        tar.arg("-c").arg("-C").arg(&stage).arg(".");
+        tar.arg("-c").arg("-C").arg(&stage).arg("--");
+        tar.args(mounts.iter().map(|mount| mount.trim_start_matches('/')));
         let mut tar = tar
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
