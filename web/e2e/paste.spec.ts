@@ -1,5 +1,5 @@
 import { test, online } from "./helpers";
-// Pasting photos and files into a chat attaches them as picking them does.
+// Pasting photos into a chat attaches them as picking them does. Pasted files, and where a paste reaches: src/ui/paste.test.tsx.
 import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
@@ -71,37 +71,4 @@ test("text pasted with images still goes in the field, and every image attaches"
   await expect(field(page)).toHaveText("Revenue by month");
   await expect(tray(page).locator("img")).toHaveCount(2);
   await expect(tray(page).getByRole("button", { name: "Remove chart.png" })).toBeVisible();
-});
-
-test("an image pasted with focus in the conversation attaches; other inputs keep their paste", async ({ page }) => {
-  await open(page);
-  await page.getByRole("main", { name: "Checkout copy" }).locator(".chat__scroll").click({ position: { x: 20, y: 20 } });
-  expect(await paste(page, null, [{ kind: "png", width: 50, height: 50 }])).toBe(false);
-  await expect(tray(page).locator("img")).toHaveCount(1);
-  await expect(field(page)).toBeFocused();
-
-  // The sidebar's search is not the chat's.
-  expect(await paste(page, "input[type=search]", [{ kind: "png", width: 50, height: 50 }])).toBe(true);
-  // Nor is a dialog's field, even with the chat behind it.
-  await page.evaluate(() => {
-    const d = document.createElement("dialog");
-    d.innerHTML = "<input id='in-dialog'>";
-    document.body.append(d);
-    d.showModal();
-  });
-  expect(await paste(page, null, [{ kind: "png", width: 50, height: 50 }])).toBe(true);
-  expect(await paste(page, "#in-dialog", [{ kind: "png", width: 50, height: 50 }])).toBe(true);
-  await expect(tray(page).locator("img")).toHaveCount(1);
-});
-
-test("a pasted file attaches as a document, a large one too, and one over the limit says so as picking it would", async ({ page }) => {
-  await open(page);
-  await field(page).focus();
-  await paste(page, ".composer__field", [{ kind: "file", name: "notes.pdf", type: "application/pdf", size: 1000 }]);
-  await expect(tray(page).getByText("notes.pdf")).toBeVisible();
-  await paste(page, ".composer__field", [{ kind: "file", name: "big.zip", type: "application/zip", size: 21 * 1024 * 1024 }]);
-  await expect(tray(page).getByText("big.zip")).toBeVisible();
-  await paste(page, ".composer__field", [{ kind: "file", name: "huge.zip", type: "application/zip", size: 256 * 1024 * 1024 + 1 }]);
-  await expect(page.getByRole("alert")).toContainText("huge.zip is over 256 MB.");
-  await expect(tray(page).locator(".tray__item")).toHaveCount(2);
 });
