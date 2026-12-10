@@ -8,11 +8,14 @@ Rules for `plugins/telegram`. The router and the rules every platform keeps are 
 
 ## Validation
 
-Lifecycle changes also run `python3 tests/tmux_telegram_lifecycle.py`, which uses
-owned OMP processes and synthetic loopback model/Bot API endpoints to exercise
-Telegram confirmation, stop/resume, and chooser-to-worker topic deletion. Its
-smokes run the plugin crate's ignored tests as the supervised plugin of an
-owned worker, so build the test binary first with `cargo test -p vendetta-telegram -p vendetta-chat-router --lib --locked --no-run`.
+Router behaviour over Telegram (confirmations, reactions, stale callbacks, replays)
+is tested in Rust: the router's `src/router/tests/` and this crate's
+`src/router_tests/`, the latter over the real adapter and a loopback Bot API.
+`python3 tests/tmux_telegram_lifecycle.py` (nightly) keeps what needs a real OMP:
+documents and albums split across polls, a first voice note through the speech
+plugin, Master /new, and topic deletion after a real exit. Its smokes run the plugin
+crate's ignored tests as the supervised plugin of an owned worker, so build the test
+binary first with `cargo test -p vendetta-telegram -p vendetta-chat-router --lib --locked --no-run`.
 
 Pages skill changes also run `python3 tests/page_template.py`, which runs the skill's
 starter page in headless Chrome against a stand-in page API.

@@ -319,11 +319,7 @@ fn write_record(writer: &mut impl Write, record: &Record<'_>) -> Result<()> {
 #[track_caller]
 pub(super) fn emit(event: Event, update: &Incoming, error: Option<&anyhow::Error>) {
     if update.authorized {
-        // A closed journal/stderr must never alter submission or cause a retry.
-        let _ = write_record(
-            &mut std::io::stderr().lock(),
-            &Record::new(event, update, error),
-        );
+        record(&Record::new(event, update, error));
     }
 }
 
@@ -332,11 +328,37 @@ pub(super) fn emit(event: Event, update: &Incoming, error: Option<&anyhow::Error
 #[track_caller]
 pub(super) fn refused(update: &Incoming, reason: Refusal, error: Option<&anyhow::Error>) {
     if update.authorized {
-        let _ = write_record(
-            &mut std::io::stderr().lock(),
-            &Record::refused(update, reason, error),
-        );
+        record(&Record::refused(update, reason, error));
     }
+}
+
+/// Writes one record to stderr, or to a test's [`capture`].
+fn record(record: &Record<'_>) {
+    #[cfg(test)]
+    if CAPTURED.with_borrow_mut(|captured| {
+        captured
+            .as_mut()
+            .map(|records| records.push(serde_json::to_value(record).unwrap()))
+            .is_some()
+    }) {
+        return;
+    }
+    // A closed journal/stderr must never alter submission or cause a retry.
+    let _ = write_record(&mut std::io::stderr().lock(), record);
+}
+
+#[cfg(test)]
+thread_local! {
+    static CAPTURED: std::cell::RefCell<Option<Vec<serde_json::Value>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The records `run` emits on this thread, in order, instead of on stderr.
+#[cfg(test)]
+pub(crate) fn capture(run: impl FnOnce()) -> Vec<serde_json::Value> {
+    CAPTURED.with_borrow_mut(|captured| *captured = Some(Vec::new()));
+    run();
+    CAPTURED.with_borrow_mut(Option::take).unwrap_or_default()
 }
 
 #[cfg(test)]

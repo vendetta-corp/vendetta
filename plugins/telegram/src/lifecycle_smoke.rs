@@ -118,11 +118,10 @@ fn telegram_owned_lifecycle_smoke() {
     let (owned, mut router) = owned_router(false);
     let ids: Vec<String> =
         serde_json::from_str(&std::env::var("VENDETTA_LIFECYCLE_IDS").unwrap()).unwrap();
-    assert_eq!(ids.len(), 2);
-    assert_ne!(ids[0], ids[1]);
+    assert_eq!(ids.len(), 1);
     assert!(router.state.topics.is_empty());
     let agents = router.discover().unwrap();
-    assert_eq!(agents.len(), 2);
+    assert_eq!(agents.len(), 1);
     assert!(
         agents
             .iter()
@@ -139,10 +138,7 @@ fn telegram_owned_lifecycle_smoke() {
         std::thread::sleep(Duration::from_millis(50));
     }
     let agents = router.discover().unwrap();
-    assert!(
-        agents.is_empty(),
-        "Both explicitly selected seeds must exit"
-    );
+    assert!(agents.is_empty(), "The deleted seed must exit");
     assert_eq!(
         router
             .state
@@ -150,11 +146,9 @@ fn telegram_owned_lifecycle_smoke() {
             .iter()
             .filter(|topic| topic.deleted)
             .count(),
-        2
+        1
     );
-    println!(
-        "PASS real Router + Control + Telegram and chooser lifecycle; both exact topics deleted"
-    );
+    println!("PASS real Router + Control + Telegram lifecycle; the exact topic deleted");
 }
 
 /// Asks the worker for its transcription again now and then, as the plugin's
@@ -229,31 +223,8 @@ fn tick_status(router: &mut Router, owned: &Path, rejected_offsets: &mut Vec<i64
             })
         })
         .collect();
-    // Probe only the explicitly selected fixture process. Never put task text in
-    // the disk status/checkpoint: Python needs only status order and a fingerprint.
-    let todo_probe = owned.join("todo-probe-id");
-    let todos = if todo_probe.exists() {
-        use std::hash::{Hash, Hasher};
-        let id = fs::read_to_string(todo_probe).unwrap();
-        let reply = router.call("read_agent_todos", json!({"id": id})).unwrap();
-        assert_eq!(reply["id"], id);
-        assert_eq!(reply["supported"], true);
-        let mut fingerprint = std::collections::hash_map::DefaultHasher::new();
-        reply["todos"].to_string().hash(&mut fingerprint);
-        let statuses: Vec<_> = reply["todos"]["phases"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .flat_map(|phase| phase["items"].as_array().unwrap())
-            .map(|item| item["status"].clone())
-            .collect();
-        json!({"present": !reply["todos"].is_null(), "statuses": statuses,
-            "fingerprint": format!("{:016x}", fingerprint.finish())})
-    } else {
-        Value::Null
-    };
     let status = json!({"router_pid": std::process::id(), "agents": agents["agents"], "history": history["entries"],
-        "topics": topics, "offset": router.state.offset, "rejected_offsets": rejected_offsets, "todos": todos,
+        "topics": topics, "offset": router.state.offset, "rejected_offsets": rejected_offsets,
         "tick_ms": tick_ms, "transcription": router.transcriber.is_some()});
     fs::write(
         owned.join("status.next"),
