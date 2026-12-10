@@ -7,9 +7,10 @@
 //! The same targets, with what the admin shares besides the login, are the
 //! tools plugin's (`crate::tools`).
 
+pub(crate) use crate::base::settings::claude::{Default, Settings};
 pub(crate) use crate::people::sharing::Login;
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use vendetta_protocol::rpc::ui::{
@@ -39,7 +40,7 @@ pub const MOUNT: &str = "/run/vendetta-claude";
 pub const LINK: &str = "/run/vendetta-link/claude";
 /// The `vendetta` a sandbox's processes run, which runs the MCP bridge there.
 pub const SANDBOX_BRIDGE: &str = "/usr/local/bin/vendetta";
-pub const SOCKET: &str = crate::worker::proxies::CLAUDE_SOCKET;
+pub const SOCKET: &str = crate::base::proxies::CLAUDE_SOCKET;
 /// What Claude runs with in a target: its native socket mode.
 pub const PLACEHOLDER: &str = "ssh-placeholder";
 /// Token mode: the forwarder's loopback address inside a sandbox, and the
@@ -82,27 +83,6 @@ pub fn forward(listen: &str, socket: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `[claude]`: where this worker's targets' Claude login comes from when
-/// their entry names no source.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct Settings {
-    pub login: Default,
-}
-
-/// `[claude] login`.
-#[derive(
-    Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum Default {
-    /// The coordinator's proxy while joined to one that runs it, else this worker's.
-    #[default]
-    Auto,
-    Own,
-    Coordinator,
-}
-
 static CONFIGURATION: crate::config::Live<Settings> = crate::config::Live::new();
 
 /// Configure from the config the worker runs with, and again on each reload.
@@ -128,7 +108,7 @@ pub fn default_setting() -> Default {
 /// The source a target whose entry names none takes now.
 pub fn default_login() -> Login {
     match default_setting() {
-        Default::Auto if crate::worker::proxies::claude() => Login::Coordinator,
+        Default::Auto if crate::base::proxies::claude() => Login::Coordinator,
         Default::Auto | Default::Own => Login::Own,
         Default::Coordinator => Login::Coordinator,
     }
@@ -306,8 +286,8 @@ pub fn current_targets() -> Result<Vec<Target>> {
     // coordinator's logins through sockets of their own (`worker::proxies`),
     // there while joined so any one agent may (`agents::logins`); with this
     // worker's, their own Claude's login as it is.
-    if host_login == Login::Coordinator || crate::worker::proxies::joined() {
-        let dir = crate::worker::proxies::dir();
+    if host_login == Login::Coordinator || crate::base::proxies::joined() {
+        let dir = crate::base::proxies::dir();
         targets.push(Target {
             id: crate::coordinator::proxies::HOST.into(),
             kind: "worker",
@@ -511,11 +491,11 @@ pub fn forget_coordinator() {
 /// The coordinator's side now: `serving`, `unreachable` (joined, its link
 /// down), `no_proxy` (it runs none), or `off` (not joined).
 fn coordinator_state() -> CoordinatorProxy {
-    if !crate::worker::proxies::joined() {
+    if !crate::base::proxies::joined() {
         CoordinatorProxy::Off
-    } else if crate::worker::fleet::link().is_none_or(|link| link.closed()) {
+    } else if crate::base::link::link().is_none_or(|link| link.closed()) {
         CoordinatorProxy::Unreachable
-    } else if !crate::worker::proxies::claude() {
+    } else if !crate::base::proxies::claude() {
         CoordinatorProxy::NoProxy
     } else {
         CoordinatorProxy::Serving
@@ -560,7 +540,7 @@ fn unserved(login: Login, coordinator: CoordinatorProxy) -> Option<&'static str>
 pub fn status_answer() -> ClaudeStatus {
     let own = kept(&REPORT);
     let coordinator_state = coordinator_state();
-    let coordinator = kept(&COORDINATOR).filter(|_| crate::worker::proxies::claude());
+    let coordinator = kept(&COORDINATOR).filter(|_| crate::base::proxies::claude());
     let mut targets = Vec::new();
     let listed = current_targets().unwrap_or_default();
     // Joined, this worker's own agents on their own login: no proxy, but a row.

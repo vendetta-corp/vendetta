@@ -138,7 +138,6 @@ fn the_master_is_scoped_to_its_exact_socket_and_needs_a_start() {
     let mut config = Configuration {
         socket: Some(socket.clone()),
         start: Some(start(Vec::new())),
-        path: None,
     };
     assert!(config.on_server(&socket).unwrap());
     assert!(config.on_server(&dir.join("./owned.sock")).unwrap());

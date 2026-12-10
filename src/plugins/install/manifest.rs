@@ -129,16 +129,7 @@ pub fn platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-/// A relative path that stays in its folder.
-pub fn inside(path: &str) -> bool {
-    let path = path.strip_prefix("./").unwrap_or(path);
-    !path.is_empty()
-        && !path.starts_with('/')
-        && !path.contains('\0')
-        && path
-            .split('/')
-            .all(|part| !part.is_empty() && part != "." && part != "..")
-}
+pub(crate) use crate::base::source::inside;
 
 fn word_list(what: &str, items: &[String]) -> Result<()> {
     ensure!(items.len() <= 32, "{what}: at most 32");

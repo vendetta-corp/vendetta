@@ -8,6 +8,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use vendetta_protocol::rpc::workflows::{Manager, NamedRole, Param, Part, Role, Team};
 
+pub(crate) use crate::base::settings::workflows::{
+    check_manager, check_params, check_team, line, valid_name,
+};
+
 pub const FILE: &str = "vendetta-workflow.toml";
 /// The newest format this build reads. 2 adds `[agents]` and `[schedules]`.
 pub const FORMAT: u32 = 2;
@@ -51,17 +55,6 @@ pub struct Manifest {
 
 /// The most named roles and params a workflow has.
 const MAX_ROLES: usize = 16;
-const MAX_PARAMS: usize = 32;
-
-/// A param's name: lowercase letters, digits, and underscores.
-pub fn valid_param(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 40
-        && name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-}
 
 /// The `{{NAME}}`s in `text`.
 pub fn placeholders(text: &str) -> Vec<&str> {
@@ -94,21 +87,6 @@ pub fn substitute(text: &str, params: &BTreeMap<String, Param>) -> String {
     out
 }
 
-/// Params as written: names and short values.
-pub fn check_params(what: &str, params: &BTreeMap<String, Param>) -> Result<()> {
-    ensure!(params.len() <= MAX_PARAMS, "{what}: at most {MAX_PARAMS}");
-    for (name, value) in params {
-        ensure!(
-            valid_param(name),
-            "{what}: {name}: lowercase letters, digits, and underscores"
-        );
-        if let Param::Text(text) = value {
-            line(&format!("{what}.{name}"), text, 256)?;
-        }
-    }
-    Ok(())
-}
-
 /// A workflow read from its folder.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Workflow {
@@ -119,20 +97,6 @@ pub struct Workflow {
     pub role_texts: BTreeMap<String, String>,
     /// SHA-256 of the manifest and every file, hex.
     pub digest: String,
-}
-
-/// A name: lowercase letters, digits, and hyphens, starting with a letter.
-pub fn valid_name(name: &str) -> bool {
-    name.len() <= 40 && vendetta_plugins::valid_name(name)
-}
-
-/// One line of plain text, at most `max` bytes.
-fn line(what: &str, text: &str, max: usize) -> Result<()> {
-    ensure!(
-        text.len() <= max && !text.chars().any(char::is_control),
-        "{what}: one line of at most {max} bytes"
-    );
-    Ok(())
 }
 
 /// A path inside the folder, plain: no `..`, no absolute path.
@@ -268,45 +232,6 @@ impl Manifest {
         paths.dedup();
         paths
     }
-}
-
-/// A team's settings as written: a harness and choices that are words.
-pub fn check_team(team: &Team) -> Result<()> {
-    let word = |what: &str, text: &str| -> Result<()> {
-        ensure!(
-            !text.is_empty()
-                && text.len() <= 128
-                && text
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_.:/[]@".contains(&b)),
-            "{what}: {text:?} is not one word"
-        );
-        Ok(())
-    };
-    if let Some(harness) = &team.harness {
-        word("team.harness", harness)?;
-    }
-    for (provider, choice) in &team.providers {
-        word("team", provider)?;
-        if let Some(model) = &choice.model {
-            word(&format!("team.{provider}.model"), model)?;
-        }
-        if let Some(effort) = &choice.effort {
-            word(&format!("team.{provider}.effort"), effort)?;
-        }
-    }
-    Ok(())
-}
-
-pub fn check_manager(manager: &Manager) -> Result<()> {
-    if let Some(remind) = &manager.remind_after {
-        crate::agents::relay::remind_after_ms(remind)
-            .map_err(|error| anyhow::anyhow!("manager.remind_after: {error}"))?;
-    }
-    if let Some(max) = manager.max_members {
-        ensure!((1..=256).contains(&max), "manager.max_members: 1 to 256");
-    }
-    Ok(())
 }
 
 /// Reads `path`, a regular file no link reaches, within `max` bytes.

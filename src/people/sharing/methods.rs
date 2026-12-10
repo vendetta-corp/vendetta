@@ -6,7 +6,7 @@
 use super::catalog::{self, State};
 use super::resolve::resolve_in;
 use super::store::{self, Entry, To, What};
-use crate::control::methods::Control;
+use crate::people::handle::Handle;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use vendetta_protocol::Event;
@@ -128,7 +128,7 @@ fn by_ids(what: What) -> Result<What> {
 
 /// Agents set skills only (owner, 2026-11-22): everything else acts with
 /// the owner's credentials.
-fn allowed(control: &Control, what: &What) -> Result<()> {
+fn allowed(control: &dyn Handle, what: &What) -> Result<()> {
     if !matches!(what, What::Skill(_)) {
         control
             .require_owner_or_worker("sharing_set")
@@ -155,7 +155,7 @@ fn allowed(control: &Control, what: &What) -> Result<()> {
 /// login`), named on `to`'s own entry. Claude stays as it was: a target
 /// that gets it from a wider entry, or always has it, gets one of its own
 /// naming the source; `default` there needs none.
-fn set_login(control: &mut Control, to: To, login: String) -> Result<Value> {
+fn set_login(control: &mut dyn Handle, to: To, login: String) -> Result<Value> {
     allowed(control, &What::Claude(None))?;
     let source = match login.as_str() {
         "default" => None,
@@ -199,7 +199,7 @@ fn answer(answer: impl serde::Serialize) -> Result<Value> {
 }
 
 /// Turns one entry on or off: at once, no job.
-pub(super) fn set(control: &mut Control, args: &Value) -> Result<Value> {
+pub(super) fn set(control: &mut dyn Handle, args: &Value) -> Result<Value> {
     let args: wire::SharingSet = serde_json::from_value(args.clone())?;
     let to = To::parse(&args.to)?;
     let what = What::parse(&args.what)?;
@@ -339,7 +339,7 @@ pub(super) fn sources(args: &Value) -> Result<Value> {
 
 /// `sharing_search {query, to, limit?}`: the admin's items by title, for the
 /// owner only. Metadata, never a value.
-pub(super) fn search(control: &Control, args: &Value) -> Result<Value> {
+pub(super) fn search(control: &dyn Handle, args: &Value) -> Result<Value> {
     let args: wire::SharingSearch = serde_json::from_value(args.clone())?;
     control
         .require_owner_or_worker("sharing_search")

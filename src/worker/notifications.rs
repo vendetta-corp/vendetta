@@ -1,8 +1,10 @@
 //! The resident worker: what each alert pushes, and plugin lifetime and status.
 
+use crate::base::settings::notifications::visible;
+pub(crate) use crate::base::settings::notifications::{Settings, validate};
 use crate::{
+    agents::history::{self, Activity, Entry},
     agents::relay::{self, Relay},
-    chooser::history::{self, Activity, Entry},
     config::Config,
     control::server::Server,
 };
@@ -45,17 +47,6 @@ const MAX_STATE_BYTES: u64 = 4096;
 // State files must never follow a symlink supplied by another process.
 const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 
-#[derive(Clone, Default, Deserialize, schemars::JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub(crate) struct Settings {
-    /// A host name shown in each alert; empty for none.
-    pub(super) label: String,
-    /// Alerts name the agent by its title, which may hold private text.
-    pub(super) include_title: bool,
-    /// Finished-turn alerts show the start of the agent's final reply.
-    pub(super) include_reply: bool,
-}
-
 #[derive(clap::Subcommand)]
 pub(crate) enum Command {
     /// Start one detached worker for this state directory.
@@ -72,21 +63,6 @@ pub(crate) enum Command {
     /// Send a test alert through every plugin that delivers alerts;
     /// fail if any of them fails.
     Test,
-}
-
-fn visible(character: char) -> bool {
-    !character.is_control()
-        && !matches!(character, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-}
-
-pub(crate) fn validate(settings: &Settings) -> Result<()> {
-    ensure!(
-        (settings.label.is_empty() || !settings.label.trim().is_empty())
-            && settings.label.chars().count() <= 64
-            && settings.label.chars().all(visible),
-        "notifications.label must be empty or contain at most 64 visible characters, without control characters"
-    );
-    Ok(())
 }
 
 pub(crate) fn command(
@@ -539,7 +515,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                 .install_owner_agents(std::sync::Arc::new(crate::control::delegated::Card));
             // What the admin gives this person, on their Connections.
             crate::people::connections::start(server.publisher());
-            crate::worker::serving();
+            crate::base::serving();
             // The sharing store, whoever wrote it: `sharing` when it changed.
             crate::people::sharing::watch(server.publisher());
             // Which targets take the coordinator's Claude login: their sockets here.
@@ -622,10 +598,10 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     // The loop wakes with every change in the state folder, many a second
     // while agents work; the history folder's ~1,400 journals are listed
     // again only once it changed (a hook journal unchanged is skipped anyway).
-    let mut history_changes = crate::worker::file_wake::Changes::default();
+    let mut history_changes = crate::base::file_wake::Changes::default();
     crate::agents::harness_link::forbid_calls_on_this_thread();
     // `vendetta notify stop` is answered at once, not at the loop's next tick.
-    let mut stopping = crate::worker::file_wake::Wake::named("stop.json");
+    let mut stopping = crate::base::file_wake::Wake::named("stop.json");
     let state_dir = std::collections::HashSet::from([paths.dir.clone()]);
     stopping.watch(&state_dir);
     let heartbeat =
@@ -894,7 +870,7 @@ fn reload(
         crate::agents::master_start::configure(
             &new.config.master,
             new.config.terminal_tmux().socket.as_deref(),
-            crate::agents::master_start::config_path().map(Path::to_path_buf),
+            crate::config::running().map(Path::to_path_buf),
         )?;
     }
     if plan.harnesses {
@@ -1344,7 +1320,7 @@ impl Transitions {
                 };
                 if let Some(activity) = activity {
                     self.pending.push((
-                        now + crate::worker::timer("ALERT_HOLD", HOLD),
+                        now + vendetta_protocol::timer("ALERT_HOLD", HOLD),
                         Observed {
                             process: process.to_owned(),
                             provider: provider.to_owned(),
@@ -1422,7 +1398,7 @@ impl Transitions {
     }
 
     fn due(&mut self, now: Instant) -> Vec<Observed> {
-        let repeat = crate::worker::timer("ALERT_REPEAT", REPEAT);
+        let repeat = vendetta_protocol::timer("ALERT_REPEAT", REPEAT);
         self.recent
             .retain(|_, (at, _)| now.saturating_duration_since(*at) < repeat);
         let (due, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)

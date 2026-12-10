@@ -56,7 +56,7 @@ static SERVED: Mutex<Option<Listening>> = Mutex::new(None);
 /// Serves `coordinator/tools.sock` while this worker is joined, and takes it
 /// away once not. Called on each pass of the link's thread.
 pub fn sync() {
-    let joined = crate::worker::coordinator::enrolled();
+    let joined = crate::base::enrollment::enrolled();
     let mut served = SERVED.lock().unwrap();
     match (joined, served.is_some()) {
         (true, false) => match bind() {
@@ -147,7 +147,7 @@ fn accept(listener: &UnixListener, stop: &AtomicBool) {
                 if !valid_provider(&provider) {
                     return;
                 }
-                let Some(link) = crate::worker::fleet::link().filter(|link| !link.closed()) else {
+                let Some(link) = crate::base::link::link().filter(|link| !link.closed()) else {
                     return;
                 };
                 if let Err(error) = link.open_pipe(&format!("{TARGET}:{provider}"), SOCKET, stream)
@@ -173,7 +173,7 @@ pub fn providers() -> Vec<String> {
         return providers.clone();
     }
     let mut providers = Vec::new();
-    if let Some(link) = crate::worker::fleet::link().filter(|link| !link.closed()) {
+    if let Some(link) = crate::base::link::link().filter(|link| !link.closed()) {
         for (_, name, result) in
             crate::worker::fleet::fleet(&link, "tools_offered", &serde_json::json!({}))
         {
@@ -181,7 +181,7 @@ pub fn providers() -> Vec<String> {
                 providers.push(name);
             }
         }
-        if crate::worker::proxies::told().is_some_and(|proxies| proxies.tools) {
+        if crate::base::proxies::told().is_some_and(|proxies| proxies.tools) {
             providers.push("coordinator".to_owned());
         }
     }

@@ -4,21 +4,10 @@
 //! config grants itself nothing. Approvals are never among them.
 
 use anyhow::{Result, ensure};
-use serde::Deserialize;
 use std::path::PathBuf;
-use vendetta_protocol::rpc::owner::OwnerAgentsState;
 
-/// Every method `agents_may` may name. Approvals (permission prompts, secret
-/// requests and grants, the secrets policy and its confirm, vault settings)
-/// and `owner_agents_confirm` are never here.
-pub(crate) const DELEGABLE: &[&str] = &[
-    "workflow_install",
-    "workflow_update",
-    "workflow_remove",
-    "workflow_set",
-    "trust_project",
-    "approve_project_item",
-];
+pub(crate) use crate::base::settings::owner::DELEGABLE;
+use vendetta_protocol::rpc::owner::OwnerAgentsState;
 
 /// What `name` lets agents do in the owner's place, in one plain line.
 pub(crate) fn does(name: &str) -> &'static str {
@@ -46,29 +35,6 @@ pub(crate) fn does(name: &str) -> &'static str {
 /// What agents never do in the owner's place, whatever `agents_may` says.
 pub(crate) const NEVER: &str = "approve permission prompts, secret requests and grants, change \
      the secrets policy or vault settings, or confirm this list";
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct Settings {
-    /// Owner-only methods agents may call in the owner's place, once the
-    /// owner confirms them (`vendetta owner confirm`).
-    pub agents_may: Vec<String>,
-}
-
-pub(crate) fn validate(settings: &Settings) -> Result<()> {
-    for (index, name) in settings.agents_may.iter().enumerate() {
-        ensure!(
-            DELEGABLE.contains(&name.as_str()),
-            "owner.agents_may: {name} is not one agents may be let call; it takes {}",
-            DELEGABLE.join(", ")
-        );
-        ensure!(
-            !settings.agents_may[..index].contains(name),
-            "owner.agents_may names {name} twice"
-        );
-    }
-    Ok(())
-}
 
 /// Where the owner's confirmed list is kept.
 fn confirmed_path() -> PathBuf {
@@ -181,6 +147,7 @@ pub(crate) fn allows(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::settings::owner::{Settings, validate};
 
     #[test]
     fn only_delegable_names_once_each() {

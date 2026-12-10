@@ -11,7 +11,7 @@ const DEADLINE: Duration = Duration::from_secs(5);
 
 /// Bring forward the desktop window that holds process `pid`.
 pub(crate) fn focus_window(pid: u32) -> Result<()> {
-    if crate::worker::in_worker() {
+    if crate::base::in_worker() {
         ask(FOCUS_WINDOW, json!({ "pid": pid }))?;
         return Ok(());
     }

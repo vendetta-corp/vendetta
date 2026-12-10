@@ -18,6 +18,11 @@
 //! whose coordinator runs no proxy, mirrors nothing and keeps its own
 //! proxies as before.
 
+use crate::base::proxies::{
+    AGY_SOCKET, CLAUDE_PLUGIN, CLAUDE_SOCKET, CODEX_SOCKET, GIT_PLUGIN, GITCONFIG, claude, dir,
+    git, joined, offered, told,
+};
+use crate::base::proxies::{FILE, coordinator_dir};
 use crate::coordinator::proxies::{Folder, HOST, is_git, valid_file, valid_socket};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
@@ -38,77 +43,12 @@ use std::{
 };
 use vendetta_protocol::rpc::coordinator::Proxies;
 
-const FILE: &str = "proxies.json";
 /// The mirrored sockets, kept so they stay across a restart while unlinked.
 const SOCKETS_FILE: &str = "proxy-sockets.json";
-pub const CLAUDE_SOCKET: &str = "claude.sock";
-/// The Codex login's, beside it on every target that takes Claude's (#298).
-pub const CODEX_SOCKET: &str = "codex.sock";
-/// The Antigravity login's, beside them (#299).
-pub const AGY_SOCKET: &str = "agy.sock";
-pub const GITCONFIG: &str = "gitconfig";
-pub const CLAUDE_PLUGIN: &str = "claude-proxy";
-pub const GIT_PLUGIN: &str = "git-proxy";
-/// The plugins a coordinator may run for this worker.
-pub const PLUGINS: &[&str] = &[CLAUDE_PLUGIN, GIT_PLUGIN];
 /// Connections one socket takes a second, at most, as a sandbox's link does.
 const ACCEPTS_PER_SECOND: u32 = 256;
 /// The most sockets mirrored, every target's together.
 const MAX_SOCKETS: usize = 1024;
-
-fn coordinator_dir() -> PathBuf {
-    vendetta_protocol::state_directory().join("coordinator")
-}
-
-/// Where this worker serves the coordinator's proxies to its host's agents.
-pub fn dir() -> PathBuf {
-    coordinator_dir().join("proxies")
-}
-
-/// What the coordinator last said it runs, while this worker is joined to
-/// it: kept across relinks and restarts, so a link down for a while never
-/// moves agents back to a login of this worker's.
-pub fn told() -> Option<Proxies> {
-    type Stamp = [Option<(std::time::SystemTime, u64)>; 2];
-    static LAST: Mutex<Option<(Stamp, Option<Proxies>)>> = Mutex::new(None);
-    let directory = coordinator_dir();
-    let stamp: Stamp = ["enrollment.json", FILE].map(|name| {
-        std::fs::metadata(directory.join(name))
-            .ok()
-            .and_then(|meta| Some((meta.modified().ok()?, meta.len())))
-    });
-    let mut last = LAST.lock().unwrap();
-    if let Some((known, told)) = last.as_ref()
-        && *known == stamp
-    {
-        return told.clone();
-    }
-    let told = stamp[0]
-        .and_then(|_| std::fs::read(directory.join(FILE)).ok())
-        .and_then(|bytes| serde_json::from_slice::<Proxies>(&bytes).ok())
-        .filter(Proxies::any);
-    *last = Some((stamp, told.clone()));
-    told
-}
-
-/// Whether this worker's Claude comes from the coordinator.
-pub fn claude() -> bool {
-    told().is_some_and(|proxies| proxies.claude)
-}
-
-/// Whether this worker's git to the coordinator's hosts goes through it.
-pub fn git() -> bool {
-    told().is_some_and(|proxies| !proxies.git.is_empty())
-}
-
-/// Whether the coordinator runs plugin `name` for this worker.
-pub fn offered(name: &str) -> bool {
-    match name {
-        CLAUDE_PLUGIN => claude(),
-        GIT_PLUGIN => git(),
-        _ => false,
-    }
-}
 
 /// Whether plugin `name` waits in standby here: the coordinator runs it for
 /// this worker, and, for the Claude proxy, no target takes this worker's own
@@ -553,7 +493,7 @@ pub fn watch() {
                 }
                 *CLAUDE_SOCKETS.lock().unwrap() = Some(wanted);
                 sync();
-                thread::sleep(crate::worker::timer(
+                thread::sleep(vendetta_protocol::timer(
                     "CLAUDE_SOURCES",
                     Duration::from_secs(2),
                 ));
@@ -612,7 +552,7 @@ pub fn sync() {
     };
     // Claude's: once the coordinator serves the target, so the first
     // connection goes through; at once while it cannot, refused with why.
-    let serving = claude && crate::worker::fleet::link().is_some_and(|link| !link.closed());
+    let serving = claude && crate::base::link::link().is_some_and(|link| !link.closed());
     let mut wanted: Wanted = told
         .iter()
         .filter(|((_, socket), _)| git && is_git(socket))
@@ -729,7 +669,7 @@ fn accept(target: &str, socket: &str, listener: &UnixListener, stop: &AtomicBool
         if !vendetta_protocol::process::peer(&stream).is_ok_and(|(_, uid)| uid == me) {
             continue;
         }
-        let link = crate::worker::fleet::link().filter(|link| !link.closed());
+        let link = crate::base::link::link().filter(|link| !link.closed());
         let login_socket = !is_git(socket);
         let why = match &link {
             _ if !login_socket => None,
@@ -762,11 +702,6 @@ fn accept(target: &str, socket: &str, listener: &UnixListener, stop: &AtomicBool
             eprintln!("Coordinator proxies: a {socket} connection: {error:#}");
         }
     }
-}
-
-/// Whether this worker is joined to a coordinator now.
-pub(crate) fn joined() -> bool {
-    coordinator_dir().join("enrollment.json").is_file()
 }
 
 const NOT_JOINED: &str = "Vendetta: this Claude login comes from the coordinator, and this worker is not joined to one. Choose This worker for it in People, or join a coordinator.";

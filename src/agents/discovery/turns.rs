@@ -28,7 +28,7 @@ pub(super) fn started(key: Key, signal: &Signal, now: i64) -> Option<i64> {
         }
     }
     if turns.len() > LIMIT {
-        turns.retain(|(pid, start, _), _| !crate::chooser::history::process_exited(*pid, start));
+        turns.retain(|(pid, start, _), _| !crate::agents::history::process_exited(*pid, start));
     }
     shown
 }

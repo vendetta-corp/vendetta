@@ -60,7 +60,7 @@ impl Seen {
         let key = agent["conversation_key"]
             .as_str()
             .filter(|key| !key.is_empty())?;
-        if !crate::control::methods::listed_quiet(agent) || agent["state"] == "unknown" {
+        if !crate::agents::handle::listed_quiet(agent) || agent["state"] == "unknown" {
             return None;
         }
         if agent["auth_failed"]["login_renewed"] == true {
@@ -106,7 +106,7 @@ impl Seen {
 /// Idle or waiting for input, with no question open, for `REPLACED_IDLE`:
 /// when a replaced integration may be restarted, and asked about.
 fn replaced_due(agent: &Value, now_ms: i64) -> bool {
-    let idle_for = crate::worker::timer("REPLACED_IDLE", REPLACED_IDLE);
+    let idle_for = vendetta_protocol::timer("REPLACED_IDLE", REPLACED_IDLE);
     let idle_for = i64::try_from(idle_for.as_millis()).unwrap_or(i64::MAX);
     matches!(agent["state"].as_str(), Some("idle" | "input"))
         && agent["question_pending"] != true
@@ -119,15 +119,15 @@ fn replaced_due(agent: &Value, now_ms: i64) -> bool {
 /// `scans`: the worker's, whose newest listing a check reuses.
 pub(crate) fn start(
     tmux_socket: PathBuf,
-    scans: Option<crate::control::methods::SharedScan>,
+    scans: Option<crate::agents::handle::SharedScan>,
 ) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("agent-restarts".into())
         .spawn(move || {
             let heartbeat =
                 vendetta_protocol::Heartbeat::new("Agent restarts", Duration::from_secs(300));
-            let every = crate::worker::timer("AGENT_RESTARTS_CHECK", CHECK);
-            let mut control: Option<crate::control::methods::Control> = None;
+            let every = vendetta_protocol::timer("AGENT_RESTARTS_CHECK", CHECK);
+            let mut control: Option<Box<dyn crate::agents::handle::Handle>> = None;
             let mut seen = Seen::default();
             let mut next = Instant::now();
             loop {
@@ -141,20 +141,23 @@ pub(crate) fn start(
                     control = crate::terminals::terminal::open(Some(tmux_socket.clone()))
                         .ok()
                         .map(|host| {
-                            let control = crate::control::methods::Control::new(host).local_only();
-                            match scans.clone() {
-                                Some(scans) => control.sharing_scans(scans),
-                                None => control,
-                            }
+                            crate::agents::handle::open(
+                                host,
+                                crate::agents::handle::Open {
+                                    local_only: true,
+                                    scans: scans.clone(),
+                                    ..Default::default()
+                                },
+                            )
                         });
                 }
-                let Some(control) = control.as_mut() else {
+                let Some(control) = control.as_deref_mut() else {
                     continue;
                 };
                 let now_ms = chrono::Utc::now().timestamp_millis();
                 // The listing and each bridge asked find the agents on one scan,
                 // not one each: a restart then resolves its agent afresh.
-                let Ok((listing, replaced)) = control.read(|control| {
+                let Ok((listing, replaced)) = crate::agents::handle::read(control, |control| {
                     let listing = control.call("list_agents", json!({}))?;
                     // Asked of its bridge only while a restart could follow.
                     let replaced: HashSet<String> = listing["agents"]
@@ -163,7 +166,7 @@ pub(crate) fn start(
                         .flatten()
                         .filter(|agent| {
                             replaced_due(agent, now_ms)
-                                && crate::control::methods::listed_quiet(agent)
+                                && crate::agents::handle::listed_quiet(agent)
                         })
                         .filter_map(|agent| agent["id"].as_str())
                         .filter(|id| control.integration_replaced(id))
@@ -191,7 +194,7 @@ pub(crate) fn start(
         .map(drop)
 }
 
-fn act(control: &mut crate::control::methods::Control, agent: &Value, due: Due) {
+fn act(control: &mut dyn crate::agents::handle::Handle, agent: &Value, due: Due) {
     let (Some(id), Some(key)) = (agent["id"].as_str(), agent["conversation_key"].as_str()) else {
         return;
     };
@@ -294,8 +297,8 @@ pub(crate) fn resend(
             let Ok(host) = crate::terminals::terminal::open(Some(tmux_socket)) else {
                 return;
             };
-            let mut control = crate::control::methods::Control::new(host).local_only();
-            let deadline = Instant::now() + crate::worker::timer("RESTART_READY", READY);
+            let mut control = crate::agents::handle::open(host, crate::agents::handle::Open { local_only: true, ..Default::default() });
+            let deadline = Instant::now() + vendetta_protocol::timer("RESTART_READY", READY);
             let id = loop {
                 let found = control
                     .call("list_agents", json!({}))

@@ -57,10 +57,9 @@ pub(crate) struct Known {
 
 impl Known {
     pub(crate) fn read() -> Self {
-        let settings = crate::people::sandboxes::settings(
-            crate::agents::master_start::config_path().map(ToOwned::to_owned),
-        )
-        .map_err(|error| format!("{error:#}"));
+        let settings =
+            crate::people::sandboxes::settings(crate::config::running().map(ToOwned::to_owned))
+                .map_err(|error| format!("{error:#}"));
         let links = crate::people::sandboxes::link::links()
             .map(|links| links.all())
             .unwrap_or_default();

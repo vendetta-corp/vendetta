@@ -135,7 +135,7 @@ impl Conn {
     fn stalled(&self) -> bool {
         self.writer.stalled(
             WRITE_DEADLINE,
-            crate::worker::timer("LINK_SILENCE", SILENCE),
+            vendetta_protocol::timer("LINK_SILENCE", SILENCE),
         )
     }
 
@@ -1001,7 +1001,7 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: Reading) {
                 .name("link sockets".into())
                 .spawn(move || {
                     while !conn.closed.load(Ordering::Acquire) {
-                        thread::sleep(crate::worker::timer("LINK_SOCKETS", SOCKETS));
+                        thread::sleep(vendetta_protocol::timer("LINK_SOCKETS", SOCKETS));
                         conn.serve(&folders);
                     }
                 })
@@ -1162,7 +1162,7 @@ fn refresh_loop(link: &Link, links: &Links, conn: &Arc<Conn>) {
                 || !dirty.transcripts.is_empty());
             if idle {
                 dirty = signal
-                    .wait_timeout(dirty, crate::worker::timer("LINK_REFRESH", REFRESH))
+                    .wait_timeout(dirty, vendetta_protocol::timer("LINK_REFRESH", REFRESH))
                     .unwrap()
                     .0;
             }

@@ -3,7 +3,7 @@
 //! one the owner confirmed.
 use crate::{
     agents::discovery::Monitor,
-    chooser::history::Recorded as _,
+    agents::history::Recorded as _,
     terminals::terminal::{Terminal, Terminals},
 };
 use anyhow::Result;
@@ -18,7 +18,7 @@ pub(crate) fn planned(
     server: &str,
     targets: Vec<(Kind, vendetta_protocol::pane::TerminalRef)>,
     panes: &[crate::terminals::terminal::Pane],
-    entries: Vec<crate::chooser::history::Entry>,
+    entries: Vec<crate::agents::history::Entry>,
 ) -> Result<Deletion> {
     let entries = entries
         .into_iter()
@@ -32,7 +32,7 @@ pub(crate) fn planned(
 
 /// Deleting one exited conversation from the history, with its topics
 /// and chats; it closes no terminal.
-pub(crate) fn exited(server: &str, entry: crate::chooser::history::Entry) -> Result<Deletion> {
+pub(crate) fn exited(server: &str, entry: crate::agents::history::Entry) -> Result<Deletion> {
     anyhow::ensure!(entry.exited, "Only an exited conversation can be deleted");
     planned(server, Vec::new(), &[], vec![entry])
 }
@@ -100,7 +100,7 @@ impl Carry for Deletion {
             }
             pid = *parent;
         }
-        let live = crate::chooser::history::live_entries(&panes, &[]);
+        let live = crate::agents::history::live_entries(&panes, &[]);
         let mut expected: Vec<_> = self
             .entries
             .iter()
@@ -239,7 +239,7 @@ impl Carry for Deletion {
                 }
                 let mut exited = entry.clone();
                 exited.exited = true;
-                crate::chooser::history::delete(&exited)?;
+                crate::agents::history::delete(&exited)?;
             }
             for request in &requests {
                 crate::agents::lifecycle::recover_prepared(&directory, request)?;
@@ -314,7 +314,7 @@ pub(crate) fn forget(gone: &[String], processes: &[String]) {
     let changed = crate::agents::teams::update(|teams| {
         let before = teams.clone();
         teams.forget(|key| gone.iter().any(|deleted| deleted == key));
-        Ok(crate::worker::shared::Shared::dropped(&before, teams))
+        Ok(crate::agents::shared::Shared::dropped(&before, teams))
     });
     for dropped in changed.unwrap_or_default() {
         eprintln!("Teams: {dropped}: its conversation was deleted");

@@ -24,7 +24,7 @@ use vendetta_secrets::{Asker, Given, Providers, Secrets, coded, policy};
 
 /// The config file the worker runs with.
 pub(crate) fn config_path() -> PathBuf {
-    crate::agents::master_start::config_path()
+    crate::config::running()
         .map(ToOwned::to_owned)
         .unwrap_or_else(crate::config::default_path)
 }
@@ -54,7 +54,15 @@ pub(crate) fn start(alert: vendetta_secrets::Alert, tmux_socket: PathBuf) -> Res
                 if control.is_none() {
                     control = crate::terminals::terminal::open(Some(tmux_socket.clone()))
                         .ok()
-                        .map(|host| crate::control::methods::Control::new(host).without_peers());
+                        .map(|host| {
+                            crate::agents::handle::open(
+                                host,
+                                crate::agents::handle::Open {
+                                    without_peers: true,
+                                    ..Default::default()
+                                },
+                            )
+                        });
                 }
                 if let Some(control) = control.as_mut()
                     && let Err(error) = control.send_as_worker(&key, &text, "Vendetta secrets")

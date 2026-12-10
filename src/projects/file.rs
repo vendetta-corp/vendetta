@@ -1163,15 +1163,13 @@ fn change_trust<T>(
         after = trust.projects.get(key).cloned();
         Ok(result)
     })?;
-    if before != after && crate::worker::coordinator::enrolled() {
+    if before != after && crate::base::enrollment::enrolled() {
         let request = vendetta_protocol::rpc::coordinator::ProjectsTrust {
             id: key.to_owned(),
             trusted: after.map(serde_json::to_value).transpose()?,
         };
-        match crate::worker::fleet::coordinator_call(
-            "projects_trust",
-            serde_json::to_value(request)?,
-        ) {
+        match crate::base::link::coordinator_call("projects_trust", serde_json::to_value(request)?)
+        {
             Ok(_) => {}
             Err(error) if owner => return Err(error),
             Err(error) => eprintln!("Project files: trust of {key} not sent: {error:#}"),

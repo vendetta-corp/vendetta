@@ -7,7 +7,8 @@
 //! reach its own managers only, never one further up. A finished turn, a
 //! question, or an error a manager was told of and has not acted on since is
 //! told again once, `[teams] remind_after` later.
-use serde::Deserialize;
+
+pub(crate) use crate::base::settings::teams::{Settings, remind_after_ms};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -87,33 +88,6 @@ pub(crate) struct Event<T> {
     pub(crate) fallback: Option<T>,
 }
 
-/// `[teams]`: how the worker follows up the team updates it sends.
-#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub(crate) struct Settings {
-    /// How long after a team update a manager that has not acted on a member's
-    /// finished turn, question, or error is reminded of it, once: `15m`, `1h`,
-    /// `30s`; `off` or `0` never.
-    pub(super) remind_after: String,
-    /// How long a member's turn that ended with background work still
-    /// running waits for its next event, which replaces it, before its
-    /// managers hear of it; `off` or `0` tells them at once.
-    pub(super) hold_background: String,
-    /// How long a member idle with nothing to do may stay so before its
-    /// managers are told, once, and the Overview marks it; `off` or `0` never.
-    pub(super) idle_after: String,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            remind_after: "15m".into(),
-            hold_background: "30m".into(),
-            idle_after: "2h".into(),
-        }
-    }
-}
-
 const DEFAULT_REMIND_MS: i64 = 15 * 60_000;
 static REMIND_AFTER_MS: AtomicI64 = AtomicI64::new(DEFAULT_REMIND_MS);
 static HOLD_MS: AtomicI64 = AtomicI64::new(30 * 60_000);
@@ -121,38 +95,6 @@ static HOLD_MS: AtomicI64 = AtomicI64::new(30 * 60_000);
 /// How long a turn that ended with background work running is held; 0: never.
 pub(crate) fn hold_ms() -> i64 {
     HOLD_MS.load(Ordering::Relaxed)
-}
-
-/// `remind_after` in milliseconds, 0 when off: days, hours, and minutes as
-/// auto-delete's durations, or whole seconds (`30s`).
-pub(crate) fn remind_after_ms(text: &str) -> anyhow::Result<i64> {
-    let text = text.trim();
-    if text == "off" || text == "0" {
-        return Ok(0);
-    }
-    if let Some(seconds) = text.strip_suffix('s')
-        && !seconds.is_empty()
-        && seconds.bytes().all(|b| b.is_ascii_digit())
-    {
-        let seconds: i64 = seconds.parse()?;
-        anyhow::ensure!(seconds > 0, "remind_after must be positive, or off");
-        return Ok(seconds.saturating_mul(1000));
-    }
-    let ms = crate::agents::auto_delete::duration_ms(text)?;
-    anyhow::ensure!(ms > 0, "remind_after must be positive, or off");
-    Ok(ms)
-}
-
-/// Checks `[teams]` as the worker loads it.
-pub(crate) fn validate(settings: &Settings) -> anyhow::Result<()> {
-    for (key, value) in [
-        ("remind_after", &settings.remind_after),
-        ("hold_background", &settings.hold_background),
-        ("idle_after", &settings.idle_after),
-    ] {
-        remind_after_ms(value).map_err(|error| anyhow::anyhow!("[teams] {key}: {error}"))?;
-    }
-    Ok(())
 }
 
 /// Applies `[teams]` at start and on each config reload.
@@ -382,15 +324,15 @@ fn run<T>(
     giveback: &mpsc::Sender<T>,
 ) {
     let heartbeat = vendetta_protocol::Heartbeat::new("Manager relay", Duration::from_secs(120));
-    let mut control: Option<crate::control::methods::Control> = None;
+    let mut control: Option<Box<dyn crate::agents::handle::Handle>> = None;
     let mut batches: Vec<Batch> = Vec::new();
     let mut pending: HashMap<u64, Pending<T>> = HashMap::new();
     let mut next: u64 = 0;
-    let window = crate::worker::timer("RELAY_WINDOW", WINDOW);
+    let window = vendetta_protocol::timer("RELAY_WINDOW", WINDOW);
     // Turns that ended with background work running, each waiting for its
     // member's next event or its time (`hold_background`).
     let mut held: Vec<(String, Told, Instant)> = Vec::new();
-    let idle_poll = crate::worker::timer("RELAY_IDLE_POLL", IDLE_POLL);
+    let idle_poll = vendetta_protocol::timer("RELAY_IDLE_POLL", IDLE_POLL);
     let mut polled = Instant::now();
     loop {
         heartbeat.beat();
@@ -551,7 +493,7 @@ impl<T> Event<T> {
 /// in a notice it did not take, do not.
 fn deliver(
     tmux_socket: &std::path::Path,
-    control: &mut Option<crate::control::methods::Control>,
+    control: &mut Option<Box<dyn crate::agents::handle::Handle>>,
     batch: Batch,
 ) -> Vec<u64> {
     let teams = crate::agents::teams::current();
@@ -582,9 +524,14 @@ fn deliver(
         *control = crate::terminals::terminal::open(Some(tmux_socket.to_path_buf()))
             .ok()
             .map(|host| {
-                crate::control::methods::Control::new(host)
-                    .for_relay()
-                    .local_only()
+                crate::agents::handle::open(
+                    host,
+                    crate::agents::handle::Open {
+                        local_only: true,
+                        for_relay: true,
+                        ..Default::default()
+                    },
+                )
             });
     }
     // A muted sub-manager's flagged reply reaches the managers above it.
@@ -595,7 +542,7 @@ fn deliver(
         .map(|told| with_change(told.event.copy()))
         .collect();
     let now_ms = chrono::Utc::now().timestamp_millis();
-    let refused = match control.as_mut() {
+    let refused = match control.as_deref_mut() {
         Some(control) => {
             let waiting = waiting(&batch.manager, &idle(control), &shown);
             control.tell_team_update(&batch.manager, &notice(&shown, &waiting, above, now_ms))
@@ -619,7 +566,7 @@ fn deliver(
 /// acted on since: those still in its team.
 fn remind(
     tmux_socket: &std::path::Path,
-    control: &mut Option<crate::control::methods::Control>,
+    control: &mut Option<Box<dyn crate::agents::handle::Handle>>,
     manager: &str,
     events: Vec<Event<()>>,
 ) {
@@ -640,14 +587,19 @@ fn remind(
         *control = crate::terminals::terminal::open(Some(tmux_socket.to_path_buf()))
             .ok()
             .map(|host| {
-                crate::control::methods::Control::new(host)
-                    .for_relay()
-                    .local_only()
+                crate::agents::handle::open(
+                    host,
+                    crate::agents::handle::Open {
+                        local_only: true,
+                        for_relay: true,
+                        ..Default::default()
+                    },
+                )
             });
     }
     let above =
         !teams.managers_of(manager).is_empty() && crate::agents::mutes::current().contains(manager);
-    let refused = match control.as_mut() {
+    let refused = match control.as_deref_mut() {
         Some(control) => control.tell_team_update(
             manager,
             &reminder(&events, above, chrono::Utc::now().timestamp_millis()),
@@ -666,18 +618,23 @@ fn remind(
 /// nothing to do past `[teams] idle_after`: a listing first, which follows them.
 fn tell_idle(
     tmux_socket: &std::path::Path,
-    control: &mut Option<crate::control::methods::Control>,
+    control: &mut Option<Box<dyn crate::agents::handle::Handle>>,
 ) {
     if control.is_none() {
         *control = crate::terminals::terminal::open(Some(tmux_socket.to_path_buf()))
             .ok()
             .map(|host| {
-                crate::control::methods::Control::new(host)
-                    .for_relay()
-                    .local_only()
+                crate::agents::handle::open(
+                    host,
+                    crate::agents::handle::Open {
+                        local_only: true,
+                        for_relay: true,
+                        ..Default::default()
+                    },
+                )
             });
     }
-    let Some(control) = control.as_mut() else {
+    let Some(control) = control.as_deref_mut() else {
         return;
     };
     if control.call("list_agents", serde_json::json!({})).is_err() {
@@ -759,7 +716,7 @@ pub(super) fn reminder<T>(events: &[Event<T>], above: bool, now_ms: i64) -> Stri
 }
 
 /// The conversations listed idle, for the members still waiting.
-fn idle(control: &mut crate::control::methods::Control) -> HashSet<String> {
+fn idle(control: &mut dyn crate::agents::handle::Handle) -> HashSet<String> {
     let Ok(listing) = control.call("list_agents", serde_json::json!({})) else {
         return HashSet::new();
     };
@@ -1228,6 +1185,7 @@ pub(crate) fn observe_quiet(agents: &mut [serde_json::Value], now_ms: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::settings::teams::validate;
 
     fn event(kind: Kind, title: &str, text: &str) -> Event<()> {
         Event {

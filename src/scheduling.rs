@@ -15,15 +15,15 @@ pub(crate) struct Worker;
 
 impl vendetta_scheduler::Agents for Worker {
     fn knows_harness(&self, provider: &str) -> bool {
-        if !crate::worker::in_worker() || crate::agents::harness::registry::get(provider).is_some()
-        {
+        if !crate::base::in_worker() || crate::agents::harness::registry::get(provider).is_some() {
             return true;
         }
         // An enabled harness plugin is known before its declaration arrives,
         // as `[harnesses]` takes it.
         let plugin = format!("harness-{provider}");
-        crate::config::load_current()
-            .is_ok_and(|config| crate::plugins::harness_plugin_names(&config).contains(&plugin))
+        crate::config::load_current().is_ok_and(|config| {
+            vendetta_plugins::harness_plugin_names(&config.plugins).contains(&plugin)
+        })
     }
 
     fn capabilities(&self, provider: &str) -> Capabilities {
@@ -43,11 +43,11 @@ impl vendetta_scheduler::Agents for Worker {
     }
 
     fn session_file_of(&self, provider: &str, session_id: &str) -> Option<String> {
-        crate::chooser::history::session_file_of(provider, session_id)
+        crate::agents::history::session_file_of(provider, session_id)
     }
 
     fn conversation_deleted(&self, provider: &str, session_id: &str) -> Result<bool> {
-        crate::chooser::history::conversation_deleted(provider, session_id)
+        crate::agents::history::conversation_deleted(provider, session_id)
     }
 
     fn reusable(
@@ -68,7 +68,7 @@ impl vendetta_scheduler::Agents for Worker {
     }
 
     fn config_path(&self) -> Option<PathBuf> {
-        crate::agents::master_start::config_path().map(ToOwned::to_owned)
+        crate::config::running().map(ToOwned::to_owned)
     }
 
     fn keep_finished(&self) -> Result<usize> {
@@ -78,7 +78,7 @@ impl vendetta_scheduler::Agents for Worker {
     }
 
     fn coordinated(&self) -> Option<String> {
-        crate::worker::coordinator::enrolled_id()
+        crate::base::enrollment::enrolled_id()
     }
 
     /// The agent running this command, as the worker finds it among the
@@ -166,7 +166,7 @@ impl vendetta_scheduler::Agents for Worker {
 /// A call on the coordinator's schedules: on the link in the worker, else
 /// through the worker's `schedule_sync`.
 fn coordinated(method: &str, params: Value) -> Result<Value> {
-    if crate::worker::in_worker() {
+    if crate::base::in_worker() {
         return crate::worker::fleet::schedules(method, params);
     }
     let client = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "schedule")

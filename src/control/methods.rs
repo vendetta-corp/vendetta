@@ -2,9 +2,9 @@
 
 use crate::{
     agents::discovery::{self, Agent, Discovered, Monitor, State},
+    agents::history,
+    agents::owner::{Owner, Refusal},
     agents::transcripts,
-    chooser::history,
-    control::owner::{Owner, Refusal},
     terminals::terminal::{Input, LaunchDestination, Pane, Terminal, TerminalRef},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) use crate::agents::handle::{MASTER, SharedScan, Stale, quits};
 pub(crate) use vendetta_protocol::{
     InputBlockReason, conversation_key, process_identity, process_key, serialized_key,
 };
@@ -36,20 +37,6 @@ struct Identity {
     session_id: String,
     executable: std::path::PathBuf,
 }
-
-/// A handle's agent is gone, or its pid runs another program now (a wrapper
-/// that exec'd its provider): nothing reached it, and a new listing names it
-/// again if it still runs.
-#[derive(Debug)]
-pub(crate) struct Stale;
-
-impl std::fmt::Display for Stale {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("Agent closed or restarted; refresh list_agents")
-    }
-}
-
-impl std::error::Error for Stale {}
 
 /// A new handle or disappearing discovery result is not proof of process exit.
 /// Both keys must name the same provider, and the replacement must be live.
@@ -131,9 +118,6 @@ const PEEK_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 /// How long a stop waits for the signalled agent to exit before it reports an
 /// unconfirmed exit; `VENDETTA_TEST_CLOSE_EXIT_MS` in a test.
 const CLOSE_EXIT: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// The Master's name wherever Vendetta shows it, whatever its conversation's.
-pub(crate) const MASTER: &str = "Master";
 
 /// A history entry's process (boot, provider, pid, start) and conversation.
 type ArchiveKey = ((String, String, u32, String), String);
@@ -223,23 +207,26 @@ pub(crate) fn reads_recent_scan(method: &str) -> bool {
     )
 }
 
-/// The newest scan any of one worker's connections took. A read on another
-/// connection reuses it while it is younger than [`recent_read`], so the
-/// subscribers an `agents` event wakes list the scan that published it
-/// instead of each scanning again. Writes never read it.
-#[derive(Clone, Default)]
-pub(crate) struct SharedScan(Arc<std::sync::Mutex<Option<Arc<Scan>>>>);
+/// The worker's newest scan ([`SharedScan`]): a read on another connection
+/// reuses it while it is younger than [`recent_read`], so the subscribers an
+/// `agents` event wakes list the scan that published it instead of each
+/// scanning again. Writes never read it.
+trait Scans {
+    fn offer(&self, scan: &Arc<Scan>);
+    fn latest(&self) -> Option<Arc<Scan>>;
+}
 
-impl SharedScan {
+impl Scans for SharedScan {
     fn offer(&self, scan: &Arc<Scan>) {
         let mut latest = self.0.lock().unwrap();
-        if latest.as_ref().is_none_or(|held| held.at < scan.at) {
+        let held = latest.clone().and_then(|held| held.downcast::<Scan>().ok());
+        if held.is_none_or(|held| held.at < scan.at) {
             *latest = Some(scan.clone());
         }
     }
 
     fn latest(&self) -> Option<Arc<Scan>> {
-        self.0.lock().unwrap().clone()
+        self.0.lock().unwrap().clone()?.downcast::<Scan>().ok()
     }
 }
 pub(crate) struct Control {
@@ -275,7 +262,7 @@ pub(crate) struct Control {
     /// Whether the supervised caller relays the owner's own decisions
     /// (`approves_secrets`: the app, Telegram, Discord), checked per call.
     relays_owner: Option<std::sync::Arc<dyn Fn() -> bool + std::marker::Send + Sync>>,
-    /// Who the owner is on this control (`crate::control::owner`).
+    /// Who the owner is on this control (`crate::agents::owner`).
     owner: Option<Owner>,
     /// The connected process, for a socket client.
     peer: Option<u32>,
@@ -341,21 +328,6 @@ pub(crate) fn decode_image(mime_type: &str, data: &str) -> Result<vendetta_media
 
 /// Who may say they sent a prompt in the owner's place, and what they may
 /// call themselves: a schedule or dictation, a short single-line name.
-/// A harness command that ends the session: `/exit` and `/quit`, as the
-/// harnesses name them, and their short forms.
-/// Whether a prompt would end its agent's session, which only its owner may.
-pub(crate) fn quits(text: &str) -> bool {
-    quit_command(text)
-}
-
-fn quit_command(text: &str) -> bool {
-    let command = text.split_whitespace().next().unwrap_or_default();
-    matches!(
-        command.to_ascii_lowercase().as_str(),
-        "/exit" | "/quit" | "/q" | "/bye"
-    )
-}
-
 fn claimed_origin(origin: &crate::agents::prompts::Origin) -> Result<()> {
     use crate::agents::prompts::OriginKind;
     ensure!(
@@ -1357,8 +1329,8 @@ impl Control {
     /// `send_message`'s guards: the reason it was not taken, or `None`.
     pub(crate) fn tell_master(&mut self, text: &str, name: &str) -> Option<String> {
         // Another worker runs the Master: the prompt goes there.
-        if let crate::worker::coordinator::MasterPlace::Elsewhere(_) =
-            crate::worker::coordinator::master_place()
+        if let crate::base::enrollment::MasterPlace::Elsewhere(_) =
+            crate::base::enrollment::master_place()
         {
             return match crate::worker::fleet::master_call(
                 "master_feed",
@@ -1404,7 +1376,7 @@ impl Control {
     ) -> Option<String> {
         // A manager on another worker: that worker tells it, as its own.
         if vendetta_protocol::worker_identity(manager).is_some() {
-            return match crate::worker::fleet::ask_coordinator(
+            return match crate::base::link::ask_coordinator(
                 "fleet_call",
                 json!({"key": manager, "history": false, "method": "team_update",
                        "params": {"manager": manager, "text": text, "update": update,
@@ -1641,7 +1613,7 @@ impl Control {
         task: Option<&str>,
     ) -> (String, Handoff) {
         let (server, pane) = launch_pane(receipt);
-        let wait = crate::worker::timer("BRIEF", BRIEF_TIMEOUT);
+        let wait = vendetta_protocol::timer("BRIEF", BRIEF_TIMEOUT);
         let (key, ready) = self.await_input((&server, &pane), started, "manager", wait);
         if let Err(reason) = ready {
             if process_gone(started).is_ok_and(|(gone, _)| !gone) {
@@ -1763,7 +1735,7 @@ impl Control {
         provider: &str,
         images: Vec<vendetta_media::Image>,
     ) -> (String, Handoff) {
-        let wait = crate::worker::timer("FIRST_PROMPT", FIRST_PROMPT_WAIT);
+        let wait = vendetta_protocol::timer("FIRST_PROMPT", FIRST_PROMPT_WAIT);
         let (server, pane) = launch_pane(receipt);
         let (key, ready) = self.await_input((&server, &pane), started, "agent", wait);
         let id = match ready {
@@ -3541,7 +3513,7 @@ impl Control {
         }
         crate::agents::stopping::record(&key, pid, &start);
         // Still running past the wait: it is stopping, and may be force stopped.
-        if !process.exited(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))? {
+        if !process.exited(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))? {
             return Ok(Closed {
                 stopping: true,
                 ..closed(false)
@@ -3593,7 +3565,7 @@ impl Control {
             ));
         }
         process.kill()?;
-        process.wait_for_exit(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))?;
+        process.wait_for_exit(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))?;
         crate::agents::stopping::forget(&key);
         Ok(Killed {
             id: id.to_owned(),
@@ -3906,7 +3878,7 @@ impl Control {
             let _ = crate::projects::file::idle_unstop(&marked);
             return Err(error);
         }
-        process.wait_for_exit(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))?;
+        process.wait_for_exit(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))?;
         Ok(closed(true))
     }
 
@@ -4325,15 +4297,6 @@ impl Control {
         })
     }
 
-    /// Calls a typed method ([`vendetta_protocol::rpc`]) as [`Self::call`] does.
-    pub(crate) fn request<R: vendetta_protocol::rpc::Request>(
-        &mut self,
-        request: &R,
-    ) -> Result<R::Reply> {
-        let reply = self.call(R::METHOD, request.params()?)?;
-        Ok(serde_json::from_value(reply)?)
-    }
-
     pub(crate) fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
         // Only a caller's own call: one the worker makes while serving another stays here.
         if self.depth == 0 && !self.local_only && !self.coordinator_link {
@@ -4615,28 +4578,6 @@ fn idle_state(agent: &Agent, start: &str) -> (State, bool, bool) {
     (agent.state, agent.question_pending, false)
 }
 
-/// `idle_state` as a listing shows it, before the worker reads the Mod's
-/// records: idle or waiting with no question, or unknown because its Mod
-/// stopped reporting, which `idle_agent_status` judges by the state it last
-/// knew.
-pub(crate) fn listed_quiet(agent: &Value) -> bool {
-    agent["question_pending"] != true
-        && match agent["state"].as_str() {
-            Some("idle" | "input") => true,
-            Some("unknown") => agent["bridge_stale_ms"].is_i64(),
-            _ => false,
-        }
-}
-
-/// A stale Mod's last known state stops an agent only once it has been
-/// stale longer than the idle timeout; any other agent passes.
-pub(crate) fn stale_long_enough(agent: &Value, timeout_ms: i64, now_ms: i64) -> bool {
-    agent["state"] != "unknown"
-        || agent["bridge_stale_ms"]
-            .as_i64()
-            .is_some_and(|at| now_ms.saturating_sub(at) >= timeout_ms)
-}
-
 fn idle_bookkeeping(provider: &str) -> bool {
     crate::agents::harness::capabilities(provider).idle_bookkeeping
 }
@@ -4729,6 +4670,8 @@ mod coordinator;
 mod credentials;
 mod deletions;
 mod desktop;
+mod handles;
+pub(crate) use handles::install_handles;
 mod hosts;
 mod launch;
 mod links;

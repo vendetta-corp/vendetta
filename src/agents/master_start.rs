@@ -18,7 +18,6 @@ use std::{
 struct Configuration {
     socket: Option<PathBuf>,
     start: Option<Settings>,
-    path: Option<PathBuf>,
 }
 
 impl Configuration {
@@ -39,19 +38,12 @@ pub(crate) fn configure(
     path: Option<PathBuf>,
 ) -> Result<()> {
     let socket = socket.map(absolute).transpose()?;
-    let path = path.as_deref().map(absolute).transpose()?;
+    crate::config::set_running(path.as_deref().map(absolute).transpose()?);
     CONFIGURATION.set(Configuration {
         socket,
         start: settings.start.clone(),
-        path,
     });
     Ok(())
-}
-
-pub(crate) fn config_path() -> Option<&'static Path> {
-    CONFIGURATION
-        .get()
-        .and_then(|config| config.path.as_deref())
 }
 
 /// Whether there is a Master, whatever the server: `[master.start]` is set.
@@ -65,14 +57,14 @@ pub(crate) fn on() -> bool {
 /// is a Master and this worker runs it. A worker joined to a coordinator that
 /// chose another worker runs none, even while the coordinator is down.
 pub(crate) fn project(socket: &Path) -> Result<Option<&'static str>> {
-    Ok(configured(socket)?.filter(|_| crate::worker::coordinator::runs_master()))
+    Ok(configured(socket)?.filter(|_| crate::base::enrollment::runs_master()))
 }
 
 /// The project that would hold the Master on this tmux server had the
 /// coordinator not chosen another worker: where a Master left from before
 /// the move runs.
 pub(crate) fn moved(socket: &Path) -> Result<Option<&'static str>> {
-    Ok(configured(socket)?.filter(|_| !crate::worker::coordinator::runs_master()))
+    Ok(configured(socket)?.filter(|_| !crate::base::enrollment::runs_master()))
 }
 
 fn configured(socket: &Path) -> Result<Option<&'static str>> {
@@ -87,8 +79,8 @@ fn configured(socket: &Path) -> Result<Option<&'static str>> {
 /// Why this worker starts no Master, when another runs it: `master_elsewhere`
 /// with that worker's name, or `master_unknown` before the coordinator said.
 pub(crate) fn elsewhere() -> Option<String> {
-    use crate::worker::coordinator::MasterPlace;
-    match crate::worker::coordinator::master_place() {
+    use crate::base::enrollment::MasterPlace;
+    match crate::base::enrollment::master_place() {
         MasterPlace::Alone | MasterPlace::Here => None,
         MasterPlace::Elsewhere(name) => Some(format!(
             "master_elsewhere: the Master runs on worker {name}, which starts it"
@@ -232,8 +224,7 @@ pub(crate) struct Receipt {
 
 impl Receipt {
     pub(super) fn exited(&self) -> bool {
-        let Some((_, _, _, Some(boot))) = crate::chooser::history::server_parts(&self.server)
-        else {
+        let Some((_, _, _, Some(boot))) = crate::agents::history::server_parts(&self.server) else {
             return false;
         };
         if boot.len() != 36
@@ -252,7 +243,7 @@ impl Receipt {
             return false;
         }
         boot != current.trim()
-            || crate::chooser::history::process_exited(self.pane_pid, &self.pane_start)
+            || crate::agents::history::process_exited(self.pane_pid, &self.pane_start)
     }
 }
 

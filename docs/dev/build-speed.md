@@ -118,38 +118,40 @@ Phases in order; each is independent and committable. Wins are per change unless
 ### Phase 3: break the src/ cycle (needs everyone's src/ work merged first)
 
 Layers, bottom up, chosen by which direction has fewer references
-(`scripts/build-speed/items.py 1`): core (config, listing, config_keys) < agents (agents,
+(`scripts/build-speed/items.py 1`): base (config, listing, config_keys) < agents (agents,
 terminals, hosts, ~26k lines) < people (people, proxies, git_proxy, claude_proxy, claude_login,
 secrets, ~33k) < projects (projects, workflows, scheduling, ~14k) < coordinator (coordinator,
 update, ~10k) < the binary (control, worker, chooser, plugins, tools, main, ~25k). Upward
-references to remove: core 27 items, agents 73, people 66, projects 35, coordinator 27.
+references to remove: base 27 items, agents 73, people 66, projects 35, coordinator 27.
 
-First untangle inside the one crate (each commit compiles, tests pass, `scc.py` shows the
-edge gone), then cut crates, which is then mechanical:
+First untangle inside the one crate (each commit compiles, tests pass, `items.py` shows the
+edge gone), then cut crates. The bottom layer is `src/base/` (`core` clashes with Rust's).
 
-1. `src/core/`: every area's `Settings`/`validate` that `config` aggregates (agents' auto_delete,
-   harnesses, relay, terminal; people's person, sandboxes; worker's coordinator, notifications;
-   workflows' `Configured`; control's delegated; claude_proxy), `plugins::harness_plugin_names`.
-   Removes core's 27.
-2. Worker utilities into core: `worker::timer`, `in_worker`, `worker::coordinator::{worker_id,
-   enrolled, enrolled_id, MasterPlace, master_place, runs_master}`, `worker::shared::{Shared,
-   MUTES, TEAMS, update}`, `worker::proxies::{dir, CLAUDE_SOCKET, joined, HOST}` paths,
-   `worker::credentials::{held, value}`, `worker::identity`. ~40 references from agents,
-   people, projects, coordinator.
-3. `chooser::history` (the agent journal) → `agents::history`; chooser, terminals, scheduling and
-   people import it from there. Removes 20.
-4. A `Control` trait in core for what areas call on the handle (`methods::Control`, `SharedScan`,
-   `Stale`, `listed_quiet`, `conversation_key`, `process_key`, `server::Listing`,
-   `owner::Owner`/`Gate`); `control::methods` implements it. Removes ~20 edges into control.
+1. Done: each area's `Settings`/`validate` that `config` aggregates is in `base::settings`;
+   the plugin source in `base::source`. Left: `config` → `agents::harnesses::validate`
+   (needs the harness registry; a check `agents` registers, at step 6).
+2. Done: `base::{enrollment, identity, file_wake, link, proxies, credentials}` (the link handle,
+   the proxies' word, sealed credentials' reads); `worker::shared` → `agents::shared`.
+   `worker::timer` is `vendetta_protocol::timer`.
+3. Done: `chooser::{history, titles}` → `agents::{history, titles}`.
+4. Done: one handle trait per layer, as no type of a higher layer can be named lower:
+   `agents::handle::Handle` < `people::handle::Handle` < `projects::handle::Handle`, each with
+   an `open` the control installs at startup (`control::methods::install_handles`, from
+   `main`). `Control` implements all three (`control/methods/handles.rs`). `owner` moved to
+   `agents::owner`, `while_connected` to `base::peer`, `Stale`/`MASTER`/`quits`/
+   `listed_quiet`/`stale_long_enough`/`Listing`/`SharedScan` to `agents::handle`.
+   A unit test that opens a handle calls `install_handles` first; such tests stay in the
+   binary when their area is cut, or get a stand-in opener.
 5. Downward calls that go up today, each behind a small trait in the lower layer that the upper
    one registers at startup, or moved to the caller: agents → people (6: `refuse_host`,
    `refuse_clone`, `entry_sandbox`, `peers::notes::forget`), agents → projects/workflows (13:
    `file::{pause, unpause, store}`, `registry::name_of`, `launch::*`, `assigned::*`), hosts →
    people (9), people → projects (14), people → plugins (12: tailnet state, installed records)
    and tools (8: shared pages), workflows → plugins::install (9: move the install index/fetch into
-   core or a `plugin-install` crate), coordinator → worker (17: `app_devices`, `relay`,
-   `fleet::passed_on`; move `app_devices` and `identity` down).
-6. Cut crates bottom up, one per commit: `vendetta-core`, `-agents`, `-people`, `-projects`,
+   base or a `plugin-install` crate), coordinator → worker (17: `app_devices`, `relay`,
+   `fleet::passed_on`; move `app_devices` down), people → `worker::proxies` (launch
+   environments), update → `worker::coordinator::{fetch, report, upload}`.
+6. Cut crates bottom up, one per commit: `vendetta-base`, `-agents`, `-people`, `-projects`,
    `-coordinator`. Each is a `git mv` into `crates/NAME/src`, a manifest, `crate::` →
    `vendetta_NAME::` in its users, and `pub(crate)` → `pub` where crossed. Tests move with
    their modules; `tests/map.toml` paths and docs/dev area rows follow.

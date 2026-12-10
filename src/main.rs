@@ -2,6 +2,7 @@
 //! chooser is `vendetta tui` (`apps/tui`), a command its plugin registers.
 
 mod agents;
+mod base;
 mod chooser;
 mod claude_login;
 mod claude_proxy;
@@ -427,8 +428,8 @@ fn plugin_commands(config: Option<PathBuf>) -> Result<vendetta_plugins::commands
     let mut config = config::Config::load(config)?;
     // A proxy this worker's coordinator runs for it keeps its status
     // command with no table here.
-    for name in worker::proxies::PLUGINS {
-        if worker::proxies::offered(name) && !config.plugins.contains_key(*name) {
+    for name in base::proxies::PLUGINS {
+        if base::proxies::offered(name) && !config.plugins.contains_key(*name) {
             config
                 .plugins
                 .insert((*name).to_owned(), toml::from_str("")?);
@@ -439,6 +440,7 @@ fn plugin_commands(config: Option<PathBuf>) -> Result<vendetta_plugins::commands
 
 fn main() -> Result<()> {
     vendetta_protocol::few_arenas();
+    control::methods::install_handles();
     let (config_path, words) = command_words(std::env::args().skip(1));
     // Plugin commands under their own heading; an unreadable config lists none.
     let listing = plugin_listing(words.first().map(String::as_str));

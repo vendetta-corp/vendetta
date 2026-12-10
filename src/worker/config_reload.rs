@@ -290,7 +290,7 @@ fn watch(path: &Path, sender: &Sender<Trigger>) {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut wake = crate::worker::file_wake::Wake::named(&name);
+    let mut wake = crate::base::file_wake::Wake::named(&name);
     let mut last = std::fs::read(path).ok();
     loop {
         wake.watch(&HashSet::from([directory.clone()]));

@@ -21,7 +21,7 @@ pub(crate) fn supervision() -> vendetta_plugins::Supervision {
     })
     .with_leases(std::sync::Arc::new(crate::worker::leases::gate))
     .with_elsewhere(
-        crate::worker::proxies::PLUGINS,
+        crate::base::proxies::PLUGINS,
         std::sync::Arc::new(crate::worker::proxies::elsewhere),
     )
 }
@@ -61,9 +61,4 @@ pub(crate) fn configure_harnesses(config: &Config) {
         &vendetta_protocol::state_directory().join("harnesses"),
         &vendetta_plugins::harness_plugins(&config.plugins),
     );
-}
-
-/// The harness plugins `config` turns on, installed or not.
-pub(crate) fn harness_plugin_names(config: &Config) -> Vec<String> {
-    vendetta_plugins::harness_plugin_names(&config.plugins)
 }

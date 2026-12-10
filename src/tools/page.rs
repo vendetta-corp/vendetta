@@ -230,7 +230,7 @@ impl Input {
     pub fn now() -> Self {
         Self {
             running: plugin_running(),
-            enrolled: crate::worker::coordinator::enrolled(),
+            enrolled: crate::base::enrollment::enrolled(),
             locals: locals(),
             remotes: remotes(),
             targets: targets(),

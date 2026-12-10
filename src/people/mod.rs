@@ -4,6 +4,7 @@
 
 pub(crate) mod admin;
 pub(crate) mod connections;
+pub(crate) mod handle;
 pub(crate) mod members;
 pub(crate) mod peers;
 pub(crate) mod person;

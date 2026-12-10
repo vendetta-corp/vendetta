@@ -192,7 +192,7 @@ fn agents_layout<A>(
 /// resumes one of its conversations.
 pub(crate) fn open_project(
     terminals: &vendetta_terminal::client::Terminals,
-    entry: &crate::chooser::history::Entry,
+    entry: &crate::agents::history::Entry,
 ) -> Result<TerminalRef> {
     let project = &entry.project;
     ensure!(
@@ -212,8 +212,8 @@ pub(crate) fn open_project(
     let server = backend.server_key()?;
     ensure!(
         entry.server.is_empty()
-            || crate::chooser::history::server_namespace(&server)
-                == crate::chooser::history::server_namespace(&entry.server),
+            || crate::agents::history::server_namespace(&server)
+                == crate::agents::history::server_namespace(&entry.server),
         "This history belongs to a different terminal"
     );
     if let Some(id) = existing {

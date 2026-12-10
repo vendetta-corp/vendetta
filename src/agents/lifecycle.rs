@@ -1,6 +1,6 @@
 //! Explicit local deletion authority. Ordinary process exits never write this journal.
-use crate::chooser::history::Entry;
-use crate::chooser::history::Recorded as _;
+use crate::agents::history::Entry;
+use crate::agents::history::Recorded as _;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -230,7 +230,7 @@ pub(crate) fn recover_prepared(directory: &Path, request: &Request) -> Result<bo
         .parent()
         .ok_or_else(|| anyhow::anyhow!("Missing state parent"))?
         .join("history");
-    crate::chooser::history::delete_from(&history, &entry)?;
+    crate::agents::history::delete_from(&history, &entry)?;
     match transition(directory, &request.id, State::Prepared, State::Ready) {
         Ok(()) => Ok(true),
         Err(error) => {

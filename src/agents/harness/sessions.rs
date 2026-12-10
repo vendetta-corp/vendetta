@@ -8,7 +8,7 @@ use vendetta_harness::wire::{Located, SessionRef};
 /// its harness finds for it. A harness whose transcript header holds the
 /// directory a conversation resumes in (`transcript_cwd`) needs that exact
 /// transcript and directory; others fill in what the entry lacks.
-pub(crate) fn recover_metadata(entry: &mut crate::chooser::history::Entry) -> Result<()> {
+pub(crate) fn recover_metadata(entry: &mut crate::agents::history::Entry) -> Result<()> {
     let provider = crate::agents::harness::registry::id_of(&entry.provider);
     let Some(provider) = provider.filter(|provider| registry::capabilities(provider).transcripts)
     else {
@@ -86,8 +86,8 @@ pub(crate) mod tests {
         })
     }
 
-    pub(crate) fn exited_entry(cwd: &Path) -> crate::chooser::history::Entry {
-        crate::chooser::history::Entry {
+    pub(crate) fn exited_entry(cwd: &Path) -> crate::agents::history::Entry {
+        crate::agents::history::Entry {
             server: "fixture".into(),
             boot: vendetta_ui_common::process::boot_id().into(),
             managed: false,

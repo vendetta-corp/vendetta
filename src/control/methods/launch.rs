@@ -52,8 +52,8 @@ fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<
 
 fn master_started(control: &mut Control) -> Result<MasterStarted> {
     // Another worker runs the Master: it starts there, through the coordinator.
-    if let crate::worker::coordinator::MasterPlace::Elsewhere(_) =
-        crate::worker::coordinator::master_place()
+    if let crate::base::enrollment::MasterPlace::Elsewhere(_) =
+        crate::base::enrollment::master_place()
     {
         let started = crate::worker::fleet::master_call("start_master", json!({}))?;
         return Ok(serde_json::from_value(started)?);

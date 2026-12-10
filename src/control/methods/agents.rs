@@ -553,7 +553,7 @@ fn adopt_declared(control: &mut Control, _name: &str, arguments: Value) -> Resul
 }
 
 fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    // The owner as rules 1 and 2 say (`crate::control::owner`): no agent
+    // The owner as rules 1 and 2 say (`crate::agents::owner`): no agent
     // runs the caller, and its terminal shows to a person, which a
     // detached tmux window, setsid, or a timer an agent starts does not.
     // An agent only as `[owner] agents_may` lets it trust or approve.
@@ -688,7 +688,7 @@ fn place_in_teams(agents: &mut [Value]) {
         // Unlinked, nothing changed: it is made again at the next listing.
         if let Ok((before, renamed, after)) = changed {
             {
-                use crate::worker::shared::Shared;
+                use crate::agents::shared::Shared;
                 for (process, conversation) in &named {
                     if before.managers.contains_key(process)
                         || before

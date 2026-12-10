@@ -14,10 +14,7 @@ const MAX_IMAGES: usize = 10;
 /// The most a page may weigh, as a local agent's.
 const MAX_PAGE_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Whether this worker runs in a sandbox.
-pub fn inside() -> bool {
-    std::env::var_os(super::INSIDE_ENV).is_some()
-}
+pub(crate) use crate::base::settings::sandboxes::inside;
 
 fn encoded(image: &vendetta_media::Image) -> MessageImage {
     MessageImage {

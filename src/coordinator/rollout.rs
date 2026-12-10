@@ -421,7 +421,7 @@ impl Rollouts {
             "A worker uploads only releases it signed itself"
         );
         ensure!(
-            crate::worker::identity::verify(
+            crate::base::identity::verify(
                 &manifest.publisher,
                 &manifest.signed_bytes(),
                 &release.signature

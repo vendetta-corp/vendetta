@@ -10,8 +10,8 @@
 //! This worker checks its caller's rights before forwarding, as for its
 //! sandboxes' agents; the other worker runs the call as its owner's.
 
+use crate::base::link::{Link, ask, link};
 use crate::control::methods::Control;
-use crate::coordinator::link::Link;
 use crate::people::remote::{SECTIONS, extend, restore_id, sort_overview, text};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -47,34 +47,6 @@ pub fn passed_on(event: &Event) -> bool {
             | Event::Transcript { .. }
             | Event::ProxyTargets
     )
-}
-
-static LINK: Mutex<Option<Arc<Link>>> = Mutex::new(None);
-
-/// The coordinator's link while it is up.
-pub fn set_link(link: Option<Arc<Link>>) {
-    *LINK.lock().unwrap() = link;
-}
-
-pub(crate) fn link() -> Option<Arc<Link>> {
-    LINK.lock().unwrap().clone().filter(|link| !link.closed())
-}
-
-/// Whether the coordinator's link is up.
-pub fn linked() -> bool {
-    link().is_some()
-}
-
-/// A store call to the coordinator (`projects_*`), refused
-/// `coordinator_unreachable` while its link is down.
-pub fn coordinator_call(method: &str, params: Value) -> Result<Value> {
-    let link = link().ok_or_else(|| {
-        anyhow::anyhow!(
-            "{}: the coordinator cannot be reached",
-            vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
-        )
-    })?;
-    ask(&link, method, params, Duration::from_secs(20))
 }
 
 /// What a handle for another worker's agent or entry names.
@@ -237,12 +209,6 @@ fn alert_id(worker: &str, id: u64) -> u64 {
     ((hash % 0x1fff) + 1) << 40 | (id & ((1 << 40) - 1))
 }
 
-/// Asks the coordinator `method`, while this worker is linked.
-pub fn ask_coordinator(method: &str, params: Value, timeout: Duration) -> Result<Value> {
-    let link = link().ok_or_else(|| anyhow::anyhow!("The coordinator is not linked"))?;
-    ask(&link, method, params, timeout)
-}
-
 /// The full text of another worker's reply, as the coordinator marked its
 /// reference: read on that worker. A reference of this worker's own is
 /// read here.
@@ -257,11 +223,6 @@ fn final_text(link: &Arc<Link>, args: &Value) -> Result<Option<Value>> {
         Duration::from_secs(70),
     )
     .map(Some)
-}
-
-/// Asks the coordinator, on a channel of this worker's.
-fn ask(link: &Arc<Link>, method: &str, params: Value, timeout: Duration) -> Result<Value> {
-    link.lease()?.call(method, params, timeout)
 }
 
 /// When the coordinator last said no other worker is linked: listings ask
@@ -787,9 +748,9 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
     // That worker puts it in the team as it starts it, so no listing there
     // shows it without its manager: the coordinator holds the one copy.
     if let Some(manager) = &manager {
-        let me = crate::worker::coordinator::worker_id()
+        let me = crate::base::enrollment::worker_id()
             .context("This worker has no id with the coordinator yet")?;
-        forwarded["managed_by"] = json!(crate::worker::shared::up(&me, manager));
+        forwarded["managed_by"] = json!(crate::agents::shared::up(&me, manager));
     }
     let result = ask(
         link,

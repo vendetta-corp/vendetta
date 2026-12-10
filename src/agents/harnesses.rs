@@ -3,7 +3,6 @@
 //! a profile, or a name, a sandbox's unattended start, live model commands,
 //! and the models its picker offers.
 use anyhow::{Context, Result};
-use serde::{Deserialize, Deserializer, de::Error};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -12,196 +11,10 @@ use vendetta_harness::wire::LaunchRequest;
 
 use crate::agents::harness::registry;
 use crate::agents::harness_link;
+pub(crate) use crate::base::settings::harnesses::{Harness, Settings};
 use vendetta_harness::valid_model;
 
-#[derive(Clone, Debug)]
-pub(super) struct Harness {
-    /// The program its agents run, then its leading arguments; unset, the
-    /// harness's id on `PATH`.
-    command: Option<Vec<String>>,
-    args: Vec<String>,
-    // Precompute assignments at configuration time, not on every launch.
-    environment: Vec<String>,
-    /// Models offered when creating an agent, when configured; else what the
-    /// provider's own picker offers. Any other may be typed.
-    models: Option<Vec<String>>,
-    /// Start without approval prompts: a sandbox's agents, unless its
-    /// config names the arguments or environment itself.
-    unattended: bool,
-    /// Where its agents take each provider's login, when not where the
-    /// host's agents take Claude's (`crate::agents::logins`).
-    logins: crate::agents::logins::Logins,
-}
-
 pub(crate) use vendetta_protocol::rpc::launch::Choice;
-
-#[derive(Default, Deserialize, schemars::JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub(crate) struct Overrides {
-    /// The argv that starts the harness, in place of its own.
-    command: Option<Vec<String>>,
-    /// Launch arguments, after the harness's own (docs/agents.md, "Launch arguments").
-    args: Option<Vec<String>>,
-    /// Environment for the launched process only.
-    env: Option<BTreeMap<String, String>>,
-    /// Models the pickers offer; any other may be typed.
-    models: Option<Vec<String>>,
-    /// Where its agents take each provider's login: `own` or `coordinator`,
-    /// by provider (`claude`, `codex`, `google`); one left out follows the
-    /// host's Claude login.
-    logins: Option<BTreeMap<String, String>>,
-    /// Gone: team defaults are a workflow's `[team]`; refused, naming that.
-    #[schemars(skip)]
-    team: Option<toml::Value>,
-}
-
-#[derive(Default, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub(crate) struct Configuration {
-    /// The harness preselected for new agents; the first that launches without.
-    default: Option<String>,
-    /// Prompt an agent whose turn ended on its usage limit to continue a minute after
-    /// the limit resets, once, if it still waits there.
-    resume_after_limit: bool,
-    /// Restart an agent idle for 10 minutes on an older build of its harness on the
-    /// one installed now, resuming its conversation.
-    restart_stale_when_idle: bool,
-    /// `[harnesses.PROVIDER]`, one per launchable provider.
-    #[serde(flatten)]
-    providers: BTreeMap<String, Overrides>,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Settings {
-    /// `[harnesses] default`: the provider preselected for new launches when
-    /// none is chosen; unset, the first launchable one.
-    default: Option<vendetta_protocol::ProviderId>,
-    /// Each configured `[harnesses.ID]`; any other harness launches as its
-    /// default does.
-    harnesses: BTreeMap<vendetta_protocol::ProviderId, Harness>,
-    /// A sandbox's worker: harnesses start without approval prompts.
-    sandbox: bool,
-    /// `[harnesses] resume_after_limit`: an agent whose turn ended on its
-    /// usage limit is prompted to continue once the limit resets.
-    resume_after_limit: bool,
-    /// `[harnesses] restart_stale_when_idle`: an agent long idle on an older
-    /// build of its harness is restarted onto the one a launch starts now.
-    restart_stale_when_idle: bool,
-}
-
-impl Default for Settings {
-    /// A sandbox's worker keeps YOLO; the host's asks for approval.
-    fn default() -> Self {
-        Self::defaults(crate::people::sandboxes::inside::inside())
-    }
-}
-
-impl Settings {
-    /// The host's agents use each harness's own approvals and sandbox.
-    /// A sandbox's run without prompts: the container is their boundary.
-    fn defaults(sandbox: bool) -> Self {
-        Self {
-            default: None,
-            harnesses: BTreeMap::new(),
-            sandbox,
-            resume_after_limit: false,
-            restart_stale_when_idle: false,
-        }
-    }
-
-    /// The configured default, else the first launchable harness, waited for
-    /// while the harness plugins declare theirs (`harness_link::first_launchable`).
-    pub(crate) fn default_provider(&self) -> Result<vendetta_protocol::ProviderId> {
-        match &self.default {
-            Some(default) => Ok(default.clone()),
-            None => crate::agents::harness_link::first_launchable(),
-        }
-    }
-
-    /// Each harness `[harnesses]` names: in `default`, or a table of its own.
-    fn named(&self) -> impl Iterator<Item = &vendetta_protocol::ProviderId> + '_ {
-        self.default.iter().chain(self.harnesses.keys())
-    }
-}
-
-impl<'de> Deserialize<'de> for Settings {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        let configuration = Configuration::deserialize(deserializer)?;
-        let mut settings = Self::default();
-        let provider = |name: &str| {
-            // A harness a plugin serves is configured before it declares
-            // itself; `validate` checks each once the worker knows them.
-            vendetta_protocol::ProviderId::new(name)
-                .map_err(|_| D::Error::custom(format!("unknown harness {name:?} in [harnesses]")))
-        };
-        if let Some(default) = configuration.default {
-            settings.default = Some(provider(&default)?);
-        }
-        settings.resume_after_limit = configuration.resume_after_limit;
-        settings.restart_stale_when_idle = configuration.restart_stale_when_idle;
-        for (name, overrides) in configuration.providers {
-            let provider = provider(&name)?;
-            let mut harness = settings.default_harness();
-            if let Some(command) = overrides.command {
-                let program = command.first().map(String::as_str).unwrap_or_default();
-                if program.is_empty() || command.iter().any(|arg| arg.contains('\0')) {
-                    return Err(D::Error::custom(format!(
-                        "harnesses.{provider}.command must be argv: a program, then its arguments, without NUL"
-                    )));
-                }
-                if program.contains('/') && !program.starts_with('/') {
-                    return Err(D::Error::custom(format!(
-                        "harnesses.{provider}.command: its program is a name on PATH or an absolute path, not {program:?}"
-                    )));
-                }
-                harness.command = Some(command);
-            }
-            if let Some(args) = overrides.args {
-                if args.iter().any(|arg| arg.contains('\0')) {
-                    return Err(D::Error::custom(format!(
-                        "harnesses.{provider}.args must not contain NUL"
-                    )));
-                }
-                harness.args = args;
-                harness.unattended = false;
-            }
-            if let Some(env) = overrides.env {
-                let mut assignments = Vec::with_capacity(env.len());
-                for (name, value) in env {
-                    if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
-                        return Err(D::Error::custom(format!(
-                            "harnesses.{provider}.env requires nonempty keys without '=' or NUL, and values without NUL"
-                        )));
-                    }
-                    assignments.push(format!("{name}={value}"));
-                }
-                harness.environment = assignments;
-                harness.unattended = false;
-            }
-            if let Some(models) = overrides.models {
-                if let Some(model) = models.iter().find(|model| !valid_model(model)) {
-                    return Err(D::Error::custom(format!(
-                        "harnesses.{provider}.models: invalid model {model:?}"
-                    )));
-                }
-                harness.models = Some(models);
-            }
-            if let Some(logins) = overrides.logins {
-                harness.logins = crate::agents::logins::parse(&logins).map_err(|error| {
-                    D::Error::custom(format!("harnesses.{provider}.logins: {error}"))
-                })?;
-            }
-            if overrides.team.is_some() {
-                return Err(D::Error::custom(format!(
-                    "harnesses.{provider}.team moved: set it as [workflows.default.team] \
-                     {provider} = {{ model = \"…\", effort = \"…\" }}"
-                )));
-            }
-            settings.harnesses.insert(provider, harness);
-        }
-        Ok(settings)
-    }
-}
 
 /// `settings`' harnesses checked against what the worker knows: each it
 /// names launches, or is the id of an enabled harness plugin `plugins`
@@ -241,38 +54,36 @@ pub(crate) fn validate(settings: &Settings, plugins: &[String]) -> Result<()> {
 /// How long the models a harness's picker offers are kept.
 const MODELS_KEPT: Duration = Duration::from_secs(60);
 
-impl Harness {
-    /// The models offered when creating an agent: the configured ones, shown
-    /// by their ids, else what the provider's own picker offers, by name,
-    /// asked at most once a minute. A harness that cannot answer now offers none.
-    fn offered(&self, provider: &str) -> Vec<vendetta_harness::wire::OfferedModel> {
-        type Kept =
-            BTreeMap<(String, Vec<String>), (Instant, Vec<vendetta_harness::wire::OfferedModel>)>;
-        static OFFERED: Mutex<Kept> = Mutex::new(BTreeMap::new());
-        if let Some(models) = &self.models {
-            return models
-                .iter()
-                .cloned()
-                .map(vendetta_harness::wire::OfferedModel::named_by_id)
-                .collect();
-        }
-        let key = (provider.to_owned(), self.environment.clone());
-        if let Some((asked, models)) = OFFERED.lock().unwrap().get(&key)
-            && asked.elapsed() < MODELS_KEPT
-        {
-            return models.clone();
-        }
-        let Ok(models) =
-            harness_link::link(provider).and_then(|link| link.get().models(&self.environment))
-        else {
-            return Vec::new();
-        };
-        OFFERED
-            .lock()
-            .unwrap()
-            .insert(key, (Instant::now(), models.clone()));
-        models
+/// The models offered when creating an agent: the configured ones, shown
+/// by their ids, else what the provider's own picker offers, by name,
+/// asked at most once a minute. A harness that cannot answer now offers none.
+fn offered(harness: &Harness, provider: &str) -> Vec<vendetta_harness::wire::OfferedModel> {
+    type Kept =
+        BTreeMap<(String, Vec<String>), (Instant, Vec<vendetta_harness::wire::OfferedModel>)>;
+    static OFFERED: Mutex<Kept> = Mutex::new(BTreeMap::new());
+    if let Some(models) = &harness.models {
+        return models
+            .iter()
+            .cloned()
+            .map(vendetta_harness::wire::OfferedModel::named_by_id)
+            .collect();
     }
+    let key = (provider.to_owned(), harness.environment.clone());
+    if let Some((asked, models)) = OFFERED.lock().unwrap().get(&key)
+        && asked.elapsed() < MODELS_KEPT
+    {
+        return models.clone();
+    }
+    let Ok(models) =
+        harness_link::link(provider).and_then(|link| link.get().models(&harness.environment))
+    else {
+        return Vec::new();
+    };
+    OFFERED
+        .lock()
+        .unwrap()
+        .insert(key, (Instant::now(), models.clone()));
+    models
 }
 
 /// The configuration's literal argv and environment assignments for a
@@ -283,20 +94,28 @@ pub(crate) struct LaunchPolicy {
     pub(crate) environment: Vec<String>,
 }
 
-impl Settings {
-    /// What a harness launches with before its `[harnesses.ID]`.
-    fn default_harness(&self) -> Harness {
-        Harness {
-            command: None,
-            args: Vec::new(),
-            environment: Vec::new(),
-            models: None,
-            unattended: self.sandbox,
-            logins: crate::agents::logins::Logins::new(),
+/// What a launch reads of `[harnesses]`, beside what it configures: which
+/// harnesses launch, and what their own plugins add.
+pub(crate) trait Launch {
+    /// The configured default, else the first launchable harness, waited for
+    /// while the harness plugins declare theirs (`harness_link::first_launchable`).
+    fn default_provider(&self) -> Result<vendetta_protocol::ProviderId>;
+    /// Launchable `provider`'s configuration, its own or the default.
+    fn harness(&self, provider: &str) -> Result<std::borrow::Cow<'_, Harness>>;
+    /// The argv that starts `provider`'s agents in `cwd`: its configured
+    /// command, else its id, the program found on `PATH` unless absolute.
+    fn program(&self, provider: &str, cwd: &Path) -> Result<Vec<String>>;
+    fn policy(&self, provider: &str) -> Result<LaunchPolicy>;
+}
+
+impl Launch for Settings {
+    fn default_provider(&self) -> Result<vendetta_protocol::ProviderId> {
+        match &self.default {
+            Some(default) => Ok(default.clone()),
+            None => crate::agents::harness_link::first_launchable(),
         }
     }
 
-    /// Launchable `provider`'s configuration, its own or the default.
     fn harness(&self, provider: &str) -> Result<std::borrow::Cow<'_, Harness>> {
         anyhow::ensure!(
             registry::get(provider).is_some_and(|harness| harness.capabilities.launchable),
@@ -308,9 +127,7 @@ impl Settings {
         })
     }
 
-    /// The argv that starts `provider`'s agents in `cwd`: its configured
-    /// command, else its id, the program found on `PATH` unless absolute.
-    pub(crate) fn program(&self, provider: &str, cwd: &Path) -> Result<Vec<String>> {
+    fn program(&self, provider: &str, cwd: &Path) -> Result<Vec<String>> {
         let harness = self.harness(provider)?;
         let Some(command) = &harness.command else {
             let found = vendetta_harness::find_executable(provider, cwd)?;
@@ -325,21 +142,7 @@ impl Settings {
         Ok(argv)
     }
 
-    /// The program `provider`'s configured command runs, when it has one.
-    pub(crate) fn configured_program(&self, provider: &str) -> Option<&str> {
-        let harness = self.harnesses.get(provider)?;
-        harness.command.as_ref()?.first().map(String::as_str)
-    }
-
-    /// The command each configured harness runs through, by id.
-    pub(crate) fn commands(&self) -> BTreeMap<String, Vec<String>> {
-        self.harnesses
-            .iter()
-            .filter_map(|(id, harness)| Some((id.to_string(), harness.command.clone()?)))
-            .collect()
-    }
-
-    pub(crate) fn policy(&self, provider: &str) -> Result<LaunchPolicy> {
+    fn policy(&self, provider: &str) -> Result<LaunchPolicy> {
         let harness = self.harness(provider)?;
         let mut policy = LaunchPolicy {
             arguments: harness.args.clone(),
@@ -689,7 +492,7 @@ pub(crate) fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices>
             }
             Some(LaunchProvider {
                 provider: provider.to_string(),
-                models: harness.offered(provider),
+                models: offered(&harness, provider),
                 team: choice(&team, provider),
                 logins: crate::agents::logins::offered(provider),
             })
@@ -721,6 +524,152 @@ pub(crate) fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
+
+    fn parse(source: &str) -> Result<Config> {
+        Config::parse(source, std::path::Path::new("config.toml"))
+    }
+
+    #[test]
+    fn harness_defaults_ask_and_yolo_is_opt_in_per_provider() {
+        let providers = [("fixture", "args = [\"--approval-mode=yolo\"]")];
+        for source in ["", "[harnesses]", "[harnesses.fixture]"] {
+            let config: Config = toml::from_str(source).unwrap();
+            for (provider, _) in providers {
+                let policy = config.harnesses.policy(provider).unwrap();
+                assert!(policy.arguments.is_empty(), "{provider}");
+                assert!(policy.environment.is_empty(), "{provider}");
+            }
+        }
+        let file = tempfile::NamedTempFile::new().unwrap();
+        for (chosen, yolo) in providers {
+            std::fs::write(file.path(), format!("[harnesses.{chosen}]\n{yolo}")).unwrap();
+            let config = Config::load(Some(file.path().into())).unwrap();
+            for (provider, _) in providers {
+                let policy = config.harnesses.policy(provider).unwrap();
+                assert_eq!(
+                    !policy.arguments.is_empty() || !policy.environment.is_empty(),
+                    provider == chosen,
+                    "{chosen}: {provider}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn harness_default_is_the_first_launchable_and_configurable() {
+        let config: Config = toml::from_str("").unwrap();
+        let mut launchable = crate::agents::harness::registry::launchable();
+        assert_eq!(
+            config.harnesses.default_provider().unwrap(),
+            launchable.next().unwrap().id().as_str()
+        );
+        for harness in crate::agents::harness::registry::launchable() {
+            let id = harness.id();
+            let config = parse(&format!("[harnesses]\ndefault = \"{id}\"")).unwrap();
+            assert_eq!(config.harnesses.default_provider().unwrap(), id.as_str());
+        }
+    }
+
+    #[test]
+    fn harness_unknown_fields_and_invalid_types_are_rejected() {
+        for source in [
+            "[harnesses]\ndefault = \"Claude\"",
+            "[harnesses.unknown]\nargs = []",
+            "[harnesses]\nargs = []",
+            "[harnesses.fixture]\nyolo = true",
+            "[harnesses.codex]\nyolo = false",
+            "[harnesses.fixture]\nargs = '--verbose'",
+            "[harnesses.fixture]\nargs = [1]",
+            "[harnesses.codex]\nenv = []",
+            "[harnesses.codex]\nenv = { KEY = false }",
+            "[harnesses.codex]\npermission = 'allow'",
+            "[harnesses.fixture]\nteam = { effort = 'sideways' }",
+        ] {
+            assert!(parse(source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn a_harness_a_plugin_serves_is_configured_before_it_declares_itself() {
+        // Antigravity's plugin is on without a table; what its harness can do
+        // only its declaration says.
+        parse("[harnesses.agy]\nargs = []").unwrap();
+        parse("[harnesses]\ndefault = \"agy\"").unwrap();
+        // Turned off, its id names nothing.
+        let off = "[plugins.harness-agy]\nenabled = false\n";
+        assert!(parse(&format!("{off}[harnesses.agy]\nargs = []")).is_err());
+        assert!(parse(&format!("{off}[harnesses]\ndefault = \"agy\"")).is_err());
+    }
+
+    #[test]
+    fn harness_fields_override_independently_and_preserve_literal_values() {
+        let config: Config = toml::from_str(
+            r#"
+            [harnesses.fixture]
+            env = { TOKEN = 'a=b $HOME "quoted"', EMPTY = '', '-odd' = 'literal' }
+            "#,
+        )
+        .unwrap();
+        let fixture = config.harnesses.policy("fixture").unwrap();
+        assert!(fixture.arguments.is_empty());
+        assert_eq!(
+            fixture.environment,
+            ["-odd=literal", "EMPTY=", "TOKEN=a=b $HOME \"quoted\""]
+        );
+        let config: Config = toml::from_str(
+            r#"
+            [harnesses.fixture]
+            args = ['', '--model', 'a model', '$HOME', '$(touch never)', '--model']
+            "#,
+        )
+        .unwrap();
+        let fixture = config.harnesses.policy("fixture").unwrap();
+        assert_eq!(
+            fixture.arguments,
+            [
+                "",
+                "--model",
+                "a model",
+                "$HOME",
+                "$(touch never)",
+                "--model"
+            ]
+        );
+        assert!(fixture.environment.is_empty());
+
+        let cleared: Config =
+            toml::from_str("[harnesses.fixture]\nargs = []\nenv = { KEY = 'value' }\n").unwrap();
+        let fixture = cleared.harnesses.policy("fixture").unwrap();
+        assert!(fixture.arguments.is_empty());
+        assert_eq!(fixture.environment, ["KEY=value"]);
+        let empty: Config = toml::from_str("[harnesses.fixture]\nenv = {}").unwrap();
+        assert!(
+            empty
+                .harnesses
+                .policy("fixture")
+                .unwrap()
+                .environment
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn malformed_launch_environment_and_nul_arguments_fail_at_configuration() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        for field in [
+            r#"env = { "" = "value" }"#,
+            r#"env = { "A=B" = "value" }"#,
+            r#"env = { "A\u0000B" = "value" }"#,
+            r#"env = { KEY = "a\u0000b" }"#,
+            r#"args = ["a\u0000b"]"#,
+        ] {
+            let source = format!("[harnesses.fixture]\n{field}");
+            assert!(toml::from_str::<Config>(&source).is_err(), "{source}");
+            std::fs::write(file.path(), source).unwrap();
+            assert!(Config::load(Some(file.path().into())).is_err(), "{field}");
+        }
+    }
 
     #[test]
     fn choices_become_each_providers_flags() {

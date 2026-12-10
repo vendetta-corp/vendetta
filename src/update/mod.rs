@@ -84,7 +84,7 @@ pub(crate) fn release(config: Option<PathBuf>, command: Release) -> Result<()> {
         Release::Key => {
             println!(
                 "{}",
-                crate::worker::identity::public(&crate::worker::identity::key()?)
+                crate::base::identity::public(&crate::base::identity::key()?)
             );
             Ok(())
         }

@@ -8,8 +8,8 @@
 //! terminal need none of this.
 use crate::{
     agents::discovery::Agent,
+    agents::history::Entry,
     agents::master_start::{Guard, Receipt},
-    chooser::history::Entry,
 };
 use anyhow::Result;
 use std::{

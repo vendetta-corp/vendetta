@@ -16,12 +16,12 @@ pub(crate) use registry::capabilities;
 pub(crate) use sessions::{recover_metadata, resolve_session_file};
 pub(crate) use vendetta_harness::safe_session_id;
 
-use crate::chooser::history::Recorded as _;
+use crate::agents::history::Recorded as _;
 use anyhow::{Result, bail, ensure};
 use std::path::Path;
 
 /// Arguments that resume this exact archived conversation.
-pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result<Vec<String>> {
+pub(super) fn resume_arguments(entry: &crate::agents::history::Entry) -> Result<Vec<String>> {
     ensure!(entry.exited, "Only exited history can be restored");
     ensure!(entry.process_exited(), "This agent is still running");
     let provider = crate::agents::harness::registry::id_of(&entry.provider)

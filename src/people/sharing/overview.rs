@@ -6,7 +6,7 @@
 use super::catalog;
 use super::resolve::{Resolved, Source, resolve_in};
 use super::store::{self, Store, To};
-use crate::control::methods::Control;
+use crate::people::handle::Handle;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
@@ -19,7 +19,7 @@ use vendetta_protocol::rpc::people as wire;
 /// What turning a person's Master off asks first.
 pub(crate) const MASTER_OFF_CONFIRM: &str = "Their Master stops and goes from their chats. Their Chats sandbox stops with it; their other chats there can be resumed. Turning it on again starts a new Master.";
 
-pub(super) fn route(control: &mut Control, name: &str, args: &Value) -> Result<Value> {
+pub(super) fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Value> {
     let wire::PeopleOverviewRequest {} = serde_json::from_value(args.clone())?;
     let overview = match name {
         "people_overview" if crate::people::admin::is_admin() => {
@@ -161,7 +161,7 @@ fn login(store: &Store, to: &To) -> wire::SharingLogin {
         uses: login_source(named.unwrap_or(default)),
         here: here.map(login_source),
         default: login_source(default),
-        choose: crate::worker::proxies::joined() || named.is_some(),
+        choose: crate::base::proxies::joined() || named.is_some(),
     }
 }
 
@@ -293,7 +293,7 @@ fn sandbox_project_state(state: &str) -> wire::SandboxProjectState {
 /// This person's projects: container ones (from the sandboxes), then host
 /// ones the agents and history name, never Chats.
 fn my_projects(
-    control: &mut Control,
+    control: &mut dyn Handle,
     given: &[wire::GivenShare],
 ) -> (
     Vec<wire::MyProject>,
@@ -419,7 +419,7 @@ fn address_state(state: &str) -> wire::AddressState {
 }
 
 /// The admin's view: People, Everyone, and each project's list.
-fn overview(control: &mut Control) -> Result<wire::AdminOverview> {
+fn overview(control: &mut dyn Handle) -> Result<wire::AdminOverview> {
     let state = super::admin_state();
     let store = store::read(&state)?;
     let peers = crate::people::peers::peers();
@@ -661,7 +661,7 @@ pub(crate) fn sharing_for(person: &str) -> Result<wire::SharingFor> {
 
 /// A person's own view: their projects, what the admin gives them (over the
 /// link), and everyone else with the projects shared each way.
-fn person_view(control: &mut Control) -> Result<wire::PersonOverview> {
+fn person_view(control: &mut dyn Handle) -> Result<wire::PersonOverview> {
     let peers =
         crate::people::peers::peers().context("peer_unreachable: people are unavailable")?;
     let directory = peers.directory();

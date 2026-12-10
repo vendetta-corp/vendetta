@@ -15,7 +15,7 @@ pub(crate) mod first_party;
 pub(crate) mod index;
 pub(crate) mod manifest;
 pub(crate) mod page;
-pub(crate) mod source;
+pub(crate) use crate::base::source;
 
 use anyhow::{Context, Result, bail, ensure};
 use manifest::Manifest;

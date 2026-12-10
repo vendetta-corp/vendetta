@@ -77,7 +77,7 @@ pub fn own_id_of_repository(main: &Path) -> Option<String> {
             .into_iter()
             .map(|link| link.sandbox.clone())
             .collect(),
-        None => super::settings(crate::agents::master_start::config_path().map(ToOwned::to_owned))
+        None => super::settings(crate::config::running().map(ToOwned::to_owned))
             .map(|settings| super::configured(&settings, &vendetta_protocol::state_directory()))
             .unwrap_or_default(),
     };

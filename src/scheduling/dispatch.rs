@@ -2,10 +2,9 @@
 //! A live exact match always stays in place. Launch/submit errors are deliberately
 //! propagated: the durable scheduler must retain its claim and never replay them.
 
-use crate::{
-    control::methods::Control,
-    terminals::terminal::{LaunchDestination, LaunchReceipt, Terminal, TerminalRef},
-};
+use crate::agents::handle::Open;
+use crate::projects::handle::Handle;
+use crate::terminals::terminal::{LaunchDestination, LaunchReceipt, Terminal, TerminalRef};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -41,7 +40,7 @@ fn receipt(schedule: &Schedule, agent: &Value, action: &str) -> Result<Value> {
     }))
 }
 
-fn agents(control: &mut Control) -> Result<Vec<Value>> {
+fn agents(control: &mut dyn Handle) -> Result<Vec<Value>> {
     let mut value = control.schedule_agents()?;
     serde_json::from_value(value["agents"].take()).context("Invalid scheduling agent discovery")
 }
@@ -237,7 +236,12 @@ fn submitted_text(schedule: &Schedule) -> String {
     }
 }
 
-fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str) -> Result<Value> {
+fn submit(
+    control: &mut dyn Handle,
+    schedule: &Schedule,
+    agent: &Value,
+    mode: &str,
+) -> Result<Value> {
     if schedule.master {
         let config = crate::config::load_current()?;
         let current = agents(control)?;
@@ -256,14 +260,16 @@ fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str)
     let id = field(agent, "id")?;
     let mut result = receipt(schedule, agent, mode)?;
     let text = submitted_text(schedule);
-    let submitted = control
-        .request(&SendMessage {
+    let submitted = crate::agents::handle::request(
+        control,
+        &SendMessage {
             id: id.to_owned(),
             text,
             require_idle: false,
             origin: Some(Origin::of(OriginKind::Schedule, Some(schedule.id.clone()))),
-        })
-        .map_err(|error| uncertain(error, result.clone()))?;
+        },
+    )
+    .map_err(|error| uncertain(error, result.clone()))?;
     if !submitted.submitted {
         let submitted = serde_json::to_string(&submitted)?;
         return Err(uncertain(
@@ -317,7 +323,7 @@ fn may_already_run(schedule: &Schedule, before: &[Value]) -> bool {
 /// owner deleted it from the history, or its provider no longer has it, where
 /// it was (`hint`) or anywhere the provider keeps conversations.
 fn gone(provider: &str, session_id: &str, hint: Option<&Path>) -> Result<Option<&'static str>> {
-    if crate::chooser::history::conversation_deleted(provider, session_id)? {
+    if crate::agents::history::conversation_deleted(provider, session_id)? {
         return Ok(Some("deleted"));
     }
     Ok(
@@ -338,7 +344,7 @@ pub(crate) fn reusable(
     let provider = crate::agents::harness::registry::id_of(&schedule.provider)
         .filter(|provider| crate::agents::harness::capabilities(provider).transcripts)
         .with_context(|| format!("Cannot reuse a {} conversation", schedule.provider))?;
-    if crate::chooser::history::conversation_deleted(provider, session_id)? {
+    if crate::agents::history::conversation_deleted(provider, session_id)? {
         return Ok(None);
     }
     let hint = hint.filter(|file| file.is_file());
@@ -395,7 +401,10 @@ pub(crate) fn dispatch(
         target.session_file = None;
     }
     let live = exact_match(
-        &agents(&mut Control::new(host.clone()))?,
+        &agents(&mut *crate::projects::handle::open(
+            host.clone(),
+            Open::default(),
+        ))?,
         &schedule.provider,
         id,
     )?
@@ -559,18 +568,20 @@ fn dispatch_declared(
         .with_context(|| format!("declared_not_running: {id} has no conversation yet"))?;
     let quiet = schedule.source.as_ref().is_some_and(|source| source.quiet);
     // A quiet run's prompt, as the team relay's, leaves the turn it starts quiet.
-    let mut control = if quiet {
-        Control::new(host.clone()).for_relay()
-    } else {
-        Control::new(host.clone())
-    };
-    let listed = agents(&mut control)?;
+    let mut control = crate::projects::handle::open(
+        host.clone(),
+        Open {
+            for_relay: quiet,
+            ..Default::default()
+        },
+    );
+    let listed = agents(&mut *control)?;
     let found = exact_match(&listed, &schedule.provider, session)?;
     if found.is_none() && declared.idle_stopped && !declared.paused && declared.failed.is_none() {
         if quiet && let Some(key) = declared.conversation_key() {
             crate::agents::relay::begin_quiet(key, chrono::Utc::now().timestamp_millis());
         }
-        return wake_declared(&mut control, schedule, &declared, session, &listed);
+        return wake_declared(&mut *control, schedule, &declared, session, &listed);
     }
     let agent = found.with_context(|| not_running(&declared))?;
     // Marked before sending, so the turn it starts cannot outrun it; a turn already
@@ -581,7 +592,7 @@ fn dispatch_declared(
     {
         crate::agents::relay::begin_quiet(key, chrono::Utc::now().timestamp_millis());
     }
-    submit(&mut control, schedule, agent, "live")
+    submit(&mut *control, schedule, agent, "live")
 }
 
 /// Declared agent `id` of `folder`, once the schedule's prompt is checked.
@@ -616,7 +627,7 @@ fn not_running(declared: &crate::projects::file::Declared) -> String {
 /// A declared agent stopped while idle: its conversation resumed, as anyone
 /// who prompts it resumes it, and the run's prompt sent once it takes input.
 fn wake_declared(
-    control: &mut Control,
+    control: &mut dyn Handle,
     schedule: &Schedule,
     declared: &crate::projects::file::Declared,
     session: &str,
@@ -683,10 +694,8 @@ fn renamed(schedule: &Schedule) -> Schedule {
 
 /// The sandbox a schedule's project runs in, if it is a sandbox project.
 fn sandbox_project(schedule: &Schedule) -> Option<String> {
-    let settings = crate::people::sandboxes::settings(
-        crate::agents::master_start::config_path().map(ToOwned::to_owned),
-    )
-    .ok()?;
+    let settings =
+        crate::people::sandboxes::settings(crate::config::running().map(ToOwned::to_owned)).ok()?;
     let state = vendetta_protocol::state_directory();
     crate::people::sandboxes::configured(&settings, &state)
         .into_iter()
@@ -949,8 +958,8 @@ fn dispatch_target(
             "New mode cannot specify a saved session file"
         );
     }
-    let mut control = Control::new(host.clone());
-    let before = agents(&mut control)?;
+    let mut control = crate::projects::handle::open(host.clone(), Open::default());
+    let before = agents(&mut *control)?;
     if schedule.master {
         let config = crate::config::load_current()?;
         if let Some(master) = unique_master(&before, master_of(&config))? {
@@ -968,7 +977,7 @@ fn dispatch_target(
     if let Some(id) = &schedule.session_id
         && let Some(agent) = exact_match(&before, &schedule.provider, id)?
     {
-        return submit(&mut control, schedule, agent, "live");
+        return submit(&mut *control, schedule, agent, "live");
     }
     // A Master resumes its exact transcript, in the cwd its header records.
     let resolved;
@@ -1047,7 +1056,7 @@ fn dispatch_target(
     startup_receipt["server_key"] = json!(launch.server_key);
     startup_receipt["launch_token"] = json!(launch.launch_token);
     await_startup(
-        &mut control,
+        &mut *control,
         schedule,
         &before,
         &launch.location(),
@@ -1057,7 +1066,7 @@ fn dispatch_target(
 }
 
 fn await_startup(
-    control: &mut Control,
+    control: &mut dyn Handle,
     schedule: &Schedule,
     before: &[Value],
     location: &TerminalRef,
@@ -1136,7 +1145,7 @@ fn await_startup(
                     // or gone: nothing was sent, so list again.
                     Err(error)
                         if error
-                            .downcast_ref::<crate::control::methods::Stale>()
+                            .downcast_ref::<crate::agents::handle::Stale>()
                             .is_some() =>
                     {
                         last_reason = "the launched process changed before it took input".into();
@@ -1410,6 +1419,7 @@ mod tests {
 
     #[test]
     fn wrong_saved_header_is_rejected_before_tmux_creation() {
+        crate::control::methods::install_handles();
         let directory = crate::test_support::tempdir().unwrap();
         let saved = directory.path().join("saved.jsonl");
         std::fs::write(

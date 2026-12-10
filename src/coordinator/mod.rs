@@ -9,7 +9,7 @@
 pub mod credentials;
 pub mod enroll;
 pub mod leases;
-pub mod link;
+pub(crate) use crate::base::link;
 pub mod master;
 pub mod places;
 pub mod plugins;
@@ -25,16 +25,13 @@ pub mod shared;
 pub mod status;
 pub mod tools;
 
+pub(crate) use crate::base::link::wire::{Line, Own};
+pub(crate) use crate::base::settings::coordinator::endpoint;
 use anyhow::{Context, Result, bail, ensure};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
-    time::Duration,
-};
-use vendetta_protocol::{
-    BuildInfo,
-    rpc::coordinator::{Join, Joined, Lease, LinkHello, Release},
 };
 
 /// The coordinator's commands, and the worker's `join` and `leave`.
@@ -257,170 +254,7 @@ impl Config {
     }
 }
 
-/// The link's own lines, beside the envelope's channels and pipes. A
-/// worker's first line is `hello`, `join`, or `leave`; the coordinator
-/// answers `welcome`, `joined`, `left`, or `refused`. `ping` and `pong` keep
-/// a link alive both ways. `leases` tells a linked worker every grant, at
-/// welcome and whenever they change.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum Own {
-    Hello(LinkHello),
-    Join(Join),
-    Leave {
-        worker_id: String,
-        token: String,
-    },
-    Welcome {
-        worker_id: String,
-        build: BuildInfo,
-        /// The worker that runs the Master; none while no worker can.
-        #[serde(default)]
-        master: Option<MasterWorker>,
-        /// The proxies this coordinator runs for its workers (`proxies.rs`).
-        #[serde(default)]
-        proxies: Proxies,
-    },
-    /// Worker to coordinator: pipe `s` of the worker's, joined to `socket`
-    /// (`claude.sock`, `git.sock`, or `shared/mcp/NAME.sock`) in the folder
-    /// of its proxy target `target` (`proxies.rs`).
-    Connect {
-        s: u32,
-        target: String,
-        socket: String,
-    },
-    /// Coordinator to worker: the sockets and files the coordinator's
-    /// proxies keep in each of its targets' folders, every one, whenever any
-    /// changed; a folder's files only when they changed.
-    ProxyFolders {
-        folders: Vec<proxies::Folder>,
-    },
-    Joined(Joined),
-    Left,
-    Refused {
-        error: String,
-    },
-    Leases {
-        grants: Vec<Lease>,
-    },
-    /// The coordinator's app's paired devices, merged into a worker's own,
-    /// and the token digests of those revoked through it, which go.
-    Devices {
-        devices: serde_json::Value,
-        #[serde(default)]
-        revoked: Vec<String>,
-        /// The public web push key the coordinator's app pushes with.
-        #[serde(default)]
-        web_push_key: Option<String>,
-    },
-    /// A worker's own paired devices and its app's web push key, at link and
-    /// whenever they change: the coordinator adopts them.
-    Paired {
-        devices: Vec<serde_json::Value>,
-        #[serde(default)]
-        web_push: Option<serde_json::Value>,
-    },
-    /// A linked worker's app's read markers by `fleet_key`, whole, at link and
-    /// whenever they change: the coordinator's app reads its chats up to them.
-    Reads {
-        reads: vendetta_protocol::app_reads::Reads,
-    },
-    /// On a worker's link: every synced credential's version, when any changed.
-    Credentials {
-        versions: Vec<(String, u64)>,
-    },
-    Ping,
-    Pong,
-    /// A release, a worker's own, uploaded: its archive follows as binary
-    /// messages, then `upload_end`. Answered `uploaded` or `refused`.
-    Upload {
-        worker_id: String,
-        token: String,
-        release: Release,
-    },
-    UploadEnd,
-    Uploaded {
-        name: String,
-    },
-    /// A worker asks for `revision` for its platform: `release`, then the
-    /// archive as binary messages, then `fetch_end`; or `refused`.
-    Fetch {
-        worker_id: String,
-        token: String,
-        revision: String,
-    },
-    Release(Release),
-    FetchEnd,
-    /// What a worker's apply or rollback did, for the rollout: `applied`,
-    /// `rolled_back`, or `rollback_failed`. Answered `noted`.
-    UpdateReport {
-        worker_id: String,
-        token: String,
-        revision: String,
-        state: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        error: Option<String>,
-    },
-    Noted,
-    /// On a worker's link, from the coordinator: install `revision`.
-    Update {
-        revision: String,
-    },
-    /// On a worker's link: return to what the last update replaced.
-    Rollback {
-        revision: String,
-    },
-    /// The worker that runs the Master, told again whenever it changes.
-    Master(Option<MasterWorker>),
-    /// A store the coordinator holds for every worker, whole: `teams` or
-    /// `mutes`, at its welcome and whenever it changes.
-    Shared {
-        store: String,
-        version: u64,
-        value: serde_json::Value,
-    },
-    /// Every schedule the coordinator keeps, each with its target: at
-    /// welcome and whenever they change.
-    Schedules {
-        version: u64,
-        records: Vec<vendetta_scheduler::Record>,
-    },
-}
-
 pub use vendetta_protocol::rpc::coordinator::{MasterWorker, Proxies};
-
-pub type Line = vendetta_link::Line<Own>;
-
-/// How long a link may be silent, pings included, before it ends.
-pub fn silence() -> Duration {
-    vendetta_protocol::timer("LINK_SILENCE", vendetta_link::SILENCE)
-}
-
-/// How often a linked worker pings.
-pub fn ping_every() -> Duration {
-    silence() / 3
-}
-
-/// The `/v1/worker` endpoint of a coordinator `url`: `http`, `https`,
-/// `ws`, or `wss`, with no path but `/`.
-pub fn endpoint(url: &str) -> Result<String> {
-    let url = url.trim_end_matches('/');
-    let (scheme, rest) = url
-        .split_once("://")
-        .context("A coordinator URL starts with https://, http://, wss://, or ws://")?;
-    let scheme = match scheme {
-        "https" | "wss" => "wss",
-        "http" | "ws" => "ws",
-        _ => bail!("A coordinator URL starts with https://, http://, wss://, or ws://"),
-    };
-    ensure!(
-        !rest.is_empty()
-            && !rest.contains(['/', '?', '#', '@'])
-            && !rest.chars().any(|c| c.is_whitespace() || c.is_control()),
-        "A coordinator URL is its scheme and host, with an optional port"
-    );
-    Ok(format!("{scheme}://{rest}/v1/worker"))
-}
 
 /// The app endpoint these `[plugins]` tables run, as devices reach it:
 /// `[plugins.app] public_url` as `wss://HOST[:PORT]/v1`; none while it is off

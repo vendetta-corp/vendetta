@@ -5,9 +5,11 @@
 //! backoff when the link ends. With no `[coordinator]` table it never dials,
 //! and `coordinator_status` reads `off`: a worker alone works as it did.
 
+use crate::base::enrollment::{Enrollment, MASTER_FILE, directory, enrollment, told_master};
+pub(crate) use crate::base::settings::coordinator::Settings;
 use crate::coordinator::{Line, Own, endpoint, now_ms, serve};
 use anyhow::{Context, Result, bail, ensure};
-use serde::{Deserialize, Serialize};
+
 use std::{
     net::{TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
@@ -21,114 +23,6 @@ use vendetta_protocol::{
     Event,
     rpc::coordinator::{CoordinatorStatusReply, Join, Joined, LINK_PROTOCOL, LinkHello, LinkState},
 };
-
-/// `[coordinator]` in a worker's config: which coordinator it joined.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Settings {
-    /// The coordinator's address, as `vendetta coordinator join` wrote it.
-    pub url: String,
-}
-
-pub fn validate(settings: &Option<Settings>) -> Result<()> {
-    if let Some(settings) = settings {
-        endpoint(&settings.url).context("[coordinator] url")?;
-    }
-    Ok(())
-}
-
-/// What `join` gave this worker: `coordinator/enrollment.json`, private.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Enrollment {
-    worker_id: String,
-    token: String,
-}
-
-/// Where this worker keeps its keys and enrollment.
-fn directory() -> PathBuf {
-    vendetta_protocol::state_directory().join("coordinator")
-}
-
-/// This worker's id at its coordinator, while it has joined one.
-pub fn worker_id() -> Option<String> {
-    enrollment().map(|enrolled| enrolled.worker_id)
-}
-
-fn enrollment() -> Option<Enrollment> {
-    let bytes = std::fs::read(directory().join("enrollment.json")).ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
-/// Whether this worker joined a coordinator: it then holds the projects,
-/// whether or not it can be reached now.
-pub fn enrolled() -> bool {
-    directory().join("enrollment.json").is_file()
-}
-
-/// This worker's id at its coordinator, while it is joined to one.
-pub fn enrolled_id() -> Option<String> {
-    enrollment().map(|enrolled| enrolled.worker_id)
-}
-
-/// Where the Master runs, as this worker knows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MasterPlace {
-    /// Joined to no coordinator: this worker runs its own Master, as always.
-    Alone,
-    /// The coordinator chose this worker.
-    Here,
-    /// Another worker, by name: this one starts none.
-    Elsewhere(String),
-    /// Joined, but no coordinator has said yet, or none can run it: none here.
-    Unknown,
-}
-
-const MASTER_FILE: &str = "master.json";
-
-/// Where the Master runs: kept in `coordinator/master.json` from the
-/// coordinator's word at each link, so it holds while the coordinator is down.
-pub fn master_place() -> MasterPlace {
-    type Stamp = [Option<(std::time::SystemTime, u64)>; 2];
-    // Read again whenever the enrollment or the word changes: a join, a
-    // leave, or the coordinator's next word counts at once.
-    static LAST: Mutex<Option<(Stamp, MasterPlace)>> = Mutex::new(None);
-    let stamp: Stamp = ["enrollment.json", MASTER_FILE].map(|name| {
-        std::fs::metadata(directory().join(name))
-            .ok()
-            .and_then(|meta| Some((meta.modified().ok()?, meta.len())))
-    });
-    let mut last = LAST.lock().unwrap();
-    if let Some((known, place)) = last.as_ref()
-        && *known == stamp
-    {
-        return place.clone();
-    }
-    let place = match enrollment() {
-        None => MasterPlace::Alone,
-        Some(enrolled) => match told_master() {
-            Some(master) if master.id == enrolled.worker_id => MasterPlace::Here,
-            Some(master) => MasterPlace::Elsewhere(master.name),
-            None => MasterPlace::Unknown,
-        },
-    };
-    *last = Some((stamp, place.clone()));
-    place
-}
-
-/// What the coordinator last said of the Master's worker.
-fn told_master() -> Option<crate::coordinator::MasterWorker> {
-    let told: Option<Option<crate::coordinator::MasterWorker>> =
-        std::fs::read(directory().join(MASTER_FILE))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    told.flatten()
-}
-
-/// Whether this worker may run its own Master.
-pub fn runs_master() -> bool {
-    matches!(master_place(), MasterPlace::Alone | MasterPlace::Here)
-}
 
 /// Keeps what the coordinator said of the Master's worker; a change is the
 /// agents' to reread, their Master marks moving with it.
@@ -223,7 +117,7 @@ pub fn status() -> CoordinatorStatusReply {
     let mut status = STATUS.lock().unwrap().clone().unwrap_or_default();
     status.leases = super::leases::held();
     status.master = enrollment().and_then(|_| told_master());
-    status.proxies = super::proxies::told().filter(|proxies| proxies.any());
+    status.proxies = crate::base::proxies::told().filter(|proxies| proxies.any());
     status.app_url = enrollment().and_then(|_| told_app(&directory()));
     status.worker_name = enrollment()
         .map(|_| crate::projects::registry::me())
@@ -472,15 +366,15 @@ fn linked(
         crate::coordinator::link::Link::new(vendetta_link::Side::Dialer, accept, on_event);
     // What happened while unlinked is the fleet's to reread, not to pass on.
     while hooks.events.lock().unwrap().try_recv().is_ok() {}
-    crate::worker::fleet::set_link(Some(link.clone()));
+    crate::base::link::set_link(Some(link.clone()));
     // Kept once the link is set: a worker told another runs the Master
     // reaches it at once (`start_master`), never "the coordinator is down".
     remember_master(master, &deliver);
     // What this worker held alone before its first link joins the coordinator's.
-    if let Some(upload) = crate::worker::shared::first_upload() {
+    if let Some(upload) = crate::agents::shared::first_upload() {
         let _ = thread::Builder::new()
             .name("coordinator merge".into())
-            .spawn(move || crate::worker::shared::merge(upload));
+            .spawn(move || crate::agents::shared::merge(upload));
     }
     crate::worker::fleet::changed(hooks);
     crate::projects::registry::want_sync();
@@ -529,7 +423,7 @@ fn linked(
                     version,
                     value,
                 } => {
-                    crate::worker::shared::received(&store, version, &value);
+                    crate::agents::shared::received(&store, version, &value);
                     // Teams and mutes show in every listing.
                     for event in [Event::Teams, Event::Agents] {
                         publish(&event);
@@ -607,8 +501,8 @@ fn linked(
             Ok(true)
         },
     );
-    crate::worker::fleet::set_link(None);
-    crate::worker::shared::unlinked();
+    crate::base::link::set_link(None);
+    crate::agents::shared::unlinked();
     crate::worker::fleet::changed(hooks);
     let _ = socket.close(None);
     let _ = socket.flush();
@@ -740,8 +634,8 @@ fn lease_call(link: &Arc<crate::coordinator::link::Link>, call: vendetta_protoco
 /// identity and its X25519 sealing key, made at its first join and kept.
 fn keys() -> Result<(String, String)> {
     Ok((
-        super::identity::public(&super::identity::key()?),
-        super::identity::seal_public()?,
+        crate::base::identity::public(&crate::base::identity::key()?),
+        crate::base::identity::seal_public()?,
     ))
 }
 
@@ -1165,6 +1059,7 @@ pub(crate) fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::settings::coordinator::validate;
 
     #[test]
     fn join_adds_the_table_and_leave_takes_only_it() {
