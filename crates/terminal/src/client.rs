@@ -59,7 +59,7 @@ pub fn pinned<A>(pane: &Pane<A>) -> Result<Pin> {
 pub fn resolve_socket(socket: Option<PathBuf>) -> Result<PathBuf> {
     let socket = socket
         .or_else(|| {
-            let tmux = std::env::var("TMUX").ok()?;
+            let tmux = vendetta_instance::var("TMUX").ok()?;
             let socket = tmux.rsplitn(3, ',').nth(2)?;
             (!socket.is_empty()).then(|| PathBuf::from(socket))
         })
@@ -300,7 +300,7 @@ impl Terminals {
             self.raise(&*backend, location);
             if let Some(command) = backend.attach_command(location)? {
                 // A plain terminal window becomes a client of the pane's terminal.
-                let status = std::process::Command::new(&command[0])
+                let status = vendetta_instance::command(&command[0])
                     .args(&command[1..])
                     .env_remove("TMUX")
                     .status()?;
@@ -371,7 +371,7 @@ impl Terminals {
             .attach_command(location)?
             .context("This terminal cannot be shown elsewhere")?;
         let parts: Vec<&str> = command.iter().map(String::as_str).collect();
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+        let home = vendetta_instance::var("HOME").unwrap_or_else(|_| "/".into());
         let receipt = front.place(
             &home,
             LaunchDestination::New {
@@ -765,7 +765,7 @@ mod tests {
     #[test]
     fn an_ancestry_holds_what_descendant_finds() {
         let me = std::process::id();
-        let mut child = std::process::Command::new("/bin/sleep")
+        let mut child = vendetta_instance::command("/bin/sleep")
             .arg("30")
             .spawn()
             .unwrap();

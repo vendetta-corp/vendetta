@@ -1149,7 +1149,7 @@ fn sources_of(running: &Path, installed: &Path) -> Result<Option<String>> {
     {
         return Ok(sources.clone());
     }
-    let mut asked = std::process::Command::new(installed);
+    let mut asked = vendetta_instance::command(installed);
     asked.args(["sandbox", "image", "sources"]);
     let ran = vendetta_provision::bounded(asked, std::time::Duration::from_secs(5))?;
     // An install that cannot say has none: no pulled image is its.
@@ -1466,7 +1466,7 @@ fn install_source() -> Result<Option<PathBuf>> {
         return Ok(None);
     };
     let git = |args: &[&str]| {
-        std::process::Command::new("git")
+        vendetta_instance::command("git")
             .arg("-C")
             .arg(&source)
             .args(args)
@@ -1541,7 +1541,7 @@ fn compile(context: &Sandboxes, source: &Path) -> Result<PathBuf> {
         let (uid, gid) = (vendetta_protocol::process::uid(), unsafe { libc::getgid() });
         script.push_str(&format!(" && chown -R {uid}:{gid} /out"));
     }
-    let mut command = std::process::Command::new(program);
+    let mut command = vendetta_instance::command(program);
     command.args(["run", "--rm", "--workdir", "/src"]);
     for (flag, value) in [
         ("--volume", format!("{CARGO_VOLUME}:/cache")),
@@ -1560,7 +1560,7 @@ fn compile(context: &Sandboxes, source: &Path) -> Result<PathBuf> {
     ] {
         command.arg(flag).arg(value);
     }
-    if let Ok(jobs) = std::env::var("CARGO_BUILD_JOBS")
+    if let Ok(jobs) = vendetta_instance::var("CARGO_BUILD_JOBS")
         && jobs.parse::<u32>().is_ok_and(|jobs| jobs > 0)
     {
         command.arg("--env").arg(format!("CARGO_BUILD_JOBS={jobs}"));

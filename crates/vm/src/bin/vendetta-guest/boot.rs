@@ -5,7 +5,6 @@ use anyhow::{Context, Result, bail};
 use std::{
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::Command,
     time::{Duration, Instant},
 };
 use vendetta_vm::seed::{FILE, SERIAL, Seed};
@@ -85,7 +84,7 @@ fn wait_device(serial: &str) -> Result<PathBuf> {
 }
 
 fn run(program: &str, args: &[&str]) -> Result<()> {
-    let status = Command::new(program)
+    let status = vendetta_instance::command(program)
         .args(args)
         .status()
         .with_context(|| format!("Running {program}"))?;
@@ -241,15 +240,15 @@ pub fn sandbox() -> Result<()> {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    let mut command = Command::new("/usr/local/bin/vendetta-entrypoint");
+    let mut command = vendetta_instance::command("/usr/local/bin/vendetta-entrypoint");
     command.env_clear();
     for key in ["HOME", "USER", "LOGNAME", "SHELL", "INVOCATION_ID"] {
-        if let Some(value) = std::env::var_os(key) {
+        if let Some(value) = vendetta_instance::var_os(key) {
             command.env(key, value);
         }
     }
     command.envs(image).envs(start.env);
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+    let home = vendetta_instance::var("HOME").unwrap_or_else(|_| "/".into());
     let workdir = start
         .workdir
         .filter(|dir| Path::new(dir).is_dir())
@@ -283,7 +282,7 @@ pub fn enroll() -> Result<()> {
     let mut tries = 0;
     loop {
         tries += 1;
-        let mut command = Command::new("/usr/local/bin/vendetta");
+        let mut command = vendetta_instance::command("/usr/local/bin/vendetta");
         command
             .args(&args)
             .env_clear()

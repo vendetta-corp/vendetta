@@ -498,11 +498,7 @@ fn decode(
     stop: &AtomicBool,
     deadline: Instant,
 ) -> Result<Decoded> {
-    use std::{
-        ops::ControlFlow,
-        os::unix::process::CommandExt,
-        process::{Command, Stdio},
-    };
+    use std::{ops::ControlFlow, os::unix::process::CommandExt, process::Stdio};
     use vendetta_credentials::child::{self, Failures, OwnedChild, Pace};
     const STOP_INTERVAL: Duration = Duration::from_millis(10);
     crate::check_running(stop, deadline)?;
@@ -516,7 +512,7 @@ fn decode(
     let input = memory_input(bytes)?;
     let m4a = matches!(format, AudioFormat::M4a);
     crate::check_running(stop, deadline)?;
-    let mut command = Command::new("ffmpeg");
+    let mut command = vendetta_instance::command("ffmpeg");
     command.args([
         "-hide_banner",
         "-loglevel",
@@ -885,7 +881,7 @@ pub(crate) mod tests {
     fn ffmpeg_cuts_twenty_minutes_of_webm_opus_at_fifteen() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("note.webm");
-        let made = std::process::Command::new("ffmpeg")
+        let made = vendetta_instance::command("ffmpeg")
             .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
             .arg("sine=frequency=300:duration=1200")
             .args([

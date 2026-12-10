@@ -547,7 +547,7 @@ pub fn defaults(state: &Path, person: &str) -> Result<()> {
 const WAIT_TEST_ENV: &str = "VENDETTA_TEST_SHARING_LOCK_MS";
 
 fn wait() -> Duration {
-    std::env::var(WAIT_TEST_ENV)
+    vendetta_instance::var(WAIT_TEST_ENV)
         .ok()
         .and_then(|ms| ms.parse().ok())
         .map_or(WAIT, Duration::from_millis)

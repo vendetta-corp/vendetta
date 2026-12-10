@@ -154,14 +154,11 @@ pub fn page(page: &str) -> Result<String> {
 /// branch, read here, where the sandbox's own git may run; the host runs
 /// nothing in the clone and treats both as claims.
 pub fn with_place(mut caller: serde_json::Value) -> serde_json::Value {
-    use std::{
-        process::Command,
-        time::{Duration, Instant},
-    };
+    use std::time::{Duration, Instant};
     let Some(cwd) = caller["cwd"].as_str().map(str::to_owned) else {
         return caller;
     };
-    let Ok(mut child) = Command::new("git")
+    let Ok(mut child) = vendetta_instance::command("git")
         .args([
             "-C",
             &cwd,

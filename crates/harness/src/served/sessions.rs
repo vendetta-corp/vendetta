@@ -52,7 +52,7 @@ pub(super) fn locate(
             .context("Transcript header does not match this conversation")?;
         return Ok(Some((path, cwd)));
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = vendetta_instance::var_os("HOME").map(PathBuf::from);
     find(kit, &kit.plugin.session_roots(home.as_deref()), id)
 }
 

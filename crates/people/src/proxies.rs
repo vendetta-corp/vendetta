@@ -257,7 +257,7 @@ pub fn launch_environment(provider: &str, logins: &vendetta_base::logins::Logins
         .into_iter()
         .collect();
     if vendetta_base::settings::sandboxes::inside() {
-        let proxy = std::env::var("VENDETTA_CLAUDE_PROXY").unwrap_or_default();
+        let proxy = vendetta_instance::var("VENDETTA_CLAUDE_PROXY").unwrap_or_default();
         environment.extend(sandbox_login_environment(provider, &proxy));
         return environment;
     }

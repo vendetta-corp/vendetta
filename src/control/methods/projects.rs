@@ -80,8 +80,9 @@ fn file_sessions(control: &mut Control) {
 fn listing(control: &mut Control) -> Result<Value> {
     // Inside a sandbox, its clone is always a checkout of its project, agents
     // in it or not: what the host files as the sandbox's place.
-    let inside = std::env::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_some();
-    if inside && let Some(clone) = std::env::var_os("VENDETTA_PROJECT_DIR") {
+    let inside =
+        vendetta_instance::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_some();
+    if inside && let Some(clone) = vendetta_instance::var_os("VENDETTA_PROJECT_DIR") {
         vendetta_projects::projects::registry::locate(&clone.to_string_lossy());
     }
     // A sandbox's is its clone, filed above, and its host's read of it stays quick.

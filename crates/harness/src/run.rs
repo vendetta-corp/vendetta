@@ -71,7 +71,7 @@ fn hook(plugin: &dyn Plugin) -> Result<()> {
 fn serve(plugin: &'static dyn Plugin) -> Result<()> {
     vendetta_protocol::exit_on_panic();
     let declaration = plugin.declaration();
-    let control = std::env::var_os(vendetta_protocol::SOCKET_ENV)
+    let control = vendetta_instance::var_os(vendetta_protocol::SOCKET_ENV)
         .context("A harness plugin runs under a worker, which sets its control socket")?;
     let stream = UnixStream::connect(&control).context("Connect to the worker")?;
     // The worker serves the control socket: the one client the harness answers.

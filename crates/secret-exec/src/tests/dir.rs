@@ -4,7 +4,6 @@ use crate::{Error, PrivateDir, Secret, sweep_stale_in};
 use std::{
     fs,
     os::unix::fs::{PermissionsExt, symlink},
-    process::Command,
 };
 use vendetta_protocol::process::process_start;
 
@@ -87,7 +86,7 @@ fn the_sweep_removes_only_directories_whose_process_is_gone() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path();
     let pid = std::process::id();
-    let mut gone = Command::new("true").spawn().unwrap();
+    let mut gone = vendetta_instance::command("true").spawn().unwrap();
     let gone_pid = gone.id();
     gone.wait().unwrap();
 

@@ -54,7 +54,7 @@ static CREATING: Mutex<Option<String>> = Mutex::new(None);
 static BUSY: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn test_ms(name: &str) -> Option<Duration> {
-    std::env::var(name)
+    vendetta_instance::var(name)
         .ok()
         .and_then(|value| value.parse().ok())
         .map(Duration::from_millis)
@@ -778,7 +778,7 @@ pub(crate) fn shell_argv(
                     ("LANG".into(), "C.UTF-8".into()),
                     (
                         "TERM".into(),
-                        std::env::var("TERM").unwrap_or_else(|_| "xterm-256color".into()),
+                        vendetta_instance::var("TERM").unwrap_or_else(|_| "xterm-256color".into()),
                     ),
                 ],
             }),

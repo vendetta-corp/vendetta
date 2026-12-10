@@ -112,13 +112,13 @@ pub fn run(name: &str, command: &[String]) -> Result<()> {
     let runtime = runtime(&admin_runtime()?, name);
     vendetta_protocol::private_state_directory(&runtime)?;
     // Their own `vendetta`, so their config's plugins register its commands.
-    let mut child = std::process::Command::new(std::env::current_exe()?);
+    let mut child = vendetta_instance::command(std::env::current_exe()?);
     child
         .args(command)
         // Podman reads its own configuration from the admin's folders.
         .env(
             ADMIN_CONFIG_HOME,
-            std::env::var_os("XDG_CONFIG_HOME").unwrap_or_default(),
+            vendetta_instance::var_os("XDG_CONFIG_HOME").unwrap_or_default(),
         )
         .env("XDG_STATE_HOME", state_home(&root))
         .env("XDG_CONFIG_HOME", config_home(&root))

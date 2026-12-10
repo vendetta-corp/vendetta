@@ -36,7 +36,7 @@ pub struct System {
 
 impl System {
     pub(crate) fn from_environment() -> Result<System> {
-        let bin = std::env::var_os("VENDETTA_INSTANCE_BIN").map(PathBuf::from);
+        let bin = vendetta_instance::var_os("VENDETTA_INSTANCE_BIN").map(PathBuf::from);
         ensure!(
             bin.as_ref().is_none_or(|bin| bin.is_absolute()),
             "VENDETTA_INSTANCE_BIN must be absolute"
@@ -56,14 +56,14 @@ impl System {
     fn command(&self, program: Program) -> Command {
         match program {
             Program::Systemctl => {
-                let mut command = Command::new(self.program("systemctl"));
+                let mut command = vendetta_instance::command(self.program("systemctl"));
                 command.arg("--user");
                 command
             }
-            Program::Vendetta => {
-                Command::new(std::env::current_exe().unwrap_or_else(|_| PathBuf::from("vendetta")))
-            }
-            Program::Podman(ref path) => Command::new(path),
+            Program::Vendetta => vendetta_instance::command(
+                std::env::current_exe().unwrap_or_else(|_| PathBuf::from("vendetta")),
+            ),
+            Program::Podman(ref path) => vendetta_instance::command(path),
         }
     }
 

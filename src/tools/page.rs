@@ -1082,7 +1082,7 @@ mod tests {
             vendetta_plugins::ui::forget(connection);
             let path = folder.join(format!("{name}.json"));
             let text = serde_json::to_string_pretty(&sample).unwrap() + "\n";
-            if std::env::var_os("VENDETTA_UPDATE_FIXTURES").is_some() {
+            if vendetta_instance::var_os("VENDETTA_UPDATE_FIXTURES").is_some() {
                 std::fs::create_dir_all(&folder).unwrap();
                 std::fs::write(&path, &text).unwrap();
             } else {

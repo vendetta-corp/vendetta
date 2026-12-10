@@ -399,7 +399,7 @@ fn subdir(given: Option<&str>) -> Result<Option<&str>> {
 
 /// Whether the remote answers from here, with the owner's own git.
 fn reachable(url: &str) -> Result<()> {
-    let mut command = std::process::Command::new("git");
+    let mut command = vendetta_instance::command("git");
     command
         .args(["ls-remote", "--heads", "--", url])
         .env("GIT_TERMINAL_PROMPT", "0")

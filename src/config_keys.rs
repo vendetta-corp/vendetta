@@ -202,7 +202,7 @@ mod tests {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/configuration-keys.md");
         let expected = reference();
-        if std::env::var_os("UPDATE_SCHEMA").is_some() {
+        if vendetta_instance::var_os("UPDATE_SCHEMA").is_some() {
             std::fs::write(&path, &expected).unwrap();
         }
         let current = std::fs::read_to_string(&path).unwrap_or_default();

@@ -302,7 +302,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) {
-        let status = std::process::Command::new("git")
+        let status = vendetta_instance::command("git")
             .args([
                 "-c",
                 "init.defaultBranch=main",

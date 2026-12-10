@@ -155,7 +155,7 @@ impl World {
 
 /// `debugfs`'s mode, owner, and group of `path` in the ext4 `image`.
 fn stat(image: &Path, path: &str) -> (u32, u32, u32) {
-    let output = std::process::Command::new("debugfs")
+    let output = vendetta_instance::command("debugfs")
         .args(["-R", &format!("stat {path}")])
         .arg(image)
         .output()
@@ -177,7 +177,7 @@ fn stat(image: &Path, path: &str) -> (u32, u32, u32) {
 }
 
 fn cat(image: &Path, path: &str) -> String {
-    let output = std::process::Command::new("debugfs")
+    let output = vendetta_instance::command("debugfs")
         .args(["-R", &format!("cat {path}")])
         .arg(image)
         .output()
@@ -306,7 +306,7 @@ fn volumes_and_home_disks_are_sparse_ext4_owned_by_the_user() {
     assert!(crate::allocated(&path).unwrap() < 64 << 20);
     assert_eq!(stat(&path, "/"), (0o755, 1000, 1000));
     // Its label is its serial, which the seed names.
-    let blkid = std::process::Command::new("debugfs")
+    let blkid = vendetta_instance::command("debugfs")
         .args(["-R", "stats"])
         .arg(&path)
         .output()

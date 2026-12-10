@@ -271,7 +271,7 @@ impl World {
 
     /// Runs tmux on the world's server.
     pub(crate) fn tmux_command(&self, args: &[&str]) -> anyhow::Result<String> {
-        let output = std::process::Command::new("tmux")
+        let output = vendetta_instance::command("tmux")
             .arg("-S")
             .arg(&self.socket)
             .args(args)
@@ -616,7 +616,7 @@ pub(crate) fn wait(what: &str, mut done: impl FnMut() -> bool) {
 /// its test, or after a minute.
 pub(crate) fn agent_main() {
     use std::io::{BufRead, Write};
-    let var = |name| std::env::var_os(name).map(PathBuf::from);
+    let var = |name| vendetta_instance::var_os(name).map(PathBuf::from);
     let (Some(dir), Some(native), Some(hooks)) =
         (var(AGENT_DIR), var(AGENT_NATIVE), var(AGENT_HOOKS))
     else {
@@ -628,12 +628,14 @@ pub(crate) fn agent_main() {
     let args = std::fs::read_to_string(dir.join(format!("args-{pid}"))).unwrap_or_default();
     let args: Vec<&str> = args.lines().collect();
     // A resume continues its conversation; else a new one.
-    let session = std::env::var(AGENT_SESSION).ok().unwrap_or_else(|| {
-        args.iter()
-            .position(|arg| *arg == "--resume")
-            .and_then(|at| args.get(at + 1))
-            .map_or_else(|| format!("fixture-{pid}"), |id| (*id).to_owned())
-    });
+    let session = vendetta_instance::var(AGENT_SESSION)
+        .ok()
+        .unwrap_or_else(|| {
+            args.iter()
+                .position(|arg| *arg == "--resume")
+                .and_then(|at| args.get(at + 1))
+                .map_or_else(|| format!("fixture-{pid}"), |id| (*id).to_owned())
+        });
     let path = native.join(format!(
         "{}-{pid}-{start}.sock",
         vendetta_layers_testing::fixture::ID

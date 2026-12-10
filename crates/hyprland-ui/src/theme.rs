@@ -20,9 +20,11 @@ const RELOAD_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Noctalia's colors and settings files.
 pub fn noctalia_files() -> (PathBuf, PathBuf) {
-    let noctalia = std::env::var_os("XDG_CONFIG_HOME")
+    let noctalia = vendetta_instance::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .or_else(|| {
+            vendetta_instance::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
+        })
         .unwrap_or_else(|| PathBuf::from(".config"))
         .join("noctalia");
     (noctalia.join("colors.json"), noctalia.join("settings.json"))

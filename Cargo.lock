@@ -4196,6 +4196,7 @@ dependencies = [
  "serde_json",
  "typeshare",
  "typeshare-core",
+ "vendetta-instance",
 ]
 
 [[package]]
@@ -4438,6 +4439,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "vendetta-instance",
 ]
 
 [[package]]
@@ -4676,6 +4678,7 @@ dependencies = [
  "tempfile",
  "vendetta-base",
  "vendetta-harness",
+ "vendetta-instance",
  "vendetta-omp-records",
  "vendetta-protocol",
 ]
@@ -4960,6 +4963,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "vendetta-instance",
 ]
 
 [[package]]
@@ -5239,6 +5243,7 @@ dependencies = [
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "unicode-width",
+ "vendetta-instance",
  "vendetta-kit",
  "vendetta-protocol",
  "vendetta-terminal",

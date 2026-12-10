@@ -441,7 +441,7 @@ pub fn validate(settings: &Settings) -> Result<()> {
 
 /// Whether this worker runs in a sandbox.
 pub fn inside() -> bool {
-    std::env::var_os(INSIDE_ENV).is_some()
+    vendetta_instance::var_os(INSIDE_ENV).is_some()
 }
 
 /// Refuses a host launch or session in a sandbox's folder: a clone there is
@@ -451,8 +451,8 @@ pub fn inside() -> bool {
 /// is let through: where the host's home is the image's (a host VM's
 /// `/home/agent`), the clone is bound under the sandbox's own state folder.
 pub fn refuse_clone(cwd: &str) -> Result<()> {
-    let own = std::env::var_os(INSIDE_ENV)
-        .and(std::env::var_os("VENDETTA_PROJECT_DIR"))
+    let own = vendetta_instance::var_os(INSIDE_ENV)
+        .and(vendetta_instance::var_os("VENDETTA_PROJECT_DIR"))
         .map(PathBuf::from);
     refuse_clone_on(cwd, &vendetta_protocol::state_directory(), own.as_deref())
 }

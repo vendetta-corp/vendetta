@@ -109,7 +109,7 @@ pub(crate) fn default_ref(common: &Path) -> Option<DefaultRef> {
 }
 
 fn git(common: &Path) -> Command {
-    let mut command = Command::new("git");
+    let mut command = vendetta_instance::command("git");
     command
         .arg("--git-dir")
         .arg(common)
@@ -244,7 +244,7 @@ mod tests {
     use super::*;
 
     fn git_in(dir: &Path, args: &[&str]) {
-        let output = Command::new("git")
+        let output = vendetta_instance::command("git")
             .args([
                 "-c",
                 "init.defaultBranch=main",

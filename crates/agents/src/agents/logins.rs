@@ -27,7 +27,7 @@ pub fn uses(provider: &str) -> Vec<LoginProvider> {
 fn in_sandbox(provider: LoginProvider) -> Login {
     let granted = match provider {
         LoginProvider::Claude => {
-            std::env::var("VENDETTA_CLAUDE_PROXY").unwrap_or_default() != "own"
+            vendetta_instance::var("VENDETTA_CLAUDE_PROXY").unwrap_or_default() != "own"
         }
         _ => vendetta_base::proxies::sandbox_granted(provider),
     };

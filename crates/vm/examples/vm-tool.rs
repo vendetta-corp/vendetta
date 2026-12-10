@@ -46,13 +46,14 @@ fn dial(text: &str) -> Result<Dial> {
 
 fn run() -> Result<i32> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let layout = Layout::new(std::env::var("VENDETTA_VMS_DIR").context("VENDETTA_VMS_DIR")?);
+    let layout =
+        Layout::new(vendetta_instance::var("VENDETTA_VMS_DIR").context("VENDETTA_VMS_DIR")?);
     let budget = Budget {
         total: settings::bytes(
-            &std::env::var("VENDETTA_VMS_BUDGET").unwrap_or_else(|_| "12G".into()),
+            &vendetta_instance::var("VENDETTA_VMS_BUDGET").unwrap_or_else(|_| "12G".into()),
         )?,
         min_free: settings::bytes(
-            &std::env::var("VENDETTA_VMS_MIN_FREE").unwrap_or_else(|_| "0".into()),
+            &vendetta_instance::var("VENDETTA_VMS_MIN_FREE").unwrap_or_else(|_| "0".into()),
         )?,
     };
     let words: Vec<&str> = args.iter().map(String::as_str).collect();

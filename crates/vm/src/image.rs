@@ -68,7 +68,7 @@ impl Images {
     /// `reference`'s id, labels, and size unpacked (0 when the runtime does
     /// not say); `None` when there is no such image.
     fn inspect(&self, reference: &str) -> Result<Option<(String, serde_json::Value, u64)>> {
-        let output = std::process::Command::new(&self.program)
+        let output = vendetta_instance::command(&self.program)
             .args(["image", "inspect", reference])
             .stdin(std::process::Stdio::null())
             .output()

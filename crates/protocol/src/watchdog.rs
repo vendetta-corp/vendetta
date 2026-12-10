@@ -122,7 +122,6 @@ fn monitor() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     #[test]
     fn only_watches_quiet_past_their_limit_are_hung() {
@@ -145,7 +144,7 @@ mod tests {
     #[test]
     #[ignore]
     fn hung_child() {
-        if std::env::var_os("VENDETTA_WATCHDOG_CHILD").is_none() {
+        if vendetta_instance::var_os("VENDETTA_WATCHDOG_CHILD").is_none() {
             return;
         }
         let beating = Heartbeat::new("beating", Duration::from_secs(60));
@@ -159,7 +158,7 @@ mod tests {
     #[test]
     fn a_hung_loop_exits_the_process() {
         let started = Instant::now();
-        let output = Command::new(std::env::current_exe().unwrap())
+        let output = vendetta_instance::command(std::env::current_exe().unwrap())
             .args([
                 "--exact",
                 "watchdog::tests::hung_child",

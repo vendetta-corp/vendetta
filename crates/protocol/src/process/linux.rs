@@ -633,7 +633,7 @@ mod tests {
         let mut table = super::super::Table::default();
         let first = read_table(&mut table, &[]);
         assert!(first.contains_key(&std::process::id()));
-        let mut child = std::process::Command::new("sleep")
+        let mut child = vendetta_instance::command("sleep")
             .arg("30")
             .spawn()
             .unwrap();
@@ -658,7 +658,7 @@ mod tests {
         // A shell is read each time, settled or not: it may exec an agent.
         let mut table = super::super::Table::default();
         read_table(&mut table, &[]);
-        let shell = std::process::Command::new("sh")
+        let shell = vendetta_instance::command("sh")
             .args(["-c", "sleep 0.2; exec sleep 30"])
             .spawn()
             .unwrap();
@@ -765,7 +765,7 @@ mod tests {
     #[test]
     #[ignore]
     fn non_dumpable_until_killed() {
-        if std::env::var_os("VENDETTA_TEST_NON_DUMPABLE").is_some() {
+        if vendetta_instance::var_os("VENDETTA_TEST_NON_DUMPABLE").is_some() {
             // SAFETY: PR_SET_DUMPABLE takes integer arguments and reads no memory.
             unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
             std::thread::sleep(Duration::from_secs(30));
@@ -774,7 +774,7 @@ mod tests {
 
     #[test]
     fn a_non_dumpable_process_shares_our_pid_namespace() {
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut child = vendetta_instance::command(std::env::current_exe().unwrap())
             .args([
                 "--exact",
                 "process::imp::tests::non_dumpable_until_killed",

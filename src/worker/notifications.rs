@@ -333,7 +333,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         Ok(server) => {
             server.offer_actions(crate::chooser::shortcut::actions(config_path.as_deref())?);
             // Project sandboxes: linked here, listed and reached through this socket.
-            if std::env::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_none() {
+            if vendetta_instance::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_none() {
                 vendetta_people::people::sandboxes::link::start(
                     config_path.clone(),
                     server.publisher(),
@@ -436,7 +436,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         vendetta_people::secrets::start(server.owner_alert(), config.tmux_socket())?;
         vendetta_agents::agents::annotations::publish_with(server.publisher());
         // The Secrets settings page; a sandbox's agents use their host's.
-        if std::env::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_none() {
+        if vendetta_instance::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_none() {
             let supervision = supervision.clone();
             let publish = server.publisher();
             vendetta_people::secrets::start_page(

@@ -248,7 +248,7 @@ fn kinds(alerts: Vec<Observed>) -> Vec<(String, u8)> {
 fn an_agent_exits_when_it_leaves_the_listing_and_its_process_is_gone() {
     vendetta_layers_testing::serve();
     let boot = vendetta_ui_common::process::boot_id();
-    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let mut child = vendetta_instance::command("true").spawn().unwrap();
     let dead = child.id();
     child.wait().unwrap();
     let gone = vendetta_protocol::process_key(boot, "fixture", dead, "1");
@@ -800,7 +800,7 @@ fn a_worker_whose_binary_an_install_replaced_says_so() {
     let install = tempfile::tempdir().unwrap();
     let binary = install.path().join("sleeper");
     std::fs::copy("/bin/sleep", &binary).unwrap();
-    let mut child = std::process::Command::new(&binary)
+    let mut child = vendetta_instance::command(&binary)
         .arg("30")
         .spawn()
         .unwrap();

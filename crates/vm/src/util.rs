@@ -7,7 +7,7 @@ use std::{
     io::Write,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 /// Runs `program args…`; its stdout, or an error with its stderr.
@@ -17,7 +17,7 @@ where
     S: AsRef<OsStr>,
 {
     let program = program.as_ref();
-    let mut command = Command::new(program);
+    let mut command = vendetta_instance::command(program);
     command.args(args).stdin(Stdio::null());
     let output = command
         .output()

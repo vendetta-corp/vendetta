@@ -161,7 +161,7 @@ pub fn exec(command: &Registered, globals: &[String], rest: &[String]) -> Result
         .argv
         .split_first()
         .context("The plugin's command is empty")?;
-    let error = std::process::Command::new(program)
+    let error = vendetta_instance::command(program)
         .args(leading)
         .args(globals)
         .args(rest)

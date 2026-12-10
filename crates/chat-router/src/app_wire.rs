@@ -72,7 +72,7 @@ pub fn checkout_from_entry(entry: &serde_json::Value) -> Option<TopicCheckout> {
 
 /// `path` with this host's home folder written `~`.
 pub fn home_short(path: &str) -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = vendetta_instance::var("HOME").unwrap_or_default();
     home_short_in(path, home.trim_end_matches('/'))
 }
 

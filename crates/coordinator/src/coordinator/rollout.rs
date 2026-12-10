@@ -553,7 +553,7 @@ fn restart_self() -> anyhow::Error {
         Ok(layout) => layout.bin.join("vendetta"),
         Err(error) => return error,
     };
-    std::process::Command::new(vendetta)
+    vendetta_instance::command(vendetta)
         .args(std::env::args_os().skip(1))
         .exec()
         .into()

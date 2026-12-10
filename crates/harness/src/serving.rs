@@ -413,7 +413,7 @@ mod tests {
     mod live {
         use super::super::*;
         use std::io::{BufRead, BufReader};
-        use std::process::{Child, Command, Stdio};
+        use std::process::{Child, Stdio};
 
         /// The listener at the bottom of a chain of `depth` Python processes: each
         /// runs the next as its child, the last binds `socket` and prints "ready".
@@ -433,7 +433,7 @@ time.sleep(30)
         /// A shell running `command` as its child, not exec'd, once the chain under
         /// it printed that it is ready.
         fn shell(command: &str) -> Child {
-            let mut child = Command::new("sh")
+            let mut child = vendetta_instance::command("sh")
                 .arg("-c")
                 .arg(format!("{command}; true"))
                 .stdout(Stdio::piped())
@@ -457,7 +457,10 @@ time.sleep(30)
                 all.extend(below);
             }
             for pid in all {
-                let _ = Command::new("kill").arg("-9").arg(pid.to_string()).status();
+                let _ = vendetta_instance::command("kill")
+                    .arg("-9")
+                    .arg(pid.to_string())
+                    .status();
             }
             let _ = child.kill();
             let _ = child.wait();

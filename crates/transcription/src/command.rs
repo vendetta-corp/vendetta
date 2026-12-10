@@ -62,7 +62,7 @@ impl Segmented for Command {
         crate::check_running(stop, deadline)?;
         let wav = wav.to_vec();
         let argv = &self.settings.command;
-        let mut command = std::process::Command::new(&argv[0]);
+        let mut command = vendetta_instance::command(&argv[0]);
         command
             .args(&argv[1..])
             .stdin(Stdio::piped())

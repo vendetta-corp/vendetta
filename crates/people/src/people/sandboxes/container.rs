@@ -177,7 +177,7 @@ pub fn resolve(
         disk,
     } = placement;
     ensure!(
-        std::env::var_os(super::INSIDE_ENV).is_none(),
+        vendetta_instance::var_os(super::INSIDE_ENV).is_none(),
         "sandbox_unsupported: a sandbox has no sandbox projects of its own"
     );
     let home = home()?;

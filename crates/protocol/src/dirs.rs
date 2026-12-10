@@ -22,10 +22,12 @@ pub fn var_os(name: &str) -> Option<OsString> {
     if let Some(own) = vendetta_instance::own_var(name) {
         return own;
     }
-    if isolated::here() && std::env::var_os(TEST_DIRS_ENV).is_none_or(|value| value != "inherit") {
+    if isolated::here()
+        && vendetta_instance::var_os(TEST_DIRS_ENV).is_none_or(|value| value != "inherit")
+    {
         return isolated::var_os(name);
     }
-    std::env::var_os(name)
+    vendetta_instance::var_os(name)
 }
 
 mod isolated {
@@ -75,7 +77,7 @@ mod isolated {
             "XDG_DATA_HOME" => "data",
             // The user's chosen config file is theirs, never a test's.
             "VENDETTA_CONFIG" => return None,
-            other => return std::env::var_os(other),
+            other => return vendetta_instance::var_os(other),
         };
         Some(root().join(folder).into_os_string())
     }
@@ -92,7 +94,7 @@ mod tests {
             "{:?} is no test executable",
             std::env::current_exe()
         );
-        let home = std::env::var_os("HOME").unwrap_or_default();
+        let home = vendetta_instance::var_os("HOME").unwrap_or_default();
         for name in [
             "HOME",
             "XDG_STATE_HOME",

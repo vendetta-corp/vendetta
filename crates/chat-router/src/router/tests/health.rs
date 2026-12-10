@@ -47,7 +47,7 @@ fn one_conversation_that_cannot_reconcile_is_troubled_until_it_can_and_messaging
 #[test]
 #[ignore]
 fn a_person_s_state_validates_as_the_app_loads_it() {
-    let Some(path) = std::env::var_os("VENDETTA_CHECK_STATE") else {
+    let Some(path) = vendetta_instance::var_os("VENDETTA_CHECK_STATE") else {
         return;
     };
     let read = || -> State { serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap() };

@@ -221,7 +221,7 @@ fn lifecycle_events_tell_of_this_sandboxes_agents_starting_and_exiting() {
     };
     let own = std::process::id();
     let start = vendetta_protocol::process::process_start(own);
-    let mut child = std::process::Command::new("sleep")
+    let mut child = vendetta_instance::command("sleep")
         .arg("30")
         .spawn()
         .unwrap();
@@ -1005,7 +1005,7 @@ const SECRETS_CLIENT: &str = "VENDETTA_TEST_SECRETS_CLIENT";
 #[test]
 fn a_refused_read_of_the_secrets_page_is_answered_and_the_connection_serves_on() {
     vendetta_layers_testing::serve();
-    if let Some(path) = std::env::var_os(SECRETS_CLIENT) {
+    if let Some(path) = vendetta_instance::var_os(SECRETS_CLIENT) {
         let client = Client::connect(Path::new(&path), "test").unwrap();
         let error = client
             .call("ui_page", json!({"plugin": "vendetta", "page": "secrets"}))
@@ -1024,7 +1024,7 @@ fn a_refused_read_of_the_secrets_page_is_answered_and_the_connection_serves_on()
     // terminal outside any pane is the owner, as `cargo test` in a terminal of the owner's
     // (or a CI runner's) would be; this server has no host, so none is shown there either.
     // Run by an agent, it runs under that agent. Never whom `secret_audit` serves.
-    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    let mut command = vendetta_instance::command(std::env::current_exe().unwrap());
     command
         .args([
             "--exact",

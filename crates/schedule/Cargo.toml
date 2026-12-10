@@ -6,6 +6,7 @@ description = "Schedules and their timing, as the scheduler keeps them and its c
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-instance = { path = "../instance" }
 anyhow.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true

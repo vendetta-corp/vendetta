@@ -182,7 +182,7 @@ fn app(words: &[&str]) -> Result<()> {
     // The pairing argv ends with its own command: the plugin's argv and config before it.
     argv.pop();
     let (program, arguments) = argv.split_first().context("An empty plugin command")?;
-    let status = std::process::Command::new(program)
+    let status = vendetta_instance::command(program)
         .args(arguments)
         .args(words)
         .envs(env())

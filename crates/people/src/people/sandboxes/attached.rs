@@ -36,7 +36,7 @@ fn own(context: &Sandboxes, name: &str) -> Result<Sandbox> {
 /// The host's side of an attached sandbox's calls.
 pub fn serve(config: Option<PathBuf>, command: AttachedCommand) -> Result<()> {
     ensure!(
-        std::env::var_os(super::INSIDE_ENV).is_none(),
+        vendetta_instance::var_os(super::INSIDE_ENV).is_none(),
         "sandbox_unsupported: a sandbox has no sandboxes of its own"
     );
     let context = Sandboxes::load(config)?;
@@ -139,7 +139,7 @@ pub fn serve(config: Option<PathBuf>, command: AttachedCommand) -> Result<()> {
             )?;
             let (program, arguments) = argv.split_first().context("An empty command")?;
             use std::os::unix::process::CommandExt;
-            let error = std::process::Command::new(program).args(arguments).exec();
+            let error = vendetta_instance::command(program).args(arguments).exec();
             bail!("Running {program}: {error}")
         }
     }

@@ -204,7 +204,7 @@ pub fn command(config: Option<std::path::PathBuf>, command: Command) -> Result<(
         Command::Update { name, at } => job("host_update", json!({"name": name}), at.as_deref()),
         Command::Shell { name, command } => {
             let argv = super::shell_argv(config, &name, command)?;
-            let status = std::process::Command::new(&argv[0])
+            let status = vendetta_instance::command(&argv[0])
                 .args(&argv[1..])
                 .status()
                 .with_context(|| format!("Run {}", argv[0]))?;

@@ -152,7 +152,7 @@ const STARTING_POLL: Duration = Duration::from_millis(250);
 
 /// How long a recording waits for a starting speech plugin to answer.
 fn starting_wait() -> Duration {
-    std::env::var("VENDETTA_TEST_SPEECH_STARTING_MS")
+    vendetta_instance::var("VENDETTA_TEST_SPEECH_STARTING_MS")
         .ok()
         .and_then(|millis| millis.parse().ok())
         .map_or(Duration::from_secs(30), Duration::from_millis)

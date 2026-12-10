@@ -28,7 +28,7 @@ pub use transport::*;
 /// tests set; `real` otherwise.
 /// `VENDETTA_TEST_{name}_MS` in a test, else `real`.
 pub fn timer(name: &str, real: std::time::Duration) -> std::time::Duration {
-    std::env::var(format!("VENDETTA_TEST_{name}_MS"))
+    vendetta_instance::var(format!("VENDETTA_TEST_{name}_MS"))
         .ok()
         .and_then(|millis| millis.parse::<u64>().ok())
         .map_or(real, std::time::Duration::from_millis)

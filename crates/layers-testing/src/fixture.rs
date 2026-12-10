@@ -132,7 +132,7 @@ impl Plugin for Fixture {
 
     fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
         let mut roots = Vec::new();
-        if let Some(root) = std::env::var_os("FIXTURE_AGENT_DIR").map(PathBuf::from) {
+        if let Some(root) = vendetta_instance::var_os("FIXTURE_AGENT_DIR").map(PathBuf::from) {
             roots.push(root.join("sessions"));
         }
         if let Some(home) = home {

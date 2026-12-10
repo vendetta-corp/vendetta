@@ -318,7 +318,7 @@ fn identity() -> Option<(String, String)> {
         return None;
     }
     let read = |key: &str| {
-        let output = std::process::Command::new("git")
+        let output = vendetta_instance::command("git")
             .args(["config", "--global", "--get", key])
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -406,7 +406,7 @@ pub(super) fn include_in_git(state: &Path) -> Result<()> {
     }
     let include = state.join("providers").join(GITCONFIG);
     let include = include.to_str().context("The state folder is not UTF-8")?;
-    let listed = std::process::Command::new("git")
+    let listed = vendetta_instance::command("git")
         .args(["config", "--show-scope", "--get-all", "include.path"])
         .current_dir("/")
         .stdin(std::process::Stdio::null())
@@ -418,8 +418,8 @@ pub(super) fn include_in_git(state: &Path) -> Result<()> {
     // git reads the process's own variables, never the isolated ones.
     if let Some(reason) = not_own_global_config(
         state,
-        std::env::var_os("HOME").as_deref(),
-        std::env::var_os("GIT_CONFIG_GLOBAL").as_deref(),
+        vendetta_instance::var_os("HOME").as_deref(),
+        vendetta_instance::var_os("GIT_CONFIG_GLOBAL").as_deref(),
     ) {
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| {
@@ -430,7 +430,7 @@ pub(super) fn include_in_git(state: &Path) -> Result<()> {
         });
         return Ok(());
     }
-    let added = std::process::Command::new("git")
+    let added = vendetta_instance::command("git")
         .args(["config", "--global", "--add", "include.path", include])
         .stdin(std::process::Stdio::null())
         .output()

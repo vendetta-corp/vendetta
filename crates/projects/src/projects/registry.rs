@@ -1331,7 +1331,7 @@ mod tests {
     use super::*;
 
     fn git(dir: &Path, args: &[&str]) {
-        let output = std::process::Command::new("git")
+        let output = vendetta_instance::command("git")
             .args([
                 "-c",
                 "init.defaultBranch=main",

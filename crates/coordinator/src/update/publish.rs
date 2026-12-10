@@ -70,7 +70,7 @@ pub(super) fn publish(to: &Path, revision: Option<String>) -> Result<PathBuf> {
         let list = staging.join("files.txt");
         std::fs::write(&list, listed.join("\n") + "\n")?;
         let archive = staging.join(ARCHIVE);
-        let status = std::process::Command::new("tar")
+        let status = vendetta_instance::command("tar")
             .arg("-czf")
             .arg(&archive)
             .arg("-C")
@@ -123,7 +123,7 @@ pub(super) fn publish(to: &Path, revision: Option<String>) -> Result<PathBuf> {
 
 /// What the installed `vendetta` is, as it says itself.
 fn describe(vendetta: &Path) -> Result<BuildInfo> {
-    let output = std::process::Command::new(vendetta)
+    let output = vendetta_instance::command(vendetta)
         .args(["release", "describe"])
         .stdin(std::process::Stdio::null())
         .output()

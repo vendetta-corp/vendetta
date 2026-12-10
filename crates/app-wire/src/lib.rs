@@ -3876,7 +3876,7 @@ mod tests {
                 format!("{HEADER}{}", generate(&mut swift)),
             ),
         ];
-        let update = std::env::var_os("UPDATE_WIRE").is_some();
+        let update = vendetta_instance::var_os("UPDATE_WIRE").is_some();
         for (path, expected) in outputs {
             if update {
                 std::fs::write(&path, &expected).unwrap();

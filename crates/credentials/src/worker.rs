@@ -42,7 +42,7 @@ pub(crate) fn secret_config(
     stop: &AtomicBool,
     deadline: Instant,
 ) -> Result<String> {
-    let path = std::env::var_os(SOCKET_ENV).ok_or_else(|| {
+    let path = vendetta_instance::var_os(SOCKET_ENV).ok_or_else(|| {
         anyhow!(
             "A {{ secret }} credential is read through the Vendetta worker, which runs this plugin"
         )

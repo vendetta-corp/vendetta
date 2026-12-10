@@ -796,7 +796,7 @@ fn detached(path: &Path, arguments: &[&str]) {
                 .open(directory().join("update.log"))?
         };
         let mut command = if systemd_user() {
-            let mut command = std::process::Command::new("systemd-run");
+            let mut command = vendetta_instance::command("systemd-run");
             // The worker it restarts stays when the update ends.
             command.args([
                 "--user",
@@ -822,7 +822,7 @@ fn detached(path: &Path, arguments: &[&str]) {
             command
         } else {
             use std::os::unix::process::CommandExt;
-            let mut command = std::process::Command::new(&vendetta);
+            let mut command = vendetta_instance::command(&vendetta);
             command.process_group(0);
             command
         };
@@ -844,7 +844,7 @@ fn detached(path: &Path, arguments: &[&str]) {
 
 fn systemd_user() -> bool {
     !cfg!(target_os = "macos")
-        && std::process::Command::new("systemctl")
+        && vendetta_instance::command("systemctl")
             .args(["--user", "show-environment"])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())

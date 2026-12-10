@@ -52,7 +52,7 @@ pub fn load(path: &Path) -> Option<Connection> {
 /// compositor restart, so the live one is found and handed only to the
 /// panel's own programs.
 pub fn check() -> Result<Connection> {
-    let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
+    let display = vendetta_instance::var("WAYLAND_DISPLAY").unwrap_or_default();
     ensure!(
         !display.is_empty(),
         "The rectangular HUD requires a local Hyprland desktop and Kitty's panel kitten"
@@ -60,7 +60,7 @@ pub fn check() -> Result<Connection> {
     let connection = crate::hyprland::connection()?;
     crate::hyprland::query_at::<serde_json::Value>(&connection, "monitors")?;
     ensure!(
-        Command::new("kitten")
+        vendetta_instance::command("kitten")
             .args(["panel", "--help"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())

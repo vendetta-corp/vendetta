@@ -148,7 +148,7 @@ fn command(argv: &[OsString]) -> Result<Command> {
     // `/proc/self/exe` is the worker's own image, so a newer install's
     // binary is never mixed into a run of this one.
     let (program, arguments) = argv.split_first().context("No program")?;
-    let mut command = Command::new(program);
+    let mut command = vendetta_instance::command(program);
     command
         .args(arguments)
         .stdin(Stdio::null())

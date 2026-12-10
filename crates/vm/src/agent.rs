@@ -12,7 +12,7 @@ use std::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::{net::UnixStream, process::CommandExt},
     },
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -155,7 +155,7 @@ impl Agent {
             bail!("no command");
         };
         let user = user(hello.user.as_deref().unwrap_or("root"))?;
-        let mut command = Command::new(program);
+        let mut command = vendetta_instance::command(program);
         command.args(&hello.command[1..]).env_clear();
         command.env("PATH", DEFAULT_PATH);
         for (key, value) in &self.env {

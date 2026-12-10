@@ -38,7 +38,7 @@ const RELOAD_TEST_ENV: &str = "VENDETTA_TEST_GIT_RELOAD_SECONDS";
 fn reload_refused() -> Duration {
     static RELOAD: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
     *RELOAD.get_or_init(|| {
-        std::env::var(RELOAD_TEST_ENV)
+        vendetta_instance::var(RELOAD_TEST_ENV)
             .ok()
             .and_then(|seconds| seconds.parse().ok())
             .map_or(RELOAD_REFUSED, Duration::from_secs)
@@ -108,7 +108,8 @@ fn environment(configured: &BTreeMap<String, String>) -> Vec<(String, String)> {
     // SAFETY: getuid has no failure mode.
     let uid = unsafe { libc::getuid() };
     let runtime = format!("/run/user/{uid}");
-    let named = |key: &str| configured.contains_key(key) || std::env::var_os(key).is_some();
+    let named =
+        |key: &str| configured.contains_key(key) || vendetta_instance::var_os(key).is_some();
     if !named("DBUS_SESSION_BUS_ADDRESS") {
         use std::os::unix::fs::{FileTypeExt, MetadataExt};
         let bus = format!("{runtime}/bus");

@@ -346,7 +346,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../docs/schema/app.schema.json");
         let expected = text(&document(), EXPAND);
-        if std::env::var_os("UPDATE_SCHEMA").is_some() {
+        if vendetta_instance::var_os("UPDATE_SCHEMA").is_some() {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, &expected).unwrap();
         }
