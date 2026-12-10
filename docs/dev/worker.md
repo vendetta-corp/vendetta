@@ -51,7 +51,7 @@ section must add it there.
 
 Config reload: `worker::notifications::tests` applies edits to a real plugin supervisor (off and
 on, one table changed, an invalid edit, a socket change) and asks a reload as the CLI does;
-`config_reload::tests` has the watcher's bursts. `tests/config_reload.py` (nightly) restarts an
+`config_reload::tests`, the watcher's bursts. `tests/config_reload.py` (nightly) restarts an
 owned worker in place for a socket change.
 
 Services, `raise_event`, and plugin schedules through the worker's socket are
@@ -59,22 +59,22 @@ Services, `raise_event`, and plugin schedules through the worker's socket are
 checking callers, a 16 MiB payload, timeouts and cancellation never resent, the raised event, and the
 plugin's end.
 
-ntfy or alert delivery changes also run `python3 tests/ntfy.py`, which has an owned worker supervise
-the real plugin against a loopback stand-in ntfy server: a post arrives with its token, a failing
+ntfy or alert delivery changes also run `python3 tests/ntfy.py`: an owned worker supervises
+the real plugin against a loopback stand-in ntfy server; a post arrives with its token, a failing
 server fails `vendetta notify test`, and no token in any log. Desktop alert changes run
-`python3 tests/desktop_alerts.py`: a stand-in `notify-send` on PATH that succeeds, fails, or hangs.
+`python3 tests/desktop_alerts.py` (a stand-in `notify-send` that succeeds, fails, or hangs).
 Personal Hub changes also run `python3 tests/tmux_hub.py`, which has an owned worker supervise the real
 plugin on a stand-in hub executable and checks only the configured Master's descendants reach its
 service, `python3 tests/hub_poll.py`, which checks quiet passes leave the hub unread while a scheduled
 reminder still runs on its second, and `cargo test -p vendetta-personal-hub` for its reminders' reconciliation.
 
 Plugin UI or dashboard plugin changes also run `python3 tests/plugin_ui.py`, which has an owned
-worker run the real messaging and dashboard plugins and a scripted one, and a paired device follow a
+worker run the real messaging, dashboard, and a scripted plugin, and a paired device follow a
 fixture agent's card between lanes by patch, run a chat menu action, and see a plugin's end close its page.
 
-Owner check changes also run `python3 tests/owner_check.py`, which has an owned worker on an
-owned tmux server refuse a probe in a detached window, under `run-shell -b`, and double-forked,
-with why, and grant one in a shown window, a popup over an attached client, and a hidden one once
+Owner check changes also run `python3 tests/owner_check.py`: an owned worker on an
+owned tmux server refuses a probe in a detached window, under `run-shell -b`, and double-forked,
+with why, and grants one in a shown window, a popup over an attached client, and a hidden one once
 shown; and `python3 tests/project_file.py`. A test run with no terminal, as by an agent, gets
 one from `owned_worker` (a pty it holds), so its own calls are the owner's; one that acts as the
 owner from a chooser or shell in a window attaches a client to its session first
@@ -84,7 +84,7 @@ Supervision's rules (trust, backoff, reload, roles) are `vendetta-plugins`' and
 `control::server::tests`' unit tests; `tests/plugin_supervision.py` (nightly) supervises the real
 `vendetta-app` and `vendetta-telegram` binaries and the example in `docs/plugins.md` on owned state.
 
-Performance changes to the worker or messaging compare `python3 tests/server_bench.py` before and
+Worker or messaging performance changes compare `python3 tests/server_bench.py` before and
 after, under `tests/slot --integration`: control methods, transcription through the speech service,
 the app's pairing, snapshot and reconnects, and the worker tree's CPU, memory and launches while
 idle and while agents run, on owned state.
