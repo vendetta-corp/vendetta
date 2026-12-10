@@ -59,6 +59,7 @@ impl Worker {
         for (script, name, owner) in [
             ("launch-fixture", vendetta_layers_testing::fixture::ID, ""),
             ("launch-owner", "owner", " VENDETTA_WORLD_OWNER=1"),
+            ("launch-plugin", "plugin", " VENDETTA_WORLD_PLUGIN=scripted"),
         ] {
             let program = dir.join(name);
             std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &program).unwrap();
@@ -134,6 +135,39 @@ impl Worker {
             start: vendetta_protocol::process::process_start(pid),
             session: String::new(),
             dir: cwd,
+        }
+    }
+
+    /// The config table of `scripted`, a plugin this worker supervises
+    /// that calls as [`Self::plugin_call`] asks.
+    pub(crate) fn scripted_plugin(&self) -> String {
+        format!(
+            "[plugins.scripted]\ncommand = [{:?}]\n",
+            self.launcher(false).with_file_name("launch-plugin")
+        )
+    }
+
+    /// Has the scripted plugin call `method`, or with `None` end its
+    /// connection and open another; once it is connected.
+    pub(crate) fn plugin_call(&self, call: Option<(&str, Value)>) -> anyhow::Result<Value> {
+        let dir = self.agents_dir();
+        wait("the scripted plugin connects", || {
+            dir.join("plugin-ready").exists()
+        });
+        let answer = dir.join("plugin-called");
+        let _ = std::fs::remove_file(&answer);
+        let asked = match call {
+            Some((method, params)) => json!({"method": method, "params": params}),
+            None => json!({"close": true}),
+        };
+        let request = dir.join("plugin-call");
+        std::fs::write(request.with_extension("tmp"), asked.to_string()).unwrap();
+        std::fs::rename(request.with_extension("tmp"), request).unwrap();
+        wait("the scripted plugin answers", || answer.exists());
+        let answered: Value = serde_json::from_slice(&std::fs::read(&answer).unwrap()).unwrap();
+        match answered["error"].as_str() {
+            Some(error) => Err(anyhow::anyhow!("{error}")),
+            None => Ok(answered["result"].clone()),
         }
     }
 

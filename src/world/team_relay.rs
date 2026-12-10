@@ -29,6 +29,15 @@ impl Team {
     /// A worker with `toml` as its config, shortened relay timers, and an
     /// agent named for each of `names` in its `work` folder.
     pub(super) fn start(toml: &str, names: &[&str]) -> Self {
+        Self::placed(toml, names, |worker, _| worker.dir.join("work"))
+    }
+
+    /// As [`Self::start`], each agent in the folder `place` gives it.
+    pub(super) fn placed(
+        toml: &str,
+        names: &[&str],
+        place: impl Fn(&Worker, &str) -> PathBuf,
+    ) -> Self {
         // SAFETY: set before the worker starts any thread of this test process.
         unsafe {
             for (name, value) in [
@@ -42,14 +51,14 @@ impl Team {
             }
         }
         let worker = Worker::start("relay", toml);
-        let work = worker.dir.join("work");
-        std::fs::create_dir_all(&work).unwrap();
         let agents: HashMap<String, Agent> = names
             .iter()
             .map(|name| {
+                let folder = place(&worker, name);
+                std::fs::create_dir_all(&folder).unwrap();
                 (
                     name.to_string(),
-                    worker.start_agent(&work, &format!("relay-{name}")),
+                    worker.start_agent(&folder, &format!("relay-{name}")),
                 )
             })
             .collect();

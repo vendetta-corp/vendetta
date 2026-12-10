@@ -14,6 +14,7 @@ use std::{
 use vendetta_agents::agents::owner::{Gate, Owner};
 
 mod auto_delete;
+mod command_feed;
 mod control;
 pub(crate) mod coordinator;
 mod create_photos;
@@ -696,6 +697,8 @@ const AGENT_NATIVE: &str = "VENDETTA_WORLD_NATIVE";
 const AGENT_HOOKS: &str = "VENDETTA_WORLD_HOOKS";
 /// The worker's control socket it calls, when the test names one.
 const AGENT_CONTROL: &str = "VENDETTA_WORLD_CONTROL";
+/// Set: it is the plugin this names, which its worker supervises.
+const AGENT_PLUGIN: &str = "VENDETTA_WORLD_PLUGIN";
 /// Set: it is the owner at a terminal, calling the worker as told, not an agent.
 const AGENT_OWNER: &str = "VENDETTA_WORLD_OWNER";
 /// Its conversation, when not `fixture-PID`.
@@ -795,6 +798,10 @@ pub(crate) fn agent_main() {
         return;
     };
     let pid = std::process::id();
+    // A plugin its worker supervises: it only calls as the test asks.
+    if let Some(name) = vendetta_instance::var_os(AGENT_PLUGIN) {
+        plugin_main(&dir, name.to_str().unwrap());
+    }
     // The owner at a terminal of their own: it only calls, never reports.
     if vendetta_instance::var_os(AGENT_OWNER).is_some() {
         answer_calls(&dir, pid);
@@ -993,6 +1000,48 @@ fn answer_calls(dir: &Path, pid: u32) {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     });
+}
+
+/// A scripted plugin `name`: connected to its worker's control socket, it
+/// calls what each `plugin-call` file in `dir` asks, `{method, params}`, or
+/// with `{"close": true}` ends its connection and opens another; the answer
+/// in `plugin-called`. Ends when its supervisor closes its stdin.
+fn plugin_main(dir: &Path, name: &str) -> ! {
+    vendetta_instance::spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        std::process::exit(0);
+    });
+    let socket = PathBuf::from(vendetta_instance::var_os("VENDETTA_CONTROL_SOCKET").unwrap());
+    let connect = || {
+        let client = vendetta_protocol::Client::connect(&socket, name).unwrap();
+        client
+            .call("report_health", json!({"state": "running"}))
+            .unwrap();
+        client
+    };
+    let mut client = connect();
+    std::fs::write(dir.join("plugin-ready"), "").unwrap();
+    let (request, answer) = (dir.join("plugin-call"), dir.join("plugin-called"));
+    loop {
+        if let Ok(text) = std::fs::read_to_string(&request) {
+            let _ = std::fs::remove_file(&request);
+            let asked: Value = serde_json::from_str(&text).unwrap();
+            let written = if asked["close"] == true {
+                drop(client);
+                client = connect();
+                json!({"result": "closed"})
+            } else {
+                match client.call(asked["method"].as_str().unwrap(), asked["params"].clone()) {
+                    Ok(result) => json!({"result": result}),
+                    Err(error) => json!({"error": format!("{error:#}")}),
+                }
+            };
+            let partial = answer.with_extension("tmp");
+            std::fs::write(&partial, written.to_string()).unwrap();
+            std::fs::rename(partial, &answer).unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 /// Makes `folder`, private to this user.
