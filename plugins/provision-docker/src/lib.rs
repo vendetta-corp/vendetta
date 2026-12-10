@@ -138,6 +138,10 @@ fn null() -> Value {
     Value::Null
 }
 
+/// The Dockerfile's stages that hold the image's programs; a build names the
+/// context for each, so they are never compiled or cached as stages.
+const BINARY_STAGES: [&str; 3] = ["binaries", "guest-binaries", "host-binaries"];
+
 impl Runtime {
     pub fn command(&self, arguments: &[String]) -> Command {
         if let Some(ssh) = &self.ssh {
@@ -549,6 +553,14 @@ impl Runtime {
         ];
         for (name, value) in user.iter().chain(args) {
             arguments.extend(["--build-arg".into(), format!("{name}={value}")]);
+        }
+        // The context's programs stand in for the stages that compile them:
+        // read in place, with no layer of their own for the cache to reuse.
+        for stage in BINARY_STAGES {
+            arguments.extend([
+                "--build-context".into(),
+                format!("{stage}={}", context.display()),
+            ]);
         }
         arguments.push(context.display().to_string());
         arguments

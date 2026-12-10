@@ -717,6 +717,16 @@ fn bind(source: &Path, path: &str, read_only: bool) -> Bind {
     }
 }
 
+/// An owned test's `VENDETTA_TEST_*_MS` timers, for the sandbox's own worker
+/// to keep the test's windows; never set outside tests.
+fn test_timers(vars: impl Iterator<Item = (String, String)>) -> Vec<(String, String)> {
+    let mut timers: Vec<_> = vars
+        .filter(|(name, _)| name.starts_with("VENDETTA_TEST_") && name.ends_with("_MS"))
+        .collect();
+    timers.sort();
+    timers
+}
+
 /// A sandbox's container: no ports, no extra networks, no secrets in its
 /// environment.
 pub fn spec(sandbox: &Sandbox, image: &str, instance: &str) -> Spec {
@@ -742,6 +752,7 @@ pub fn spec(sandbox: &Sandbox, image: &str, instance: &str) -> Spec {
         ("VENDETTA_PROJECT_DIR".to_owned(), clone.clone()),
         (super::INSIDE_ENV.to_owned(), sandbox.name.clone()),
     ];
+    env.extend(test_timers(std::env::vars()));
     match &sandbox.claude_dir {
         Some(_) if !sandbox.own_claude => {}
         _ => {
@@ -945,7 +956,7 @@ mod tests {
         );
         assert_eq!(spec.workdir.display().to_string(), clone);
         assert_eq!(
-            spec.env,
+            spec.env[..2],
             [
                 ("VENDETTA_PROJECT_DIR".into(), clone),
                 ("VENDETTA_SANDBOX".into(), "groceries".into())
@@ -983,6 +994,24 @@ mod tests {
             !binds(&claude_only)
                 .iter()
                 .any(|(_, path, _)| path.contains("vendetta-git"))
+        );
+    }
+
+    #[test]
+    fn an_owned_tests_timers_reach_its_sandboxes_and_nothing_else_does() {
+        let vars = [
+            ("VENDETTA_TEST_ALERT_REPEAT_MS", "3000"),
+            ("VENDETTA_TEST_TMP", "/tmp/x"),
+            ("VENDETTA_STATE_DIR", "/state"),
+            ("VENDETTA_TEST_SANDBOX_BUSY_MS", "50"),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()));
+        assert_eq!(
+            super::test_timers(vars.into_iter()),
+            [
+                ("VENDETTA_TEST_ALERT_REPEAT_MS".into(), "3000".into()),
+                ("VENDETTA_TEST_SANDBOX_BUSY_MS".into(), "50".into()),
+            ]
         );
     }
 
