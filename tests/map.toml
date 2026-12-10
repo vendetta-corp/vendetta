@@ -1377,7 +1377,8 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/plugin_commands.py"
-note = "vendetta NAME runs plugins' commands: stdin, arguments, exit code, help, clashes, and vendetta tui in an owned session."
+tier = "nightly"
+note = "vendetta tui opens the chooser in an owned session, exec'd in place; plugin commands themselves are tests/plugin_commands.rs."
 paths = ["crates/plugins/src/commands.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "src/main.rs", "apps/tui/src/main.rs", "plugins/app/src/main.rs", "plugins/telegram/src/main.rs", "plugins/discord/src/main.rs", "crates/chat-router/src/plugin.rs", "docs/plugins.md"]
 before = ["itest"]
 
@@ -1992,12 +1993,10 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/secrets_fill.py",
 ]
 "crates/plugins/src/lib.rs" = [
-  "python3 tests/plugin_commands.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
 ]
 "crates/plugins/src/supervision.rs" = [
-  "python3 tests/plugin_commands.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
 ]
@@ -2256,7 +2255,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/claude_shared.py",
 ]
 "src/plugins.rs" = [
-  "python3 tests/plugin_commands.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
 ]
@@ -2379,12 +2377,10 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/held_restart.py",
 ]
 "src/plugins/page_letters.rs" = [
-  "python3 tests/plugin_commands.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
 ]
 "src/plugins/install/{cli.rs,first_party.rs,manifest.rs,mod.rs,page.rs}" = [
-  "python3 tests/plugin_commands.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
 ]

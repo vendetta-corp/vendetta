@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
-"""`vendetta NAME` runs the commands plugins register, on owned state only.
-
-A scripted plugin's command gets its stdin, its arguments after the global options,
-and passes its exit code back, with no worker running; `--help` reaches it; help lists
-it; a name built into vendetta is refused and reported. Then `vendetta tui` opens the
-chooser in an owned tmux session, as vendetta-tui itself, with no process between.
+"""`vendetta tui` opens the chooser in an owned tmux session, as vendetta-tui
+itself, with no process between. Plugin commands themselves: tests/plugin_commands.rs.
 """
 import json
 import os
@@ -54,34 +50,6 @@ def main():
             + owned_worker.tmux_table(socket)
             + f'[plugins.echo]\ncommand = {json.dumps([sys.executable, str(script)])}\n'
             '[[plugins.echo.commands]]\nname = "echo-in"\ndescription = "Says what it got"\nargs = ["cmd"]\n')
-
-        def vendetta(*args, **kwargs):
-            return subprocess.run([str(BINARY), *args], env=env, capture_output=True, text=True,
-                                  timeout=30, **kwargs)
-
-        # No worker runs: the command comes from the config on disk.
-        ran = vendetta('--config', str(config), 'echo-in', 'a b', '--flag', input='from stdin\n')
-        assert ran.returncode == 7, ran
-        said = json.loads(ran.stdout)
-        assert said == {'argv': ['--config', str(config), 'a b', '--flag'], 'stdin': 'from stdin\n'}, said
-        passed = vendetta('--config', str(config), 'echo-in', '--help', input='')
-        assert passed.returncode == 7 and json.loads(passed.stdout)['argv'][-1] == '--help', passed
-        listed = vendetta('--config', str(config), '--help')
-        assert listed.returncode == 0, listed
-        plugins = listed.stdout.split('Plugin commands:', 1)
-        assert len(plugins) == 2, listed.stdout
-        assert 'echo-in  Says what it got' in plugins[1] and 'tui ' in plugins[1], listed.stdout
-        assert vendetta('--config', str(config), 'missing').returncode == 2
-        print('PASS a plugin command gets stdin and its arguments and passes its exit code back, worker stopped')
-
-        # A built-in's name is never a plugin's; config check says so.
-        clash = temp / 'clash.toml'
-        clash.write_text(f'[plugins.echo]\ncommand = {json.dumps([sys.executable, str(script)])}\n'
-                         '[[plugins.echo.commands]]\nname = "agent"\ndescription = "Not this"\n')
-        checked = vendetta('--config', str(clash), 'config', 'check')
-        assert checked.returncode == 0 and 'agent is built into vendetta' in checked.stderr, checked
-        assert 'Not this' not in vendetta('--config', str(clash), '--help').stdout
-        print('PASS a built-in wins over a plugin command, and config check reports the clash')
 
         tmux = ['tmux', '-S', str(socket)]
         # Outside any repository, as the chooser lists a session by its git project otherwise.
