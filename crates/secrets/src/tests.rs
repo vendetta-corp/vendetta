@@ -1080,7 +1080,7 @@ fn a_waiting_call_gets_the_decision_and_no_notice() {
     let setup = Arc::new(setup());
     let waiter = {
         let setup = setup.clone();
-        std::thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             let long = Ask {
                 wait_ms: Some(5_000),
                 ..ask("test://Agents/GitHub PAT")
@@ -1254,7 +1254,7 @@ fn two_surfaces_deciding_one_card_leave_one_outcome() {
             .into_iter()
             .map(|allow| {
                 let (setup, id) = (setup.clone(), id.clone());
-                std::thread::spawn(move || {
+                vendetta_instance::spawn(move || {
                     setup.secrets.decide(
                         &Who::Owner,
                         &DecideArgs {
@@ -1316,7 +1316,7 @@ fn two_calls_at_once_read_a_once_grant_once() {
     let calls: Vec<_> = (0..2)
         .map(|_| {
             let (setup, id) = (setup.clone(), id.clone());
-            std::thread::spawn(move || {
+            vendetta_instance::spawn(move || {
                 let again = Ask {
                     request: Some(id),
                     ..ask("test://Agents/GitHub PAT")

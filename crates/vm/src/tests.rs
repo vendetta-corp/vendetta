@@ -423,7 +423,7 @@ fn me() -> String {
 
 fn agent() -> UnixStream {
     let (host, guest) = UnixStream::pair().unwrap();
-    std::thread::spawn(move || {
+    vendetta_instance::spawn(move || {
         Agent {
             token: "right".into(),
             env: vec![("FROM_IMAGE".into(), "yes".into())],

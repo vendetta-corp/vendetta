@@ -90,7 +90,7 @@ impl Server {
         let (sender, requests) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
-        let worker = thread::spawn(move || {
+        let worker = vendetta_instance::spawn(move || {
             while !stopping.load(Ordering::Relaxed) {
                 let (mut stream, _) = match listener.accept() {
                     Ok(connection) => connection,

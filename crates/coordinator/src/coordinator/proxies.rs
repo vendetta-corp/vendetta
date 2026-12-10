@@ -266,7 +266,9 @@ fn ask_all(
         let asked: Vec<_> = linked
             .iter()
             .map(|(id, _, link)| {
-                scope.spawn(move || (id.clone(), ask(link, method, params.clone())))
+                vendetta_instance::scoped(scope, move || {
+                    (id.clone(), ask(link, method, params.clone()))
+                })
             })
             .collect();
         asked
@@ -283,7 +285,7 @@ fn tell(coordinator: &Coordinator, id: &str, method: &'static str, part: Value) 
         return;
     };
     let id = id.to_owned();
-    let spawned = thread::Builder::new()
+    let spawned = vendetta_instance::Builder::new()
         .name("proxy report".into())
         .spawn(move || {
             if let Err(error) = ask(&link, method, part) {
@@ -443,7 +445,7 @@ pub fn serve(stream: UnixStream, plugin: &str, coordinator: &Arc<Coordinator>) -
                 let mut told = watched(coordinator);
                 let (connection, done) = (connection.clone(), done.clone());
                 let coordinator = Arc::downgrade(coordinator);
-                thread::Builder::new()
+                vendetta_instance::Builder::new()
                     .name("proxy targets".into())
                     .spawn(move || {
                         while !done.load(Ordering::Acquire) {

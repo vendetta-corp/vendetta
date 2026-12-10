@@ -6,6 +6,7 @@ description = "Desktop-neutral dictation: the microphone, one session, and the f
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-instance = { path = "../instance" }
 anyhow.workspace = true
 chrono.workspace = true
 libc.workspace = true

@@ -177,7 +177,7 @@ fn concurrent_startup_receipt_blocks_until_exact_ready_confirmation() {
     guard.record(&receipt).unwrap();
     let other_dir = dir.clone();
     assert!(
-        std::thread::spawn(move || Guard::at(other_dir).is_err())
+        vendetta_instance::spawn(move || Guard::at(other_dir).is_err())
             .join()
             .unwrap()
     );
@@ -451,7 +451,7 @@ fn a_start_waits_for_the_lock_and_still_never_replays() {
     // Released while it waits: taken.
     let waiter = {
         let dir = dir.clone();
-        std::thread::spawn(move || Guard::wait_at(dir, std::time::Duration::from_secs(10)))
+        vendetta_instance::spawn(move || Guard::wait_at(dir, std::time::Duration::from_secs(10)))
     };
     std::thread::sleep(std::time::Duration::from_millis(200));
     drop(held);

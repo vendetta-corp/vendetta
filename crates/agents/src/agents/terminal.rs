@@ -114,7 +114,7 @@ pub fn launch(
     let mut child = process
         .spawn()
         .with_context(|| format!("Start {}", terminal[0]))?;
-    std::thread::spawn(move || child.wait());
+    vendetta_instance::spawn(move || child.wait());
     Ok(token)
 }
 

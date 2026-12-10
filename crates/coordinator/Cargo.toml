@@ -6,6 +6,7 @@ description = "The coordinator layer of the vendetta binary: the coordinator tha
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-instance = { path = "../instance" }
 anyhow.workspace = true
 base64.workspace = true
 clap.workspace = true

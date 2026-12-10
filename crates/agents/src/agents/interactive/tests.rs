@@ -103,7 +103,7 @@ impl Fixture {
 
     fn serve_bytes(&self, responses: Vec<Vec<u8>>) -> JoinHandle<Vec<Value>> {
         let listener = self.listener.try_clone().unwrap();
-        thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             let mut requests = Vec::new();
             for response in responses {
                 let deadline = Instant::now() + TIMEOUT;
@@ -581,7 +581,7 @@ fn verifies_kernel_peer_pid_and_owner() {
 fn read_deadline_bounds_slow_partial_response() {
     let (mut reader, mut writer) = UnixStream::pair().unwrap();
     let deadline = Instant::now() + Duration::from_millis(30);
-    let sender = thread::spawn(move || {
+    let sender = vendetta_instance::spawn(move || {
         for _ in 0..20 {
             if writer.write_all(b" ").is_err() {
                 break;

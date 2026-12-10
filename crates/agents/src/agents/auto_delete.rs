@@ -683,7 +683,7 @@ pub fn tick(
 /// ephemeral conversations every minute while there are any, on its own
 /// watched thread.
 pub fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
-    std::thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("auto-delete".into())
         .spawn(move || {
             let heartbeat =

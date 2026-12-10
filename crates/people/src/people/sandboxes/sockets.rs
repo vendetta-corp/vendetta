@@ -187,7 +187,7 @@ impl Served {
             pipes: self.pipes.clone(),
             up: self.up.clone(),
         };
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name(format!("serve {name}"))
             .spawn(move || accepting.run())
             .context("Start a socket's thread")?;

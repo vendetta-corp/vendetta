@@ -207,44 +207,48 @@ pub fn run(
         });
     }
     let id = id.to_owned();
-    thread::Builder::new().name("job".into()).spawn(move || {
-        let tail = Arc::new(Mutex::new(String::new()));
-        let (mut child, readers) = match follow(&id, &mut command, &tail) {
-            Ok(started) => started,
-            Err(error) => return fail(&id, format!("{error:#}")),
-        };
-        let deadline = Instant::now() + limit;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break Some(status),
-                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(200)),
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break None;
+    vendetta_instance::Builder::new()
+        .name("job".into())
+        .spawn(move || {
+            let tail = Arc::new(Mutex::new(String::new()));
+            let (mut child, readers) = match follow(&id, &mut command, &tail) {
+                Ok(started) => started,
+                Err(error) => return fail(&id, format!("{error:#}")),
+            };
+            let deadline = Instant::now() + limit;
+            let status = loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => break Some(status),
+                    Ok(None) if Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(200))
+                    }
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break None;
+                    }
                 }
+            };
+            for reader in readers {
+                let _ = reader.join();
             }
-        };
-        for reader in readers {
-            let _ = reader.join();
-        }
-        let ok = status.is_some_and(|status| status.success());
-        let result = done(ok);
-        let output = tail.lock().unwrap().trim().to_owned();
-        update(&id, |job| {
-            if ok {
-                job.state = State::Done;
-                job.result = result;
-                job.step = job.steps.last().cloned();
-            } else {
-                job.state = State::Failed;
-                job.error = Some(match status {
-                    None => format!("Stopped after {} minutes\n{output}", limit.as_secs() / 60),
-                    Some(_) => output,
-                });
-            }
-        });
-    })?;
+            let ok = status.is_some_and(|status| status.success());
+            let result = done(ok);
+            let output = tail.lock().unwrap().trim().to_owned();
+            update(&id, |job| {
+                if ok {
+                    job.state = State::Done;
+                    job.result = result;
+                    job.step = job.steps.last().cloned();
+                } else {
+                    job.state = State::Failed;
+                    job.error = Some(match status {
+                        None => format!("Stopped after {} minutes\n{output}", limit.as_secs() / 60),
+                        Some(_) => output,
+                    });
+                }
+            });
+        })?;
     Ok(())
 }
 
@@ -258,7 +262,7 @@ fn follow(
     let stdout = child.stdout.take().context("No stdout")?;
     let stderr = child.stderr.take().context("No stderr")?;
     let (out_id, out_tail) = (id.to_owned(), tail.clone());
-    let out = thread::Builder::new()
+    let out = vendetta_instance::Builder::new()
         .name("job-out".into())
         .spawn(move || {
             for line in BufReader::new(stdout.take(64 << 20)).lines() {
@@ -271,7 +275,7 @@ fn follow(
             }
         })?;
     let err_tail = tail.clone();
-    let err = thread::Builder::new()
+    let err = vendetta_instance::Builder::new()
         .name("job-err".into())
         .spawn(move || {
             for line in BufReader::new(stderr.take(64 << 20)).lines() {

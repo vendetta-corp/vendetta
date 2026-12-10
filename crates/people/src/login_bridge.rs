@@ -115,7 +115,7 @@ fn start(kept: Option<Bridge>) -> Result<Bridge> {
             vendetta_base::proxies::AGY_SOCKET,
         ),
     ];
-    thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("login bridge".into())
         .spawn(move || accept(&listener, &keys))
         .context("Start the login bridge")?;
@@ -129,7 +129,7 @@ fn accept(listener: &TcpListener, keys: &[(String, &'static str); 2]) {
             continue;
         };
         let keys = keys.clone();
-        let _ = thread::Builder::new()
+        let _ = vendetta_instance::Builder::new()
             .name("login bridge conn".into())
             .spawn(move || {
                 if let Err(error) = serve(stream, &keys) {
@@ -212,7 +212,7 @@ fn serve(mut stream: TcpStream, keys: &[(String, &'static str); 2]) -> Result<()
     let mut to_proxy = upstream.try_clone()?;
     to_proxy.write_all(&head)?;
     let mut from_client = stream.try_clone()?;
-    let pump = thread::Builder::new()
+    let pump = vendetta_instance::Builder::new()
         .name("login bridge up".into())
         .spawn(move || {
             let _ = std::io::copy(&mut from_client, &mut to_proxy);

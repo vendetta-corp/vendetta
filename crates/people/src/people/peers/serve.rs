@@ -25,7 +25,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::Receiver,
     },
-    thread::{self, JoinHandle},
+    thread::JoinHandle,
 };
 use vendetta_protocol::rpc::people as wire;
 use vendetta_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
@@ -267,7 +267,7 @@ impl Listeners {
             let stop = Arc::new(AtomicBool::new(false));
             serving.insert(person.name.clone(), (path, stop.clone()));
             let (peers, live, name) = (peers.clone(), live.clone(), person.name.clone());
-            thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("peer-accept".into())
                 .spawn(move || accept(&peers, &live, listener, &name, &stop))?;
         }
@@ -296,7 +296,7 @@ fn accept(
             continue;
         }
         let (serving, counted, caller) = (peers.clone(), live.clone(), name.to_owned());
-        let spawned = thread::Builder::new()
+        let spawned = vendetta_instance::Builder::new()
             .name("peer-connection".into())
             .spawn(move || {
                 if let Err(error) = connection(&serving, stream, &caller) {
@@ -593,7 +593,7 @@ impl Session {
         let thread = {
             let (writer, stop, keys) = (writer.clone(), stop.clone(), self.process_keys.clone());
             let person = self.person.name.clone();
-            thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("peer-events".into())
                 .spawn(move || write_events(&events, &overflowed, &writer, &stop, &keys, &person))?
         };

@@ -114,12 +114,12 @@ These rules are the owner's: change them only when asked, and add new ones here.
 
 Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
-Team changes also run `python3 tests/teams.py`, which launches, briefs, assigns, and
-releases fixture agents through an owned worker on an owned tmux server, and
-`python3 tests/tmux_teams.py`, which checks the chooser nests, absorbs, and releases them.
-Changes to how an agent joins its team at creation also run `python3 tests/team_create.py`,
-which watches `agents` and `teams` events and listings from each create to the agent's
-first idle, with the team change held back (`VENDETTA_TEST_JOIN_HOLD_MS`), and fails if
+Teams are checked in process, on the gate, by `world::teams` (`cargo nextest run -p vendetta
+world::`): an owned worker and tmux server launch, brief, assign, release, mute, and delete
+fixture agents, nested teams too. `python3 tests/teams.py` (nightly) drives the same through
+the `vendetta agent` CLI, and `python3 tests/tmux_teams.py` which checks the chooser nests, absorbs, and releases them.
+`world::team_create` watches `agents` and `teams` events and listings from each create to the
+agent's first idle, with the team change held back (`VENDETTA_TEST_JOIN_HOLD_MS`), and fails if
 the agent ever lists without its manager or unmuted.
 Mute and manager relay changes also run `python3 tests/team_relay.py`, which has fixture
 members finish, ask, wait on approval, and exit, and checks their managers' notices and the

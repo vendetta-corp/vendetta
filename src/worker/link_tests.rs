@@ -5,7 +5,6 @@ use anyhow::anyhow;
 use serde_json::json;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::{Duration, Instant};
 use vendetta_base::link::{
     Link, drive,
@@ -45,7 +44,7 @@ fn exchange(queued: usize, size: usize, within: Duration) -> (usize, usize, Vec<
     };
     let server = {
         let (link, lines, got, errors) = end(Side::Listener, got[0].clone(), errors.clone());
-        thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             vendetta_coordinator::coordinator::serve::prepare(&stream).unwrap();
             let fd = std::os::fd::AsRawFd::as_raw_fd(&stream);
@@ -72,7 +71,7 @@ fn exchange(queued: usize, size: usize, within: Duration) -> (usize, usize, Vec<
     };
     let client = {
         let (link, lines, got, errors) = end(Side::Dialer, got[1].clone(), errors.clone());
-        thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             let stream = TcpStream::connect(address).unwrap();
             vendetta_coordinator::coordinator::serve::prepare(&stream).unwrap();
             let fd = std::os::fd::AsRawFd::as_raw_fd(&stream);

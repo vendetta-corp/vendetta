@@ -295,7 +295,7 @@ impl Server {
         vendetta_people::people::sandboxes::host_calls::install(server.publisher());
         // `hello` answers with this executable's hash: read it now, off any
         // connection's first call.
-        std::thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("build-hash".into())
             .spawn(|| {
                 vendetta_people::people::sharing::build();
@@ -333,7 +333,7 @@ impl Server {
                 supervision.clone(),
                 stop.clone(),
             );
-            thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("coordinator-connection".into())
                 .spawn(move || {
                     if let Err(error) = serve_as(
@@ -536,7 +536,7 @@ impl Server {
         let connections = Connections::default();
         let publisher = {
             let (stop, hub, tmux_socket) = (stop.clone(), hub.clone(), tmux_socket.clone());
-            thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("control-events".into())
                 .spawn(move || publish_loop(&tmux_socket, &hub, &stop))?
         };
@@ -544,14 +544,14 @@ impl Server {
         // loop never waits on.
         let fates = {
             let (stop, hub) = (stop.clone(), hub.clone());
-            thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("harness-fates".into())
                 .spawn(move || fates_loop(&hub, &stop))?
         };
         let acceptor = {
             let (stop, connections, hub) = (stop.clone(), connections.clone(), hub.clone());
             let (tmux_socket, supervision) = (tmux_socket.clone(), supervision.clone());
-            thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("control-accept".into())
                 .spawn(move || {
                     accept_loop(
@@ -633,7 +633,7 @@ fn accept_loop(
             supervision.clone(),
             stop.clone(),
         );
-        if let Ok(thread) = thread::Builder::new()
+        if let Ok(thread) = vendetta_instance::Builder::new()
             .name("control-connection".into())
             .spawn(move || {
                 // A connection the worker ends on purpose says why in its log;
@@ -2793,7 +2793,7 @@ fn subscribe_events(
         key
     };
     let writer = writer.clone();
-    let thread = thread::Builder::new()
+    let thread = vendetta_instance::Builder::new()
         .name("control-subscriber".into())
         .spawn(move || write_events(&events, &writer, &overflowed))?;
     Ok((key, thread))

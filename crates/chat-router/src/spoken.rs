@@ -9,7 +9,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
-    thread,
     time::{Duration, Instant},
 };
 
@@ -159,7 +158,7 @@ impl Job {
             }
             // Each call opens its own connection to the worker; a cancelled
             // send ends its calls at their next check.
-            thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("spoken-transcription".into())
                 .spawn(move || {
                     loop {
@@ -272,7 +271,7 @@ mod tests {
             let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
             self.most.fetch_max(now, Ordering::SeqCst);
             while !self.gate.load(Ordering::SeqCst) && !stop.load(Ordering::SeqCst) {
-                thread::sleep(Duration::from_millis(2));
+                std::thread::sleep(Duration::from_millis(2));
             }
             self.running.fetch_sub(1, Ordering::SeqCst);
             Ok("heard".into())
@@ -313,9 +312,9 @@ mod tests {
         let started = Instant::now();
         while counting.running.load(Ordering::SeqCst) < AT_ONCE {
             assert!(started.elapsed() < Duration::from_secs(30));
-            thread::sleep(Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(2));
         }
-        thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(100));
         assert_eq!(counting.most.load(Ordering::SeqCst), AT_ONCE);
         counting.gate.store(true, Ordering::SeqCst);
         for job in &mut jobs {
@@ -334,7 +333,7 @@ mod tests {
                     Some(Outcome::Failed(why)) => panic!("{why}"),
                     None => {
                         assert!(started.elapsed() < Duration::from_secs(30));
-                        thread::sleep(Duration::from_millis(2));
+                        std::thread::sleep(Duration::from_millis(2));
                     }
                 }
             }

@@ -104,7 +104,7 @@ fn asked(slot: &str, payload: Value) -> Value {
         Plan::Kept(value) => value,
         Plan::Refresh(value) => {
             let asking = slot.to_owned();
-            let spawned = std::thread::Builder::new()
+            let spawned = vendetta_instance::Builder::new()
                 .name("workflows-host".into())
                 .spawn(move || keep(&asking, ask_host(payload)));
             if spawned.is_err() {

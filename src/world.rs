@@ -18,6 +18,8 @@ mod control;
 mod create_photos;
 mod ephemeral;
 mod plain_terminal;
+mod team_create;
+mod teams;
 mod tests;
 
 /// A fixture agent: a real process named as the fixture harness detects it.
@@ -65,6 +67,31 @@ impl Agent {
             })
     }
 
+    /// The arguments it was started with.
+    pub(crate) fn args(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join(format!("args-{}", self.pid)))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// What it took, as one text.
+    pub(crate) fn typed(&self) -> String {
+        self.received().join("\n")
+    }
+
+    /// Its conversation key.
+    pub(crate) fn key(&self) -> String {
+        vendetta_protocol::conversation_key(
+            "",
+            vendetta_layers_testing::fixture::ID,
+            0,
+            "",
+            &self.session,
+        )
+    }
+
     pub(crate) fn alive(&self) -> bool {
         vendetta_protocol::process::process_start(self.pid) == self.start
             && vendetta_protocol::process::info(self.pid)
@@ -86,6 +113,7 @@ pub(crate) struct World {
     /// The owned tmux server's socket, or a path no server listens on.
     pub(crate) socket: PathBuf,
     tmux: bool,
+    server: std::cell::OnceCell<crate::control::server::Server>,
 }
 
 impl Drop for World {
@@ -155,6 +183,7 @@ impl World {
             terminals,
             socket,
             tmux,
+            server: Default::default(),
         };
         if tmux {
             world
@@ -175,6 +204,69 @@ impl World {
         }
         world.configure("");
         world
+    }
+
+    /// A connection to the worker's control socket subscribed to `topics`;
+    /// the socket's server starts with the first.
+    pub(crate) fn events(&self, topics: &[vendetta_protocol::Topic]) -> vendetta_protocol::Client {
+        let server = self.server.get_or_init(|| {
+            crate::control::server::Server::start(self.socket.clone(), Default::default()).unwrap()
+        });
+        let client = vendetta_protocol::Client::connect(server.path(), "world-events").unwrap();
+        client.subscribe(topics).unwrap();
+        client
+    }
+
+    /// A fixture agent the owner started in tmux session `session`'s new
+    /// window `name`, in `cwd`, with conversation `conversation`.
+    pub(crate) fn start(&self, session: &str, name: &str, cwd: &Path, conversation: &str) -> Agent {
+        let command = format!(
+            "exec env {AGENT_SESSION}={conversation} '{}'",
+            self.dir.path().join("launch-fixture").display()
+        );
+        let cwd = cwd.to_str().unwrap();
+        let exists = self
+            .tmux_command(&["has-session", "-t", &format!("={session}")])
+            .is_ok();
+        let mut args = if exists {
+            vec!["new-window", "-d", "-t", session]
+        } else {
+            vec!["new-session", "-d", "-s", session, "-x", "160", "-y", "44"]
+        };
+        args.extend(["-n", name, "-c", cwd, "-P", "-F", "#{pane_pid}", &command]);
+        let pid = self.tmux_command(&args).unwrap().trim().parse().unwrap();
+        self.agent_at(pid)
+    }
+
+    /// Live agents by conversation key.
+    pub(crate) fn agents(&self) -> std::collections::HashMap<String, Value> {
+        let listing = self.call("list_agents", json!({})).unwrap();
+        listing["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|agent| {
+                (
+                    agent["conversation_key"].as_str().unwrap().to_owned(),
+                    agent.clone(),
+                )
+            })
+            .collect()
+    }
+
+    /// The agent a `create_agent` receipt names, once it runs.
+    pub(crate) fn created(&self, receipt: &Value) -> Agent {
+        let mut pid = None;
+        wait("the created agent runs", || {
+            pid = self.call("list_agents", json!({})).unwrap()["agents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|agent| agent["pane"] == receipt["pane"] && agent["session_id"] != "")
+                .and_then(|agent| agent["pid"].as_u64());
+            pid.is_some()
+        });
+        self.agent_at(pid.unwrap() as u32)
     }
 
     /// Runs tmux on the world's server.
@@ -280,9 +372,12 @@ impl World {
     /// The owner calls `method`, on one connection for the world.
     pub(crate) fn call(&self, method: &str, arguments: Value) -> anyhow::Result<Value> {
         let mut owner = self.owner.borrow_mut();
-        owner
+        let started = std::time::Instant::now();
+        let result = owner
             .get_or_insert_with(|| Control::new(self.terminals.clone()).owner(Owner::Always))
-            .call(method, arguments)
+            .call(method, arguments);
+        trace(method, started);
+        result
     }
 
     /// `agent` calls `method`, on a connection of its own.
@@ -293,14 +388,17 @@ impl World {
         arguments: Value,
     ) -> anyhow::Result<Value> {
         let mut agents = self.agents.borrow_mut();
-        agents
+        let started = std::time::Instant::now();
+        let result = agents
             .entry(agent.pid)
             .or_insert_with(|| {
                 Control::new(self.terminals.clone())
                     .owner(Owner::Gate(Arc::new(Gate::new(agent.pid))))
                     .peer(agent.pid)
             })
-            .call(method, arguments)
+            .call(method, arguments);
+        trace(method, started);
+        result
     }
 
     /// A fixture agent running in `cwd` with conversation `session`, idle,
@@ -469,13 +567,48 @@ const AGENT_HOOKS: &str = "VENDETTA_WORLD_HOOKS";
 /// Its conversation, when not `fixture-PID`.
 const AGENT_SESSION: &str = "VENDETTA_WORLD_SESSION";
 
+/// Waits for the next event `kind` on `client`, up to five seconds.
+pub(crate) fn expect_event(client: &vendetta_protocol::Client, kind: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(!left.is_zero(), "no {kind} event");
+        if let Some(event) = client.next_event(left).unwrap()
+            && serde_json::to_value(&event).unwrap()["kind"] == kind
+        {
+            return;
+        }
+    }
+}
+
+/// Reads events on `client` until none came for a moment.
+pub(crate) fn drain_events(client: &vendetta_protocol::Client) {
+    while client
+        .next_event(std::time::Duration::from_millis(300))
+        .unwrap()
+        .is_some()
+    {}
+}
+
+/// With `VENDETTA_WORLD_TRACE` set, says how long each call slower than
+/// 100 ms took, and each wait.
+fn trace(what: &str, started: std::time::Instant) {
+    if std::env::var_os("VENDETTA_WORLD_TRACE").is_some()
+        && started.elapsed() > std::time::Duration::from_millis(100)
+    {
+        eprintln!("world: {what} took {:?}", started.elapsed());
+    }
+}
+
 /// Waits up to five seconds for `done`.
 pub(crate) fn wait(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let started = std::time::Instant::now();
+    let deadline = started + std::time::Duration::from_secs(5);
     while !done() {
         assert!(std::time::Instant::now() < deadline, "timed out: {what}");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    trace(what, started);
 }
 
 /// A fixture agent's process, when this test binary runs as one: its native
@@ -520,7 +653,7 @@ pub(crate) fn agent_main() {
     let status = hooks.join(format!("{pid}.json"));
     std::fs::write(status.with_extension("tmp"), record.to_string()).unwrap();
     std::fs::rename(status.with_extension("tmp"), status).unwrap();
-    std::thread::spawn(|| {
+    vendetta_instance::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(60));
         std::process::exit(0);
     });

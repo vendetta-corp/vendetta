@@ -352,7 +352,7 @@ mod tests {
         let ticket = run(&ledger, "a");
         let waiter = {
             let ledger = ledger.clone();
-            std::thread::spawn(move || answer(&ledger, "a").unwrap())
+            vendetta_instance::spawn(move || answer(&ledger, "a").unwrap())
         };
         std::thread::sleep(Duration::from_millis(100));
         ticket.finish(&Ok(json!({"interrupt_sent":true})));

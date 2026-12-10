@@ -196,7 +196,7 @@ mod tests {
     fn worker(answer: Value) -> (tempfile::TempDir, std::thread::JoinHandle<Value>) {
         let dir = tempfile::tempdir().unwrap();
         let listener = UnixListener::bind(dir.path().join("control.sock")).unwrap();
-        let thread = std::thread::spawn(move || {
+        let thread = vendetta_instance::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut writer = stream;

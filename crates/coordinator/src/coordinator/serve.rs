@@ -180,19 +180,19 @@ pub fn run() -> Result<()> {
     });
     {
         let coordinator = coordinator.clone();
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("coordinator control".into())
             .spawn(move || accept_control(control, coordinator, subscribers))?;
     }
     {
         let coordinator = coordinator.clone();
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("coordinator link".into())
             .spawn(move || accept_links(listener, coordinator))?;
     }
     {
         let coordinator = coordinator.clone();
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("coordinator rollout".into())
             .spawn(move || {
                 let heartbeat = vendetta_protocol::Heartbeat::new(
@@ -212,7 +212,7 @@ pub fn run() -> Result<()> {
     {
         let (coordinator, config, socket_path) =
             (coordinator.clone(), config.clone(), socket_path.clone());
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("coordinator plugins".into())
             .spawn(move || {
                 while coordinator.router.all().is_empty() {
@@ -329,7 +329,7 @@ fn accept_control(
         open.fetch_add(1, Ordering::AcqRel);
         let (coordinator, subscribers, open) =
             (coordinator.clone(), subscribers.clone(), open.clone());
-        let _ = thread::Builder::new()
+        let _ = vendetta_instance::Builder::new()
             .name("coordinator client".into())
             .spawn(move || {
                 if let Err(error) = control_connection(stream, &coordinator, &subscribers) {
@@ -502,7 +502,7 @@ fn accept_links(listener: TcpListener, coordinator: Arc<Coordinator>) {
         }
         open.fetch_add(1, Ordering::AcqRel);
         let (coordinator, open) = (coordinator.clone(), open.clone());
-        let _ = thread::Builder::new()
+        let _ = vendetta_instance::Builder::new()
             .name("coordinator worker".into())
             .spawn(move || {
                 if let Err(error) = link(stream, &coordinator) {
@@ -953,7 +953,7 @@ fn session_loop(
         Box::new(move || -> Result<UnixStream> {
             let (near, far) = UnixStream::pair()?;
             let (coordinator, id) = (coordinator.clone(), id.clone());
-            thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("coordinator fleet".into())
                 .spawn(move || {
                     let _ = super::link::serve_frames(far, move |method, params| {

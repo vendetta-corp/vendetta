@@ -163,7 +163,7 @@ fn main() -> Result<()> {
     };
     // Follows the watched transcripts as they grow.
     let following = id.clone();
-    std::thread::spawn(move || {
+    vendetta_instance::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_millis(200));
             let agents = watched.lock().unwrap().clone();

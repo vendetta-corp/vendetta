@@ -122,7 +122,7 @@ fn every_sandbox(params: Value, wait: Duration) -> Value {
             .iter()
             .map(|link| {
                 let params = params.clone();
-                scope.spawn(move || {
+                vendetta_instance::scoped(scope, move || {
                     let name = &link.sandbox.name;
                     (name, outcome(name, settled_call(link, params, wait)))
                 })

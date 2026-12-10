@@ -99,7 +99,7 @@ pub fn opened() {
         return;
     }
     *loading = true;
-    let _ = std::thread::Builder::new()
+    let _ = vendetta_instance::Builder::new()
         .name("workflow-index".into())
         .spawn(|| {
             let location = vendetta_base::install::index::location();
@@ -657,7 +657,7 @@ fn review(source: Source, update_of: Option<String>) -> Result<Value> {
         });
     }
     let notice = json!({"notice": format!("Fetching {}", source.text)});
-    std::thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("workflow-review".into())
         .spawn(move || {
             let read = store::review(&source).and_then(|review| {

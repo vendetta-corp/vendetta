@@ -16,7 +16,6 @@ use std::{
         atomic::{AtomicI64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError},
     },
-    thread,
     time::{Duration, Instant},
 };
 use vendetta_base::settings::teams::{Settings, remind_after_ms};
@@ -277,7 +276,7 @@ impl<T: Send + 'static> Relay<T> {
     pub fn start(tmux_socket: PathBuf) -> std::io::Result<Self> {
         let (events, incoming) = mpsc::sync_channel(QUEUE);
         let (giveback, returned) = mpsc::channel();
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("manager-relay".into())
             .spawn(move || run(&tmux_socket, &incoming, &giveback))?;
         Ok(Self { events, returned })

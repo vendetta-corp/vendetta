@@ -644,7 +644,7 @@ fn bounded_input(
         .with_context(|| format!("Run {}", command.get_program().to_string_lossy()))?;
     let group = child.id() as libc::pid_t;
     let writer = match (input, child.stdin.take()) {
-        (Some(input), Some(mut stdin)) => Some(std::thread::spawn(move || {
+        (Some(input), Some(mut stdin)) => Some(vendetta_instance::spawn(move || {
             use std::io::Write;
             // A provisioner that reads none of it ends the write; its answer says why.
             let _ = stdin.write_all(&input);
@@ -652,13 +652,13 @@ fn bounded_input(
         _ => None,
     };
     let mut stdout = child.stdout.take().context("No stdout")?;
-    let out = std::thread::spawn(move || {
+    let out = vendetta_instance::spawn(move || {
         let mut text = Vec::new();
         let _ = (&mut stdout).take(MAX_ANSWER).read_to_end(&mut text);
         text
     });
     let err = child.stderr.take().map(|mut stderr| {
-        std::thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             let mut text = Vec::new();
             let _ = (&mut stderr).take(1 << 20).read_to_end(&mut text);
             text

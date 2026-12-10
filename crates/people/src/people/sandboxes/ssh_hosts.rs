@@ -46,7 +46,7 @@ fn run(
         .with_context(|| format!("{what}: starting"))?;
     let group = child.id() as libc::pid_t;
     let mut stderr = child.stderr.take().context("No stderr")?;
-    let said = std::thread::spawn(move || {
+    let said = vendetta_instance::spawn(move || {
         let mut text = Vec::new();
         let _ = (&mut stderr).take(64 << 10).read_to_end(&mut text);
         String::from_utf8_lossy(&text).into_owned()
@@ -146,7 +146,7 @@ fn copy(local: &Runtime, remote: &Runtime, tag: &str, empty: &HashSet<String>) -
         .context("Loading the image on the host")?;
     let into = load.stdin.take().context("No load stream")?;
     let empty = empty.clone();
-    let filtered = std::thread::spawn(move || super::layers::filter(out, into, &empty));
+    let filtered = vendetta_instance::spawn(move || super::layers::filter(out, into, &empty));
     let loaded = load.wait().context("Loading the image on the host");
     let filtered = filtered.join();
     let saved = save.wait();

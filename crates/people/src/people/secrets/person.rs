@@ -16,7 +16,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
-    thread,
     time::{Duration, Instant},
 };
 use vendetta_protocol::secrets::{
@@ -173,7 +172,7 @@ fn over_link(
     let (sender, reply) = mpsc::channel();
     {
         let (client, method) = (client.clone(), method.to_owned());
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("admin secret call".into())
             .spawn(move || {
                 let _ = sender.send(client.call_timeout(&method, params, time));

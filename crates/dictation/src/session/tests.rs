@@ -49,7 +49,7 @@ impl Transcriber for FakeTranscriber {
             if stop.load(Ordering::Acquire) {
                 bail!("cancelled");
             }
-            thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(5));
         }
         self.text.map(str::to_owned).map_err(|error| anyhow!(error))
     }
@@ -120,18 +120,18 @@ fn session(
     // keeping each (with fsync) or a busy host takes.
     if let Some((cut, count)) = toggle_at {
         let messages = messages.clone();
-        thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(30);
             while cut.load(Ordering::Acquire) < count && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(5));
+                std::thread::sleep(Duration::from_millis(5));
             }
             let _ = messages.send(Message::Control(Control::Toggle));
         });
     }
     for (after, control) in controls {
         let messages = messages.clone();
-        thread::spawn(move || {
-            thread::sleep(after);
+        vendetta_instance::spawn(move || {
+            std::thread::sleep(after);
             let _ = messages.send(Message::Control(control));
         });
     }
@@ -160,8 +160,8 @@ fn session(
             && let Some((_, after, control)) = toggle_on.take()
         {
             let messages = frontend.messages.clone();
-            thread::spawn(move || {
-                thread::sleep(after);
+            vendetta_instance::spawn(move || {
+                std::thread::sleep(after);
                 let _ = messages.send(Message::Control(control));
             });
         }

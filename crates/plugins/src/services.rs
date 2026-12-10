@@ -832,7 +832,7 @@ mod tests {
         assert!(refused.to_string().contains("service_refused"), "{refused}");
         // Answered: the plugin reads it once, with its caller.
         std::thread::scope(|scope| {
-            let caller = scope.spawn(|| {
+            let caller = vendetta_instance::scoped(scope, || {
                 call(
                     &publish,
                     "test-hub",
@@ -862,7 +862,7 @@ mod tests {
         // A result over the bound fails the call, and the plugin hears so.
         std::thread::scope(|scope| {
             events.lock().unwrap().clear();
-            let caller = scope.spawn(|| {
+            let caller = vendetta_instance::scoped(scope, || {
                 call(
                     &publish,
                     "test-hub",
@@ -916,7 +916,7 @@ mod tests {
         // Its plugin ends: a call waiting fails, and the service goes.
         std::thread::scope(|scope| {
             events.lock().unwrap().clear();
-            let caller = scope.spawn(|| {
+            let caller = vendetta_instance::scoped(scope, || {
                 call(
                     &publish,
                     "test-hub",

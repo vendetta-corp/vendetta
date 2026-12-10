@@ -287,7 +287,7 @@ mod tests {
         );
         let waiter = {
             let requests = requests.clone();
-            std::thread::spawn(move || {
+            vendetta_instance::spawn(move || {
                 requests.wait(
                     "a",
                     Instant::now() + Duration::from_secs(5),

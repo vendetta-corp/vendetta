@@ -34,7 +34,7 @@ pub fn sandbox_stats(disk: bool) -> Result<wire::SandboxStatsList> {
         let calls: Vec<_> = groups
             .into_iter()
             .map(|(runtime, members)| {
-                scope.spawn(move || {
+                vendetta_instance::scoped(scope, move || {
                     let running: Vec<String> = members
                         .iter()
                         .filter(|l| l.known().state == Some(SandboxState::Running))

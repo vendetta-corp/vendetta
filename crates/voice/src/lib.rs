@@ -261,7 +261,7 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let bodies = Arc::new(Mutex::new(Vec::new()));
         let seen = bodies.clone();
-        std::thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());

@@ -59,7 +59,7 @@ pub fn forward(listen: &str, socket: &Path) -> Result<()> {
     for client in listener.incoming() {
         let Ok(client) = client else { continue };
         let socket = socket.to_path_buf();
-        std::thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             let Ok(upstream) = std::os::unix::net::UnixStream::connect(&socket) else {
                 return;
             };
@@ -69,7 +69,7 @@ pub fn forward(listen: &str, socket: &Path) -> Result<()> {
                 return;
             };
             let (mut client_write, mut upstream_read) = (client, upstream);
-            let up = std::thread::spawn(move || {
+            let up = vendetta_instance::spawn(move || {
                 let _ = std::io::copy(&mut client_read, &mut upstream_write);
                 let _ = upstream_write.shutdown(std::net::Shutdown::Write);
             });

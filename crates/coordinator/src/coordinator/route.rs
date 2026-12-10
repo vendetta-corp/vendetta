@@ -203,7 +203,7 @@ impl Router {
                 .iter()
                 .map(|(id, name, link)| {
                     let (method, args) = (&method, args.clone());
-                    scope.spawn(move || -> Value {
+                    vendetta_instance::scoped(scope, move || -> Value {
                         let answer = link
                             .lease()
                             .and_then(|mut lease| lease.call(method, args, LISTING_TIME));

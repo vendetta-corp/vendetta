@@ -12,7 +12,6 @@ use std::{
         Mutex,
         mpsc::{self, Receiver, Sender, SyncSender},
     },
-    thread,
     time::{Duration, Instant},
 };
 use vendetta_base::config::Config;
@@ -256,7 +255,7 @@ static ASKS: Mutex<Option<Sender<Trigger>>> = Mutex::new(None);
 pub(super) fn start(path: PathBuf) -> Result<Receiver<Trigger>> {
     let (sender, receiver) = mpsc::channel();
     *ASKS.lock().unwrap() = Some(sender.clone());
-    thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("config-watch".into())
         .spawn(move || watch(&path, &sender))?;
     Ok(receiver)
@@ -403,7 +402,7 @@ mod tests {
         std::fs::write(&path, "tui.view = 'all'\n").unwrap();
         let (sender, receiver) = mpsc::channel();
         let watched = path.clone();
-        thread::spawn(move || watch(&watched, &sender));
+        vendetta_instance::spawn(move || watch(&watched, &sender));
         // An editor's atomic save: a temporary file renamed over it.
         let save = |text: &str| {
             let temporary = directory.path().join(".config.toml.tmp");
@@ -429,7 +428,7 @@ mod tests {
         // The burst's writes are far closer than DEBOUNCE, whatever the load.
         for index in 0..5 {
             save(&format!("tui.view = 'all'\n# {index}\n"));
-            thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
         }
         assert!(matches!(receiver.recv_timeout(seen), Ok(Trigger::Changed)));
         assert!(receiver.recv_timeout(Duration::from_millis(1500)).is_err());

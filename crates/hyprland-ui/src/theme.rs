@@ -162,7 +162,7 @@ pub fn watch(colors_path: PathBuf, settings_path: PathBuf) -> Result<(Receiver<T
     let (updates, receiver) = mpsc::channel();
     let running = Arc::new(AtomicBool::new(true));
     let thread_running = Arc::clone(&running);
-    thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("noctalia-theme".into())
         .spawn(move || {
             let mut previous = None;

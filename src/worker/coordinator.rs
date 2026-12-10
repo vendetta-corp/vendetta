@@ -77,7 +77,7 @@ fn remember_app(directory: &Path, app_url: Option<&str>) -> Result<bool> {
 /// answers an error, and then there is none.
 fn ask_app(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker::fleet::Hooks>) {
     let (link, hooks) = (link.clone(), hooks.clone());
-    let _ = thread::Builder::new()
+    let _ = vendetta_instance::Builder::new()
         .name("coordinator app".into())
         .spawn(move || {
             let told = link
@@ -154,7 +154,7 @@ pub fn start(config: Option<PathBuf>, publish: Publish, hooks: crate::worker::fl
     };
     // Before any plugin starts: a joined worker runs leased plugins only under their lease.
     super::leases::enrolled(target(&path).as_ref().map(|(_, e)| e.worker_id.as_str()));
-    thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("coordinator".into())
         .spawn(move || supervise(&path, &publish, hooks))
         .expect("coordinator thread");
@@ -293,7 +293,7 @@ fn linked(
     remember_master(master, &deliver);
     // What this worker held alone before its first link joins the coordinator's.
     if let Some(upload) = vendetta_agents::agents::shared::first_upload() {
-        let _ = thread::Builder::new()
+        let _ = vendetta_instance::Builder::new()
             .name("coordinator merge".into())
             .spawn(move || vendetta_agents::agents::shared::merge(upload));
     }
@@ -459,7 +459,7 @@ fn projects_sync(link: &Arc<vendetta_base::link::Link>) {
     RUNNING.store(true, Ordering::Release);
     *LAST.lock().unwrap() = Some(Instant::now());
     let link = link.clone();
-    let spawned = std::thread::Builder::new()
+    let spawned = vendetta_instance::Builder::new()
         .name("projects sync".into())
         .spawn(move || {
             let synced = vendetta_projects::projects::registry::sync(&|method, params| {
@@ -487,7 +487,7 @@ fn schedules_told(version: u64, records: Vec<vendetta_scheduler::Record>) {
     if BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) {
         return;
     }
-    let _ = thread::Builder::new()
+    let _ = vendetta_instance::Builder::new()
         .name("schedules cache".into())
         .spawn(|| {
             use std::sync::atomic::Ordering;
@@ -518,7 +518,7 @@ fn sync_claims() {
     if BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) {
         return;
     }
-    let _ = thread::Builder::new()
+    let _ = vendetta_instance::Builder::new()
         .name("schedule claims".into())
         .spawn(|| {
             if let Err(error) =
@@ -540,7 +540,7 @@ fn lease_call(link: &Arc<vendetta_base::link::Link>, call: vendetta_protocol::Fr
         return;
     };
     let link = link.clone();
-    let _ = thread::Builder::new()
+    let _ = vendetta_instance::Builder::new()
         .name("lease call".into())
         .spawn(move || {
             let (result, error) = match link

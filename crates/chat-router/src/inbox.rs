@@ -64,7 +64,7 @@ impl Inbox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{sync::Arc, thread};
+    use std::sync::Arc;
 
     #[test]
     fn waits_end_on_events_or_notifications_and_events_are_taken_once() {
@@ -73,7 +73,7 @@ mod tests {
         assert_eq!(inbox.wait(seen, Duration::from_millis(20)), seen);
         let pusher = {
             let inbox = inbox.clone();
-            thread::spawn(move || inbox.push(Event::Agents))
+            vendetta_instance::spawn(move || inbox.push(Event::Agents))
         };
         let next = inbox.wait(seen, Duration::from_secs(5));
         pusher.join().unwrap();

@@ -278,7 +278,7 @@ fn run_job(
 ) -> Result<()> {
     let id = job.id.clone();
     BUSY.lock().unwrap().push(host.clone());
-    let spawned = std::thread::Builder::new()
+    let spawned = vendetta_instance::Builder::new()
         .name("host-job".into())
         .spawn(move || {
             let step = |step: &str| {

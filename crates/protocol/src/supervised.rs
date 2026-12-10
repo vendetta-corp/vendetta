@@ -43,7 +43,7 @@ pub fn watch_termination() -> Result<()> {
         }
         signal(15, on_terminate);
     }
-    thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("supervisor-pipe".into())
         .spawn(|| {
             let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());

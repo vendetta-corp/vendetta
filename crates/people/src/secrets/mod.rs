@@ -43,7 +43,7 @@ pub fn worker() -> &'static Secrets {
 /// their own through `send_message`'s guards, never holding up a decision.
 pub fn start(alert: vendetta_secrets::Alert, tmux_socket: PathBuf) -> Result<()> {
     let (notices, queue) = std::sync::mpsc::sync_channel::<(String, String)>(64);
-    std::thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("vendetta-secrets-notices".into())
         .spawn(move || {
             let mut control = None;
