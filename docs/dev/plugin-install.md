@@ -38,6 +38,8 @@ docs/plugins.md, "Installing one" and "Publishing a plugin".
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 `cargo nextest run -p vendetta plugins::install`, `python3 tests/install_plugins.py`, and `python3 tests/plugin_install.py`: the
 example plugin installed from a local repository's subfolder, run by an owned worker,
 updated and removed from the Plugins page.

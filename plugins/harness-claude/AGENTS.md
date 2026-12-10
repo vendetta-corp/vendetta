@@ -152,5 +152,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 Each kind of change also runs the live Claude checks `validation.md` names: read it
 before you report or merge here.

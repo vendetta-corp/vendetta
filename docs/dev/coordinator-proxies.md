@@ -76,6 +76,8 @@ These rules are the owner's (2026-11-29): change them only when asked.
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 `python3 tests/coordinator_proxies.py`: an owned coordinator with the real proxies on a
 synthetic Claude login and git token, stand-in API and git host, and an owned worker with
 proxy tables of its own on other logins: alone it runs them, joined they stand by; its

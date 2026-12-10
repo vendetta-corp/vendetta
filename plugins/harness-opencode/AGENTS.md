@@ -20,5 +20,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 `bun test tests/opencode.test.ts` (after `bun install --frozen-lockfile --ignore-scripts`)
 for the plugin; `cargo test -p vendetta-harness-opencode` for conformance, resume, `install`, and `blocker`; live, `tests/opencode_unblock.py`.

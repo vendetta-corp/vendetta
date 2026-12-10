@@ -84,6 +84,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 Agent prompt submission changes also run `python3 tests/tmux_omp_submit.py`, using
 real OMP with an isolated model configuration and synthetic loopback model traffic.
 

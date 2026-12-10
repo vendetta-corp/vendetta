@@ -112,6 +112,8 @@ These rules are the owner's: change them only when asked, and add new ones here.
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 Team changes also run `python3 tests/teams.py`, which launches, briefs, assigns, and
 releases fixture agents through an owned worker on an owned tmux server, and
 `python3 tests/tmux_teams.py`, which checks the chooser nests, absorbs, and releases them.

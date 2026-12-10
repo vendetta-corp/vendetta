@@ -37,6 +37,8 @@ chooser: [chooser.md](chooser.md); Chats: [chooser-chats.md](chooser-chats.md).
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 `cargo nextest run -p vendetta-tui profiles the_preview_shows an_agent_outside`;
 `python3 tests/tmux_chats.py` (a `--profile` chooser: the preview's chat, Alt+v, and
 `exit_on_jump = false`); `python3 tests/tmux_chats_fleet.py` (another worker's agent's

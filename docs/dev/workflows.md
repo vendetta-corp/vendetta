@@ -84,6 +84,8 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 `cargo nextest run -p vendetta workflows team_choice relay plugins::install`,
 `python3 tests/workflows.py` (owned worker, a local repository: review, install, a live
 folder, stacking, settings, the owner's text and params, scope, reload, update, remove),

@@ -31,6 +31,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 Hyprland HUD changes also run `python3 tests/hyprland_panels.py` in a Hyprland
 session: an owned worker supervises the HUD with fixture agents, a scripted hub,
 and a scripted plugin reporting a dictation, and the test reads each card's layer

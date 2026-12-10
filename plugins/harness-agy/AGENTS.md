@@ -61,6 +61,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 `cargo nextest run -p vendetta-harness-agy`: conformance, the hook mapping and answers, the
 plugin and trust writes, transcripts, the screen reader, usage. Live, with the real `agy`:
 `python3 tests/agy_live.py` (hooks laid out in its own workspace's `.agents/`, an owned worker).

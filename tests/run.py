@@ -381,14 +381,14 @@ def timings_file():
     return Path(locks) / 'timings.tsv'
 
 
-def run(command, integration, timings, exclusive=False, capture=False, real_dirs=False):
+def run(command, integration, timings, exclusive=False, capture=False, real_dirs=False, light=False):
     """Runs `command` in a slot; returns its exit code and records its time. The time
     counts from when the slot let it start, so waiting behind other checkouts is apart."""
     handle, name = tempfile.mkstemp(prefix='vendetta-run-')
     os.close(handle)
     started = Path(name)
     marked = f'date +%s.%N > {shlex.quote(str(started))}; {command}'
-    flags = ['--integration', *([f'--exclusive={exclusive}' if isinstance(exclusive, str) else '--exclusive'] if exclusive else []),
+    flags = ['--light'] if light else ['--integration', *([f'--exclusive={exclusive}' if isinstance(exclusive, str) else '--exclusive'] if exclusive else []),
              *(['--real-dirs'] if real_dirs else [])] if integration else []
     argv = [slot(), *flags, 'bash', '-c', marked]
     if not capture:
@@ -657,6 +657,10 @@ def main():
                 done.setdefault(name, False)
             wake.notify_all()
 
+    def light(entry):
+        # The gate's own checks build nothing heavy and start no worker: no slot to wait for.
+        return entry.get('tier', 'gate') == 'gate' and not builds_rust_tests(entry)
+
     def needs(entry):
         # The cargo checks wait for every build, so they never hold a build slot a test waits on.
         return befores if builds_rust_tests(entry) else entry.get('before', [])
@@ -666,7 +670,7 @@ def main():
         exclusive = entry.get('exclusive') or False
         try:
             if run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1,
-                   real_dirs=entry.get('dirs') == 'real'):
+                   real_dirs=entry.get('dirs') == 'real', light=light(entry)):
                 failed.append(entry['run'])
         finally:
             with wake:
@@ -713,7 +717,7 @@ def main():
     for command in retry:
         entry = entries[command]
         if run(command, not builds_rust_tests(entry), timings, exclusive=entry.get('exclusive') or True,
-               real_dirs=entry.get('dirs') == 'real') == 0:
+               real_dirs=entry.get('dirs') == 'real', light=light(entry)) == 0:
             failed.remove(command)
             flakes.append(command)
     summary(timings)

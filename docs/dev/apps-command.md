@@ -9,6 +9,8 @@ Command mode in the app plugin, the web client, and the iOS app ([Apps](apps.md)
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 Command mode changes also run `python3 tests/command_app.py`, which pairs two devices with
 the real plugin on an owned worker: topics carry their conversation hash, `transcribe`
 answers the words alone, the marker and looking-at title reach a fixture Master,

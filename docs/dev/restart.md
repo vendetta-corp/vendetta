@@ -20,5 +20,7 @@ from executables alone.
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 Restart changes also run `python3 tests/claude_restart.py` (real Claude on synthetic
 loopback model traffic, owned worker), and for `replaced`, `python3 tests/omp_reload.py`.

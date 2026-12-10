@@ -28,7 +28,7 @@ which checks an invalid `vendetta.toml` a Write makes comes back to the model wi
 valid one adds nothing.
 Claude Mod naming changes also run `python3 tests/claude_rename.py`, which checks a
 session started by hand is renamed before its first Vendetta prompt's turn ends.
-Claude Mod lifecycle changes are `python3 tests/claude_deploy.py`'s (real tier): after the
+Claude Mod lifecycle changes are `python3 tests/claude_deploy.py`'s (Deploy): after the
 deploy, its idle session takes input again after its Mod is rewritten mid-turn, reports again
 within seconds of a reload while a background subagent's call holds the old Mod, and reads idle
 after a helper stopped with requests waiting and a replace while the transcript view shows.

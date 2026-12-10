@@ -162,6 +162,8 @@ device, and who does what between the plugin, the worker, messaging, and the app
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 Changes here run `cargo test -p vendetta-kit ui::`, the worker's `plugin_ui`,
 `plugin_calls`, and `connections` tests, `cargo test -p vendetta-claude-proxy people`,
 `python3 tests/providers.py`, `python3 tests/github.py`, `cargo test -p vendetta-dashboard`, `cargo test -p vendetta-diff`, `cargo test -p vendetta-apps`, `python3 tests/apps.py`,

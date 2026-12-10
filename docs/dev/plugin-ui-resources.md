@@ -106,6 +106,8 @@ the chooser's tests draw them.
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 `cargo nextest run -p vendetta-resources -p vendetta-dashboard -p vendetta-provision-docker`,
 `python3 tests/resources.py` (owned worker, a fixture agent in its scope, an owned
 coordinator with three workers), `python3 tests/sandboxes.py` (`sandbox_stats` on an owned

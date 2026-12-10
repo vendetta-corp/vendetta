@@ -111,6 +111,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 Changes here run `python3 tests/shared_tools.py` (and `--coordinator`), which has the
 admin's owned worker and a person added through `tests/people.py`, the real plugin reading fixture skills and
 stand-in stdio and HTTP MCP servers: nothing shared until picked, the gateway running servers as

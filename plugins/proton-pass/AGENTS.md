@@ -42,6 +42,8 @@ owner's guide is docs/plugins.md, "Proton Pass".
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 `cargo test -p vendetta-proton-pass` (every method and error against the fake);
 `python3 tests/proton_pass_e2e.py` (an owned worker supervises it; it declares the service for
 the worker alone, runs nothing until asked, and serves the worker's secret methods).

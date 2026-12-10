@@ -145,6 +145,8 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 `cargo nextest run -p vendetta-tui chat`: the model and view fed `fixtures/app` frames,
 and the link against a test WebSocket server. `VENDETTA_TUI_APP_URL` and
 `VENDETTA_TUI_APP_TOKEN` point Chats at a given app endpoint and token, skipping the

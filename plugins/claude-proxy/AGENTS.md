@@ -108,6 +108,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+
 Claude proxy changes also run `python3 tests/claude_proxy.py`, which has an owned worker supervise
 the real plugin on synthetic credentials, a stand-in `claude`, and a loopback stand-in API: the
 allow list, the token swap, real Claude in socket mode with the Mod in its own network
