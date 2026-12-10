@@ -13,8 +13,9 @@ the host, list/send/read/screen/focus through the host, diff, apps, workflows, i
 pages as bytes, schedules, teams and mutes across the link, held first messages and briefs,
 a frozen reporter, a paused sandbox refusing up front, history with wrapped keys, the
 reporter's restart, shared skills and servers, the git proxy and the person's GitHub over
-the link, a launch by record making its container as a job, stop and resume through the
-link, deletion with the plan as planned, fetch and update without the host running the
+the link, a launch by record making its container as a job and its planned removal taking
+its conversations, stop and resume through the link, the attach pane a placeholder while
+stopped, deletion with the plan as planned and never listed again, fetch and update without the host running the
 clone's config, what stays across recreate, and remove --purge. A vendetta.toml in the
 clone, trusted on the host, starts its team in the sandbox, which refuses its own agents
 stopping one; exits are resumed, the owner's stop pauses, and its schedules (one reusing)
@@ -1176,11 +1177,23 @@ path.write_text(json.dumps(config))
                 made = run([*enter(git_container), 'git', '-C', str(git_clone), 'config',
                             'remote.origin.url']).stdout.strip()
                 assert made.removesuffix('.git') == f'https://{git_proxy.HOST}/owner/gitdemo', made
+
+                # Removed as planned, it takes its conversations, the running one stopped first.
+                planned = wait(lambda: (lambda plan: any('which runs: it stops' in line for line in plan['lines'])
+                                        and plan)(owner.call('sandbox_project_remove_plan', {'name': 'gitdemo'})),
+                               'a removal plan naming the running conversation', timeout=60)
+                job = owner.call('sandbox_project_remove', {'plan': planned['plan']}, timeout=60)['job']['id']
+                done = wait(finished, 'the removal job', timeout=300)
+                assert done['state'] == 'done', done
+                assert not [e for e in owner.call('list_history')['entries']
+                            if (e.get('sandbox') or {}).get('name') == 'gitdemo'], 'its conversations stayed'
+                assert not [a for a in sandbox_agents(owner) if a['sandbox']['name'] == 'gitdemo']
             finally:
                 run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, check=False)
                 owned_worker.sandbox_projects(env, {name: repo})
             print('PASS a launch by record on its own container place, with none, makes the container from its origin '
-                  'as a job and starts there; another project\'s sandbox refuses it')
+                  'as a job and starts there; another project\'s sandbox refuses it; its planned removal takes its '
+                  'conversations, the running one stopped')
 
             # The person's own GitHub: connected here, used inside the sandbox,
             # its token never there.
@@ -1226,6 +1239,12 @@ path.write_text(json.dumps(config))
 
             run([*cli, 'stop', name], env=env)
             wait(lambda: owner.call('list_sandboxes')['sandboxes'][0]['state'] == 'stopped', 'stopped')
+            # The attach pane stays, a placeholder, while the sandbox is stopped.
+            def placeholder():
+                return run(['tmux', '-S', str(tmux_socket), 'capture-pane', '-p', '-t', again['host_pane']],
+                           env=env, check=False).stdout
+            wait(lambda: f'{name} is stopped' in placeholder(), 'the attach pane to say the sandbox is stopped',
+                 timeout=30)
             assert not sandbox_agents(owner)
             stopped = owner.call('sandbox_stats', {})['sandboxes'][0]
             assert stopped['state'] == 'stopped' and 'cpu' not in stopped, stopped
@@ -1242,6 +1261,12 @@ path.write_text(json.dumps(config))
             wait(lambda: any(a['process_key'] == resumed['process_key'] for a in sandbox_agents(owner)),
                  'the resumed agent', timeout=120)
             print('PASS resume_agent starts the sandbox and its receipt has sandbox and process_key')
+            wait(lambda: f'{name} is stopped' not in placeholder() and run(
+                [*inside, 'tmux', '-L', 'vendetta', 'list-clients'], check=False).stdout.strip(),
+                 'the placeholder to attach to the sandbox again', timeout=60)
+            assert run(['tmux', '-S', str(tmux_socket), 'list-panes', '-t', again['host_pane']],
+                       env=env, check=False).returncode == 0, 'the placeholder attach pane was closed'
+            print('PASS the attach pane is a placeholder while the sandbox is stopped, and attaches again once it runs')
 
             # `vendetta agent send` to the exited conversation of a stopped sandbox resumes it there, then sends once.
             wait(lambda: any(a['process_key'] == resumed['process_key'] and a['state'] in ('idle', 'input')
@@ -1274,8 +1299,12 @@ path.write_text(json.dumps(config))
             plan = owner.call('plan_history_deletion', {'id': entry['id']})
             assert plan['plan']['sandbox'] == name and plan['conversation_key'] == agent['conversation_key'], plan
             owner.call('delete_history', {'plan': plan['plan']})
-            assert not any(e['conversation_key'] == agent['conversation_key']
-                           for e in owner.call('list_history')['entries']), 'the deleted entry is still listed'
+            # A running sandbox's history is its own: deleted there, it never comes back in rereads.
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                assert not any(e['conversation_key'] == agent['conversation_key']
+                               for e in owner.call('list_history')['entries']), 'the deleted entry is listed again'
+                time.sleep(.25)
             print('PASS delete_history takes the plan exactly as plan_history_deletion returned it')
 
             refused = owner.call('create_agent', {'project': name, 'provider': 'claude',

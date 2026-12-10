@@ -32,7 +32,9 @@ a synthetic loopback model through the Claude proxy, and checks launch, the atta
 images, screen, focus, teams, schedules, project files, the proxies over the link, stop, resume,
 deletion, fetch and update; it needs bwrap. Image and runtime changes run `python3
 tests/sandboxes.py` (Docker or Podman): the image build and its proxy check, ownership, the memory
-limit, no host loopback port, Ctrl+P, recreate, and refresh.
+limit, no host loopback port, Ctrl+P, recreate, and refresh. SSH hosts' logic runs in `python3
+tests/sandbox_ssh_logic.py` (the fake behind an owned sshd); `tests/sandboxes_ssh.py` keeps the image
+copy, ownership, and the update onto a new image on Podman.
 Changes to omp in sandboxes (the image's omp, its launch, its check) also run
 `python3 tests/sandbox_omp.py`: an omp agent there answers through the owned worker's proxy.
 Chooser changes for sandboxes also run `python3 tests/tmux_sandboxes.py`, the chooser in an owned
