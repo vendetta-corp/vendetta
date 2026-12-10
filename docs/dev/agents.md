@@ -91,8 +91,9 @@ Agent discovery or control changes also run `python3 tests/hostless_control.py`,
 controls an owned agent in a plain terminal outside every tmux server, and
 `python3 tests/tmux_control.py`, which controls harmless fixture agents on an owned
 tmux server through an owned worker.
-Harness plugin changes also run `python3 tests/harness_down.py`: an owned worker's harness
-plugin killed, its agent stays listed and its records still update it until it restarts.
+A harness plugin down, starting, or late: `harness_plugins::tests`, `harness_link::tests`, and the
+supervisor's backoff in `vendetta-plugins`; `tests/harness_down.py` and `tests/harness_race.py`
+(nightly) kill and delay the real plugin on an owned worker.
 Deletion, auto-delete, keep, and ephemeral checks: `deletion.md`.
 Project file changes also run `python3 tests/project_file.py`, idle-stop and wake changes
 `python3 tests/project_file_idle.py`, and chooser changes to
