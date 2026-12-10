@@ -764,6 +764,51 @@ mod tests {
         assert!(error.starts_with("Managed launch did not start"), "{error}");
         assert!(!error.contains("may have started"), "{error}");
     }
+    #[test]
+    fn a_second_agent_in_a_project_splits_its_agents_tab_and_both_are_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().to_str().unwrap().to_owned();
+        let tmux = Tmux {
+            socket: dir.path().join("tmux-test").join("default"),
+        };
+        let place = || {
+            launch(
+                &tmux,
+                &cwd,
+                "proj",
+                &LaunchDestination::New { name: "proj" },
+                &["sleep", "30"],
+            )
+        };
+        let (first, second) = (place(), place());
+        let panes = tmux.raw_panes::<()>();
+        let _ = tmux.command().arg("kill-server").status();
+        let (first, second, panes) = (first.unwrap(), second.unwrap(), panes.unwrap());
+        let split = |target: &str| {
+            let (session, rest) = target.split_once(':').unwrap();
+            let (window, pane) = rest.split_once('.').unwrap();
+            (session.to_owned(), window.to_owned(), pane.to_owned())
+        };
+        let (a, b) = (split(&first.target), split(&second.target));
+        // Same project and Agents tab, its own pane.
+        assert_eq!((&a.0, &a.1), (&b.0, &b.1));
+        assert_ne!(a.2, b.2);
+        assert_eq!(first.server_key, second.server_key);
+        let listed: Vec<_> = panes.iter().filter(|pane| pane.window == a.1).collect();
+        assert_eq!(listed.len(), 2, "{panes:?}");
+        let mut ids: Vec<_> = listed.iter().map(|pane| pane.id.as_str()).collect();
+        ids.sort_unstable();
+        let mut placed = [a.2.as_str(), b.2.as_str()];
+        placed.sort_unstable();
+        assert_eq!(ids, placed);
+        for pane in listed {
+            assert_eq!(pane.window_name, "Agents");
+            assert_eq!(pane.managed_project.as_deref(), Some("proj"));
+            assert!(!pane.dead);
+        }
+        assert_eq!(panes.len(), 2, "no other window or session: {panes:?}");
+    }
+
     const TOKEN: &str = "v1-12345678-1234-1234-1234-123456789abc";
 
     #[test]

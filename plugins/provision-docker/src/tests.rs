@@ -240,6 +240,12 @@ fn builds_carry_the_image_user_first() {
             "GID=1000",
             "--build-arg",
             "CLAUDE_VERSION=2.1.318",
+            "--build-context",
+            "binaries=/ctx",
+            "--build-context",
+            "guest-binaries=/ctx",
+            "--build-context",
+            "host-binaries=/ctx",
             "/ctx"
         ]
     );

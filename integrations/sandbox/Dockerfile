@@ -4,20 +4,16 @@
 #   `vendetta apps` ask the host), vendetta-harness-claude (the Claude Mod's
 #   helper), vendetta-harness-omp (omp's harness and extension), and vendetta-harness-codex
 #   and vendetta-harness-agy (Codex's and agy's harnesses) into the build
-#   context (BINARIES=context).
+#   context, and names it the `binaries`, `guest-binaries`, and `host-binaries`
+#   contexts (`--build-context binaries=CONTEXT`), which take those stages' place:
+#   no layer of their own, so no cached one is reused.
 # - CI (.github/workflows/sandbox-image.yml) builds them from the commit
-#   (BINARIES=source, REVISION=<commit>, SOURCES=<sources.sh's hash>) and
-#   publishes the image as :latest.
+#   (REVISION=<commit>, SOURCES=<sources.sh's hash>) and publishes the image as :latest.
 # Both pass UID, GID, CLAUDE_VERSION, and the CLAUDE_PROXY arguments as needed.
-# Only the stage BINARIES names is built (BuildKit, Buildah).
+# Only the stages a build uses are built (BuildKit, Buildah).
 # `--target guest` and `--target host` build the VM images (docs/dev/plans/vms.md); their
 # context adds vendetta-guest, and the host's vendetta-provision-podman. With no target,
 # the last stage is the sandbox.
-ARG BINARIES=context
-
-FROM scratch AS binaries-context
-COPY vendetta vendetta-terminal-tmux vendetta-diff vendetta-apps vendetta-harness-claude vendetta-harness-omp vendetta-harness-codex vendetta-harness-agy /
-
 FROM docker.io/library/rust:1.99.1-slim-trixie AS build
 ARG REVISION=
 WORKDIR /src
@@ -26,10 +22,8 @@ RUN test -n "$REVISION" \
  && VENDETTA_REVISION="$REVISION" cargo build --release --locked -p vendetta -p vendetta-terminal-tmux -p vendetta-diff -p vendetta-apps -p vendetta-harness-claude -p vendetta-harness-omp -p vendetta-harness-codex -p vendetta-harness-agy \
       -p vendetta-vm -p vendetta-provision-podman
 
-FROM scratch AS binaries-source
+FROM scratch AS binaries
 COPY --from=build /src/target/release/vendetta /src/target/release/vendetta-terminal-tmux /src/target/release/vendetta-diff /src/target/release/vendetta-apps /src/target/release/vendetta-harness-claude /src/target/release/vendetta-harness-omp /src/target/release/vendetta-harness-codex /src/target/release/vendetta-harness-agy /
-
-FROM binaries-${BINARIES} AS binaries
 
 # Fedora bootc: one base for the sandbox, the VM images, and the machine image.
 FROM quay.io/fedora/fedora-bootc:45 AS sandbox
@@ -153,13 +147,8 @@ CMD ["/usr/local/bin/vendetta-entrypoint"]
 
 # A VM's image: the sandbox booting the base's kernel and systemd, with the guest agent
 # (integrations/sandbox/guest). The VMMs boot its kernel and initramfs directly.
-FROM scratch AS guest-binaries-context
-COPY vendetta-guest /
-
-FROM scratch AS guest-binaries-source
+FROM scratch AS guest-binaries
 COPY --from=build /src/target/release/vendetta-guest /
-
-FROM guest-binaries-${BINARIES} AS guest-binaries
 
 FROM sandbox AS guest
 USER root
@@ -177,13 +166,8 @@ RUN /usr/local/sbin/vendetta-guest install guest
 
 # A host VM: the guest with rootless Podman, its worker and scheduler as agent's
 # units, and a first boot that joins the coordinator.
-FROM scratch AS host-binaries-context
-COPY vendetta-provision-podman /
-
-FROM scratch AS host-binaries-source
+FROM scratch AS host-binaries
 COPY --from=build /src/target/release/vendetta-provision-podman /
-
-FROM host-binaries-${BINARIES} AS host-binaries
 
 FROM guest AS host
 # Podman, crun, passt, and fuse-overlayfs are the base's. Rootless Podman needs agent's
