@@ -1612,8 +1612,36 @@ fn reject(context: &Sandboxes, tag: &str) {
 }
 
 /// Checks that vendetta runs in the image and that its Claude reaches the
-/// proxy; an image that fails is removed.
+/// proxy; an image that fails is removed. A container refused its own files
+/// (`OCI permission denied`), as rootless Podman sometimes does on a fresh
+/// image's first runs, is checked again before the image is given up.
 fn verify(context: &Sandboxes, tag: &str, claude: Option<&str>) -> Result<()> {
+    const TRIES: u32 = 3;
+    let mut attempt = 1;
+    loop {
+        match checks(context, tag, claude) {
+            Err(error) if attempt < TRIES && refused_own_files(&error) => {
+                println!("{error:#}\nThe runtime refused the image's own files: checking again");
+                std::thread::sleep(Duration::from_secs(2 * u64::from(attempt)));
+                attempt += 1;
+            }
+            Err(error) => {
+                reject(context, tag);
+                return Err(error);
+            }
+            Ok(()) => return Ok(()),
+        }
+    }
+}
+
+/// Whether a check failed because the runtime could not reach a file in the
+/// image, not because of what the image holds.
+fn refused_own_files(error: &anyhow::Error) -> bool {
+    format!("{error:#}").contains("OCI permission denied")
+}
+
+/// [`verify`]'s checks, once.
+fn checks(context: &Sandboxes, tag: &str, claude: Option<&str>) -> Result<()> {
     let mode = context.settings.claude_proxy;
     // A host glibc newer than the image's shows here, not in a sandbox.
     let check = context.runtime.run_once(
@@ -1626,7 +1654,6 @@ fn verify(context: &Sandboxes, tag: &str, claude: Option<&str>) -> Result<()> {
         Duration::from_secs(60),
     )?;
     if !check.success() {
-        reject(context, tag);
         bail!(
             "vendetta does not run in the image: {}",
             check.stderr.trim()
@@ -1645,13 +1672,9 @@ fn verify(context: &Sandboxes, tag: &str, claude: Option<&str>) -> Result<()> {
     let _ = std::fs::remove_dir_all(&scratch);
     let (checked, omp) = match checked {
         Ok(checked) => checked,
-        Err(error) => {
-            reject(context, tag);
-            return Err(error.context("The Claude proxy check could not run"));
-        }
+        Err(error) => return Err(error.context("The Claude proxy check could not run")),
     };
     if let Err(error) = checked {
-        reject(context, tag);
         bail!(
             "Claude {} no longer works with Vendetta's Claude proxy in {} mode ({error:#}): \
              build with vendetta sandbox image build --local --claude <the last version that worked>, \
@@ -1668,7 +1691,6 @@ fn verify(context: &Sandboxes, tag: &str, claude: Option<&str>) -> Result<()> {
     println!("Checked the Claude proxy's {} mode", mode.name());
     // omp, through the same socket, on the shared login.
     if let Some(Err(error)) = omp {
-        reject(context, tag);
         bail!("omp in the image does not reach Vendetta's Claude proxy: {error:#}");
     }
     println!("Checked omp on the Claude proxy");
@@ -2639,6 +2661,18 @@ fn status_print(entries: &[serde_json::Value]) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_a_runtime_refusing_the_images_files_is_checked_again() {
+        let refused = anyhow::anyhow!(
+            "omp exited with code 126 in the check: Error: runc: exec: \"/bin/sh\": \
+             stat /bin/sh: permission denied: OCI permission denied"
+        )
+        .context("omp in the image does not reach Vendetta's Claude proxy");
+        assert!(super::refused_own_files(&refused));
+        let broken = anyhow::anyhow!("omp exited with code 1 in the check: 401 Unauthorized");
+        assert!(!super::refused_own_files(&broken));
+    }
 
     #[test]
     fn a_replaced_worker_judges_images_by_the_installed_sources() {
