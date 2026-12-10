@@ -524,7 +524,7 @@ fn set_declared(control: &mut Control, name: &str, arguments: Value) -> Result<V
         "{name} is only for this sandbox's host"
     );
     let args: SetDeclared = serde_json::from_value(arguments)?;
-    vendetta_projects::projects::file::set_sandbox_declared(args.keys)?;
+    vendetta_agents::agents::bindings::set_sandbox_declared(args.keys)?;
     Ok(serde_json::to_value(Done {})?)
 }
 

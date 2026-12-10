@@ -12,7 +12,7 @@ use std::{
     sync::Mutex,
 };
 use vendetta_agents::agents::bindings::{
-    self, Declared, MAX_DECLARED, RESTARTS, Spec, bump, directory, load, update, update_in,
+    Declared, MAX_DECLARED, RESTARTS, Spec, bump, directory, load, update, update_in,
 };
 
 pub const MAX_FILE: u64 = 64 * 1024;
@@ -1367,16 +1367,6 @@ pub(super) fn recorded(declared: &Declared) -> Option<(Agent, String)> {
     ))
 }
 
-/// Inside a sandbox, its host's word of which agents are declared, so this
-/// worker refuses its agents what the host refuses them.
-pub fn set_sandbox_declared(keys: Vec<String>) -> Result<()> {
-    ensure!(
-        vendetta_base::settings::sandboxes::inside(),
-        "set_declared is only answered inside a sandbox"
-    );
-    bindings::set_sandbox_declared(keys)
-}
-
 /// The owner starts a paused or failed agent.
 pub fn start(folder: &str, id: &str) -> Result<DeclaredStarted> {
     refuse_inside()?;
@@ -2087,11 +2077,6 @@ manager = \"b\"",
         let (project, note) = in_sandbox(Some("Shop Company"), "shop");
         assert_eq!(project, "shop");
         assert!(note.unwrap().contains("\"Shop Company\" is ignored"));
-    }
-
-    #[test]
-    fn a_sandbox_declaration_is_only_taken_inside_one() {
-        assert!(set_sandbox_declared(vec!["claude:abc".into()]).is_err());
     }
 
     #[test]
