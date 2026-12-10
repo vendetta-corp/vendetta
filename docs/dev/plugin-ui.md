@@ -164,8 +164,8 @@ device, and who does what between the plugin, the worker, messaging, and the app
 
 Changes here run `cargo test -p vendetta-kit ui::`, the worker's `plugin_ui`,
 `plugin_calls`, and `connections` tests, `cargo test -p vendetta-claude-proxy people`,
-`python3 tests/providers.py`, `python3 tests/github.py`, `cargo test -p vendetta-dashboard`, `cargo test -p vendetta-diff`, `cargo test -p vendetta-apps`, `python3 tests/apps.py`,
-`python3 tests/plugin_ui.py`, `python3 tests/diff.py`
-(owned worker, real messaging and dashboard plugins, a paired device), and, for the web
+`python3 tests/providers.py`, `python3 tests/github.py`, `cargo test -p vendetta-dashboard`, `cargo test -p vendetta-diff`, `cargo test -p vendetta-apps` (each runs its plugin against a stand-in worker),
+`python3 tests/plugin_ui.py`
+(nightly: owned worker, real messaging and dashboard plugins, a paired device), and, for the web
 renderer, `bun run test` and `bun run e2e` in `web/`; for the chooser's, `cargo test -p vendetta-tui page` and `python3 tests/tmux_pages.py` and `tests/tmux_diff_pages.py`; for iOS's, `ios/scripts/kit-test.sh`,
 `ios/scripts/linux-check.sh --isim`, and `ios/scripts/isim-diff.sh`.
