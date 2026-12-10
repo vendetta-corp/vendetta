@@ -2,7 +2,6 @@
 //! pushes, config reload, file wakes, agents' alerts and timers, Live
 //! Activities, and the activity feed.
 
-pub(crate) mod above;
 pub(crate) mod activity;
 pub(crate) mod alerts;
 pub(crate) mod config_reload;

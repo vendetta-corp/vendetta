@@ -3,6 +3,7 @@
 pub(crate) use crate::base::files::replaced_binary;
 use crate::base::settings::notifications::visible;
 pub(crate) use crate::base::settings::notifications::{Settings, validate};
+use crate::base::worker_state::{Paths, WorkerState, stop};
 use crate::{
     agents::history::{self, Activity, Entry},
     agents::relay::{self, Relay},
@@ -44,7 +45,6 @@ const MAX_FILES: usize = 4096;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_ENTRY_BYTES: usize = 16 * 1024;
 const MAX_SEEN: usize = 16_384;
-const MAX_STATE_BYTES: u64 = 4096;
 // State files must never follow a symlink supplied by another process.
 const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 
@@ -135,75 +135,6 @@ fn ensure_worker_enabled(config: &Config) -> Result<()> {
     validate(&config.notifications)
 }
 
-struct Paths {
-    dir: PathBuf,
-}
-
-impl Paths {
-    fn new() -> Result<Self> {
-        Self::at(vendetta_protocol::notifications_directory())
-    }
-
-    fn at(dir: PathBuf) -> Result<Self> {
-        vendetta_protocol::private_state_directory(&dir)?;
-        Ok(Self { dir })
-    }
-
-    fn open(&self, name: &str, create: bool) -> Result<File> {
-        vendetta_protocol::open_state_file(&self.dir, name, create)
-    }
-
-    fn lock(&self, name: &str) -> Result<Option<File>> {
-        vendetta_protocol::lock_state_file(&self.dir, name)
-    }
-
-    fn launch_lock(&self) -> Result<File> {
-        vendetta_protocol::launch_lock(&self.dir)
-    }
-
-    /// The worker lock, or None while a worker holds it. `status` probes it
-    /// by taking it for an instant, so only a lock held throughout a short
-    /// wait means a running worker.
-    fn worker_lock(&self) -> Result<Option<File>> {
-        let deadline = Instant::now() + Duration::from_millis(500);
-        loop {
-            if let Some(lock) = self.lock("worker.lock")? {
-                return Ok(Some(lock));
-            }
-            if Instant::now() >= deadline {
-                return Ok(None);
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    fn save(&self, name: &str, value: &impl Serialize) -> Result<()> {
-        let raw = serde_json::to_vec(value)?;
-        ensure!(
-            raw.len() <= MAX_STATE_BYTES as usize,
-            "Notification state exceeds size limit"
-        );
-        let temporary = format!(".{}.tmp", vendetta_protocol::process::uuid()?);
-        vendetta_protocol::write_atomic(
-            &self.dir.join(temporary),
-            &self.dir.join(name),
-            &raw,
-            vendetta_protocol::Atomic::UNSYNCED,
-        )
-    }
-
-    fn load<T: serde::de::DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
-        let raw = vendetta_protocol::read_state(
-            &self.dir,
-            name,
-            MAX_STATE_BYTES,
-            "Notification state exceeds size limit",
-        )?;
-        raw.map(|raw| serde_json::from_slice(&raw).context("Read notification worker state"))
-            .transpose()
-    }
-}
-
 /// Whether `id` has the shape [`vendetta_protocol::process::uuid`] gives:
 /// lowercase hex in groups of 8-4-4-4-12.
 fn valid_id(id: &str) -> bool {
@@ -214,16 +145,6 @@ fn valid_id(id: &str) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         })
-}
-
-#[derive(Serialize, Deserialize)]
-struct WorkerState {
-    id: String,
-    pid: u32,
-    started_ms: i64,
-    ready: bool,
-    #[serde(default)]
-    plugins: BTreeMap<String, String>,
 }
 
 struct WorkerGuard<'a> {
@@ -310,63 +231,6 @@ fn start(paths: &Paths, config: Option<PathBuf>, socket: Option<PathBuf>) -> Res
         }
         thread::sleep(Duration::from_millis(50));
     }
-}
-
-fn stop(paths: &Paths) -> Result<()> {
-    let _launch = paths.launch_lock()?;
-    if paths.lock("worker.lock")?.is_some() {
-        println!("Notification worker is stopped");
-        return Ok(());
-    }
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let state = loop {
-        if let Some(state) = paths.load::<WorkerState>("status.json")? {
-            break state;
-        }
-        ensure!(
-            Instant::now() < deadline,
-            "Worker holds its lock but has no readable state; no PID was signalled"
-        );
-        thread::sleep(Duration::from_millis(50));
-    };
-    paths.save("stop.json", &state.id)?;
-    let deadline = if state.plugins.is_empty() {
-        deadline
-    } else {
-        Instant::now() + Duration::from_secs(25)
-    };
-    loop {
-        if paths.lock("worker.lock")?.is_some() {
-            println!("Notification worker stopped");
-            return Ok(());
-        }
-        ensure!(
-            Instant::now() < deadline,
-            "Notification worker did not stop before its shutdown deadline; no PID was signalled"
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
-}
-
-pub(crate) use crate::update::above::RunningWorker;
-/// The running worker; `None` while it is stopped.
-pub(crate) fn running() -> Result<Option<RunningWorker>> {
-    let paths = Paths::new()?;
-    if paths.lock("worker.lock")?.is_some() {
-        return Ok(None);
-    }
-    Ok(paths
-        .load::<WorkerState>("status.json")?
-        .map(|state| RunningWorker {
-            pid: state.pid,
-            ready: state.ready,
-            plugins: state.plugins,
-        }))
-}
-
-/// Stops the running worker, as `vendetta notify stop` does.
-pub(crate) fn stop_running() -> Result<()> {
-    stop(&Paths::new()?)
 }
 
 fn status(paths: &Paths) -> Result<()> {

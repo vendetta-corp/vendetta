@@ -20,6 +20,7 @@ pub mod project_identity;
 pub mod proxies;
 pub mod settings;
 pub mod source;
+pub mod worker_state;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

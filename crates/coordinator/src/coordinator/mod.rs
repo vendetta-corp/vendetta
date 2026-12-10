@@ -6,6 +6,7 @@
 //! which carries `crates/link`'s envelope; the worker's side is
 //! `src/worker/coordinator.rs`.
 
+pub mod client;
 pub mod credentials;
 pub mod enroll;
 pub mod leases;

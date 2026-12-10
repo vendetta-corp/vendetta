@@ -1,6 +1,5 @@
 //! The coordinator layer of the `vendetta` binary: the coordinator that links
-//! an owner's workers, and updates. It builds on `vendetta-projects`; what
-//! updating asks of the worker is `update::above`, which the binary registers.
+//! an owner's workers, and updates. It builds on `vendetta-projects`.
 
 pub mod coordinator;
 pub mod update;

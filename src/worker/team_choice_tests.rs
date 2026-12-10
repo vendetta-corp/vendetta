@@ -4,7 +4,7 @@ use crate::agents::harnesses::Choice;
 
 #[test]
 fn a_team_choice_takes_the_workflows_of_its_project_under_the_managers() {
-    crate::worker::above::install();
+    vendetta_projects::above::install();
     let folder = tempfile::tempdir().unwrap();
     std::fs::write(
         folder.path().join("vendetta-workflow.toml"),
