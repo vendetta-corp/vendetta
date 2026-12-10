@@ -45,6 +45,48 @@ fn a_sandbox_sends_a_bounded_number_of_alerts() {
 }
 
 #[test]
+fn the_sandbox_budget_bounds_only_alerts_to_the_owner() {
+    vendetta_layers_testing::serve();
+    let settings = Settings::default();
+    let router = Router {
+        settings: &settings,
+        master: None,
+        control: None,
+        relay: None,
+        feed: None,
+    };
+    let inner = vendetta_protocol::conversation_key("b", "claude", 7, "9", "c1");
+    let sandbox = vendetta_protocol::sandbox_key("g", &inner).unwrap();
+    let alert = |key: &str| Alert {
+        key: key.to_owned(),
+        updated_ms: 1,
+        message: Arc::new(
+            Message::from_parts(
+                "fixture",
+                Activity::Completed,
+                "t",
+                key,
+                None,
+                false,
+                &settings,
+            )
+            .unwrap(),
+        ),
+        hud: None,
+        expiry: EXPIRY,
+    };
+    let mut awaiting = Awaiting::default();
+    for _ in 0..SANDBOX_ALERTS_PER_MINUTE {
+        assert!(router.alert_owner(alert(&sandbox), &mut awaiting));
+    }
+    assert!(
+        !router.alert_owner(alert(&sandbox), &mut awaiting),
+        "past its budget, the owner hears no more of the sandbox"
+    );
+    assert!(router.alert_owner(alert(&inner), &mut awaiting));
+}
+
+#[test]
 fn a_status_probe_does_not_make_a_starting_worker_quit() {
     let dir = crate::test_support::tempdir().unwrap();
     let paths = Paths::at(dir.path().join("notifications")).unwrap();

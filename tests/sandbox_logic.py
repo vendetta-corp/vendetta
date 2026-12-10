@@ -384,8 +384,6 @@ def main():
     # A silent link closes after 30 s. A live one answers the worker's ping every 2 s (its
     # longest quiet, with all five container tests at once, was under 3 s): 6 s is safe here.
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '6000'
-    # A sandbox's alerts are 6 a minute; its turns here come seconds apart, so its minute is 1 s.
-    env['VENDETTA_TEST_SANDBOX_ALERTS_MS'] = '1000'
     # A file written inside a sandbox wakes no host watch: it is read every 30 s, here 2 s.
     env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
     # The admin reads sandboxes' and people's own names, which win over its shared ones, every 15 s.
@@ -780,7 +778,8 @@ listen = "{relay_socket}"
             print('PASS a schedule in a sandbox project runs a new agent inside, and its exit reads in both listings at once')
 
             # A host agent's agent in the sandbox is its muted member (#259): listed beneath it, its
-            # finished turn relayed to it with the reply read through the link, and released by it.
+            # finished turn relayed to it, even once the sandbox's turns above spent its alert budget
+            # (#413), with the reply read through the link, and released by it.
             watcher = Owner(relay_socket)
             watcher.call('subscribe', {'topics': ['activity']})
             if not (scratch / 'claude').exists():
