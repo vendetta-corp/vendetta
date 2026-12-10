@@ -96,7 +96,7 @@ async function refresh(user: Opened["user"]) {
   await poll(() => pills, (p) => expect(p).toContain("Up to date"), 20_000);
 }
 
-test("mutes and unmutes a chat from its row and its chat: a muted glyph, no notification but its alerts, and none of the page's unread total", async () => {
+test("mutes and unmutes a chat from its row and its chat: a muted glyph, no notification or unread but its alerts, and none of the page's unread total", async () => {
   const { user } = await openApp("#/", { prefs: { notifications: "true" } });
   // Resumed audit's manager started it, so it came muted.
   expect(hasImg(row("Resumed audit"), "Muted")).toBe(true);
@@ -113,8 +113,10 @@ test("mutes and unmutes a chat from its row and its chat: a muted glyph, no noti
   // Over another chat, a reply in a muted chat notifies nothing; an unmuted chat's shows in the
   // page, never as the browser's notification, and the muted chat's alert still sounds.
   await openRow(user, "Training coach");
+  // What a muted chat gets while muted never counts unread (#365): its row keeps the 2 from before.
   await mock(`/say?topic=t4&text=${encodeURIComponent("Shorter copy is in.")}`);
-  await waitFor(() => expect(row("Checkout copy").querySelector(".badge")).toHaveTextContent(/^3$/));
+  await waitFor(() => expect(row("Checkout copy")).toHaveTextContent("Shorter copy is in."));
+  expect(row("Checkout copy").querySelector(".badge")).toHaveTextContent(/^2$/);
   expect(document.querySelector(".alert-banner")).toBeNull();
   await mock(`/say?topic=t5&text=${encodeURIComponent("The photos are cropped.")}`);
   await waitFor(() => expect(document.querySelector(".alert-banner")).toHaveAccessibleName("Message from Product photos: The photos are cropped."));

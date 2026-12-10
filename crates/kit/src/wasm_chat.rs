@@ -121,6 +121,8 @@ struct WebMessage<'a> {
     refusal: Option<wire::Refusal>,
     #[serde(skip_serializing_if = "skip")]
     history: bool,
+    #[serde(skip_serializing_if = "skip")]
+    quiet: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     transcript: Option<&'a str>,
     #[serde(skip_serializing_if = "skip")]
@@ -221,6 +223,7 @@ fn message(m: &Message) -> WebMessage<'_> {
         reason: m.reason.as_deref(),
         refusal: m.refusal,
         history: m.history,
+        quiet: m.quiet,
         transcript: m.transcript.as_deref(),
         interrupted: m.interrupted,
         links: m.links.as_deref(),

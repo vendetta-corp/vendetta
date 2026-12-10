@@ -92,6 +92,8 @@ pub struct KitMessage {
     pub reason: Option<String>,
     pub refusal: Option<String>,
     pub history: bool,
+    /// A worker's note, or a muted chat's message: never unread.
+    pub quiet: bool,
     pub transcript: Option<String>,
     pub interrupted: bool,
     pub responses: Option<Vec<String>>,
@@ -221,6 +223,7 @@ impl Pack {
         self.ostr(m.reason.as_deref());
         self.ostr(m.refusal.as_ref().map(name).as_deref());
         self.bool(m.history);
+        self.bool(m.quiet);
         self.ostr(m.transcript.as_deref());
         self.bool(m.interrupted);
         self.opt(m.responses.as_ref(), |p, list| {
@@ -1051,8 +1054,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
             })
             .collect(),
         blobs: m.blobs.into_iter().map(wire_blob).collect(),
-        // An app's own message is never a worker's note.
-        quiet: false,
+        quiet: m.quiet,
         delivery: m.delivery.as_deref().and_then(named),
         receipt: m.receipt.as_deref().and_then(named),
         cancellable: m.cancellable,

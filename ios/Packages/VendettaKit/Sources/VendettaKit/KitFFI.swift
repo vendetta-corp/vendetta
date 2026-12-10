@@ -3992,6 +3992,10 @@ public struct KitMessage {
     public var reason: String?
     public var refusal: String?
     public var history: Bool
+    /**
+     * A worker's note, or a muted chat's message: never unread.
+     */
+    public var quiet: Bool
     public var transcript: String?
     public var interrupted: Bool
     public var responses: [String]?
@@ -4021,7 +4025,10 @@ public struct KitMessage {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, cancellable: Bool, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, progress: String?, progressUpdate: String?, progressItem: String?, question: String?, answered: String?, approval: String?, secret: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, pageMarks: String?, mentions: String?, note: String?, rev: UInt64) {
+    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, cancellable: Bool, error: String?, reason: String?, refusal: String?, history: Bool, 
+        /**
+         * A worker's note, or a muted chat's message: never unread.
+         */quiet: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, progress: String?, progressUpdate: String?, progressItem: String?, question: String?, answered: String?, approval: String?, secret: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, pageMarks: String?, mentions: String?, note: String?, rev: UInt64) {
         self.id = id
         self.topic = topic
         self.from = from
@@ -4043,6 +4050,7 @@ public struct KitMessage {
         self.reason = reason
         self.refusal = refusal
         self.history = history
+        self.quiet = quiet
         self.transcript = transcript
         self.interrupted = interrupted
         self.responses = responses
@@ -4140,6 +4148,9 @@ extension KitMessage: Equatable, Hashable {
             return false
         }
         if lhs.history != rhs.history {
+            return false
+        }
+        if lhs.quiet != rhs.quiet {
             return false
         }
         if lhs.transcript != rhs.transcript {
@@ -4245,6 +4256,7 @@ extension KitMessage: Equatable, Hashable {
         hasher.combine(reason)
         hasher.combine(refusal)
         hasher.combine(history)
+        hasher.combine(quiet)
         hasher.combine(transcript)
         hasher.combine(interrupted)
         hasher.combine(responses)
@@ -4304,6 +4316,7 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
                 reason: FfiConverterOptionString.read(from: &buf), 
                 refusal: FfiConverterOptionString.read(from: &buf), 
                 history: FfiConverterBool.read(from: &buf), 
+                quiet: FfiConverterBool.read(from: &buf), 
                 transcript: FfiConverterOptionString.read(from: &buf), 
                 interrupted: FfiConverterBool.read(from: &buf), 
                 responses: FfiConverterOptionSequenceString.read(from: &buf), 
@@ -4355,6 +4368,7 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.reason, into: &buf)
         FfiConverterOptionString.write(value.refusal, into: &buf)
         FfiConverterBool.write(value.history, into: &buf)
+        FfiConverterBool.write(value.quiet, into: &buf)
         FfiConverterOptionString.write(value.transcript, into: &buf)
         FfiConverterBool.write(value.interrupted, into: &buf)
         FfiConverterOptionSequenceString.write(value.responses, into: &buf)

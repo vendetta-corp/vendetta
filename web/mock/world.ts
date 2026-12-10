@@ -240,6 +240,12 @@ export function derive(message: J): J {
   return out;
 }
 
+/** A live agent message into a muted chat arrives quiet, as the server sends it: never unread or notified, but for an approval or alert. */
+export function addLive(message: J): J {
+  const muted = message.from === "agent" && !message.approval && !message.secret && !message.alert && topics[message.topic]?.muted;
+  return add(muted ? { ...message, quiet: true } : message);
+}
+
 export function add(message: J): J {
   const full = derive({ id: newId(), kind: "text", format: "markdown", ...message });
   messages.push(full);

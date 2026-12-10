@@ -614,6 +614,8 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var refusal: WireRefusal?
     /// Read back from the agent's transcript: never unread, and a live copy wins.
     public var history: Bool?
+    /// A worker's note, or what a muted agent's chat got but an approval: never unread.
+    public var quiet: Bool?
     /// What an owner voice note said, once transcribed and submitted.
     public var transcript: String?
     /// The owner interrupted the agent's turn from an app after this message,
@@ -796,6 +798,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         refs = wire.refs
         rev = wire.rev
         interrupted = wire.interrupted == true ? true : nil
+        quiet = wire.quiet == true ? true : nil
         receipt = wire.receipt
         cancellable = wire.cancellable == true && wire.receipt == .waiting ? true : nil
         reason = delivery == .rejected ? wire.reason : nil

@@ -8,7 +8,7 @@ import { custom } from "./custom";
 import { type J, now, sockets } from "./base";
 import { checkoutOf, withProjectId } from "./projects";
 import { homeField } from "./home";
-import { add, conversationHash, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, sandboxOf, managersAbove, messages, progress, queues, sharing, shownState, stoppedMs, activeMs, topics } from "./world";
+import { add, addLive, conversationHash, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, sandboxOf, managersAbove, messages, progress, queues, sharing, shownState, stoppedMs, activeMs, topics } from "./world";
 
 /** Long frames go deflated, as the server sends them. */
 export function out(ws: any, text: string | Uint8Array) {
@@ -204,5 +204,5 @@ export function setSubagents(topic: string, subagents: J[]) {
 }
 
 export function reply(topic: string | null, text: string, delay = 600, extra: J = {}) {
-  later(() => emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text, ...extra }) }), delay);
+  later(() => emit({ type: "message", message: addLive({ topic, from: "agent", ts: Date.now(), text, ...extra }) }), delay);
 }
