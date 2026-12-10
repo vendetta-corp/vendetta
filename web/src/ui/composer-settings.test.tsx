@@ -17,6 +17,14 @@ async function fill(user: Opened["user"], text: string) {
 const commandList = () => screen.queryByRole("listbox", { name: "Commands" });
 const command = (name: string) => within(screen.getByRole("listbox", { name: "Commands" })).getByRole("option", { name: new RegExp(`^/${name}\\b`) });
 
+test("lists an agent once when its name is typed letter by letter", async () => {
+  // Changelog sweep is listed in its project and beneath its manager in another.
+  const { user } = await openApp("#/topic/t4");
+  await user.type(composer(), "@changelog");
+  const options = () => within(screen.getByRole("listbox", { name: "Mention" })).getAllByRole("option", { name: /Changelog sweep/ });
+  await waitFor(() => expect(options()).toHaveLength(1));
+});
+
 test("mentions agents and tasks with @ and sends their references", async () => {
   const { user } = await openApp("#/topic/t4");
   await user.type(composer(), "@");

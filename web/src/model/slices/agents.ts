@@ -57,8 +57,12 @@ export class AgentsSlice {
       const entry = entries.get(tree.master.id);
       found.push(agentMention(tree.master.id, "Master", undefined, entry?.provider));
     }
+    // A member beneath a manager in another project is listed there too; mention it once.
+    const seen = new Set(tree.master ? [tree.master.id] : []);
     for (const section of tree.sections) {
       for (const topic of section.topics) {
+        if (seen.has(topic.id)) continue;
+        seen.add(topic.id);
         const entry = entries.get(topic.id);
         // A member listed beneath its manager may run in another project.
         const project = (topic.group && this.state.groups[topic.group]?.name) || section.title;
