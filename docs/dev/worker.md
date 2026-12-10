@@ -49,9 +49,10 @@ section must add it there.
 
 ## Validation
 
-Config reload changes also run `python3 tests/config_reload.py`, which edits the config of
-an owned worker running two scripted plugins: off and on, one table changed, an invalid
-edit, a burst of edits, `vendetta config reload`, and a socket change restarting the worker.
+Config reload: `worker::notifications::tests` applies edits to a real plugin supervisor (off and
+on, one table changed, an invalid edit, a socket change) and asks a reload as the CLI does;
+`config_reload::tests` has the watcher's bursts. `tests/config_reload.py` (nightly) restarts an
+owned worker in place for a socket change.
 
 Services, `raise_event`, and plugin schedules through the worker's socket are
 `control::server::services_tests`: a child process of the test serves a service and keeps schedules,

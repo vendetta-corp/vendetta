@@ -889,3 +889,140 @@ fn another_workers_agent_listed_here_is_told_by_its_own_worker_only() {
         [("b".to_owned(), Activity::Completed as u8)]
     );
 }
+
+/// What the worker's loop does with config.toml as it changes, on its real
+/// plugin supervisor: tests/config_reload.py's checks, short of restarting
+/// the process.
+#[test]
+fn a_reload_applies_a_valid_file_keeps_the_last_good_one_and_asks_a_restart_for_a_socket() {
+    let directory = crate::test_support::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    let runs = directory.path().join("runs");
+    let source = |one: bool, setting: u32, socket: &str, extra: &str| {
+        let mut text = format!(
+            "{extra}[plugins.terminal-tmux]\nenabled = false\nsocket = \"{}\"\n",
+            directory.path().join(socket).display()
+        );
+        for (name, enabled, value) in [("one", one, setting), ("two", true, 1)] {
+            text += &format!(
+                "[plugins.{name}]\ncommand = ['/bin/sh', '-c', 'echo $0 >> {}; cat >/dev/null', '{name}']\n\
+                 enabled = {enabled}\nsetting = {value}\n",
+                runs.display()
+            );
+        }
+        text
+    };
+    let save = |text: &str| {
+        let temporary = directory.path().join(".config.toml.swp");
+        fs::write(&temporary, text).unwrap();
+        fs::rename(&temporary, &path).unwrap();
+    };
+    let count = |plugin: &str| {
+        fs::read_to_string(&runs)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| *line == plugin)
+            .count()
+    };
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    save(&source(true, 1, "tmux.sock", ""));
+    let mut current = crate::worker::config_reload::Loaded::read(&path).unwrap();
+    let mut supervisor = Supervisor::start(
+        &current.config.plugins,
+        &current.raw,
+        &directory.path().join("control.sock"),
+        Some(&path),
+        &vendetta_plugins::Supervision::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    wait("the plugins did not start", &|| {
+        count("one") == 1 && count("two") == 1
+    });
+
+    // The same file is no change.
+    let same = reload(&path, &mut current, Some(&mut supervisor)).unwrap();
+    assert_eq!(same.answer().summary, "Config unchanged");
+
+    // Off stops it, on starts it, and the other runs on.
+    save(&source(false, 1, "tmux.sock", ""));
+    let off = reload(&path, &mut current, Some(&mut supervisor)).unwrap();
+    assert_eq!(off.plugins.stopped, ["one"]);
+    save(&source(true, 1, "tmux.sock", ""));
+    let on = reload(&path, &mut current, Some(&mut supervisor)).unwrap();
+    assert_eq!(on.plugins.started, ["one"]);
+    wait("plugin one did not start again", &|| count("one") == 2);
+
+    // One table changed: that plugin alone restarts, as `config reload` says.
+    save(&source(true, 2, "tmux.sock", ""));
+    let changed = reload(&path, &mut current, Some(&mut supervisor))
+        .unwrap()
+        .answer();
+    assert_eq!(changed.restarted, ["one"]);
+    assert!(
+        changed.summary.contains("restarted one"),
+        "{}",
+        changed.summary
+    );
+    wait("plugin one did not restart", &|| count("one") == 3);
+
+    // An invalid edit changes nothing and tells the owner why, on one line.
+    save(&source(true, 3, "tmux.sock", "refresh_ms = 1\n"));
+    let invalid = reload(&path, &mut current, Some(&mut supervisor)).unwrap_err();
+    let text = crate::worker::config_reload::alert_text(&invalid);
+    assert!(
+        text.starts_with("config.toml was not applied") && text.contains("refresh_ms"),
+        "{text}"
+    );
+    assert_eq!(
+        current.raw["plugins"]["one"]["setting"].as_integer(),
+        Some(2)
+    );
+    // Fixed, it applies as one change.
+    save(&source(true, 14, "tmux.sock", ""));
+    let fixed = reload(&path, &mut current, Some(&mut supervisor)).unwrap();
+    assert_eq!(fixed.plugins.restarted, ["one"]);
+    wait("plugin one did not restart once", &|| count("one") == 4);
+
+    // A socket change is the worker's to restart for, with no plugin touched here.
+    save(&source(true, 14, "other.sock", ""));
+    let socket = reload(&path, &mut current, Some(&mut supervisor)).unwrap();
+    assert!(socket.restart.is_some(), "{socket:?}");
+    assert!(
+        socket.summary().ends_with("the worker restarts"),
+        "{}",
+        socket.summary()
+    );
+    assert_eq!(socket.plugins, vendetta_plugins::Changes::default());
+    assert_eq!((count("one"), count("two")), (4, 1));
+}
+
+/// `vendetta config reload` reaches the loop that watches the file, and its
+/// answer comes back.
+#[test]
+fn an_asked_reload_reaches_the_watching_loop_and_returns_its_answer() {
+    let directory = crate::test_support::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    fs::write(&path, "").unwrap();
+    let triggers = crate::worker::config_reload::start(path).unwrap();
+    let asking = thread::spawn(crate::worker::config_reload::ask);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match triggers.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(crate::worker::config_reload::Trigger::Asked(reply)) => {
+                let outcome = crate::worker::config_reload::Outcome::default();
+                reply.send(Ok(outcome.answer())).unwrap();
+                break;
+            }
+            Ok(crate::worker::config_reload::Trigger::Changed) => {}
+            Err(error) => panic!("the ask never reached the loop: {error}"),
+        }
+    }
+    assert_eq!(asking.join().unwrap().unwrap().summary, "Config unchanged");
+}
