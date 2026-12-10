@@ -1,17 +1,12 @@
 import { test, online } from "./helpers";
-// QA 2026-11-10's interface findings, at iPhone size in Chrome and WebKit (as QA ran them), and on a desktop where it differs.
-import { type Locator, type Page, expect } from "@playwright/test";
+// QA 2026-11-10's interface findings that need a browser, at iPhone size in Chrome and WebKit (as QA ran them):
+// layout, and a sandbox project's provider menu. The rest: src/ui/qa-ui.test.tsx.
+import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, userAgent: IPHONE, deviceScaleFactor: 3 });
-
-/** A project's Sandbox sheet on a phone: in its Project actions menu. */
-async function sandboxSheet(page: Page) {
-  await page.getByRole("button", { name: "Project actions" }).tap();
-  await page.getByRole("menuitem", { name: "Sandbox…" }).tap();
-}
 
 /** Opens the app paired, after the mock paths in `setup` (`/reset` first). */
 async function open(page: Page, route = "#/", setup: string[] = []) {
@@ -24,103 +19,6 @@ async function open(page: Page, route = "#/", setup: string[] = []) {
   await online(page);
 }
 
-const sheet = (page: Page) => page.locator("dialog[open]").last();
-
-/** Holds a finger on an element for most of a second, then lifts it (a mouse press where touch can't be driven). */
-async function hold(page: Page, target: Locator) {
-  const box = (await target.boundingBox())!;
-  const at = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
-  if (page.context().browser()?.browserType().name() === "chromium") {
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
-    await page.waitForTimeout(700);
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await cdp.detach();
-  } else {
-    await page.mouse.move(at.x, at.y);
-    await page.mouse.down();
-    await page.waitForTimeout(700);
-    await page.mouse.up();
-  }
-}
-
-test("#4 an existing folder the worker refuses says why in the dialog", async ({ page }) => {
-  await open(page, "#/", ["/sharing?on"]);
-  await page.getByRole("button", { name: "More" }).first().tap();
-  await page.getByRole("menuitem", { name: "New project" }).tap();
-  await sheet(page).getByRole("radio", { name: "Existing folder" }).tap();
-  await sheet(page).getByRole("textbox", { name: "Folder" }).fill("~/projects/missing-notes");
-  await sheet(page).getByRole("button", { name: "Create" }).tap();
-  await expect(sheet(page).getByRole("alert")).toHaveText("~/projects/missing-notes does not exist: No such file or directory");
-  // Still the form, to put it right: a changed folder clears it.
-  await sheet(page).getByRole("textbox", { name: "Folder" }).fill("~/projects/notes");
-  await expect(sheet(page).getByRole("alert")).toHaveCount(0);
-});
-
-test("after removing a project, its Sandbox sheet closes and its page goes home", async ({ page }) => {
-  await open(page, "#/project/groceries", ["/sharing?on"]);
-  await sandboxSheet(page);
-  await sheet(page).getByRole("button", { name: "Remove" }).tap();
-  const plan = page.getByRole("dialog", { name: /Remove groceries/ });
-  await expect(plan.locator(".confirm__items li").first()).toBeVisible();
-  await plan.getByRole("button", { name: "Remove", exact: true }).tap();
-  await expect(page.getByText("Removed groceries")).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator("dialog[open]")).toHaveCount(0);
-  await expect(page).toHaveURL(/#\/$/);
-  await expect(page.getByText("isn’t a sandbox project")).toHaveCount(0);
-});
-
-test("#7 the Sandbox sheet says Stopping… and Starting… plainly until the sandbox is so, never the link's error", async ({ page }) => {
-  await open(page, "#/project/groceries", ["/sharing?on"]);
-  await sandboxSheet(page);
-  const state = sheet(page).locator(".facts dd").first();
-  await expect(state).toHaveText("Running");
-  await sheet(page).getByRole("button", { name: "Stop" }).tap();
-  await expect(state).toHaveText("Stopping…");
-  await expect(sheet(page).getByText("event channel closed")).toHaveCount(0);
-  await expect(state).toHaveText("Stopped", { timeout: 10_000 });
-  await sheet(page).getByRole("button", { name: "Start" }).tap();
-  await expect(state).toHaveText("Starting…");
-  // Its next action is already the started sandbox's.
-  await expect(sheet(page).getByRole("button", { name: "Stop" })).toBeVisible();
-  await expect(state).toHaveText("Running", { timeout: 10_000 });
-});
-
-test("#13 a new project reads ready on home once its job is done, not building", async ({ page }) => {
-  await open(page, "#/", ["/sharing?on"]);
-  await page.getByRole("button", { name: "More" }).first().tap();
-  await page.getByRole("menuitem", { name: "New project" }).tap();
-  await sheet(page).getByRole("textbox", { name: "Project name" }).fill("soup");
-  await sheet(page).getByRole("button", { name: "Create" }).tap();
-  await expect(sheet(page).getByRole("button", { name: "Done" })).toBeVisible({ timeout: 15_000 });
-  await sheet(page).getByRole("button", { name: "Done" }).tap();
-  const project = page.locator(".sidebar").getByRole("region", { name: "soup" });
-  // At once, though the list says absent for a few seconds more.
-  await expect(project.getByLabel("Sandbox running")).toBeVisible({ timeout: 1500 });
-  await expect(project.getByLabel("Sandbox building")).toHaveCount(0);
-});
-
-test("#14 #15 a running chat: Send sends, Queue keeps one message for after the turn, Stop ends it and the chat says so", async ({ page }) => {
-  await open(page, "#/topic/t1");
-  const row = page.locator(".composer__row");
-  // No mode to turn on: idle chats have no Queue at all.
-  await expect(page.getByRole("button", { name: /Queue on/ })).toHaveCount(0);
-  const field = row.locator(".composer__field");
-  await field.fill("later, please");
-  // Queue beside Send; Stop comes back once the box is empty.
-  await expect(row.getByRole("button", { name: "Stop" })).toHaveCount(0);
-  await row.getByRole("button", { name: "Queue for after this turn" }).tap();
-  await expect(field).toHaveText("");
-  await expect(page.locator(".working__queue")).toContainText("1 queued");
-  // Send while it runs sends at once, as before.
-  await field.fill("now, please");
-  await row.getByRole("button", { name: "Send" }).tap();
-  await expect(page.locator(".message--owner").last()).toContainText("now, please");
-  await row.getByRole("button", { name: "Stop" }).tap();
-  await expect(page.getByRole("status").filter({ hasText: "Interrupted" })).toBeVisible();
-  await expect(row.getByRole("button", { name: "Stop" })).toHaveCount(0);
-});
-
 test("#16 New agent in a sandbox project offers Claude alone and says it starts in the sandbox; resuming says so plainly", async ({ page }) => {
   await open(page, "#/project/groceries", ["/sharing?on"]);
   await page.getByRole("button", { name: "New agent" }).first().tap();
@@ -130,36 +28,6 @@ test("#16 New agent in a sandbox project offers Claude alone and says it starts 
   await page.keyboard.press("Escape");
   await expect(screen.getByText("It starts in the project’s sandbox.")).toBeVisible();
   await expect(screen.getByText(/Agents window|at the terminal/)).toHaveCount(0);
-});
-
-test("#16 for a person who uses only the apps, New agent says nothing of terminals", async ({ page }) => {
-  await fetch(`${MOCK}/empty`);
-  await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
-  await page.reload();
-  await online(page);
-  await page.getByRole("button", { name: "New agent" }).first().tap();
-  const screen = page.getByRole("dialog", { name: "New chat" });
-  await expect(screen.getByText("It starts in the project.")).toBeVisible();
-  await expect(screen.getByText(/Agents window|at the terminal/)).toHaveCount(0);
-});
-
-test("#17 Fetch branches says what it did inside the open Sandbox sheet, as on iOS", async ({ page }) => {
-  await open(page, "#/project/garden", ["/sharing?on"]);
-  await sandboxSheet(page);
-  await sheet(page).getByRole("button", { name: "Fetch branches" }).tap();
-  // In the sheet, where it can be read: a toast would be behind it.
-  await expect(sheet(page).getByRole("status")).toHaveText("Fetched 1 branches into refs/remotes/sandbox/");
-  await expect(page.locator(".toast")).toHaveCount(0);
-});
-
-test("the pairing page asks a person for a link or code, the command only behind Set it up yourself", async ({ page }) => {
-  await fetch(`${MOCK}/reset`);
-  await page.goto("/");
-  await expect(page.getByText("Ask whoever set up Vendetta for you for a pairing link or code.")).toBeVisible();
-  await expect(page.getByText("vendetta app pair")).toBeHidden();
-  await page.getByText("Set it up yourself").tap();
-  await expect(page.getByText("vendetta app pair")).toBeVisible();
 });
 
 test.describe("a short phone screen", () => {
@@ -190,11 +58,4 @@ test("a project page's Resume rows: on a phone nothing sits over the row's words
     const overlaps = box.x < words.x + words.width && words.x < box.x + box.width && box.y < words.y + words.height && words.y < box.y + box.height;
     expect(overlaps).toBe(false);
   }
-});
-
-test("home's project headers keep their sandbox's mark when they have agents", async ({ page }) => {
-  await open(page, "#/", ["/sharing?on"]);
-  const groceries = page.locator(".sidebar").getByRole("region", { name: "groceries", exact: true });
-  await expect(groceries.locator(".row").first()).toBeVisible();
-  await expect(groceries.locator(".project").getByRole("img", { name: /Sandbox groceries/ })).toBeVisible();
 });

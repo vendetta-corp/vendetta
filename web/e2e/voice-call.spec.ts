@@ -4,7 +4,7 @@
 // the agent; progress and the reply are spoken by the provider's nudges, each sent only
 // after both sides were quiet for half a second.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, online, open, sentFrames, test } from "./helpers";
+import { MOCK, frames as framesOf, online, open, sentFrames, test } from "./helpers";
 
 type Entry = { kind: string; at: number; [key: string]: unknown };
 
@@ -65,7 +65,8 @@ test("speaking over the voice stops it at once, and never the agent", async ({ p
   await fetch(`${MOCK}/voice-nudge?text=${encodeURIComponent("Here is a long read of the agent's reply.")}&seconds=10`);
   await expect(panel).toHaveAttribute("data-phase", "speaking", { timeout: 10_000 });
   await expect(panel).toContainText("Here is a long read of the agent's reply.");
-  await page.waitForTimeout(800);
+  // Some of it has played: the panel has spoken for a few dozen of the page's frames.
+  await framesOf(page, 48);
   await speak(page, 1.5);
   await expect.poll(() => entries("interruption"), { timeout: 5000 }).toHaveLength(1);
   const cut = Date.now();
@@ -76,14 +77,18 @@ test("speaking over the voice stops it at once, and never the agent", async ({ p
   // Speaking and stays out of it, though eight seconds were left.
   await expect(panel).not.toHaveAttribute("data-phase", "speaking", { timeout: 1500 });
   console.log(`voice stopped ${Date.now() - cut} ms after the interruption`);
-  for (let i = 0; i < 6; i++) {
-    await page.waitForTimeout(250);
-    expect(await panel.getAttribute("data-phase")).not.toBe("speaking");
-  }
+  // From now until the owner's turn reaches the agent, every phase the panel takes.
+  await panel.evaluate((el) => {
+    const phases: string[] = [];
+    (window as unknown as { phases: string[] }).phases = phases;
+    new MutationObserver(() => phases.push(el.getAttribute("data-phase") ?? "")).observe(el, { attributes: true, attributeFilter: ["data-phase"] });
+  });
   // The owner's turn ends and reaches the agent.
   await expect.poll(() => entries("user_transcript"), { timeout: 10_000 }).toEqual([
     expect.objectContaining({ text: "Hold on, also check the linter.", event_id: interruption.event_id }),
   ]);
+  // The cut response never came back to speak in the meantime.
+  expect(await page.evaluate(() => (window as unknown as { phases: string[] }).phases)).not.toContain("speaking");
   // The answer to that turn, under the interruption's own event, plays.
   await expect(panel).toHaveAttribute("data-phase", "speaking", { timeout: 5000 });
   await page.goto("/#/topic/master");

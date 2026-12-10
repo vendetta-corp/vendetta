@@ -1,7 +1,7 @@
 // The web client against the mock endpoint: photos, interactive pages, pins, and page links.
 import { readFileSync } from "node:fs";
 import { expect } from "@playwright/test";
-import { MOCK, open, test } from "./helpers";
+import { MOCK, chatAtRest, open, sentFrames, settled, test } from "./helpers";
 
 test("opens photos in the viewer and steps through them", async ({ page }) => {
   await open(page, "#/topic/t5");
@@ -21,7 +21,7 @@ test("renders an interactive page offline, and its older reply handler sends fro
   // The page shows once it has said how tall it is.
   await expect(page.locator(".page-card iframe")).toBeVisible();
   // The chat settles at its end as its photos load; a click while it moves can miss.
-  await page.waitForTimeout(1000);
+  await chatAtRest(page);
   await frame.getByRole("button", { name: "Top right" }).click();
   const sent = page.locator(".message--owner", { hasText: "Use the top right anchor" });
   await expect(sent.locator(".from-page")).toHaveText("from HUD anchor options");
@@ -84,6 +84,7 @@ test("the pages skill's starter page saves each set and sends the session from a
   // The page agents start from, as the skill teaches it.
   const skill = readFileSync(new URL("../../integrations/skills/vendetta-pages/SKILL.md", import.meta.url), "utf8");
   const starter = /```html\n([^]*?)\n```/.exec(skill)![1];
+  const saves = sentFrames(page, ["page"]);
   await open(page, "#/topic/t7");
   await postPage(starter, "t7", "2026-10-31-starter-log.html");
   // It is titled as the chat's own log, so it is told apart as the newest card.
@@ -96,7 +97,7 @@ test("the pages skill's starter page saves each set and sends the session from a
   await row.getByRole("button", { name: "Done" }).click();
   await expect(frame.locator("#status")).toHaveText("1 set logged");
   // Saved a moment after the change, it comes back when the page opens again.
-  await page.waitForTimeout(800);
+  await expect.poll(() => saves.filter((frame) => frame.action === "save").length).toBeGreaterThan(0);
   await viewer.getByRole("button", { name: "Close" }).click();
   await page.locator(".page-card").last().getByRole("button", { name: "Open full size" }).click();
   await expect(page.getByRole("dialog").last().frameLocator("iframe").locator('[data-key="0-1"].is-done [data-field="kg"]')).toHaveValue("102.5");
@@ -114,6 +115,8 @@ test("the viewer shows what a page sent, then the agent's work and reply, and op
   const viewer = page.getByRole("dialog", { name: "Training log" });
   const frame = viewer.frameLocator("iframe");
   await expect(frame.getByText("No sets yet")).toBeVisible();
+  // The page's own script, at the end of its body, defines what its buttons call.
+  await expect.poll(() => frame.locator("html").evaluate(() => document.readyState)).toBe("complete");
   await frame.getByRole("button", { name: "Log set" }).click();
   await expect(frame.getByRole("status")).toHaveText("Saved");
   await frame.getByRole("button", { name: "Send to coach" }).click();
@@ -161,7 +164,7 @@ test("pins a page from its card, opens it from the strip, and unpins it from the
   const strip = page.getByRole("region", { name: "Pinned pages" });
   await expect(strip).toHaveCount(0);
   await expect(page.locator(".page-card iframe")).toBeVisible();
-  await page.waitForTimeout(1000);
+  await chatAtRest(page);
   const last = page.locator(".message").last();
   const before = (await last.boundingBox())!;
   await page.locator(".page-card").getByRole("button", { name: "Page actions" }).click();
@@ -170,7 +173,7 @@ test("pins a page from its card, opens it from the strip, and unpins it from the
   await expect(strip.locator(".page-pins__title")).toHaveText("HUD anchor options");
   await expect(page.locator(".page-card").getByLabel("Pinned")).toBeVisible();
   // The chat's end stays where it was.
-  await page.waitForTimeout(300);
+  await settled(page);
   expect((await last.boundingBox())!.y).toBeCloseTo(before.y, 0);
   await strip.getByRole("button", { name: "Open HUD anchor options" }).click();
   const viewer = page.getByRole("dialog", { name: "HUD anchor options" });

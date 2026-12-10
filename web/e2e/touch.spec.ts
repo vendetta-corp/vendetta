@@ -1,4 +1,4 @@
-import { test, online } from "./helpers";
+import { chatAtRest, frames, settled, steady, test, online } from "./helpers";
 // The web client on a phone's touch screen: swipe actions,
 // pull to refresh, the calendar's day swipe, dragging pins, and the overview's pages.
 import { type Locator, type Page, expect } from "@playwright/test";
@@ -43,10 +43,10 @@ async function swipe(page: Page, from: { x: number; y: number }, dx: number, dy:
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
   for (let i = 1; i <= 10; i++) {
-    await page.waitForTimeout(16);
+    await frames(page);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x + (dx * i) / 10, y: from.y + (dy * i) / 10 }] });
   }
-  if (still) await page.waitForTimeout(still);
+  if (still) await frames(page, Math.ceil(still / 16));
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await cdp.detach();
 }
@@ -182,11 +182,11 @@ test("pulling the lists, Tasks, Schedules, and History down from the top refresh
   // The history rereads.
   await page.getByRole("radio", { name: "History" }).click();
   await expect(list.locator(".row--history").first()).toBeVisible();
-  await page.waitForTimeout(500);
   const reads = () => history.filter((f) => f.action === "history").length;
+  await steady(reads);
   const before = reads();
   await pull(page, list, 60);
-  await page.waitForTimeout(700);
+  await settled(page);
   expect(reads()).toBe(before);
   await pull(page, list, 200);
   await expect.poll(reads).toBe(before + 1);
@@ -194,7 +194,7 @@ test("pulling the lists, Tasks, Schedules, and History down from the top refresh
   await page.getByRole("button", { name: "Tasks" }).click();
   const body = page.locator(".screen--tasks .screen__body");
   await expect(body.locator(".task").first()).toBeVisible();
-  await page.waitForTimeout(500);
+  await steady(() => tasks.length);
   const taskReads = tasks.length;
   await pull(page, body, 200);
   await expect(body.getByRole("status", { name: "Refreshing" })).toBeVisible();
@@ -203,8 +203,8 @@ test("pulling the lists, Tasks, Schedules, and History down from the top refresh
   await page.goto("/#/schedules");
   const column = page.locator(".schedules");
   await expect(column.locator(".worker")).toBeVisible();
-  await page.waitForTimeout(500);
   const lists = () => schedules.filter((f) => f.action === "list").length;
+  await steady(lists);
   const listed = lists();
   await pull(page, column, 200);
   await expect.poll(lists).toBe(listed + 1);
@@ -286,8 +286,8 @@ test("pulling a project's page down rereads its history", async ({ page }) => {
   await open(page, "#/project/vendetta");
   const body = page.locator(".screen__body", { has: page.locator(".project-page") });
   await expect(body).toBeVisible();
-  await page.waitForTimeout(500);
   const reads = () => history.filter((f) => f.action === "history").length;
+  await steady(reads);
   const before = reads();
   await pull(page, body, 200);
   await expect(body.getByRole("status", { name: "Refreshing" })).toBeVisible();
@@ -298,13 +298,13 @@ test("pulling a chat up past its newest message refreshes it, as on iOS; a short
   await open(page, "#/topic/t4");
   const scroll = page.locator(".chat__scroll");
   await expect(page.getByRole("main", { name: "Checkout copy" }).locator(".message").first()).toBeVisible();
-  await page.waitForTimeout(500);
+  await chatAtRest(page);
   await fetch(`${MOCK}/missed?topic=t4&text=${encodeURIComponent("The reply that got lost")}`);
   const box = (await scroll.boundingBox())!;
   const from = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height - 40) };
   // Short of the ring's full turn: nothing happens.
   await swipe(page, from, 0, -120);
-  await page.waitForTimeout(700);
+  await settled(page);
   await expect(page.locator(".pull-up--pill")).toHaveCount(0);
   await expect(page.getByRole("main", { name: "Checkout copy" }).getByText("The reply that got lost")).toHaveCount(0);
   await swipe(page, from, 0, -260);

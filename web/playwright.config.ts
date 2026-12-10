@@ -34,7 +34,7 @@ export default defineConfig({
     viewport: { width: 1600, height: 1000 },
     colorScheme: "dark",
     permissions: ["microphone", "clipboard-read", "clipboard-write"],
-    // The suite covers everything, so its pages start in Advanced; e2e/simple.spec.ts starts fresh, in Simple.
+    // Pages start in Advanced; Simple is src/ui/simple.test.tsx's.
     storageState: { cookies: [], origins: [{ origin: `http://localhost:${web}`, localStorage: [{ name: "vendetta.simple", value: "false" }] }] },
   },
   projects: [

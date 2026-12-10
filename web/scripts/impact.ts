@@ -17,6 +17,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { SCHEME, type Statement, holder, lineOf, statements, withHolders } from "./impact-ast";
+import { type Source, rustNeeds } from "./impact-rust";
 
 const WEB = join(dirname(new URL(import.meta.url).pathname), "..");
 const ROOT = join(WEB, "..");
@@ -36,14 +37,18 @@ export type Entry = {
 // What the map cannot speak for: every spec runs.
 const EVERYTHING = [
   /^web\/(playwright\.config\.ts|vite\.config\.ts|tsconfig\.json|index\.html|package\.json|bun\.lock)$/,
-  /^web\/e2e\/(?!.*\.spec\.ts$)/, // helpers.ts, impact.ts, the map itself
-  /^web\/mock\/(impact\.ts|fixtures\/)/,
+  /^web\/e2e\/(?!.*\.spec\.ts$)/, // helpers.ts, impact.ts
+  /^web\/mock\/impact\.ts$/,
   /^web\/scripts\/(e2e\.ts|impact[^/]*\.ts|kit\.sh|webkit-server\.sh)$/,
   /^web\/public\//,
-  /^crates\/(kit|app-wire)\//,
+  /^crates\/(kit|app-wire)\/(?!src\/)/, // Cargo.toml, build.rs
 ];
-// What no spec runs.
-const NOTHING = [/^web\/src\/.*\.test\.ts$/, /^web\/src\/test\//, /^web\/scripts\/(live|shots)\.ts$/, /^web\/\.hallmark\//, /(^|\/)\.gitignore$/, /\.md$/];
+// What no spec runs: the map itself, unit and DOM tests, the kit's tests, its iOS bindings, and the wire's JSON Schema.
+const NOTHING = [
+  /^web\/e2e\/impact\.jsonl$/,
+  /^web\/src\/.*\.test\.tsx?$/, /^web\/src\/test\//, /^web\/scripts\/(live|shots)\.ts$/, /^web\/\.hallmark\//, /(^|\/)\.gitignore$/, /\.md$/,
+  /^crates\/(kit|app-wire)\/(tests|examples|benches)\//, /^crates\/kit\/src\/ffi[^/]*\.rs$/, /^crates\/app-wire\/src\/schema\.rs$/,
+];
 
 function git(...args: string[]): string {
   return execFileSync("git", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
@@ -323,10 +328,35 @@ function users(re: RegExp, load: "file" | "all", skip: (path: string, unit: Stat
       if (!unit || unit.kind === "inert" || skip(path, unit)) continue;
       if (unit.kind === "code" && unit.name) out.add(`${path}#${unit.name}`);
       else if (load === "file") out.add(`${path}#*`);
+      // Another constant made of it: what reads that one (`scriptNeeds` follows it).
+      else if (unit.name) out.add(`${path}#=${unit.exported ? "export " : ""}${unit.name}`);
       else return `${path}:${line(match.index!)} reads it as the module loads`;
     }
   }
   return out;
+}
+
+/**
+ * The declarations that read a constant (in `file`; `exported`, anyone's), into `pairs`; through
+ * any constant made of it, those that read that one. Why every spec, when code that runs as a
+ * module loads reads it. `own` is `ownPath`'s text as the change has it.
+ */
+function constantReaders(file: string, name: string, exported: boolean, ownPath: string, own: string, read: Set<string>, pairs: Set<string>): string | null {
+  if (read.has(`${file}#${name}`)) return null;
+  read.add(`${file}#${name}`);
+  const re = new RegExp(`(^|[^\\w$.])${escape(name)}(?![\\w$])`);
+  const readers = users(re, "all", (at, unit) => (at === file && unit.name === name) || (!exported && at !== file), file === ownPath ? { path: ownPath, text: own } : undefined);
+  if (typeof readers === "string") return readers;
+  for (const pair of readers) {
+    const via = /^(.*)#=(export )?(.*)$/.exec(pair);
+    if (!via) {
+      pairs.add(pair);
+      continue;
+    }
+    const why = constantReaders(via[1], via[3], !!via[2], ownPath, own, read, pairs);
+    if (why) return `${via[3]}, which ${why}`;
+  }
+  return null;
 }
 
 /** What a script's change needs: every spec, or the specs that ran these declarations. */
@@ -361,15 +391,10 @@ export function scriptNeeds(path: string, before: string | null, after: string |
       return null;
     }
     if (!s.name) return `${path}:${line} runs as the module loads`;
-    // A constant: what reads it. Unexported, its own module's declarations; exported, anyone's.
-    if (read.has(s.name)) return null;
-    read.add(s.name);
-    const name = new RegExp(`(^|[^\\w$.])${escape(s.name)}(?![\\w$])`);
-    const readers = users(name, "all", (file, unit) => (file === path && unit.name === s.name) || (!s.exported && file !== path),
-      { path, text: (isOld ? before : after) ?? "" });
-    if (typeof readers === "string") return `${path}:${line}: ${s.name}, which ${readers}`;
-    for (const pair of readers) pairs.add(pair);
-    return null;
+    // A constant: what reads it. Unexported, its own module's declarations; exported, anyone's;
+    // through any constant made of it, what reads that.
+    const why = constantReaders(path, s.name, !!s.exported, path, (isOld ? before : after) ?? "", read, pairs);
+    return why && `${path}:${line}: ${s.name}, which ${why}`;
   };
   for (const line of lines.old) {
     const all = side(old, line, true);
@@ -582,6 +607,84 @@ function ran(entries: Entry[], pair: string) {
 
 const short = (pair: string) => pair.replace(/^web\//, "");
 
+/** The Rust kit's sources at `rev` (the working tree for null), without its iOS bindings. */
+function rustSources(rev: string | null): Source[] {
+  const files = git("ls-files", "crates/kit/src", "crates/app-wire/src").split("\n").filter((f) => f.endsWith(".rs") && !/\/ffi[^/]*\.rs$/.test(f));
+  return files.flatMap((path) => {
+    const t = text(rev, path);
+    return t === null ? [] : [{ path, text: t }];
+  });
+}
+
+/** The names a module's imports from `from` give each imported name, and its namespace imports. */
+function importsFrom(source: string, from: RegExp): { names: Map<string, string>; namespaces: string[] } {
+  const names = new Map<string, string>(), namespaces: string[] = [];
+  for (const m of source.matchAll(/import\s+(type\s+)?([^;]*?)\s+from\s+["']([^"']+)["']/g)) {
+    if (m[1] || !from.test(m[3])) continue;
+    const clause = m[2];
+    const ns = /\*\s+as\s+([\w$]+)/.exec(clause);
+    if (ns) namespaces.push(ns[1]);
+    const def = /^([\w$]+)\s*(,|$)/.exec(clause.trim());
+    if (def) names.set("default", def[1]);
+    for (const spec of /\{([^}]*)\}/.exec(clause)?.[1].split(",") ?? []) {
+      const [name, local] = spec.trim().replace(/^type\s+/, "").split(/\s+as\s+/);
+      if (name && !/^type\s/.test(spec.trim())) names.set(name, local ?? name);
+    }
+  }
+  return { names, namespaces };
+}
+
+/** The declarations in one file whose text matches `re`, outside its imports; a match as the module loads counts as the file's. */
+function usersIn(path: string, source: string, re: RegExp): Set<string> | string {
+  const out = new Set<string>();
+  const units = unitsOf(path, source);
+  if (!units) return `${path} does not parse`;
+  const line = lineOf(source);
+  for (const match of source.matchAll(new RegExp(re.source, "g"))) {
+    const unit = holder(units, line(match.index! + (match[1]?.length ?? 0)));
+    if (!unit || unit.kind === "inert") continue;
+    out.add(unit.kind === "code" && unit.name ? `${path}#${unit.name}` : `${path}#*`);
+  }
+  return out;
+}
+
+/** The web's declarations that call these WebAssembly exports, through `kit/rust`'s imports. */
+function exportUsers(exports: Set<string>): Set<string> | string {
+  const out = new Set<string>();
+  if (!exports.size) return out;
+  for (const { path, text: source } of webSources()) {
+    if (!/kit\/rust["']|\.\/rust["']/.test(source)) continue;
+    const { names, namespaces } = importsFrom(source, /(^|\/)rust$/);
+    const words = [...exports].flatMap((name) => [...(names.has(name) ? [names.get(name)!] : []), ...namespaces.map((ns) => `${ns}.${name}`)]);
+    if (!words.length) continue;
+    const re = new RegExp(`(^|[^\\w$.])(${words.map(escape).join("|")})(?![\\w$])`);
+    const found = usersIn(path, source, re);
+    if (typeof found === "string") return found;
+    for (const pair of found) out.add(pair);
+  }
+  return out;
+}
+
+/** The mock's declarations that read a fixture file, by its import or its name. */
+function fixtureReaders(file: string): Set<string> | string {
+  const name = file.split("/").pop()!;
+  const out = new Set<string>();
+  for (const { path, text: source } of webSources()) {
+    if (!source.includes(name)) continue;
+    const { names } = importsFrom(source, new RegExp(`(^|/)${escape(name)}$`));
+    // Imported: what reads its name, as a constant of that module's.
+    for (const local of names.values()) {
+      const why = constantReaders(path, local, false, path, source, new Set(), out);
+      if (why) return `${file}: ${local}, which ${why}`;
+    }
+    if (names.size) continue;
+    const found = usersIn(path, source, new RegExp(`()${escape(name)}`));
+    if (typeof found === "string") return found;
+    for (const pair of found) out.add(pair);
+  }
+  return out.size ? out : `${file}: nothing in web/mock reads it by name`;
+}
+
 export function select(base: string, head: string | null, only?: string[], path = MAP): Selection {
   const map = readMap(path);
   if (sourcesAt !== head) [sourcesAt, sources] = [head, null];
@@ -627,6 +730,37 @@ export function select(base: string, head: string | null, only?: string[], path 
       for (const spec of specFiles) {
         const hit = [...need.pairs].filter((pair) => ran(entries(spec), pair));
         if (hit.length) add(spec, hit.slice(0, 3).map(short).join(", ") + (hit.length > 3 ? " …" : ""));
+      }
+      continue;
+    }
+    if (/^crates\/(kit|app-wire)\/src\/.*\.rs$/.test(file)) {
+      relevant = true;
+      const need = rustNeeds(file, before, after, lines, rustSources(head));
+      if ("all" in need) {
+        full(need.all);
+        break;
+      }
+      const pairs = exportUsers(need.exports);
+      if (typeof pairs === "string") {
+        full(`${file}: ${pairs}`);
+        break;
+      }
+      for (const spec of specFiles) {
+        const hit = [...pairs].filter((pair) => ran(entries(spec), pair));
+        if (hit.length) add(spec, `${short(file)} → ` + hit.slice(0, 3).map(short).join(", ") + (hit.length > 3 ? " …" : ""));
+      }
+      continue;
+    }
+    if (/^web\/mock\/fixtures\//.test(file)) {
+      relevant = true;
+      const pairs = fixtureReaders(file);
+      if (typeof pairs === "string") {
+        full(pairs);
+        break;
+      }
+      for (const spec of specFiles) {
+        const hit = [...pairs].filter((pair) => ran(entries(spec), pair));
+        if (hit.length) add(spec, `${short(file)} → ` + hit.slice(0, 3).map(short).join(", "));
       }
       continue;
     }

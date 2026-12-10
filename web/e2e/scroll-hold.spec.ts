@@ -1,6 +1,6 @@
 // Scrolled up, the reader's place holds: nothing that arrives moves what shows. At the end, the chat follows.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, test, online } from "./helpers";
+import { MOCK, chatAtRest, open, test, online } from "./helpers";
 
 const item = (id: string, text: string, status: string) => ({ id, text, status });
 const plan = {
@@ -36,7 +36,7 @@ async function scrollUp(page: Page, scroller: ReturnType<Page["locator"]>) {
   await scroller.hover();
   for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -600);
   await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
-  await page.waitForTimeout(300);
+  await chatAtRest(page);
   return scroller.evaluate((el) => {
     const top = el.getBoundingClientRect().top + el.clientHeight / 2;
     const rows = [...el.querySelectorAll("[data-message]")] as HTMLElement[];

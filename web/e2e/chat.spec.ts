@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: wp-chat's parity items (Share, Resend, and the home's).
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, sentFrames, online, test, recordId } from "./helpers";
+import { MOCK, open, sentFrames, settled, online, test, recordId } from "./helpers";
 
 
 /** A stand-in system share sheet that records what it was given. */
@@ -231,7 +231,7 @@ test("an alert outside its chat shows a banner tinted by its sound that opens th
   // In its own chat, the alert is in the list, not a banner.
   await fireAlert("t7", "Water break");
   await expect(page.getByRole("group", { name: "Alert" }).filter({ hasText: "Water break" })).toBeVisible();
-  await page.waitForTimeout(300);
+  await settled(page);
   await expect(banner).toHaveCount(0);
 });
 

@@ -1,5 +1,5 @@
 import { test, online } from "./helpers";
-// The composer while a turn runs: Stop and the mic with nothing typed, then Send alone, held for Queue and Stop.
+// The composer in a browser: where its buttons sit as a turn runs, and the working line on it. What each shows and does: src/ui/composer.test.tsx.
 import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
@@ -79,28 +79,6 @@ for (const size of [
       }
     });
 
-    test(`a running chat's Send sends at once; with a photo there is no Queue (${size.name})`, async ({ page }) => {
-      await open(page, "#/topic/t1");
-      const field = page.getByLabel("Message", { exact: true });
-      await field.fill("now, please");
-      await row(page).getByRole("button", { name: "Send", exact: true }).click();
-      await expect(page.locator(".message--owner").last()).toContainText("now, please");
-      expect(await buttons(page)).toEqual(["Attach", "Stop", "Record a voice message"]);
-      const png = await page.evaluate(() => {
-        const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = 8;
-        return canvas.toDataURL("image/png").split(",")[1];
-      });
-      await page.locator("input[type=file][accept='image/*,video/*']:not([capture])").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
-      await expect(page.getByLabel("Attachments").locator(".tray__item")).toHaveCount(1);
-      expect(await buttons(page)).toEqual(["Attach", "Send"]);
-    });
-
-    test(`without transcription, a running chat's empty composer has Stop alone (${size.name})`, async ({ page }) => {
-      await open(page, "#/topic/t1", ["/features?transcription=false"]);
-      expect(await buttons(page)).toEqual(["Attach", "Stop"]);
-    });
-
     test(`an idle chat is as before: Send alone, with no menu (${size.name})`, async ({ page }) => {
       await open(page, "#/topic/t4");
       await expect(row(page).getByRole("button", { name: "Stop" })).toHaveCount(0);
@@ -121,12 +99,6 @@ for (const size of [
     });
   });
 }
-
-test("a mouse's attach menu has no camera entry", async ({ page }) => {
-  await open(page, "#/topic/t4");
-  await page.getByRole("button", { name: "Attach" }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Photos", "File"]);
-});
 
 // The working line sits on the message box as part of it: one short line, no rule above it or
 // the box, Voice a bare icon; on a touch screen both are the 44 pixels a finger needs, no more.

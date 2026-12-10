@@ -1,0 +1,40 @@
+// Sends a dropped connection never confirmed: each goes again once on the next connection
+// under its own ID, which Vendetta runs once; unanswered again, it fails, as on iOS, and
+// Vendetta's copy, when it had one after all, takes the failure away. A lost send's photo
+// and a send pending across a reload: e2e/unconfirmed.spec.ts.
+import { expect, test } from "vitest";
+import { all, mock, online, openApp, screen, waitFor } from "../test/app";
+
+const mine = (text: string) => all(".message--owner").filter((el) => el.textContent?.includes(text));
+const heard = async (): Promise<string[]> => JSON.parse(await mock("/link")).heard;
+
+async function send(user: Awaited<ReturnType<typeof openApp>>["user"], text: string) {
+  await user.type(screen.getByRole("textbox", { name: "Message" }), text);
+  await user.keyboard("{Enter}");
+}
+
+test("a send its connection dropped unread goes again once, and dropped again fails, Not confirmed", async () => {
+  const { user } = await openApp("#/topic/t4");
+  await mock("/drop?request=send&times=2");
+  await send(user, "Lost on the way");
+  await waitFor(() => expect(mine("Lost on the way")[0]?.querySelector(".failed-mark")).toHaveTextContent("Not confirmed"), { timeout: 15_000 });
+  const ids = await heard();
+  expect(ids).toEqual([ids[0], ids[0]]);
+  // The next connection has no copy: it stays failed, to send again or discard.
+  await waitFor(async () => expect(JSON.parse(await mock("/link")).open).toBe(1));
+  await online();
+  expect(mine("Lost on the way")[0].querySelector(".failed-mark")).toHaveTextContent("Not confirmed");
+  expect(mine("Lost on the way")).toHaveLength(1);
+}, 30_000);
+
+test("a send Vendetta took before the connection dropped clears its failure once the copy arrives", async () => {
+  const { user } = await openApp("#/topic/t4");
+  await mock("/drop?request=send&taken");
+  await send(user, "Made it after all");
+  await waitFor(() => expect(mine("Made it after all")[0]?.querySelector(".receipt")).toHaveTextContent(/^Read$/), { timeout: 15_000 });
+  expect(mine("Made it after all")[0].querySelector(".failed-mark")).toBeNull();
+  expect(mine("Made it after all")).toHaveLength(1);
+  // It went again under its own ID, and Vendetta ran it once.
+  const ids = await heard();
+  expect(ids).toEqual([ids[0], ids[0]]);
+}, 30_000);

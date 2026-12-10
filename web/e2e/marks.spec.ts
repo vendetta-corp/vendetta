@@ -2,7 +2,7 @@
 // the marked reply, and sends kept until accepted.
 import { mkdirSync } from "node:fs";
 import { type Page, expect } from "@playwright/test";
-import { online, test } from "./helpers";
+import { online, settled, test } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 /** Where screenshots go, when asked for. */
@@ -357,7 +357,9 @@ test("marks a video's frames and a segment on its own player, and sends a pictur
   // Play, then a frame mark pauses first and lands on the frame shown.
   await editor.getByTestId("marks-play").click();
   await expect(editor.getByTestId("marks-playing")).toBeVisible();
-  await page.waitForTimeout(700);
+  // Played on from where it started.
+  const started = await editor.getByTestId("marks-time").textContent();
+  await expect(editor.getByTestId("marks-time")).not.toHaveText(started!);
   await editor.getByTestId("marks-play").click();
   await expect(editor.getByTestId("mark-canvas")).not.toHaveClass(/is-disabled/);
   const paused = await editor.getByTestId("marks-time").textContent();
@@ -395,7 +397,7 @@ test("marks a video's frames and a segment on its own player, and sends a pictur
   await expect(viewer(page).locator(".scrubber__range")).toHaveCount(1);
   await expect(page.getByTestId("viewer-mark")).toHaveCount(0);
   // Once its fade-in is over.
-  await page.waitForTimeout(500);
+  await settled(page);
   await shot(page, "viewer-marks");
   expect(errors).toEqual([]);
 });
@@ -456,8 +458,7 @@ test("a mark's note is spoken: held on the mic, sent as its voice, and shown wit
   const box = (await mic.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await expect(editor.locator(".mic__bar")).toBeVisible();
-  await page.waitForTimeout(1500);
+  await expect(editor.locator(".mic__bar .num")).toHaveText(/^0:0[1-9]/);
   await page.mouse.up();
   await expect(editor.getByTestId("mark-row-1")).toContainText("Spoken 0:0");
   await expect(editor.getByTestId("mark-row-1")).toContainText("Spoken note");
@@ -547,8 +548,7 @@ test("the whole reply is spoken in the send panel, in place of words", async ({ 
   const mic = editor.getByRole("button", { name: "Speak the reply" });
   // A tap starts it and the next tap keeps it.
   await mic.click();
-  await expect(editor.locator(".mic__bar")).toBeVisible();
-  await page.waitForTimeout(1200);
+  await expect(editor.locator(".mic__bar .num")).toHaveText(/^0:0[1-9]/);
   await editor.getByRole("button", { name: "Stop recording" }).click();
   await expect(editor.getByRole("button", { name: "Delete spoken reply" })).toBeVisible();
   await expect(editor.getByTestId("marks-text")).toHaveCount(0);
@@ -610,7 +610,7 @@ test("a dropped marked prompt is resent whole, inline and from its menu: marks, 
   const box = (await mic.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.waitForTimeout(1200);
+  await expect(editor.locator(".mic__bar .num")).toHaveText(/^0:0[1-9]/);
   await page.mouse.up();
   await expect(editor.getByTestId("mark-row-1")).toContainText("Spoken");
   await editor.getByTestId("marks-send").click();
@@ -676,6 +676,6 @@ test("unpairing forgets the marked pictures: paired again, a reply reads its pho
   // Read again, not drawn from the last pairing's memory: it waits on its fetch.
   await expect(marked.getByRole("img", { name: "Marked photo" }).getByRole("status", { name: "Loading" })).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => held.length).toBeGreaterThan(0);
-  await page.waitForTimeout(500);
+  await settled(page);
   await expect(marked.locator(".marked__picture canvas")).toHaveCount(0);
 });

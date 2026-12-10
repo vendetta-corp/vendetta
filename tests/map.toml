@@ -686,7 +686,7 @@ needs = "Chrome, and Podman or Docker for WebKit"
 note = "The gate runs at most 10 impact-selected specs on Chrome; nightly every spec on both. On its own `E2E_MOCK_PORT`, `E2E_WEB_PORT`, and `E2E_WEBKIT_PORT` when other agents run it too; E2E_SHARDS (4) Playwright runs at once, each on those ports plus 100 * shard."
 
 [[test]]
-run = "cd web && E2E_SHARDS=2 bun run e2e e2e/chat.spec.ts e2e/chat-flow.spec.ts e2e/composer.spec.ts e2e/new-chat.spec.ts e2e/approval-card.spec.ts e2e/dialog-card.spec.ts e2e/projects-home.spec.ts e2e/switcher.spec.ts e2e/reload.spec.ts e2e/centring.spec.ts"
+run = "cd web && E2E_SHARDS=2 bun run e2e e2e/chat.spec.ts e2e/chat-flow.spec.ts e2e/composer.spec.ts e2e/new-chat.spec.ts e2e/approval-card.spec.ts e2e/dialog-card.spec.ts e2e/pages.spec.ts e2e/switcher.spec.ts e2e/reload.spec.ts e2e/centring.spec.ts"
 tier = "real"
 core = true
 paths = ["web/**", "crates/kit/**", "crates/app-wire/**"]

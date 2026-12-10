@@ -1,6 +1,6 @@
 // The composer's photos: draft attachments kept on the device, @Photo N references, and editing a photo before it goes.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, row, sentFrames, test, online } from "./helpers";
+import { MOCK, open, row, sentFrames, settled, test, online } from "./helpers";
 
 const library = (page: Page) => page.locator("input[type=file][accept='image/*,video/*']:not([capture])");
 const files = (page: Page) => page.locator("input[type=file]:not([accept])");
@@ -78,7 +78,7 @@ test("removing a draft's last attachment forgets it", async ({ page }) => {
   await page.reload();
   await online(page);
   await expect(page.getByRole("main").getByLabel("Message", { exact: true })).toBeVisible();
-  await page.waitForTimeout(300);
+  await settled(page);
   await expect(tray(page)).toHaveCount(0);
   await expect(page.locator(".sidebar .row__draft")).toHaveCount(0);
 });

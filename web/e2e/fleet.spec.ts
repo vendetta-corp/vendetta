@@ -2,7 +2,7 @@
 // directly with the same token, says so quietly, and moves back once the
 // coordinator answers again (docs/app-protocol.md, "Workers").
 import { type Page, expect } from "@playwright/test";
-import { MOCK, online, row, test } from "./helpers";
+import { MOCK, online, row, settled, test } from "./helpers";
 
 /** Drives the mock's coordinator: `on&url=…`, `down`, `up`; answers how many sockets each endpoint has open. */
 const fleet = async (...what: string[]): Promise<{ coordinator: number; worker: number }> =>
@@ -13,7 +13,7 @@ async function advanceUntil(page: Page, done: () => Promise<boolean>, what: stri
   for (let second = 0; second < seconds; second++) {
     if (await done()) return;
     await page.clock.runFor(1000);
-    await page.waitForTimeout(100);
+    await settled(page);
   }
   if (!(await done())) throw new Error(`Not within ${seconds} s of the page's clock: ${what}`);
 }
@@ -104,7 +104,7 @@ test("a pairing whose server names no workers stays with it, however long it is 
   await fleet("down");
   for (let second = 0; second < 15; second++) {
     await page.clock.runFor(1000);
-    await page.waitForTimeout(50);
+    await settled(page);
   }
   expect((await fleet()).worker).toBe(0);
   await expect(page.getByRole("status").filter({ hasText: "Direct to" })).toHaveCount(0);

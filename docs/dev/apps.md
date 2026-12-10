@@ -44,7 +44,11 @@ that waits on frames runs under a whole-test limit (`page_state.rs`'s `limited`)
 Web client changes run `bun run check`, `bun run test`, and `bun run e2e` in `web/`;
 each first builds the kit to WebAssembly, which needs the `wasm32-unknown-unknown` target and
 `wasm-bindgen` at the version `crates/kit/Cargo.toml` pins (binaryen's `wasm-opt` shrinks it
-when on `PATH` or in `WASM_OPT`). The end-to-end tests drive the dev server against the mock
+when on `PATH` or in `WASM_OPT`). `bun run test` includes the DOM tests (`src/**/*.test.tsx`):
+the whole app in happy-dom against a mock of each file's own (`src/test/dom.ts`, `openApp` in
+`src/test/app.tsx`), about a second each. What a screen shows and does goes there; a spec in
+`e2e/` is for what needs a real browser: layout, scrolling, animation, media, the clipboard,
+touch. The end-to-end tests drive the dev server against the mock
 endpoint with system Chrome. `E2E_THROTTLE=6` slows each page's CPU six times, as a loaded
 host does, to bring out timing flakes. Specs wait for the link with `online` (`e2e/helpers.ts`),
 bounded by `VENDETTA_TEST_LINK_MS` (30 s), which it adds to the test's limit. Without

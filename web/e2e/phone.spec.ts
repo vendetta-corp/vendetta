@@ -222,7 +222,8 @@ test("in a chat your messages sit on the right, and a long press on a message op
   const point = { x: Math.round(at.x + 20), y: Math.round(at.y + Math.min(at.height / 2, 12)) };
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
-  await page.waitForTimeout(700);
+  // Held: the menu opens while the finger is still down.
+  await expect(page.getByRole("menuitem", { name: "Copy" })).toBeVisible();
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await cdp.detach();
   await expect(page.getByRole("menuitem", { name: "Copy" })).toBeVisible();

@@ -11,11 +11,13 @@ async function trace(page: Page, title: string, ms: number) {
     ([title, ms]) => {
       const frames: { top: number; moving: boolean }[] = [];
       (window as unknown as { trace: typeof frames }).trace = frames;
+      (window as unknown as { traced: boolean }).traced = false;
       const start = performance.now();
       const step = () => {
         const el = Array.from(document.querySelectorAll<HTMLElement>(".sidebar .row")).find((r) => r.querySelector(".row__title")?.textContent === title);
         if (el) frames.push({ top: el.getBoundingClientRect().top, moving: el.getAnimations().length > 0 });
         if (performance.now() - start < (ms as number)) requestAnimationFrame(step);
+        else (window as unknown as { traced: boolean }).traced = true;
       };
       requestAnimationFrame(step);
     },
@@ -23,7 +25,11 @@ async function trace(page: Page, title: string, ms: number) {
   );
 }
 
-const frames = (page: Page) => page.evaluate(() => (window as unknown as { trace: { top: number; moving: boolean }[] }).trace);
+/** The frames `trace` saw, once it has seen them all. */
+async function frames(page: Page) {
+  await page.waitForFunction(() => (window as unknown as { traced?: boolean }).traced);
+  return page.evaluate(() => (window as unknown as { trace: { top: number; moving: boolean }[] }).trace);
+}
 
 test("a chat that moves up glides from where it was to where it is, steadily, and settles", async ({ page }) => {
   await open(page);
@@ -35,7 +41,6 @@ test("a chat that moves up glides from where it was to where it is, steadily, an
   // A new reply makes it the project's most recent: it moves above Checkout copy.
   await fetch(`${MOCK}/say?topic=t5&text=${encodeURIComponent("Cropped all of them.")}`);
   await expect.poll(async () => (await photos.boundingBox())!.y, { timeout: 5000 }).toBeLessThan(above + 1);
-  await page.waitForTimeout(1300);
   const seen = await frames(page);
   const after = (await photos.boundingBox())!.y;
   // It glided: several frames on the way.
@@ -63,6 +68,5 @@ test("with reduced motion a chat that moves still glides, as the owner asked", a
   await trace(page, "Product photos", 1000);
   await fetch(`${MOCK}/say?topic=t5&text=${encodeURIComponent("Cropped all of them.")}`);
   await expect.poll(async () => (await photos.boundingBox())!.y, { timeout: 5000 }).toBeLessThan(above + 1);
-  await page.waitForTimeout(1100);
   expect((await frames(page)).filter((f) => f.moving).length).toBeGreaterThan(3);
 });
