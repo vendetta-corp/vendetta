@@ -58,6 +58,21 @@ with open(tmp, "w") as file: file.write(text)
 os.replace(tmp, path)
 PY
 /usr/local/bin/vendetta install agy
+# agy asks for a color scheme on its first start: the terminal's, where not set.
+/usr/bin/python3 - <<'PY'
+import json, os
+path = os.path.expanduser("~/.gemini/antigravity-cli/settings.json")
+try:
+    with open(path) as file: data = json.load(file)
+except FileNotFoundError:
+    data = {}
+if "colorScheme" not in data:
+    data["colorScheme"] = "terminal"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as file: json.dump(data, file, indent=2)
+    os.replace(tmp, path)
+PY
 # Claude's login is the admin's, through the proxy: a credentials file here
 # would be adopted on a 401, so none stays. A sandbox of an instance with its
 # own account ("own") keeps its /login.
