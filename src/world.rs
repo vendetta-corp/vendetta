@@ -45,15 +45,6 @@ impl Agent {
             .collect()
     }
 
-    /// The arguments it was started with.
-    pub(crate) fn args(&self) -> Vec<String> {
-        std::fs::read_to_string(self.dir.join(format!("args-{}", self.pid)))
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
-            .collect()
-    }
-
     pub(crate) fn alive(&self) -> bool {
         vendetta_protocol::process::process_start(self.pid) == self.start
             && vendetta_protocol::process::info(self.pid)
@@ -102,7 +93,7 @@ impl World {
         vendetta_projects::above::install();
         private(&vendetta_protocol::state_directory());
         private(&vendetta_agents::agents::interactive::directory().unwrap());
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let socket = dir.path().join(if tmux { "tmux.sock" } else { "no-tmux" });
         // The fixture harness's program: a script that notes its arguments
         // and runs this binary as the agent, named as the harness detects it.
@@ -369,15 +360,6 @@ impl World {
             .find(|entry| entry["pid"] == agent.pid)
             .cloned()
     }
-}
-
-fn which(name: &str) -> PathBuf {
-    std::env::var_os("PATH")
-        .into_iter()
-        .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
-        .map(|folder| folder.join(name))
-        .find(|path| path.is_file())
-        .unwrap_or_else(|| panic!("no {name} on PATH"))
 }
 
 /// Starts `program` in `cwd` on terminal `slave`, in a session of its own,
