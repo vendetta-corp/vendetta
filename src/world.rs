@@ -14,6 +14,7 @@ use std::{
 use vendetta_agents::agents::owner::{Gate, Owner};
 
 mod auto_delete;
+mod control;
 mod ephemeral;
 mod plain_terminal;
 mod tests;
@@ -44,6 +45,14 @@ impl Agent {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
+    }
+
+    /// It still runs the process it started as, whatever its name.
+    pub(crate) fn alive_as_started(&self) -> bool {
+        vendetta_protocol::process::process_start(self.pid) == self.start
+            && std::fs::read_to_string(format!("/proc/{}/stat", self.pid)).is_ok_and(|stat| {
+                stat.rsplit(')').next().unwrap().split_whitespace().next() != Some("Z")
+            })
     }
 
     pub(crate) fn alive(&self) -> bool {

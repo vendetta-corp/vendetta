@@ -7,11 +7,16 @@
 
 use super::*;
 
-/// A `strict-agent` process outside every tmux server, with the status
-/// record its hooks would write.
-fn strict_agent(world: &World, cwd: &Path) -> Agent {
-    let program = world.dir.path().join("strict-agent");
-    std::fs::write(&program, "#!/bin/sh\nsleep 60\n").unwrap();
+/// What a strict agent runs: short sleeps, so none outlives it by long.
+pub(super) const LOOP: &str = "while :; do sleep 1; done";
+
+/// A `strict-agent` process outside every tmux server, running `script`
+/// under `sh`, with the status record its hooks would write.
+pub(super) fn strict_agent(world: &World, cwd: &Path, script: &str) -> Agent {
+    // Each in a folder of its own: the program's name is what discovery reads.
+    let folder = tempfile::tempdir_in(world.dir.path()).unwrap().keep();
+    let program = folder.join("strict-agent");
+    std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
     std::fs::set_permissions(
         &program,
         std::os::unix::fs::PermissionsExt::from_mode(0o755),
@@ -85,7 +90,7 @@ fn an_agent_outside_every_terminal_is_listed_named_refused_input_and_closed() {
         terminal.display().to_string()
     ));
 
-    let agent = strict_agent(&world, &workdir);
+    let agent = strict_agent(&world, &workdir, LOOP);
     let mut listed = None;
     wait("the agent outside tmux is listed", || {
         listed = world
