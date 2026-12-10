@@ -2,7 +2,7 @@
 // of its buttons: an approval whose agent restarted, a question whose agent exited (a message answers
 // it now). The mock refuses every press so with `/unanswerable?reason=`.
 import { expect, test } from "vitest";
-import { mock, openApp, screen, waitFor, within } from "../test/app";
+import { mock, openApp, waitFor, within } from "../test/app";
 
 const toast = () => document.querySelector(".toast");
 
