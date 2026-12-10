@@ -37,8 +37,8 @@ Each area's file holds its rules, file notes, and tests.
 | `plugins/tools`, `tools` | `plugins/tools/AGENTS.md` |
 | `plugins/git-proxy`, `git_proxy`, `crates/git-proxy` | `plugins/git-proxy/AGENTS.md` |
 | `plugins/tailscale`, `people::tailnet` | `plugins/tailscale/AGENTS.md` |
-| `plugins/proton-pass` | `plugins/proton-pass/AGENTS.md` |
-| `plugins/{harness-{agy,opencode,codex,omp},scopes}` | that plugin's `AGENTS.md` |
+| `plugins/{proton-pass,harness-{agy,opencode,codex,omp},scopes}` | that plugin's `AGENTS.md` |
+| `crates/instance`, `instance_local!` statics | `docs/dev/instances.md` |
 | the chooser: `apps/tui`, `chooser` | `docs/dev/chooser.md`, `docs/dev/chooser-start.md` |
 | the chooser's secret requests and Settings tab: `apps/tui/src/secrets_ui.rs`, `apps/tui/src/plugin_page/controls.rs` | `docs/dev/chooser.md` and `docs/dev/chooser-secrets.md` |
 | agents: `agents`, `control::methods`, `projects`, schedules (`crates/scheduler`, `scheduling`), webhooks | `docs/dev/agents.md` |

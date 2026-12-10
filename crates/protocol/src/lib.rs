@@ -127,7 +127,10 @@ pub fn coarse_now() -> std::time::Duration {
 }
 
 pub fn timer(name: &str, real: std::time::Duration) -> std::time::Duration {
-    shortened(std::env::var(format!("VENDETTA_TEST_{name}_MS")).ok(), real)
+    shortened(
+        vendetta_instance::var(&format!("VENDETTA_TEST_{name}_MS")).ok(),
+        real,
+    )
 }
 
 fn shortened(millis: Option<String>, real: std::time::Duration) -> std::time::Duration {

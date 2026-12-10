@@ -1,0 +1,22 @@
+# Instances: several workers in one process
+
+A test runs a host and its sandbox's worker, or a coordinator and its workers, in one
+nextest process. Each is a `vendetta_instance::Instance`; a thread working for one has
+entered it (`instance.enter()`, `instance.run(..)`). The `vendetta-instance` crate has
+no dependencies, so every crate can use it.
+
+## Rules
+
+- State one worker keeps (registries, caches, sockets it serves, started-once flags) is
+  `vendetta_instance::instance_local! { static NAME: T = INIT; }`, used as the static
+  was. State true of the process (its boot ID, a parsed constant table) stays `static`.
+- Threads a worker starts use `vendetta_instance::spawn`, `Builder`, or `scoped`, so they
+  work for the same instance; `std::thread`'s start one of none. Once a process made an
+  instance, an instance local read on a thread of none panics, naming the local.
+- The environment a worker reads is `vendetta_instance::var`/`var_os`: an instance's own
+  variables over the process's. Vendetta's folders already come from
+  `vendetta_protocol::dirs::var_os`, which reads them so, as `timer` reads
+  `VENDETTA_TEST_*_MS`. Children it starts come from `vendetta_instance::command`,
+  which gives them the instance's variables.
+- A process of no instance, as every installed one, keeps one of each local: nothing
+  changes outside tests.
