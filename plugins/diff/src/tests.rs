@@ -580,7 +580,7 @@ fn a_turn_ending_with_commits_on_a_branch_in_no_change_opens_one() {
             .unwrap(),
     );
     let pid = process.0.id();
-    let mut turn = |rig: &mut Rig, work: &dyn Fn()| {
+    let turn = |rig: &mut Rig, work: &dyn Fn()| {
         for state in ["running", "idle"] {
             rig.set_agent(agent(pid, state));
             rig.plugin.read_context().unwrap();
