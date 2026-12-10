@@ -1,7 +1,5 @@
-// Sends a dropped connection never confirmed: each goes again once on the next
-// connection under its own ID, which Vendetta runs once; unanswered again, it
-// fails, as on iOS, and Vendetta's copy, when it had one after all, takes the
-// failure away. A send Vendetta lost in a restart goes again with its photo.
+// A send Vendetta lost in a restart goes again with its photo; a send pending as the page
+// closed reads Not confirmed after a reload. Dropped sends: src/ui/unconfirmed.test.tsx.
 import { expect } from "@playwright/test";
 import { MOCK, open, test } from "./helpers";
 
@@ -17,32 +15,6 @@ async function send(page: import("@playwright/test").Page, text: string) {
 
 /** The client IDs of the sends the mock heard, in order. */
 const heard = async (): Promise<string[]> => (await (await fetch(`${MOCK}/link`)).json()).heard;
-
-test("a send its connection dropped unread goes again once, and dropped again fails, Not confirmed", async ({ page }) => {
-  await open(page, "#/topic/t4");
-  await fetch(`${MOCK}/drop?request=send&times=2`);
-  await send(page, "Lost on the way");
-  await expect(mine(page, "Lost on the way").locator(".failed-mark")).toContainText("Not confirmed", { timeout: 15_000 });
-  const ids = await heard();
-  expect(ids).toEqual([ids[0], ids[0]]);
-  // The next connection has no copy: it stays failed, to send again or discard.
-  await page.waitForTimeout(1_500);
-  await expect(mine(page, "Lost on the way").locator(".failed-mark")).toContainText("Not confirmed");
-  await expect(mine(page, "Lost on the way")).toHaveCount(1);
-});
-
-test("a send Vendetta took before the connection dropped clears its failure once the copy arrives", async ({ page }) => {
-  await open(page, "#/topic/t4");
-  await fetch(`${MOCK}/drop?request=send&taken`);
-  await send(page, "Made it after all");
-  const sent = mine(page, "Made it after all");
-  await expect(sent.locator(".receipt")).toHaveText("Read", { timeout: 15_000 });
-  await expect(sent.locator(".failed-mark")).toHaveCount(0);
-  await expect(sent).toHaveCount(1);
-  // It went again under its own ID, and Vendetta ran it once.
-  const ids = await heard();
-  expect(ids).toEqual([ids[0], ids[0]]);
-});
 
 test("a send Vendetta lost in a restart goes again with its photo, under its own ID, and shows once", async ({ page }) => {
   await open(page, "#/topic/t4");
