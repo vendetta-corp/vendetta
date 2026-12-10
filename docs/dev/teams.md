@@ -74,9 +74,10 @@ These rules are the owner's: change them only when asked, and add new ones here.
   2026-12-06, #259): the host keeps that team and its mutes, under the wrapped keys,
   following a process key to its conversation in the merged listing
   (`sandboxes/route.rs` `in_host_teams`); calls about it are answered on the host, and
-  their finished turns, questions, errors, and exits reach its managers from the
-  sandbox's own activity feed, which the link reads (`link::take_activity`) and the
-  host routes as hook records, the reply read through the link (`route::last_reply`).
+  their finished turns, questions, errors, and exits reach its managers, and the owner,
+  from the sandbox's own activity feed alone, never the host's listing (#379), which the
+  link reads (`link::take_activity`) and the host routes as hook records, the reply read
+  through the link (`route::last_reply`).
   Its replies a host manager reads through the link count as read, as on the host
   (`route::note_read`, #261). An owner's mute of a sandbox agent in no host team is the
   sandbox's: the host's alerts take it from the activity entry's route and its listing
