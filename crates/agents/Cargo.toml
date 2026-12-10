@@ -12,6 +12,9 @@ chrono.workspace = true
 clap.workspace = true
 libc.workspace = true
 resvg = { version = "0.50", default-features = false }
+# The features glib (the HUD, not a default member) turns on, so a workspace test run and a
+# plain build compile resvg, and with it this crate and those above, alike.
+smallvec = { version = "1", features = ["union", "const_generics"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
