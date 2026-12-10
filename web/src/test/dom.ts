@@ -67,3 +67,47 @@ doc.execCommand ??= (command: string, _ui?: boolean, value = "") => {
   target?.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: command, data: command === "insertText" ? value : null }));
   return true;
 };
+
+// Escape cancels the top modal dialog, as a browser's does: a `cancel` event, then closing it
+// unless that was prevented.
+window.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.defaultPrevented) return;
+  const dialog = [...document.querySelectorAll("dialog")].filter((el) => el.open).at(-1);
+  if (dialog && dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
+});
+
+// A selection moves by a character, as the rich composer's mention picker extends it back over what was typed.
+const selectionProto = globalThis.Selection?.prototype as unknown as Record<string, unknown> | undefined;
+if (selectionProto && !("modify" in selectionProto)) {
+  selectionProto.modify = function (this: Selection, alter: string, direction: string, granularity: string) {
+    if (granularity !== "character" || !this.focusNode) return;
+    const back = direction === "backward" || direction === "left";
+    let node: Node = this.focusNode;
+    let offset = this.focusOffset;
+    if (node.nodeType !== Node.TEXT_NODE) {
+      // Into the text beside the caret.
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      const texts: Text[] = [];
+      while (walker.nextNode()) texts.push(walker.currentNode as Text);
+      const before = texts.filter((t) => node.childNodes[offset] ? t.compareDocumentPosition(node.childNodes[offset]) & Node.DOCUMENT_POSITION_FOLLOWING : true);
+      const at = back ? before.at(-1) : texts[before.length];
+      if (!at) return;
+      node = at;
+      offset = back ? at.data.length : 0;
+    }
+    offset = Math.max(0, Math.min((node as Text).data.length, offset + (back ? -1 : 1)));
+    if (alter === "extend") this.extend(node, offset);
+    else this.collapse(node, offset);
+  };
+}
+
+// A Blob kept in the fake IndexedDB comes back as a copy that is not happy-dom's Blob: its
+// object URL is a name of its own, as the page only shows it.
+const objectUrl = URL.createObjectURL.bind(URL);
+URL.createObjectURL = (value: Blob | MediaSource) => {
+  try {
+    return objectUrl(value);
+  } catch {
+    return `blob:${MOCK}/${crypto.randomUUID()}`;
+  }
+};

@@ -155,3 +155,34 @@ export function go(hash: string) {
   location.hash = hash;
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
+
+/** Opens a sidebar row's chat, as a click on the row does. */
+export async function openRow(user: Opened["user"], title: string | RegExp) {
+  const link = await waitFor(() => {
+    const found = row(title).querySelector<HTMLElement>(".row__link");
+    if (!found) throw new Error(`no link in row ${title}`);
+    return found;
+  });
+  await user.click(link);
+}
+
+/**
+ * On the open new chat screen: picks a provider and a project when named, types the
+ * first message (a manager's request), and starts it.
+ */
+export async function startNewChat(user: Opened["user"], { project, provider, text = "Hello" }: { project?: string; provider?: string; text?: string } = {}) {
+  const chat = within(await screen.findByRole("dialog", { name: "New chat" }));
+  if (provider) {
+    await user.click(chat.getByRole("button", { name: /^Provider: / }));
+    await user.click(await screen.findByRole("menuitemradio", { name: provider }));
+  }
+  if (project) {
+    await user.click(chat.getByRole("button", { name: /^Project: / }));
+    const find = chat.queryByRole("textbox", { name: "Find a project" });
+    if (find) await user.type(find, project);
+    const named = new RegExp(`^${project.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+    await user.click((await chat.findAllByRole("option", { name: named }))[0]);
+  }
+  await user.type(chat.getByRole("textbox", { name: /^(First message|Request)$/ }), text);
+  await user.click(chat.getByRole("button", { name: /^Start in / }));
+}
