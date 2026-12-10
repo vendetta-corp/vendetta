@@ -101,9 +101,9 @@ Project file changes also run `python3 tests/project_file.py`, idle-stop and wak
 `python3 tests/project_file_idle.py`, and chooser changes to
 them `python3 tests/tmux_project_file.py`, which trusts a file through the chooser on an
 owned worker and server and sees the declared team start (`--screens` prints the views).
-`vendetta agent` changes also run `python3 tests/agent_cli.py`, which drives real OMP
-with the CLI, answering its native questions, using an isolated model configuration and
-synthetic loopback model traffic.
+`vendetta agent` changes also run `python3 tests/agent_cli.py`: real OMP driven by the CLI,
+answering its native questions, on synthetic loopback model traffic.
+`world::owner_agents` checks `[owner] agents_may`; `tests/owner_agents.py` (nightly) its CLI.
 
 Plan changes (Progress: `docs/dev/plans/progress.md`) also run `python3 tests/agent_plan.py`.
 Annotation or note changes also run `python3 tests/annotations.py`: a scripted plugin

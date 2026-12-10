@@ -2175,7 +2175,7 @@ fn secrets_plugin(peer: &Peer) -> Option<vendetta_secrets::Who> {
 }
 
 /// A listed agent as secrets' caller.
-fn agent_ref(agent: &Value) -> vendetta_protocol::secrets::AgentRef {
+pub(crate) fn agent_ref(agent: &Value) -> vendetta_protocol::secrets::AgentRef {
     let text = |name: &str| {
         agent[name]
             .as_str()

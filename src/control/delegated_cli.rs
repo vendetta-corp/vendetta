@@ -49,7 +49,7 @@ fn list(names: &[String]) -> String {
 /// What the owner reads before confirming: each name and what it lets agents
 /// do, which are new since the last confirm, which were taken out, and what
 /// agents never do.
-fn text(state: &OwnerAgentsState) -> String {
+pub(crate) fn text(state: &OwnerAgentsState) -> String {
     let mut out = String::new();
     if state.configured.is_empty() {
         out.push_str("[owner] agents_may names nothing: agents do nothing in your place.\n");
