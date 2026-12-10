@@ -18,7 +18,9 @@ Rules for `plugins/harness-agy`: the Antigravity CLI (`agy`).
 - `src/index.rs`: agy's conversation index (`antigravity-cli/cache/conversation_metadata.json`),
   each conversation's workspace and title: its transcripts name neither.
 - `src/blocker.rs`: a picker over agy's `↑/↓ Navigate` footer, read off its screen: numbered
-  options (a question, a permission prompt) as a choice, any other as its text.
+  options (a question, a permission prompt) as a choice, any other as its text; a blank screen as
+  "Starting", so nothing is typed before agy draws its prompt (input then is lost). Its Auto-mode
+  banner ("esc to dismiss") above the prompt holds nothing.
 - `src/usage.rs`, `src/cached.rs`, `src/commands.rs`: tokens from model responses, the quota
   from `agy usage --json` and models from `agy models` (each run in the background, at most
   every 5 and 10 minutes, 20 s each), and the built-ins a message may run. While agy's token

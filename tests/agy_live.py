@@ -50,6 +50,22 @@ TURN = int(os.environ.get('VENDETTA_TEST_AGY_TURN_MS', '120000')) / 1000
 ENV = {**os.environ, 'TERM': 'xterm-256color', 'VENDETTA_TEST_AGENT_SCAN_MS': '200'}
 for key in ('TMUX', 'TMUX_PANE', 'NO_COLOR', 'VENDETTA_AGENT'):
     ENV.pop(key, None)
+def quota_left():
+    """Whether agy's weekly quota has anything left: none fails every turn, the prompt recorded,
+    no reply."""
+    try:
+        usage = json.loads(subprocess.run([AGY, 'usage', '--json'], capture_output=True, text=True,
+                                          timeout=30, env=ENV).stdout)
+        buckets = [b for g in usage['command']['data']['groups'] for b in g['buckets']]
+    except (subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return True
+    return not buckets or any(b.get('remaining_fraction', 1) > 0 for b in buckets)
+
+
+if not quota_left():
+    print('SKIP agy\'s weekly quota is used up')
+    sys.exit(0)
+
 NOTE = 'The owner may follow and answer this session away from this terminal'
 
 
@@ -156,7 +172,11 @@ with tempfile.TemporaryDirectory(prefix='vt-agy-', dir='/tmp') as temporary:
                 return replies()[before:]
 
             wait_for(lambda: state() == 'idle', lambda: f'agy is not listed idle:\n{screen()}')
-            print('PASS its start is listed idle, before its first prompt runs any hook')
+            # What is typed before agy draws its prompt is lost: its blank screen reads as starting.
+            wait_for(lambda: control.call('read_agent', {'id': agent()['id'], 'lines': 1,
+                                                         'check_input': True})['input_ready'],
+                     lambda: f'agy never took input:\n{screen()}', timeout=30)
+            print('PASS its start is listed idle, before its first prompt runs any hook, and takes input once drawn')
 
             said = turn('Reply with the single word PONG and nothing else.')
             assert any('PONG' in text for text in said), said

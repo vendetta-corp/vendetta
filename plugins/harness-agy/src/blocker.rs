@@ -3,7 +3,8 @@
 //! dialog) draw a "↑/↓ Navigate" footer under their options. Numbered options
 //! are a choice, each picked by its digit; any other picker is its text. A
 //! screen without that footer, or with the slash-command list under the
-//! prompt, holds nothing.
+//! prompt, holds nothing. A blank screen is agy still starting: what is
+//! typed before it draws its prompt is lost.
 use vendetta_harness::native::{Blocker, DialogOption};
 
 /// The lines a picker spans at most.
@@ -14,8 +15,15 @@ const MAX_TEXT: usize = 1800;
 const FOOTER: &str = "\u{2191}/\u{2193} Navigate";
 /// The slash-command list's footer: the prompt still takes text.
 const COMPLETION: &str = "tab Complete";
+/// What a blank screen reads as: agy has not drawn its prompt yet.
+pub(crate) const STARTING: &str = "Starting";
 
 pub(crate) fn blocker(screen: &str) -> Option<Blocker> {
+    if screen.trim().is_empty() {
+        return Some(Blocker::Unknown {
+            text: STARTING.to_owned(),
+        });
+    }
     let lines: Vec<&str> = screen
         .lines()
         .map(str::trim_end)
@@ -203,6 +211,26 @@ mod tests {
         );
         assert_eq!(blocker(&commands), None);
         assert_eq!(blocker("Steps:\n1. Build it\n2. Ship it\n"), None);
-        assert_eq!(blocker(""), None);
+    }
+
+    #[test]
+    fn a_blank_screen_is_starting() {
+        for screen in ["", "\n\n   \n"] {
+            let Some(Blocker::Unknown { text }) = blocker(screen) else {
+                panic!("not starting: {screen:?}");
+            };
+            assert_eq!(text, STARTING);
+        }
+    }
+
+    /// agy 1.5.28's start screen: the Auto-mode banner above an empty prompt,
+    /// whose placeholder names the mode. Input goes to the prompt.
+    #[test]
+    fn the_auto_mode_banner_holds_nothing() {
+        let screen = format!(
+            "      \u{2584}\u{2580}\u{2580}\u{2584}        Antigravity CLI 1.5.28\n     \u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}       Gemini 4 Hydrogen (Low)\n \u{2503} Auto is now the default agent mode\n \u{2503} Press Shift+Tab to switch agent modes, or change Agent Mode in /config.\n \u{2503} esc to dismiss\n{RULE}\n> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)\n{RULE}\n? for shortcuts      auto \u{b7} Gemini 4 Hydrogen \u{b7} low\n"
+        );
+        assert_eq!(blocker(&screen), None);
+        assert!(screen_idle(&screen).is_none());
     }
 }
