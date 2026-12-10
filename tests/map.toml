@@ -1558,10 +1558,10 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/secrets_config.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/people/src/secrets/**", "crates/secrets/**", "crates/credentials/**", "crates/protocol/src/secrets.rs", "plugins/ntfy/**", "tests/secrets_config.py"]
 before = ["itest"]
-note = "{ secret } config references end to end. A check core does not serve yet is PENDING, which fails unless SECRETS_ALLOW_PENDING=1."
+note = "Nightly: the in-process `world::secrets` covers confirmation, own-table reads, changed references, paths, and commands, a new provider, [secrets] loosening, a provider not up, locked, and the audit; this keeps ntfy sending the value, the owner's alert, a restart, and webhooks starting with the provider down. { secret } config references end to end. A check core does not serve yet is PENDING, which fails unless SECRETS_ALLOW_PENDING=1."
 
 [[test]]
 run = "python3 tests/secrets_agents.py"
