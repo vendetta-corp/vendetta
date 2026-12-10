@@ -89,7 +89,8 @@ Integration tests here run at Deploy, not in the gate; run one by hand when you 
 `cargo nextest run -p vendetta workflows team_choice relay plugins::install`,
 `python3 tests/workflows.py` (owned worker, a local repository: review, install, a live
 folder, stacking, settings, the owner's text and params, scope, reload, update, remove),
-`python3 tests/workflow_delivery.py` (fixture agents: roles, the preamble, team limits),
+`world::workflow_delivery` (roles, the preamble, team limits, a project file's workflows) in process,
+`python3 tests/workflow_delivery.py` (nightly: Codex's launch argument, omp's system channel),
 `python3 tests/workflow_agents.py` (a format-2 workflow's agent and webhook schedule), and
 the extensions' tests (`tests/omp.test.ts`, `tests/opencode.test.ts`, the Mod's
 `bridge.test.mjs`).
