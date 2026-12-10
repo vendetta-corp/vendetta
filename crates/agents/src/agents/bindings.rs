@@ -267,9 +267,12 @@ vendetta_instance::instance_local! {
 const MAX_SANDBOX_DECLARED: usize = 2 * MAX_DECLARED;
 
 /// Inside a sandbox, its host's word of which agents are declared, so this
-/// worker refuses its agents what the host refuses them. Its caller checks it
-/// runs inside one.
+/// worker refuses its agents what the host refuses them; refused anywhere else.
 pub fn set_sandbox_declared(keys: Vec<String>) -> Result<()> {
+    ensure!(
+        vendetta_base::settings::sandboxes::inside(),
+        "set_declared is only answered inside a sandbox"
+    );
     ensure!(
         keys.len() <= MAX_SANDBOX_DECLARED && keys.iter().all(|key| key.len() <= 1024),
         "set_declared: at most {MAX_SANDBOX_DECLARED} keys"
@@ -632,6 +635,12 @@ mod tests {
         assert!(sandbox_declares(&["", "claude:abc"]));
         assert!(!sandbox_declares(&["claude:other", ""]));
         *SANDBOX_DECLARED.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn a_sandbox_declaration_is_only_taken_inside_one() {
+        assert!(set_sandbox_declared(vec!["claude:abc".into()]).is_err());
+        assert!(!sandbox_declares(&["claude:abc"]));
     }
 
     #[test]
