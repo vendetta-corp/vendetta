@@ -601,7 +601,7 @@ mod tests {
 
     #[test]
     fn changed_binding_rejects_entire_confirmation_before_creating_intent() {
-        let root = crate::test_support::tempdir().unwrap();
+        let root = vendetta_layers_testing::tempdir().unwrap();
         let directory = root.path().join("notifications");
         let entry = entry();
         let confirmed = topics_from(&entry, &binding(&entry, "10")).unwrap();
@@ -613,7 +613,7 @@ mod tests {
 
     #[test]
     fn a_sandboxes_conversation_is_a_valid_deletion_request_with_its_wrapped_keys() {
-        let root = crate::test_support::tempdir().unwrap();
+        let root = vendetta_layers_testing::tempdir().unwrap();
         let directory = root.path().join("notifications");
         let mut entry = entry();
         entry.server = format!("{}shop", vendetta_protocol::history::SANDBOX_SERVER);
@@ -692,7 +692,7 @@ mod tests {
 
     #[test]
     fn private_resume_preserves_conversation_but_not_old_deletion_authority() {
-        let root = crate::test_support::tempdir().unwrap();
+        let root = vendetta_layers_testing::tempdir().unwrap();
         let original = entry();
         let confirmed = topics_from(&original, &binding(&original, "10")).unwrap();
         let mut resumed = original.clone();
@@ -710,7 +710,7 @@ mod tests {
 
     #[test]
     fn accepted_deletion_survives_chooser_exit_and_uncertain_delivery_is_not_replayable() {
-        let root = crate::test_support::tempdir().unwrap();
+        let root = vendetta_layers_testing::tempdir().unwrap();
         let directory = root.path().join("notifications");
         let entry = entry();
         let source = binding(&entry, "10");
@@ -747,7 +747,7 @@ mod tests {
     #[test]
     fn a_kept_listing_is_read_again_once_a_request_is_saved_or_added() {
         vendetta_layers_testing::serve();
-        let root = crate::test_support::tempdir().unwrap();
+        let root = vendetta_layers_testing::tempdir().unwrap();
         let directory = root.path().join("notifications");
         let entry = entry();
         let source = binding(&entry, "10");
@@ -775,7 +775,7 @@ mod tests {
     #[test]
     fn recovery_never_deletes_a_live_process_history() {
         vendetta_layers_testing::serve();
-        let root = crate::test_support::tempdir().unwrap();
+        let root = vendetta_layers_testing::tempdir().unwrap();
         let directory = root.path().join("notifications");
         let mut entry = entry();
         entry.pid = std::process::id();

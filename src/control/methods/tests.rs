@@ -48,7 +48,7 @@ fn only_a_harness_naming_at_launch_takes_a_one_line_name() {
 
 #[test]
 fn idle_activity_revision_tracks_transcript_and_exact_conversation() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let path = dir.path().join("transcript.jsonl");
     fs::write(&path, b"session\n").unwrap();
     let mut identity = Identity {
@@ -89,7 +89,7 @@ fn idle_activity_revision_tracks_transcript_and_exact_conversation() {
 #[test]
 fn idle_bookkeeping_records_are_not_activity() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let path = dir.path().join("transcript.jsonl");
     let turn = "{\"type\":\"assistant\",\"timestamp\":\"2026-10-22T08:06:13Z\"}\n";
     fs::write(&path, turn).unwrap();
@@ -132,7 +132,7 @@ fn scan_at(at: std::time::Instant, server: &str) -> Arc<Scan> {
 #[test]
 fn reads_reuse_the_workers_newest_scan_while_it_is_recent() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let host =
         vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
     let shared = SharedScan::default();
@@ -178,7 +178,7 @@ fn reads_reuse_the_workers_newest_scan_while_it_is_recent() {
 }
 
 fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let host =
         vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
     (dir, Control::new(host).supervised(move || supervised))
@@ -187,7 +187,7 @@ fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
 #[test]
 fn the_coordinators_link_is_no_sandboxes_link() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let host =
         vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
     let mut control = Control::new(host).coordinator_link(true);
@@ -229,7 +229,7 @@ fn a_relayed_prompt_to_a_sandbox_keeps_the_origin_its_relay_decided() {
     // Over the coordinator's link, another worker decided who sent it, as
     // send_message takes it for this host's own agents: the owner's prompt,
     // relayed to a sandbox on a host, stays the owner's.
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let host =
         vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
     let mut control = Control::new(host).coordinator_link(true);
@@ -352,7 +352,7 @@ fn plugin_state_methods_require_a_supervised_caller() {
 #[test]
 fn history_deletion_is_for_owners_and_one_exited_conversation() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let host =
         vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
     let mut stranger = Control::new(host);
@@ -655,7 +655,7 @@ fn agent_commands_lists_a_recorded_conversations_provider_commands() {
 
 #[test]
 fn conversation_keys_name_live_agents_before_recorded_conversations() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let live = Agent {
         provider: "claude".parse().unwrap(),
         title: String::new(),

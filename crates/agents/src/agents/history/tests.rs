@@ -4,7 +4,7 @@ use vendetta_protocol::{State, pane::same_server};
 
 #[test]
 fn an_agent_gone_since_the_scan_is_neither_live_nor_observed() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let found = Discovered::outside_tmux(crate::agents::discovery::Agent {
         provider: "claude".parse().unwrap(),
         title: String::new(),
@@ -30,7 +30,7 @@ fn an_agent_gone_since_the_scan_is_neither_live_nor_observed() {
 #[test]
 fn an_observation_without_a_start_time_never_stands_for_its_conversation() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut exact = entry();
     exact.state = State::Unknown;
     append(dir.path(), "observed", &exact).unwrap();
@@ -55,7 +55,7 @@ fn an_observation_without_a_start_time_never_stands_for_its_conversation() {
 
 #[test]
 fn agents_outside_tmux_are_live_history_entries() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let pid = std::process::id();
     let found = Discovered::outside_tmux(crate::agents::discovery::Agent {
         provider: "codex".parse().unwrap(),
@@ -83,7 +83,7 @@ fn agents_outside_tmux_are_live_history_entries() {
 
 #[test]
 fn history_lock_release_does_not_wait_for_inherited_descriptors() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let file = fs::File::open(dir.path()).unwrap();
     file.lock().unwrap();
     let inherited = file.try_clone().unwrap();
@@ -128,7 +128,7 @@ fn managed_ownership_survives_sparse_final_metadata_only_for_exact_process_locat
         other.fill_metadata(&owned);
         assert!(!other.managed, "ownership crossed {field}");
     }
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut initial = owned.clone();
     initial.managed = false;
     append(dir.path(), "observed", &initial).unwrap();
@@ -148,7 +148,7 @@ fn managed_ownership_survives_sparse_final_metadata_only_for_exact_process_locat
 
 #[test]
 fn idle_stop_checkpoint_survives_stale_activity_and_refuses_deleted_history() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut saved = entry();
     saved.updated_ms = 1;
     saved.session_file = "/tmp/exact-transcript.jsonl".into();
@@ -186,7 +186,7 @@ fn transcript(dir: &Path, id: &str, title: &str) -> String {
 #[test]
 fn archive_titles_recover_exact_conversations_without_mutating_transcripts_or_journals() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut first = entry();
     first.provider = "fixture".into();
     first.session_id = "first".into();
@@ -228,7 +228,7 @@ fn archive_titles_recover_exact_conversations_without_mutating_transcripts_or_jo
 #[test]
 fn shared_file_never_merges_distinct_ids_but_reboot_incarnations_deduplicate() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut first = entry();
     first.provider = "fixture".into();
     first.session_id = "first".into();
@@ -268,7 +268,7 @@ fn shared_file_never_merges_distinct_ids_but_reboot_incarnations_deduplicate() {
 #[test]
 fn reused_live_pane_does_not_supply_a_conversation_title() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut old = entry();
     old.provider = "fixture".into();
     old.session_file = transcript(dir.path(), &old.session_id, "Old conversation");
@@ -351,7 +351,7 @@ fn reused_live_pane_does_not_supply_a_conversation_title() {
 }
 #[test]
 fn expiry_preserves_live_recent_and_locked_journals() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let old =
         std::time::SystemTime::now() - std::time::Duration::from_millis(MAX_AGE_MS as u64 + 60_000);
     let write = |name: &str, aged: bool| {
@@ -426,7 +426,7 @@ fn entry() -> Entry {
 #[test]
 fn a_recovered_title_is_read_again_once_its_transcript_changes() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let transcript = dir.path().join("2026-11-04_recovered-1.jsonl");
     let write = |title: &str| {
         fs::write(
@@ -457,7 +457,7 @@ fn a_recovered_title_is_read_again_once_its_transcript_changes() {
 
 #[test]
 fn a_transcript_hint_comes_from_the_journal_named_for_its_process() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut observed = entry();
     observed.provider = "fixture".into();
     observed.session_file = "/transcripts/observed.jsonl".into();
@@ -478,7 +478,7 @@ fn a_transcript_hint_comes_from_the_journal_named_for_its_process() {
 
 #[test]
 fn each_process_finds_its_own_journal_while_another_listing_is_reused() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let observed = |pid: u32| {
         let mut entry = entry();
         entry.provider = "fixture".into();
@@ -531,7 +531,7 @@ fn each_process_finds_its_own_journal_while_another_listing_is_reused() {
 
 #[test]
 fn transcript_hint_requires_exact_observed_process_and_session() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut exact = entry();
     exact.provider = "fixture".into();
     exact.session_file = dir
@@ -601,7 +601,7 @@ fn transcript_hint_requires_exact_observed_process_and_session() {
 }
 #[test]
 fn explicit_activity_overrides_legacy_text_and_preserves_repeated_attention() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut event = entry();
     event.state = State::Input;
     event.detail = "Turn complete · ready for you".into();
@@ -643,7 +643,7 @@ fn explicit_activity_overrides_legacy_text_and_preserves_repeated_attention() {
 }
 #[test]
 fn journals_persist_transitions_without_tool_spam_and_separate_servers() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut e = entry();
     assert!(append(dir.path(), "hook", &e).unwrap());
     e.detail = "Tool: exec_command".into();
@@ -663,7 +663,7 @@ fn journals_persist_transitions_without_tool_spam_and_separate_servers() {
 }
 #[test]
 fn a_conversation_beyond_the_listed_journals_is_still_recorded() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let now = chrono::Utc::now().timestamp_millis();
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
     let mut keys = Vec::new();
@@ -726,7 +726,7 @@ fn a_conversation_beyond_the_listed_journals_is_still_recorded() {
 
 #[test]
 fn a_conversation_older_than_the_week_stays_resumable_while_its_transcript_is_kept() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let transcript = dir.path().join("thread.jsonl");
     fs::write(&transcript, b"{}").unwrap();
     let now = chrono::Utc::now().timestamp_millis();
@@ -803,7 +803,7 @@ fn a_conversation_older_than_the_week_stays_resumable_while_its_transcript_is_ke
 
 #[test]
 fn journals_bound_retention_and_ignore_damaged_files() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut e = entry();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     for i in 0..300 {
@@ -832,7 +832,7 @@ fn journals_bound_retention_and_ignore_damaged_files() {
 
 #[test]
 fn restart_and_reboot_archives_keep_identity_despite_reused_process_ticks() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let current = entry();
     let mut archived = current.clone();
     archived.pid = std::process::id();
@@ -885,7 +885,7 @@ fn namespace_comparison_preserves_commas_and_ignores_only_lifetime_fields() {
 
 #[test]
 fn restored_live_conversation_replaces_legacy_archive_and_keeps_resume_file() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let current = entry();
     let mut archived = current.clone();
     archived.boot = "retired-boot".into();
@@ -954,7 +954,7 @@ fn restored_live_conversation_replaces_legacy_archive_and_keeps_resume_file() {
 
 #[test]
 fn sparse_hook_metadata_survives_process_and_conversation_deduplication() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut original = entry();
     original.server = "/tmp/socket,123,99".into();
     original.cwd = dir.path().to_string_lossy().into_owned();
@@ -1000,7 +1000,7 @@ fn sparse_hook_metadata_survives_process_and_conversation_deduplication() {
 
 #[test]
 fn live_filtered_processes_are_not_archived_but_reused_pids_are() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut current = entry();
     current.pid = std::process::id();
     current.process_start = crate::agents::discovery::process_start(current.pid);
@@ -1021,7 +1021,7 @@ fn live_filtered_processes_are_not_archived_but_reused_pids_are() {
 
 #[test]
 fn deletion_tombstones_prevent_late_writers_and_older_process_resurrection() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let transcript = dir.path().join("conversation.jsonl");
     fs::write(&transcript, b"private conversation").unwrap();
     let mut previous = entry();
@@ -1062,7 +1062,7 @@ fn deletion_tombstones_prevent_late_writers_and_older_process_resurrection() {
 
 #[test]
 fn deleted_conversations_are_known_by_provider_and_session() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let exited = entry();
     assert!(!exited.session_id.is_empty());
     append(dir.path(), "hook", &exited).unwrap();
@@ -1080,7 +1080,7 @@ fn deleted_conversations_are_known_by_provider_and_session() {
 
 #[test]
 fn a_conversations_transcript_comes_from_its_newest_entry() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut older = entry();
     older.session_file = "/old/thread.jsonl".into();
     append(dir.path(), "hook", &older).unwrap();
@@ -1103,7 +1103,7 @@ fn a_conversations_transcript_comes_from_its_newest_entry() {
 #[test]
 fn a_resumed_agent_seen_before_it_titles_its_pane_keeps_the_conversations_title() {
     use crate::agents::harness::sessions::tests::{CLAUDE_ID, claude_record};
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let transcript = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
     fs::write(&transcript, format!("{}\n", claude_record(dir.path()))).unwrap();
     let mut first = entry();

@@ -1159,7 +1159,7 @@ mod tests {
             "wss://elsewhere.example/v1"
         );
         assert_eq!(in_use(None, "wss://a/v1"), "wss://a/v1");
-        let root = crate::test_support::tempdir().unwrap();
+        let root = vendetta_layers_testing::tempdir().unwrap();
         let state = root.path().join("state");
         assert_eq!(read_moved(&state), None);
         write_moved(&state, &moved).unwrap();

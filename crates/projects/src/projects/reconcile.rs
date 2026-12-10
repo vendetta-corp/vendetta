@@ -3247,7 +3247,7 @@ mod tests {
 
     #[test]
     fn a_start_is_claimed_only_while_the_binding_is_as_seen() {
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let folder = dir.path().to_str().unwrap().to_owned();
         let status = std::process::Command::new("git")
             .args(["init", "-q", &folder])

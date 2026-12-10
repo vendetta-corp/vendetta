@@ -4,7 +4,7 @@ use vendetta_plugins::Manifest;
 use vendetta_protocol::Client;
 
 fn server() -> (tempfile::TempDir, Server) {
-    let directory = crate::test_support::tempdir().unwrap();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
     let control = directory.path().join("control");
     let server = Server::bind(
         control.join("test.sock"),
@@ -17,7 +17,7 @@ fn server() -> (tempfile::TempDir, Server) {
 
 #[test]
 fn heartbeats_do_not_count_as_status_changes() {
-    let directory = crate::test_support::tempdir().unwrap();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
     let path = directory.path().join("claude-native-1-1-2-2.json");
     let write = |state: &str, heartbeat: i64| {
         fs::write(
@@ -38,7 +38,7 @@ fn heartbeats_do_not_count_as_status_changes() {
 
 #[test]
 fn a_status_stamp_from_the_records_written_matches_a_full_read() {
-    let directory = crate::test_support::tempdir().unwrap();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
     let write = |name: &str, state: &str, heartbeat: i64| {
         fs::write(
             directory.path().join(name),
@@ -270,7 +270,7 @@ fn lifecycle_events_tell_of_this_sandboxes_agents_starting_and_exiting() {
 #[test]
 fn only_registered_live_processes_are_supervised_and_report_health() {
     vendetta_layers_testing::serve();
-    let directory = crate::test_support::tempdir().unwrap();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
         directory.path().join("control/test.sock"),
@@ -329,7 +329,7 @@ fn only_registered_live_processes_are_supervised_and_report_health() {
 #[test]
 fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cancels() {
     vendetta_layers_testing::serve();
-    let directory = crate::test_support::tempdir().unwrap();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
         directory.path().join("control/test.sock"),
@@ -423,7 +423,7 @@ fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cance
 #[test]
 fn plugins_offer_actions_that_end_with_them() {
     vendetta_layers_testing::serve();
-    let directory = crate::test_support::tempdir().unwrap();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
         directory.path().join("control/test.sock"),
@@ -487,7 +487,7 @@ fn plugins_offer_actions_that_end_with_them() {
 #[test]
 fn alerts_wait_for_a_plugin_that_shows_replies_until_it_reports_the_chat() {
     vendetta_layers_testing::serve();
-    let directory = crate::test_support::tempdir().unwrap();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
         directory.path().join("control/test.sock"),
@@ -543,7 +543,7 @@ fn alerts_wait_for_a_plugin_that_shows_replies_until_it_reports_the_chat() {
 #[test]
 fn a_supervised_plugin_reports_the_dictation_any_display_reads() {
     vendetta_layers_testing::serve();
-    let directory = crate::test_support::tempdir().unwrap();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
         directory.path().join("control/test.sock"),
@@ -793,7 +793,7 @@ fn live_activities_belong_to_their_caller_and_publish_live() {
 #[test]
 fn notifications_reach_the_hud_newest_first_and_bounded() {
     vendetta_layers_testing::serve();
-    let directory = crate::test_support::tempdir().unwrap();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
         directory.path().join("control/test.sock"),
@@ -951,7 +951,7 @@ fn image_batches_are_validated_before_dispatch() {
 #[test]
 fn roles_are_granted_by_a_plugins_manifest_not_its_name() {
     vendetta_layers_testing::serve();
-    let directory = crate::test_support::tempdir().unwrap();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
     let supervision = Supervision::default();
     let server = Server::bind(
         directory.path().join("control/test.sock"),

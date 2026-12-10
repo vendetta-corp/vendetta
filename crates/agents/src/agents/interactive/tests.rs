@@ -59,7 +59,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         // No process-wide environment mutation: concurrent tests retain their HOME.
-        let directory = crate::test_support::tempdir().unwrap();
+        let directory = vendetta_layers_testing::tempdir().unwrap();
         fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let root = directory.path().join("interactive");
         fs::create_dir(&root).unwrap();

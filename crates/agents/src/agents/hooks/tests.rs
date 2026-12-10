@@ -5,7 +5,7 @@ use crate::agents::history::Activity;
 #[test]
 fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut record = HookRecord {
         provider: "bridged".into(),
         pid: std::process::id(),
@@ -54,7 +54,7 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
 
 #[test]
 fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let live = HookRecord {
         provider: "codex".into(),
         pid: std::process::id(),
@@ -102,7 +102,7 @@ fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
 
 #[test]
 fn a_native_record_a_listing_missed_keeps_its_session() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let pid = std::process::id();
     let start = process_start(pid);
     let record = HookRecord {
@@ -196,7 +196,7 @@ fn the_history_gets_each_hook_record_once_and_each_later_change() {
 #[test]
 fn a_finished_turn_with_background_work_loads_running_unless_it_serves() {
     use vendetta_harness::status::{Background, BackgroundKind};
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut record = HookRecord {
         provider: "omp".into(),
         pid: std::process::id(),

@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn a_file_a_listing_missed_is_kept_until_it_is_really_gone() {
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let record = dir.path().join("record.json");
         fs::write(&record, b"{}").unwrap();
         let mut seen = HashSet::new();
@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn an_unchanged_directory_s_listing_is_reused_and_a_rename_ends_that() {
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let json = |path: &Path| path.extension().is_some_and(|ext| ext == "json");
         fs::write(dir.path().join("a.json"), b"{}").unwrap();
         std::thread::sleep(QUIET * 2);
@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn listing_returns_what_the_directory_holds_once() {
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         fs::write(dir.path().join("a.json"), b"{}").unwrap();
         fs::write(dir.path().join("b.txt"), b"").unwrap();
         let json = |path: &Path| path.extension().is_some_and(|ext| ext == "json");

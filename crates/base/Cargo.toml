@@ -24,4 +24,5 @@ vendetta-provision = { path = "../provision" }
 vendetta-schedule = { path = "../schedule" }
 
 [dev-dependencies]
+vendetta-layers-testing = { path = "../layers-testing" }
 tempfile.workspace = true

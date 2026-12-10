@@ -6,7 +6,7 @@ use crate::terminals::terminal::tests::master_pane;
 #[test]
 fn a_restore_requires_matching_persisted_metadata() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let id = "01a10c46-bcad-7172-95c1-f8d8e2f28d6f";
     let path = dir.path().join(format!("{id}.jsonl"));
     let header = serde_json::json!({"type":"session","id":id,"cwd":dir.path()});
@@ -73,7 +73,7 @@ fn reacquire(dir: &Path, key: &str) -> ResumeGuard {
 
 #[test]
 fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let boot = vendetta_protocol::process::boot_id();
     let server = format!("/tmp/test,1,1,{}", boot.trim());
     let first = ResumeGuard::at(dir.path(), "thread").unwrap();
@@ -117,7 +117,7 @@ fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
 #[test]
 fn rejected_launch_does_not_consume_resume() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let guard = ResumeGuard::at(dir.path(), "thread").unwrap();
     let terminals = crate::terminals::terminal::Terminals::new(dir.path().join("unused.sock"));
     let error = command_with_resume(
@@ -191,7 +191,7 @@ fn saved_profile_cannot_be_missing_or_substituted() {
 
 #[test]
 fn a_resume_launch_names_its_conversation_for_that_process_alone() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let saved = |provider: &str, resumed: Option<&str>| SavedLaunch {
         provider: provider.into(),
         cwd: "/tmp".into(),
@@ -218,7 +218,7 @@ fn a_resume_launch_names_its_conversation_for_that_process_alone() {
 
 #[test]
 fn a_launch_remembers_the_conversation_or_schedule_that_launched_it() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let path = dir.path().join(process_launch_name("server", 7, "70"));
     let mut saved = SavedLaunch {
         provider: "claude".into(),
@@ -252,7 +252,7 @@ fn a_launch_remembers_the_conversation_or_schedule_that_launched_it() {
 
 #[test]
 fn saved_launch_rejects_corruption_symlinks_and_conversation_changes() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let path = dir.path().join("launch.json");
     let mut entry = exited_entry(dir.path());
     let saved = SavedLaunch {

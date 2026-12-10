@@ -116,7 +116,7 @@ pub mod tests {
 
     #[test]
     fn unsafe_resume_values_are_rejected_without_a_shell_fallback() {
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let mut entry = exited_entry(dir.path());
         entry.provider = "fixture".into();
         for id in [
@@ -141,7 +141,7 @@ pub mod tests {
     #[test]
     fn stale_exited_flag_cannot_resume_a_live_process() {
         vendetta_layers_testing::serve();
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let mut entry = exited_entry(dir.path());
         entry.provider = "fixture".into();
         entry.pid = std::process::id();
@@ -161,7 +161,7 @@ pub mod tests {
     fn a_harness_resuming_from_its_file_uses_the_exact_saved_file_and_never_falls_back_from_a_missing_file()
      {
         vendetta_layers_testing::serve();
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let session = dir.path().join("literal ; 'session'.jsonl");
         std::fs::write(&session, b"").unwrap();
         let mut entry = exited_entry(dir.path());
@@ -190,7 +190,7 @@ pub mod tests {
     #[test]
     fn strict_recovery_needs_the_exact_transcript_and_its_directory() {
         vendetta_layers_testing::serve();
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let session = dir.path().join("strict session.jsonl");
         let header = serde_json::json!({"type": "session", "id": "thread-123", "cwd": dir.path()});
         fs::write(&session, format!("{header}\n")).unwrap();
@@ -218,7 +218,7 @@ pub mod tests {
     #[test]
     fn recovery_reads_exact_fixture_header_after_title_slot_not_messages() {
         vendetta_layers_testing::serve();
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let session = dir.path().join("literal session.jsonl");
         let header = serde_json::json!({"type": "session", "id": "thread-123", "cwd": dir.path()});
         fs::write(&session, format!("{{\"type\":\"title\",\"title\":\"Not an identity\"}}\n{header}\nnot a JSON message\n")).unwrap();

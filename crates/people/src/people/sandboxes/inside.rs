@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn references_load_as_messaging_would() {
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         std::fs::write(dir.path().join("plot.png"), png()).unwrap();
         std::fs::write(dir.path().join("fake.png"), b"not an image").unwrap();
         let cwd = dir.path().to_str().unwrap();
