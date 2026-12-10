@@ -3,6 +3,7 @@
 # tests/slot --integration CMD...             run an integration test in one of the integration slots
 # tests/slot --integration --exclusive CMD... run it alone: no other integration test runs meanwhile
 # tests/slot --light CMD...                   run a light gate check at once, in the slice, without a slot
+# tests/slot --gate CMD...                    run a gate cargo check in one of the gate's slots (VENDETTA_GATE_SLOTS, 4)
 #
 # Waits for a free slot. Every checkout of this repo shares the locks, so agents in separate
 # worktrees take turns. VENDETTA_SLOTS sets the build slots (2).
@@ -210,11 +211,17 @@ if [ "${1:-}" = "--integration" ]; then
     sleep 1
   done
 fi
-n=${VENDETTA_SLOTS:-2}
+pool=slot n=${VENDETTA_SLOTS:-2} pause=3
+# The gate's cargo checks (tests/run.py) have slots of their own, so a member's gate never queues
+# behind another's long build or test run; the slice still caps what all of them use.
+if [ "${1:-}" = "--gate" ]; then
+  shift
+  pool=gate n=${VENDETTA_GATE_SLOTS:-4} pause=1
+fi
 while :; do
   for i in $(seq 1 "$n"); do
-    flock -n -E 200 "$dir/slot$i" "$@"; rc=$?
+    flock -n -E 200 "$dir/$pool$i" "$@"; rc=$?
     [ "$rc" -ne 200 ] && exit "$rc"
   done
-  sleep 3
+  sleep "$pause"
 done

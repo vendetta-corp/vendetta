@@ -381,14 +381,14 @@ def timings_file():
     return Path(locks) / 'timings.tsv'
 
 
-def run(command, integration, timings, exclusive=False, capture=False, real_dirs=False, light=False):
+def run(command, integration, timings, exclusive=False, capture=False, real_dirs=False, light=None):
     """Runs `command` in a slot; returns its exit code and records its time. The time
     counts from when the slot let it start, so waiting behind other checkouts is apart."""
     handle, name = tempfile.mkstemp(prefix='vendetta-run-')
     os.close(handle)
     started = Path(name)
     marked = f'date +%s.%N > {shlex.quote(str(started))}; {command}'
-    flags = ['--light'] if light else ['--integration', *([f'--exclusive={exclusive}' if isinstance(exclusive, str) else '--exclusive'] if exclusive else []),
+    flags = ['--light'] if light == 'light' else ['--gate'] if light == 'gate' else ['--integration', *([f'--exclusive={exclusive}' if isinstance(exclusive, str) else '--exclusive'] if exclusive else []),
              *(['--real-dirs'] if real_dirs else [])] if integration else []
     argv = [slot(), *flags, 'bash', '-c', marked]
     if not capture:
@@ -652,7 +652,7 @@ def main():
     def builds():
         for name in befores:
             # Installs build nothing: no slot to wait for.
-            ok = run(config['before'][name], integration=False, timings=timings, light=name in LIGHT_BEFORE) == 0
+            ok = run(config['before'][name], integration=False, timings=timings, light='light' if name in LIGHT_BEFORE else None) == 0
             if not ok:
                 failed.append(config['before'][name])
             with wake:
@@ -666,8 +666,11 @@ def main():
             wake.notify_all()
 
     def light(entry):
-        # The gate's own checks build nothing heavy and start no worker: no slot to wait for.
-        return entry.get('tier', 'gate') == 'gate' and not builds_rust_tests(entry)
+        """'light' for a gate check that builds nothing heavy and starts no worker (no slot to wait
+        for), 'gate' for a gate cargo check (the gate's own slots), else None."""
+        if tier != 'gate' or entry.get('tier', 'gate') != 'gate':
+            return None
+        return 'gate' if builds_rust_tests(entry) else 'light'
 
     def needs(entry):
         # The cargo checks wait for every build, so they never hold a build slot a test waits on.
