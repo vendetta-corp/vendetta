@@ -805,6 +805,7 @@ fn a_sandbox_agent_its_sandbox_mutes_alerts_as_muted_on_the_host() {
 /// host's listing too, its manager heard each turn twice, once under each project name.
 #[test]
 fn a_sandbox_agent_listed_here_is_told_by_its_activity_feed_only() {
+    vendetta_layers_testing::serve();
     let start = Instant::now();
     let inner = vendetta_protocol::process_key("boot", "fixture", 7, "11");
     let sandboxed = vendetta_protocol::sandbox_key("home", &inner).unwrap();
