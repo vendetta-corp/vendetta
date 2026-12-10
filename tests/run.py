@@ -13,7 +13,8 @@
 Each map entry has a `tier`: `gate` (the default), `deploy`, or `nightly`. Paths select from the
 gate, or with `--tier deploy` from the gate and deploy tiers; `--tier nightly` adds every tier.
 With no paths, `--tier deploy` runs every gate and deploy check, `nightly` all. The gate and
-Deploy skip `[quarantine]`'s checks, load flakes nightly still runs.
+Deploy skip `[quarantine]`'s checks, load flakes nightly still runs. A check whose `needs` is one
+program's name (`Swift`, `bwrap`) is skipped, said, where that program is not installed.
 
 The gate narrows its Rust and web checks to what changed: rustfmt on the changed Rust files;
 clippy and `tests/rust-tests` on the packages holding a changed file and their direct dependents
@@ -48,6 +49,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import shlex
 import subprocess
 import sys
@@ -582,7 +584,7 @@ def main():
         selected = [(entry, [f'--tier {tier}']) for entry in config['test'] if entry['paths'] and in_tier(entry)
                     and not (tier == 'deploy' and entry['run'] in quarantined)]
         chosen = {entry['run'] for entry, _ in selected}
-        selected = [(entry, why) for entry, why in selected if entry.get('within') not in chosen]
+        selected = without_missing([(entry, why) for entry, why in selected if entry.get('within') not in chosen])
     else:
         selected = [(entry, why) for entry, why in select(paths, config)
                     if (entry['paths'] or set(test_files(entry)) & set(paths)) and in_tier(entry)]
@@ -590,6 +592,7 @@ def main():
         selected = [(entry, why) for entry, why in selected if entry['run'] not in skipped]
         for run_ in skipped:
             print(f'Quarantined, left to nightly: {run_} ({quarantined[run_]})')
+        selected = without_missing(selected)
         chosen = {entry['run'] for entry, _ in selected}
         selected = [(entry, why) for entry, why in selected if entry.get('within') not in chosen]
         base = git('merge-base', args.changed, 'HEAD')[0] if args.changed else 'HEAD'
@@ -747,6 +750,31 @@ def main():
     for command in failed:
         print(f'failed: {command}')
     return 1 if failed else 0
+
+
+# A `needs` name whose commands are not its name in lower case.
+PROGRAMS = {'Chrome': ('google-chrome-stable', 'google-chrome', 'chromium')}
+
+
+def missing_program(entry):
+    """The program an entry's `needs` names alone, as `Swift` or `bwrap`, when it is not
+    installed here; None when it is, or when `needs` says more than a program's name."""
+    needs = entry.get('needs', '')
+    if not re.fullmatch(r'[\w.+-]+', needs):
+        return None
+    commands = PROGRAMS.get(needs, (needs.lower(), needs))
+    return None if any(shutil.which(command) for command in commands) else needs
+
+
+def without_missing(selected):
+    """`selected` less each check whose `needs` names a program not installed here, each said."""
+    kept = []
+    for entry, why in selected:
+        if (missing := missing_program(entry)):
+            print(f'Skipped, needs {missing}, not installed here: {entry["run"]}')
+        else:
+            kept.append((entry, why))
+    return kept
 
 
 def skipped_build(entry, done):
