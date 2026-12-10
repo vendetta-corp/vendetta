@@ -837,6 +837,7 @@ fn reload(
     supervisor: Option<&mut Supervisor>,
 ) -> Result<crate::worker::config_reload::Outcome> {
     let new = crate::worker::config_reload::Loaded::read(watched)?;
+    crate::control::delegated::forget_removed(&new.config.owner.agents_may);
     let plan = crate::worker::config_reload::Plan::new(current, &new);
     let mut outcome = crate::worker::config_reload::Outcome {
         sections: plan.sections.clone(),

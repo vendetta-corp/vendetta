@@ -5,7 +5,8 @@ confirm an agent's `workflow install` is refused owner_only, and an agent's `own
 puts a card in its chat saying what each name lets agents do, which the agent cannot
 decide; the owner's decision on it confirms the list it showed. After it the install runs, the worker's log says so and the agent's chat gets a note; a
 method the list leaves out stays refused; a name taken out of the config stops at once;
-and a name an agent adds to the config does nothing until the owner confirms it."""
+and a name an agent adds to the config, or puts back after it was taken out, does nothing
+until the owner confirms it."""
 import contextlib
 import json
 import os
@@ -179,18 +180,21 @@ def main():
             assert 'careful' not in installed()
             print('PASS only the methods named apply: remove runs, disable is refused')
 
-            # Taken out of the config: refused at once. Put back by anyone: waits for the owner.
+            # Taken out of the config: refused at once. Put back by anyone: waits for the
+            # owner again, as does a name never confirmed.
             configure(['workflow_remove'])
             ran = install()
             assert ran['code'] != 0 and 'owner_only' in ran['stderr'], ran
             configure(['workflow_remove', 'workflow_install', 'trust_project'])
             state_now = rpc.call('owner_agents')
-            assert state_now['pending'] == ['trust_project'], state_now
-            assert state_now['effective'] == ['workflow_remove', 'workflow_install'], state_now
+            assert state_now['pending'] == ['workflow_install', 'trust_project'], state_now
+            assert state_now['effective'] == ['workflow_remove'], state_now
+            ran = install()
+            assert ran['code'] != 0 and 'owner_only' in ran['stderr'], ran
             ran = as_agent('owner', 'status')
             assert 'trust_project' in ran['stdout'] and 'new, waits for you' in ran['stdout'], ran
             assert "trust a project's vendetta.toml" in ran['stdout'], ran
-            print('PASS a name taken out stops at once; one added waits for the owner\'s confirm')
+            print('PASS a name taken out stops at once; put back or added, it waits for the owner\'s confirm')
         finally:
             stack.close()
             if rpc is not None:
