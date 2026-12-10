@@ -13,12 +13,52 @@ import subprocess
 import sys
 import tempfile
 
-import command_feed
 import coordinator as coordinated
 import owned_worker
 import team_relay
 import teams
 from fixtures import build, waiting
+
+FEED = 'Vendetta command feed'
+
+# A plugin that sets command mode for one device as a file asks: `on`, `off`, or
+# `close` to end its connection. It logs each answer.
+COMMANDER = r'''
+import json, os, pathlib, socket, sys, threading, time
+log = open(sys.argv[1], "a", buffering=1)
+request = pathlib.Path(sys.argv[2])
+threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
+def connect():
+    control = socket.socket(socket.AF_UNIX)
+    control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
+    return control, control.makefile()
+control, stream = connect()
+counter = [0]
+def call(method, params):
+    counter[0] += 1
+    control.sendall((json.dumps({"type": "request", "id": counter[0], "method": method,
+                                 "params": params}) + "\n").encode())
+    while True:
+        frame = json.loads(stream.readline())
+        if frame.get("type") == "response" and frame.get("id") == counter[0]:
+            return frame
+call("hello", {"plugin": "commander", "protocol": 1})
+call("report_health", {"state": "running"})
+log.write("ready\n")
+while True:
+    if request.exists():
+        asked = request.read_text().strip()
+        request.unlink()
+        if asked == "close":
+            control.close()
+            control, stream = connect()
+            call("hello", {"plugin": "commander", "protocol": 1})
+            log.write("closed\n")
+        else:
+            answer = call("set_command_mode", {"device": "phone", "on": asked == "on"})
+            log.write(json.dumps(answer.get("result", answer)) + "\n")
+    time.sleep(.05)
+'''
 
 BINARY = build.BIN / 'vendetta'
 
@@ -79,7 +119,7 @@ def main():
             config.write_text(owned_worker.tmux_table(socket) + owned_worker.master_start([fake]))
             if name == 'b':
                 # B's command mode, set by a scripted plugin as the apps' does.
-                (temp / 'commander.py').write_text(command_feed.COMMANDER)
+                (temp / 'commander.py').write_text(COMMANDER)
                 config.write_text(config.read_text() + '\n[plugins.commander]\ncommand = '
                                   + json.dumps([sys.executable, str(temp / 'commander.py'),
                                                 str(temp / 'commander.log'), str(temp / 'commander.request')])
@@ -160,7 +200,7 @@ def main():
         before = read_input()
         (temp / f'b/fixture/state-{agent_pid}').write_text(json.dumps(
             dict(state='input', question_pending=True, detail='FEED_FROM_B?')))
-        fed = waiting.wait(lambda: (lambda new: command_feed.FEED in new and 'FEED_FROM_B?' in new and new)(
+        fed = waiting.wait(lambda: (lambda new: FEED in new and 'FEED_FROM_B?' in new and new)(
             read_input()[len(before):]), 'A\'s Master got no command feed prompt from B', 40)
         assert 'master_feed' not in fed, fed
         refused = a['control'].call('master_feed', {'text': 'x', 'name': 'Command feed'}, error=True)
