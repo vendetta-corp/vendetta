@@ -1,7 +1,7 @@
 ---
 title: "Notifications"
 description: "The worker alerts you when an agent finishes a turn, asks a question, requests approval, or fails."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-10
 lead: false
 ---
 
@@ -49,8 +49,9 @@ Where alerts go:
 ## Muted agents
 
 A muted agent's chat stays current, but nothing it sends makes a sound: Telegram
-delivers silently, Discord suppresses notifications, and the apps send no push and leave
-it out of the app badge and the browser tab's count. A struck-through bell marks it.
+delivers silently, Discord suppresses notifications, and the apps send no push, leave
+it out of the app badge and the browser tab's count, and count nothing it sends while
+muted as unread. A struck-through bell marks it.
 Its own `vendetta alert` and `vendetta timer` still sound, and so does an approval it
 waits on, since only you can answer one.
 
