@@ -62,6 +62,9 @@ export async function reloadApp() {
 }
 
 async function load() {
+  // A fresh document root, as a page load has: what the last page set on <html> goes.
+  for (const attribute of [...document.documentElement.attributes]) document.documentElement.removeAttribute(attribute.name);
+  document.title = "";
   // A fresh store, as a page load makes: the store is the module's.
   vi.resetModules();
   const [{ App }, model] = await Promise.all([import("../App"), import("../model/store")]);
@@ -153,10 +156,9 @@ export function poll<T>(read: () => T | Promise<T>, check: (value: T) => void, t
   return waitFor(async () => check(await read()), { timeout });
 }
 
-/** Points the app at another route, as setting `location.hash` does. */
+/** Points the app at another route by setting `location.hash`: happy-dom fires its `hashchange` a moment later, as a browser does. */
 export function go(hash: string) {
   location.hash = hash;
-  window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 
 /** Opens a sidebar row's chat, as a click on the row does. */
