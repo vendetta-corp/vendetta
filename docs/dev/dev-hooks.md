@@ -49,7 +49,7 @@ One checker, `scripts/dev-hooks/check.py`, holds the rules; each harness calls i
 
 ## Validation
 
-The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 `python3 tests/scrub_hooks.py` checks the scrub hooks on owned repositories with stand-in
 rules; `python3 tests/dev_hooks.py` checks the rules on synthetic input and owned repositories;

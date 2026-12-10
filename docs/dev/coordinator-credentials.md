@@ -51,7 +51,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
 
 ## Validation
 
-The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 `python3 tests/coordinator_credentials.py`: sealed sync on owned workers, fixture values only.
 `python3 tests/coordinator_claude.py`: the Claude login synced, on synthetic credentials and stand-in `claude`s.

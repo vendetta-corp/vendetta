@@ -52,7 +52,7 @@ These are the owner's rules.
 
 ## Validation
 
-The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 `cargo test -p vendetta-tui` (the card, its keys and hold, the requests page, and the
 Settings tab with a page shaped as the worker's Secrets page), and the chooser's own

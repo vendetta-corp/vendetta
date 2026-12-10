@@ -32,7 +32,7 @@ decisions: `docs/dev/plans/marketplace.md`; the pages it publishes are plugin pa
 
 ## Validation
 
-The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 `cargo nextest run -p vendetta-apps`, `python3 tests/apps.py`, and
 `python3 tests/apps_sources.py`; page changes also the web's `e2e/apps.spec.ts`, and

@@ -111,7 +111,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
-The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 Changes here run `python3 tests/shared_tools.py` (and `--coordinator`), which has the
 admin's owned worker and a person added through `tests/people.py`, the real plugin reading fixture skills and

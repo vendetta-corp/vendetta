@@ -93,17 +93,14 @@ Each area's file holds its rules, file notes, and tests.
   `cargo nextest run -p CRATE NAME`, and the integration test you change, through
   `tests/slot --integration python3 tests/X.py`.
 - **Before you report or merge:** `python3 tests/run.py --changed main --run`, once: the gate,
-  about a minute and light: rustfmt on changed files, clippy and nextest on the changed packages
-  and their direct dependents, web tsc and related unit tests, doc caps
-  ([numbers](docs/dev/gate.md)). A failure that passes on its one rerun alone is a flake to report.
-- Deploy runs `--tier deploy` once a round: every integration test, the web e2e, the whole
-  workspace's Rust checks; nightly `--tier nightly`. Never for one change.
-
-Extension changes:
-`bun install --frozen-lockfile --ignore-scripts`, then `bun test tests/omp.test.ts tests/opencode.test.ts`.
+  about a minute: rustfmt, clippy and nextest on the changed packages and their direct
+  dependents, web tsc and related unit tests ([gate.md](docs/dev/gate.md)). A failure that
+  passes on its one rerun alone is a flake to report.
+- Deploy runs `--tier deploy` once a round: integration tests, web e2e, the whole workspace;
+  nightly `--tier nightly`. Never for one change.
 
 Run every build and test through `tests/slot` (shared, low-priority, capped slots); an integration test
-there gets its own XDG folders and fails if it leaves files in the real runtime folder. A new test gets a map entry and `tier` (anything that builds `itest`, spawns a worker, browser, container, or VM is `deploy` or `nightly`), marked
+there gets its own XDG folders and fails if it leaves files in the real runtime folder. A new test gets a map entry and `tier` (`deploy` if it builds `itest` or starts a worker, browser, container, or VM), marked
 `exclusive` if it holds the desktop, a fixed port, the container runtime, or timing, `dirs = "real"` if it runs rootless Podman, and
 waits on events and `VENDETTA_TEST_<NAME>_MS` timers, never fixed sleeps.
 

@@ -26,7 +26,7 @@ An agent whose turn ended on its provider's usage limit: `State::Limited` and it
 
 ## Validation
 
-The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 `python3 tests/limit_resume.py` (owned worker, fixture agents) for the worker's side;
 `python3 tests/claude_limit.py` for the Claude Mod and helper.

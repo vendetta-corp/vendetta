@@ -47,7 +47,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
-The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 Git proxy changes also run `python3 tests/git_proxy.py`, which has an owned worker supervise the
 real plugin, without the Claude proxy, on a synthetic token command and a loopback stand-in git

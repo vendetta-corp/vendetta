@@ -30,7 +30,7 @@ the area's rules; the contract is docs/app-protocol.md, Home Screen pins).
 
 ## Validation
 
-The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 Server: `cargo nextest run -p vendetta-app home_pins page_meta pin_s_manifest` and
 `python3 tests/app_transport.py`. iOS: `ios/scripts/kit-test.sh`, `ios/scripts/isim-home-pins.sh`

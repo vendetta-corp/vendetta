@@ -489,6 +489,12 @@ def summary(timings):
         print(f'  {timing["seconds"]:7.1f}s  {timing["command"]}{mark}')
 
 
+def matches_none(glob, listing):
+    """Whether `glob` matches none of the files in `listing`, one path per line."""
+    source = pattern(glob).pattern.removesuffix(r'\Z')
+    return re.search(f'(?m)^(?:{source})$', listing) is None
+
+
 def check(config):
     problems = []
     named = {name for entry in config['test'] for name in test_files(entry)} | set(config['helpers']['files'])
@@ -497,10 +503,11 @@ def check(config):
         if path.suffix in ('.py', '.ts') and name not in named and name != 'tests/run.py':
             problems.append(f'{name} is not in tests/map.toml')
     files = [f for f in git('ls-files', '--cached', '--others', '--exclude-standard') if f]
+    listing = '\n'.join(files)
     befores = config['before']
     for entry in config['test']:
         for glob in entry['paths'] + entry.get('except', []):
-            if not any(pattern(glob).match(f) for f in files):
+            if matches_none(glob, listing):
                 problems.append(f'{entry["run"]}: {glob} matches no file')
         for name in entry.get('before', []):
             if name not in befores:
@@ -522,7 +529,7 @@ def check(config):
         if len(named) > 5:
             problems.append(f'[hubs] {glob} names more than five checks')
         problems += [f'[hubs] {glob}: {name} names no entry' for name in named if name not in runs]
-        if not any(pattern(glob).match(f) for f in files):
+        if matches_none(glob, listing):
             problems.append(f'[hubs] {glob} matches no file')
     for name in config.get('quarantine', {}):
         if name not in runs and not (name.endswith('.spec.ts') and (ROOT / name).exists()):

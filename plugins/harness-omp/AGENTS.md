@@ -90,7 +90,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
-The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 `bun test tests/omp.test.ts` (after `bun install --frozen-lockfile --ignore-scripts`) for the
 extension; `cargo test -p vendetta-harness-omp` for conformance and its records (`src/tests/`: usage, titles, and headers, each in process and over a socket); `cargo test -p vendetta-harness` for the shared transcript reader through omp's records (`crates/harness/tests/omp_transcripts`); live:

@@ -35,7 +35,7 @@ watch and `page_state`; `ios/scripts/isim-apps.sh` drives them in isim.
 
 ## Validation
 
-The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 App transport, media, jobs, sandbox, resume, and mute changes also run their integration
 tests: [Apps: transport tests](apps-transport-tests.md).

@@ -26,7 +26,7 @@
 
 ## Validation
 
-The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 `cargo nextest run -p vendetta-scopes`, and `python3 tests/agent_scopes.py`: an owned worker
 on an owned tmux server starts a fixture agent with the plugin on: the agent and its `setsid`

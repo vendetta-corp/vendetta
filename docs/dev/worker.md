@@ -49,8 +49,6 @@ section must add it there.
 
 ## Validation
 
-The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
-
 Config reload changes also run `python3 tests/config_reload.py`, which edits the config of
 an owned worker running two scripted plugins: off and on, one table changed, an invalid
 edit, a burst of edits, `vendetta config reload`, and a socket change restarting the worker.

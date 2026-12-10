@@ -152,7 +152,7 @@ The page, item pages, and how each client draws them: [Forges: pages](forges-pag
 
 ## Validation
 
-The gate runs only fast Rust and unit tests; the integration tests below run at Deploy, and by hand (`tests/slot --integration python3 tests/X.py`) when you change what one checks.
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 `cargo test -p vendetta-forge -p vendetta-forges` (in the workspace run). `tests/forges.py`:
 an owned worker, the real plugin, and a loopback stand-in per forge's API (`FORGES`, one
