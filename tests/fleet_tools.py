@@ -49,7 +49,9 @@ def env_for(home, runtime):
     env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
                XDG_RUNTIME_DIR=str(runtime), CLAUDE_CONFIG_DIR=str(home / 'claude'),
                VENDETTA_TEST_SHARE_REREAD_MS='500', VENDETTA_TEST_TOOLS_REPORT_MS='250',
-               VENDETTA_TEST_COORDINATOR_POLL_MS='200', VENDETTA_TEST_BRIDGE_GONE_MS='2000')
+               VENDETTA_TEST_COORDINATOR_POLL_MS='200', VENDETTA_TEST_BRIDGE_GONE_MS='2000',
+               # A gateway asked before its provider served retries soon.
+               VENDETTA_TEST_GATEWAY_RETRY_MS='1000')
     (home / 'state/vendetta').mkdir(parents=True, mode=0o700)
     (home / 'state').chmod(0o700)
     (home / 'config/vendetta').mkdir(parents=True)

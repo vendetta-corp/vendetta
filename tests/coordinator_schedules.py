@@ -39,7 +39,9 @@ def main():
         def environment(name):
             env = {**base, 'XDG_STATE_HOME': str(temp / name / 'state'),
                    'XDG_CONFIG_HOME': str(temp / name / 'config'),
-                   'VENDETTA_TEST_COORDINATOR_POLL_MS': '200'}
+                   'VENDETTA_TEST_COORDINATOR_POLL_MS': '200',
+                   # The stand-in omp exits at once: a run gives up on it soon.
+                   'VENDETTA_TEST_SCHEDULE_STARTUP_MS': '2000'}
             (temp / name / 'config/vendetta').mkdir(parents=True)
             return env
 
@@ -162,46 +164,40 @@ def main():
             waiting.wait(heard, lambda: f'The claim of {id} was not told: '
                          f'{[listed(w, id) for w in (a, b)]}', WAIT)
 
-        # A schedule placed on B, made on A: B fires it, once; A never does.
-        due, config = schedule('on-b', 5, place='b')
-        created = a['control'].call('create_schedule', config)
-        assert created['place'] == 'b', created
+        # Four at once, each due at the same second: a schedule placed on B, made on A; a
+        # project's with no place, made on B; one by folder, and one for an exact
+        # conversation, made on B.
+        made = {'on-b': (a, dict(place='b')), 'no-place': (b, dict(project=True)),
+                'by-folder': (b, {}), 'follow-up': (b, dict(session='conversation-on-b'))}
+        dues = {}
+        for id, (maker, options) in made.items():
+            dues[id], config = schedule(id, 6, **options)
+            created = maker['control'].call('create_schedule', config)
+            if id == 'on-b':
+                assert created['place'] == 'b', created
+        # B fires the placed one, once; A never does.
         record = targeted('on-b', b['id'])
         assert record['target']['epoch'] >= 1 and record['target']['place'] == 'host', record
         assert record['schedule']['place'] == 'b', record
-        unknown_here(fired(b, 'on-b', due))
-        told('on-b', due)
-        assert runs(a, 'on-b') == [], runs(a, 'on-b')
-        # Each worker's view lists it: the same schedules everywhere.
+        # The Master's worker, A, fires the project's with no place, though B made it.
+        assert targeted('no-place', a['id'])['target'].get('place') is None
+        # The folder, and that conversation, are on the worker that made them, B, the Master's or not.
+        targeted('by-folder', b['id'])
+        targeted('follow-up', b['id'])
+        firer = {'on-b': (b, a), 'no-place': (a, b), 'by-folder': (b, a), 'follow-up': (b, a)}
+        for id, (on, other) in firer.items():
+            events = fired(on, id, dues[id])
+            if id in ('on-b', 'no-place'):
+                unknown_here(events)
+            told(id, dues[id])
+            assert runs(other, id) == [], (id, runs(other, id))
+        # Each worker's view lists them: the same schedules everywhere.
         assert [r['schedule']['id'] for r in a['control'].call('list_schedules')['schedules']] == \
             [r['schedule']['id'] for r in b['control'].call('list_schedules')['schedules']]
         print('PASS a schedule placed on B fires once on B, listed on both')
-
-        # The coordinator stops before the next is due: B fires it from its cache, and tells
-        # the claim once it relinks. Changes wait for the coordinator.
-        due, config = schedule('bounce', 12, place='b')
-        b['control'].call('create_schedule', config)
-        targeted('bounce', b['id'])
-        coordinator.terminate()
-        coordinator.wait(timeout=WAIT)
-        for worker in (a, b):
-            waiting.wait(lambda: status(worker) != 'linked', 'A worker did not see the coordinator go', WAIT)
-        refused = a['control'].call('create_schedule', schedule('later', 600, place='b')[1], error=True)
-        assert 'coordinator_unreachable' in refused, refused
-        refused = b['control'].call('disable_schedule', {'id': 'bounce'}, error=True)
-        assert 'coordinator_unreachable' in refused, refused
-        unknown_here(fired(b, 'bounce', due))
-        assert 'bounce' in json.loads(b['state'].read_text()).get('unsynced', []), 'The offline claim was not kept'
-        assert listed(a, 'bounce').get('last_claimed_at') is None, 'A heard a claim with the coordinator down'
-        coordinator = start_coordinator()
-        for worker in (a, b):
-            waiting.wait(lambda: status(worker) == 'linked', 'A worker did not relink', WAIT)
-        told('bounce', due)
-        waiting.wait(lambda: not json.loads(b['state'].read_text()).get('unsynced'),
-                     'B still holds the claim it told', WAIT)
-        time.sleep(1)
-        assert len(runs(b, 'bounce')) == 1 and runs(a, 'bounce') == [], (runs(b, 'bounce'), runs(a, 'bounce'))
-        print('PASS with the coordinator bounced, B fires it once from its cache and tells the claim on relink')
+        print('PASS a project schedule with no place fires on the Master\'s worker')
+        print('PASS a schedule by folder fires on the worker that made it')
+        print('PASS a schedule for an exact conversation fires on the worker that made it')
 
         # A claim from a worker that is not the target is refused, as a third worker's link.
         invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
@@ -228,32 +224,31 @@ def main():
         assert listed(a, 'on-b')['last_claimed_minute'] == record['last_claimed_minute']
         print('PASS a claim from a worker that is not the target is refused lease_stale')
 
-        # A project's with no place: the Master's worker, A, fires it, though B made it.
-        due, config = schedule('no-place', 5, project=True)
+        # The coordinator stops before the next is due: B fires it from its cache, and tells
+        # the claim once it relinks. Changes wait for the coordinator.
+        due, config = schedule('bounce', 6, place='b')
         b['control'].call('create_schedule', config)
-        assert targeted('no-place', a['id'])['target'].get('place') is None
-        unknown_here(fired(a, 'no-place', due))
-        told('no-place', due)
-        assert runs(b, 'no-place') == [], runs(b, 'no-place')
-        print('PASS a project schedule with no place fires on the Master\'s worker')
-
-        # By folder: the folder is on the worker that made it, B, the Master's or not.
-        due, config = schedule('by-folder', 5)
-        b['control'].call('create_schedule', config)
-        targeted('by-folder', b['id'])
-        fired(b, 'by-folder', due)
-        told('by-folder', due)
-        assert runs(a, 'by-folder') == [], runs(a, 'by-folder')
-        print('PASS a schedule by folder fires on the worker that made it')
-
-        # One exact conversation, made on B with no place: B, where that conversation is.
-        due, config = schedule('follow-up', 5, session='conversation-on-b')
-        b['control'].call('create_schedule', config)
-        targeted('follow-up', b['id'])
-        fired(b, 'follow-up', due)
-        told('follow-up', due)
-        assert runs(a, 'follow-up') == [], runs(a, 'follow-up')
-        print('PASS a schedule for an exact conversation fires on the worker that made it')
+        targeted('bounce', b['id'])
+        coordinator.terminate()
+        coordinator.wait(timeout=WAIT)
+        for worker in (a, b):
+            waiting.wait(lambda: status(worker) != 'linked', 'A worker did not see the coordinator go', WAIT)
+        refused = a['control'].call('create_schedule', schedule('later', 600, place='b')[1], error=True)
+        assert 'coordinator_unreachable' in refused, refused
+        refused = b['control'].call('disable_schedule', {'id': 'bounce'}, error=True)
+        assert 'coordinator_unreachable' in refused, refused
+        unknown_here(fired(b, 'bounce', due))
+        assert 'bounce' in json.loads(b['state'].read_text()).get('unsynced', []), 'The offline claim was not kept'
+        assert listed(a, 'bounce').get('last_claimed_at') is None, 'A heard a claim with the coordinator down'
+        coordinator = start_coordinator()
+        for worker in (a, b):
+            waiting.wait(lambda: status(worker) == 'linked', 'A worker did not relink', WAIT)
+        told('bounce', due)
+        waiting.wait(lambda: not json.loads(b['state'].read_text()).get('unsynced'),
+                     'B still holds the claim it told', WAIT)
+        time.sleep(1)
+        assert len(runs(b, 'bounce')) == 1 and runs(a, 'bounce') == [], (runs(b, 'bounce'), runs(a, 'bounce'))
+        print('PASS with the coordinator bounced, B fires it once from its cache and tells the claim on relink')
 
 
 if __name__ == '__main__':

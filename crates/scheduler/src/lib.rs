@@ -426,6 +426,22 @@ struct State {
     /// The coordinator's version of them this cache holds.
     #[serde(default, skip_serializing_if = "is_zero")]
     version: u64,
+    /// With a coordinator: schedules whose claim it heard at a version past
+    /// this cache's, with others' changes between; an older word keeps it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    heard: std::collections::BTreeMap<String, u64>,
+}
+
+/// The coordinator heard schedule `id`'s claim at `version`. The cache
+/// moves to it only when nothing else changed there between: else its word
+/// at `version` brings those changes, and until then an older word keeps
+/// this claim.
+fn heard(state: &mut State, id: &str, version: u64) {
+    if version == state.version + 1 {
+        state.version = version;
+    } else if version > state.version {
+        state.heard.insert(id.to_owned(), version);
+    }
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -1381,7 +1397,11 @@ fn store(agents: &dyn Agents, paths: &Paths, before: &[Record], state: &mut Stat
                 *record = kept;
             }
         }
-        state.version = state.version.max(committed.version);
+        // Moved only when nothing else changed there between: else the
+        // coordinator's word at that version brings the rest.
+        if committed.version == state.version + 1 {
+            state.version = committed.version;
+        }
     }
     paths.save("state.json", state)
 }
@@ -1443,6 +1463,7 @@ fn cache_at(
         state.version = version;
         state.records = records;
         state.unsynced.clear();
+        state.heard.clear();
         paths.save("state.json", &state)?;
         return Ok(true);
     }
@@ -1451,7 +1472,11 @@ fn cache_at(
     }
     let mut records = records;
     for record in &mut records {
-        if !state.unsynced.contains(&record.schedule.id) {
+        let heard_later = state
+            .heard
+            .get(&record.schedule.id)
+            .is_some_and(|at| *at > version);
+        if !heard_later && !state.unsynced.contains(&record.schedule.id) {
             continue;
         }
         if let Some(local) = state
@@ -1465,6 +1490,7 @@ fn cache_at(
     state
         .unsynced
         .retain(|id| records.iter().any(|r| r.schedule.id == *id));
+    state.heard.retain(|_, at| *at > version);
     state.version = version;
     let changed = state.records != records;
     state.records = records;
@@ -1500,7 +1526,7 @@ fn sync_claims_at(agents: &dyn Agents, paths: &Paths) -> Result<()> {
             continue;
         };
         match agents.claim(record) {
-            Claimed::Recorded { version } => state.version = state.version.max(version),
+            Claimed::Recorded { version } => heard(&mut state, &id, version),
             Claimed::Stale(error) => eprintln!("Schedule {id}: a claim made offline: {error}"),
             Claimed::Offline => state.unsynced.push(id),
         }
@@ -1527,6 +1553,7 @@ fn left_at(paths: &Paths, me: &str) -> Result<()> {
     state.coordinator = None;
     state.version = 0;
     state.unsynced.clear();
+    state.heard.clear();
     paths.save("state.json", &state)
 }
 
@@ -2318,7 +2345,7 @@ fn claimed(agents: &dyn Agents, state: &mut State, index: usize) -> Option<Strin
     let id = state.records[index].schedule.id.clone();
     match agents.claim(&state.records[index]) {
         Claimed::Recorded { version } => {
-            state.version = state.version.max(version);
+            heard(state, &id, version);
             state.unsynced.retain(|unsynced| *unsynced != id);
             None
         }

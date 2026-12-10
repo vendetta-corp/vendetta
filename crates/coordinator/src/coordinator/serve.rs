@@ -218,8 +218,13 @@ pub fn run() -> Result<()> {
                 while coordinator.router.all().is_empty() {
                     thread::sleep(Duration::from_millis(100));
                 }
-                // The app starts with the Master's worker's devices, if it tells them soon.
-                super::plugins::wait_adopted(Duration::from_secs(10));
+                // The app starts with the Master's worker's devices, if it tells them soon;
+                // without an app the plugins start at once.
+                super::plugins::wait_adopted(if config.plugins.contains_key("app") {
+                    Duration::from_secs(10)
+                } else {
+                    Duration::ZERO
+                });
                 match super::plugins::start(&config, &socket_path, &coordinator.supervision) {
                     // Kept for the coordinator's life: dropping it ends them.
                     Ok(supervisor) => loop {

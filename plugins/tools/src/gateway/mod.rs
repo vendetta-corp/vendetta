@@ -41,6 +41,11 @@ pub const RELIST: Duration = Duration::from_secs(60);
 /// How long a listing that failed waits before the next.
 const RETRY: Duration = Duration::from_secs(30);
 
+/// [`RETRY`]; `VENDETTA_TEST_GATEWAY_RETRY_MS` in a test.
+fn retry() -> Duration {
+    crate::timer("GATEWAY_RETRY", RETRY)
+}
+
 /// Servers that would not start, each with the definition's hash then and
 /// why: a changed definition, or a start, clears it.
 pub type Failed = Arc<Mutex<BTreeMap<String, (String, Outcome)>>>;
@@ -466,7 +471,7 @@ impl Gateway {
             Err(error) => {
                 eprintln!("vendetta-tools: {provider}'s gateway: {error:#}");
                 catalog.error = Some(format!("{provider} is offline"));
-                catalog.retry_at = Some((Instant::now() + RETRY, String::new()));
+                catalog.retry_at = Some((Instant::now() + retry(), String::new()));
                 self.version.fetch_add(1, Ordering::AcqRel);
             }
         }
@@ -727,7 +732,7 @@ impl Gateway {
             Err(error) => {
                 eprintln!("vendetta-tools: list {}'s tools: {error:#}", server.name);
                 catalog.error = Some(format!("{error:#}"));
-                catalog.retry_at = Some((Instant::now() + RETRY, server.hash.clone()));
+                catalog.retry_at = Some((Instant::now() + retry(), server.hash.clone()));
                 self.version.fetch_add(1, Ordering::AcqRel);
             }
         }
