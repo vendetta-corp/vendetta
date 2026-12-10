@@ -759,7 +759,7 @@ fn at_the_agents_socket() -> Fixture {
     fs::set_permissions(client.socket_path(), fs::Permissions::from_mode(0o600)).unwrap();
     listener.set_nonblocking(true).unwrap();
     Fixture {
-        _directory: crate::test_support::tempdir().unwrap(),
+        _directory: vendetta_layers_testing::tempdir().unwrap(),
         client,
         listener,
     }

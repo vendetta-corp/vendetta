@@ -436,7 +436,7 @@ fn an_open_transcript_is_named_by_its_prefix_or_its_folder() {
 #[test]
 fn a_status_record_counts_only_for_its_own_harness_process_and_start() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut fixture = idler(dir.path(), Some("fixture")).spawn().unwrap();
     let mut bridged = idler(dir.path(), Some("bridged-agent")).spawn().unwrap();
     let mut monitor = Monitor::default();
