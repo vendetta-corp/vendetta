@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
-"""A sandbox on a remote over SSH, end to end, on an owned remote.
+"""A sandbox on a remote over SSH on a real runtime, on an owned remote: image and ownership.
 
 The remote is this host's own user behind an owned sshd on 127.0.0.1: its own
 host key, its own client key and known_hosts in an ssh_config the remote's table
 names, and a ForceCommand that gives the remote's rootless Podman its own storage,
 so its containers, volumes, and images are never the owner's. An owned host
 worker (on `--runtime`, docker by default) makes the sandbox there with the
-`ssh` provisioner: the image copied over, the clone made inside, nothing of
-this host's mounted. It checks the link, the files copied in and copied
-again when they change, the worker moving the sandbox onto a newer image by itself
-(only its new layer copied, volumes kept and given back to the image's user, the agent
-resumed, old images removed), branches moved in and out, the sandbox's shell over
-`ssh -t`, stop and start, and remove --purge, and that ~/.ssh is untouched. A
-launch by record with `host` makes the project's own container place on that host,
-cloned from its origin, and starts there.
+`ssh` provisioner: the image copied over, the clone made inside, root's
+instructions, nothing of this host's mounted. It checks the link, an agent through
+the Claude proxy, the worker moving the sandbox onto a newer image by itself (only
+its new layer copied, volumes kept and given back to the image's user, the agent
+resumed, old images removed, the remote's other sandbox available meanwhile), remove
+--purge emptying the remote, and that ~/.ssh is untouched. The rest of the SSH
+host's logic runs on the fake runtime in tests/sandbox_ssh_logic.py.
 
 Usage: tests/sandboxes_ssh.py [--runtime docker|podman] [--keep]
 """
@@ -27,13 +26,12 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import git_proxy  # noqa: E402
 from fixtures import reaper  # noqa: E402
 import owned_worker  # noqa: E402
-from sandboxes import (BINARY, GIT_TOKEN, RELAY, Owner, git_fixture, sandbox_agents, proxy_fixture,  # noqa: E402
+from sandboxes import (BINARY, RELAY, Owner, git_fixture, sandbox_agents, proxy_fixture,  # noqa: E402
                       run, wait)
 
 SSHD = '/usr/bin/sshd'
@@ -221,6 +219,12 @@ listen = "{relay_socket}"
         assert run(['podman', 'exec', container, 'sh', '-c', 'echo x >> /etc/claude-code/CLAUDE.md'], env=boxed,
                    check=False).returncode != 0, 'an agent could change its instructions'
         print('PASS the clone is made inside from the owner\'s repo, and the instructions copied in, root\'s')
+        # The remote's other sandbox, which must stay available while the first is made again.
+        other = scratch / 'other'
+        run(['git', 'init', '-q', '-b', 'main', str(other)])
+        run(['git', '-C', str(other), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
+             '--allow-empty', '-m', 'init'])
+        run([*cli, 'project', 'add', '--existing', str(other), '--host', 'lab'], env=env, timeout=900)
 
         run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', 'home', 'sleep 3600'],
             env=env)
@@ -260,159 +264,6 @@ listen = "{relay_socket}"
             assert 'auth-prefix Bearer sk-ant-' in served, served[-2000:]
             print('PASS an agent on the remote answers through the Claude proxy, carried by the link')
 
-            # The chooser's Enter: the host's attach pane is ssh -t into the remote's tmux.
-            focus = control.call('focus_sandbox_agent', {'process_key': agent['process_key']}, timeout=60)
-            pane_pid = run(['tmux', '-S', str(tmux_socket), 'display-message', '-p', '-t', focus['host_pane'],
-                            '#{pane_pid}'], env=env).stdout.strip()
-            argv = Path(f'/proc/{pane_pid}/cmdline').read_bytes().decode().split('\0')
-            # The wrapper that outlives a stop, around the runtime's ssh -t attach.
-            assert argv[1:4] == ['sandbox', 'attach-pane', name] and argv[4] == '--', argv
-            argv = argv[5:]
-            assert argv[0] == 'ssh' and '-t' in argv and container in argv and 'attach-session' in argv, argv
-            wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'list-clients'], env=boxed,
-                             check=False).stdout.strip(), 'the attach pane\'s client in the remote\'s tmux', timeout=20)
-            print('PASS focusing the agent opens an ssh -t attach pane on the remote\'s tmux, no extra steps')
-
-            # Git through the git proxy, over the link: a project whose origin it serves.
-            bare = git_proxy.forge['root'] / 'owner/gitdemo.git'
-            quiet = {**env, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
-            run(['git', 'init', '-q', '--bare', '-b', 'main', str(bare)], env=quiet)
-            second = scratch / 'gitdemo'
-            run(['git', 'clone', '-q', str(repo), str(second)], env=quiet)
-            run(['git', '-C', str(second), 'push', '-q', str(bare), 'HEAD:refs/heads/main'], env=quiet)
-            origin = f'https://{git_proxy.HOST}/owner/gitdemo.git'
-            run(['git', '-C', str(second), 'remote', 'set-url', 'origin', origin], env=quiet)
-            run([*cli, 'project', 'add', '--existing', str(second), '--host', 'lab'], env=env, timeout=600)
-            git_container = prefix + 'gitdemo'
-            git_clone = scratch / 'state/vendetta/sandboxes/gitdemo/gitdemo'
-            git_inside = ['podman', 'exec', git_container]
-            assert run([*git_inside, 'git', '-C', str(git_clone), 'config', 'remote.origin.url'],
-                       env=boxed).stdout.strip() == origin
-            wait(lambda: run([*git_inside, 'ls', '/run/vendetta-link/git'], env=boxed, check=False).stdout.split()
-                 == ['git.sock'], 'the link to serve git.sock in the remote\'s sandbox', timeout=30)
-            as_agent = ['git', '-C', str(git_clone), '-c', 'user.name=a', '-c', 'user.email=a@x']
-            run([*git_inside, *as_agent, 'commit', '-q', '--allow-empty', '-m', 'from the remote'], env=boxed)
-            pushed = run([*git_inside, *as_agent, 'push', '-q', 'origin', 'HEAD:refs/heads/from-remote'], env=boxed,
-                         check=False)
-            assert pushed.returncode == 0, (pushed.stdout, pushed.stderr, git_proxy.seen[-3:])
-            assert run(['git', '-C', str(bare), 'log', '-1', '--format=%s', 'from-remote'],
-                       env=quiet).stdout.strip() == 'from the remote'
-            assert GIT_TOKEN not in run([*git_inside, 'env'], env=boxed).stdout + pushed.stderr
-            # Its record is made once its link reports the clone, its checkout there: the sandbox's own
-            # project, by its id, its origin kept.
-            git_id = wait(lambda: next((p['id'] for p in control.call('list_projects')['projects']
-                                        if p['name'] == 'gitdemo'), None), 'the sandbox project\'s record',
-                          timeout=60)
-            assert git_id.startswith('local:gitdemo:'), git_id
-
-            def record_of(id):
-                return next((p for p in control.call('list_projects')['projects'] if p['id'] == id), None)
-            wait(lambda: (lambda r: r and any(c['place'] == 'gitdemo' for c in r['checkouts']))(record_of(git_id)),
-                 lambda: f'gitdemo\'s record, its checkout on its sandbox: {control.call("list_projects")}',
-                 timeout=60)
-            run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, timeout=300)
-            # No longer a sandbox project either, as `sandbox project remove` leaves it.
-            listed_projects = scratch / 'state/vendetta/sandboxes/projects.json'
-            kept = json.loads(listed_projects.read_text())
-            kept.pop('gitdemo')
-            listed_projects.write_text(json.dumps(kept))
-            print('PASS git in the remote\'s sandbox pushes through the git proxy over the link; its token never there')
-
-            # Its record outlives its sandbox: a launch by it makes the project's own container again, on
-            # the remote it names, cloned from its origin, and starts there.
-            gitdemo = wait(lambda: (lambda r: r if r and not any(c['place'] == 'gitdemo' for c in r['checkouts'])
-                                    else None)(record_of(git_id)),
-                           lambda: f'the removed sandbox\'s record, its checkout gone: {record_of(git_id)}',
-                           timeout=30)
-            choice = next(p for p in gitdemo['places'] if p['place'] == 'gitdemo')
-            assert choice['clonable'] and choice.get('hosts') == ['lab'], gitdemo['places']
-            launch = {'provider': 'claude', 'project_id': git_id, 'place': 'gitdemo'}
-            refused = control.call('create_agent', {**launch, 'host': 'nowhere'}, error=True)
-            assert refused.startswith('place_unknown'), refused
-            checked = control.call('create_agent', {**launch, 'host': 'lab', 'check_only': True})
-            assert checked['clone'] == {'url': f'https://{git_proxy.HOST}/owner/gitdemo', 'host': 'lab'}, checked
-            try:
-                job = control.call('create_agent', {**launch, 'host': 'lab'}, timeout=60)['job']['id']
-
-                def finished():
-                    found = next((j for j in control.call('jobs')['jobs'] if j['id'] == job), None)
-                    return found if found and found['state'] != 'running' else None
-                done = wait(finished, 'the sandbox project job', timeout=900)
-                assert done['state'] == 'done', done
-                projects = json.loads((scratch / 'state/vendetta/sandboxes/projects.json').read_text())
-                assert projects['gitdemo'].get('host') == 'lab', projects
-                assert run([runtime, 'container', 'inspect', git_container], check=False).returncode != 0, \
-                    'the new container place was made on this host'
-                made = run([*git_inside, 'git', '-C', str(git_clone), 'config', 'remote.origin.url'],
-                           env=boxed).stdout.strip()
-                assert made.removesuffix('.git') == f'https://{git_proxy.HOST}/owner/gitdemo', made
-                wait(lambda: (lambda r: r and any(c['place'] == 'gitdemo' for c in r['checkouts']))(record_of(git_id)),
-                     lambda: f'the new sandbox to report its checkout: {record_of(git_id)}', timeout=120)
-                receipt = control.call('create_agent', {'provider': 'claude', 'project_id': git_id}, timeout=240)
-                assert receipt['sandbox']['name'] == 'gitdemo', receipt
-            except BaseException:
-                run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, timeout=300, check=False)
-                raise
-            # It stays, the remote's other sandbox while the update below makes this one again.
-            forge.shutdown()
-            print('PASS a launch by record on its own container place, with host, makes the container on that host '
-                  'from its origin as a job and starts there; a remote not configured is refused')
-
-            write_config('Second instructions.')
-            wait(lambda: 'Second instructions.' in run([*inside, 'cat', '/etc/claude-code/CLAUDE.md'],
-                                                     env=boxed, check=False).stdout,
-                 'changed instructions to reach the remote', timeout=30)
-            print('PASS changed instructions are copied to the running remote\'s sandbox')
-
-            # Its vendetta.toml, read from the repository here, is trusted by its clone's root,
-            # a path on the remote that is no folder here.
-            (repo / 'vendetta.toml').write_text('[defaults]\nidle_stop = true\n')
-            run(['git', '-C', str(repo), 'add', 'vendetta.toml'])
-            run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q', '-m', 'file'])
-            root = str(scratch / 'state/vendetta/sandboxes' / name / name)
-            assert not Path(root).is_dir(), root
-
-            def file_listed():
-                return next((f for f in control.call('project_files')['files'] if f['folder'] == root), None)
-            found = wait(file_listed, lambda: f'the remote project\'s file: {control.call("project_files")}', timeout=60)
-            assert found['state'] == 'untrusted', found
-            control.call('trust_project', {'folder': root, 'trusted': True, 'hash': found['hash']})
-            wait(lambda: (file_listed() or {}).get('state') == 'trusted', lambda: f'trusted: {file_listed()}', timeout=30)
-            control.call('trust_project', {'folder': root, 'trusted': False})
-            print('PASS a remote project\'s vendetta.toml is trusted by its clone\'s root, no folder here')
-
-            # A branch of the owner's goes in; one made inside comes out.
-            run(['git', '-C', str(repo), 'checkout', '-q', '-b', 'feature'])
-            run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
-                 '--allow-empty', '-m', 'feature'])
-            run([*cli, 'update', name, 'feature'], env=env)
-            sent = run([*inside, 'git', '-C', str(clone), 'rev-parse', 'refs/remotes/owner/feature'],
-                       env=boxed).stdout.strip()
-            assert sent == run(['git', '-C', str(repo), 'rev-parse', 'feature']).stdout.strip()
-            run(['podman', 'exec', container, 'sh', '-c',
-                 f'cd {clone} && git checkout -q -b work && git -c user.name=a -c user.email=a@x '
-                 'commit -q --allow-empty -m work'], env=boxed)
-            status = json.loads(run([*cli, 'status', name, '--json'], env=env).stdout)['sandboxes'][0]
-            assert status['unfetched'] == ['work'], status
-            run([*cli, 'fetch', name], env=env)
-            fetched = run(['git', '-C', str(repo), 'log', '-1', '--format=%s', 'refs/remotes/sandbox/work']).stdout
-            assert fetched.strip() == 'work', fetched
-            status = json.loads(run([*cli, 'status', name, '--json'], env=env).stdout)['sandboxes'][0]
-            assert status['unfetched'] == [], status
-            print('PASS update and fetch move branches in and out as bundles over SSH')
-
-            # The sandbox's shell, on a terminal over ssh -t, in an owned tmux server.
-            run(['tmux', '-S', str(tmux_socket), 'new-session', '-d', '-s', 'shell', '-x', '120', '-y', '30',
-                 ' '.join([*cli, 'shell', name])], env=env)
-            pane = lambda: run(['tmux', '-S', str(tmux_socket), 'capture-pane', '-p', '-t', 'shell'], env=env,
-                               check=False).stdout
-            wait(lambda: '$' in pane(), lambda: f'the sandbox\'s prompt\n{pane()}', timeout=30)
-            run(['tmux', '-S', str(tmux_socket), 'send-keys', '-t', 'shell', 'echo "on-$(hostname)"', 'Enter'],
-                env=env)
-            wait(lambda: f'on-{container}' in pane(), lambda: f'the shell to run inside\n{pane()}', timeout=20)
-            run(['tmux', '-S', str(tmux_socket), 'kill-session', '-t', 'shell'], env=env, check=False)
-            print('PASS vendetta sandbox shell reaches the remote\'s sandbox on a terminal')
-
             # A new install's image: the worker moves the running sandbox onto it by
             # itself once its agent is idle, sending the remote only the new layer, keeping
             # its volumes, resuming the agent, and removing the old image on both sides.
@@ -439,7 +290,7 @@ listen = "{relay_socket}"
                 watcher_control = Owner(relay_socket)
                 while not watching.is_set():
                     for sandbox in watcher_control.call('list_sandboxes')['sandboxes']:
-                        if sandbox['name'] == 'gitdemo':
+                        if sandbox['name'] == 'other':
                             other_states.append(sandbox['state'])
                     watching.wait(.5)
                 watcher_control.close()
@@ -471,19 +322,13 @@ listen = "{relay_socket}"
             watching.set()
             watcher.join()
             assert other_states and 'unavailable' not in other_states, other_states
-            run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, timeout=300)
+            run([*cli, 'remove', 'other', '--purge', '--force'], env=env, timeout=300)
             again = run([*cli, 'update-all', '--wait'], env=env, timeout=120)
             assert 'job' in again.stdout, again.stdout
             tag = newer
             print(f'PASS the worker moves the idle sandbox onto the new image by itself: {grown} KiB '
                   'reached the remote, its volumes kept, its agent resumed, the old image removed here and there, the remote\'s other '
                   'sandbox never unavailable meanwhile')
-
-            run([*cli, 'stop', name], env=env)
-            wait(lambda: listed().get('state') == 'stopped', 'the sandbox to read stopped', timeout=60)
-            run([*cli, 'start', name], env=env, timeout=300)
-            wait(lambda: listed().get('state') == 'running', 'the sandbox to link again', timeout=60)
-            print('PASS stop and start over SSH, and the link comes back')
 
             run(['podman', 'exec', container, 'sh', '-c',
                  f'cd {clone} && git checkout -q -b more && git -c user.name=a -c user.email=a@x '
