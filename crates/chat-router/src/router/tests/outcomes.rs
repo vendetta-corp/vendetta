@@ -827,3 +827,40 @@ fn an_uncertain_interrupt_settles_once_its_process_exited() {
     assert!(router.state.topics[0].pending.is_none());
     assert_eq!(interrupts(&harness), 1, "never sent again");
 }
+
+#[test]
+fn delivery_diagnostics_tell_a_refusal_from_a_reaction_lost_after_acceptance() {
+    let (_directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    harness.lock().fail_acknowledgment = true;
+    let records = delivery_diagnostics::capture(|| {
+        update(&mut router, &harness, 42, "PRIVATE_REFUSED\u{1}", false);
+        router.tick().unwrap();
+        update(&mut router, &harness, 43, "PRIVATE_ACCEPTED", false);
+        router.tick().unwrap();
+    });
+    let events = |sequence: i64| -> Vec<&str> {
+        records
+            .iter()
+            .filter(|record| record["sequence"] == sequence)
+            .map(|record| record["event"].as_str().unwrap())
+            .collect()
+    };
+    assert_eq!(
+        events(42),
+        ["received", "rejected", "reaction_failed", "handled"]
+    );
+    assert_eq!(
+        events(43),
+        [
+            "received",
+            "dispatching",
+            "accepted",
+            "reaction_failed",
+            "handled"
+        ]
+    );
+    assert_eq!(mutations(&harness).len(), 1, "The refused prompt was sent");
+    let written = serde_json::to_string(&records).unwrap();
+    assert!(!written.contains("PRIVATE_"));
+}

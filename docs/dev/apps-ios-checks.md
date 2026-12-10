@@ -34,6 +34,13 @@ device data, and results. Between checkouts isim shares nothing but the impact r
 whole by rename; each isim process keeps its own device data, control FIFO, and web engine socket,
 under its scope's memory cap.
 
+What a screen shows for a state is a VendettaTests test on the model it draws from (an `AppModel` on
+`MockServer`, the mock's knobs set as statics or with `setenv`; `AppModelTests`), never a scenario:
+they run in seconds where a scenario takes minutes and fails under load. Logic a view decides
+inline moves to a type the test can call (`ComposerButtons`). The scenarios keep what only the
+running app shows: `scripts/isim-smoke.sh` (the real tier: launch, a chat sent, a dialog answered,
+a plugin page, the fleet's fallback) and, nightly, the web engine's pages and screens drawn whole.
+
 The `scripts/isim-*.sh` scenarios drive the app on its own mock: `--build` builds it as `--isim`
 does and into the same folder (`scripts/isim-build.sh`), and every case starts at once, each its
 own isim process with its own device data. isim's frames and the in-app mock share the main

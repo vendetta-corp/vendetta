@@ -214,3 +214,256 @@ fn omp_tool_images_reach_telegram_topic_without_text_or_replay() {
         }
     }
 }
+
+/// The owner's /delete, its Yes/No controls, and reactions, over the real
+/// adapter and a loopback Bot API: what Telegram itself is asked, in order.
+#[test]
+fn delete_controls_and_reactions_over_the_bot_api() {
+    #[derive(Default)]
+    struct Bot {
+        updates: Vec<Value>,
+        messages: BTreeMap<i64, Value>,
+        calls: Vec<(String, Value)>,
+        failed_reactions: HashSet<i64>,
+    }
+    let bot = Arc::new(Mutex::new(Bot::default()));
+    let served = bot.clone();
+    let server = vendetta_chat_router::testing::http::Server::new(move |request| {
+        let mut bot = served.lock();
+        let method = request.path.rsplit('/').next().unwrap().to_owned();
+        let payload = request.json();
+        bot.calls.push((method.clone(), payload.clone()));
+        let result = match method.as_str() {
+            "getMe" => json!({"id":123,"is_bot":true,"has_topics_enabled":true,
+                              "username":"OwnedBot"}),
+            "getUpdates" => {
+                let offset = payload["offset"].as_i64().unwrap_or(0);
+                json!(
+                    bot.updates
+                        .iter()
+                        .filter(|update| update["update_id"].as_i64().unwrap() >= offset)
+                        .collect::<Vec<_>>()
+                )
+            }
+            "createForumTopic" => json!({"message_thread_id":77,"name":payload["name"]}),
+            "sendMessage" => {
+                let id = 500 + bot.messages.len() as i64;
+                let mut message = payload.clone();
+                let fields = message.as_object_mut().unwrap();
+                fields.remove("chat_id");
+                fields.insert("message_id".into(), json!(id));
+                fields.insert("date".into(), json!(1));
+                fields.insert("chat".into(), json!({"id":42,"type":"private"}));
+                fields.insert("from".into(), json!({"id":123,"is_bot":true}));
+                bot.messages.insert(id, message.clone());
+                message
+            }
+            "editMessageText" | "editMessageReplyMarkup" => {
+                let id = payload["message_id"].as_i64().unwrap();
+                let message = bot.messages.get_mut(&id).unwrap();
+                for (key, value) in payload.as_object().unwrap() {
+                    if key != "chat_id" {
+                        message[key] = value.clone();
+                    }
+                }
+                message.clone()
+            }
+            "setMessageReaction" => {
+                assert_eq!(payload["chat_id"], json!(42));
+                assert!(payload.get("message_thread_id").is_none());
+                assert_eq!(payload["is_big"], false);
+                if bot
+                    .failed_reactions
+                    .contains(&payload["message_id"].as_i64().unwrap())
+                {
+                    return vendetta_chat_router::testing::http::Reply::json(
+                        json!({"ok":false,"error_code":500,"description":"Owned failure"}),
+                    );
+                }
+                json!(true)
+            }
+            "answerCallbackQuery" | "editForumTopic" | "deleteForumTopic" => json!(true),
+            _ => panic!("Unexpected Bot API call: {method}"),
+        };
+        vendetta_chat_router::testing::http::Reply::json(json!({"ok":true,"result":result}))
+    });
+    let (directory, harness, mut fixture_router) = fixture("idle");
+    let backend = std::mem::replace(
+        &mut fixture_router.control,
+        Backend::script(|_, _| bail!("Unused fixture backend")),
+    );
+    let stop = Arc::new(AtomicBool::new(false));
+    let transport = crate::telegram::Telegram::connect_for_test(
+        &crate::TelegramSettings {
+            owner_id: 42,
+            token: vendetta_credentials::TokenSource::Env {
+                env: "UNUSED_DELETE_SMOKE_TOKEN".into(),
+            },
+        },
+        stop.clone(),
+        &server.endpoint,
+        &format!("123:{}", "x".repeat(35)),
+    )
+    .unwrap();
+    let mut router = Router::open(
+        directory.path().join("telegram.json"),
+        backend,
+        Box::new(transport),
+        false,
+        stop,
+        None,
+    )
+    .unwrap();
+    router.tick().unwrap();
+    let calls = |bot: &Arc<Mutex<Bot>>, method: &str| -> Vec<Value> {
+        bot.lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == method)
+            .map(|(_, payload)| payload.clone())
+            .collect()
+    };
+    assert_eq!(calls(&bot, "createForumTopic").len(), 1);
+    let text = |bot: &Arc<Mutex<Bot>>, text: &str| {
+        let mut bot = bot.lock();
+        let sequence = bot.updates.len() as i64 + 1;
+        bot.updates.push(json!({"update_id":sequence,"message":{
+            "message_id":1000 + sequence,"date":1,"chat":{"id":42,"type":"private"},
+            "message_thread_id":77,"from":{"id":42,"is_bot":false},"text":text}}));
+        1000 + sequence
+    };
+    let click =
+        |bot: &Arc<Mutex<Bot>>, confirmation: &Value, choice: &str, owner: i64, thread: i64| {
+            let mut bot = bot.lock();
+            let sequence = bot.updates.len() as i64 + 1;
+            let data = confirmation["reply_markup"]["inline_keyboard"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|row| row.as_array().unwrap())
+                .find(|button| button["text"] == choice)
+                .unwrap()["callback_data"]
+                .clone();
+            let mut message = confirmation.clone();
+            message["message_thread_id"] = json!(thread);
+            bot.updates
+                .push(json!({"update_id":sequence,"callback_query":{
+            "id":format!("click-{sequence}"),"from":{"id":owner,"is_bot":false},
+            "message":message,"chat_instance":"owned","data":data}}));
+            format!("click-{sequence}")
+        };
+    let confirmation = |bot: &Arc<Mutex<Bot>>| -> Value {
+        bot.lock()
+            .messages
+            .values()
+            .rev()
+            .find(|message| message.to_string().contains("Yes, delete"))
+            .cloned()
+            .unwrap()
+    };
+    let reactions = |bot: &Arc<Mutex<Bot>>| -> Vec<(i64, String)> {
+        calls(bot, "setMessageReaction")
+            .iter()
+            .map(|payload| {
+                (
+                    payload["message_id"].as_i64().unwrap(),
+                    payload["reaction"][0]["emoji"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+
+    // No keeps the agent, answers the press, and resolves its controls.
+    text(&bot, "/delete");
+    router.tick().unwrap();
+    let cancelled = confirmation(&bot);
+    let pressed = click(&bot, &cancelled, "No, keep", 42, 77);
+    router.tick().unwrap();
+    assert!(
+        calls(&bot, "answerCallbackQuery")
+            .iter()
+            .any(|payload| payload["callback_query_id"] == pressed)
+    );
+    let resolved = bot.lock().messages[&cancelled["message_id"].as_i64().unwrap()].clone();
+    assert!(
+        resolved["reply_markup"]["inline_keyboard"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "{resolved}"
+    );
+    assert!(
+        resolved["text"]
+            .as_str()
+            .unwrap()
+            .to_lowercase()
+            .contains("cancel")
+    );
+    assert!(harness.lock().lifecycle.is_empty());
+
+    // A refused prompt is marked 👎; its reaction failing stops nothing, and
+    // the next prompt is accepted and marked 👍.
+    let refused = text(&bot, "OWNED_INVALID_PROMPT\u{1}");
+    bot.lock().failed_reactions.insert(refused);
+    router.tick().unwrap();
+    let accepted = text(&bot, "OWNED_ACCEPTED_PROMPT");
+    router.tick().unwrap();
+    assert_eq!(
+        reactions(&bot),
+        [(refused, "👎".to_owned()), (accepted, "👍".to_owned())]
+    );
+    assert_eq!(mutations(&harness).len(), 1);
+
+    // Presses by another user or from another topic do nothing.
+    text(&bot, "/delete");
+    router.tick().unwrap();
+    let confirmed = confirmation(&bot);
+    assert_ne!(confirmed["message_id"], cancelled["message_id"]);
+    click(&bot, &confirmed, "Yes, delete", 43, 77);
+    let _ = router.tick();
+    click(&bot, &confirmed, "Yes, delete", 42, 78);
+    let _ = router.tick();
+    assert!(harness.lock().lifecycle.is_empty());
+    assert!(calls(&bot, "deleteForumTopic").is_empty());
+
+    // Yes answers the press and resolves its controls before the agent ends
+    // and its topic goes; pressing it again deletes nothing more.
+    // The worker plans no history deletion here: the topic goes on its own.
+    harness.lock().refuse_history_plan = true;
+    let start = bot.lock().calls.len();
+    let pressed = click(&bot, &confirmed, "Yes, delete", 42, 77);
+    for _ in 0..5 {
+        router.tick().unwrap();
+    }
+    assert!(harness.lock().lifecycle.contains(&"terminated"));
+    let after: Vec<_> = bot.lock().calls[start..].to_vec();
+    let deletion = after
+        .iter()
+        .position(|(method, _)| method == "deleteForumTopic")
+        .expect("The topic was not deleted");
+    assert_eq!(after[deletion].1["message_thread_id"], json!(77));
+    let before = &after[..deletion];
+    assert!(before.iter().any(|(method, payload)| {
+        method == "answerCallbackQuery" && payload["callback_query_id"] == pressed
+    }));
+    assert!(before.iter().any(|(method, payload)| {
+        method.starts_with("editMessage")
+            && payload["message_id"] == confirmed["message_id"]
+            && payload["reply_markup"]["inline_keyboard"]
+                .as_array()
+                .is_none_or(Vec::is_empty)
+    }));
+    click(&bot, &confirmed, "Yes, delete", 42, 77);
+    let _ = router.tick();
+    router.tick().unwrap();
+    assert_eq!(calls(&bot, "deleteForumTopic").len(), 1);
+    assert_eq!(calls(&bot, "createForumTopic").len(), 1);
+    assert_eq!(
+        harness
+            .lock()
+            .lifecycle
+            .iter()
+            .filter(|event| **event == "terminated")
+            .count(),
+        1
+    );
+}

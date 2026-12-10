@@ -53,6 +53,14 @@ struct Composer: View {
         return drafted && model.preparing == 0
     }
 
+    /// Which of Stop, Queue, Send, and the voice button show now.
+    private var buttons: ComposerButtons {
+        ComposerButtons(
+            recording: recorder.active, running: running && topic != nil, drafted: drafted, canSend: canSend,
+            attached: !attachments.isEmpty, simple: model.simple, note: note != nil, queues: queues,
+            transcription: model.listing.transcription)
+    }
+
     /// The draft names a person of this shared chat: it goes to them as a note.
     private var note: NoteDraft? {
         model.noteDraft(topic: topic, text: text, attachments: attachments.count, replying: replying)
@@ -247,7 +255,8 @@ struct Composer: View {
     private var actionButtons: some View {
         // While the turn runs and nothing is typed or attached: Stop, beside the voice button.
         // Once text is typed: Queue beside Send; with attachments, Send alone.
-        if !recorder.active, running, let topic, !drafted {
+        let shown = buttons
+        if shown.contains(.stop), let topic {
             Button { Task { await model.interrupt(topic: topic) } } label: {
                 Image(systemName: "stop.fill")
                     .font(.system(size: 11, weight: .medium))
@@ -268,7 +277,7 @@ struct Composer: View {
             .transition(.scale.combined(with: .opacity))
         }
         // While the turn runs with text typed: Queue for after it, beside Send, quieter than it.
-        if !recorder.active, running, topic != nil, canSend, attachments.isEmpty, !model.simple, note == nil {
+        if shown.contains(.queue) {
             Button(action: enqueue) {
                 Image(systemName: "text.badge.plus")
                     .font(.system(size: 15, weight: .medium))
@@ -287,7 +296,7 @@ struct Composer: View {
             .transition(.scale.combined(with: .opacity))
         }
         // The voice button stays in one branch, so a recording's hold survives.
-        if !recorder.active && (drafted || queues || (!model.listing.transcription && !(running && topic != nil))) {
+        if shown.contains(.send) {
             // Where Vendetta transcribes nothing, Send stands in for the voice button.
             Button(action: send) {
                 Image(systemName: queues ? "text.badge.plus" : "arrow.up")
@@ -303,7 +312,7 @@ struct Composer: View {
             .accessibilityHint(queues ? "Sends it once the agent is ready" : note == nil ? "" : "Only the people it names see it")
             .accessibilityIdentifier("send")
             .transition(.scale.combined(with: .opacity))
-        } else if model.listing.transcription || recorder.active {
+        } else if shown.contains(.voice) {
             voiceButton
         }
     }
@@ -1710,5 +1719,32 @@ extension PastingTextView {
         return chipPattern.matches(in: textStorage.string, range: whole).map(\.range).first { chip in
             NSIntersectionRange(chip, range).length > 0
         }
+    }
+}
+
+/// The composer's buttons beside the field, from what it holds and the chat's turn.
+struct ComposerButtons: OptionSet {
+    let rawValue: Int
+    static let stop = ComposerButtons(rawValue: 1)
+    static let queue = ComposerButtons(rawValue: 2)
+    static let send = ComposerButtons(rawValue: 4)
+    static let voice = ComposerButtons(rawValue: 8)
+
+    init(rawValue: Int) { self.rawValue = rawValue }
+
+    /// While the turn runs and nothing is typed or attached: Stop, beside the voice button.
+    /// Once text is typed: Queue beside Send, never in Simple mode; with attachments, Send alone.
+    /// Where Vendetta transcribes nothing, Send stands in for the voice button.
+    init(recording: Bool, running: Bool, drafted: Bool, canSend: Bool, attached: Bool, simple: Bool,
+         note: Bool, queues: Bool, transcription: Bool) {
+        var shown: ComposerButtons = []
+        if !recording, running, !drafted { shown.insert(.stop) }
+        if !recording, running, canSend, !attached, !simple, !note { shown.insert(.queue) }
+        if !recording && (drafted || queues || (!transcription && !running)) {
+            shown.insert(.send)
+        } else if transcription || recording {
+            shown.insert(.voice)
+        }
+        self = shown
     }
 }

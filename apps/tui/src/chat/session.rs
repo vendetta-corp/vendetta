@@ -146,7 +146,14 @@ pub(crate) fn plan() -> Plan {
 
 fn plan_with_worker(saved: Option<Device>) -> Result<Plan> {
     let socket = vendetta_protocol::socket_path()?;
-    let control = match vendetta_protocol::Client::connect(&socket, "chooser") {
+    plan_with(
+        vendetta_protocol::Client::connect(&socket, "chooser"),
+        saved,
+    )
+}
+
+fn plan_with(control: Result<vendetta_protocol::Client>, saved: Option<Device>) -> Result<Plan> {
+    let control = match control {
         Ok(control) => control,
         // Paired already: the app answers without the worker's word.
         Err(_) if saved.is_some() => {
@@ -799,6 +806,119 @@ fn answers(url: &str, token: &str) -> bool {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// `plan_with` over the test's scripted worker.
+    fn plan_through(
+        script: impl FnOnce(&crate::server::fake::Worker),
+        saved: Option<Device>,
+    ) -> (Plan, Vec<(String, Value)>) {
+        let folder = crate::test_support::tempdir().unwrap();
+        let worker = crate::server::fake::Worker::serve(&folder.path().join("tmux"));
+        script(&worker);
+        let control = vendetta_protocol::Client::over(worker.connect(), "chooser");
+        let plan = plan_with(control, saved).unwrap_or_else(|e| Plan::Failed(format!("{e:#}")));
+        (plan, worker.calls())
+    }
+
+    #[test]
+    fn with_no_device_it_pairs_through_the_worker_as_terminal_on_this_host() {
+        let (plan, calls) = plan_through(
+            |worker| {
+                worker.answer("service_call", |params| match params["method"].as_str() {
+                    Some("pair") => Ok(json!({"code": "123456", "url": "ws://127.0.0.1:9/v1"})),
+                    other => Err(format!("unexpected {other:?}")),
+                });
+            },
+            None,
+        );
+        let Plan::Ready(settings) = plan else {
+            panic!("{plan:?}")
+        };
+        assert_eq!(settings.url, "ws://127.0.0.1:9/v1");
+        assert!(settings.keep, "the pairing is kept");
+        let Credentials::Pair { code, device_name } = settings.credentials else {
+            panic!("no pairing")
+        };
+        assert_eq!(code, "123456");
+        assert!(device_name.starts_with("Terminal on "), "{device_name}");
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|(method, _)| method == "service_call")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_linked_worker_pairs_here_first_and_moves_to_the_coordinators_app() {
+        let (plan, _) = plan_through(
+            |worker| {
+                worker
+                    .reply(
+                        "coordinator_status",
+                        json!({"state": "linked", "app_url": "wss://hub/v1", "worker_id": "w1"}),
+                    )
+                    .reply(
+                        "service_call",
+                        json!({"code": "1", "url": "ws://127.0.0.1:9/v1"}),
+                    );
+            },
+            None,
+        );
+        let Plan::Ready(settings) = plan else {
+            panic!("{plan:?}")
+        };
+        assert_eq!(settings.url, "ws://127.0.0.1:9/v1");
+        assert_eq!(settings.fleet.as_deref(), Some("wss://hub/v1"));
+        assert_eq!(settings.own_worker.as_deref(), Some("w1"));
+    }
+
+    #[test]
+    fn a_saved_device_uses_its_token_at_the_apps_address_now() {
+        let saved = Device {
+            token: "kept".into(),
+            device: "d".into(),
+            url: "ws://127.0.0.1:1/v1".into(),
+        };
+        let (plan, calls) = plan_through(
+            |worker| {
+                worker.reply("service_call", json!({"listen": "127.0.0.1:2"}));
+            },
+            Some(saved.clone()),
+        );
+        let Plan::Ready(settings) = plan else {
+            panic!("{plan:?}")
+        };
+        assert_eq!(settings.url, "ws://127.0.0.1:2/v1");
+        assert_eq!(settings.credentials, Credentials::Token("kept".into()));
+        assert!(
+            calls.iter().all(|(_, params)| params["method"] != "pair"),
+            "a paired device paired again"
+        );
+        // With the worker down, the saved pairing still connects.
+        let plan = plan_with(Err(anyhow!("down")), Some(saved)).unwrap();
+        let Plan::Ready(settings) = plan else {
+            panic!("{plan:?}")
+        };
+        assert_eq!(settings.url, "ws://127.0.0.1:1/v1");
+    }
+
+    #[test]
+    fn with_the_app_plugin_off_chats_says_how_to_enable_it() {
+        let (plan, _) = plan_through(
+            |worker| {
+                worker.answer("service_call", |_| Err("service_unknown: app".into()));
+            },
+            None,
+        );
+        assert_eq!(plan, Plan::Off(APP_OFF.to_owned()));
+        let plan = plan_with(Err(anyhow!("down")), None);
+        assert!(
+            format!("{:#}", plan.unwrap_err()).contains("vendetta notify start"),
+            "no way to start the worker said"
+        );
+    }
 
     #[test]
     fn the_local_url_is_the_endpoints_listen_address() {
