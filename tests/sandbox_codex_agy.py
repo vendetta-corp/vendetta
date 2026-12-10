@@ -204,12 +204,12 @@ listen = "{relay_socket}"
             sent = owner.call('send_message', {'id': agent['id'], 'text': 'Reply with the fixture text.'})
             assert 'error' not in sent and not sent.get('rejected'), f'{sent}\n{seen_of(agent)}'
 
-            # From its start: the session begins with this turn.
+            # Its history: the session begins with this turn.
             last = {}
 
             def replied():
                 try:
-                    read = owner.call('read_agent_messages', {'id': agent['id'], 'since_start': True})
+                    read = owner.call('read_agent_history', {'id': agent['id']})
                 except AssertionError as error:
                     last['read'] = str(error)
                     return None
@@ -234,14 +234,18 @@ listen = "{relay_socket}"
                   'token file in the state volume')
 
             ready(agent)
-            cursor = owner.call('read_agent_messages', {'id': agent['id']})['cursor']
             sent = owner.call('send_message', {'id': agent['id'], 'text': 'Reply with the fixture text.'})
             assert 'error' not in sent and not sent.get('rejected'), f'{sent}\n{seen_of(agent)}'
 
             def answered():
-                read = owner.call('read_agent_messages', {'id': agent['id'], 'cursor': cursor})
+                try:
+                    read = owner.call('read_agent_history', {'id': agent['id']})
+                except AssertionError as error:
+                    last['read'] = str(error)
+                    return None
+                last['read'] = read
                 return any(agy.REPLY in m.get('text', '') for m in read['messages']) and read
-            wait(answered, lambda: f'agy\'s reply; seen: {agy.seen}', timeout=WAIT_S)
+            wait(answered, lambda: f'agy\'s reply: {last}\n{seen_of(agent)}', timeout=WAIT_S)
             generated = [r for r in agy.seen if r['path'] == '/v1internal:streamGenerateContent']
             assert generated and all(r['authorization'] == f'Bearer {agy.AGY_TOKEN}' for r in agy.seen), agy.seen
             close(agent)
