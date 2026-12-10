@@ -475,7 +475,7 @@ impl Cron {
 /// typed hour is local: `TZ` when it names one, else where `/etc/localtime`
 /// links, on Linux and macOS alike.
 pub fn local_zone() -> Option<String> {
-    std::env::var("TZ")
+    vendetta_instance::var("TZ")
         .ok()
         .map(|zone| zone.trim_start_matches(':').to_owned())
         .filter(|zone| zone.parse::<chrono_tz::Tz>().is_ok())

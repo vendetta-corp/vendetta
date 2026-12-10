@@ -353,7 +353,7 @@ pub(super) fn request(request: &Request) -> Result<Value> {
 /// `VENDETTA_AGENT`: the agent a detached script's alerts, timers, and Live
 /// Activities belong to, when no agent runs it; `vendetta agent key` prints it.
 pub(crate) fn agent() -> Option<String> {
-    std::env::var("VENDETTA_AGENT")
+    vendetta_instance::var("VENDETTA_AGENT")
         .ok()
         .map(|key| key.trim().to_owned())
         .filter(|key| !key.is_empty())

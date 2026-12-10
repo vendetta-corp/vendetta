@@ -427,7 +427,7 @@ mod tests {
     /// runs this crate's tests side by side in one process, whose descriptors
     /// move the count; the listener's own counts are checked there.
     fn open_files() -> usize {
-        if cfg!(target_os = "linux") && std::env::var_os("NEXTEST").is_some() {
+        if cfg!(target_os = "linux") && vendetta_instance::var_os("NEXTEST").is_some() {
             std::fs::read_dir("/proc/self/fd").unwrap().count()
         } else {
             0

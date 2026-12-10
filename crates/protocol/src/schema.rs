@@ -501,7 +501,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../docs/schema/control.openrpc.json");
         let expected = vendetta_app_wire::schema::text(&control(), EXPAND);
-        if std::env::var_os("UPDATE_SCHEMA").is_some() {
+        if vendetta_instance::var_os("UPDATE_SCHEMA").is_some() {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, &expected).unwrap();
         }

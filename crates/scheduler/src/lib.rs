@@ -2505,7 +2505,7 @@ fn await_worker(heartbeat: &vendetta_protocol::Heartbeat) {
 fn user_manager() -> bool {
     vendetta_protocol::dirs::var_os("XDG_RUNTIME_DIR")
         .is_some_and(|runtime| Path::new(&runtime).join("systemd/private").exists())
-        && std::env::var_os("PATH").is_some_and(|path| {
+        && vendetta_instance::var_os("PATH").is_some_and(|path| {
             std::env::split_paths(&path).any(|directory| directory.join("systemd-run").is_file())
         })
 }

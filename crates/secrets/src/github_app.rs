@@ -183,7 +183,7 @@ mod tests {
     /// A throwaway key, as PKCS#8 and as the PKCS#1 GitHub hands out: ring makes no RSA
     /// keys, and one written into the repository would read as a leaked secret.
     fn keys() -> (String, String) {
-        let made = std::process::Command::new("openssl")
+        let made = vendetta_instance::command("openssl")
             .args([
                 "genpkey",
                 "-algorithm",

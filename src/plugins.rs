@@ -37,7 +37,7 @@ pub(crate) fn install_harness(config: Option<PathBuf>, id: &str, uninstall: bool
         None => bail!("No harness {id}: a harness plugin is configured as [plugins.{name}]"),
     };
     let (program, arguments) = argv.split_first().context("An empty plugin command")?;
-    let error = std::process::Command::new(program)
+    let error = vendetta_instance::command(program)
         .args(arguments)
         .arg(if uninstall { "uninstall" } else { "install" })
         .exec();

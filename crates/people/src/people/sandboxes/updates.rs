@@ -24,7 +24,7 @@ fn busy_poll() -> Duration {
 }
 
 fn test_ms(name: &str) -> Option<Duration> {
-    std::env::var(name)
+    vendetta_instance::var(name)
         .ok()
         .and_then(|ms| ms.parse().ok())
         .map(Duration::from_millis)

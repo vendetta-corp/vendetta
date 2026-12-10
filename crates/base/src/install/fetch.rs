@@ -84,7 +84,7 @@ fn fetch(source: &Source, into: &std::path::Path, quiet: bool) -> Result<String>
     ]);
     super::run(&argv, None, super::FETCH_TIME, quiet)
         .with_context(|| format!("Fetching {}", source.url))?;
-    let output = std::process::Command::new("git")
+    let output = vendetta_instance::command("git")
         .args(["-C"])
         .arg(into)
         .args(["rev-parse", "HEAD"])

@@ -183,7 +183,7 @@ fn tmux_environment(
     }
     // tmux quotes -s output for a POSIX shell, `unset` for a removed name;
     // evaluate it in an empty one.
-    let mut shell = std::process::Command::new("/bin/sh")
+    let mut shell = vendetta_instance::command("/bin/sh")
         .arg("-s")
         .env_clear()
         .stdin(std::process::Stdio::piped())

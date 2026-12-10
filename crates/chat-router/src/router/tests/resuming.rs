@@ -581,7 +581,7 @@ fn resumed_readiness_cancellation_or_identity_race_never_submits() {
 #[test]
 #[ignore = "requires parent-owned real OMP loopback fixtures"]
 fn router_resume_owned_control_smoke() {
-    let get = |name| std::env::var(name).expect(name);
+    let get = |name| vendetta_instance::var(name).expect(name);
     let socket = PathBuf::from(get("VENDETTA_RESUME_SMOKE_SOCKET"));
     let state_path = PathBuf::from(get("VENDETTA_RESUME_SMOKE_STATE"));
     let prompt = get("VENDETTA_RESUME_SMOKE_PROMPT");
@@ -966,7 +966,7 @@ fn router_resume_owned_control_smoke() {
     }));
     println!("PROGRESS_SMOKE_LAZY_CREATE_EDIT_AND_SEPARATE_FINAL");
     println!("STEERING_SMOKE_NEW_RECEIPT_EDIT_AND_SEPARATE_FINAL");
-    if std::env::var("VENDETTA_MASTER_START_SMOKE").as_deref() == Ok("1") {
+    if vendetta_instance::var("VENDETTA_MASTER_START_SMOKE").as_deref() == Ok("1") {
         router.has_master = true;
         router.configure_master_start(true);
         let prior = router.discover().unwrap();

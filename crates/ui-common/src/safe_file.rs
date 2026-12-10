@@ -32,7 +32,7 @@ pub fn read_regular_text(path: &Path, max_bytes: u64) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::symlink, process::Command};
+    use std::{fs, os::unix::fs::symlink};
 
     #[test]
     fn reads_only_bounded_regular_files_without_following_symlinks() {
@@ -43,7 +43,7 @@ mod tests {
         fs::write(&regular, "hello").unwrap();
         symlink(&regular, &link).unwrap();
         assert!(
-            Command::new("mkfifo")
+            vendetta_instance::command("mkfifo")
                 .arg(&fifo)
                 .status()
                 .unwrap()

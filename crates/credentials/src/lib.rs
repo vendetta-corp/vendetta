@@ -4,7 +4,7 @@ use serde::Deserialize;
 use std::{
     collections::HashMap,
     ops::ControlFlow,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{
         Arc, Condvar, LazyLock, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -22,7 +22,7 @@ pub use secret_ref::{DEFAULT_FIELD, SecretRef, SecretSource, service_for, valid_
 const CREDENTIAL_TIMEOUT: Duration = Duration::from_secs(8);
 
 fn credential_timeout() -> Duration {
-    std::env::var("VENDETTA_TEST_CREDENTIAL_TIMEOUT_MS")
+    vendetta_instance::var("VENDETTA_TEST_CREDENTIAL_TIMEOUT_MS")
         .ok()
         .and_then(|millis| millis.parse().ok())
         .map_or(CREDENTIAL_TIMEOUT, Duration::from_millis)
@@ -99,7 +99,7 @@ impl TokenSource {
         self.validate()?;
         check_lookup(stop, deadline)?;
         let mut token = match self {
-            Self::Env { env } => std::env::var(env)
+            Self::Env { env } => vendetta_instance::var(env)
                 .map_err(|_| anyhow!("Credential environment variable is unavailable"))?,
             Self::Command { command } => {
                 load_command_once(command, stop, deadline, max_bytes, environment)?
@@ -218,7 +218,7 @@ fn load_command(
     max_bytes: usize,
     environment: &[(String, String)],
 ) -> Result<String> {
-    let mut command = Command::new(&argv[0]);
+    let mut command = vendetta_instance::command(&argv[0]);
     command
         .args(&argv[1..])
         .envs(environment.iter().map(|(key, value)| (key, value)))

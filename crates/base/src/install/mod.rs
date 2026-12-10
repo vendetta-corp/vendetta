@@ -27,7 +27,7 @@ pub fn root() -> PathBuf {
 /// and shown only if it fails when `quiet`.
 pub fn run(argv: &[String], cwd: Option<&Path>, limit: Duration, quiet: bool) -> Result<()> {
     let (program, args) = argv.split_first().context("An empty command")?;
-    let mut command = std::process::Command::new(program);
+    let mut command = vendetta_instance::command(program);
     command
         .args(args)
         .stdin(std::process::Stdio::null())

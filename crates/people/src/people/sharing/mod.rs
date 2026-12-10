@@ -139,7 +139,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         return Ok(None);
     }
     anyhow::ensure!(
-        std::env::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_none(),
+        vendetta_instance::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_none(),
         "sandbox_unsupported: {name} is the host's, never a sandbox's"
     );
     if name != "people_overview" {

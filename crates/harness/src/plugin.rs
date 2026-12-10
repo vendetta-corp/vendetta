@@ -568,7 +568,7 @@ pub trait Plugin: Send + Sync {
 
 /// The executable `name` on `PATH`, relative entries resolved against `cwd`.
 pub fn find_executable(name: &str, cwd: &Path) -> Result<PathBuf> {
-    if let Some(path) = std::env::var_os("PATH") {
+    if let Some(path) = vendetta_instance::var_os("PATH") {
         for directory in std::env::split_paths(&path) {
             let candidate = cwd.join(directory).join(name);
             if candidate.metadata().is_ok_and(|metadata| {
@@ -589,7 +589,7 @@ pub fn config_folder(environment: &[String], variable: &str, default: &str) -> O
         .rev()
         .find_map(|assignment| assignment.strip_prefix(variable)?.strip_prefix('='))
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os(variable).map(PathBuf::from))
+        .or_else(|| vendetta_instance::var_os(variable).map(PathBuf::from))
         .filter(|path| !path.as_os_str().is_empty())
         .or_else(|| Some(PathBuf::from(vendetta_protocol::dirs::var_os("HOME")?).join(default)))
 }

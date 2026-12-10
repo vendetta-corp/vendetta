@@ -21,7 +21,6 @@ use std::{
     collections::HashMap,
     io::{BufReader, Write},
     os::unix::net::UnixStream,
-    process::Command,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -114,7 +113,7 @@ fn send_up(out: &Out, up: &Up) {
 /// is no boundary: whatever runs in a sandbox can act as its worker (see
 /// docs/sandboxes.md); the host trusts nothing a sandbox says.
 pub fn is_reporter(pid: u32) -> bool {
-    if std::env::var_os(INSIDE_ENV).is_none() || pid <= 1 {
+    if vendetta_instance::var_os(INSIDE_ENV).is_none() || pid <= 1 {
         return false;
     }
     let info = vendetta_protocol::process::info(pid);
@@ -189,7 +188,8 @@ pub fn run() -> Result<()> {
     unsafe {
         libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0)
     };
-    let sandbox = std::env::var(INSIDE_ENV).context("sandbox-report runs only in a sandbox")?;
+    let sandbox =
+        vendetta_instance::var(INSIDE_ENV).context("sandbox-report runs only in a sandbox")?;
     let socket = vendetta_protocol::socket_path()?;
     // The worker may still be starting.
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -359,7 +359,7 @@ fn forward(c: u32, stream: UnixStream, out: &Out, channels: &Open) {
 }
 
 fn tmux(arguments: &[&str]) -> Result<String> {
-    let mut command = Command::new(super::provisioner::TMUX);
+    let mut command = vendetta_instance::command(super::provisioner::TMUX);
     command.arg("-L").arg(TMUX_NAME).args(arguments);
     let output = super::provisioner::bounded(command, Duration::from_secs(10))?;
     ensure!(
@@ -434,7 +434,7 @@ fn operate(op: Op) -> Result<Value> {
             );
             let target = format!("={session}");
             if tmux(&["has-session", "-t", &target]).is_err() {
-                let directory = std::env::var("VENDETTA_PROJECT_DIR").unwrap_or_default();
+                let directory = vendetta_instance::var("VENDETTA_PROJECT_DIR").unwrap_or_default();
                 tmux(&["new-session", "-d", "-s", &session, "-c", &directory])?;
             }
             Ok(json!({"session": session}))

@@ -123,7 +123,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         return Ok(None);
     }
     ensure!(
-        std::env::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_none(),
+        vendetta_instance::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_none(),
         "sandbox_unsupported: {name} is the host's, never a sandbox's"
     );
     // Another person's, carried out by their worker.
@@ -148,7 +148,8 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         // People are systemd units: refused on a Mac before a job starts.
         "people_add" | "people_update" | "people_master" | "people_remove_plan"
         | "people_remove"
-            if cfg!(target_os = "macos") && std::env::var_os("VENDETTA_INSTANCE_BIN").is_none() =>
+            if cfg!(target_os = "macos")
+                && vendetta_instance::var_os("VENDETTA_INSTANCE_BIN").is_none() =>
         {
             anyhow::bail!("{}", crate::people::members::system::UNSUPPORTED)
         }

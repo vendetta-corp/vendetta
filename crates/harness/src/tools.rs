@@ -63,7 +63,7 @@ pub fn tool_call(name: &str, input: &Value) -> (String, Option<String>) {
         .find(|line| !line.is_empty())
         .unwrap_or_default()
         .to_owned();
-    if let Ok(home) = std::env::var("HOME")
+    if let Ok(home) = vendetta_instance::var("HOME")
         && !home.is_empty()
     {
         detail = detail.replace(&home, "~");

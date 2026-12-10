@@ -262,7 +262,7 @@ impl Panel {
             font_size,
             screens,
             screen,
-            snapshots: std::env::var_os(SNAPSHOTS)
+            snapshots: vendetta_instance::var_os(SNAPSHOTS)
                 .map(|directory| (PathBuf::from(directory), Instant::now())),
         })
     }
@@ -707,13 +707,13 @@ pub fn run(
 
 /// Whether `WAYLAND_DISPLAY` names a socket a compositor answers on.
 fn display_live() -> bool {
-    let Some(display) = std::env::var_os("WAYLAND_DISPLAY").map(PathBuf::from) else {
+    let Some(display) = vendetta_instance::var_os("WAYLAND_DISPLAY").map(PathBuf::from) else {
         return false;
     };
     let path = if display.is_absolute() {
         display
     } else {
-        let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        let Some(runtime) = vendetta_instance::var_os("XDG_RUNTIME_DIR") else {
             return false;
         };
         PathBuf::from(runtime).join(display)

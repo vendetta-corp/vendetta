@@ -1,4 +1,3 @@
-use std::process::Command;
 use vendetta_protocol::{HarnessInfo, IconRef, State};
 
 pub use vendetta_protocol::Icons;
@@ -136,7 +135,7 @@ pub fn nerd_fonts() -> Vec<(u32, u32)> {
     // Request only these properties so fontconfig deduplicates faces with
     // identical family/coverage. Keep the inventory per-glyph: matching a
     // combined charset would exclude fonts covering only some icons.
-    Command::new("fc-list")
+    vendetta_instance::command("fc-list")
         .args([":", "family", "charset", "-f", "%{family}\t%{charset}\n"])
         .output()
         .ok()

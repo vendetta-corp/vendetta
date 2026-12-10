@@ -1,12 +1,7 @@
 //! Launches into a new terminal window, for agents outside any multiplexer.
 use anyhow::{Context, Result, ensure};
 
-use std::{
-    os::unix::process::CommandExt,
-    path::Path,
-    process::{Command, Stdio},
-    sync::LazyLock,
-};
+use std::{os::unix::process::CommandExt, path::Path, process::Stdio, sync::LazyLock};
 use vendetta_base::settings::launch::Settings;
 
 static CONFIGURATION: vendetta_base::config::Live<Settings> = vendetta_base::config::Live::new();
@@ -99,7 +94,7 @@ pub fn launch(
     let shared = crate::agents::above::above().launch_arguments(provider, &logins);
     command.extend(shared.iter().map(String::as_str));
     crate::agents::harnesses::prepare(provider, cwd)?;
-    let mut process = Command::new(&terminal[0]);
+    let mut process = vendetta_instance::command(&terminal[0]);
     process
         .args(terminal[1..].iter().map(|arg| arg.replace("{cwd}", cwd)))
         .args(&command)

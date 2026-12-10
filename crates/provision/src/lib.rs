@@ -485,7 +485,7 @@ impl Driver {
             settings: self.settings.clone(),
             deadline_ms: deadline_ms(deadline),
         };
-        let mut command = Command::new(&self.path);
+        let mut command = vendetta_instance::command(&self.path);
         command.arg("host").arg(STDIN);
         let input = serde_json::to_vec(&call)?;
         self.answer(command, Some(input), method, deadline)
@@ -498,7 +498,7 @@ impl Driver {
         method: &str,
         deadline: Duration,
     ) -> Result<T> {
-        let mut command = Command::new(&self.path);
+        let mut command = vendetta_instance::command(&self.path);
         command.arg(verb).arg(request);
         self.answer(command, None, method, deadline)
     }
@@ -528,7 +528,7 @@ impl Driver {
     pub fn command(&self, request: Request, deadline: Duration) -> Result<Command> {
         let Argv { argv } = self.call(request, deadline)?;
         let (program, arguments) = argv.split_first().context("An empty command")?;
-        let mut command = Command::new(program);
+        let mut command = vendetta_instance::command(program);
         command.args(arguments);
         Ok(self.prepare(command))
     }
@@ -701,7 +701,7 @@ fn executable(path: &Path) -> bool {
 
 /// `program` on `PATH`.
 pub fn find_on_path(program: &str) -> Option<PathBuf> {
-    let path: OsString = std::env::var_os("PATH")?;
+    let path: OsString = vendetta_instance::var_os("PATH")?;
     std::env::split_paths(&path)
         .map(|directory| directory.join(program))
         .find(|candidate| executable(candidate))
@@ -795,13 +795,13 @@ mod tests {
 
     #[test]
     fn calls_past_their_deadline_are_killed_with_their_children() {
-        let mut command = Command::new("/bin/sh");
+        let mut command = vendetta_instance::command("/bin/sh");
         command.args(["-c", "sleep 30 & sleep 30"]);
         let started = Instant::now();
         assert!(bounded(command, Duration::from_millis(100)).is_err());
         // Unkilled, the call would last the sleeper's 30 s.
         assert!(started.elapsed() < Duration::from_secs(10));
-        let mut quick = Command::new("/bin/echo");
+        let mut quick = vendetta_instance::command("/bin/echo");
         quick.arg("hi");
         let ran = bounded(quick, Duration::from_secs(5)).unwrap();
         assert!(ran.success());

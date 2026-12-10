@@ -39,7 +39,7 @@ pub struct Listing {
 
 /// The index this install reads.
 pub fn location() -> String {
-    std::env::var(ENV)
+    vendetta_instance::var(ENV)
         .ok()
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| DEFAULT.to_owned())
@@ -74,7 +74,7 @@ pub fn parse(bytes: &[u8]) -> Result<Listing> {
 /// Reads the index at `location`: an https URL, or a file.
 pub fn load(location: &str) -> Result<Listing> {
     let bytes = if location.starts_with("https://") {
-        let output = std::process::Command::new("curl")
+        let output = vendetta_instance::command("curl")
             .args([
                 "--fail",
                 "--silent",

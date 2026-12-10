@@ -5,7 +5,7 @@ use std::fs;
 #[test]
 #[ignore]
 fn idle_until_killed() {
-    if std::env::var_os("VENDETTA_TEST_IDLE").is_some() {
+    if vendetta_instance::var_os("VENDETTA_TEST_IDLE").is_some() {
         std::thread::sleep(std::time::Duration::from_secs(30));
     }
 }
@@ -21,7 +21,7 @@ fn settle(copy: &std::path::Path) {
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
-        match std::process::Command::new(copy).arg("0").status() {
+        match vendetta_instance::command(copy).arg("0").status() {
             Ok(status) => {
                 assert!(status.success(), "{} 0: {status}", copy.display());
                 return;
@@ -55,7 +55,7 @@ fn idler(dir: &std::path::Path, name: Option<&str>) -> std::process::Command {
         }
         None => program,
     };
-    let mut command = std::process::Command::new(program);
+    let mut command = vendetta_instance::command(program);
     // This test process's own state folder, as a process of this worker has.
     command.env(
         "XDG_STATE_HOME",
@@ -237,7 +237,7 @@ fn agents_in_another_pid_namespace_are_not_listed() {
     let claude = idler(dir.path(), Some("fixture"));
     let program = claude.get_program().to_owned();
     let spawn = |isolated: bool| {
-        let mut command = std::process::Command::new("unshare");
+        let mut command = vendetta_instance::command("unshare");
         command.arg("--user");
         if isolated {
             command.args(["--pid", "--fork", "--kill-child"]);

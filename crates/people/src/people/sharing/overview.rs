@@ -277,7 +277,7 @@ fn claude_restart(
 }
 
 fn home_relative(folder: &str) -> String {
-    match std::env::var("HOME") {
+    match vendetta_instance::var("HOME") {
         Ok(home) if !home.is_empty() && folder.starts_with(&home) => {
             format!("~{}", &folder[home.len()..])
         }

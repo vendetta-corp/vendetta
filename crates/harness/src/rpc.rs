@@ -208,7 +208,7 @@ pub fn socket_path_in(control: &Path, id: &ProviderId) -> Result<PathBuf> {
 /// [`socket_path_in`] of the worker a supervised plugin was started by, else
 /// of this user's worker.
 pub fn socket_path(id: &ProviderId) -> Result<PathBuf> {
-    let control = match std::env::var_os(vendetta_protocol::SOCKET_ENV) {
+    let control = match vendetta_instance::var_os(vendetta_protocol::SOCKET_ENV) {
         Some(control) => PathBuf::from(control),
         None => vendetta_protocol::socket_path()?,
     };

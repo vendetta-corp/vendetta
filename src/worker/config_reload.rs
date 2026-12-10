@@ -82,7 +82,7 @@ fn check_tui(loaded: &Loaded, path: &Path) -> Result<()> {
     else {
         return Ok(());
     };
-    let output = match std::process::Command::new(program)
+    let output = match vendetta_instance::command(program)
         .args(leading)
         .arg("--config")
         .arg(path)

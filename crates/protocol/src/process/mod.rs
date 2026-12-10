@@ -320,14 +320,14 @@ pub fn descendant(mut pid: u32, ancestor: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{os::unix::net::UnixListener, process::Command};
+    use std::os::unix::net::UnixListener;
 
     /// What a copy of this test binary runs as the process whose program a
     /// test replaces.
     #[test]
     #[ignore = "run by a_replaced_program_reads_deleted"]
     fn sleeper_for_a_replaced_program() {
-        if std::env::var_os("VENDETTA_TEST_SLEEPER").is_some() {
+        if vendetta_instance::var_os("VENDETTA_TEST_SLEEPER").is_some() {
             std::thread::sleep(std::time::Duration::from_secs(30));
         }
     }
@@ -339,7 +339,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("program");
         std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
-        let mut child = Command::new(&program)
+        let mut child = vendetta_instance::command(&program)
             .args(["--ignored", "--exact", "--test-threads=1"])
             .arg("process::tests::sleeper_for_a_replaced_program")
             .env("VENDETTA_TEST_SLEEPER", "1")
@@ -366,7 +366,7 @@ mod tests {
     #[test]
     fn identity_names_the_boot_and_each_start() {
         let me = std::process::id();
-        let mut child = Command::new("true").spawn().unwrap();
+        let mut child = vendetta_instance::command("true").spawn().unwrap();
         let gone = child.id();
         child.wait().unwrap();
         let identity = identity(&[me, gone]);
@@ -405,7 +405,7 @@ mod tests {
         assert_eq!(opened, 0);
         // SAFETY: the master is this test's; the child must not hold it too.
         unsafe { libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC) };
-        let mut command = Command::new("sleep");
+        let mut command = vendetta_instance::command("sleep");
         command.arg("30");
         // SAFETY: only async-signal-safe calls between fork and exec.
         unsafe {
@@ -426,7 +426,7 @@ mod tests {
         assert_eq!(terminal_holders(pid), vec![std::process::id()]);
         let _ = child.kill();
         let _ = child.wait();
-        let mut detached = Command::new("sleep");
+        let mut detached = vendetta_instance::command("sleep");
         detached.arg("30");
         // SAFETY: setsid is async-signal-safe.
         unsafe {
@@ -490,7 +490,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let held = directory.path().join("held");
         std::fs::write(&held, "").unwrap();
-        let mut child = Command::new("sh")
+        let mut child = vendetta_instance::command("sh")
             .arg("-c")
             .arg("exec 3<\"$1\"; exec sleep 30")
             .arg("sh")

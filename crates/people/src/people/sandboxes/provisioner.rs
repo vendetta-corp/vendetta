@@ -29,7 +29,7 @@ pub(crate) const BASH: &str = "/bin/bash";
 /// The provisioner people's sandboxes always use: the admin's rootless Podman
 /// (tests name another, the fake, in `VENDETTA_TEST_PEOPLE_RUNTIME`).
 pub(crate) fn people() -> String {
-    std::env::var("VENDETTA_TEST_PEOPLE_RUNTIME")
+    vendetta_instance::var("VENDETTA_TEST_PEOPLE_RUNTIME")
         .ok()
         .filter(|runtime| !runtime.is_empty())
         .unwrap_or_else(|| "podman".to_owned())
@@ -567,7 +567,7 @@ impl Runtime {
             let (program, arguments) = argv
                 .split_first()
                 .ok_or_else(|| anyhow::anyhow!("An empty command"))?;
-            let mut command = Command::new(program);
+            let mut command = vendetta_instance::command(program);
             command.args(arguments);
             return Ok(self.driver.prepare(command));
         }
@@ -714,7 +714,7 @@ fn environment() -> Vec<(OsString, Option<OsString>)> {
     if !vendetta_base::settings::person::is_person() {
         return Vec::new();
     }
-    match std::env::var_os(crate::people::person::ADMIN_CONFIG_HOME) {
+    match vendetta_instance::var_os(crate::people::person::ADMIN_CONFIG_HOME) {
         Some(admin) if admin.is_empty() => vec![("XDG_CONFIG_HOME".into(), None)],
         Some(admin) => vec![("XDG_CONFIG_HOME".into(), Some(admin))],
         None => Vec::new(),

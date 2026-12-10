@@ -13,7 +13,7 @@ pub const MIN_REFRESH_MS: u64 = 30 * 1000;
 
 /// [`MIN_REFRESH_MS`], or `VENDETTA_TEST_FORGE_MIN_REFRESH_MS`, which only tests set.
 pub fn min_refresh_ms() -> u64 {
-    std::env::var("VENDETTA_TEST_FORGE_MIN_REFRESH_MS")
+    vendetta_instance::var("VENDETTA_TEST_FORGE_MIN_REFRESH_MS")
         .ok()
         .and_then(|millis| millis.parse().ok())
         .unwrap_or(MIN_REFRESH_MS)

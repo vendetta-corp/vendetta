@@ -23,7 +23,7 @@ use std::{
     collections::BTreeMap,
     io::Write,
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Child, ChildStdin, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -597,9 +597,9 @@ fn has_program(name: &str) -> bool {
     #[cfg(test)]
     let path = TEST_PATH
         .with_borrow(Clone::clone)
-        .or_else(|| std::env::var_os("PATH"));
+        .or_else(|| vendetta_instance::var_os("PATH"));
     #[cfg(not(test))]
-    let path = std::env::var_os("PATH");
+    let path = vendetta_instance::var_os("PATH");
     let found = |path: std::ffi::OsString| {
         std::env::split_paths(&path).any(|directory| {
             use std::os::unix::fs::PermissionsExt;
@@ -741,7 +741,7 @@ pub fn with_commands(plugins: &Plugins) -> Result<Vec<WithCommands>> {
     let unlisted = SHIPPED
         .iter()
         .filter(|(name, manifest)| {
-            let inside = std::env::var_os(vendetta_protocol::SANDBOX_ENV).is_some();
+            let inside = vendetta_instance::var_os(vendetta_protocol::SANDBOX_ENV).is_some();
             (manifest.commands_only || (inside && manifest.host_commands))
                 && !plugins.contains_key(*name)
         })
@@ -1338,7 +1338,7 @@ fn supervise(run: &Run) {
 /// so the worker can register that identity before any request. The argv is
 /// passed as positional parameters, never parsed by the shell.
 fn spawn(launch: &Launch, supervision: &Supervision) -> Result<(Child, ChildStdin, u32, String)> {
-    let mut command = Command::new("/bin/sh");
+    let mut command = vendetta_instance::command("/bin/sh");
     command
         .args(["-c", "read -r _ && exec \"$0\" \"$@\""])
         .args(&launch.argv)

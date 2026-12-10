@@ -104,7 +104,7 @@ fn service(pid: u32, name: &str) -> Service {
 /// The unit that runs `pid`, by the units install.sh writes.
 fn manager(pid: u32, name: &str) -> Option<Manager> {
     if cfg!(target_os = "macos") {
-        let parent = std::process::Command::new("ps")
+        let parent = vendetta_instance::command("ps")
             .args(["-o", "ppid=", "-p", &pid.to_string()])
             .output()
             .ok()?;
@@ -140,7 +140,7 @@ fn arguments(pid: u32) -> (Option<PathBuf>, Option<PathBuf>) {
 /// The installed `vendetta` runs at all, before anything is restarted on it.
 pub(super) fn check_binary(layout: &Layout) -> Result<()> {
     let vendetta = layout.bin.join("vendetta");
-    let mut child = std::process::Command::new(&vendetta)
+    let mut child = vendetta_instance::command(&vendetta)
         .arg("--version")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -291,13 +291,13 @@ fn answering() -> Option<(u32, String)> {
 
 fn restart_unit(manager: &Manager) -> Result<()> {
     let status = match manager {
-        Manager::Systemd(unit) => std::process::Command::new("systemctl")
+        Manager::Systemd(unit) => vendetta_instance::command("systemctl")
             .args(["--user", "restart", unit])
             .status(),
         Manager::Launchd(label) => {
             // SAFETY: getuid has no preconditions.
             let uid = unsafe { libc::getuid() };
-            std::process::Command::new("launchctl")
+            vendetta_instance::command("launchctl")
                 .args(["kickstart", "-k", &format!("gui/{uid}/{label}")])
                 .status()
         }
@@ -309,7 +309,7 @@ fn restart_unit(manager: &Manager) -> Result<()> {
 
 /// `vendetta [--socket S] [--config C] NAME start`, from the install.
 fn start(layout: &Layout, before: &Before, service: &Service, name: &str) -> Result<()> {
-    let mut command = std::process::Command::new(layout.bin.join("vendetta"));
+    let mut command = vendetta_instance::command(layout.bin.join("vendetta"));
     if let Some(socket) = &service.socket {
         command.arg("--socket").arg(socket);
     }
@@ -403,7 +403,7 @@ mod tests {
 
     #[test]
     fn a_processs_config_and_socket_come_from_its_command_line() {
-        let mut child = std::process::Command::new("python3")
+        let mut child = vendetta_instance::command("python3")
             .args(["-c", "import time; time.sleep(30)"])
             .args(["--config", "/a/config.toml", "--socket", "/a/notify.sock"])
             .spawn()

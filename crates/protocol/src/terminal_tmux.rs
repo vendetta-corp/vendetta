@@ -32,7 +32,7 @@ impl TerminalTmux {
 
 /// tmux's default server socket for this user, whether or not it is running.
 pub fn default_tmux_socket() -> PathBuf {
-    let directory = std::env::var_os("TMUX_TMPDIR")
+    let directory = vendetta_instance::var_os("TMUX_TMPDIR")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .unwrap_or_else(|| PathBuf::from("/tmp"));

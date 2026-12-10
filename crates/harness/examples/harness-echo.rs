@@ -104,7 +104,7 @@ impl Harness for Echo {
     }
 
     fn talk_command(&self, request: &TalkRequest) -> Result<TalkCommand> {
-        let argv = std::env::var("HARNESS_ECHO_TALK").context("no talk command")?;
+        let argv = vendetta_instance::var("HARNESS_ECHO_TALK").context("no talk command")?;
         report(&self.report, &format!("{} call talk_command", self.id));
         Ok(TalkCommand {
             argv: serde_json::from_str(&argv)?,
@@ -136,14 +136,14 @@ fn main() -> Result<()> {
         bail!("usage: harness-echo ID NAMES REPORT");
     };
     let id = ProviderId::new(id)?;
-    let control = std::env::var_os(vendetta_protocol::SOCKET_ENV)
+    let control = vendetta_instance::var_os(vendetta_protocol::SOCKET_ENV)
         .context("Run me as a plugin of a worker")?;
     let stream = UnixStream::connect(&control)?;
     // The worker is the control socket's server: the one client the harness answers.
     let (worker, _) = vendetta_protocol::process::peer(&stream)?;
     let client = vendetta_protocol::Client::over(stream, "harness-echo")?;
     let mut capabilities = vec!["transcript_status"];
-    if std::env::var_os("HARNESS_ECHO_TALK").is_some() {
+    if vendetta_instance::var_os("HARNESS_ECHO_TALK").is_some() {
         capabilities.push("talks");
     }
     let declaration = serde_json::json!({

@@ -630,7 +630,7 @@ fn main() -> Result<()> {
     if let Some(Action::Pair { json }) = cli.command {
         use std::os::unix::process::CommandExt;
         let argv = vendetta_plugins::pairing(&config.plugins, cli.config.as_deref(), json)?;
-        let error = std::process::Command::new(&argv[0]).args(&argv[1..]).exec();
+        let error = vendetta_instance::command(&argv[0]).args(&argv[1..]).exec();
         return Err(error).with_context(|| format!("Run {}", argv[0]));
     }
     if let Some(Action::Page { command }) = cli.command {
@@ -650,7 +650,7 @@ fn main() -> Result<()> {
     }
     // Outside tmux, the worker's own tmux socket, whether or not it runs.
     let socket = cli.socket.clone().or_else(|| {
-        std::env::var_os("TMUX")
+        vendetta_instance::var_os("TMUX")
             .is_none()
             .then(|| config.tmux_socket())
     });

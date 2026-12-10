@@ -22,7 +22,9 @@ pub struct Layout {
 
 impl Layout {
     pub fn new() -> Result<Self> {
-        if let Some(prefix) = std::env::var_os(PREFIX_ENV).filter(|prefix| !prefix.is_empty()) {
+        if let Some(prefix) =
+            vendetta_instance::var_os(PREFIX_ENV).filter(|prefix| !prefix.is_empty())
+        {
             let prefix = PathBuf::from(prefix);
             ensure!(
                 prefix.is_absolute(),
@@ -30,8 +32,8 @@ impl Layout {
             );
             return Ok(Self::at(&prefix, prefix.join("share/vendetta")));
         }
-        let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
-        let data = std::env::var_os("XDG_DATA_HOME")
+        let home = PathBuf::from(vendetta_instance::var_os("HOME").context("HOME is not set")?);
+        let data = vendetta_instance::var_os("XDG_DATA_HOME")
             .filter(|data| !data.is_empty())
             .map_or_else(|| home.join(".local/share"), PathBuf::from)
             .join("vendetta");

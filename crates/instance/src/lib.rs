@@ -142,7 +142,8 @@ pub fn current() -> Option<Arc<Instance>> {
 
 /// What the calling thread's instance set `name` to itself: `None` when it
 /// left it to the process, `Some(None)` when it unset it.
-pub fn own_var(name: &str) -> Option<Option<OsString>> {
+pub fn own_var(name: impl AsRef<OsStr>) -> Option<Option<OsString>> {
+    let name = name.as_ref().to_str()?;
     CURRENT.with(|current| {
         current
             .borrow()
@@ -152,15 +153,16 @@ pub fn own_var(name: &str) -> Option<Option<OsString>> {
 }
 
 /// `name` as the calling thread's instance sees it.
-pub fn var_os(name: &str) -> Option<OsString> {
-    CURRENT.with(|current| match &*current.borrow() {
-        Some(instance) => instance.var_os(name),
+pub fn var_os(name: impl AsRef<OsStr>) -> Option<OsString> {
+    let name = name.as_ref();
+    match own_var(name) {
+        Some(own) => own,
         None => std::env::var_os(name),
-    })
+    }
 }
 
 /// `name` as the calling thread's instance sees it, as UTF-8.
-pub fn var(name: &str) -> Result<String, std::env::VarError> {
+pub fn var(name: impl AsRef<OsStr>) -> Result<String, std::env::VarError> {
     var_os(name)
         .ok_or(std::env::VarError::NotPresent)?
         .into_string()

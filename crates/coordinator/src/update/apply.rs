@@ -203,7 +203,7 @@ fn unpack(
     let _ = std::fs::remove_dir_all(&incoming);
     std::fs::create_dir(&incoming)?;
     let result = (|| -> Result<()> {
-        let status = std::process::Command::new("tar")
+        let status = vendetta_instance::command("tar")
             .arg("-xzf")
             .arg(archive)
             .arg("-C")
@@ -403,7 +403,7 @@ fn place(
             }
             if unit.install && installs {
                 // As install.sh: a provider that is missing never stops the rest.
-                match std::process::Command::new(&target)
+                match vendetta_instance::command(&target)
                     .arg("install")
                     .stdin(std::process::Stdio::null())
                     .status()

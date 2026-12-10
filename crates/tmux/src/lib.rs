@@ -131,7 +131,7 @@ impl Tmux {
         // which need not be running.
         let socket = socket
             .or_else(|| {
-                let tmux = std::env::var("TMUX").ok()?;
+                let tmux = vendetta_instance::var("TMUX").ok()?;
                 let socket = tmux.rsplitn(3, ',').nth(2)?;
                 (!socket.is_empty()).then(|| PathBuf::from(socket))
             })
@@ -230,7 +230,7 @@ impl Tmux {
     /// off with a limit; window names have theirs replaced ([`WINDOW_NAME`]).
     /// `-u` keeps the output UTF-8, where tmux would otherwise sanitize it.
     pub fn command(&self) -> Command {
-        let mut cmd = Command::new("tmux");
+        let mut cmd = vendetta_instance::command("tmux");
         cmd.args(["-u", "-S"]).arg(&self.socket);
         cmd
     }
@@ -1109,7 +1109,7 @@ mod tests {
 
     #[test]
     fn a_command_that_does_not_answer_is_killed() {
-        let mut echo = Command::new("sh");
+        let mut echo = vendetta_instance::command("sh");
         echo.args(["-c", "printf out; printf err >&2"]);
         let output = bounded(echo, Duration::from_secs(5)).unwrap();
         assert_eq!(
@@ -1117,7 +1117,7 @@ mod tests {
             (&b"out"[..], &b"err"[..])
         );
         let started = Instant::now();
-        let mut sleep = Command::new("sleep");
+        let mut sleep = vendetta_instance::command("sleep");
         sleep.arg("30");
         let error = bounded(sleep, Duration::from_millis(200)).unwrap_err();
         assert!(error.to_string().contains("did not answer"), "{error}");

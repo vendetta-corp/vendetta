@@ -101,7 +101,7 @@ impl Reading for Command {
                 None => argument.clone(),
             })
             .collect();
-        let mut command = std::process::Command::new(&argv[0]);
+        let mut command = vendetta_instance::command(&argv[0]);
         command
             .args(&argv[1..])
             // Never an agent: discovery skips processes carrying this marker.

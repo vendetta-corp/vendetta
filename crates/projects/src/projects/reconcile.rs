@@ -55,7 +55,7 @@ const MAX_HELD_TEXT: usize = 60 * 1024;
 /// Tests pace restarts a second apart, lift the start limit, check idle stops each second,
 /// and look for new project roots each second after the worker starts.
 fn fast() -> bool {
-    std::env::var_os("VENDETTA_TEST_FAST_RESTARTS").is_some()
+    vendetta_instance::var_os("VENDETTA_TEST_FAST_RESTARTS").is_some()
 }
 
 fn starts_per_minute() -> usize {
@@ -3249,7 +3249,7 @@ mod tests {
     fn a_start_is_claimed_only_while_the_binding_is_as_seen() {
         let dir = vendetta_layers_testing::tempdir().unwrap();
         let folder = dir.path().to_str().unwrap().to_owned();
-        let status = std::process::Command::new("git")
+        let status = vendetta_instance::command("git")
             .args(["init", "-q", &folder])
             .output()
             .unwrap();

@@ -1270,7 +1270,8 @@ fn serve_connection(
                     let args: rpc_plugins::PluginCall = arguments(params)?;
                     let caller = control.call("caller_identity", json!({}))?;
                     // Inside a sandbox, a plugin that runs on the host: its host answers.
-                    if std::env::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_some()
+                    if vendetta_instance::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV)
+                        .is_some()
                         && !vendetta_plugins::ui::runs(&args.plugin)
                     {
                         let payload = json!({"plugin": args.plugin, "action": args.action,
@@ -2261,7 +2262,7 @@ fn launchd_job_pid(label: &str) -> Option<u32> {
     }
     let uid = vendetta_protocol::process::uid();
     for domain in ["gui", "user"] {
-        let mut child = std::process::Command::new("launchctl")
+        let mut child = vendetta_instance::command("launchctl")
             .arg("print")
             .arg(format!("{domain}/{uid}/{label}"))
             .stdin(std::process::Stdio::null())
@@ -3425,7 +3426,7 @@ fn resolve_pending(observed: &mut Observed) {
 /// `VENDETTA_TRANSCRIPT_TRACE` is set: by process key and time only.
 fn trace(what: std::fmt::Arguments) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *ON.get_or_init(|| std::env::var_os("VENDETTA_TRANSCRIPT_TRACE").is_some()) {
+    if *ON.get_or_init(|| vendetta_instance::var_os("VENDETTA_TRANSCRIPT_TRACE").is_some()) {
         eprintln!(
             "transcript {} {what}",
             chrono::Utc::now().timestamp_millis()

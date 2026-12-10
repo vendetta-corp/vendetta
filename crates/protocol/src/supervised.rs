@@ -54,7 +54,7 @@ pub fn watch_termination() -> Result<()> {
 
 /// The control socket the worker passed to this plugin.
 pub fn control_socket() -> Result<PathBuf> {
-    std::env::var_os(SOCKET_ENV)
+    vendetta_instance::var_os(SOCKET_ENV)
         .map(PathBuf::from)
         .with_context(|| format!("{SOCKET_ENV} is not set; this plugin is started by the worker"))
 }

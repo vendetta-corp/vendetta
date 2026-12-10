@@ -304,7 +304,8 @@ struct Seen {
 fn unit_texts() -> Result<Vec<(String, String)>> {
     let exe = std::env::current_exe()?;
     let exe = exe.display();
-    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
+    let path =
+        vendetta_instance::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
     let common = |description: &str, start: &str, stop: &str| {
         format!(
             "[Unit]\nDescription={description} for %i\n\n[Service]\nType=exec\n\
@@ -1306,7 +1307,7 @@ fn removal_lines(
 
 /// A folder's size, as `du -sh` says it.
 fn size_of(path: &Path) -> String {
-    std::process::Command::new("du")
+    vendetta_instance::command("du")
         .arg("-sh")
         .arg(path)
         .stderr(std::process::Stdio::null())

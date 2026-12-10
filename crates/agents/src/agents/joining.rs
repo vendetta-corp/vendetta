@@ -90,7 +90,7 @@ impl Joining {
     /// An owned test's pause between the key and the saved team
     /// (`VENDETTA_TEST_JOIN_HOLD_MS`), so its readers meet the agent joining.
     pub fn test_hold(&self) {
-        if let Some(hold) = std::env::var("VENDETTA_TEST_JOIN_HOLD_MS")
+        if let Some(hold) = vendetta_instance::var("VENDETTA_TEST_JOIN_HOLD_MS")
             .ok()
             .and_then(|value| value.parse().ok())
         {

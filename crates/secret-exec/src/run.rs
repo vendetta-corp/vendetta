@@ -287,7 +287,7 @@ impl Capture {
 /// Linux ended with this process.
 fn command(program: &OsStr, args: &[OsString], core: Option<libc::rlimit>) -> Command {
     use std::os::unix::process::CommandExt;
-    let mut command = Command::new(program);
+    let mut command = vendetta_instance::command(program);
     command.args(args);
     #[cfg(target_os = "linux")]
     let parent = std::process::id() as libc::pid_t;

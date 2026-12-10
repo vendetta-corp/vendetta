@@ -104,7 +104,7 @@ fn display_name_setting() -> Option<String> {
 
 /// Starts listening and linking. Inside a sandbox there are no people.
 pub fn start(context: Context) -> Option<Arc<Peers>> {
-    if std::env::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_some() {
+    if vendetta_instance::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_some() {
         return None;
     }
     let state = vendetta_protocol::state_directory();

@@ -257,7 +257,7 @@ fn environment_values_are_bounded_in_isolated_processes() {
         Some(std::ffi::OsString::from_vec(vec![0xff])),
         None,
     ] {
-        let mut child = Command::new(std::env::current_exe().unwrap());
+        let mut child = vendetta_instance::command(std::env::current_exe().unwrap());
         child
             .args([
                 "--exact",
@@ -274,13 +274,13 @@ fn environment_values_are_bounded_in_isolated_processes() {
 
 #[test]
 fn environment_source_subprocess() {
-    if std::env::var_os("VENDETTA_CREDENTIAL_TEST_CHILD").is_none() {
+    if vendetta_instance::var_os("VENDETTA_CREDENTIAL_TEST_CHILD").is_none() {
         return;
     }
     let source = TokenSource::Env {
         env: "VENDETTA_CREDENTIAL_TEST_VALUE".into(),
     };
-    let value = std::env::var("VENDETTA_CREDENTIAL_TEST_VALUE");
+    let value = vendetta_instance::var("VENDETTA_CREDENTIAL_TEST_VALUE");
     let actual = source.load(&AtomicBool::new(false));
     match &value {
         Ok(value) if value.len() <= MAX_CREDENTIAL && !value.trim().is_empty() => {

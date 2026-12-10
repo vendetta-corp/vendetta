@@ -1760,7 +1760,7 @@ for line in sys.stdin:
             break
         up({"connect": {"s": s, "socket": "git/git.sock"}})
 "#;
-        let mut command = std::process::Command::new("python3");
+        let mut command = vendetta_instance::command("python3");
         command
             .args(["-I", "-c", script])
             .arg(protocol.to_string())
@@ -1819,7 +1819,7 @@ for line in sys.stdin:
         let link = Arc::new(Link::new(sandbox("m")));
         let mut waits = Vec::new();
         for _ in 0..3 {
-            let mut command = std::process::Command::new("sh");
+            let mut command = vendetta_instance::command("sh");
             command.args([
                 "-c",
                 &format!(
@@ -1897,7 +1897,7 @@ for line in sys.stdin:
 
     /// A reporter that never reads or writes.
     fn deaf() -> Arc<Conn> {
-        let mut command = std::process::Command::new("sleep");
+        let mut command = vendetta_instance::command("sleep");
         command.arg("30");
         spawn_command(command).unwrap().0
     }

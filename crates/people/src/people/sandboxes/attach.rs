@@ -13,7 +13,6 @@ use std::{
     io::Write,
     os::{fd::AsRawFd, unix::process::CommandExt},
     path::{Path, PathBuf},
-    process::Command,
     time::{Duration, Instant},
 };
 
@@ -120,7 +119,7 @@ struct Attach {
 
 impl Attach {
     fn spawn(program: &str, arguments: &[String]) -> Option<Self> {
-        let child = Command::new(program)
+        let child = vendetta_instance::command(program)
             .args(arguments)
             .env_remove(HANDOFF_ENV)
             .spawn()
@@ -158,7 +157,7 @@ fn installed() -> Option<PathBuf> {
 /// returns only when it could not.
 fn reexec(installed: &Path, attach: Option<&Attach>) -> std::io::Error {
     let mut arguments = std::env::args_os();
-    let mut command = Command::new(installed);
+    let mut command = vendetta_instance::command(installed);
     if let Some(first) = arguments.next() {
         command.arg0(first);
     }
@@ -179,7 +178,7 @@ pub fn run(name: &str, argv: &[String]) -> Result<()> {
     // Once an exec failed, this image stays: it tries no more.
     let mut replaceable = true;
     // What the image before this one handed over, if any.
-    let handoff = std::env::var(HANDOFF_ENV).ok();
+    let handoff = vendetta_instance::var(HANDOFF_ENV).ok();
     let mut waiting = handoff.as_deref() == Some(WAITING);
     let mut attach = handoff.as_deref().and_then(Attach::parse);
     loop {

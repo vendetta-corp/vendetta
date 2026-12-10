@@ -86,7 +86,7 @@ pub fn program(named: Option<&str>, names: &[&str]) -> PathBuf {
 fn expand(path: &str) -> Result<PathBuf> {
     match path.strip_prefix("~/") {
         Some(rest) => {
-            let home = std::env::var_os("HOME").context("No HOME")?;
+            let home = vendetta_instance::var_os("HOME").context("No HOME")?;
             Ok(PathBuf::from(home).join(rest))
         }
         None => Ok(PathBuf::from(path)),

@@ -18,7 +18,7 @@ struct Tick {
 fn limit() -> Option<Duration> {
     static LIMIT: OnceLock<Option<Duration>> = OnceLock::new();
     *LIMIT.get_or_init(|| {
-        std::env::var("VENDETTA_ROUTER_TRACE")
+        vendetta_instance::var("VENDETTA_ROUTER_TRACE")
             .ok()?
             .parse()
             .ok()

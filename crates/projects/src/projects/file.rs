@@ -1951,7 +1951,7 @@ prompt = "Review the pull request in the data."
         assert!(review.cron.is_none() && review.at.is_none());
         assert_eq!(review.tmux_session, "shop");
         // Its project's trust is all it needs; a file's own ids need approval.
-        let init = std::process::Command::new("git")
+        let init = vendetta_instance::command("git")
             .args(["init", "-q"])
             .current_dir(&folder)
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -2166,7 +2166,7 @@ manager = \"b\"",
         let (temp, folder) = folder();
         let dir = temp.path().join("state");
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = vendetta_instance::command("git")
                 .args([
                     "-c",
                     "init.defaultBranch=main",

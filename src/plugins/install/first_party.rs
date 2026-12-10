@@ -133,7 +133,7 @@ fn holds(condition: &str) -> bool {
         if read_record(&record_path()).is_ok_and(|record| record.release.is_some()) {
             return release_layer_shell();
         }
-        std::process::Command::new("pkg-config")
+        vendetta_instance::command("pkg-config")
             .args(["--exists", "gtk4", "gtk4-layer-shell-0"])
             .status()
             .is_ok_and(|status| status.success())
@@ -148,7 +148,7 @@ fn holds(condition: &str) -> bool {
 /// Whether this Linux runs a release's HUD, built on Fedora 43: GTK 4.20, gtk4-layer-shell
 /// 1.3, and glibc 2.42, or newer. Keep in step with install.sh's `release_layer_shell`.
 fn release_layer_shell() -> bool {
-    let libc = std::process::Command::new("getconf")
+    let libc = vendetta_instance::command("getconf")
         .arg("GNU_LIBC_VERSION")
         .output()
         .ok()
@@ -277,7 +277,7 @@ fn checkout(record: &InstallRecord, groups: &[Group]) -> Result<PathBuf> {
         .revision
         .clone()
         .ok_or_else(|| rerun("Vendetta was installed from a checkout with changes, so no commit to build plugins at was kept".into()))?;
-    let head = std::process::Command::new("git")
+    let head = vendetta_instance::command("git")
         .args(["-C"])
         .arg(&source)
         .args(["rev-parse", "HEAD"])
@@ -294,7 +294,7 @@ fn checkout(record: &InstallRecord, groups: &[Group]) -> Result<PathBuf> {
             &revision[..revision.len().min(12)]
         )));
     }
-    let clean = std::process::Command::new("git")
+    let clean = vendetta_instance::command("git")
         .arg("-C")
         .arg(&source)
         .args(["status", "--porcelain"])
@@ -423,7 +423,7 @@ fn download(kit: &Path, tag: &str, groups: &[Group], quiet: bool) -> Result<Path
                 .join(", ")
         );
     }
-    let output = std::process::Command::new("bash")
+    let output = vendetta_instance::command("bash")
         .arg("-c")
         .arg(r#"source ./install.sh; download_binaries "$@""#)
         .arg("download")
@@ -461,7 +461,7 @@ fn from_repository(source: &Path, name: &str) -> Option<PathBuf> {
 
 /// Where cargo put release builds for `source`, as `cargo metadata` says.
 fn release_folder(source: &Path) -> Result<PathBuf> {
-    let output = std::process::Command::new("cargo")
+    let output = vendetta_instance::command("cargo")
         .args(["metadata", "--format-version", "1", "--no-deps", "--locked"])
         .current_dir(source)
         .output()
@@ -561,10 +561,12 @@ pub fn to_remove(names: &[String]) -> Result<Vec<Group>> {
 
 /// Where install.sh puts the groups' data folders.
 fn data_folder() -> PathBuf {
-    std::env::var_os("XDG_DATA_HOME")
+    vendetta_instance::var_os("XDG_DATA_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+        .or_else(|| {
+            vendetta_instance::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+        })
         .unwrap_or_default()
         .join("vendetta")
 }

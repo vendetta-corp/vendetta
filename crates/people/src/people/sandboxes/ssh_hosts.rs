@@ -296,7 +296,7 @@ pub(crate) fn make_clone(runtime: &Runtime, sandbox: &Sandbox, origin: Option<&s
 
 /// Git in the owner's repository: trusted, never in a clone.
 fn owner_git(repo: &Path) -> Command {
-    let mut command = Command::new("git");
+    let mut command = vendetta_instance::command("git");
     command
         .arg("-C")
         .arg(repo)
@@ -390,7 +390,7 @@ pub fn sync(runtime: &Runtime, sandbox: &Sandbox) -> Result<()> {
             mounts.push(mount);
         }
         // Only the copied folders: the folders above them, `/` itself, stay as they are.
-        let mut tar = Command::new("tar");
+        let mut tar = vendetta_instance::command("tar");
         tar.arg("-c").arg("-C").arg(&stage).arg("--");
         tar.args(mounts.iter().map(|mount| mount.trim_start_matches('/')));
         let mut tar = tar

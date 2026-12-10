@@ -6,7 +6,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 use std::{
     collections::HashMap,
-    env, fmt,
+    fmt,
     io::BufReader,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
@@ -65,7 +65,7 @@ pub struct Client {
 impl Client {
     /// Connect to the socket named by `VENDETTA_CONTROL_SOCKET`.
     pub fn from_env(plugin: &str) -> Result<Self> {
-        let path = env::var_os(SOCKET_ENV)
+        let path = vendetta_instance::var_os(SOCKET_ENV)
             .map(PathBuf::from)
             .with_context(|| format!("{SOCKET_ENV} is not set"))?;
         Self::connect(&path, plugin)

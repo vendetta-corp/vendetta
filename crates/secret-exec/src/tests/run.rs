@@ -199,7 +199,7 @@ fn closed_output_stops_the_command_as_a_pipeline_would() {
 
 /// Runs one test of this binary alone in a new process, in `mode`.
 fn rerun(test: &str, mode: &str) -> Command {
-    let mut command = Command::new(env::current_exe().unwrap());
+    let mut command = vendetta_instance::command(env::current_exe().unwrap());
     command
         .args([test, "--exact", "--nocapture", "--test-threads=1"])
         .env(MODE, mode);
@@ -210,7 +210,7 @@ const MODE: &str = "VENDETTA_SECRET_EXEC_TEST_MODE";
 
 #[test]
 fn exit_with_ends_this_process_as_the_command_ended() {
-    match env::var(MODE).as_deref() {
+    match vendetta_instance::var(MODE).as_deref() {
         Ok("code") => exit_with(ExitStatus::from_raw(7 << 8)),
         Ok("signal") => exit_with(ExitStatus::from_raw(libc::SIGTERM)),
         _ => {}
@@ -229,7 +229,7 @@ fn exit_with_ends_this_process_as_the_command_ended() {
 
 #[test]
 fn a_signal_another_process_sends_reaches_the_command() {
-    if env::var(MODE).as_deref() == Ok("forward") {
+    if vendetta_instance::var(MODE).as_deref() == Ok("forward") {
         let status = sh(r#"trap 'echo stopping; exit 42' TERM; echo ready
             while :; do sleep 0.05; done"#)
         .run()
@@ -347,7 +347,7 @@ fn capture_keeps_the_start_of_a_long_stderr() {
 
 #[test]
 fn run_protects_this_process_and_gives_the_command_its_core_limit() {
-    if env::var(MODE).as_deref() == Ok("protect") {
+    if vendetta_instance::var(MODE).as_deref() == Ok("protect") {
         // Reported by the exit code alone.
         let mut limit = libc::rlimit {
             rlim_cur: 0,
@@ -359,7 +359,7 @@ fn run_protects_this_process_and_gives_the_command_its_core_limit() {
             limit.rlim_cur = limit.rlim_max;
             libc::setrlimit(libc::RLIMIT_CORE, &limit);
         }
-        let plain = Command::new("sh")
+        let plain = vendetta_instance::command("sh")
             .args(["-c", "ulimit -c"])
             .output()
             .unwrap();

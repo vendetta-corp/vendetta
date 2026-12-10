@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 const UNIT: &str = "vendetta-coordinator.service";
@@ -83,7 +83,7 @@ fn start() -> Result<Option<String>> {
     if cfg!(target_os = "macos") {
         return launchd().map(Some);
     }
-    let user_manager = Command::new("systemctl")
+    let user_manager = vendetta_instance::command("systemctl")
         .args(["--user", "show-environment"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -112,14 +112,14 @@ fn launchd() -> Result<String> {
         .join("Library/LaunchAgents")
         .join(format!("{LABEL}.plist"));
     let binary = crate::update::layout::Layout::new()?.bin.join("vendetta");
-    let path = std::env::var("PATH").unwrap_or_default();
+    let path = vendetta_instance::var("PATH").unwrap_or_default();
     place(&plist, &render_plist(&binary.to_string_lossy(), &path))?;
     // SAFETY: getuid has no preconditions.
     let domain = format!("gui/{}", unsafe { libc::getuid() });
     let service = format!("{domain}/{LABEL}");
     // The agent is placed disabled; enabling it lasts across logins.
     run("launchctl", &["enable", &service])?;
-    let _ = Command::new("launchctl")
+    let _ = vendetta_instance::command("launchctl")
         .args(["bootout", &service])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -165,7 +165,7 @@ fn config_home() -> Result<PathBuf> {
 }
 
 fn run(program: &str, args: &[&str]) -> Result<()> {
-    let status = Command::new(program)
+    let status = vendetta_instance::command(program)
         .args(args)
         .stdin(Stdio::null())
         .status()

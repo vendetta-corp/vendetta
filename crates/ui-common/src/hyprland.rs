@@ -24,7 +24,7 @@ static INSTANCE: Mutex<Option<PathBuf>> = Mutex::new(None);
 fn resolve() -> Result<PathBuf> {
     let hypr = instances()?;
     let socket = |instance: &PathBuf| instance.join(".socket.sock");
-    if let Some(signature) = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE") {
+    if let Some(signature) = vendetta_instance::var_os("HYPRLAND_INSTANCE_SIGNATURE") {
         let named = hypr.join(signature);
         if UnixStream::connect(socket(&named)).is_ok() {
             return Ok(socket(&named));
@@ -35,7 +35,7 @@ fn resolve() -> Result<PathBuf> {
         .filter_map(|entry| Some(entry.ok()?.path()))
         .filter(|instance| UnixStream::connect(socket(instance)).is_ok())
         .collect();
-    let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
+    let display = vendetta_instance::var("WAYLAND_DISPLAY").unwrap_or_default();
     // hyprland.lock: the compositor's pid, then its Wayland display.
     let serving: Vec<&PathBuf> = live
         .iter()
@@ -56,7 +56,7 @@ fn resolve() -> Result<PathBuf> {
 
 /// Where Hyprland keeps its instances.
 fn instances() -> Result<PathBuf> {
-    Ok(std::env::var_os("XDG_RUNTIME_DIR")
+    Ok(vendetta_instance::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .context("XDG_RUNTIME_DIR is not set")?
         .join("hypr"))

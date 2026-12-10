@@ -952,7 +952,7 @@ mod tests {
             "/../../web/mock/fixtures/workflows-page.json"
         );
         let built = serde_json::to_string_pretty(&page(&sample())).unwrap() + "\n";
-        if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        if vendetta_instance::var_os("UPDATE_FIXTURES").is_some() {
             std::fs::write(path, &built).unwrap();
         }
         assert_eq!(
