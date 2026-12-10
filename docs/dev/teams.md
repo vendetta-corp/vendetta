@@ -118,9 +118,8 @@ Teams are checked in process, on the gate, by `world::teams` (`cargo nextest run
 world::`): an owned worker and tmux server launch, brief, assign, release, mute, and delete
 fixture agents, nested teams too. `python3 tests/teams.py` (nightly) drives the same through
 the `vendetta agent` CLI, and `python3 tests/tmux_teams.py` which checks the chooser nests, absorbs, and releases them.
-Changes to how an agent joins its team at creation also run `python3 tests/team_create.py`,
-which watches `agents` and `teams` events and listings from each create to the agent's
-first idle, with the team change held back (`VENDETTA_TEST_JOIN_HOLD_MS`), and fails if
+`world::team_create` watches `agents` and `teams` events and listings from each create to the
+agent's first idle, with the team change held back (`VENDETTA_TEST_JOIN_HOLD_MS`), and fails if
 the agent ever lists without its manager or unmuted.
 Mute and manager relay changes also run `python3 tests/team_relay.py`, which has fixture
 members finish, ask, wait on approval, and exit, and checks their managers' notices and the

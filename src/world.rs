@@ -15,6 +15,7 @@ use vendetta_agents::agents::owner::{Gate, Owner};
 
 mod auto_delete;
 mod ephemeral;
+mod team_create;
 mod teams;
 mod tests;
 
