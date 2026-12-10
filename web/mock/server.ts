@@ -1,12 +1,13 @@
 // A scripted app endpoint that speaks docs/app-protocol.md, for developing and
 // testing the web client without touching real agents.
-//   bun mock/server.ts [--port 8797]
+//   bun mock/server.ts [--port 8797]  (--port 0: any free port, named in the first line it prints)
 // Pair with code MOCKMOCKMOCKMOCKMOCK, or reuse token "mock-token".
 // MOCK_DEMO=1 replaces the test fixtures with the demo world in the README's
 // screenshots; add MOCK_QUIET=1 so its running agents keep running.
 // MOCK_SHARING=1 (or GET /sharing?on) adds people and shares (mock/sharing.ts).
 
-const port = Number(process.argv[process.argv.indexOf("--port") + 1]) || 8797;
+const portArg = process.argv.indexOf("--port");
+const port = portArg >= 0 ? Number(process.argv[portArg + 1]) : 8797;
 const TOKEN = "mock-token";
 const CODE = "MOCKMOCKMOCKMOCKMOCK";
 
@@ -197,7 +198,7 @@ if (process.env.MOCK_WORLD) {
   resetProjects(groups.filter((g) => g.name !== "Chats").map((g) => ({ name: g.name, cwd: `/home/me/projects/${g.name}` })));
 }
 
-Bun.serve({
+const served = Bun.serve({
   port,
   hostname: "127.0.0.1",
   fetch(request, server) {
@@ -822,7 +823,7 @@ if (!process.env.MOCK_QUIET) setTimeout(() => {
   setState("t1", "idle");
 }, 45_000);
 
-console.log(`mock app endpoint on ws://127.0.0.1:${port}/v1 (pair code ${CODE})`);
+console.log(`mock app endpoint on ws://127.0.0.1:${served.port}/v1 (pair code ${CODE})`);
 
 /** A long Markdown reply, as a manager's report: headings, a list, inline code, a code block, and a quote. */
 function longReply(n: number) {

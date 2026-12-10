@@ -88,5 +88,12 @@ export default defineConfig({
       !file.endsWith(".wasm") && !file.endsWith(".woff2") && !file.endsWith(".worklet.js") && content.length < 100_000,
   },
   // The module cache keeps a test's old glob, which would skip new server fixtures.
-  test: { include: ["src/**/*.test.ts"], fsModuleCache: false },
+  // `*.test.ts` runs in Node; `*.test.tsx` renders the app in happy-dom against a mock endpoint of its own (src/test/dom.ts).
+  test: {
+    fsModuleCache: false,
+    projects: [
+      { extends: true, test: { name: "unit", include: ["src/**/*.test.ts"] } },
+      { extends: true, test: { name: "dom", include: ["src/**/*.test.tsx"], environment: "happy-dom", setupFiles: ["src/test/dom.ts"], testTimeout: 20_000 } },
+    ],
+  },
 });

@@ -43,7 +43,7 @@ const EVERYTHING = [
   /^crates\/(kit|app-wire)\//,
 ];
 // What no spec runs.
-const NOTHING = [/^web\/src\/.*\.test\.ts$/, /^web\/src\/test\//, /^web\/scripts\/(live|shots)\.ts$/, /^web\/\.hallmark\//, /(^|\/)\.gitignore$/, /\.md$/];
+const NOTHING = [/^web\/src\/.*\.test\.tsx?$/, /^web\/src\/test\//, /^web\/scripts\/(live|shots)\.ts$/, /^web\/\.hallmark\//, /(^|\/)\.gitignore$/, /\.md$/];
 
 function git(...args: string[]): string {
   return execFileSync("git", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
