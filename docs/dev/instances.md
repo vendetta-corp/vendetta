@@ -32,5 +32,12 @@ the same way, on a loopback port of its own; `Worker::join(&coordinator, name)` 
 through an invite as `vendetta coordinator join` does and waits until it is linked. A
 coordinator's `serve::stop` ends its instance's main loop; `run` alone takes signals and
 exits on a panic.
+`world::sandbox::Host::start(name, projects, toml)` is a worker whose `[sandboxes] runtime`
+is `world`, an in-process provisioner (`vendetta_provision::install`): a container is a
+`Worker` in the sandbox's environment, its home the container's folder with its volumes
+linked in, and its reporter `report::serve` on a socket pair, served by that worker as its
+reporter's. `create(name)` makes one as `vendetta sandbox create` does; `inside(name)` is its
+worker. The clone and inbox are the same folders on both sides; other mounts, images, limits,
+and tmux in the image are not modelled.
 The worker side's statics are `instance_local!`, so a process's workers share only process
 facts (boot, namespace), install-once code tables, static data, and signal handling.

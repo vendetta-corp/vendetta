@@ -23,6 +23,7 @@ mod owner_agents;
 mod plain_terminal;
 mod project_file;
 mod project_file_idle;
+pub(crate) mod sandbox;
 mod team_create;
 mod teams;
 mod tests;

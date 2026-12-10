@@ -89,7 +89,22 @@ pub enum FromSandbox {
     },
 }
 
-type Out = Arc<Mutex<std::io::Stdout>>;
+type Out = Arc<Mutex<Box<dyn Write + Send>>>;
+
+/// How a reporter reaches its worker: its control socket's path, or a
+/// connection the worker in this process serves as its reporter's.
+type Connect = Box<dyn Fn() -> std::io::Result<UnixStream> + Send + Sync>;
+
+vendetta_instance::instance_local! {
+    /// The worker of this process's connections for a reporter here, which
+    /// only a test runs in the worker's process.
+    static HERE: Mutex<Option<Arc<Connect>>> = Mutex::new(None);
+}
+
+/// Has a reporter in this instance reach its worker through `connect`.
+pub fn serve_here(connect: Connect) {
+    *HERE.lock().unwrap() = Some(Arc::new(connect));
+}
 
 fn send(out: &Out, line: &[u8]) {
     let mut out = out.lock().unwrap();
@@ -188,19 +203,32 @@ pub fn run() -> Result<()> {
     unsafe {
         libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0)
     };
+    serve(std::io::stdin().lock(), Box::new(std::io::stdout()))?;
+    // The host is gone: end every connection with this process.
+    std::process::exit(0);
+}
+
+/// The reporter on `input` and `output`, until the host ends `input`.
+pub fn serve(input: impl std::io::Read, output: Box<dyn Write + Send>) -> Result<()> {
     let sandbox =
         vendetta_instance::var(INSIDE_ENV).context("sandbox-report runs only in a sandbox")?;
-    let socket = vendetta_protocol::socket_path()?;
+    let connect: Arc<Connect> = match HERE.lock().unwrap().clone() {
+        Some(connect) => connect,
+        None => {
+            let socket = vendetta_protocol::socket_path()?;
+            Arc::new(Box::new(move || UnixStream::connect(&socket)))
+        }
+    };
     // The worker may still be starting.
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while UnixStream::connect(&socket).is_err() {
+    while connect().is_err() {
         ensure!(
             std::time::Instant::now() < deadline,
             "The sandbox's worker is not up"
         );
         std::thread::sleep(Duration::from_millis(100));
     }
-    let out: Out = Arc::new(Mutex::new(std::io::stdout()));
+    let out: Out = Arc::new(Mutex::new(output));
     send_up(
         &out,
         &Up::Other(FromSandbox::Hello(Hello {
@@ -229,11 +257,13 @@ pub fn run() -> Result<()> {
         streams: Mutex::default(),
         numbers: Channels::new(Side::Listener),
     });
-    let mut input = BufReader::new(std::io::stdin().lock());
+    let mut input = BufReader::new(input);
     loop {
         let Some(line) = read_line(&mut input)? else {
-            // The host is gone: end every connection with this process.
-            std::process::exit(0);
+            for (_, stream) in channels.streams.lock().unwrap().drain() {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+            return Ok(());
         };
         match Down::parse(&line).context(
             "Invalid link line: the host runs another Vendetta; run vendetta sandbox update-all there",
@@ -250,7 +280,7 @@ pub fn run() -> Result<()> {
                     );
                     continue;
                 }
-                match UnixStream::connect(&socket) {
+                match connect() {
                     Ok(stream) => {
                         let reader = stream.try_clone()?;
                         streams.insert(c, stream);

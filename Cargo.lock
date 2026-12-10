@@ -4117,6 +4117,7 @@ dependencies = [
  "vendetta-plugins",
  "vendetta-projects",
  "vendetta-protocol",
+ "vendetta-provision",
  "vendetta-scheduler",
  "vendetta-secrets",
  "vendetta-terminal",

@@ -22,6 +22,29 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// A provisioner a test runs in its own process, found by [`Driver::find`]
+/// before any program: each call is a function call, and the reporter's
+/// command a stream.
+pub trait InProcess: Provisioner + Send + Sync {
+    /// The process an `ExecCommand` would start, its stdin and stdout one stream.
+    fn stream(&self, request: Request) -> Result<std::os::unix::net::UnixStream>;
+}
+
+/// The in-process provisioners: installed by tests, never removed.
+static IN_PROCESS: std::sync::Mutex<BTreeMap<String, std::sync::Arc<dyn InProcess>>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// What [`Driver::path`] is for an in-process provisioner: no program's.
+const IN_PROCESS_PREFIX: &str = "in-process:";
+
+/// Makes `provisioner` runtime `name`'s in this process.
+pub fn install(name: &str, provisioner: std::sync::Arc<dyn InProcess>) {
+    IN_PROCESS
+        .lock()
+        .unwrap()
+        .insert(name.to_owned(), provisioner);
+}
+
 /// A provisioner's program for runtime `name`.
 pub fn program_name(name: &str) -> String {
     format!("vendetta-provision-{name}")
@@ -433,6 +456,15 @@ impl Driver {
     /// The provisioner `name`, beside `beside` (the core's own executable's
     /// folder) or on `PATH`.
     pub fn find(name: &str, beside: Option<&Path>, program: Option<PathBuf>) -> Result<Self> {
+        if IN_PROCESS.lock().unwrap().contains_key(name) {
+            return Ok(Self {
+                name: name.to_owned(),
+                path: format!("{IN_PROCESS_PREFIX}{name}").into(),
+                program,
+                env: Vec::new(),
+                settings: None,
+            });
+        }
         let file = program_name(name);
         let path = beside
             .map(|folder| folder.join(&file))
@@ -446,6 +478,18 @@ impl Driver {
             env: Vec::new(),
             settings: None,
         })
+    }
+
+    /// The in-process provisioner this driver runs, if it is one.
+    fn in_process(&self) -> Option<std::sync::Arc<dyn InProcess>> {
+        let name = self.path.to_str()?.strip_prefix(IN_PROCESS_PREFIX)?;
+        IN_PROCESS.lock().unwrap().get(name).cloned()
+    }
+
+    /// An `ExecCommand`'s process as one stream, from an in-process
+    /// provisioner; `None` from a program, whose command the caller runs.
+    pub fn stream(&self, request: Request) -> Option<Result<std::os::unix::net::UnixStream>> {
+        Some(self.in_process()?.stream(request))
     }
 
     /// `command`, with this driver's environment.
@@ -468,6 +512,12 @@ impl Driver {
             settings: self.settings.clone(),
             deadline_ms: deadline_ms(deadline),
         };
+        if let Some(provisioner) = self.in_process() {
+            return provisioner.call(call).and_then(|value| {
+                serde_json::from_value(value)
+                    .with_context(|| format!("{} {method}: unexpected answer", self.name))
+            });
+        }
         self.invoke("call", serde_json::to_string(&call)?, method, deadline)
     }
 
@@ -485,6 +535,12 @@ impl Driver {
             settings: self.settings.clone(),
             deadline_ms: deadline_ms(deadline),
         };
+        if let Some(provisioner) = self.in_process() {
+            return provisioner.host(call).and_then(|value| {
+                serde_json::from_value(value)
+                    .with_context(|| format!("{} {method}: unexpected answer", self.name))
+            });
+        }
         let mut command = vendetta_instance::command(&self.path);
         command.arg("host").arg(STDIN);
         let input = serde_json::to_vec(&call)?;

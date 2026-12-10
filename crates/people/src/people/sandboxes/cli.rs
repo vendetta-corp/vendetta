@@ -1086,9 +1086,23 @@ pub(crate) fn installed_exe() -> Result<PathBuf> {
     )
 }
 
+vendetta_instance::instance_local! {
+    /// A test's install, which has no build context: its images' hash.
+    static INSTALL_HASH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+}
+
+/// Judges this instance's images by `hash`, as its install's build context's:
+/// for a test, whose binary is no install.
+pub fn install_as(hash: &str) {
+    *INSTALL_HASH.lock().unwrap() = Some(hash.to_owned());
+}
+
 /// The hash of this install's build context for `target`, read again only
 /// when its binaries change: a worker asks on every listing.
 fn install_hash(target: Target) -> Result<String> {
+    if let Some(hash) = INSTALL_HASH.lock().unwrap().clone() {
+        return Ok(hash);
+    }
     /// Each binary's size and modification time, and the hash they made.
     type Cached = Option<(Vec<(u64, i64, i64)>, String)>;
     vendetta_instance::instance_local! {

@@ -36,6 +36,8 @@ const SOCKETS: Duration = Duration::from_millis(500);
 const REFRESH_CALL: Duration = Duration::from_secs(10);
 /// A linked sandbox's snapshot is read again this often when nothing said it changed.
 const REFRESH: Duration = Duration::from_secs(5);
+/// How often the supervisor reads its sandboxes' containers.
+const POLL: Duration = Duration::from_secs(2);
 /// Refreshes, and the events they publish, are at least this far apart.
 const REFRESH_GAP: Duration = Duration::from_millis(300);
 /// The most entries of a sandbox's listing the host keeps.
@@ -889,6 +891,11 @@ impl Link {
 /// The reporter, through the runtime's Engine API socket when it serves
 /// one (no CLI process per sandbox), else its `exec_command`.
 fn spawn(runtime: &Runtime, container: &str) -> Result<(Arc<Conn>, Reading)> {
+    if let Some(stream) = runtime.reporter_stream(container) {
+        let stream = stream?;
+        let (reading, writing) = (stream.try_clone()?, stream.try_clone()?);
+        return Ok(open(Carrier::Stream(stream), writing, Box::new(reading)));
+    }
     if let Some(socket) = runtime.engine_socket() {
         match super::engine::exec(
             &socket,
@@ -1427,7 +1434,7 @@ impl Links {
             if let Some(settings) = &settings {
                 self.poll(settings);
             }
-            thread::sleep(Duration::from_secs(2));
+            thread::sleep(vendetta_protocol::timer("SANDBOX_POLL", POLL));
         }
     }
 
