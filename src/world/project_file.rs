@@ -51,22 +51,22 @@ agent = "helper"
 prompt = "PING FROM FILE"
 "#;
 
-struct Shop {
-    world: World,
-    repo: PathBuf,
-    folder: String,
-    bystander: Agent,
+pub(super) struct Shop {
+    pub(super) world: World,
+    pub(super) repo: PathBuf,
+    pub(super) folder: String,
+    pub(super) bystander: Agent,
 }
 
 impl Shop {
     /// A world whose `shop` repository holds `file`, shown under its tmux
     /// session, a bystander agent elsewhere, and the reconciler running.
-    fn new(file: &str) -> Self {
+    pub(super) fn new(file: &str) -> Self {
         Self::starting_within(file, "8000")
     }
 
     /// As [`Self::new`], a start given up on after `startup_ms`.
-    fn starting_within(file: &str, startup_ms: &str) -> Self {
+    pub(super) fn starting_within(file: &str, startup_ms: &str) -> Self {
         // SAFETY: set before the world starts any thread of this test process.
         unsafe {
             std::env::set_var("VENDETTA_TEST_FAST_RESTARTS", "1");
@@ -77,6 +77,8 @@ impl Shop {
         let world = World::with_tmux();
         let home = world.dir.path().join("fixture-home");
         std::fs::create_dir_all(home.join("sessions/fixture")).unwrap();
+        // Its agents outlast any one test.
+        std::fs::write(world.dir.path().join("lifetime"), "300").unwrap();
         // SAFETY: as above; the world has started no thread yet.
         unsafe { std::env::set_var("FIXTURE_AGENT_DIR", &home) };
         world.configure("[master.start]\n[harnesses]\ndefault = \"fixture\"\n");
@@ -106,7 +108,7 @@ impl Shop {
         }
     }
 
-    fn files(&self) -> HashMap<String, Value> {
+    pub(super) fn files(&self) -> HashMap<String, Value> {
         self.world.call("project_files", json!({})).unwrap()["files"]
             .as_array()
             .unwrap()
@@ -115,12 +117,12 @@ impl Shop {
             .collect()
     }
 
-    fn ours(&self) -> Value {
+    pub(super) fn ours(&self) -> Value {
         self.files().remove(&self.folder).unwrap_or(Value::Null)
     }
 
     /// Each id's row, a managed one over an old superseded one.
-    fn states(&self) -> HashMap<String, Value> {
+    pub(super) fn states(&self) -> HashMap<String, Value> {
         let mut states: HashMap<String, Value> = HashMap::new();
         for agent in self.ours()["agents"].as_array().into_iter().flatten() {
             let id = agent["id"].as_str().unwrap().to_owned();
@@ -131,7 +133,7 @@ impl Shop {
         states
     }
 
-    fn state(&self, id: &str) -> String {
+    pub(super) fn state(&self, id: &str) -> String {
         self.states()
             .get(id)
             .and_then(|agent| agent["state"].as_str())
@@ -139,7 +141,7 @@ impl Shop {
             .to_owned()
     }
 
-    fn agents(&self) -> Vec<Value> {
+    pub(super) fn agents(&self) -> Vec<Value> {
         self.world.call("list_agents", json!({})).unwrap()["agents"]
             .as_array()
             .unwrap()
@@ -147,13 +149,13 @@ impl Shop {
     }
 
     /// The live agent declared as `id`, once it reports.
-    fn declared(&self, id: &str) -> Option<Value> {
+    pub(super) fn declared(&self, id: &str) -> Option<Value> {
         self.agents()
             .into_iter()
             .find(|agent| agent["declared"]["id"] == id && agent["session_id"] != "")
     }
 
-    fn wait_declared(&self, id: &str, what: &str, other_than: Option<u64>) -> Value {
+    pub(super) fn wait_declared(&self, id: &str, what: &str, other_than: Option<u64>) -> Value {
         let mut found = None;
         wait(what, || {
             found = self
@@ -165,7 +167,7 @@ impl Shop {
     }
 
     /// Every fixture start but the bystander's: its pid and arguments.
-    fn starts(&self) -> HashMap<u32, Vec<String>> {
+    pub(super) fn starts(&self) -> HashMap<u32, Vec<String>> {
         std::fs::read_dir(self.world.dir.path())
             .unwrap()
             .flatten()
@@ -180,7 +182,7 @@ impl Shop {
     }
 
     /// What the agent of process `pid` was typed.
-    fn typed(&self, pid: &Value) -> String {
+    pub(super) fn typed(&self, pid: &Value) -> String {
         std::fs::read_to_string(
             self.world
                 .dir
@@ -194,7 +196,7 @@ impl Shop {
         .join("\n")
     }
 
-    fn file_schedules(&self) -> HashMap<String, Value> {
+    pub(super) fn file_schedules(&self) -> HashMap<String, Value> {
         self.world.call("list_schedules", json!({})).unwrap()["schedules"]
             .as_array()
             .unwrap()
@@ -207,34 +209,37 @@ impl Shop {
             .collect()
     }
 
-    fn write(&self, text: &str) {
+    pub(super) fn write(&self, text: &str) {
         commit(&self.repo, "vendetta.toml", text);
     }
 
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         std::fs::read_to_string(self.repo.join("vendetta.toml")).unwrap()
     }
 
     /// Returns once the reconciler has read the file in two more passes, so
     /// whatever a pass would have started or synced, it has. With `backoff`,
     /// both begin that long after now: past the restart pacing.
-    fn passes(&self, backoff: Option<std::time::Duration>) {
+    pub(super) fn passes(&self, backoff: Option<std::time::Duration>) {
         if let Some(backoff) = backoff {
             std::thread::sleep(backoff);
         }
+        use sha2::Digest;
+        let read = |text: &str| {
+            let hash = format!("{:x}", sha2::Sha256::digest(text.as_bytes()));
+            move |shop: &Self| shop.ours()["hash"] == hash.as_str()
+        };
         let text = self.text();
-        let before = self.ours()["hash"].clone();
-        self.write(&format!("{text}\n# a later pass\n"));
-        wait("the reconciler reads the file again", || {
-            self.ours()["hash"] != before
-        });
+        let later = format!("{text}\n# a later pass\n");
+        self.write(&later);
+        let again = read(&later);
+        wait("the reconciler reads the file again", || again(self));
         self.write(&text);
-        wait("the reconciler reads the file back", || {
-            self.ours()["hash"] == before
-        });
+        let back = read(&text);
+        wait("the reconciler reads the file back", || back(self));
     }
 
-    fn trust(&self) {
+    pub(super) fn trust(&self) {
         let hash = self.ours()["hash"].clone();
         self.world
             .call(
@@ -244,7 +249,7 @@ impl Shop {
             .unwrap();
     }
 
-    fn approve(&self, kind: &str, id: &str) -> anyhow::Result<Value> {
+    pub(super) fn approve(&self, kind: &str, id: &str) -> anyhow::Result<Value> {
         self.world.call(
             "approve_project_item",
             json!({"folder": self.folder, "kind": kind, "id": id, "hash": self.ours()["hash"]}),
@@ -252,7 +257,12 @@ impl Shop {
     }
 
     /// The bystander calls `method` with the listing id of conversation `key`.
-    fn as_bystander(&self, method: &str, mut arguments: Value, key: &str) -> anyhow::Result<Value> {
+    pub(super) fn as_bystander(
+        &self,
+        method: &str,
+        mut arguments: Value,
+        key: &str,
+    ) -> anyhow::Result<Value> {
         let (listing, entries) = if method == "resume_agent" {
             ("list_history", "entries")
         } else {
@@ -274,11 +284,11 @@ impl Shop {
     }
 
     /// A shop whose one declared agent, `helper`, the owner trusted, running.
-    fn helper() -> (Self, Value) {
+    pub(super) fn helper() -> (Self, Value) {
         Self::helper_within("8000")
     }
 
-    fn helper_within(startup_ms: &str) -> (Self, Value) {
+    pub(super) fn helper_within(startup_ms: &str) -> (Self, Value) {
         let shop = Self::starting_within(HELPER, startup_ms);
         wait("the project file", || shop.ours()["state"] == "untrusted");
         shop.trust();
@@ -295,7 +305,7 @@ fn error(result: anyhow::Result<Value>) -> String {
     format!("{:#}", result.expect_err("refused"))
 }
 
-fn kill(agent: &Value) {
+pub(super) fn kill(agent: &Value) {
     let pid = agent["pid"].as_u64().unwrap() as i32;
     // SAFETY: the pid is a fixture agent this test started.
     unsafe { libc::kill(pid, libc::SIGKILL) };

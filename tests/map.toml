@@ -537,10 +537,10 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/project_file_idle.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/projects/src/projects/file.rs", "crates/projects/src/projects/reconcile.rs", "src/control/methods.rs", "src/control/methods/launch.rs", "crates/projects/src/scheduling/dispatch.rs", "crates/agents/src/agents/relay.rs", "crates/base/src/settings/teams.rs", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs", "crates/agents/src/agents/bindings.rs"]
 before = ["itest"]
-note = "Declared agents that stop while idle, and what starts them again."
+note = "What world::project_file_idle cannot: `project status` naming an idle-stopped agent, and a manager stopped once its team is idle that its member's question starts again, its team update given once (the worker's relay); with the rest of the flow through the worker binary on an owned tmux server."
 
 [[test]]
 run = "python3 tests/tmux_project_file.py"

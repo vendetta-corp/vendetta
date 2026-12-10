@@ -22,6 +22,7 @@ mod held_restart;
 mod owner_agents;
 mod plain_terminal;
 mod project_file;
+mod project_file_idle;
 mod team_create;
 mod teams;
 mod tests;
@@ -535,7 +536,12 @@ impl World {
     /// Changes `agent`'s status record, as its hooks would: `changes`
     /// merged in, `updated_ms` now unless it names one.
     pub(crate) fn status(&self, agent: &Agent, changes: Value) {
-        let path = vendetta_agents::agents::hooks::directory().join(format!("{}.json", agent.pid));
+        self.status_of(agent.pid, changes);
+    }
+
+    /// As [`Self::status`], for the agent of process `pid`.
+    pub(crate) fn status_of(&self, pid: u32, changes: Value) {
+        let path = vendetta_agents::agents::hooks::directory().join(format!("{pid}.json"));
         let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         record["updated_ms"] = json!(chrono::Utc::now().timestamp_millis());
         record
@@ -796,7 +802,7 @@ pub(crate) fn agent_main() {
     }
     let status = hooks.join(format!("{pid}.json"));
     std::fs::write(status.with_extension("tmp"), record.to_string()).unwrap();
-    std::fs::rename(status.with_extension("tmp"), status).unwrap();
+    std::fs::rename(status.with_extension("tmp"), &status).unwrap();
     // With `crash`, a resume exits once the worker records its start: a quick
     // exit, not a start that never showed.
     if resumed.is_some() && dir.join("crash").exists() {
@@ -810,8 +816,13 @@ pub(crate) fn agent_main() {
         }
         std::process::exit(1);
     }
-    vendetta_instance::spawn(|| {
-        std::thread::sleep(std::time::Duration::from_secs(60));
+    // It ends after a minute, or the seconds the test's `lifetime` names.
+    let lifetime = std::fs::read_to_string(dir.join("lifetime"))
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+        .unwrap_or(60);
+    vendetta_instance::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(lifetime));
         std::process::exit(0);
     });
     for stream in listener.incoming() {
@@ -842,6 +853,19 @@ pub(crate) fn agent_main() {
                     .open(&log)
                     .unwrap();
                 writeln!(file, "{}", request["text"]).unwrap();
+                // It works on a text naming the test's `busy` cue, as an
+                // agent works on its brief.
+                let text = request["text"].as_str().unwrap_or_default();
+                if std::fs::read_to_string(dir.join("busy"))
+                    .is_ok_and(|cue| !cue.is_empty() && text.contains(&cue))
+                {
+                    let mut working = record.clone();
+                    working["state"] = json!("running");
+                    working["detail"] = json!("Briefed");
+                    working["updated_ms"] = json!(chrono::Utc::now().timestamp_millis());
+                    std::fs::write(status.with_extension("tmp"), working.to_string()).unwrap();
+                    std::fs::rename(status.with_extension("tmp"), &status).unwrap();
+                }
                 if op == "image" {
                     let mut photos = std::fs::OpenOptions::new()
                         .create(true)
