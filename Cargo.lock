@@ -4639,6 +4639,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-instance"
+version = "0.1.0"
+
+[[package]]
 name = "vendetta-kit"
 version = "0.1.0"
 dependencies = [
@@ -4816,6 +4820,7 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "vendetta-app-wire",
  "vendetta-credentials",
+ "vendetta-instance",
  "vendetta-schedule",
 ]
 

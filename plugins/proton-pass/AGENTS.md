@@ -42,6 +42,8 @@ owner's guide is docs/plugins.md, "Proton Pass".
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `cargo test -p vendetta-proton-pass` (every method and error against the fake);
 `python3 tests/proton_pass_e2e.py` (an owned worker supervises it; it declares the service for
 the worker alone, runs nothing until asked, and serves the worker's secret methods).

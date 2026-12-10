@@ -152,6 +152,8 @@ The page, item pages, and how each client draws them: [Forges: pages](forges-pag
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `cargo test -p vendetta-forge -p vendetta-forges` (in the workspace run). `tests/forges.py`:
 an owned worker, the real plugin, and a loopback stand-in per forge's API (`FORGES`, one
 `StandIn` subclass each): items on the page with their project, the token and User-Agent

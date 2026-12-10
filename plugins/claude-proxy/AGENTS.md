@@ -108,6 +108,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 Claude proxy changes also run `python3 tests/claude_proxy.py`, which has an owned worker supervise
 the real plugin on synthetic credentials, a stand-in `claude`, and a loopback stand-in API: the
 allow list, the token swap, real Claude in socket mode with the Mod in its own network

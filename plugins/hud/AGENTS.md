@@ -31,6 +31,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 Hyprland HUD changes also run `python3 tests/hyprland_panels.py` in a Hyprland
 session: an owned worker supervises the HUD with fixture agents, a scripted hub,
 and a scripted plugin reporting a dictation, and the test reads each card's layer

@@ -76,6 +76,8 @@ These rules are the owner's (2026-11-29): change them only when asked.
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `python3 tests/coordinator_proxies.py`: an owned coordinator with the real proxies on a
 synthetic Claude login and git token, stand-in API and git host, and an owned worker with
 proxy tables of its own on other logins: alone it runs them, joined they stand by; its

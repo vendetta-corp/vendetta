@@ -64,6 +64,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 Terminal changes also run `python3 tests/no_tmux.py`, a worker on a host with no tmux,
 whose folder for its socket has never existed.
 

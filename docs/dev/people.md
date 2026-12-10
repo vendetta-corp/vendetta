@@ -122,4 +122,6 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 Which integration test each change here runs, and what each checks: [people-tests.md](people-tests.md).

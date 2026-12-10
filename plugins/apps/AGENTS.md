@@ -32,7 +32,9 @@ decisions: `docs/dev/plans/marketplace.md`; the pages it publishes are plugin pa
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `cargo nextest run -p vendetta-apps`: `src/plugin_tests.rs` runs the plugin against a
 stand-in worker (commands, pages, sources, review). Page changes also the web's `e2e/apps.spec.ts`, and
-`python3 tests/apps_device.py` (real OMP, real tier): the pages and an app in use through messaging,
+`python3 tests/apps_device.py` (real OMP, Deploy): the pages and an app in use through messaging,
 as a paired device sees them.

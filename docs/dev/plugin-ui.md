@@ -162,6 +162,8 @@ device, and who does what between the plugin, the worker, messaging, and the app
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 Changes here run `cargo test -p vendetta-kit ui::`, the worker's `plugin_ui`,
 `plugin_calls`, and `connections` tests, `cargo test -p vendetta-claude-proxy people`,
 `python3 tests/providers.py`, `python3 tests/github.py`, `cargo test -p vendetta-dashboard`, `cargo test -p vendetta-diff`, `cargo test -p vendetta-apps` (each runs its plugin against a stand-in worker),

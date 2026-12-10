@@ -9,6 +9,7 @@ license = "AGPL-3.0-only"
 anyhow.workspace = true
 libc.workspace = true
 vendetta-credentials = { path = "../credentials" }
+vendetta-instance = { path = "../instance" }
 vendetta-app-wire = { path = "../app-wire" }
 vendetta-schedule = { path = "../schedule" }
 serde.workspace = true

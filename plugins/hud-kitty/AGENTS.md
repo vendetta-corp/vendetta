@@ -29,4 +29,6 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 Kitty HUD changes also run `python3 tests/tmux_hud_kitty.py`.

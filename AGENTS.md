@@ -37,8 +37,8 @@ Each area's file holds its rules, file notes, and tests.
 | `plugins/tools`, `tools` | `plugins/tools/AGENTS.md` |
 | `plugins/git-proxy`, `git_proxy`, `crates/git-proxy` | `plugins/git-proxy/AGENTS.md` |
 | `plugins/tailscale`, `people::tailnet` | `plugins/tailscale/AGENTS.md` |
-| `plugins/proton-pass` | `plugins/proton-pass/AGENTS.md` |
-| `plugins/{harness-{agy,opencode,codex,omp},scopes}` | that plugin's `AGENTS.md` |
+| `plugins/{proton-pass,harness-{agy,opencode,codex,omp},scopes}` | that plugin's `AGENTS.md` |
+| `crates/instance`, `instance_local!` statics | `docs/dev/instances.md` |
 | the chooser: `apps/tui`, `chooser` | `docs/dev/chooser.md`, `docs/dev/chooser-start.md` |
 | the chooser's secret requests and Settings tab: `apps/tui/src/secrets_ui.rs`, `apps/tui/src/plugin_page/controls.rs` | `docs/dev/chooser.md` and `docs/dev/chooser-secrets.md` |
 | agents: `agents`, `control::methods`, `projects`, schedules (`crates/scheduler`, `scheduling`), webhooks | `docs/dev/agents.md` |
@@ -92,17 +92,15 @@ Each area's file holds its rules, file notes, and tests.
 - **While working:** test only what you touch: `cargo check -p CRATE`,
   `cargo nextest run -p CRATE NAME`, and the integration test you change, through
   `tests/slot --integration python3 tests/X.py`.
-- **Before you report or merge:** `python3 tests/run.py --changed main --run`, once: the gate.
-  A failure that passes on its one rerun alone is a flake to report. Team members skip it;
-  their manager runs it after merging.
-- Deploy runs `--tier real` once a round; nightly `--tier nightly`. Never for one change.
-
-Rust changes need `cargo fmt --all --check`, `tests/rust-tests`, and
-`cargo clippy --workspace --all-targets --locked -- -D warnings`. Extension changes:
-`bun install --frozen-lockfile --ignore-scripts`, then `bun test tests/omp.test.ts tests/opencode.test.ts`.
+- **Before you report or merge:** `python3 tests/run.py --changed main --run`, once: the gate,
+  about a minute: rustfmt, clippy and nextest on the changed packages and their direct
+  dependents, web tsc and related unit tests ([gate.md](docs/dev/gate.md)). A failure that
+  passes on its one rerun alone is a flake to report.
+- Deploy runs `--tier deploy` once a round: integration tests, web e2e, the whole workspace;
+  nightly `--tier nightly`. Never for one change.
 
 Run every build and test through `tests/slot` (shared, low-priority, capped slots); an integration test
-there gets its own XDG folders and fails if it leaves files in the real runtime folder. A new test gets a map entry and `tier` (Podman, KVM, isim never `gate`), marked
+there gets its own XDG folders and fails if it leaves files in the real runtime folder. A new test gets a map entry and `tier` (`deploy` if it builds `itest` or starts a worker, browser, container, or VM), marked
 `exclusive` if it holds the desktop, a fixed port, the container runtime, or timing, `dirs = "real"` if it runs rootless Podman, and
 waits on events and `VENDETTA_TEST_<NAME>_MS` timers, never fixed sleeps.
 

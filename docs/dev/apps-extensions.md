@@ -30,6 +30,8 @@ the area's rules; the contract is docs/app-protocol.md, Home Screen pins).
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 Server: `cargo nextest run -p vendetta-app home_pins page_meta pin_s_manifest` and
 `python3 tests/app_transport.py`. iOS: `ios/scripts/kit-test.sh`, `ios/scripts/isim-home-pins.sh`
 (isim draws no widgets: the widget is checked by its data tests and a signed build). Web:

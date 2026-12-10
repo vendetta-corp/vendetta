@@ -20,5 +20,7 @@ from executables alone.
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 Restart changes also run `python3 tests/claude_restart.py` (real Claude on synthetic
 loopback model traffic, owned worker), and for `replaced`, `python3 tests/omp_reload.py`.

@@ -61,6 +61,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `cargo nextest run -p vendetta-harness-agy`: conformance, the hook mapping and answers, the
 plugin and trust writes, transcripts, the screen reader, usage. Live, with the real `agy`:
 `python3 tests/agy_live.py` (hooks laid out in its own workspace's `.agents/`, an owned worker).

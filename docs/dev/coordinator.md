@@ -156,6 +156,8 @@ more at once than the sockets hold.
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `python3 tests/coordinator.py` (owned coordinator and workers; `VENDETTA_TEST_COORDINATOR_POLL_MS`).
 `python3 tests/coordinator_setup.py`: `coordinator setup` on owned config with a stand-in
 `systemctl`: the config it writes runs a coordinator, the refusal without `--force`.

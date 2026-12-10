@@ -64,6 +64,8 @@ These rules are the owner's (2026-11-28): change them only when asked.
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 `python3 tests/coordinator_schedules.py`: two owned workers with schedulers and a stand-in
 `omp`: a placed schedule fires once on its worker, the coordinator bounced too; a
 non-target's claim is refused; a project schedule with no place runs on the Master's

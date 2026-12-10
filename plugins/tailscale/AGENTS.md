@@ -24,6 +24,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 Tailscale plugin changes also run `python3 tests/tailscale.py`, which has an owned worker
 supervise the real plugin on stand-in `tailscale` and `curl` (`tests/stand_in_instances.py`)
 with `vendetta instance` and stand-in `systemctl`: the admin's port taken over and other entries kept,

@@ -35,6 +35,8 @@ watch and `page_state`; `ios/scripts/isim-apps.sh` drives them in isim.
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 App transport, media, jobs, sandbox, resume, and mute changes also run their integration
 tests: [Apps: transport tests](apps-transport-tests.md).
 On a Mac, `cargo test` runs every test in one process: a test's switch (a stand-in

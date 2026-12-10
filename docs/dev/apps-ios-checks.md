@@ -15,7 +15,7 @@ links the app, the extensions, and the test bundle; `--isim` then runs VendettaT
 runs only that. A test that crashes runs once more, its first log kept as `.log.crash`: isim's
 runtime now and then segfaults one that passes. Both builds are incremental: the arm64 one keeps an object a source under
 `target/ios-linux/obj`, and isim's runs through `scripts/isim-incremental.py`, which gives isim's
-build swiftc's incremental driver. `tests/run.py --tier real --changed` (isim is never in the gate) runs only the VendettaTests that ran
+build swiftc's incremental driver. `tests/run.py --tier deploy --changed` (isim is never in the gate) runs only the VendettaTests that ran
 what changed, or the build alone: isim's build of the app counts what runs
 (`scripts/isim-coverage.c`) and each passing test's functions are recorded by the lines of the
 source they ran (`scripts/isim-impact.py`, kept in the shared git folder's `vendetta-isim-impact`
@@ -38,7 +38,7 @@ What a screen shows for a state is a VendettaTests test on the model it draws fr
 `MockServer`, the mock's knobs set as statics or with `setenv`; `AppModelTests`), never a scenario:
 they run in seconds where a scenario takes minutes and fails under load. Logic a view decides
 inline moves to a type the test can call (`ComposerButtons`). The scenarios keep what only the
-running app shows: `scripts/isim-smoke.sh` (the real tier: launch, a chat sent, a dialog pick,
+running app shows: `scripts/isim-smoke.sh` (Deploy: launch, a chat sent, a dialog pick,
 a plugin page, the fleet's fallback) and, nightly, the web engine's pages and screens drawn whole.
 
 The `scripts/isim-*.sh` scenarios drive the app on its own mock: `--build` builds it as `--isim`

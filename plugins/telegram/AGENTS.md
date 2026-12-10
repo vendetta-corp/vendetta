@@ -8,6 +8,8 @@ Rules for `plugins/telegram`. The router and the rules every platform keeps are 
 
 ## Validation
 
+Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
+
 Router behaviour over Telegram (confirmations, reactions, stale callbacks, replays)
 is tested in Rust: the router's `src/router/tests/` and this crate's
 `src/router_tests/`, the latter over the real adapter and a loopback Bot API.
