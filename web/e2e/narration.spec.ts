@@ -1,4 +1,4 @@
-// The web client against the mock endpoint: listening to replies and voice mode.
+// Listening to replies, which plays real audio as its pieces arrive. Voice mode: src/ui/narration.test.tsx.
 import { inflateRawSync } from "node:zlib";
 import { type Page, expect } from "@playwright/test";
 import { MOCK, open, test } from "./helpers";
@@ -150,20 +150,4 @@ test("finishes reading the pieces that came when the voice service fails partway
   await expect.poll(() => narration.sent).toBe(2);
   await page.locator(".listen").getByRole("button", { name: "Stop" }).click();
   await expect(page.locator(".listen")).toHaveCount(0);
-});
-
-test("talks to Master in voice mode from anywhere, and closes it", async ({ page }) => {
-  await open(page, "#/tasks");
-  await page.getByRole("button", { name: "Talk to Master" }).click();
-  const panel = page.getByRole("region", { name: "Voice mode" }).or(page.locator(".voice-panel"));
-  await expect(panel).toContainText("Master");
-  await expect(panel.locator(".orb")).toBeVisible();
-  await panel.getByRole("button", { name: "End voice mode" }).click();
-  await expect(page.locator(".voice-panel")).toHaveCount(0);
-  // V, its key, reaches it too.
-  await expect(page.locator('.sidebar__head [data-action="talkToMaster"] .key-hint')).toHaveText("V");
-  await page.keyboard.press("v");
-  await expect(page.locator(".voice-panel")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.locator(".voice-panel")).toHaveCount(0);
 });
