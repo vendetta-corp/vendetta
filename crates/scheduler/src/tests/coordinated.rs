@@ -301,3 +301,25 @@ fn joining_records_this_workers_own_schedules_and_leaving_keeps_those_it_ran() {
     assert_eq!(ids, ["test"]);
     assert!(state.records[0].target.is_none() && state.coordinator.is_none());
 }
+
+#[test]
+fn an_older_word_arriving_after_a_commit_keeps_the_edit() {
+    let (_root, paths) = setup();
+    let agents = Coordinated::new();
+    targeted(&paths, on("a", 1));
+    let mut state = paths.state().unwrap();
+    state.version = 7;
+    paths.save("state.json", &state).unwrap();
+    let before = state.records.clone();
+    let old = before[0].clone();
+    state.records[0].schedule.prompt = "edited".into();
+    // Committed at 10; another worker's change took 8 and 9.
+    super::super::store(&agents, &paths, &before, &mut state).unwrap();
+    let state = paths.state().unwrap();
+    assert_eq!((state.version, state.heard.get("test")), (7, Some(&10)));
+    // The coordinator's word at 8 comes after: the edit stays.
+    cache_at(&agents, &paths, 8, vec![old]).unwrap();
+    let state = paths.state().unwrap();
+    assert_eq!(state.records[0].schedule.prompt, "edited");
+    assert_eq!(state.version, 8);
+}

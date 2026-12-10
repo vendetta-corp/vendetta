@@ -1389,6 +1389,8 @@ fn store(agents: &dyn Agents, paths: &Paths, before: &[Record], state: &mut Stat
     if !changes.is_empty() {
         let committed = agents.commit(&changes)?;
         for kept in committed.records {
+            // Heard at its version, so an older word arriving after keeps it.
+            heard(state, &kept.schedule.id, committed.version);
             if let Some(record) = state
                 .records
                 .iter_mut()
@@ -1396,11 +1398,6 @@ fn store(agents: &dyn Agents, paths: &Paths, before: &[Record], state: &mut Stat
             {
                 *record = kept;
             }
-        }
-        // Moved only when nothing else changed there between: else the
-        // coordinator's word at that version brings the rest.
-        if committed.version == state.version + 1 {
-            state.version = committed.version;
         }
     }
     paths.save("state.json", state)
@@ -1484,7 +1481,13 @@ fn cache_at(
             .iter()
             .find(|local| local.schedule.id == record.schedule.id)
         {
-            ran_as(record, local);
+            // Heard later, the local copy is the coordinator's own from then,
+            // a committed edit included; an unsynced claim only adds its runs.
+            if heard_later {
+                *record = local.clone();
+            } else {
+                ran_as(record, local);
+            }
         }
     }
     state
