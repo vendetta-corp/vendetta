@@ -371,3 +371,70 @@ fn d_mutes_the_selected_agent_through_the_worker() {
         vec![json!({"agents": ["k-201"], "muted": true})]
     );
 }
+
+#[test]
+fn trusting_a_project_file_sends_the_hash_confirmed_and_a_paused_agent_starts_on_enter() {
+    use super::tests::row_of;
+    use crate::project_file_ui::tests::listing;
+    let flow = Flow::new();
+    let folder = "/p/shop".to_owned();
+    let mut app = App::new(Config {
+        view: View::All,
+        sort: Sort::Name,
+        icons: vendetta_ui_common::icons::Icons::Text,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    app.teams.files =
+        crate::project_file_ui::parse(listing(&folder, "untrusted", ["untrusted"; 3])).unwrap();
+    app.rebuild();
+    // An untrusted file's agent says the trust key, and nothing is sent.
+    app.selected = row_of(&app, "Backend");
+    assert!(app.start_declared(flow.terminals.socket()));
+    assert!(app.error.contains("waits for your trust"), "{}", app.error);
+    assert!(flow.worker.calls_of("start_declared").is_empty());
+    app.error.clear();
+    // A, then Esc: nothing sent; A, then Enter: trusted by the hash shown, once.
+    app.selected = row_of(&app, "shop");
+    flow.key(&mut app, KeyCode::Char('A'));
+    assert!(matches!(app.mode, Mode::ProjectFile(_)), "{}", app.error);
+    flow.key(&mut app, KeyCode::Esc);
+    assert!(flow.worker.calls_of("trust_project").is_empty());
+    flow.key(&mut app, KeyCode::Char('A'));
+    flow.key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        flow.worker.calls_of("trust_project"),
+        vec![json!({"folder": folder, "trusted": true, "hash": "h1"})]
+    );
+    assert_eq!(app.notice, "Trusted; its agents start a few at a time.");
+    // Trusted, a paused agent starts again through the worker.
+    app.teams.files = crate::project_file_ui::parse(listing(
+        &folder,
+        "trusted",
+        // A failed one keeps the file's row open.
+        ["running", "paused", "failed"],
+    ))
+    .unwrap();
+    app.rebuild();
+    app.selected = row_of(&app, "Backend");
+    assert!(app.start_declared(flow.terminals.socket()));
+    assert_eq!(
+        flow.worker.calls_of("start_declared"),
+        vec![json!({"folder": folder, "id": "backend"})]
+    );
+    assert_eq!(app.notice, "Starting it on the worker's next pass.");
+    // A refusal is the worker's sentence.
+    flow.worker
+        .answer("trust_project", |_| Err("the file changed since".into()));
+    app.teams.files =
+        crate::project_file_ui::parse(listing(&folder, "untrusted", ["untrusted"; 3])).unwrap();
+    app.rebuild();
+    app.selected = row_of(&app, "shop");
+    flow.key(&mut app, KeyCode::Char('A'));
+    flow.key(&mut app, KeyCode::Enter);
+    assert!(
+        app.error.contains("the file changed since"),
+        "{}",
+        app.error
+    );
+}
