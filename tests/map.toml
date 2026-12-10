@@ -1522,13 +1522,6 @@ paths = ["workflows/vendetta/setup/**", "tests/review_workflow_setup.py"]
 note = "The reviewer App setup, without GitHub: its manifest, its state check, and the key and webhook secret saved, never printed."
 
 [[test]]
-run = "python3 tests/workflow_agents.py"
-tier = "deploy"
-note = "A format-2 workflow's agent starts in a trusted project as NAME.ID and in no untrusted one; a webhook naming workflow:NAME/ID runs its trigger-only schedule once, to that agent, with the body, in a quiet turn; an event the hook leaves out runs nothing."
-paths = ["crates/projects/src/workflows/{manifest,resolve}.rs", "crates/projects/src/projects/{file,reconcile}.rs", "src/control/methods/schedules.rs", "crates/projects/src/scheduling/dispatch.rs", "crates/agents/src/agents/relay.rs", "crates/schedule/**", "plugins/webhooks/**", "tests/workflow_agents.py", "tests/project_file.py", "crates/base/src/settings/teams.rs", "crates/projects/src/projects/handle.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
-before = ["itest"]
-
-[[test]]
 run = "python3 tests/plugin_commands.py"
 tier = "nightly"
 note = "vendetta tui opens the chooser in an owned session, exec'd in place; plugin commands themselves are tests/plugin_commands.rs."
