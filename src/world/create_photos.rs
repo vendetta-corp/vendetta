@@ -1,7 +1,7 @@
 //! `create_agent` with photos, through the worker on its own tmux server: a
 //! refused one starts nothing; the new agent gets the caption once with its
 //! photos, byte for byte, once it takes input. A provider without native
-//! images gets them as private files instead (`photo_prompt`'s tests).
+//! images gets them as private files instead (`sandboxes::inside`'s tests).
 
 use super::{tests::wait_for_pid, *};
 

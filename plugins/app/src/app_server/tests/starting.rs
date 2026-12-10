@@ -1019,3 +1019,113 @@ fn a_new_agent_in_a_team_shows_under_its_manager_from_its_first_frame() {
             .all(|event| event["topic"]["managers"] == json!([lead]))
     );
 }
+
+#[test]
+fn a_create_with_a_photo_and_a_document_launches_with_both_and_its_chat_shows_them() {
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => Some(Ok(json!({"process_key":"proc-1","provider":"codex",
+            "server_key":"server","pane":"%9","target":"p:@1.%9"}))),
+        "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv-1"}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
+    let (mut socket, _, _) = pair(&fixture);
+    let photo = json!({"kind":"photo","mime":"image/png","data":PNG});
+    let notes = json!({"kind":"document","mime":"text/plain","file_name":"notes.txt",
+        "data":STANDARD.encode(b"file body")});
+    let voice = json!({"kind":"voice","mime":"audio/wav","data":STANDARD.encode(b"RIFF")});
+    let base = json!({"cwd":"/tmp","project":"p","provider":"codex"});
+    let create = |socket: &mut _, request: &str, extra: Value| {
+        let mut args = base.clone();
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        write(
+            socket,
+            json!({"type":"agents","request":request,"action":"create","args":args}),
+        );
+        next_of(socket, "agents_result")
+    };
+    for (request, extra) in [
+        (
+            "bad",
+            json!({"attachments":[{"kind":"photo","mime":"image/png","data":"bm90"}]}),
+        ),
+        ("manager", json!({"manager":true,"attachments":[photo]})),
+        ("voice", json!({"prompt":"and words","attachments":[voice]})),
+        ("eleven", json!({"attachments":vec![photo.clone(); 11]})),
+    ] {
+        let refused = create(&mut socket, request, extra);
+        assert_eq!(refused["ok"], false, "{request}: {refused}");
+    }
+    assert!(
+        !methods(&calls).iter().any(|m| m == "create_agent"),
+        "a refused create reached the worker"
+    );
+    assert!(fixture.hub.lock().group_of("p").is_none(), "no chat");
+
+    let created = create(
+        &mut socket,
+        "c",
+        json!({"prompt":"What is in this picture?","ephemeral":true,
+            "attachments":[photo, notes]}),
+    );
+    assert_eq!(created["ok"], true, "{created}");
+    let topic = created["value"]["topic"].as_str().unwrap().to_owned();
+    wait_until("the start's end", || start(&fixture, &topic).is_none());
+    let calls = calls.lock().unwrap().clone();
+    let launched = calls
+        .iter()
+        .find(|(m, p)| m == "create_agent" && p["check_only"] != true)
+        .unwrap();
+    assert_eq!(launched.1["ephemeral"], true, "{launched:?}");
+    let delivered: Vec<&Value> = calls
+        .iter()
+        .filter(|(m, _)| m == "deliver_first")
+        .map(|(_, p)| p)
+        .collect();
+    assert_eq!(delivered.len(), 1, "{delivered:?}");
+    // The photo as one, the document as the private file messaging uses.
+    assert_eq!(
+        delivered[0]["images"],
+        json!([{"mime_type":"image/png","data":PNG}])
+    );
+    let prompt = delivered[0]["prompt"].as_str().unwrap();
+    assert_eq!(
+        prompt.matches("What is in this picture?").count(),
+        1,
+        "{prompt}"
+    );
+    assert!(prompt.contains("\"notes.txt\""), "{prompt}");
+    let (_, after) = prompt
+        .split_once("Private local path (quoted): ")
+        .unwrap_or_else(|| panic!("{prompt}"));
+    let path: String = serde_json::Deserializer::from_str(after)
+        .into_iter()
+        .next()
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"file body");
+    // Its chat shows the owner's message with both, taken, fetched back whole.
+    let message = first(&fixture, &topic);
+    assert_eq!(message.text, "What is in this picture?");
+    assert_eq!(json!(message.kind), "album");
+    assert!(!message.history);
+    assert_eq!(message.outcome, Some(wire::Outcome::Accepted));
+    assert_eq!(message.blobs[0].mime, "image/png");
+    assert_eq!(message.blobs[1].file_name.as_deref(), Some("notes.txt"));
+    write(
+        &mut socket,
+        json!({"type":"fetch","blob":message.blobs[1].id,"request":"notes"}),
+    );
+    let fetched = next_of(&mut socket, "blob");
+    assert_eq!(
+        STANDARD.decode(fetched["data"].as_str().unwrap()).unwrap(),
+        b"file body"
+    );
+}

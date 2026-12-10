@@ -11,7 +11,9 @@ Command mode in the app plugin, the web client, and the iOS app ([Apps](apps.md)
 
 Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
-Command mode changes also run `python3 tests/command_app.py`, which pairs two devices with
+Command mode is unit-tested in `command_feed.rs`, `app/command.rs`, and the plugin's
+`projections.rs` (the marker, `transcribe`, `on: false` and a dropped link).
+`python3 tests/command_app.py` (nightly) pairs two devices with
 the real plugin on an owned worker: topics carry their conversation hash, `transcribe`
 answers the words alone, the marker and looking-at title reach a fixture Master,
 the chat and history show only the words, the other device alone hears another agent's

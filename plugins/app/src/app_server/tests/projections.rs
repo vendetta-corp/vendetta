@@ -384,3 +384,99 @@ fn the_coordinators_app_names_every_place_by_its_worker() {
     assert_eq!(projects.projects[1].default_place, "desk/box");
     assert_eq!(named(1), ["desk/box", "desk", "vm", "vm/gpu"]);
 }
+
+#[test]
+fn transcribe_returns_the_words_alone_and_command_mode_ends_with_off_or_the_link() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("speech.sock");
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "service_call" if params["method"] == "transcribe" => Some(Ok(
+            json!({"text":" Ship the release ","seconds":1,"cut":false}),
+        )),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, token, _) = pair(&fixture);
+    write(&mut socket, json!({"type":"command","on":true}));
+    // One second of 8 kHz WAV.
+    let samples = 8_000u32;
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    wav.extend_from_slice(&8_000u32.to_le_bytes());
+    wav.extend_from_slice(&16_000u32.to_le_bytes());
+    wav.extend_from_slice(b"\x02\0\x10\0data");
+    wav.extend_from_slice(&(samples * 2).to_le_bytes());
+    wav.resize(wav.len() + samples as usize * 2, 0);
+    write(
+        &mut socket,
+        json!({"type":"transcribe","request":"t1",
+            "voice":{"mime":"audio/wav","data":STANDARD.encode(&wav)}}),
+    );
+    assert_eq!(
+        next_of(&mut socket, "transcribe_result"),
+        json!({"type":"transcribe_result","request":"t1","ok":true,"text":"Ship the release"})
+    );
+    // A long one is refused unheard.
+    let mut long = wav.clone();
+    long.resize(2 * 1024 * 1024, 0);
+    write(
+        &mut socket,
+        json!({"type":"transcribe","request":"t2",
+            "voice":{"mime":"audio/wav","data":STANDARD.encode(&long)}}),
+    );
+    let refused = next_of(&mut socket, "transcribe_result");
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(
+        refused["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("few words")),
+        "{refused}"
+    );
+    let heard = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(method, _)| method == "service_call")
+        .count();
+    assert_eq!(heard, 1, "the long recording was transcribed");
+    // The words went nowhere else.
+    {
+        let state = fixture.hub.lock();
+        assert!(state.incoming.is_empty());
+        assert!(
+            state
+                .messages
+                .values()
+                .flatten()
+                .all(|message| !message.text.contains("Ship the release"))
+        );
+        assert_eq!(state.command_devices().len(), 1);
+    }
+    write(&mut socket, json!({"type":"command","on":false}));
+    let deadline = Instant::now() + PATIENCE;
+    while !fixture.hub.lock().command_devices().is_empty() {
+        assert!(Instant::now() < deadline, "on: false kept command mode");
+        thread::sleep(Duration::from_millis(10));
+    }
+    // A dropped link ends it too.
+    drop(socket);
+    let mut socket = connect(&fixture);
+    write(&mut socket, json!({"type":"hello","token":token}));
+    next_of(&mut socket, "snapshot");
+    write(&mut socket, json!({"type":"command","on":true}));
+    let deadline = Instant::now() + PATIENCE;
+    while fixture.hub.lock().command_devices().is_empty() {
+        assert!(Instant::now() < deadline, "command mode did not begin");
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(socket);
+    while !fixture.hub.lock().command_devices().is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "a dropped link kept command mode"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}

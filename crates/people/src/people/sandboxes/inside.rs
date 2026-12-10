@@ -232,6 +232,31 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_prompt_names_each_photo_as_a_private_file_after_the_caption() {
+        let image = vendetta_media::Image::from_bytes(png()).unwrap();
+        let prompt =
+            photo_prompt(std::slice::from_ref(&image), "What is in this picture?").unwrap();
+        assert!(
+            prompt.starts_with("What is in this picture?\n\n"),
+            "{prompt}"
+        );
+        assert_eq!(prompt.matches("What is in this picture?").count(), 1);
+        let (_, after) = prompt
+            .split_once("not a native attachment): ")
+            .unwrap_or_else(|| panic!("{prompt}"));
+        let path: String = serde_json::Deserializer::from_str(after)
+            .into_iter()
+            .next()
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), png());
+        let mode = std::os::unix::fs::PermissionsExt::mode(
+            &std::fs::metadata(&path).unwrap().permissions(),
+        );
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
     fn references_load_as_messaging_would() {
         let dir = vendetta_layers_testing::tempdir().unwrap();
         std::fs::write(dir.path().join("plot.png"), png()).unwrap();
