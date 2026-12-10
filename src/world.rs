@@ -500,7 +500,7 @@ pub(crate) fn agent_main() {
     let status = hooks.join(format!("{pid}.json"));
     std::fs::write(status.with_extension("tmp"), record.to_string()).unwrap();
     std::fs::rename(status.with_extension("tmp"), status).unwrap();
-    std::thread::spawn(|| {
+    vendetta_instance::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(60));
         std::process::exit(0);
     });

@@ -83,7 +83,7 @@ pub fn later(job: impl FnOnce() + Send + 'static) -> bool {
     let mut queue = QUEUE.lock().unwrap();
     let sender = queue.get_or_insert_with(|| {
         let (sender, jobs) = mpsc::sync_channel::<Job>(QUEUED);
-        let _ = std::thread::Builder::new()
+        let _ = vendetta_instance::Builder::new()
             .name("harness-calls".into())
             .spawn(move || {
                 for job in jobs {
@@ -294,7 +294,7 @@ mod tests {
         let kept = directory.path().join("late.json");
         let writer = {
             let kept = kept.clone();
-            std::thread::spawn(move || {
+            vendetta_instance::spawn(move || {
                 std::thread::sleep(Duration::from_millis(300));
                 std::fs::write(kept, "{}").unwrap();
             })

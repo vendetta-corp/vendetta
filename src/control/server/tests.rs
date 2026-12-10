@@ -379,7 +379,7 @@ fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cance
     );
     let (seen, events) = std::sync::mpsc::channel();
     thread::scope(|scope| {
-        scope.spawn(|| {
+        vendetta_instance::scoped(scope, || {
             while let Ok(Some(event)) = plugin.next_event(Duration::from_secs(10)) {
                 match event {
                     Event::ServiceCall { call, .. } => {
@@ -409,7 +409,7 @@ fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cance
         let caller = Arc::new(connect());
         let waiting = {
             let caller = caller.clone();
-            scope.spawn(move || call(&caller, "transcribe"))
+            vendetta_instance::scoped(scope, move || call(&caller, "transcribe"))
         };
         thread::sleep(Duration::from_millis(300));
         caller.close();
@@ -879,7 +879,7 @@ fn notifications_reach_the_hud_newest_first_and_bounded() {
     let ntfy = Client::connect(server.path(), "ntfy").unwrap();
     ntfy.subscribe(&[Topic::Notifications]).unwrap();
     ntfy.call("deliver_notifications", json!({})).unwrap();
-    let answering = std::thread::spawn(move || {
+    let answering = vendetta_instance::spawn(move || {
         loop {
             let read = ntfy.call("notifications", json!({})).unwrap();
             let newest = &read["notifications"][0];

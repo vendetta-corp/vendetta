@@ -331,7 +331,7 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
     vendetta_protocol::write_frame(&mut to_worker, &Frame::Request { id, method, params })?;
     let back = {
         let writer = writer.clone();
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("coordinator relay back".into())
             .spawn(move || {
                 while let Ok(Some(line)) = vendetta_link::read_line(&mut from_worker) {
@@ -499,7 +499,7 @@ type Told = (Value, Vec<String>, Option<String>);
 /// every change. Runs for the coordinator's life.
 pub(crate) fn copy_devices(coordinator: Arc<Coordinator>) -> Result<()> {
     let every = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
-    thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("coordinator devices".into())
         .spawn(move || {
             let heartbeat =

@@ -187,7 +187,7 @@ pub(super) fn watch(kit: &Kit, watching: &Arc<Mutex<Watching>>, agents: &[Watche
     if !state.following && !state.readers.is_empty() {
         state.following = true;
         let (kit, watching) = (kit.clone(), watching.clone());
-        std::thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("harness-watch".into())
             .spawn(move || follow(&kit, &watching))?;
     }

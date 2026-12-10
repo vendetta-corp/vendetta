@@ -285,7 +285,7 @@ impl Conn {
             return refuse(&format!("{error:#}"));
         }
         let pipes = self.pipes.clone();
-        let spawned = thread::Builder::new()
+        let spawned = vendetta_instance::Builder::new()
             .name("pipe connect".into())
             .spawn(
                 move || match std::os::unix::net::UnixStream::connect(&path) {
@@ -864,7 +864,7 @@ impl Link {
             Ok((conn, stdout)) => {
                 *slot = Some(conn.clone());
                 let (link, links) = (self.clone(), links.clone());
-                thread::spawn(move || read(link, links, conn, stdout));
+                vendetta_instance::spawn(move || read(link, links, conn, stdout));
             }
             Err(error) => {
                 self.backoff();
@@ -997,7 +997,7 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: Reading) {
         conn.serve(&folders);
         {
             let conn = conn.clone();
-            thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("link sockets".into())
                 .spawn(move || {
                     while !conn.closed.load(Ordering::Acquire) {
@@ -1010,7 +1010,7 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: Reading) {
         // The event channel, then every topic a sandbox has.
         let events = {
             let conn = conn.clone();
-            thread::spawn(move || -> Result<()> {
+            vendetta_instance::spawn(move || -> Result<()> {
                 conn.open(EVENTS)?;
                 conn.request(
                     EVENTS,
@@ -1025,7 +1025,7 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: Reading) {
         };
         {
             let (link, links, conn) = (link.clone(), links.clone(), conn.clone());
-            thread::spawn(move || refresh_loop(&link, &links, &conn));
+            vendetta_instance::spawn(move || refresh_loop(&link, &links, &conn));
         }
         let mut events = Some(events);
         while let Some(line) = read_line(&mut reader)? {
@@ -1050,7 +1050,7 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: Reading) {
                             ..
                         } if c == EVENTS => {
                             let (link, links) = (link.clone(), links.clone());
-                            let _ = thread::Builder::new()
+                            let _ = vendetta_instance::Builder::new()
                                 .name("host-call".into())
                                 .spawn(move || serve_host_call(&link, &links, call));
                         }
@@ -1263,7 +1263,7 @@ pub(crate) fn host_caller(sandbox: &Sandbox, caller: &Value) -> Result<Value> {
 /// Serves every plugin command the sandbox holds that no host took.
 fn take_held(link: &Arc<Link>, links: &Arc<Links>) {
     let (link, links) = (link.clone(), links.clone());
-    let _ = thread::Builder::new()
+    let _ = vendetta_instance::Builder::new()
         .name("host-calls".into())
         .spawn(move || {
             let Ok(held) = link.call("host_calls", json!({}), Duration::from_secs(10)) else {
@@ -1272,7 +1272,7 @@ fn take_held(link: &Arc<Link>, links: &Arc<Links>) {
             for call in held["calls"].as_array().into_iter().flatten() {
                 if let Some(call) = call.as_u64() {
                     let (link, links) = (link.clone(), links.clone());
-                    let _ = thread::Builder::new()
+                    let _ = vendetta_instance::Builder::new()
                         .name("host-call".into())
                         .spawn(move || serve_host_call(&link, &links, call));
                 }
@@ -1347,7 +1347,7 @@ pub fn start(config: Option<PathBuf>, publish: Publish) -> Arc<Links> {
         links.table(&settings);
     }
     let supervisor = links.clone();
-    thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("sandboxes".into())
         .spawn(move || supervisor.supervise())
         .expect("sandbox supervisor thread");
@@ -1856,7 +1856,7 @@ for line in sys.stdin:
         );
         // The worker's first look comes while a call waits: the call meets it.
         let (reader, writer) = (link.clone(), link.clone());
-        let looked = thread::spawn(move || {
+        let looked = vendetta_instance::spawn(move || {
             thread::sleep(Duration::from_millis(200));
             writer.set(
                 &links,

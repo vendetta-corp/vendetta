@@ -92,7 +92,7 @@ pub fn opened() {
         return;
     }
     *loading = true;
-    let _ = std::thread::Builder::new()
+    let _ = vendetta_instance::Builder::new()
         .name("plugin-index".into())
         .spawn(|| {
             let read = super::index::load(&super::index::location())
@@ -446,7 +446,7 @@ fn review(source: Source, update_of: Option<Record>) -> Result<Value> {
         });
     }
     let notice = json!({"notice": format!("Fetching {}", source.text)});
-    std::thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("plugin-review".into())
         .spawn(move || {
             let before = JOBS
@@ -543,7 +543,7 @@ pub fn act(action: &str, args: &Value, fields: &Value) -> Result<Value> {
                 }
             };
             let name = reviewed.manifest.name.clone();
-            std::thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("plugin-install".into())
                 .spawn(
                     move || match super::install(*reviewed, &config_path(), true) {
@@ -608,7 +608,7 @@ pub fn act(action: &str, args: &Value, fields: &Value) -> Result<Value> {
                 own.retain(|(busy, _)| !groups.iter().any(|g| &g.name == busy));
                 own.extend(groups.iter().map(|g| (g.name.clone(), None)));
             }
-            std::thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("plugin-own".into())
                 .spawn(move || {
                     let result = match &source {

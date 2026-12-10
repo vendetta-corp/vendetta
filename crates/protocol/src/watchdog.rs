@@ -41,7 +41,7 @@ impl Heartbeat {
         static MONITOR: OnceLock<()> = OnceLock::new();
         MONITOR.get_or_init(|| {
             few_arenas();
-            thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("watchdog".into())
                 .spawn(monitor)
                 .expect("start watchdog");

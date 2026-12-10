@@ -244,14 +244,14 @@ impl Agent {
         {
             let exited = exited.clone();
             let master = master.clone();
-            std::thread::spawn(move || pump_input(reader, input, master, pid, exited));
+            vendetta_instance::spawn(move || pump_input(reader, input, master, pid, exited));
         }
         let (ended, endings) = mpsc::channel();
         let readers = sources.len();
         for (mut source, error) in sources {
             let out = out.clone();
             let ended = ended.clone();
-            std::thread::spawn(move || {
+            vendetta_instance::spawn(move || {
                 let mut buffer = vec![0u8; MAX_FRAME];
                 loop {
                     match source.read(&mut buffer) {

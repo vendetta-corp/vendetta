@@ -88,7 +88,7 @@ fn bind() -> Result<Listening> {
     let stop = Arc::new(AtomicBool::new(false));
     {
         let stop = stop.clone();
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("fleet tools".into())
             .spawn(move || accept(&listener, &stop))
             .context("Start the fleet tools' thread")?;
@@ -130,7 +130,7 @@ fn accept(listener: &UnixListener, stop: &AtomicBool) {
         if !vendetta_protocol::process::peer(&stream).is_ok_and(|(_, uid)| uid == me) {
             continue;
         }
-        let spawned = thread::Builder::new()
+        let spawned = vendetta_instance::Builder::new()
             .name("fleet tools connect".into())
             .spawn(move || {
                 let provider = match header(&mut stream) {

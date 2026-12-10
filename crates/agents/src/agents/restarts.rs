@@ -121,7 +121,7 @@ pub fn start(
     tmux_socket: PathBuf,
     scans: Option<crate::agents::handle::SharedScan>,
 ) -> std::io::Result<()> {
-    std::thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("agent-restarts".into())
         .spawn(move || {
             let heartbeat =
@@ -286,7 +286,7 @@ fn act(control: &mut dyn crate::agents::handle::Handle, agent: &Value, due: Due)
 /// process than `old_pid`) takes input, each as its sender sent it, once;
 /// on its own thread, as the restart returns at once.
 pub fn resend(tmux_socket: PathBuf, conversation_key: String, old_pid: u32, prompts: Vec<Held>) {
-    let spawned = std::thread::Builder::new()
+    let spawned = vendetta_instance::Builder::new()
         .name("restart-resend".into())
         .spawn(move || {
             let Ok(host) = crate::terminals::terminal::open(Some(tmux_socket)) else {

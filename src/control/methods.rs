@@ -1714,7 +1714,7 @@ impl Control {
             vendetta_agents::agents::held::Kind::Brief,
             &brief.key,
         );
-        let spawned = thread::Builder::new()
+        let spawned = vendetta_instance::Builder::new()
             .name("held-brief".into())
             .spawn(move || {
                 let _ended = Ended(hold);
@@ -1808,7 +1808,7 @@ impl Control {
         let prompt = prompt.to_owned();
         let hold =
             vendetta_agents::agents::held::begin(vendetta_agents::agents::held::Kind::Prompt, &key);
-        let spawned = thread::Builder::new()
+        let spawned = vendetta_instance::Builder::new()
             .name("first-prompt".into())
             .spawn(move || {
                 let _ended = Ended(hold);

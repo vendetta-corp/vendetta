@@ -65,7 +65,7 @@ fn serve() -> Result<()> {
         let stream = std::os::unix::net::UnixStream::from(unsafe {
             <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(fd)
         });
-        std::thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             let agent = Arc::new(Agent {
                 token: boot::token().unwrap_or_default(),
                 env: boot::command_env(),

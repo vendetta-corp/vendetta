@@ -6,6 +6,7 @@ description = "Reading text aloud through a voice service, piece by piece, for V
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-instance = { path = "../instance" }
 anyhow.workspace = true
 tempfile.workspace = true
 serde.workspace = true

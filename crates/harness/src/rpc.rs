@@ -239,7 +239,7 @@ pub fn serve_at(path: &Path, harness: Arc<dyn Harness>, client: u32) -> Result<(
     let _ = fs::remove_file(path);
     let listener = UnixListener::bind(path).context("Could not bind the harness socket")?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    std::thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("harness-accept".into())
         .spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -250,7 +250,7 @@ pub fn serve_at(path: &Path, harness: Arc<dyn Harness>, client: u32) -> Result<(
                     continue;
                 }
                 let harness = harness.clone();
-                let _ = std::thread::Builder::new()
+                let _ = vendetta_instance::Builder::new()
                     .name("harness-connection".into())
                     .spawn(move || connection(stream, harness.as_ref()));
             }

@@ -92,7 +92,7 @@ fn a_status_probe_does_not_make_a_starting_worker_quit() {
     let paths = Paths::at(dir.path().join("notifications")).unwrap();
     // A probe that holds the lock for an instant, as status does.
     let probe = paths.lock("worker.lock").unwrap().unwrap();
-    let release = thread::spawn(move || {
+    let release = vendetta_instance::spawn(move || {
         thread::sleep(Duration::from_millis(100));
         drop(probe);
     });

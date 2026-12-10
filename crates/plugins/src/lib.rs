@@ -1069,7 +1069,7 @@ impl Supervisor {
             restart: restart.clone(),
             bell: bell.clone(),
         };
-        let thread = thread::Builder::new()
+        let thread = vendetta_instance::Builder::new()
             .name(format!("plugin-{name}"))
             .spawn(move || {
                 if let Some(previous) = previous {

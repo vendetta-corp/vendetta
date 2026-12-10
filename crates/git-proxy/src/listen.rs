@@ -281,7 +281,7 @@ pub fn listen(
         busy,
         handler,
     };
-    let thread = thread::Builder::new()
+    let thread = vendetta_instance::Builder::new()
         .name(format!("proxy {} {socket}", spot.id))
         .spawn(move || accept(listener, accepting))
         .context("Start a listener thread")?;
@@ -373,7 +373,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) {
         }
         let handler = handler.clone();
         let served = connections.clone();
-        let spawned = thread::Builder::new()
+        let spawned = vendetta_instance::Builder::new()
             .name("proxy conn".into())
             .spawn(move || {
                 handler(stream);

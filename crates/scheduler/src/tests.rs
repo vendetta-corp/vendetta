@@ -1935,7 +1935,7 @@ fn concurrent_ticks_claim_only_once() {
             let dir = paths.dir.clone();
             let barrier = barrier.clone();
             let count = count.clone();
-            thread::spawn(move || {
+            vendetta_instance::spawn(move || {
                 let paths = Paths::at(dir).unwrap();
                 barrier.wait();
                 execute_with(&paths, None, 101 * 60, None, |_| {
@@ -2206,7 +2206,7 @@ fn snapshot_reads_claim_while_dispatch_holds_state_lock() {
     execute_with(&paths, Some("test"), 101 * 60, None, |_| {
         let dir = paths.dir.clone();
         let (send, receive) = std::sync::mpsc::channel();
-        thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             let result = Paths::at(dir).and_then(|paths| snapshot_at(&paths));
             let _ = send.send(result);
         });
@@ -2232,7 +2232,7 @@ fn worker_acquisition_distinguishes_transient_probe_from_live_worker() {
     assert!(!snapshot_at(&paths).unwrap().running);
     let dir = paths.dir.clone();
     let (send, receive) = std::sync::mpsc::channel();
-    let contender = thread::spawn(move || {
+    let contender = vendetta_instance::spawn(move || {
         let paths = Paths::at(dir).unwrap();
         let _ = send.send(acquire_worker(&paths).unwrap());
     });

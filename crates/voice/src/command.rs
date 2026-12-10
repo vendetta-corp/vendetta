@@ -13,7 +13,6 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
     time::{Duration, Instant},
 };
 use vendetta_credentials::child::{self, Failures, OwnedChild, Pace};
@@ -123,7 +122,7 @@ impl Reading for Command {
         let mut stdin = child.0.stdin.take().context("No narration command input")?;
         let text = piece.as_bytes().to_vec();
         // A program that never reads its input ends the writer when it is killed.
-        let writer = thread::Builder::new()
+        let writer = vendetta_instance::Builder::new()
             .name("narration-input".into())
             .spawn(move || {
                 let _ = stdin.write_all(&text);
@@ -281,9 +280,9 @@ mod tests {
         let error = reading.read("Hi.", &stop).unwrap_err().to_string();
         assert!(error.contains("too much audio"), "{error}");
         let begun = Instant::now();
-        thread::scope(|scope| {
-            scope.spawn(|| {
-                thread::sleep(Duration::from_millis(300));
+        std::thread::scope(|scope| {
+            vendetta_instance::scoped(scope, || {
+                std::thread::sleep(Duration::from_millis(300));
                 stop.store(true, Ordering::Release);
             });
             let mut reading = voice(&sh("exec sleep 600"), 60).begin(&stop).unwrap();

@@ -6,6 +6,7 @@ description = "The scheduler: schedules' store, the `vendetta schedule` commands
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-instance = { path = "../instance" }
 anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true

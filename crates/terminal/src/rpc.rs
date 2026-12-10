@@ -198,13 +198,13 @@ fn serve_at(
     let _ = fs::remove_file(path);
     let listener = UnixListener::bind(path).context("Could not bind the terminal socket")?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    std::thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("terminal-accept".into())
         .spawn(move || {
             for stream in listener.incoming().flatten() {
                 let backend = backend.clone();
                 let programs = programs.clone();
-                let _ = std::thread::Builder::new()
+                let _ = vendetta_instance::Builder::new()
                     .name("terminal-connection".into())
                     .spawn(move || connection(stream, backend.as_ref(), programs.as_deref()));
             }

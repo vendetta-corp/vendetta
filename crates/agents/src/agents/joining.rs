@@ -209,7 +209,7 @@ mod tests {
         let joining = begin("manager", true);
         // Its own thread never waits for its key.
         assert_eq!(teams(stored.clone()), stored);
-        let waiter = thread::spawn({
+        let waiter = vendetta_instance::spawn({
             let stored = stored.clone();
             move || teams(stored)
         });

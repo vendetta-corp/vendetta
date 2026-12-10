@@ -58,7 +58,7 @@ pub fn start(publish: Box<dyn Fn(&Event) + Send + Sync>) {
     jobs::start(publish);
     crate::people::sandboxes::updates::watch();
     // A create the last worker's end cut off is finished, not left half made.
-    let _ = std::thread::Builder::new()
+    let _ = vendetta_instance::Builder::new()
         .name("resume-creates".into())
         .spawn(resume_cut_off);
 }
@@ -841,7 +841,7 @@ fn remote(
 
 /// Mirrors a job in another person's worker until it ends.
 fn follow(local: String, theirs: String, instance: String) {
-    let spawned = std::thread::Builder::new()
+    let spawned = vendetta_instance::Builder::new()
         .name("job-follow".into())
         .spawn(move || {
             let deadline = std::time::Instant::now() + SLOW;

@@ -119,7 +119,7 @@ fn linked(answers: &[(&str, Answer)]) -> Linked {
     });
     {
         let scripted = scripted.clone();
-        thread::spawn(move || scripted.serve(far));
+        vendetta_instance::spawn(move || scripted.serve(far));
     }
     scripted.line(&Up::Other(FromSandbox::Hello(Hello {
         protocol: LINK_PROTOCOL,
@@ -135,7 +135,7 @@ fn linked(answers: &[(&str, Answer)]) -> Linked {
     *link.conn.lock().unwrap() = Some(conn.clone());
     let reading = {
         let link = link.clone();
-        thread::spawn(move || read(link, links, conn, reading))
+        vendetta_instance::spawn(move || read(link, links, conn, reading))
     };
     Linked {
         sandbox: scripted,
@@ -292,7 +292,8 @@ fn a_call_whose_link_ends_is_uncertain_never_resent_and_the_sandbox_unreachable(
     let linked = linked(&[]);
     running(&linked);
     let link = linked.link.clone();
-    let held = thread::spawn(move || link.call("hold", json!({}), Duration::from_secs(30)));
+    let held =
+        vendetta_instance::spawn(move || link.call("hold", json!({}), Duration::from_secs(30)));
     wait("the held call to reach the sandbox", || {
         !linked.sandbox.asked("hold").is_empty()
     });

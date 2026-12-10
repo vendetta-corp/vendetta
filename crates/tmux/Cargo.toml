@@ -6,6 +6,7 @@ description = "The tmux terminal Vendetta shows agents in"
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-instance = { path = "../instance" }
 libc.workspace = true
 anyhow.workspace = true
 serde.workspace = true

@@ -6,6 +6,7 @@ description = "A git login served to other users' git over a SOCKS socket each, 
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-instance = { path = "../instance" }
 anyhow.workspace = true
 base64.workspace = true
 httparse = "1"

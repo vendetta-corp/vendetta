@@ -238,7 +238,7 @@ pub fn watch() {
     if vendetta_base::settings::person::is_person() {
         return;
     }
-    let _ = thread::Builder::new()
+    let _ = vendetta_instance::Builder::new()
         .name("claude-sources".into())
         .spawn(|| {
             loop {
@@ -418,7 +418,7 @@ fn bind(target: &str, socket: &str, path: &Path) -> Result<Listening> {
     let stop = Arc::new(AtomicBool::new(false));
     {
         let (stop, target, socket) = (stop.clone(), target.to_owned(), socket.to_owned());
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name(format!("proxy {socket}"))
             .spawn(move || accept(&target, &socket, &listener, &stop))
             .context("Start a proxy socket's thread")?;
@@ -470,7 +470,7 @@ fn accept(target: &str, socket: &str, listener: &UnixListener, stop: &AtomicBool
                 AGY_SOCKET => "Antigravity",
                 _ => "Claude",
             };
-            let _ = thread::Builder::new()
+            let _ = vendetta_instance::Builder::new()
                 .name("login refusal".into())
                 .spawn(move || {
                     refuse(

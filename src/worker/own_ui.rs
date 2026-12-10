@@ -49,7 +49,7 @@ pub(crate) fn republish() -> Result<bool> {
 /// Keeps the worker's own UI current: built again every couple of seconds,
 /// and a `ui` event only when it changed.
 pub(crate) fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
-    let _ = std::thread::Builder::new()
+    let _ = vendetta_instance::Builder::new()
         .name("connections".into())
         .spawn(move || {
             loop {

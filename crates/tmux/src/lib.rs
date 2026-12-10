@@ -46,7 +46,7 @@ fn bounded(mut command: Command, limit: Duration) -> Result<Output> {
     // Both pipes close when tmux exits; the readers say so.
     let (done, finished) = mpsc::channel();
     let reader = |mut pipe: Box<dyn Read + Send>, done: mpsc::Sender<()>| {
-        std::thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             let mut text = Vec::new();
             let _ = pipe.read_to_end(&mut text);
             let _ = done.send(());

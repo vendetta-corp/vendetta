@@ -351,7 +351,7 @@ impl Secrets {
     pub fn start(&'static self, alert: Alert, notify: Notify) -> Result<()> {
         *self.alert.lock().unwrap() = Some(alert);
         *self.notify.lock().unwrap() = Some(notify);
-        std::thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("vendetta-secrets".into())
             .spawn(move || {
                 let heartbeat =

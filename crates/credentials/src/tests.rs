@@ -209,7 +209,7 @@ fn cancellation_and_deadline_kill_and_reap_owned_helpers() {
     );
     let stop = AtomicBool::new(false);
     thread::scope(|scope| {
-        let canceller = scope.spawn(|| {
+        let canceller = vendetta_instance::scoped(scope, || {
             let deadline = Instant::now() + Duration::from_secs(5);
             while Instant::now() < deadline
                 && !fs::read_to_string(&pid_file).is_ok_and(|pid| pid.parse::<u32>().is_ok())
@@ -367,7 +367,7 @@ fn callers_of_one_command_share_its_single_load() {
     let tokens: Vec<_> = thread::scope(|scope| {
         let loads: Vec<_> = (0..4)
             .map(|_| {
-                scope.spawn(|| {
+                vendetta_instance::scoped(scope, || {
                     source.load_with_limits(&stop, Instant::now() + Duration::from_secs(10), 4096)
                 })
             })

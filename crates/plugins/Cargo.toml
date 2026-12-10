@@ -6,6 +6,7 @@ description = "The worker's plugins: [plugins] tables and manifests, supervision
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-instance = { path = "../instance" }
 anyhow.workspace = true
 libc.workspace = true
 serde.workspace = true

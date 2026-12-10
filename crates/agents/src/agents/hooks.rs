@@ -183,7 +183,7 @@ fn journal(observed: Vec<HookRecord>) {
     let mut writer = WRITER.lock().unwrap();
     let sender = writer.get_or_insert_with(|| {
         let (sender, records) = mpsc::sync_channel::<(HookRecord, bool)>(256);
-        let _ = std::thread::Builder::new()
+        let _ = vendetta_instance::Builder::new()
             .name("hook-history".into())
             .spawn(move || {
                 for (record, first) in records {

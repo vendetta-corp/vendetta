@@ -6,6 +6,7 @@ description = "What Vendetta's Hyprland frontends share: Noctalia's theme, Hyprl
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-instance = { path = "../instance" }
 anyhow.workspace = true
 gtk4.workspace = true
 gtk4-layer-shell.workspace = true

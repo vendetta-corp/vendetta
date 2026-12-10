@@ -351,7 +351,7 @@ mod tests {
         let started = Instant::now();
         let writer = {
             let path = dir.path().join("transcript.jsonl");
-            std::thread::spawn(move || {
+            vendetta_instance::spawn(move || {
                 std::thread::sleep(Duration::from_millis(50));
                 std::fs::write(path, "{}\n").unwrap();
             })

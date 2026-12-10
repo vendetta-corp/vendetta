@@ -85,7 +85,7 @@ fn serve(plugin: &'static dyn Plugin) -> Result<()> {
         )
         .context("The worker refused the harness")?;
     let (closed, wait) = mpsc::channel();
-    std::thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("harness-stdin".into())
         .spawn(move || {
             let _ = std::io::stdin().read_to_end(&mut Vec::new());

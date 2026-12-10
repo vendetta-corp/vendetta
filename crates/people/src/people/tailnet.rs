@@ -616,7 +616,7 @@ pub fn report(report: &ui::ExposeReport) -> Result<()> {
         wording(target)?;
     }
     REPORT.keep(report.clone());
-    std::thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("tailnet-follow".into())
         .spawn(move || {
             if let Err(error) = follow(&report) {

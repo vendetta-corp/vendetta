@@ -15,7 +15,6 @@ use std::{
         Condvar, Mutex, MutexGuard,
         atomic::{AtomicI64, Ordering},
     },
-    thread,
     time::{Duration, Instant},
 };
 use vendetta_protocol::reference;
@@ -232,7 +231,7 @@ pub struct Feed(());
 
 impl Feed {
     pub fn start(tmux_socket: PathBuf) -> std::io::Result<Self> {
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("command-feed".into())
             .spawn(move || run(&tmux_socket))?;
         Ok(Self(()))

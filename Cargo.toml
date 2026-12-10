@@ -52,6 +52,7 @@ repository = "https://github.com/vendetta-corp/vendetta"
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-instance = { path = "crates/instance" }
 vendetta-tools = { path = "plugins/tools" }
 vendetta-base = { path = "crates/base" }
 vendetta-agents = { path = "crates/agents" }

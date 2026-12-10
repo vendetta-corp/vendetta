@@ -8,7 +8,6 @@ use std::{
     ops::ControlFlow,
     process::Stdio,
     sync::atomic::AtomicBool,
-    thread,
     time::{Duration, Instant},
 };
 use vendetta_credentials::child::{self, Failures, OwnedChild, Pace};
@@ -85,7 +84,7 @@ impl Segmented for Command {
             .take()
             .ok_or_else(|| anyhow!("Transcription command input unavailable"))?;
         // A program that never reads its input ends the writer when it is killed.
-        let writer = thread::Builder::new()
+        let writer = vendetta_instance::Builder::new()
             .name("transcription-input".into())
             .spawn(move || {
                 let _ = stdin.write_all(&wav);

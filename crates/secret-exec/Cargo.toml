@@ -6,6 +6,7 @@ description = "Runs a command with secret values in its environment, stdin, or p
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-instance = { path = "../instance" }
 libc.workspace = true
 vendetta-protocol = { path = "../protocol" }
 zeroize = "1"
