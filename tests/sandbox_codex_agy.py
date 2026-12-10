@@ -205,13 +205,17 @@ listen = "{relay_socket}"
             assert 'error' not in sent and not sent.get('rejected'), f'{sent}\n{seen_of(agent)}'
 
             # Its whole transcript: the session begins with this turn.
+            last = {}
+
             def replied():
                 try:
                     read = owner.call('read_agent_messages', {'id': agent['id']})
-                except AssertionError:
+                except AssertionError as error:
+                    last['read'] = str(error)
                     return None
+                last['read'] = read
                 return any(codex.REPLY in m.get('text', '') for m in read['messages']) and read
-            wait(replied, lambda: f'Codex\'s reply: {seen_of(agent)}', timeout=WAIT_S)
+            wait(replied, lambda: f'Codex\'s reply: {last}\n{seen_of(agent)}', timeout=WAIT_S)
             turns = [r for r in codex.seen if r['path'] == '/backend-api/codex/responses']
             assert turns and all(r['authorization'] == f'Bearer {codex.CODEX_TOKEN}' for r in turns), codex.seen
             assert not any(key in json.dumps(r) for r in codex.seen), codex.seen
