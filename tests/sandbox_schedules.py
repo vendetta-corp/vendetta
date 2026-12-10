@@ -13,11 +13,15 @@ them, to its own worker:
   conversation's transcript under the folder sandboxes had before their rename, which
   is read as the folder it moved to.
 
+A webhook's run on the host, whose listing holds the sandbox's agent, gets past finding
+its agent rather than failing on the sandbox agent's handle.
+
 Everything it creates is removed by exact name; nothing is pruned.
 
 Usage: tests/sandbox_schedules.py [--runtime docker|podman] [--keep]
 """
 import argparse
+import http.client
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -29,7 +33,11 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures import waiting  # noqa: E402
 from sandboxes import BINARY, RELAY, Owner, sandbox_agents, proxy_fixture, run, wait  # noqa: E402
+
+
+HOOK_TOKEN = 'sandbox-hook-token-Rw47Kp'
 
 
 def at(seconds):
@@ -42,7 +50,8 @@ def main():
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
-    assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {BINARY}'
+    assert BINARY.is_file() and (BINARY.parent / 'vendetta-webhooks').is_file(), \
+        f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {BINARY}'
     assert shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'sched'
@@ -52,7 +61,8 @@ def main():
     runtime_dir = Path(tempfile.mkdtemp(prefix='mxv-'))
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '6000'
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
-               XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_FAST_RESTARTS='1')
+               XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_FAST_RESTARTS='1', HOOK_TOKEN=HOOK_TOKEN)
+    hooks_port = waiting.free_port()
     tmux_socket = runtime_dir / 'tmux.sock'
     repo = scratch / name
     relay_socket = runtime_dir / 'relay.sock'
@@ -70,6 +80,13 @@ memory = "1g"
 [plugins.relay]
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
+
+[plugins.webhooks]
+listen = "127.0.0.1:{hooks_port}"
+
+[plugins.webhooks.hooks.host]
+schedule = "host-run"
+secret = {{ env = "HOOK_TOKEN" }}
 ''')
     owned_worker.sandbox_projects(env, {name: repo})
     cli = [str(BINARY), '--config', str(config), 'sandbox']
@@ -102,6 +119,36 @@ listen = "{relay_socket}"
                          'the sandbox agent to idle', timeout=120)
             session = agent['session_id']
             print('PASS a sandbox agent runs')
+
+            # The host's listing holds the sandbox's agent, whose handle only the
+            # sandbox route resolves: a host run finds its own agents past it.
+            assert owner.call('start_scheduler')['running'] is True
+            owner.call('create_schedule', dict(id='host-run', on_demand=True, provider='claude',
+                                               session_id='00000000-0000-4000-8000-000000000391',
+                                               prompt='HOST RUN', cwd=str(scratch), tmux_session=name))
+
+            def post(token):
+                connection = http.client.HTTPConnection('127.0.0.1', hooks_port, timeout=15)
+                try:
+                    connection.request('POST', '/hooks/host', body=b'{}',
+                                       headers={'Authorization': f'Bearer {token}'})
+                    response = connection.getresponse()
+                    return response.status, response.read()
+                except OSError as error:
+                    return None, str(error).encode()
+                finally:
+                    connection.close()
+            wait(lambda: post('wrong-token-0000000')[0] == 401 or None, 'the host\'s webhooks to answer')
+            status, raw = post(HOOK_TOKEN)
+            assert status == 202, (status, raw)
+            hook_run = json.loads(raw)['run']
+            entry = wait(lambda: next((e for e in owner.call('schedule_history', {'id': 'host-run'})['history']
+                                       if hook_run in e['occurrence'] and e['finished_ms']), None),
+                         'the hook\'s run to finish')
+            # No such conversation on the host: the run fails, past discovery.
+            assert entry['error'] and 'Unknown agent handle' not in entry['error'], entry
+            owner.call('stop_scheduler', timeout=30)
+            print('PASS a host run gets past the sandbox agent its listing holds')
 
             def history(id):
                 out = run([*inside, 'vendetta', 'schedule', 'history', '--id', id], check=False).stdout

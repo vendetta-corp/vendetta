@@ -1213,12 +1213,12 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/sandbox_schedules.py"
-paths = ["integrations/sandbox/entrypoint.sh", "crates/harness/src/session.rs", "crates/harness/src/served/sessions.rs", "tests/sandbox_schedules.py"]
+paths = ["integrations/sandbox/entrypoint.sh", "crates/harness/src/session.rs", "crates/harness/src/served/sessions.rs", "src/scheduling/dispatch.rs", "tests/sandbox_schedules.py"]
 before = ["itest", "sandbox"]
 needs = "Docker or Podman"
 dirs = "real"  # rootless Podman
 exclusive = "container-runtime"  # waits out a schedule's time across a recreate
-note = "Schedules added inside an owned sandbox: one a few seconds out fires into its agent; a one-time one whose time passes while the sandbox is stopped and recreated fires once when it is back, its transcript named under the pre-rename folder."
+note = "Schedules added inside an owned sandbox: one a few seconds out fires into its agent; a one-time one whose time passes while the sandbox is stopped and recreated fires once when it is back, its transcript named under the pre-rename folder; a host webhook run gets past the sandbox agent the host lists."
 
 [[test]]
 run = "python3 tests/sandbox_recreate.py"

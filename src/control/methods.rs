@@ -4119,14 +4119,22 @@ impl Control {
         }
         // Private scheduling discovery retains profile-specific transcript locations.
         // Generic session-root discovery cannot safely find isolated Master profiles.
-        for agent in listed["agents"]
+        // Sandboxes' and people's agents, listed with this worker's, carry
+        // handles only their route resolves: a schedule's run reaches them
+        // through the worker's client, never this listing.
+        let agents = listed["agents"]
             .as_array_mut()
-            .context("Invalid agent discovery result")?
-        {
+            .context("Invalid agent discovery result")?;
+        let mut own = Vec::with_capacity(agents.len());
+        for mut agent in agents.drain(..) {
             let id = agent["id"].as_str().context("Agent lacks handle")?;
-            let (_, _, _, hint) = self.message_target(id)?;
+            let Ok((_, _, _, hint)) = self.message_target(id) else {
+                continue;
+            };
             agent["session_file"] = json!(hint);
+            own.push(agent);
         }
+        *agents = own;
         Ok(listed)
     }
     /// Gives each live overview agent with an exact transcript its newest
