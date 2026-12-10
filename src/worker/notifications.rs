@@ -395,7 +395,6 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         chrono::Utc::now().timestamp_millis(),
     );
     let mut kept_running: Option<(Vec<String>, Instant)> = None;
-    let mut sandbox_budget = SandboxBudget::default();
     let mut awaiting = Awaiting::default();
     let listings = control.as_ref().map(Server::watch_agents);
     // A muted member's alerts go to its manager, through the control socket.
@@ -571,10 +570,6 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         // Sandboxes' agents, as their own workers saw them: routed here, as
         // hook records are, so a turn shorter than a listing is not missed.
         for entry in crate::people::sandboxes::link::take_activity() {
-            if !sandbox_budget.allow(&entry.process_key, Instant::now()) {
-                eprintln!("A sandbox's alerts exceed their budget; one was dropped");
-                continue;
-            }
             // As the host lists it: whether it is a person's Master, its pane.
             let listed = transitions.listed.get(&entry.process_key);
             let (master, pane) = listed.map_or((false, String::new()), |listed| {
@@ -628,10 +623,6 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         }
         let due = transitions.due(Instant::now());
         for alert in due.iter().chain(&transitions.exits()) {
-            if !sandbox_budget.allow(&alert.process, Instant::now()) {
-                eprintln!("A sandbox's alerts exceed their budget; one was dropped");
-                continue;
-            }
             router.route(
                 Happened {
                     process: alert.process.clone(),
@@ -1022,6 +1013,8 @@ struct Observed {
 #[derive(Default)]
 struct Awaiting {
     held: Vec<Held>,
+    /// What sandboxes' agents may still alert the owner of.
+    budget: SandboxBudget,
 }
 
 struct Held {
@@ -1525,11 +1518,6 @@ fn hud_notice(
 /// sandbox's agents and states are its own to say, so they are bounded.
 const SANDBOX_ALERTS_PER_MINUTE: usize = 6;
 
-/// The budget's minute; tests shorten it (`VENDETTA_TEST_SANDBOX_ALERTS_MS`).
-fn sandbox_alerts_window() -> Duration {
-    vendetta_protocol::timer("SANDBOX_ALERTS", Duration::from_secs(60))
-}
-
 #[derive(Default)]
 struct SandboxBudget(HashMap<String, std::collections::VecDeque<Instant>>);
 
@@ -1538,11 +1526,10 @@ impl SandboxBudget {
         let Some((sandbox, _)) = vendetta_protocol::sandbox_identity(process) else {
             return true;
         };
-        let window = sandbox_alerts_window();
         let sent = self.0.entry(sandbox.to_owned()).or_default();
         while sent
             .front()
-            .is_some_and(|at| now.duration_since(*at) > window)
+            .is_some_and(|at| now.duration_since(*at) > Duration::from_secs(60))
         {
             sent.pop_front();
         }
@@ -1842,8 +1829,7 @@ impl Router<'_> {
                     (alert, None)
                 };
                 if let Some(owner) = owner {
-                    self.alert_owner(owner, awaiting);
-                    owner_alerted = true;
+                    owner_alerted = self.alert_owner(owner, awaiting);
                 }
                 // A turn that ended with background work running waits for the
                 // member's next event, or `hold_background`; a turn its managers
@@ -1874,15 +1860,13 @@ impl Router<'_> {
                         fallback: alert,
                     };
                     if let Some(alert) = relay.relay(event) {
-                        self.alert_owner(alert, awaiting);
-                        owner_alerted = true;
+                        owner_alerted = self.alert_owner(alert, awaiting);
                     }
                 }
             }
             _ => {
                 if let Some(alert) = alert {
-                    self.alert_owner(alert, awaiting);
-                    owner_alerted = true;
+                    owner_alerted = self.alert_owner(alert, awaiting);
                 }
             }
         }
@@ -1922,12 +1906,19 @@ impl Router<'_> {
         }
     }
 
-    fn alert_owner(&self, alert: Alert, awaiting: &mut Awaiting) {
+    /// Alerts the owner, unless a sandbox's agents spent their budget: it
+    /// bounds only what reaches the owner, never a member's report to its
+    /// managers (#413). Whether the owner is alerted.
+    fn alert_owner(&self, alert: Alert, awaiting: &mut Awaiting) -> bool {
+        let now = Instant::now();
+        if !awaiting.budget.allow(&alert.key, now) {
+            eprintln!("A sandbox's alerts exceed their budget; one was dropped");
+            return false;
+        }
         let notice = alert
             .hud
             .zip(self.control)
             .and_then(|(notice, control)| control.notify(notice));
-        let now = Instant::now();
         awaiting.hold(
             (alert.key, alert.updated_ms),
             alert.message,
@@ -1935,6 +1926,7 @@ impl Router<'_> {
             notice,
             now,
         );
+        true
     }
 }
 

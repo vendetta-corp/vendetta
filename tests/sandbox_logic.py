@@ -40,6 +40,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fixtures import build  # noqa: E402
+from fixtures.boxes import FAKE, Boxes  # noqa: E402
 import git_proxy  # noqa: E402
 import github  # noqa: E402
 import owned_worker  # noqa: E402
@@ -54,7 +55,6 @@ def print(*args, **kwargs):  # noqa: A001
     """Each line with the seconds since the start, to show where the time goes."""
     builtins.print(f'[{time.monotonic() - STARTED:5.0f}s]', *args, flush=True, **kwargs)
 
-FAKE = build.BIN / 'vendetta-provision-fake'
 
 
 # A host agent's probe: run as `claude` so the worker lists it as an agent.
@@ -172,42 +172,31 @@ prompt = "REUSED RUN"
 '''
 
 
+# Calls on the sandbox's own worker, from inside: each method's result, for a failure's dump.
+INNER_CALLS = r'''
+import glob, json, os, socket, sys
+paths = glob.glob(os.path.join(os.environ.get('XDG_RUNTIME_DIR', '/run'), 'vendetta/control/*.sock'))
+paths += glob.glob('/run/user/*/vendetta/control/*.sock') + glob.glob('/tmp/*/vendetta/control/*.sock')
+s = socket.socket(socket.AF_UNIX)
+s.connect(paths[0])
+f = s.makefile('rwb')
+def call(i, method, params):
+    f.write(json.dumps({'type': 'request', 'id': i, 'method': method, 'params': params}).encode() + b'\n')
+    f.flush()
+    while True:
+        frame = json.loads(f.readline())
+        if frame.get('type') == 'response' and frame.get('id') == i:
+            return frame
+call(1, 'hello', {'plugin': 'test-dump', 'protocol': 1})
+for i, method in enumerate(json.loads(sys.argv[1]), 2):
+    print(method, json.dumps(call(i, method, {}))[:3000])
+'''
+
+
 def inner_key(key, name):
     """The sandbox's own key inside a wrapped one."""
     rest = key.split(f':{name}/', 1)[1]
     return rest.split(':', 1)[1]
-
-
-class Fake:
-    """The fake provisioner's scratch folder and what the test runs through it."""
-
-    def __init__(self, root):
-        self.root = Path(root)
-
-    def enter(self, container):
-        """A command's prefix inside `container`, as `docker exec -i` is."""
-        return [str(FAKE), 'enter', str(self.root), container, '--']
-
-    def links(self, container):
-        """This host's processes running `container`'s reporter: its link's exec."""
-        head = [str(FAKE), 'enter', str(self.root), container]
-        found = []
-        for entry in Path('/proc').iterdir():
-            try:
-                argv = (entry / 'cmdline').read_bytes().decode(errors='replace').split('\0')
-            except OSError:
-                continue
-            if argv[:4] == head and 'sandbox-report' in argv:
-                found.append(int(entry.name))
-        return found
-
-    def containers(self):
-        folder = self.root / 'containers'
-        return sorted(path.name for path in folder.iterdir()) if folder.exists() else []
-
-    def volumes(self):
-        folder = self.root / 'volumes'
-        return sorted(path.name for path in folder.iterdir()) if folder.exists() else []
 
 
 def project_file_checks(owner, inside, clone, name, repo):
@@ -384,8 +373,6 @@ def main():
     # A silent link closes after 30 s. A live one answers the worker's ping every 2 s (its
     # longest quiet, with all five container tests at once, was under 3 s): 6 s is safe here.
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '6000'
-    # A sandbox's alerts are 6 a minute; its turns here come seconds apart, so its minute is 1 s.
-    env['VENDETTA_TEST_SANDBOX_ALERTS_MS'] = '1000'
     # A file written inside a sandbox wakes no host watch: it is read every 30 s, here 2 s.
     env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
     # The admin reads sandboxes' and people's own names, which win over its shared ones, every 15 s.
@@ -395,8 +382,7 @@ def main():
     env['VENDETTA_TEST_FIRST_PROMPT_MS'] = '5000'
     env['VENDETTA_TEST_BRIEF_MS'] = '5000'
     # The fake provisioner's sandboxes, volumes, and images.
-    boxes = Fake(scratch / 'fake')
-    env['VENDETTA_PROVISION_FAKE_ROOT'] = str(boxes.root)
+    boxes = Boxes('fake', scratch, env)
     enter = boxes.enter
     # The official apps, as install.sh puts them.
     shutil.copytree(ROOT / 'marketplace', scratch / 'marketplace/vendetta')
@@ -780,7 +766,8 @@ listen = "{relay_socket}"
             print('PASS a schedule in a sandbox project runs a new agent inside, and its exit reads in both listings at once')
 
             # A host agent's agent in the sandbox is its muted member (#259): listed beneath it, its
-            # finished turn relayed to it with the reply read through the link, and released by it.
+            # finished turn relayed to it, even once the sandbox's turns above spent its alert budget
+            # (#413), with the reply read through the link, and released by it.
             watcher = Owner(relay_socket)
             watcher.call('subscribe', {'topics': ['activity']})
             if not (scratch / 'claude').exists():
@@ -809,7 +796,10 @@ listen = "{relay_socket}"
                 event = wait(finished, 'the sandbox member\'s finished turn in the activity feed', timeout=180)
             except AssertionError:
                 members = [a for a in sandbox_agents(owner) if a['process_key'] == member_process]
+                inner = run([*inside, 'python3', '-c', INNER_CALLS, json.dumps(['teams', 'list_agents'])],
+                            check=False)
                 raise AssertionError(json.dumps({
+                    'inner': inner.stdout[-6000:] + inner.stderr[-1000:],
                     'activity': owner.call('activity', {'after': 0}), 'teams': owner.call('teams'),
                     'member': members, 'history': members and owner.call(
                         'read_agent_history', {'id': members[0]['id']})['messages'][-6:]})[:8000])
