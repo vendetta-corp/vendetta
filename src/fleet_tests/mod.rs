@@ -7,6 +7,7 @@
 //! home and XDG folders, as on hosts of their own.
 
 mod credentials;
+mod hosts;
 mod leases;
 mod schedules;
 
@@ -275,7 +276,12 @@ pub(crate) struct StandIn {
 
 impl StandIn {
     pub(crate) fn join(coordinator: &Coordinator, name: &str) -> Self {
-        let code = coordinator.invite(name);
+        Self::join_with(coordinator, &coordinator.invite(name), name)
+    }
+
+    /// Joins with `code`, asking to be `name`.
+    pub(crate) fn join_with(coordinator: &Coordinator, code: &str, name: &str) -> Self {
+        let code = code.to_owned();
         let (dir, instance) = crate::world::worker::folders(name);
         let _entered = instance.enter();
         let key = |seed: u8| {
