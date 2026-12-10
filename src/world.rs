@@ -24,6 +24,7 @@ mod team_create;
 mod teams;
 mod tests;
 pub(crate) mod worker;
+mod workflow_delivery;
 
 /// A fixture agent: a real process named as the fixture harness detects it.
 pub(crate) struct Agent {
@@ -421,6 +422,28 @@ impl World {
         result
     }
 
+    /// Starts the worker's project-file reconciler, as its start does.
+    pub(crate) fn reconcile(&self) {
+        drop(self.events(&[]));
+        let server = self.server.get().expect("started");
+        vendetta_projects::projects::reconcile::start(
+            self.socket.clone(),
+            server.agent_watcher(),
+            server.owner_alert(),
+        )
+        .unwrap();
+    }
+
+    /// A repository at `name` on `main`, one commit in, its project file
+    /// read from there.
+    pub(crate) fn repo(&self, name: &str) -> PathBuf {
+        let folder = self.dir.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        git(&folder, &["init", "-q"]);
+        git(&folder, &["commit", "-q", "--allow-empty", "-m", "start"]);
+        folder
+    }
+
     /// `agent` calls `method`, on a connection of its own.
     pub(crate) fn call_as(
         &self,
@@ -609,6 +632,42 @@ const AGENT_HOOKS: &str = "VENDETTA_WORLD_HOOKS";
 const AGENT_SESSION: &str = "VENDETTA_WORLD_SESSION";
 
 /// Waits for the next event `kind` on `client`, up to five seconds.
+/// Writes `name` in `repo` and commits it on `main`, as a pushed edit.
+pub(crate) fn commit(repo: &Path, name: &str, text: &str) {
+    std::fs::write(repo.join(name), text).unwrap();
+    git(repo, &["add", "--", name]);
+    git(
+        repo,
+        &["commit", "-q", "--allow-empty", "-m", "project file"],
+    );
+}
+
+/// git in `folder`, with no system or user config but a name to commit as.
+pub(crate) fn git(folder: &Path, args: &[&str]) {
+    let done = std::process::Command::new("git")
+        .args([
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(folder)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(
+        done.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+}
+
 pub(crate) fn expect_event(client: &vendetta_protocol::Client, kind: &str) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
