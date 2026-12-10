@@ -1,6 +1,7 @@
 import { holdToRecord, test, recordId, online } from "./helpers";
-// The new chat screen: a big composer, its project and ephemeral at the top, chips for
-// what the agent runs on, Send to start it, and To Master.
+// The new chat screen where a browser is needed: where its mic, To Master, and chips sit, Ctrl+B
+// bold, a voice note, and a pasted photo. Projects, To Master, and a manager's request:
+// src/ui/new-chat.test.tsx.
 import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
@@ -99,52 +100,8 @@ for (const size of [
       const chat = page.getByRole("main", { name: /New / });
       await expect(chat.locator(".chat__head").getByRole("img", { name: "Ephemeral" })).toBeVisible({ timeout: 10_000 });
     });
-
-    test(`To Master sends the text to the Master's chat and opens it (${size.name})`, async ({ page }) => {
-      // An older, exited Master chat listed first: the text goes to the current one.
-      await open(page, "", ["/old-master"]);
-      await newChat(page, size.name === "phone");
-      const field = screen(page).getByRole("textbox", { name: "First message" });
-      await field.fill("Remind me what is due this week");
-      await screen(page).getByRole("button", { name: "To Master" }).click();
-      await expect(screen(page)).toHaveCount(0);
-      const chat = page.getByRole("main", { name: "Master" });
-      await expect(chat.locator(".bubble--owner").last()).toHaveText("Remind me what is due this week");
-      expect(await launches()).toEqual([]);
-      await expect(page).toHaveURL(/#\/topic\/master$/);
-    });
   });
 }
-
-test("opened from a project, it starts there; a manager takes the text as its request; Cancel keeps the draft", async ({ page }) => {
-  await open(page, "#/project/homelab");
-  const here = page.getByRole("main", { name: "homelab" }).getByRole("button", { name: "New agent" }).first();
-  await here.click();
-  await expect(screen(page).getByRole("button", { name: /^Project: / })).toHaveAccessibleName("Project: homelab");
-  const field = screen(page).getByRole("textbox", { name: "First message" });
-  await field.fill("Upgrade the cluster");
-  await screen(page).getByRole("button", { name: "Cancel" }).click();
-  await expect(screen(page)).toHaveCount(0);
-  await here.click();
-  await expect(field).toHaveText("Upgrade the cluster");
-  await screen(page).getByRole("button", { name: "Type: Agent" }).click();
-  await page.getByRole("menuitemradio", { name: /Manager/ }).click();
-  await expect(screen(page).getByRole("textbox", { name: "Request" })).toBeVisible();
-  // A manager's request starts a manager: To Master is for an agent's message.
-  await expect(screen(page).getByRole("button", { name: "To Master" })).toHaveCount(0);
-  // Its model and effort, and its team's, in the existing pickers.
-  await screen(page).getByRole("button", { name: /^Model and effort/ }).click();
-  await expect(page.getByRole("dialog", { name: "Model and effort" }).getByRole("radiogroup", { name: "Team model" })).toBeVisible();
-  await page.getByRole("dialog", { name: "Model and effort" }).getByRole("button", { name: "Done" }).click();
-  // Shift+Enter is a new line; Enter starts it, as Enter sends in a chat.
-  const request = screen(page).getByRole("textbox", { name: "Request" });
-  await request.press("End");
-  await request.press("Shift+Enter");
-  await request.pressSequentially("today");
-  await expect.poll(launches).toEqual([]);
-  await request.press("Enter");
-  await expect.poll(launches, { timeout: 15_000 }).toEqual([expect.objectContaining({ project_id: recordId("homelab"), manager: true, task: "Upgrade the cluster\ntoday" })]);
-});
 
 test("a manager takes a voice note as its request, shown in its chat", async ({ page }) => {
   await open(page, "#/project/homelab");
