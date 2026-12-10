@@ -53,16 +53,17 @@ impl Worker {
     pub(crate) fn start(name: &str, toml: &str) -> Self {
         let (dir, instance) = folders(name);
         let path = dir.path().to_path_buf();
-        Self::start_in(instance, &path, Some(dir), toml).unwrap()
+        Self::start_in(instance, &path, Some(dir), toml, None).unwrap()
     }
 
-    /// Starts `instance`'s worker, its config `toml` in `dir`, and keeps `temp`
-    /// until it is dropped.
+    /// Starts `instance`'s worker, its config `toml` in `dir`, its tmux server
+    /// `tmux`'s if given, and keeps `temp` until it is dropped.
     pub(crate) fn start_in(
         instance: Arc<Instance>,
         dir: &std::path::Path,
         temp: Option<tempfile::TempDir>,
         toml: &str,
+        tmux: Option<&std::path::Path>,
     ) -> Result<Self> {
         vendetta_layers_testing::serve();
         crate::control::methods::install_handles();
@@ -73,7 +74,7 @@ impl Worker {
             &config,
             format!(
                 "{toml}\n[plugins.terminal-tmux]\nsocket = {:?}\n",
-                dir.join("no-tmux")
+                tmux.map_or_else(|| dir.join("no-tmux"), std::path::Path::to_path_buf)
             ),
         )?;
         let running = {
@@ -82,6 +83,8 @@ impl Worker {
                 vendetta_instance::Builder::new()
                     .name(format!("worker {name}"))
                     .spawn(move || {
+                        // What `vendetta` sets before it runs any command.
+                        crate::configure(Some(config.clone()))?;
                         let paths = vendetta_base::worker_state::Paths::new()?;
                         crate::worker::notifications::run(&paths, Some(config), None)
                     })

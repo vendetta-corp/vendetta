@@ -39,9 +39,10 @@ tests/sandbox_ssh_logic.py` (the fake behind an owned sshd); `tests/sandboxes_ss
 copy, ownership, and the update onto a new image on Podman.
 Changes to omp in sandboxes (the image's omp, its launch, its check) also run
 `python3 tests/sandbox_omp.py`: an omp agent there answers through the owned worker's proxy.
-It and the other sandbox checks (`sandbox_codex_agy`, `sandbox_schedules`, `sandbox_recreate`,
+It and the other sandbox checks (`sandbox_codex_agy`, `sandbox_schedules`,
 `tmux_sandboxes`, `secrets_sandboxes`, `remote_services`) run on the fake unless `--runtime` names
-Docker or Podman.
+Docker or Podman. Sandboxes' logic with fixture agents runs in process on `world::sandbox`'s runtime
+(`docs/dev/instances.md`): `world::sandbox_recreate` is `recreate --stop`'s.
 Chooser changes for sandboxes also run `python3 tests/tmux_sandboxes.py`, the chooser in an owned
 client against such a sandbox: the badge, the read-only preview, Enter to the attach pane, stop,
 restore and delete from the history, an unreachable and a stopped sandbox, and refusals' sentences.

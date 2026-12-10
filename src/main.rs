@@ -411,6 +411,26 @@ fn plugin_commands(config: Option<PathBuf>) -> Result<vendetta_plugins::commands
     vendetta_plugins::commands::resolve(&config.plugins, &builtin_commands())
 }
 
+/// Reads the config and sets what every command reads of it.
+fn configure(path: Option<PathBuf>) -> Result<vendetta_base::config::Config> {
+    let config = vendetta_base::config::Config::load(path.clone())?;
+    // Plugins' harnesses are known by what their plugins last declared; the
+    // worker follows them as they change.
+    vendetta_agents::agents::harness_plugins::identify_kept_harnesses(&config);
+    vendetta_agents::agents::master_start::configure(
+        &config.master,
+        config.terminal_tmux().socket.as_deref(),
+        path,
+    )?;
+    vendetta_agents::agents::harnesses::configure(&config.harnesses);
+    vendetta_agents::agents::terminal::configure(&config.launch);
+    vendetta_agents::agents::terminal::configure_plugins(&config.plugins);
+    vendetta_people::claude_proxy::configure(&config.claude);
+    vendetta_agents::agents::relay::configure(&config.teams);
+    vendetta_projects::workflows::configure(&config.workflows);
+    Ok(config)
+}
+
 fn main() -> Result<()> {
     vendetta_protocol::few_arenas();
     control::methods::install_handles();
@@ -614,21 +634,7 @@ fn main() -> Result<()> {
     if let Some(Action::Config { command }) = cli.command {
         return worker::config_reload::command(cli.config, command);
     }
-    let config = vendetta_base::config::Config::load(cli.config.clone())?;
-    // Plugins' harnesses are known by what their plugins last declared; the
-    // worker follows them as they change.
-    vendetta_agents::agents::harness_plugins::identify_kept_harnesses(&config);
-    vendetta_agents::agents::master_start::configure(
-        &config.master,
-        config.terminal_tmux().socket.as_deref(),
-        cli.config.clone(),
-    )?;
-    vendetta_agents::agents::harnesses::configure(&config.harnesses);
-    vendetta_agents::agents::terminal::configure(&config.launch);
-    vendetta_agents::agents::terminal::configure_plugins(&config.plugins);
-    vendetta_people::claude_proxy::configure(&config.claude);
-    vendetta_agents::agents::relay::configure(&config.teams);
-    vendetta_projects::workflows::configure(&config.workflows);
+    let config = configure(cli.config.clone())?;
     if let Some(Action::Pair { json }) = cli.command {
         use std::os::unix::process::CommandExt;
         let argv = vendetta_plugins::pairing(&config.plugins, cli.config.as_deref(), json)?;
