@@ -159,7 +159,7 @@ impl Sandbox {
         let repo = expand_home(&project.repo);
         let directory = state.join("sandboxes").join(name);
         let runtime = if vendetta_base::settings::person::is_person() {
-            provisioner::PEOPLE.to_owned()
+            provisioner::people()
         } else {
             project
                 .runtime

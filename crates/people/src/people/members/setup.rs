@@ -45,8 +45,9 @@ impl Person<'_> {
             links: self.links.into(),
         };
         let mut sandboxes = toml::Table::new();
-        sandboxes.insert("runtime".into(), "podman".into());
-        if self.sandboxes.runtime == crate::people::sandboxes::provisioner::PEOPLE
+        let people = crate::people::sandboxes::provisioner::people();
+        sandboxes.insert("runtime".into(), people.clone().into());
+        if self.sandboxes.runtime == people
             && let Some(path) = &self.sandboxes.runtime_path
         {
             sandboxes.insert("runtime_path".into(), path.display().to_string().into());

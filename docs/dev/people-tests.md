@@ -20,11 +20,13 @@ command with people's real workers under the test's account, against a stand-in 
 several steps and rerunning, a new person's three defaults in the store, the `people_*` methods
 as jobs, and the settings the admin's GitHub plugin gives people; never
 sudo, the owner's units, or the tailnet.
-People's sandboxes also run `python3 tests/sandboxes.py --runtime podman --people`: two people
-(`test-*`) each with a Master and a chat in their Chats and a sandbox of the same name, their names, labels, and limits,
-neither acting on the other's container, nothing inside reaching another's or any link or
-control socket, Claude counted against its own target, Claude and Git per project from the store, and
-removal, one kept.
+People's sandboxes also run `python3 tests/sandbox_people_logic.py`: two people (`test-*`) on the
+fake provisioner (`VENDETTA_TEST_PEOPLE_RUNTIME=fake`), each with a Master and a chat in their Chats
+and a sandbox of the same name, their names and labels, neither acting on the other's container,
+their project files, Claude counted against its own target, Claude and Git per project from the
+store, and removal. `python3 tests/sandboxes.py --runtime podman --people` keeps people's image,
+their limits, nothing inside reaching another's or any link or control socket, and removal with
+one's state kept.
 Sandbox changes also run `python3 tests/sandbox_logic.py`, which has an owned worker on an owned
 tmux server link an owned sandbox on the fake provisioner (`plugins/provision-fake`: the sandbox a
 local process tree in its own namespaces, no image or container runtime) whose real Claude talks to
@@ -37,6 +39,9 @@ tests/sandbox_ssh_logic.py` (the fake behind an owned sshd); `tests/sandboxes_ss
 copy, ownership, and the update onto a new image on Podman.
 Changes to omp in sandboxes (the image's omp, its launch, its check) also run
 `python3 tests/sandbox_omp.py`: an omp agent there answers through the owned worker's proxy.
+It and the other sandbox checks (`sandbox_codex_agy`, `sandbox_schedules`, `sandbox_recreate`,
+`tmux_sandboxes`, `secrets_sandboxes`, `remote_services`) run on the fake unless `--runtime` names
+Docker or Podman.
 Chooser changes for sandboxes also run `python3 tests/tmux_sandboxes.py`, the chooser in an owned
 client against such a sandbox: the badge, the read-only preview, Enter to the attach pane, stop,
 restore and delete from the history, an unreachable and a stopped sandbox, and refusals' sentences.
