@@ -233,7 +233,7 @@ impl Stand {
         // Claude's socket, and Codex's that a sandbox's login bridge pipes to.
         for name in [
             crate::claude_proxy::SOCKET,
-            crate::worker::proxies::CODEX_SOCKET,
+            crate::base::proxies::CODEX_SOCKET,
         ] {
             let socket = scratch.join(name);
             let _ = std::fs::remove_file(&socket);
@@ -340,8 +340,7 @@ impl Stand {
             codex_key: CODEX_KEY.into(),
             agy_key: String::new(),
         };
-        let socket =
-            Path::new(crate::claude_proxy::LINK).join(crate::worker::proxies::CODEX_SOCKET);
+        let socket = Path::new(crate::claude_proxy::LINK).join(crate::base::proxies::CODEX_SOCKET);
         let relay = format!(
             "import socket, threading\n\
              def pipe(a, b):\n\
