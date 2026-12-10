@@ -123,26 +123,20 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
-The chooser's flows are tested in process: `App` drawn into ratatui's `TestBackend`, keys
-through `keys::event`, and the worker a scripted one (`server::fake::Worker`, serving the
-test's tmux socket over the real wire), whose recorded calls the tests assert; flows
-that end in a worker call go in `ui/flow_tests.rs`. The tmux tests drive the real worker
-and tmux: `tests/tmux_smoke.py` on every chooser change, the rest nightly.
+Flows are tested in process: `App` drawn into `TestBackend`, keys through `keys::event`,
+and a scripted worker (`server::fake::Worker`, the real wire) whose recorded calls the
+tests assert; flows ending in a worker call go in `ui/flow_tests.rs`. Of the tmux tests,
+`tests/tmux_smoke.py` runs in the real tier, most others nightly.
 
-For navigation, input handling, or terminal rendering, build with
-`cargo build --profile itest --locked` and run `python3 tests/tmux_smoke.py`.
-Preview changes also run `python3 tests/tmux_preview.py`; use `--socket` for an
-owned-session animation check on the live server and `--fps` to check overrides.
-Input changes run `python3 tests/tmux_input.py`, also with `--socket` on the live
-server after installing its documented extended-key settings. Never type into user panes.
+For navigation, input, or rendering, build with `cargo build --profile itest --locked`
+and run `python3 tests/tmux_smoke.py`; preview changes `tests/tmux_preview.py`
+(`--socket` animates an owned session on the live server, `--fps` checks overrides);
+input changes `tests/tmux_input.py`, also with `--socket` after installing its
+extended-key settings. Never type into user panes.
 
-Chooser tests run an owned worker (`tests/owned_worker.py`) on their isolated
-state, since the chooser gets agents and history and acts through it; give the
-worker a config whose `[plugins.terminal-tmux] socket` names the test's server. Every
-process reaches tmux through that worker's tmux plugin, so tests of tmux alone start one too:
-`owned_worker.tmux_host`, which `tests/tmux_control.py`'s `Worker` starts on its own,
-with the test's config. `owned_worker.Control` is a control-socket client.
-The tests use isolated servers. For a live integration check, install the current
-binary, then run `python3 tests/tmux_live.py`; add `--kitty` for graphics checks.
-The live popup binding launches the installed binary even when the test's
-`--binary` argument points elsewhere.
+tmux tests run an owned worker (`tests/owned_worker.py`) on isolated state, its config's
+`[plugins.terminal-tmux] socket` naming the test's server; tests of tmux alone start
+`owned_worker.tmux_host` (`tests/tmux_control.py`'s `Worker` does). `owned_worker.Control`
+is a control-socket client. For a live check, install the binary and run
+`python3 tests/tmux_live.py` (`--kitty` for graphics); its popup binding launches the
+installed binary whatever `--binary` says.

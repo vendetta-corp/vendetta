@@ -142,6 +142,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_history.py"
+tier = "nightly"
 paths = ["apps/tui/src/ui.rs", "src/chooser/navigation.rs", "apps/tui/src/keys.rs", "crates/agents/src/agents/history.rs", "crates/agents/src/agents/lifecycle.rs", "crates/agents/src/agents/discovery.rs", "crates/protocol/src/state.rs", "crates/agents/src/agents/deletion.rs", "crates/agents/src/agents/launch.rs", "apps/tui/src/chooser_layout.rs", "crates/agents/src/agents/titles.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/terminal-tmux/**", "crates/agents/src/agents/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
@@ -154,6 +155,7 @@ note = "Add `--socket` for an owned-session animation check on the live server a
 
 [[test]]
 run = "python3 tests/tmux_chats.py"
+tier = "nightly"
 paths = ["apps/tui/src/chat/**", "apps/tui/src/ui/chats.rs", "apps/tui/src/ui/chat_panel.rs", "apps/tui/src/config.rs", "apps/tui/src/keys.rs", "apps/tui/src/ui/event_loop.rs", "third_party/crossterm/**", "crates/kit/src/keymap.rs", "crates/chat-router/src/service.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/notes.rs", "plugins/app/src/app/queue.rs", "plugins/resources/**", "tests/tmux_chats.py"]
 before = ["itest"]
 note = "The chooser's Chats in an owned tmux server: pairs through the worker's service_call, lists, opens, sends, follows Working, a reply mid-turn, and the turn end within VENDETTA_TEST_TMUX_CHATS_LIVE_MS of the app frame and VENDETTA_TEST_TMUX_CHATS_EVENT_MS of the agent writing it, with the working clock counting up, queues while working, edits the queue (Q), recalls the last message, reads Usage & context and switches the model through it, starts a new line with Shift+Enter and Alt+Enter under xterm-format keys, names a chat with @, keeps an unsent draft 0600, scrolls half a page on bound Ctrl+U and Ctrl+D, searches, renames, and deletes (refused while working); behind the real app plugin a stand-in worker's question, a multi-select card's ticks, approval, interrupt (Stopping until answered), a waiting message's Send now and Cancel, a send failed offline with Send again and Discard, a note to one person of a shared chat (add_person_note naming only them, no send_message), and a 300-message chat opened within VENDETTA_TEST_TMUX_CHATS_OPEN_MS and paged back with older; a `--profile` chooser with the agent's chat in the preview, Alt+v to its terminal, and exit_on_jump = false."
@@ -172,11 +174,13 @@ note = "Also with `--socket` on the live server after installing its documented 
 
 [[test]]
 run = "python3 tests/tmux_pages.py"
+tier = "nightly"
 paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "crates/agents/src/agents/overview.rs", "src/control/methods/overview.rs", "crates/projects/src/projects/colors.rs", "crates/plugins/src/ui.rs", "plugins/dashboard/**", "plugins/apps/src/pages.rs", "plugins/apps/src/main.rs", "crates/kit/src/ui.rs", "apps/tui/src/keys.rs", "tests/tmux_pages.py"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_forges.py"
+tier = "nightly"
 paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "apps/tui/src/clipboard.rs", "apps/tui/src/launch_ui.rs", "plugins/forges/**", "crates/forge/**"]
 before = ["itest"]
 
@@ -462,6 +466,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_teams.py"
+tier = "nightly"
 paths = ["crates/agents/src/agents/teams.rs", "apps/tui/src/ui.rs", "apps/tui/src/ui/rebuild.rs", "tests/tmux_teams.py"]
 before = ["itest"]
 
@@ -508,6 +513,7 @@ note = "Declared agents that stop while idle, and what starts them again."
 
 [[test]]
 run = "python3 tests/tmux_project_file.py"
+tier = "nightly"
 paths = ["crates/projects/src/projects/file.rs", "apps/tui/src/project_file_ui.rs"]
 before = ["itest"]
 note = "`--screens` prints the views."
@@ -531,6 +537,7 @@ before = ["itest", "harness-echo"]
 
 [[test]]
 run = "python3 tests/tmux_schedule_ui.py"
+tier = "nightly"
 paths = ["apps/tui/src/scheduling_ui.rs", "crates/scheduler/**", "crates/projects/src/scheduling.rs"]
 before = ["itest"]
 
@@ -554,6 +561,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_telegram_lifecycle.py"
+tier = "nightly"
 paths = ["crates/agents/src/agents/harnesses.rs", "plugins/telegram/**", "crates/chat-router/**", "plugins/speech/**", "crates/agents/src/agents/deletion.rs", "crates/agents/src/agents/lifecycle.rs", "src/worker/notifications.rs", "crates/base/src/settings/harnesses.rs", "crates/base/src/settings/notifications.rs", "crates/agents/src/agents/above.rs", "src/worker/above.rs", "crates/base/src/files.rs"]
 before = ["itest", "test-binary"]
 needs = "omp, magick"
@@ -1548,6 +1556,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_diff_pages.py"
+tier = "nightly"
 paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "apps/tui/src/keys.rs", "crates/kit/src/diffs.rs", "crates/kit/src/page_marks.rs", "plugins/diff/**", "tests/tmux_diff_pages.py"]
 before = ["itest"]
 
