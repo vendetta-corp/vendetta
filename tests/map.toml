@@ -107,6 +107,11 @@ paths = ["**/AGENTS.md", "docs/dev/*.md", "tests/map.toml", "tests/run.py", "tes
 note = "The instruction files' size caps and the map's coverage (tests/agents_docs.rs)."
 
 [[test]]
+run = "cargo nextest run -p vendetta-instance"
+paths = ["crates/instance/**"]
+note = "Instance locals, threads that carry their instance, and its environment."
+
+[[test]]
 run = "cargo nextest run -p vendetta-link"
 paths = ["crates/link/**"]
 within = "tests/rust-tests"

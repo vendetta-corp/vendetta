@@ -1,6 +1,7 @@
 //! Where Vendetta's own folders come from: `HOME` and the XDG variables, and
-//! `VENDETTA_CONFIG`. Every path of Vendetta's own state, config, runtime, or
-//! data reads them through [`var_os`].
+//! `VENDETTA_CONFIG`, as the thread's instance sees them (`vendetta_instance`).
+//! Every path of Vendetta's own state, config, runtime, or data reads them
+//! through [`var_os`].
 //!
 //! In a test executable they are never the inherited ones: each test process
 //! gets its own folders under the temporary directory, so no unit test reads
@@ -17,6 +18,10 @@ pub const TEST_DIRS_ENV: &str = "VENDETTA_TEST_DIRS";
 
 /// The value of `name`, one of the variables Vendetta's folders come from.
 pub fn var_os(name: &str) -> Option<OsString> {
+    // A worker of several in one test process has its own folders.
+    if let Some(own) = vendetta_instance::own_var(name) {
+        return own;
+    }
     if isolated::here() && std::env::var_os(TEST_DIRS_ENV).is_none_or(|value| value != "inherit") {
         return isolated::var_os(name);
     }

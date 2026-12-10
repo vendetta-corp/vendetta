@@ -1,0 +1,342 @@
+//! Which worker a thread works for. A process normally runs one worker, its
+//! state in statics and its folders in the environment. A test runs several
+//! (a host and its sandbox's worker, a coordinator and its workers) in one
+//! process: each is an [`Instance`], and a thread working for one has
+//! entered it.
+//!
+//! - [`instance_local!`] declares a static each instance has its own of;
+//!   threads of no instance share the process's.
+//! - [`var_os`] and [`var`] read the environment as the thread's instance sees
+//!   it: its own variables over the process's; [`command`] gives a child the same.
+//! - [`spawn`], [`Builder`], and [`scoped`] start a thread in the caller's
+//!   instance; `std::thread`'s start one in none.
+//!
+//! Once a process made an instance, reading an instance local on a thread of
+//! none panics: a thread started without its instance is a bug, never a
+//! silently shared value.
+
+use std::{
+    any::Any,
+    cell::RefCell,
+    collections::BTreeMap,
+    ffi::{OsStr, OsString},
+    marker::PhantomData,
+    ops::Deref,
+    process::Command,
+    sync::{
+        Arc, OnceLock, RwLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    thread::{self, JoinHandle, Scope, ScopedJoinHandle},
+};
+
+/// The most instance locals a process has.
+const SLOTS: usize = 2048;
+
+/// Whether this process made an instance: then every thread reading an
+/// instance local must be in one.
+static MADE: AtomicBool = AtomicBool::new(false);
+/// The next instance local's slot.
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    static CURRENT: RefCell<Option<Arc<Instance>>> = const { RefCell::new(None) };
+}
+
+type Value = &'static (dyn Any + Send + Sync);
+
+/// One worker's statics and environment.
+pub struct Instance {
+    name: String,
+    /// Its variables over the process's: `None` unsets one.
+    env: RwLock<BTreeMap<String, Option<OsString>>>,
+    slots: Box<[OnceLock<Value>]>,
+}
+
+impl Instance {
+    /// A new instance, with no locals yet and the process's environment.
+    pub fn new(name: impl Into<String>) -> Arc<Self> {
+        MADE.store(true, Ordering::Release);
+        Arc::new(Self {
+            name: name.into(),
+            env: RwLock::default(),
+            slots: (0..SLOTS).map(|_| OnceLock::new()).collect(),
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Sets `name` for this instance alone.
+    pub fn set_var(&self, name: &str, value: impl Into<OsString>) {
+        self.env
+            .write()
+            .unwrap()
+            .insert(name.into(), Some(value.into()));
+    }
+
+    /// Unsets `name` for this instance alone, whatever the process has.
+    pub fn remove_var(&self, name: &str) {
+        self.env.write().unwrap().insert(name.into(), None);
+    }
+
+    /// `name` as this instance sees it.
+    pub fn var_os(&self, name: &str) -> Option<OsString> {
+        match self.env.read().unwrap().get(name) {
+            Some(value) => value.clone(),
+            None => std::env::var_os(name),
+        }
+    }
+
+    /// Makes this the calling thread's instance until the guard drops.
+    pub fn enter(self: &Arc<Self>) -> Entered {
+        let previous = CURRENT.with(|current| current.replace(Some(self.clone())));
+        Entered {
+            previous,
+            _thread: PhantomData,
+        }
+    }
+
+    /// Runs `f` on this thread in this instance.
+    pub fn run<R>(self: &Arc<Self>, f: impl FnOnce() -> R) -> R {
+        let _entered = self.enter();
+        f()
+    }
+
+    fn slot<T: Send + Sync + 'static>(&self, local: &Local<T>) -> &'static T {
+        let value: Value =
+            *self.slots[local.index()].get_or_init(|| Box::leak(Box::new((local.init)())) as Value);
+        value
+            .downcast_ref::<T>()
+            .expect("an instance local's slot holds its type")
+    }
+}
+
+impl std::fmt::Debug for Instance {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Instance")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A thread's time in an instance; dropping it returns to the one before.
+pub struct Entered {
+    previous: Option<Arc<Instance>>,
+    _thread: PhantomData<*const ()>,
+}
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        CURRENT.with(|current| *current.borrow_mut() = previous);
+    }
+}
+
+/// The calling thread's instance.
+pub fn current() -> Option<Arc<Instance>> {
+    CURRENT.with(|current| current.borrow().clone())
+}
+
+/// What the calling thread's instance set `name` to itself: `None` when it
+/// left it to the process, `Some(None)` when it unset it.
+pub fn own_var(name: &str) -> Option<Option<OsString>> {
+    CURRENT.with(|current| {
+        current
+            .borrow()
+            .as_ref()
+            .and_then(|instance| instance.env.read().unwrap().get(name).cloned())
+    })
+}
+
+/// `name` as the calling thread's instance sees it.
+pub fn var_os(name: &str) -> Option<OsString> {
+    CURRENT.with(|current| match &*current.borrow() {
+        Some(instance) => instance.var_os(name),
+        None => std::env::var_os(name),
+    })
+}
+
+/// `name` as the calling thread's instance sees it, as UTF-8.
+pub fn var(name: &str) -> Result<String, std::env::VarError> {
+    var_os(name)
+        .ok_or(std::env::VarError::NotPresent)?
+        .into_string()
+        .map_err(std::env::VarError::NotUnicode)
+}
+
+/// A command whose child has the calling thread's instance's environment.
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    #[allow(clippy::disallowed_methods)]
+    let mut command = Command::new(program);
+    apply(&mut command);
+    command
+}
+
+/// Gives `command`'s child the calling thread's instance's environment.
+pub fn apply(command: &mut Command) {
+    let Some(instance) = current() else {
+        return;
+    };
+    for (name, value) in instance.env.read().unwrap().iter() {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+}
+
+/// `f`, to run in the calling thread's instance wherever it runs.
+pub fn carry<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    let instance = current();
+    move || {
+        let _entered = instance.as_ref().map(Instance::enter);
+        f()
+    }
+}
+
+/// [`std::thread::spawn`], in the caller's instance.
+pub fn spawn<F, T>(f: F) -> JoinHandle<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    Builder::new().spawn(f).expect("failed to spawn thread")
+}
+
+/// [`std::thread::Scope::spawn`], in the caller's instance.
+pub fn scoped<'scope, F, T>(scope: &'scope Scope<'scope, '_>, f: F) -> ScopedJoinHandle<'scope, T>
+where
+    F: FnOnce() -> T + Send + 'scope,
+    T: Send + 'scope,
+{
+    #[allow(clippy::disallowed_methods)]
+    scope.spawn(carry(f))
+}
+
+/// [`std::thread::Builder`], whose threads start in the caller's instance.
+#[derive(Debug)]
+#[must_use]
+pub struct Builder(thread::Builder);
+
+impl Default for Builder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Builder {
+    pub fn new() -> Self {
+        Self(thread::Builder::new())
+    }
+
+    pub fn name(self, name: String) -> Self {
+        Self(self.0.name(name))
+    }
+
+    pub fn stack_size(self, size: usize) -> Self {
+        Self(self.0.stack_size(size))
+    }
+
+    pub fn spawn<F, T>(self, f: F) -> std::io::Result<JoinHandle<T>>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        #[allow(clippy::disallowed_methods)]
+        self.0.spawn(carry(f))
+    }
+
+    pub fn spawn_scoped<'scope, F, T>(
+        self,
+        scope: &'scope Scope<'scope, '_>,
+        f: F,
+    ) -> std::io::Result<ScopedJoinHandle<'scope, T>>
+    where
+        F: FnOnce() -> T + Send + 'scope,
+        T: Send + 'scope,
+    {
+        #[allow(clippy::disallowed_methods)]
+        self.0.spawn_scoped(scope, carry(f))
+    }
+}
+
+/// A static each instance has its own of; see [`instance_local!`].
+pub struct Local<T> {
+    name: &'static str,
+    init: fn() -> T,
+    /// The process's, for threads of no instance.
+    process: OnceLock<T>,
+    /// Its slot in each instance, plus one; 0 before its first read.
+    index: AtomicUsize,
+}
+
+impl<T: Send + Sync + 'static> Local<T> {
+    #[doc(hidden)]
+    pub const fn new(name: &'static str, init: fn() -> T) -> Self {
+        Self {
+            name,
+            init,
+            process: OnceLock::new(),
+            index: AtomicUsize::new(0),
+        }
+    }
+
+    fn index(&self) -> usize {
+        let index = self.index.load(Ordering::Acquire);
+        if index != 0 {
+            return index - 1;
+        }
+        let new = NEXT.fetch_add(1, Ordering::Relaxed);
+        assert!(new < SLOTS, "more than {SLOTS} instance locals");
+        match self
+            .index
+            .compare_exchange(0, new + 1, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) => new,
+            Err(taken) => taken - 1,
+        }
+    }
+
+    /// The calling thread's instance's value.
+    pub fn get(&self) -> &T {
+        let own = CURRENT.with(|current| {
+            current
+                .borrow()
+                .as_ref()
+                .map(|instance| instance.slot(self))
+        });
+        if let Some(own) = own {
+            return own;
+        }
+        assert!(
+            !MADE.load(Ordering::Acquire),
+            "{} read on a thread of no instance: start threads with vendetta_instance::spawn",
+            self.name
+        );
+        self.process.get_or_init(self.init)
+    }
+}
+
+impl<T: Send + Sync + 'static> Deref for Local<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.get()
+    }
+}
+
+/// `static NAME: TYPE = INIT;`, each instance having its own, made by
+/// `INIT` at its first read there; used as the value through `Deref`.
+#[macro_export]
+macro_rules! instance_local {
+    ($(#[$attr:meta])* $vis:vis static $name:ident: $t:ty = $init:expr;) => {
+        $(#[$attr])*
+        $vis static $name: $crate::Local<$t> = $crate::Local::new(stringify!($name), || $init);
+    };
+}
+
+#[cfg(test)]
+mod tests;
