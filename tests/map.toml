@@ -750,7 +750,7 @@ run = "ios/scripts/isim-smoke.sh --build"
 tier = "real"
 paths = ["ios/App/Sources/VendettaApp.swift", "ios/App/Sources/Views/RootView.swift", "ios/App/Sources/Views/ChatView.swift", "ios/App/Sources/Views/Composer.swift", "ios/App/Sources/Views/QuestionCardView.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Views/TopicListView.swift", "ios/App/Sources/Model/AppModel.swift", "ios/App/Sources/Model/UITestScenario.swift", "ios/scripts/isim-smoke.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps-ios-checks.md)"
-note = "Four cases, each its own isim process under MemoryMax=6G, all at once: a chat sent, a dialog closed by one tap, the Overview page, the fleet's fallback. What the screens show by state is VendettaTests'."
+note = "Four cases, each its own isim process under MemoryMax=6G, all at once: a chat sent, a dialog pick reaching the mock, the Overview page, the fleet's fallback. What the screens show by state is VendettaTests'."
 
 [[test]]
 run = "ios/scripts/isim-diff.sh --build"
