@@ -2,7 +2,7 @@
 
 Forgejo #59 (a sandbox in a full VM), #60 (a sandbox in a micro VM), #61 (a host as a
 VM), #62 (a host as a micro VM). Builds on the provisioner contract (docs/plugins.md,
-"Writing a provisioner"), SSH hosts' no-bind path (`src/people/sandboxes/ssh_hosts.rs`),
+"Writing a provisioner"), SSH hosts' no-bind path (`crates/people/src/people/sandboxes/ssh_hosts.rs`),
 the coordinator's enrollment and proxies (docs/coordinator.md), and leaves #41's
 Kubernetes provisioner to its own issue. #57 (`machine-provision`) is not on main yet;
 it runs through the link and needs nothing VM-specific.
@@ -224,7 +224,7 @@ A host VM has two disks: `os.qcow2` (disposable, like a sandbox's container) and
 `home.img` (sparse ext4: `/home` and `/var/lib/vendetta`, the worker's state, the Podman
 store). The guest agent, vsock, the seed, and the budget are the sandbox ones.
 
-### Core: `src/hosts/`
+### Core: `crates/people/src/hosts/`
 
 - **Records:** `hosts/made.json` on the worker that made each one (its parent): name,
   provisioner, sizes, the worker id once enrolled.
@@ -483,8 +483,8 @@ tracks that call it.
 
 ### D. Core
 
-- **Owns:** `src/people/sandboxes/**` (`mounts()`, the per-project `runtime`, `[vms]` as
-  settings, `sandbox_runtimes`); `src/hosts/**` (new: `made.json`, the jobs, `vendetta
+- **Owns:** `crates/people/src/people/sandboxes/**` (`mounts()`, the per-project `runtime`, `[vms]` as
+  settings, `sandbox_runtimes`); `crates/people/src/hosts/**` (new: `made.json`, the jobs, `vendetta
   host`, `vendetta vm prune`); the method tables and server arms in `src/control/**`;
   `crates/protocol/src/rpc/{hosts,people}.rs` (registering each method in `schemas()` as
   it is served; `sandbox_project_create` gets `runtime` and `size: VmSize`);

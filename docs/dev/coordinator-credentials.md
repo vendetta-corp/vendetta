@@ -47,7 +47,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - `base::credentials`: the copies sealed to this worker and opening one;
   `src/worker/credentials.rs`: a worker's copies, fetching what is newer, sync, approve,
   list, and forget; `src/control/methods/credentials.rs` the owner's methods;
-  `src/secrets/synced.rs` the `synced` provider.
+  `secrets::synced` the `synced` provider.
 
 ## Validation
 

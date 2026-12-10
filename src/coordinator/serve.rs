@@ -864,7 +864,7 @@ fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value)
 
 /// A worker's calls about the hosts it makes: an invite for one, the
 /// workers it made, and removing one of those. Its own only; the worker
-/// asks them for its owner alone (`src/hosts/`).
+/// asks them for its owner alone (`crates/people/src/hosts/`).
 fn hosts_call(
     coordinator: &Coordinator,
     id: &str,

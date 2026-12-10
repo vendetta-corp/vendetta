@@ -1,45 +1,45 @@
 # People, sharing, sandboxes, and providers
 
-Rules for people under the admin's account (`src/people/person.rs`, `src/people/members/`), shares (`src/people/peers/`), what the admin gives people and projects (`src/people/sharing/`, `src/people/shared_services.rs`), sandboxes (`src/people/sandboxes/`), and providers (`src/people/connections.rs`, `plugins/github`).
+Rules for people under the admin's account (`people::person`, `people::members`), shares (`people::peers`), what the admin gives people and projects (`people::sharing`, `people::shared_services`), sandboxes (`people::sandboxes`), and providers (`people::connections`, `plugins/github`).
 
 ## Files
 
-- `src/people/connections.rs`: providers (docs/protocol.md, "Providers"): what plugins declare (`set_providers`: a `git_host`, `inherit`), the git plumbing for `git_host` providers, people's summaries for the admin (read from their `connections` pages), and `vendetta providers` over `ui_call`. What the apps show of a provider is plugin UI (docs/dev/plugin-ui.md); they name none.
+- `people::connections`: providers (docs/protocol.md, "Providers"): what plugins declare (`set_providers`: a `git_host`, `inherit`), the git plumbing for `git_host` providers, people's summaries for the admin (read from their `connections` pages), and `vendetta providers` over `ui_call`. What the apps show of a provider is plugin UI (docs/dev/plugin-ui.md); they name none.
 - `plugins/github`: the `vendetta-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github/account.json`, 0600), its Connections page, their repositories as a `new_project` source, and their GitHub's git (`host`, github.com by default) from their token on their own sockets through `crates/git-proxy` (its `git` and `listen` modules), as the git proxy serves the admin's git login.
-- `src/people/peers/`: people and shares on this host: `notes.rs` (notes between the people of a shared chat), `identity.rs`
+- `people::peers`: people and shares on this host: `notes.rs` (notes between the people of a shared chat), `identity.rs`
   (who is who: the admin's registry, a person's `[person]`), `shares.rs`
   (`shares.json`), `serve.rs` (a socket per caller, `links/SERVER/CALLER.sock`, answering
   only what is shared, by role), `link.rs` (links to other people's workers and their snapshots), `route.rs`
   (shared entries merged into listings, calls forwarded, `people` and share methods).
-- `src/people/sharing/`: what the admin gives people and projects (docs/dev/plans/sharing.md):
+- `people::sharing`: what the admin gives people and projects (docs/dev/plans/sharing.md):
   `store.rs` (`sharing.json` under `sharing.lock`), `resolve.rs` (a target's list: Everyone's,
   its owner person's, its own, with sources), `catalog.rs` (what the admin has now: titles,
   details, states), `methods.rs` (`sharing_set`, `sharing_sources`, `sharing_search`),
   `overview.rs` (`people_overview`, `people_connect`, `sharing_for`), `address.rs` (a person's
   one address and its Fix steps), `reload.rs` (reloads after a server change), and `cli.rs`
   (`vendetta share`, and `vendetta people list|connect|rename`).
-- `src/people/remote.rs`: what `peers/route.rs` and `sandboxes/route.rs` share: handles, wrapping
+- `people::remote`: what `peers/route.rs` and `sandboxes/route.rs` share: handles, wrapping
   answers (keys wrapped, unwrappable ones dropped, paths removed), bounded call times, and
   merging listings and the overview. Who may call what stays in each route.
-- `src/people/remote_services.rs`: `service_call` `at`: a host into its sandboxes (`sandbox-report`'s
+- `people::remote_services`: `service_call` `at`: a host into its sandboxes (`sandbox-report`'s
   channel, `reporter` only) and the admin into a person's worker (their link, `person.admin` only),
   as the far worker on behalf of `host` or `admin`, for methods declaring that `remote`. Never
   sideways, written once; a link's end after the write is `service_uncertain`. A link still settling
   (`Link::settle`: state not read yet, or no hello) is waited for within half the deadline: a
   worker's start never reads a running sandbox as never finished.
-- `src/people/shared_services.rs`: services for people: the admin's worker serves the service methods
+- `people::shared_services`: services for people: the admin's worker serves the service methods
   its plugins declare for people (`people`) over the link to people the resolver gives Voice,
   bounding each person's calls by the declaration and calling on their behalf
   (`services::call_as_worker`); a person's worker routes its plugins' calls there for what its
   own plugins do not serve, and fills in what they leave for a method that says `fill`
   (`route`). It names no service: the speech plugin declares voice's methods and bounds.
-- `src/people/sandboxes/`: sandboxes, their provisioners, SSH hosts, links, and updates: [sandboxes.md](sandboxes.md).
-- `src/people/secrets/` and `src/people/sandboxes/secrets.rs`: passwords for people and
+- `people::sandboxes`: sandboxes, their provisioners, SSH hosts, links, and updates: [sandboxes.md](sandboxes.md).
+- `people::secrets` and `people::sandboxes::secrets`: passwords for people and
   sandboxes; rules in docs/dev/plans/secrets.md ("Sandboxes", "People").
-- `src/people/person.rs`: a person's Vendetta under the admin's account: `[person]`, `[people]` limits,
+- `people::person`: a person's Vendetta under the admin's account: `[person]`, `[people]` limits,
   the layout (`people/NAME`, their runtime and link sockets), the host refusals, and `vendetta
   person NAME …`, which the `vendetta-person-{schedule,notify}@NAME` units run.
-- `src/people/members/`: `vendetta people`: checked steps with no root (`system.rs` runs
+- `people::members`: `vendetta people`: checked steps with no root (`system.rs` runs
   `systemctl --user` and `vendetta person`), `instances.json`, and `setup.rs`, their
   folder and config as the admin writes them, with the settings the admin's plugins declare
   for people (`provider_inherits`). `docs/people.md` is its guide.
@@ -116,7 +116,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - Notes between people (owner, 2026-11-15): a message in a shared chat that mentions a
   person of it is a note for the chat's people and never reaches the agent, its transcript,
   or its sandbox. They are the one kind of message Vendetta keeps: the sharer's worker
-  holds each chat's (`src/people/peers/notes.rs`, `person-notes/`, 0600, the newest 200, never
+  holds each chat's (`people::peers::notes`, `person-notes/`, 0600, the newest 200, never
   logged) and removes them with the chat; only supervised plugins and a link's person,
   as its socket names them, read or write them. A mention of oneself does nothing.
 

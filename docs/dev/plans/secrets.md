@@ -257,8 +257,8 @@ where the CLI runs the command with them; `--file` writes under the container's 
 directory, swept by its worker. The sandbox never reaches the provider or vault; it
 holds only what was granted, for as long as the command runs.
 
-`src/people/sandboxes/secrets.rs` is both ends: the host names the agent from its own
-listing of the sandbox, never the sandbox's word; `src/people/secrets/seam.rs` holds the
+`crates/people/src/people/sandboxes/secrets.rs` is both ends: the host names the agent from its own
+listing of the sandbox, never the sandbox's word; `crates/people/src/people/secrets/seam.rs` holds the
 calls into the core.
 
 ## People
@@ -286,7 +286,7 @@ calls into the core.
 - The admin's worker audits each reveal and save with the person's name (`person`) and their agent
   as their worker described it, and passes the provider `Shared with NAME: REASON`. The
   admin's provider session never leaves the admin; a value crosses only in the answer.
-- Files: `src/people/secrets/` (`admin.rs`, `person.rs`, `seam.rs`, `given_of` in `mod.rs`),
+- Files: `crates/people/src/people/secrets/` (`admin.rs`, `person.rs`, `seam.rs`, `given_of` in `mod.rs`),
   `crates/secrets/src/sight.rs` (what a caller sees, and who asks a provider; `Given`).
 
 ## Proton Pass plugin
@@ -352,6 +352,6 @@ The owner's, 2026-11-18:
 `crates/secrets/src/`: `lib.rs` (the methods' work, upkeep, hooks), `store.rs` (files),
 `policy.rs` (config, confirmation, visibility), `requests.rs` (approval requests in memory),
 `methods.rs` (who may call each method), `asks.rs` (asks and confirmations), `page.rs` (the Secrets page), `cli.rs` and `ask_cli.rs` (`vendetta secret`);
-`src/secrets/` (the worker's `Secrets`, and `providers.rs`, routing to `secrets-SCHEME`); `TokenSource::Secret` in
+`crates/people/src/secrets/` (the worker's `Secrets`, and `providers.rs`, routing to `secrets-SCHEME`); `TokenSource::Secret` in
 `crates/credentials/src/worker.rs`; `plugins/proton-pass`. Contract: `crates/protocol/src/secrets.rs`,
 `crates/credentials/src/secret_ref.rs`.

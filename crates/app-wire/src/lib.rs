@@ -1328,7 +1328,7 @@ impl Job {
     /// A step's name in words, as its job means it: `image` is "Build the
     /// image", `restart` "Start it after a reboot" in a new project and
     /// "Restart their Vendetta" in an update. The worker's step names are in
-    /// src/people and src/people/sandboxes/container.rs.
+    /// crates/people/src/people and crates/people/src/people/sandboxes/container.rs.
     pub fn step_title(step: &str, kind: JobKind) -> String {
         use JobKind::*;
         let removing = matches!(kind, PeopleRemove | ProjectRemove);
@@ -1338,7 +1338,7 @@ impl Job {
             HostCreate | HostStart | HostStop | HostUpdate | HostDestroy
         );
         match step {
-            // A host made, started, stopped, updated, or destroyed: src/hosts.
+            // A host made, started, stopped, updated, or destroyed: crates/people/src/hosts.
             "image" if host => "Get the host image",
             "disks" if host => "Make its disks",
             "boot" if host => "Start the VM",

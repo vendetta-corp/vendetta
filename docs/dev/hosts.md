@@ -1,20 +1,20 @@
 # Hosts
 
-Hosts a worker makes as VMs (`src/hosts/`, docs/hosts.md; Forgejo #61, #62). Read with
+Hosts a worker makes as VMs (`hosts`, docs/hosts.md; Forgejo #61, #62). Read with
 docs/dev/sandboxes.md and docs/dev/coordinator.md. The design is docs/dev/plans/vms.md.
 
 ## Files
 
-- `src/hosts/mod.rs`: `host_options`, `host_list`, and the jobs `host_create`, `host_start`,
+- `hosts`: `host_options`, `host_list`, and the jobs `host_create`, `host_start`,
   `host_stop`, `host_update`, `host_destroy` (`people::admin::jobs`, target the host's name),
   each a thread in the worker. A host is the host provisioner's (`Driver::host`,
   `vendetta-provision-{vm,microvm} host -`), its record `made.rs`.
-- `src/hosts/made.rs`: `hosts/made.json` (0600, under its lock): name, kind, sizes, tags, the
+- `hosts::made`: `hosts/made.json` (0600, under its lock): name, kind, sizes, tags, the
   worker id once linked. A create's record is written before the provisioner runs and
   removed when it fails with no VM left.
-- `src/hosts/vms.rs`: `[vms]` as each provisioner's settings, kinds, the budget, and
+- `hosts::vms`: `[vms]` as each provisioner's settings, kinds, the budget, and
   `vendetta vm prune`.
-- `src/hosts/cli.rs`: `vendetta host` and `vendetta vm`, through the worker's methods.
+- `hosts::cli`: `vendetta host` and `vendetta vm`, through the worker's methods.
 - `src/control/methods/hosts.rs`: the method table. A call with `at` is checked as the
   owner's here, then goes to that worker through the coordinator (`hosts::elsewhere`,
   `fleet_host`, which passes on `route::HOST_CALLS` only); `jobs {at}` likewise
@@ -46,7 +46,7 @@ docs/dev/sandboxes.md and docs/dev/coordinator.md. The design is docs/dev/plans/
 
 ## Tests
 
-Unit tests in `src/hosts/tests.rs`, `made.rs`, and `src/coordinator/enroll.rs` (a host
+Unit tests in `hosts::tests`, `made.rs`, and `src/coordinator/enroll.rs` (a host
 invited for a worker is marked its and contained); the provisioner's stdin in
 `crates/provision`. End to end: `tests/vms_host.py --kind vm|microvm` (`exclusive =
 "kvm"`): an owned coordinator on loopback, the host image built here, an agent on the host

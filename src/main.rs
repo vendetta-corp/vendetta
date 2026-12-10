@@ -3,22 +3,16 @@
 
 use vendetta_agents::{agents, terminals};
 use vendetta_base as base;
+use vendetta_people::{claude_login, claude_proxy, git_proxy, hosts, people, proxies, secrets};
 mod chooser;
-mod claude_login;
-mod claude_proxy;
 use vendetta_base::config;
 #[cfg(test)]
 mod config_keys;
 mod control;
 mod coordinator;
-mod git_proxy;
-mod hosts;
-mod people;
 mod plugins;
 mod projects;
-mod proxies;
 mod scheduling;
-mod secrets;
 mod tools;
 mod update;
 mod worker;

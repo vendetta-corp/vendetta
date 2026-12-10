@@ -41,7 +41,7 @@ docs/protocol.md, "Projects". Read with `agents.md` and, for sandboxes, `people.
 
 ## Files
 
-- `src/people/sandboxes/places.rs`: a sandbox as a place. Its own worker's records and
+- `people::sandboxes::places`: a sandbox as a place. Its own worker's records and
   entries, where it is `host`, made the host's: checkouts on its place, a `local:host:` id
   as `local:NAME:`, anything naming another place dropped. The link keeps its records in
   `Snapshot::projects`, read again on its `projects` event, and `registry::merge_place` files

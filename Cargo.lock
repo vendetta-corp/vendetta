@@ -4115,6 +4115,7 @@ dependencies = [
  "vendetta-link",
  "vendetta-media",
  "vendetta-omp-records",
+ "vendetta-people",
  "vendetta-plugins",
  "vendetta-protocol",
  "vendetta-provision",
@@ -4678,6 +4679,35 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "vendetta-harness",
+]
+
+[[package]]
+name = "vendetta-people"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "clap",
+ "libc",
+ "png",
+ "qrcode",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-agents",
+ "vendetta-base",
+ "vendetta-harness",
+ "vendetta-kit",
+ "vendetta-link",
+ "vendetta-media",
+ "vendetta-plugins",
+ "vendetta-protocol",
+ "vendetta-provision",
+ "vendetta-secrets",
+ "vendetta-vm",
 ]
 
 [[package]]

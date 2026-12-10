@@ -1,17 +1,17 @@
 # Claude proxy
 
-Rules for `plugins/claude-proxy` (the admin's Claude login) and `src/claude_proxy.rs`. The admin's skills and MCP tools are the tools plugin's: `plugins/tools/AGENTS.md`.
+Rules for `plugins/claude-proxy` (the admin's Claude login) and `claude_proxy`. The admin's skills and MCP tools are the tools plugin's: `plugins/tools/AGENTS.md`.
 
 ## Files
 
-- `plugins/claude-proxy`: the `vendetta-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's sandboxes and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `policy.rs` keeps the login's `policy_limits` answer; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `status.rs` is `vendetta claude-proxy status`, the plugin's command, reading the worker's `claude_login`; it and `vendetta git-proxy status` share `crates/git-proxy`'s `status.rs`. Its sockets (`listen.rs`) and HTTP relay (`http.rs`) are `crates/git-proxy`'s, shared with the git proxy (`plugins/git-proxy/AGENTS.md`), which serves the admin's git login on its own. `src/people/sandboxes/proxy_check.rs` is the image build's check of Claude's socket mode. `codex/` serves the admin's Codex login (#298) on `codex.sock`: `login.rs` reads `~/.codex/auth.json` and runs `codex app-server` to refresh it, `mod.rs` answers `whoami`, declines the WebSocket, and holds the allow list. `agy/` serves the Antigravity login (#299) on `agy.sock`: `login.rs` reads it from the keyring (`secret-tool`) or agy's token file and runs `agy usage --json` to refresh it, `mod.rs` holds the allow list and its two upstreams. `login_proxy.rs` is both's connection loop: the plan per request, the token swap, the relay.
-- `src/claude_proxy.rs`: every target (the admin's sandboxes, people's sandboxes, and the
+- `plugins/claude-proxy`: the `vendetta-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's sandboxes and each person's) that the worker names in `claude_proxy`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `policy.rs` keeps the login's `policy_limits` answer; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `status.rs` is `vendetta claude-proxy status`, the plugin's command, reading the worker's `claude_login`; it and `vendetta git-proxy status` share `crates/git-proxy`'s `status.rs`. Its sockets (`listen.rs`) and HTTP relay (`http.rs`) are `crates/git-proxy`'s, shared with the git proxy (`plugins/git-proxy/AGENTS.md`), which serves the admin's git login on its own. `people::sandboxes::proxy_check` is the image build's check of Claude's socket mode. `codex/` serves the admin's Codex login (#298) on `codex.sock`: `login.rs` reads `~/.codex/auth.json` and runs `codex app-server` to refresh it, `mod.rs` answers `whoami`, declines the WebSocket, and holds the allow list. `agy/` serves the Antigravity login (#299) on `agy.sock`: `login.rs` reads it from the keyring (`secret-tool`) or agy's token file and runs `agy usage --json` to refresh it, `mod.rs` holds the allow list and its two upstreams. `login_proxy.rs` is both's connection loop: the plan per request, the token swap, the relay.
+- `claude_proxy`: every target (the admin's sandboxes, people's sandboxes, and the
   host's agents while they take the coordinator's login), with what the resolver gives each
   and where its login comes from (`login`: the entry's source, else `[claude] login`); the
   Claude proxy serves the login to those of its side that get it and makes their folders,
   which a sandbox mounts. It keeps each side's report apart and merges them in
   `claude_login`. The tools plugin takes the same targets (`tools_targets`).
-- `src/claude_login.rs`: Settings' Logins page (`claude-login`), which the worker
+- `claude_login`: Settings' Logins page (`claude-login`), which the worker
   publishes as plugin `vendetta` from `claude_login`: the default, both sides' Claude and
   Codex and Antigravity logins, and each target with its source.
 - `src/worker/login_bridge.rs`: the worker's loopback port for its host's Codex and agy
@@ -27,7 +27,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   token and expiry from Claude's credentials file, keeps it in memory, never writes the
   file, logs a header value or body, or sends the token anywhere but the API. Each target
   has its own socket in a private folder, served into that sandbox alone by its link
-  (`src/people/sandboxes/sockets.rs`, at `/run/vendetta-link/claude`), accepting only
+  (`people::sandboxes::sockets`, at `/run/vendetta-link/claude`), accepting only
   this account (`SO_PEERCRED`), connections limited per target and per person, and forwards only the allow
   list (`/v1/messages`, `count_tokens`, `/v1/models`, `policy_limits`, and, for omp's usage
   meter (owner, #310), `GET /api/oauth/usage`, read-only). Only Claude

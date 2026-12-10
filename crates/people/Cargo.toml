@@ -1,0 +1,38 @@
+[package]
+name = "vendetta-people"
+version = "0.1.0"
+edition = "2024"
+description = "The people layer of the vendetta binary: people and sharing, sandboxes, hosts, the Claude and git proxies, logins, and secrets"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+chrono.workspace = true
+clap.workspace = true
+libc.workspace = true
+png.workspace = true
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+vendetta-agents = { path = "../agents" }
+vendetta-base = { path = "../base" }
+vendetta-harness = { path = "../harness" }
+vendetta-kit = { path = "../kit" }
+vendetta-link = { path = "../link" }
+vendetta-media = { path = "../media" }
+vendetta-plugins = { path = "../plugins" }
+vendetta-protocol = { path = "../protocol" }
+vendetta-provision = { path = "../provision" }
+vendetta-secrets = { path = "../secrets" }
+vendetta-vm = { path = "../vm" }
+
+[features]
+# What the binary's unit tests borrow from this crate and the layers under it.
+testing = ["vendetta-agents/testing"]
+
+[dev-dependencies]
+tempfile.workspace = true
+vendetta-agents = { path = "../agents", features = ["testing"] }

@@ -34,7 +34,7 @@ Seconds, as cargo reports them; itest mean of 2.
 | edited file | itest | dev tests | clippy |
 |---|---|---|---|
 | src/main.rs | 4.8 | 6.3 | 6.1 |
-| src/people/sandboxes/route.rs | 5.0 | 6.8 | 6.2 |
+| people::sandboxes::route | 5.0 | 6.8 | 6.2 |
 | src/control/methods.rs | 5.3 | 6.3 | 5.6 |
 | agents::discovery | 5.9 | 6.1 | 5.1 |
 | crates/secrets/src/lib.rs | 6.8 | 7.1 | 5.5 |

@@ -42,7 +42,7 @@ shows what changed.
 The providers are on these slots. GitHub (`plugins/github`) contributes `github`
 (`connections`, page `github`) and, while connected, `github-source` (`new_project`, "Copy
 from GitHub"). On a person's worker, the worker publishes what the admin gives them as
-plugin `vendetta` (`src/people/connections.rs`): a `connections` contribution and page per thing
+plugin `vendetta` (`people::connections`): a `connections` contribution and page per thing
 given, built again every 2 s and published only when changed.
 `set_providers` keeps only a plugin's `git_host` and `inherit`.
 

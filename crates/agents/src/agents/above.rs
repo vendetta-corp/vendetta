@@ -72,7 +72,7 @@ pub fn above() -> &'static dyn Above {
 /// What the areas above answer in this crate's own tests, where none is
 /// linked: nothing declared, no workflows or project names, the host's own
 /// logins.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub fn stand_in() {
     struct None_;
     impl Above for None_ {

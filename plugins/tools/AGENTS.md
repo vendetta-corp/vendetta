@@ -8,13 +8,13 @@ not a coordinator runs the login.
 ## Files
 
 - `src/tools/mod.rs`: the plugin's targets (`tools_targets`, the Claude proxy's targets from
-  `src/claude_proxy.rs` that take tools, and `agents`, the worker's own agents', in
+  `claude_proxy` that take tools, and `agents`, the worker's own agents', in
   `tools/host`, which `worker::proxies::launch_environment` gives the Claude agents it
   starts) and its report (`tools_report`, `tools_status`: the picks each target is served, which `vendetta share` waits on, each
   target's state and each server's sessions, counts only).
-- `src/people/sharing/reported.rs`: the plugin's report of the admin's skills and MCP servers (names,
+- `people::sharing::reported`: the plugin's report of the admin's skills and MCP servers (names,
   states, each server's tool names), and what of them each target may take; who gets which is
-  the sharing store's (`src/people/sharing/`, `docs/dev/people.md`), each target's from its
+  the sharing store's (`people::sharing`, `docs/dev/people.md`), each target's from its
   resolver: skills, servers whole (`mcp:NAME`, every tool it lists, later ones too), and tools
   one by one (`tool:SERVER/TOOL`).
 - `plugins/tools/src/share/`: reads the admin's skills and servers as the admin
