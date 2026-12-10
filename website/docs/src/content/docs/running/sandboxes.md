@@ -270,7 +270,7 @@ so a sandbox's Claude starts without waiting on it. Everything else is refused.
 - Agents in a sandbox use your plan's limits, and the proxy counts what each sandbox
   used, but they never see your token.
 - Only Claude refreshes your login. When it is about to expire and no Claude of yours is
-  running, the proxy runs your `claude auth status`, which refreshes it. If that fails,
+  running, the proxy sends one short `claude -p` request as you, which refreshes it. If that fails,
   sandboxes' Claude says your login is unavailable: run `/login` in your own Claude.
 - `vendetta claude-proxy status` shows the login's expiry and each sandbox's state, last
   use, requests, tokens, and whose login it takes (this worker's or, joined, the

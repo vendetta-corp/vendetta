@@ -96,11 +96,11 @@ def main():
             subprocess.run(['git', 'init', '-q', str(repo)], check=True)
             refreshes = temp / name / 'refreshes'
             stand_in = temp / name / 'claude-stand-in'
-            # A's `auth status` rewrites its file as Claude's refresh does; B's only counts.
+            # A's `claude -p` rewrites its file as Claude's refresh does; B's only counts.
             rewrite = (f'''python3 -c 'import json,os,time; p=os.environ["CLAUDE_CONFIG_DIR"]+"/.credentials.json"; '''
                        f'''t=p+".tmp"; json.dump({{"claudeAiOauth":{{"accessToken":"{TOKENS[1]}","expiresAt":'''
                        f'''int(time.time()*1000)+8*3600000}}}},open(t,"w")); os.replace(t,p)' ''') if name == 'a' else 'exit 1'
-            stand_in.write_text(f'#!/bin/sh\n[ "$1 $2" = "auth status" ] || exit 3\necho run >> \'{refreshes}\'\n{rewrite}\n')
+            stand_in.write_text(f'#!/bin/sh\n[ "$1 $3" = "-p --safe-mode" ] || exit 3\necho run >> \'{refreshes}\'\n{rewrite}\n')
             stand_in.chmod(0o755)
             tmux = str(temp / name / 'tmux.sock')
             config = temp / name / 'worker.toml'

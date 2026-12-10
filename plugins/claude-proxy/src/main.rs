@@ -3,7 +3,7 @@
 //! end sends no credential (its native socket mode); the socket, mounted
 //! into that target alone, names it. Requests on the allow list get the admin's
 //! current OAuth token and go to the API, streamed back. Only the admin's own
-//! Claude refreshes the login (`claude auth status`), never this plugin.
+//! Claude refreshes the login (one minimal `claude -p` request), never this plugin.
 //! The admin's git login is the `git-proxy` plugin's.
 use vendetta_claude_proxy::{
     agy, codex, forward,
@@ -98,7 +98,7 @@ struct Settings {
     _command: Option<Vec<String>>,
     /// The admin's Claude credentials file.
     credentials: Option<PathBuf>,
-    /// The admin's Claude, run as `claude auth status` to refresh; by default
+    /// The admin's Claude, run as one minimal `claude -p` request to refresh; by default
     /// `claude` on `PATH`, else where Claude's installer puts it.
     claude: Option<PathBuf>,
     /// The API: `https://api.anthropic.com`, or `http://` to loopback for tests.

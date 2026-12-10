@@ -114,7 +114,7 @@ macOS hosts list their sandboxes only for now.
 ```toml
 [plugins.claude-proxy]
 # credentials = "~/.claude/.credentials.json"  # read by the plugin alone, never written
-# claude = "~/.local/bin/claude"               # runs `claude auth status` near expiry; default: on PATH, else this
+# claude = "~/.local/bin/claude"               # runs one short `claude -p` near expiry; default: on PATH, else this
 # upstream = "https://api.anthropic.com"       # the API it forwards to; http:// only to loopback
 ```
 

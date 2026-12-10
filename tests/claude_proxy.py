@@ -192,13 +192,13 @@ def main():
         creds = root / 'admin-claude' / '.credentials.json'
         creds.parent.mkdir()
         credentials(creds, TOKENS[0], int(time.time() * 1000) + 8 * 3600 * 1000)
-        # The stand-in `claude`: `auth status` rewrites the file as Claude's
+        # The stand-in `claude`: its `-p` request rewrites the file as Claude's
         # refresh does, or fails when told to.
         count = root / 'refreshes'
         fail = root / 'refresh-fails'
         stand_in = root / 'claude-stand-in'
         stand_in.write_text(f'''#!/bin/sh
-[ "$1 $2" = "auth status" ] || exit 3
+[ "$1 $3" = "-p --safe-mode" ] || exit 3
 echo run >> '{count}'
 [ -e '{fail}' ] && exit 1
 sleep 0.5

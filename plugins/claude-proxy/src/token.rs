@@ -1,7 +1,7 @@
 //! The admin's Claude login as Claude keeps it: the access token and its
 //! expiry from the credentials file, re-read when the file changes, and
-//! refreshed only by the admin's own Claude (`claude auth status`), never
-//! here. The token stays in this process's memory; nothing here logs it.
+//! refreshed only by the admin's own Claude (one minimal `claude -p`
+//! request, [`REFRESH_ARGS`]), never here. The token stays in this process's memory; nothing here logs it.
 
 use serde::Deserialize;
 use std::{
@@ -22,6 +22,22 @@ pub const DEADLINE: Duration = Duration::from_secs(60);
 /// How soon a refresh that left the token as it was runs again: Claude may
 /// keep a token still minutes from expiry, and one try would let it lapse.
 pub const RETRY: Duration = Duration::from_secs(60);
+/// What the admin's Claude runs to refresh: one short reply with no tools,
+/// plugins, hooks, MCP servers, or saved session. `claude auth status` no
+/// longer refreshes (2.1.341 reports the login and leaves the token due);
+/// a request does.
+pub const REFRESH_ARGS: [&str; 10] = [
+    "-p",
+    "Reply with OK",
+    "--safe-mode",
+    "--model",
+    "haiku",
+    "--tools",
+    "",
+    "--no-session-persistence",
+    "--max-turns",
+    "1",
+];
 
 pub use vendetta_git_proxy::now_ms;
 
@@ -263,7 +279,7 @@ impl Login {
         }
     }
 
-    /// Runs the admin's `claude auth status` once for the current expiry, on
+    /// Runs the admin's Claude ([`REFRESH_ARGS`]) once for the current expiry, on
     /// its own thread. A second call for the same expiry does nothing.
     pub fn start_refresh(self: &Arc<Self>) {
         if matches!(self.synced(), Synced::Follower(_)) {
@@ -302,7 +318,7 @@ impl Login {
                     Refresh::Ok
                 } else {
                     eprintln!(
-                        "vendetta-claude-proxy: claude auth status {}; the login stays due, tried again in {} s",
+                        "vendetta-claude-proxy: Claude's refresh {}; the login stays due, tried again in {} s",
                         if ok { "left the token as it was" } else { "failed" },
                         RETRY.as_secs()
                     );
@@ -319,7 +335,7 @@ impl Login {
     }
 }
 
-/// `claude auth status --json` in an empty private folder, with nothing of
+/// [`REFRESH_ARGS`] in an empty private folder, with nothing of
 /// a target's environment, its output discarded, killed at [`DEADLINE`].
 fn run_refresh(claude: &Path, config_dir: Option<&Path>) -> bool {
     let folder = vendetta_protocol::state_directory().join("claude-proxy-refresh");
@@ -329,7 +345,7 @@ fn run_refresh(claude: &Path, config_dir: Option<&Path>) -> bool {
     let _ = std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700));
     let mut command = Command::new(claude);
     command
-        .args(["auth", "status", "--json"])
+        .args(REFRESH_ARGS)
         .current_dir(&folder)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -424,7 +440,7 @@ mod tests {
         let claude = stand_in(
             directory.path(),
             &format!(
-                "echo x >> '{}'; [ \"$1 $2\" = 'auth status' ] || exit 3; sleep 0.3; \
+                "echo x >> '{}'; [ \"$1 $3\" = '-p --safe-mode' ] || exit 3; sleep 0.3; \
                  printf '{{\"claudeAiOauth\":{{\"accessToken\":\"new\",\"expiresAt\":{fresh}}}}}' > \"$CLAUDE_CONFIG_DIR/.credentials.json\"",
                 count.display()
             ),
@@ -453,7 +469,7 @@ mod tests {
         let claude = stand_in(
             directory.path(),
             &format!(
-                "echo x >> '{}'; [ \"$1 $2\" = 'auth status' ] || exit 3; \
+                "echo x >> '{}'; [ \"$1 $3\" = '-p --safe-mode' ] || exit 3; \
                  printf '{{\"claudeAiOauth\":{{\"accessToken\":\"refreshed\",\"expiresAt\":{fresh}}}}}' > \"$CLAUDE_CONFIG_DIR/.credentials.json\"",
                 count.display()
             ),
