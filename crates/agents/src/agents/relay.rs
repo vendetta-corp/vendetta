@@ -1108,6 +1108,10 @@ struct Quiet {
     ended: bool,
     /// The latest `updated_ms` a listing showing it over had.
     ended_ms: i64,
+    /// The latest `turn_started_ms` a listing showing it running had.
+    started_ms: Option<i64>,
+    /// When a listing first showed it over, by the worker's clock.
+    ended_seen_ms: i64,
 }
 
 vendetta_instance::instance_local! {
@@ -1134,6 +1138,8 @@ pub fn begin_quiet(manager: &str, now_ms: i64) {
                 ran: false,
                 ended: false,
                 ended_ms: 0,
+                started_ms: None,
+                ended_seen_ms: 0,
             },
         )
     });
@@ -1181,17 +1187,36 @@ pub fn observe_quiet(agents: &mut [serde_json::Value], now_ms: i64) {
             };
             let running = agent["state"] == "running";
             let updated_ms = agent["updated_ms"].as_i64().unwrap_or(0);
+            let turn_started_ms = agent["turn_started_ms"].as_i64();
             let changed = updated_ms > turn.sent_ms;
-            if running && turn.ended {
+            if turn.ended && now_ms < turn.ended_seen_ms {
+                // The clock stepped back: count from now.
+                turn.ended_seen_ms = now_ms;
+            }
+            if turn.ended && now_ms - turn.ended_seen_ms > QUIET_START_MS {
+                // Long over: whatever runs now is a later turn, even when its
+                // records' times do not say so.
+                quiet.remove(key);
+            } else if running && turn.ended {
                 // The next turn started, unless the listing is older than one
                 // that showed this turn over: each connection lists from its
-                // own scan, and a slow one's comes after a newer one's.
-                if updated_ms > turn.ended_ms {
+                // own scan, and a slow one's comes after a newer one's. A
+                // record time can repeat the end's (a Codex line without a
+                // timestamp, two records in one millisecond), so a later turn
+                // start says so too.
+                let bound = turn.started_ms.unwrap_or(turn.ended_ms);
+                if updated_ms > turn.ended_ms || turn_started_ms.is_some_and(|at| at > bound) {
                     quiet.remove(key);
                 }
             } else if running {
                 turn.ran = true;
+                if let Some(at) = turn_started_ms {
+                    turn.started_ms = Some(turn.started_ms.map_or(at, |known| known.max(at)));
+                }
             } else if turn.ran || changed {
+                if !turn.ended {
+                    turn.ended_seen_ms = now_ms;
+                }
                 turn.ended = true;
                 turn.ended_ms = turn.ended_ms.max(updated_ms);
             } else if now_ms - turn.sent_ms > QUIET_START_MS {
@@ -1669,6 +1694,59 @@ mod tests {
         begin_quiet("q", 50_000);
         observe_quiet(&mut [], 50_100);
         assert!(!quiet("q"));
+    }
+
+    #[test]
+    fn an_ended_quiet_turn_ends_at_the_next_turn_whatever_its_record_times() {
+        let observe = |state: &str, updated_ms: i64, started_ms: Option<i64>, now_ms: i64| {
+            let mut agents = vec![serde_json::json!({"conversation_key": "w",
+                "state": state, "updated_ms": updated_ms, "turn_started_ms": started_ms})];
+            observe_quiet(&mut agents, now_ms);
+            agents[0]["quiet"] == true
+        };
+        // Two records in one millisecond: the next turn's time equals the end's.
+        begin_quiet("w", 1_000);
+        assert!(observe("running", 1_200, Some(1_200), 1_300));
+        assert!(observe("idle", 2_000, None, 2_100));
+        assert!(
+            observe("running", 1_900, Some(1_200), 2_200),
+            "a stale listing of the quiet turn is not the next turn"
+        );
+        assert!(!observe("running", 2_000, Some(2_000), 2_300));
+        // A Codex line without a timestamp keeps the previous record's time.
+        begin_quiet("w", 10_000);
+        assert!(observe("running", 10_200, Some(10_200), 10_300));
+        assert!(observe("idle", 10_500, None, 10_600));
+        assert!(!observe("running", 10_500, Some(10_500), 12_000));
+        // A turn too fast to see running: a start later than its end is the next.
+        begin_quiet("w", 20_000);
+        assert!(observe("idle", 20_400, None, 20_500));
+        assert!(observe("running", 20_300, Some(20_300), 20_600));
+        assert!(!observe("running", 20_400, Some(20_401), 20_700));
+        // The clock stepped back: the next turn's times are all earlier, so it
+        // ends once the quiet turn is long over.
+        begin_quiet("w", 30_000);
+        assert!(observe("running", 30_200, Some(30_200), 30_300));
+        assert!(observe("idle", 30_500, None, 30_600));
+        assert!(observe("running", 25_000, Some(25_000), 25_100));
+        assert!(observe(
+            "running",
+            25_000,
+            Some(25_000),
+            25_100 + QUIET_START_MS
+        ));
+        assert!(!observe(
+            "running",
+            25_000,
+            Some(25_000),
+            25_100 + QUIET_START_MS + 1
+        ));
+        // Wall-clock time well past the end drops it, whatever the listing says.
+        begin_quiet("w", 40_000);
+        assert!(observe("running", 40_200, Some(40_200), 40_300));
+        assert!(observe("idle", 40_500, None, 40_600));
+        assert!(observe("idle", 40_500, None, 40_600 + QUIET_START_MS));
+        assert!(!observe("idle", 40_500, None, 40_600 + QUIET_START_MS + 1));
     }
 
     #[test]
