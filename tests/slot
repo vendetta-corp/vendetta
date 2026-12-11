@@ -29,11 +29,11 @@
 # VENDETTA_WEB_SLOTS (2) at once, each on its own ports: slot N adds 10*(N-1) to E2E_MOCK_PORT,
 # E2E_WEB_PORT and E2E_WEBKIT_PORT unless they are set.
 set -u
-# Every check runs in the user's vendetta_tests.slice, at a quarter of the CPU and IO weight of
-# the agents and the desktop beside it and never more than half the cores in all, so a host
-# full of tests stays responsive and a runaway test meets the slice's memory cap instead of the
-# agents. VENDETTA_SLICE=0 runs bare. A check must not leave the slice: Chrome runs without the
-# session bus, over which it would start a systemd scope of its own; `podman` on PATH is
+# Every check runs in the user's vendetta_tests.slice at idle CPU priority (it gets only CPU
+# nothing else wants), the lowest IO weight, and never more than a quarter of the cores in all,
+# so a host full of tests never loads the owner's desktop or games, and a runaway test meets the
+# slice's memory cap instead of the agents. VENDETTA_SLICE=0 runs bare. A check must not leave
+# the slice: Chrome runs without the session bus, over which it would start a systemd scope of its own; `podman` on PATH is
 # tests/fixtures/slice/podman, which starts containers and builds in the slice; `docker` there
 # gives containers --cpus, as rootful Docker's cgroups are out of the user's reach (its builds
 # run uncapped); micro VMs' units take VENDETTA_TEST_SLICE; units a check starts with systemd-run
@@ -53,9 +53,9 @@ if [ -z "${VENDETTA_IN_SLICE:-}" ] && [ "${VENDETTA_SLICE:-1}" != 0 ] && [ "$por
   && systemctl --user show-environment >/dev/null 2>&1; then
   unit=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/vendetta_tests.slice
   want="[Slice]
-CPUWeight=25
-IOWeight=25
-CPUQuota=$(( VENDETTA_CORES * 50 ))%
+CPUWeight=idle
+IOWeight=1
+CPUQuota=$(( VENDETTA_CORES * 25 ))%
 MemoryHigh=70%
 MemoryMax=80%"
   # The gate's checks (--light, --gate) run in a child slice weighted ten times a check's scope:
@@ -77,11 +77,11 @@ export VENDETTA_IN_SLICE=1 VENDETTA_TEST_SLICE=vendetta_tests.slice
 shim=$(cd "$(dirname "$0")" && pwd)/fixtures/slice
 case ":$PATH:" in *":$shim:"*) ;; *) export PATH=$shim:$PATH ;; esac
 command -v flock >/dev/null || export PATH=$(cd "$(dirname "$0")" && pwd)/fixtures/portable:$PATH
-# A build takes a quarter of the cores and a Rust test run half, so two builds fit the slice's
-# half of the host without a queue of runnable threads.
-quarter=$(( VENDETTA_CORES / 4 > 0 ? VENDETTA_CORES / 4 : 1 ))
-export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$quarter}
-export NEXTEST_TEST_THREADS=${NEXTEST_TEST_THREADS:-$(( quarter * 2 ))}
+# A build takes an eighth of the cores and a Rust test run a quarter, so two builds fit the
+# slice's quarter of the host without a queue of runnable threads.
+eighth=$(( VENDETTA_CORES / 8 > 0 ? VENDETTA_CORES / 8 : 1 ))
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$eighth}
+export NEXTEST_TEST_THREADS=${NEXTEST_TEST_THREADS:-$(( eighth * 2 ))}
 # Our own crates compile incrementally (the dev and itest profiles): an edit rebuilds 4-10x
 # faster for 3-5x the disk writes. sccache keeps the dependencies, and refuses to run at all
 # with CARGO_INCREMENTAL=1; CARGO_INCREMENTAL=0 turns it off.

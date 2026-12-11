@@ -29,7 +29,7 @@ slots, 6 integration slots (`VENDETTA_SLOTS`, `VENDETTA_GATE_SLOTS`, `VENDETTA_I
 `CARGO_BUILD_JOBS` defaults to a quarter of the cores, `NEXTEST_TEST_THREADS` to half.
 
 Linux with a systemd user manager: it re-runs itself under `systemd-run --user --scope` in
-`vendetta_tests.slice` (CPU and IO weight 25, at most half the cores, memory capped at 80%); gate
+`vendetta_tests.slice` (idle CPU priority, IO weight 1, at most a quarter of the cores, memory capped at 80%); gate
 checks go to its child `vendetta_tests-gate.slice`, weighted ten times higher. A new integration
 test waits up to 2 min while the slice's CPU pressure is over `VENDETTA_MAX_CPU_PRESSURE` (30%).
 Without `systemd-run` (or with `VENDETTA_SLICE=0`) it runs bare: no slice, no CPU or memory cap.

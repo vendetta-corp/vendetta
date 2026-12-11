@@ -89,8 +89,11 @@ export default defineConfig({
   },
   // The module cache keeps a test's old glob, which would skip new server fixtures.
   // `*.test.ts` runs in Node; `*.test.tsx` renders the app in happy-dom against a mock endpoint of its own (src/test/dom.ts).
+  // At most 4 workers: vitest's default (one per core, read past the tests slice's CPU cap) ran
+  // ~30 node processes and loaded the whole host.
   test: {
     fsModuleCache: false,
+    maxWorkers: 4,
     projects: [
       { extends: true, test: { name: "unit", include: ["src/**/*.test.ts"] } },
       { extends: true, test: { name: "dom", include: ["src/**/*.test.tsx"], environment: "happy-dom", setupFiles: ["src/test/dom.ts"], testTimeout: 20_000 } },
