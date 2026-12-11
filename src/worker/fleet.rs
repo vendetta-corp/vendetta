@@ -866,6 +866,35 @@ pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
     )
 }
 
+/// Conversations of this worker's deleted here: the worker the coordinator's
+/// app is relayed to deletes that app's chats of them (`fleet_chats_deleted`),
+/// on a thread of its own, so no deletion waits on the link. Another worker's
+/// or person's are theirs to tell.
+pub fn tell_deleted(gone: &[String]) {
+    let own: Vec<String> = gone
+        .iter()
+        .filter(|key| {
+            worker_identity(key).is_none() && vendetta_protocol::peer_identity(key).is_none()
+        })
+        .cloned()
+        .collect();
+    let Some(link) = link().filter(|_| !own.is_empty()) else {
+        return;
+    };
+    let _ = vendetta_instance::Builder::new()
+        .name("fleet chats deleted".into())
+        .spawn(move || {
+            if let Err(error) = ask(
+                &link,
+                "fleet_chats_deleted",
+                json!({"keys": own}),
+                CALL_TIME,
+            ) {
+                eprintln!("Fleet: the coordinator's app's chats of a deletion here: {error:#}");
+            }
+        });
+}
+
 /// The coordinator's word on whether this worker holds `job` at `epoch`;
 /// `None` while it is down.
 pub fn lease_fence(job: &str, epoch: u64) -> Option<Result<()>> {

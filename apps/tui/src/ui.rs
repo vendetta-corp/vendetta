@@ -737,6 +737,9 @@ enum Mode {
     },
     /// Confirming that these agents leave their teams, and managers' teams dissolve.
     Release(Vec<TeamAgent>),
+    /// Confirming the deletion of another worker's agent, which that worker
+    /// carries out (`delete_agent`).
+    DeleteElsewhere(Vec<TeamAgent>),
     /// Confirming a decision about a project's `vendetta.toml`.
     ProjectFile(crate::project_file_ui::Confirm),
     /// What a project's `vendetta.toml` declares and where it stands, by folder.
@@ -2007,12 +2010,8 @@ impl App {
             );
             return;
         }
-        if let Some(worker) = self.sandbox(found.pid).and_then(|m| m.worker.clone()) {
-            self.error = format!(
-                "That conversation runs on {}; delete it there.",
-                clean(&worker)
-            );
-            return;
+        if self.on_another_worker(found.pid) {
+            return self.delete_elsewhere_mode(vec![self.entry_agent(&found)]);
         }
         if self.sandbox(found.pid).is_some() {
             return self.delete_sandbox_conversation(&found, socket);
@@ -2114,6 +2113,20 @@ impl App {
             return;
         }
         match action {
+            Action::Close
+                if placed.is_none()
+                    && self
+                        .rows
+                        .get(self.selected)
+                        .is_some_and(|row| self.row_elsewhere(row)) =>
+            {
+                let agents = self
+                    .rows
+                    .get(self.selected)
+                    .map(|row| self.elsewhere_agents(row))
+                    .unwrap_or_default();
+                self.delete_elsewhere_mode(agents);
+            }
             Action::Close if placed.is_none() => {
                 self.error = format!(
                     "It runs outside tmux, with no terminal here to close; {} stops it.",
@@ -2685,6 +2698,56 @@ impl App {
             managers: self.teams.managers_of(&key).to_vec(),
             key,
         })
+    }
+
+    /// Whether `pid` is the handle of another worker's agent or conversation.
+    fn on_another_worker(&self, pid: u32) -> bool {
+        self.sandbox(pid)
+            .is_some_and(|sandbox| sandbox.worker.is_some())
+    }
+
+    /// Whether a row stands for another worker's agent or conversation.
+    fn row_elsewhere(&self, row: &Row) -> bool {
+        row.archive
+            .and_then(|index| self.history.get(index))
+            .is_some_and(|entry| self.on_another_worker(entry.pid))
+            || row
+                .agents
+                .iter()
+                .any(|&index| self.on_another_worker(self.unplaced[index].pid))
+    }
+
+    /// What a Delete of a row on another worker names: each agent by its
+    /// wrapped conversation key.
+    fn elsewhere_agents(&self, row: &Row) -> Vec<TeamAgent> {
+        if let Some(entry) = row.archive.and_then(|index| self.history.get(index)) {
+            return vec![self.entry_agent(entry)];
+        }
+        row.agents
+            .iter()
+            .map(|&index| &self.unplaced[index])
+            .filter_map(|agent| {
+                let sandbox = self.sandbox(agent.pid)?;
+                let mut named = self
+                    .team_agent(agent, &self.unplaced_project(agent), &agent.cwd)
+                    .unwrap_or(TeamAgent {
+                        key: String::new(),
+                        name: if agent.title.is_empty() {
+                            crate::harnesses::name(agent.provider.as_str())
+                        } else {
+                            clean(&agent.title)
+                        },
+                        project: self.unplaced_project(agent),
+                        cwd: agent.cwd.clone(),
+                        provider: agent.provider.to_string(),
+                        master: false,
+                        manager: false,
+                        managers: Vec::new(),
+                    });
+                named.key.clone_from(&sandbox.conversation_key);
+                Some(named)
+            })
+            .collect()
     }
 
     /// A recorded conversation as team actions name it.

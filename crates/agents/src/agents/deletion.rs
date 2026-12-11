@@ -13,6 +13,15 @@ use std::{
 };
 pub use vendetta_protocol::deletion::{Deletion, Kind};
 
+/// What the worker does once conversations are deleted, past their own
+/// chats: tells the fleet, so the coordinator's app deletes its chats of them.
+static DELETED: std::sync::OnceLock<fn(&[String])> = std::sync::OnceLock::new();
+
+/// Sets [`DELETED`]'s hook, once per process.
+pub fn on_deleted(hook: fn(&[String])) {
+    let _ = DELETED.set(hook);
+}
+
 /// A plan for `targets` and `entries`, with the topics and chats bound to each.
 pub fn planned(
     server: &str,
@@ -305,6 +314,9 @@ pub fn carry_out(confirmed: &Deletion, terminals: &Terminals, chooser: u32) -> R
         .map(|(entry, _)| crate::agents::lifecycle::process(entry))
         .collect();
     forget(&gone, &processes);
+    if let Some(hook) = DELETED.get() {
+        hook(&gone);
+    }
     Ok(())
 }
 

@@ -738,3 +738,28 @@ fn a_conversation_deleted_from_the_chooser_gets_a_new_topic_once_resumed() {
     // The stop went with the deleted topic, so the state still loads.
     router.state.validate(&*router.transport).unwrap();
 }
+
+/// A worker's app and its coordinator's share the platform and account and
+/// read one journal: each deletes only the chats its own service named, and
+/// leaves the other's request as it was, never Blocked.
+#[test]
+fn a_request_another_service_named_is_left_to_it() {
+    let (_directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    let mut request = local_request(&mut router, &harness, DeletionState::Ready);
+    request.topics[0].service = format!("coordinator-{}", router.service);
+    harness.lock().deletions = vec![request.clone()];
+    harness.lock().agents.clear();
+    router.tick().unwrap();
+    assert!(harness.lock().deleted_topics.is_empty());
+    assert!(!router.state.topics[0].deleted);
+    assert_eq!(harness.lock().deletions[0].state, DeletionState::Ready);
+    // Its own service's: deleted.
+    router.configure_service(request.topics[0].service.clone());
+    harness.lock().deletions[0].state = DeletionState::Ready;
+    router.deletions_settled(false);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().deleted_topics.len(), 1);
+    assert!(router.state.topics[0].deleted);
+    assert_eq!(harness.lock().deletions[0].state, DeletionState::Deleted);
+}

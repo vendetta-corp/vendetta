@@ -307,6 +307,30 @@ pub fn secret_config(coordinator: &Coordinator, plugin: &str, params: Value) -> 
     answer
 }
 
+/// Worker `caller` deleted conversations of its own (`{keys}`): the worker its
+/// app is relayed to, which alone asks the app which chats are bound, deletes
+/// them there (`delete_bound_chats`). Nothing when that worker is the caller,
+/// whose own deletion asked already.
+pub fn chats_deleted(coordinator: &Coordinator, caller: &str, params: &Value) -> Result<Value> {
+    let Some((worker, link)) = pick(coordinator).filter(|(worker, _)| worker != caller) else {
+        return Ok(json!({"topics": 0}));
+    };
+    let keys: Vec<String> = params["keys"]
+        .as_array()
+        .context("fleet_chats_deleted names keys")?
+        .iter()
+        .filter_map(Value::as_str)
+        .filter_map(|key| vendetta_protocol::worker_key(caller, key))
+        .collect();
+    ensure!(keys.len() <= 256, "At most 256 conversations");
+    let answer = link.lease()?.call(
+        "delete_bound_chats",
+        json!({"keys": keys}),
+        Duration::from_secs(60),
+    );
+    answer.with_context(|| format!("worker {worker} deleting the app's chats"))
+}
+
 /// One connection of the coordinator's plugin `plugin`, relayed to a worker.
 pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Result<()> {
     let writer = Arc::new(Mutex::new(stream.try_clone()?));

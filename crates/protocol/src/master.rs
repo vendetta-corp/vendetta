@@ -101,6 +101,12 @@ pub struct TopicRef {
     pub account: String,
     pub owner: String,
     pub destination: Destination,
+    /// The service that said it is bound (`bound_topics`), as the worker
+    /// asked it: only that service's router deletes it, so two plugins of one
+    /// platform and account (a worker's app and its coordinator's) never
+    /// take each other's.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub service: String,
 }
 
 /// An explicit local deletion request as the core reports it to plugins.

@@ -493,7 +493,7 @@ fn handle(
             }
             return Ok(Flow::Stay);
         }
-        Mode::Absorb { .. } | Mode::Release(_) => {
+        Mode::Absorb { .. } | Mode::Release(_) | Mode::DeleteElsewhere(_) => {
             match action {
                 Some(Action::Cancel) => app.mode = Mode::Normal,
                 Some(Action::PageDown) => app.scroll_help(true, 10),
@@ -509,6 +509,10 @@ fn handle(
                         Mode::Release(agents) => {
                             app.notice = "Releasing…".into();
                             app.team_change = Some(release_team(terminals.socket(), agents));
+                        }
+                        Mode::DeleteElsewhere(agents) => {
+                            app.notice = "Deleting…".into();
+                            app.team_change = Some(delete_elsewhere(terminals.socket(), agents));
                         }
                         _ => {}
                     }
@@ -558,6 +562,8 @@ fn handle(
             if let Some(entry) = app.selected_entry().cloned() {
                 if !entry.exited {
                     app.error = "Select an exited history entry first.".into();
+                } else if app.on_another_worker(entry.pid) {
+                    app.delete_elsewhere_mode(vec![app.entry_agent(&entry)]);
                 } else if app.sandbox(entry.pid).is_some() {
                     app.delete_sandbox_conversation(&entry, terminals.socket());
                 } else {
@@ -1763,7 +1769,37 @@ impl App {
         self.team_change = None;
     }
 
+    /// Confirms deleting another worker's agents: that worker stops each, if
+    /// idle, and deletes its conversation; its chats here go with it.
+    pub(super) fn delete_elsewhere_mode(&mut self, agents: Vec<TeamAgent>) {
+        if self.team_change.is_some() {
+            self.error = "A team change is still under way.".into();
+            return;
+        }
+        if agents.is_empty() {
+            self.error = "That agent is no longer listed.".into();
+            return;
+        }
+        self.help_scroll = 0;
+        self.mode = Mode::DeleteElsewhere(agents);
+    }
+
     pub(super) fn kill_mode(&mut self, tagged: bool) {
+        if let Some(row) = self.rows.get(self.selected).filter(|_| !tagged)
+            && self.row_elsewhere(row)
+        {
+            let agents = self.elsewhere_agents(row);
+            return self.delete_elsewhere_mode(agents);
+        }
+        if tagged
+            && self
+                .rows
+                .iter()
+                .any(|row| self.tags.contains(&row.key) && self.row_elsewhere(row))
+        {
+            self.error = "Another worker's agents are deleted one at a time; untag them.".into();
+            return;
+        }
         if !tagged
             && let Some((file, agent)) = self
                 .rows
@@ -2130,6 +2166,40 @@ fn mark_agents(
                     .map(|value| (value.agents, value.kept)),
             })
             .map_err(|error| format!("{}: {error:#}", mark.words().failed))
+    })
+}
+
+/// Another worker's agents deleted there (`delete_agent`), one call each;
+/// the first refusal ends it and says why.
+fn delete_elsewhere(
+    socket: &std::path::Path,
+    agents: Vec<TeamAgent>,
+) -> mpsc::Receiver<TeamOutcome> {
+    let socket = socket.to_path_buf();
+    crate::background(move || {
+        let server = crate::server::shared(&socket).map_err(|error| format!("{error:#}"))?;
+        for agent in &agents {
+            let reply = server
+                .call("delete_agent", serde_json::json!({"agent": agent.key}))
+                .map_err(|error| {
+                    format!(
+                        "Deleting {} failed: {error:#}. Check the tree before trying again.",
+                        agent.name
+                    )
+                })?;
+            if reply["deleted"] != true {
+                let reason = reply["reason"].as_str().unwrap_or("it was refused");
+                return Err(format!("{} was not deleted: {reason}.", agent.name));
+            }
+        }
+        let n = agents.len();
+        Ok((
+            format!(
+                "Deleted {n} agent{} on its worker.",
+                if n == 1 { "" } else { "s" }
+            ),
+            None,
+        ))
     })
 }
 
