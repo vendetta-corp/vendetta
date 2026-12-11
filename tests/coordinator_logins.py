@@ -355,7 +355,9 @@ class Fleet:
                    if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'OMP_', 'PI_', 'CODEX_', 'OPENAI_',
                                           'VENDETTA_ANTHROPIC', 'VENDETTA_CODEX', 'CLOUD_CODE',
                                           'USER_INFO_OVERRIDE', 'AGY_', 'GEMINI_', 'GOOGLE_'))}
-        environ.pop('VENDETTA_SESSION_PROFILE', None)
+        # An agent running this test carries its own logins and pick.
+        for name in ('VENDETTA_SESSION_PROFILE', 'VENDETTA_LOGINS', 'VENDETTA_LOGIN'):
+            environ.pop(name, None)
         timers = {'VENDETTA_TEST_COORDINATOR_POLL_MS': '200', 'VENDETTA_TEST_CLAUDE_SOURCES_MS': '300'}
 
         def environment(name):
