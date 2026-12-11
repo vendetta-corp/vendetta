@@ -40,9 +40,12 @@ sccache: one server serves every checkout. On Linux with systemd it is the user 
 `tests/slot` sets `RUSTC_WRAPPER` to `tests/fixtures/rustc-wrapper`, which hands dependencies to
 sccache. Our crates compile incrementally and skip sccache.
 
-macOS (no systemd): `brew install flock coreutils` and put coreutils' `gnubin` first on PATH;
-`tests/slot` needs `flock` and `nproc`, and the iOS path `md5sum` and `stat -c` (#463). Nothing
-caps the load there: run long work under `nice`, with `CARGO_BUILD_JOBS` about half the cores.
+macOS needs nothing extra: without systemd, `/proc` or util-linux, `tests/slot` runs bare, counts
+cores with `getconf`/`sysctl`, takes its locks through `tests/fixtures/portable/flock` (flock(2),
+the same locks as util-linux's) when no `flock` is on PATH, and holds a new integration test while
+the 1-minute load average is over `VENDETTA_MAX_LOAD` (the core count). Nothing caps the load
+there: run long work under `nice`, with `CARGO_BUILD_JOBS` about half the cores.
+`VENDETTA_PORTABLE=1` takes these paths on Linux (`tests/portable_tools.py`).
 
 ## Worktrees and warm targets
 
@@ -54,12 +57,15 @@ The copy is only worth it because `tests/fixtures/rustc-wrapper` compiles our cr
 checkout bind-mounted at one path, `~/.cache/vendetta/checkout`, through `bwrap`: rustc's
 incremental caches then stay valid in another checkout. Seeded, a first gate took 22 s against
 134 s cold. Without `bwrap` (macOS, or `VENDETTA_FIXED_ROOT=0`) our crates compile in place and a
-copy's caches are thrown away: a new worktree's first build is about as slow as cold (132 s).
+copy's caches would be thrown away (132 s, about as slow as cold): nothing is seeded, and the first
+build starts cold.
 
 ## Disk
 
-- Each checkout has its own `target/`; the seed needs a filesystem with reflinks (btrfs, XFS with
-  reflink). `cp --reflink=always` fails on ext4 and BSD `cp` has none (#463).
+- Each checkout has its own `target/`; the seed is a clone (`cp --reflink=always`; macOS `cp -c`),
+  so it needs a filesystem with reflinks (btrfs, XFS with reflink, APFS). Without (ext4) the first
+  build starts cold; `VENDETTA_SEED_COPY=1` makes it a plain copy, the whole target written (52 GiB
+  for a well-used checkout).
 - A cold first gate writes ~3.2 GiB, a warm one 0.15-1 GiB.
 - sccache keeps up to 40 GiB in its cache folder.
 - Remove a merged worktree with `git worktree remove`; its `target/` goes with it.
@@ -74,8 +80,8 @@ Kitty checks, PipeWire, `bwrap` checks, and isim (iOS) checks. The gate itself r
 macOS: the Mac CI runs `cargo test`, every test of a crate in one process, where Linux's nextest
 runs each test in its own. Process-wide state (env vars, PATH, statics holding stand-ins) breaks
 there; use thread-local test overrides, and reproduce on Linux with
-`tests/slot cargo test -p CRATE --lib`. `tests/run.py --run` cannot run on macOS yet: it and
-`tests/fixtures/own_folders.py` read `/proc` (#462).
+`tests/slot cargo test -p CRATE --lib`. Without `/proc`, `tests/run.py`'s reaper and
+`tests/fixtures/own_folders.py` read processes through `ps` (`tests/fixtures/procs.py`).
 
 ## Agents on another machine
 

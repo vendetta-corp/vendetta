@@ -75,12 +75,17 @@ paths = ["**"]
 
 [[test]]
 run = "python3 tests/slot_folders.py"
-paths = ["tests/slot", "tests/fixtures/own_folders.py", "tests/run.py", "tests/slot_folders.py"]
-note = "tests/slot --integration: each check's own XDG folders, the desktop linked, a file left in the real runtime folder fails it."
+paths = ["tests/slot", "tests/fixtures/own_folders.py", "tests/fixtures/procs.py", "tests/fixtures/portable/**", "tests/run.py", "tests/slot_folders.py", "tests/portable_tools.py"]
+note = "tests/slot --integration: each check's own XDG folders, the desktop linked, a file left in the real runtime folder fails it; again without /proc and util-linux."
+
+[[test]]
+run = "python3 tests/portable_tools.py"
+paths = ["tests/slot", "tests/fixtures/reaper.py", "tests/fixtures/procs.py", "tests/fixtures/portable/**", "tests/portable_tools.py"]
+note = "macOS's paths forced on Linux: the flock stand-in, tests/slot without nproc/flock/systemd, the reaper through ps."
 
 [[test]]
 run = "python3 tests/warm_worktrees.py"
-paths = ["tests/slot", "tests/worktree", "tests/fixtures/rustc-wrapper", "tests/fixtures/seed_target.py", "tests/warm_worktrees.py"]
+paths = ["tests/slot", "tests/worktree", "tests/fixtures/rustc-wrapper", "tests/fixtures/seed_target.py", "tests/warm_worktrees.py", "tests/portable_tools.py"]
 note = "A new worktree's target/debug seeded from a warm one; our crates compile at one fixed path. Builds nothing."
 
 [[test]]
