@@ -25,7 +25,7 @@ top() {
 install() {
   open $page; until_says "For all your workers"
   # The first row's button takes the page's id in isim's dump, so it is tapped where it draws.
-  to "tap 57 302"
+  to "tap 57 321"
   until_says "Install alert-log on"
   look install; to "shot $out/install.png"
 }
