@@ -1646,7 +1646,7 @@ final class AppModelTests: XCTestCase {
         let omp = options.loginRow("omp", place: gpu)
         XCTAssertEqual(
             omp.logins.map(\.label),
-            ["Claude · This worker", "Claude · Coordinator", "ChatGPT · Coordinator", "omp's own login"])
+            ["Claude · This worker", "Claude · Coordinator", "ChatGPT · Coordinator", "OMP's own login"])
         XCTAssertEqual(omp.logins.first?.reason, "The GPU box takes Claude only from the coordinator")
         XCTAssertEqual(omp.preselected?.label, "Claude · Coordinator")
         XCTAssertEqual(options.loginRow("omp", place: "host").preselected?.label, "Claude · This worker")

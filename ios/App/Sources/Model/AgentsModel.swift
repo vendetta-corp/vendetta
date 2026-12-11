@@ -335,7 +335,8 @@ extension AppModel {
             return true
         case .failed(let message):
             Haptics.error()
-            toast = Toast(text: message, isError: true)
+            // "harness_denied: claude may not run on mac: …" reads without its code.
+            toast = Toast(text: Self.refusalWords(message), isError: true)
         case .uncertain(let message):
             Haptics.error()
             toast = Toast(text: "\(message) It may have started; check the project before trying again.", isError: true)
