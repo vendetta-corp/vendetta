@@ -65,12 +65,15 @@ pub struct Settings {
             "tool_calls": true
         })
     )]
+    #[schemars(extend("x-shared" = true))]
     pub(crate) progress: vendetta_protocol::ProgressContent,
     /// When the worker stops idle managed agents bound to the app's chats.
     #[serde(default)]
+    #[schemars(extend("x-shared" = true))]
     pub idle_timeout: IdleTimeoutSettings,
     /// Voice notes' longest, and the services that hold voice calls.
     #[serde(default)]
+    #[schemars(extend("x-shared" = true))]
     pub voice: voice::VoiceSettings,
     /// Read by the core's supervisor.
     #[serde(default, rename = "command")]

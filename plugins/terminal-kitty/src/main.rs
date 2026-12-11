@@ -51,10 +51,13 @@ struct Settings {
     /// Linux; macOS needs them named.
     sockets: Vec<String>,
     /// How the chooser opens over a Kitty window.
+    #[schemars(extend("x-shared" = true))]
     popup: kitty::Popup,
     /// Title tabs after the agents running in them.
+    #[schemars(extend("x-shared" = true))]
     tab_labels: bool,
     /// Vendetta's shortcuts in Kitty.
+    #[schemars(extend("x-shared" = true))]
     keys: vendetta_terminal::keys::GlobalKeys,
 }
 

@@ -4,22 +4,43 @@
 use anyhow::{Result, bail, ensure};
 
 pub use vendetta_protocol::shared_keys::{
-    HOST_ONLY, SHARED, Sharing, keep_shareable, leaves, partly_shared, refusal, secret, sharing,
+    HOST_ONLY, Registry, SHARED, Sharing, keep_shareable, leaves, partly_shared, refusal, secret,
+    sharing,
 };
 
-/// `settings`, a shared entry's table, checked whole: every key shareable,
-/// every credential a reference, and the table a valid config's.
+/// `settings`, a shared entry's table, checked whole as the coordinator
+/// takes it: every key shareable (a plugin it does not ship, any key but the
+/// never-list's), every credential a reference, and the table a valid config's.
 pub fn check(settings: &toml::Table) -> Result<()> {
+    check_as(&Registry::coordinator(), settings)
+}
+
+/// `settings` checked whole as `registry`'s reader takes it.
+pub fn check_as(registry: &Registry, settings: &toml::Table) -> Result<()> {
     let mut found = Vec::new();
     leaves(settings, &mut Vec::new(), &mut found);
     let refused: Vec<String> = found
         .iter()
-        .filter_map(|(path, value)| refusal(path, value))
+        .filter_map(|(path, value)| registry.refusal(path, value))
         .collect();
     if !refused.is_empty() {
         bail!("{}", refused.join("; "));
     }
-    let text = toml::to_string(settings)?;
+    // A plugin Vendetta does not ship runs each worker's own `command`,
+    // never shared: the entry is read as if each had one.
+    let mut read = settings.clone();
+    if let Some(plugins) = read.get_mut("plugins").and_then(toml::Value::as_table_mut) {
+        for (name, table) in plugins.iter_mut() {
+            if vendetta_plugins::shipped_manifest(name).is_none()
+                && let Some(table) = table.as_table_mut()
+            {
+                table
+                    .entry("command")
+                    .or_insert_with(|| toml::Value::Array(vec!["each-workers-own".into()]));
+            }
+        }
+    }
+    let text = toml::to_string(&read)?;
     crate::config::Config::parse(&text, std::path::Path::new("shared settings"))?;
     Ok(())
 }
@@ -109,6 +130,11 @@ mod tests {
             "harnesses.omp.logins.claude",
             "plugins.telegram.enabled",
             "plugins.telegram.secret_approvals",
+            "plugins.telegram.progress.tool_calls",
+            "plugins.terminal-tmux.keys.chooser",
+            "plugins.hud.font_size",
+            "plugins.ntfy.source",
+            "plugins.ntfy.commit",
             "launch.terminal",
             "workflows.default.enabled",
             "tui.layout",
@@ -148,6 +174,11 @@ mod tests {
             "[auto_delete]\nenabled = true\n[plugins.ntfy]\nenabled = true\n",
         ))
         .unwrap();
+        // A plugin the coordinator does not ship: any key but the never-list's.
+        check(&table(
+            "[plugins.not-shipped]\nmode = 'x'\nenabled = true\n",
+        ))
+        .unwrap();
         assert!(secret(&["plugins", "ntfy", "token"]) && secret(&["x", "api_key"]));
         assert!(
             refusal(
@@ -160,6 +191,9 @@ mod tests {
             "[launch]\nwindow = ['kitty']\n",
             "[plugins.ntfy]\ntoken = 'abc'\n",
             "[plugins.personal-hub]\nexecutable = '/tmp/x'\n",
+            // A shipped plugin's undeclared key; any plugin's never-list one.
+            "[plugins.hud]\nwidth_px = 300\n",
+            "[plugins.not-shipped]\nsound_file = '/tmp/x'\n",
             "[auto_delete]\nafter = 'soon'\n",
             "placement = []\n",
         ] {

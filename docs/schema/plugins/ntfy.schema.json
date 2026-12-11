@@ -5,7 +5,8 @@
     "app_links": {
       "default": false,
       "description": "Tapping an alert opens its chat in the Vendetta app.",
-      "type": "boolean"
+      "type": "boolean",
+      "x-shared": true
     },
     "token": {
       "anyOf": [
@@ -67,7 +68,8 @@
     },
     "url": {
       "description": "The topic's full HTTPS URL, as `https://HOST/TOPIC`.",
-      "type": "string"
+      "type": "string",
+      "x-shared": true
     }
   },
   "required": [

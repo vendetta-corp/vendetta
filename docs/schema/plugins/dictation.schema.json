@@ -16,7 +16,8 @@
           "description": "Pasted into the window that had focus.",
           "type": "string"
         }
-      ]
+      ],
+      "x-shared": true
     },
     "frontend": {
       "additionalProperties": true,
@@ -140,7 +141,8 @@
           "description": "At this length the recording stops and is transcribed, up to 7200.",
           "format": "uint64",
           "minimum": 0,
-          "type": "integer"
+          "type": "integer",
+          "x-shared": true
         }
       },
       "type": "object"

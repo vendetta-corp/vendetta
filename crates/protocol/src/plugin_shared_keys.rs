@@ -1,0 +1,41 @@
+//! Generated from docs/schema/plugins/*.schema.json by `python3 tests/config_docs.py --write`; do not edit.
+//! Each shipped plugin's keys a coordinator may share (`x-shared`), dotted below `[plugins.NAME]`.
+
+/// Each shipped plugin with settings, and its shared keys.
+#[rustfmt::skip]
+pub const SHIPPED: &[(&str, &[&str])] = &[
+    ("app", &["idle_timeout", "progress", "voice", "web_push.preview"]),
+    ("apps", &["sources"]),
+    ("claude-proxy", &[]),
+    ("dashboard", &[]),
+    ("desktop-alerts", &[]),
+    ("dictation", &["delivery", "recording.max_seconds"]),
+    ("diff", &[]),
+    ("discord", &["idle_timeout", "progress", "voice"]),
+    ("forges", &[]),
+    ("git-proxy", &[]),
+    ("github", &[]),
+    ("harness-agy", &[]),
+    ("harness-claude", &[]),
+    ("harness-codex", &[]),
+    ("harness-omp", &[]),
+    ("harness-opencode", &[]),
+    ("hud", &["collapse", "font_size", "layer", "opacity"]),
+    ("hud-kitty", &["font_family", "font_size", "max_agents"]),
+    ("ntfy", &["app_links", "url"]),
+    ("personal-hub", &["poll_seconds"]),
+    ("pictures", &[]),
+    ("proton-pass", &[]),
+    ("resources", &[]),
+    ("scopes", &["cpu_weight", "io_weight", "tasks_max"]),
+    ("shortcuts", &["keys"]),
+    ("speech", &[]),
+    ("tailscale", &[]),
+    ("telegram", &["idle_timeout", "progress", "voice"]),
+    ("terminal-kitty", &["keys", "popup", "tab_labels"]),
+    ("terminal-tmux", &["keys", "program_status", "tab_label_width", "tab_labels"]),
+    ("tools", &[]),
+    ("voice-brain", &["effort", "model", "model_harness", "progress_seconds"]),
+    ("voice-elevenlabs", &["eagerness", "language", "model", "transcription", "voice"]),
+    ("webhooks", &[]),
+];

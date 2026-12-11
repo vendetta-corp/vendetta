@@ -21,15 +21,19 @@ pub struct Hud {
     /// The column's width in pixels, 200 to 1200.
     pub width_px: u32,
     /// How opaque the cards' background is, from 0 to 1; text stays solid.
+    #[schemars(extend("x-shared" = true))]
     pub opacity: f64,
     /// The rows' text size in pixels, 6 to 36; titles and notes follow it.
+    #[schemars(extend("x-shared" = true))]
     pub font_size: f64,
     /// A connector name such as "DP-2"; the focused monitor otherwise.
     pub monitor: Option<String>,
     /// Where the cards sit among windows: `top` stays under fullscreen windows,
     /// `overlay` above everything.
+    #[schemars(extend("x-shared" = true))]
     pub layer: Layer,
     /// Whether cards open only while hovered, unless kept open.
+    #[schemars(extend("x-shared" = true))]
     pub collapse: Collapse,
     /// Which desktop's HUD runs: `hyprland` or `macos`; `auto` picks the one it finds.
     pub platform: Platform,

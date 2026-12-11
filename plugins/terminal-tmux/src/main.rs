@@ -53,12 +53,16 @@ struct Settings {
     #[serde(rename = "socket")]
     _socket: Option<PathBuf>,
     /// Title windows after the agents in them.
+    #[schemars(extend("x-shared" = true))]
     tab_labels: bool,
     /// The longest title in a label, in columns.
+    #[schemars(extend("x-shared" = true))]
     tab_label_width: u16,
     /// Vendetta's shortcuts in tmux.
+    #[schemars(extend("x-shared" = true))]
     keys: GlobalKeys,
     /// Read the status programs report with OSC 7501 from each pane's output.
+    #[schemars(extend("x-shared" = true))]
     program_status: bool,
 }
 

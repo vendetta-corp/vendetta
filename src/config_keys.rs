@@ -28,28 +28,44 @@ const FILES: [SchemaFile; 2] = [
 /// `config.toml`'s schema, each key marked with whether it is shared.
 fn config_schema() -> Value {
     let mut schema = with_plugins(schema::<vendetta_base::config::Config>());
-    mark_shared(&mut schema, &mut Vec::new());
+    // The plugins' marks as their files hold them, not as last compiled.
+    let registry =
+        vendetta_protocol::shared_keys::Registry::worker().with_shipped(shipped_declarations());
+    mark_shared(&mut schema, &mut Vec::new(), &registry);
     schema
+}
+
+#[cfg(test)]
+/// The shipped plugins' shared keys, from their `docs/schema/plugins` files.
+fn shipped_declarations() -> Vec<(String, Vec<String>)> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/schema/plugins");
+    vendetta_protocol::plugin_settings::declarations(&dir).unwrap_or_else(|error| panic!("{error}"))
 }
 
 #[cfg(test)]
 /// Marks each key below `node`, at `path` (`*` any name), `x-shared`: `yes`;
 /// `enforced`, only the coordinator's while joined; `some`, a table with
 /// shared keys below it. A key of this worker's own has none.
-fn mark_shared(node: &mut Value, path: &mut Vec<String>) {
-    use vendetta_base::settings::shared::{Sharing, partly_shared, sharing};
+fn mark_shared(
+    node: &mut Value,
+    path: &mut Vec<String>,
+    registry: &vendetta_protocol::shared_keys::Registry,
+) {
+    use vendetta_base::settings::shared::{Sharing, partly_shared};
     if !path.is_empty() {
         let parts: Vec<&str> = path.iter().map(String::as_str).collect();
-        let shared = match sharing(&parts) {
+        let shared = match registry.sharing(&parts) {
             Sharing::Shared => "yes",
             Sharing::Enforced => "enforced",
             Sharing::HostOnly if partly_shared(&parts) => "some",
             Sharing::HostOnly => "",
         };
-        if !shared.is_empty()
-            && let Some(object) = node.as_object_mut()
-        {
-            object.insert("x-shared".into(), Value::from(shared));
+        if let Some(object) = node.as_object_mut() {
+            // A plugin's own mark (`true`) becomes the registry's word.
+            object.remove("x-shared");
+            if !shared.is_empty() {
+                object.insert("x-shared".into(), Value::from(shared));
+            }
         }
     }
     // What a shared key holds is shared with it.
@@ -59,7 +75,7 @@ fn mark_shared(node: &mut Value, path: &mut Vec<String>) {
     if let Some(properties) = node.get_mut("properties").and_then(Value::as_object_mut) {
         for (name, field) in properties.iter_mut() {
             path.push(name.clone());
-            mark_shared(field, path);
+            mark_shared(field, path, registry);
             path.pop();
         }
     }
@@ -68,28 +84,32 @@ fn mark_shared(node: &mut Value, path: &mut Vec<String>) {
         .filter(|named| named.is_object())
     {
         path.push("*".into());
-        mark_shared(named, path);
+        mark_shared(named, path, registry);
         path.pop();
     }
     for key in ["anyOf", "oneOf"] {
         if let Some(choices) = node.get_mut(key).and_then(Value::as_array_mut) {
             for choice in choices {
-                mark_inner(choice, path);
+                mark_inner(choice, path, registry);
             }
         }
     }
     if let Some(items) = node.get_mut("items") {
-        mark_inner(items, path);
+        mark_inner(items, path, registry);
     }
 }
 
 #[cfg(test)]
 /// The keys below a variant or a list's entries, at the same `path`.
-fn mark_inner(node: &mut Value, path: &mut Vec<String>) {
+fn mark_inner(
+    node: &mut Value,
+    path: &mut Vec<String>,
+    registry: &vendetta_protocol::shared_keys::Registry,
+) {
     if let Some(properties) = node.get_mut("properties").and_then(Value::as_object_mut) {
         for (name, field) in properties.iter_mut() {
             path.push(name.clone());
-            mark_shared(field, path);
+            mark_shared(field, path, registry);
             path.pop();
         }
     }
@@ -98,7 +118,7 @@ fn mark_inner(node: &mut Value, path: &mut Vec<String>) {
         .filter(|named| named.is_object())
     {
         path.push("*".into());
-        mark_shared(named, path);
+        mark_shared(named, path, registry);
         path.pop();
     }
 }
@@ -231,6 +251,16 @@ mod tests {
             if std::fs::read_to_string(&path).unwrap_or_default() != expected {
                 stale.push(file);
             }
+        }
+        // The shipped plugins' shared keys, as the worker and coordinator read them.
+        let table = "crates/protocol/src/plugin_shared_keys.rs";
+        let expected = vendetta_protocol::plugin_settings::shared_table(&shipped_declarations());
+        let path = root().join(table);
+        if vendetta_instance::var_os("UPDATE_SCHEMA").is_some() {
+            std::fs::write(&path, &expected).unwrap();
+        }
+        if std::fs::read_to_string(&path).unwrap_or_default() != expected {
+            stale.push(table);
         }
         assert!(
             stale.is_empty(),

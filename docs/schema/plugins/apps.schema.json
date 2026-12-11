@@ -29,7 +29,8 @@
         ],
         "type": "object"
       },
-      "type": "array"
+      "type": "array",
+      "x-shared": true
     }
   },
   "type": "object"

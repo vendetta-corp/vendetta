@@ -670,6 +670,7 @@ mod tests {
             installed_ms: 0,
             asks: vec!["Runs `./notes` as you".into(), "Serves: notes".into()],
             checkout: "/data/notes/aaaa".into(),
+            shared: Vec::new(),
         }
     }
 

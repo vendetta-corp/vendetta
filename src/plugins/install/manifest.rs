@@ -32,23 +32,7 @@ const SLOTS: [&str; 6] = [
     "people",
 ];
 /// Table keys the core reads: a manifest's `config` never sets them.
-const RESERVED: [&str; 15] = [
-    "command",
-    "enabled",
-    "host_only",
-    "delivers_alerts",
-    "exposes",
-    "proxies",
-    "shares_tools",
-    "proxies_git",
-    "draws_pictures",
-    "serves_apps",
-    "approves_secrets",
-    "live_keys",
-    "harness",
-    "commands",
-    "lease",
-];
+use vendetta_protocol::shared_keys::PLUGIN_CORE_KEYS as RESERVED;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -79,6 +63,11 @@ pub struct Manifest {
     /// Secrets it asks for, in words.
     #[serde(default)]
     pub secrets: Vec<String>,
+    /// Its table's keys a coordinator may share with every joined worker,
+    /// dotted below `[plugins.NAME]`; never one naming a program, path, file,
+    /// folder, device, monitor, socket, or vault.
+    #[serde(default)]
+    pub shared: Vec<String>,
     #[serde(default)]
     pub commands: Vec<Command>,
     /// The table's settings it starts with.
@@ -210,6 +199,12 @@ impl Manifest {
             );
         }
         word_list("secrets", &self.secrets)?;
+        ensure!(self.shared.len() <= 64, "shared: at most 64");
+        for key in &self.shared {
+            if let Some(why) = vendetta_protocol::shared_keys::undeclarable(key) {
+                bail!("shared: {why}");
+            }
+        }
         for command in &self.commands {
             ensure!(
                 vendetta_plugins::commands::valid_name(&command.name),
@@ -373,7 +368,7 @@ impl Manifest {
 /// The keys of a table that the manifest writes, which an update replaces;
 /// every other key is a setting the owner keeps.
 pub fn manifest_key(key: &str) -> bool {
-    RESERVED.contains(&key) && key != "enabled"
+    RESERVED.contains(&key) && !["enabled", "source", "commit"].contains(&key)
 }
 
 use vendetta_base::install::shell_words;
@@ -404,6 +399,7 @@ roles = ["exposes"]
 services = ["notes"]
 slots = ["nav"]
 secrets = ["A Forgejo token"]
+shared = ["theme", "sync.every"]
 [[commands]]
 name = "notes"
 description = "Your notes"
@@ -444,6 +440,8 @@ path = "target/release/notes"
         assert_eq!(table["exposes"], true.into());
         assert_eq!(table["path"], "~/notes".into());
         assert_eq!(table["commands"][0]["args"][0], "cli".into());
+        assert_eq!(manifest.shared, ["theme", "sync.every"]);
+        assert!(!table.contains_key("shared"));
     }
 
     #[test]
@@ -456,6 +454,20 @@ path = "target/release/notes"
             ("[config]\ncommand = [\"x\"]", "core's"),
             ("slots = [\"anywhere\"]", "slots"),
             ("unknown = 1", "unknown"),
+            // The never-list: whatever it declares, these stay each worker's.
+            ("shared = [\"command\"]", "core's"),
+            ("shared = [\"host_only\"]", "core's"),
+            ("shared = [\"notes_path\"]", "never shared"),
+            ("shared = [\"sync.cache_dir\"]", "never shared"),
+            ("shared = [\"input_device\"]", "never shared"),
+            ("shared = [\"monitor\"]", "never shared"),
+            ("shared = [\"socket\"]", "never shared"),
+            ("shared = [\"log_file\"]", "never shared"),
+            ("shared = [\"executable\"]", "never shared"),
+            ("shared = [\"binary\"]", "never shared"),
+            ("shared = [\"vault\"]", "never shared"),
+            ("shared = [\"a..b\"]", "dotted key"),
+            ("shared = [\"*\"]", "dotted key"),
         ];
         let base = "version = \"1\"\ndescription = \"d\"\n";
         for (extra, why) in refused {

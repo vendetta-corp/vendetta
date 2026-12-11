@@ -19,7 +19,8 @@
           "type": "integer"
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-shared": true
     },
     "owner_id": {
       "description": "Your Telegram user ID: only your messages reach agents.",
@@ -57,7 +58,8 @@
           "type": "boolean"
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-shared": true
     },
     "secret_approvals": {
       "default": true,
@@ -126,7 +128,8 @@
           "type": "integer"
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-shared": true
     }
   },
   "required": [

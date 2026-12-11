@@ -871,17 +871,20 @@
                 "enabled": {
                   "default": true,
                   "description": "Stop managed agents bound to these chats after they sit idle, with no\nquestion or approval open.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 },
                 "timeout_secs": {
                   "default": 21600,
                   "description": "How long without activity, in seconds, before such an agent is stopped.",
                   "format": "uint64",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": "yes"
                 }
               },
-              "type": "object"
+              "type": "object",
+              "x-shared": "yes"
             },
             "listen": {
               "default": "127.0.0.1:8743",
@@ -953,25 +956,30 @@
                 "commentary": {
                   "default": true,
                   "description": "Show the agent's commentary between tool calls.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 },
                 "reasoning": {
                   "default": true,
                   "description": "Show the agent's thinking; always on in the app.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 },
                 "separate_responses": {
                   "default": true,
                   "description": "Show each response as its own message; always on in the app.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 },
                 "tool_calls": {
                   "default": true,
                   "description": "Show one line per tool call; always on in the app.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 }
               },
-              "type": "object"
+              "type": "object",
+              "x-shared": "yes"
             },
             "public_url": {
               "description": "The private `wss://` URL your devices connect to, shown when pairing.",
@@ -987,21 +995,24 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "x-shared": "yes"
                 },
                 "max_minutes": {
                   "default": 60,
                   "description": "The longest call, in minutes: 1 to 120.",
                   "format": "uint32",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": "yes"
                 },
                 "max_seconds": {
                   "default": 900,
                   "description": "The longest voice note, or all of one send's voice notes together, in\nseconds: 60 to 1800. The app stops recording there.",
                   "format": "uint32",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": "yes"
                 },
                 "provider": {
                   "default": null,
@@ -1009,10 +1020,12 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "x-shared": "yes"
                 }
               },
-              "type": "object"
+              "type": "object",
+              "x-shared": "yes"
             },
             "web": {
               "default": "~/.local/share/vendetta/web",
@@ -1034,7 +1047,8 @@
                 "preview": {
                   "default": true,
                   "description": "Include a short message preview; otherwise only the chat and what happened.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 },
                 "subject": {
                   "description": "The contact push services may use, a `mailto:` or `https://` URL; the\napp's public address when unset.",
@@ -1080,16 +1094,19 @@
                 "properties": {
                   "name": {
                     "description": "The source's name: a lowercase letter, then lowercase letters, digits, and\ndashes, at most 19 characters; never `vendetta` or `local`.",
-                    "type": "string"
+                    "type": "string",
+                    "x-shared": "yes"
                   },
                   "review": {
                     "default": false,
                     "description": "Each of the source's apps waits for your Allow before agents use it.",
-                    "type": "boolean"
+                    "type": "boolean",
+                    "x-shared": "yes"
                   },
                   "url": {
                     "description": "The https URL of the source's index.",
-                    "type": "string"
+                    "type": "string",
+                    "x-shared": "yes"
                   }
                 },
                 "required": [
@@ -1098,7 +1115,8 @@
                 ],
                 "type": "object"
               },
-              "type": "array"
+              "type": "array",
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -1288,7 +1306,8 @@
                   "description": "Pasted into the window that had focus.",
                   "type": "string"
                 }
-              ]
+              ],
+              "x-shared": "yes"
             },
             "enabled": {
               "default": true,
@@ -1418,7 +1437,8 @@
                   "description": "At this length the recording stops and is transcribed, up to 7200.",
                   "format": "uint64",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": "yes"
                 }
               },
               "type": "object"
@@ -1492,17 +1512,20 @@
                 "enabled": {
                   "default": true,
                   "description": "Stop managed agents bound to these chats after they sit idle, with no\nquestion or approval open.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 },
                 "timeout_secs": {
                   "default": 21600,
                   "description": "How long without activity, in seconds, before such an agent is stopped.",
                   "format": "uint64",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": "yes"
                 }
               },
-              "type": "object"
+              "type": "object",
+              "x-shared": "yes"
             },
             "owner_id": {
               "description": "Your Discord user ID, a quoted decimal string: only your messages reach\nagents.",
@@ -1521,25 +1544,30 @@
                 "commentary": {
                   "default": true,
                   "description": "The agent's commentary between tool calls.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 },
                 "reasoning": {
                   "default": true,
                   "description": "The reasoning the provider records, which may hold sensitive context.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 },
                 "separate_responses": {
                   "default": false,
                   "description": "Show each of the agent's responses as a message of its own, as the\nprovider's own interface does.\n\nEach separate assistant response begins with U+2029 so a client can\nshow them as separate messages. Reasoning then is a response of its\nown, unquoted: U+2029 and [`THINKING`] before its text, U+2029 after it.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 },
                 "tool_calls": {
                   "default": false,
                   "description": "One line per tool call, as a terminal agent shows it: the tool and a short\nsummary of its input. Tool output never appears. Off by default.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 }
               },
-              "type": "object"
+              "type": "object",
+              "x-shared": "yes"
             },
             "secret_approvals": {
               "default": true,
@@ -1606,10 +1634,12 @@
                   "description": "The most of one voice note, or of all a send's voice together, that is\ntranscribed, in seconds, 60 to 1800. Apps stop recording there; a longer\nnote is cut.",
                   "format": "uint32",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": "yes"
                 }
               },
-              "type": "object"
+              "type": "object",
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -2070,7 +2100,8 @@
                   "description": "Cards show only their headers, a card's rows while the pointer is over it.",
                   "type": "string"
                 }
-              ]
+              ],
+              "x-shared": "yes"
             },
             "command": {
               "default": null,
@@ -2093,7 +2124,8 @@
               "default": 15.0,
               "description": "The rows' text size in pixels, 6 to 36; titles and notes follow it.",
               "format": "double",
-              "type": "number"
+              "type": "number",
+              "x-shared": "yes"
             },
             "layer": {
               "default": "top",
@@ -2109,7 +2141,8 @@
                   "description": "Above everything.",
                   "type": "string"
                 }
-              ]
+              ],
+              "x-shared": "yes"
             },
             "monitor": {
               "default": null,
@@ -2123,7 +2156,8 @@
               "default": 0.75,
               "description": "How opaque the cards' background is, from 0 to 1; text stays solid.",
               "format": "double",
-              "type": "number"
+              "type": "number",
+              "x-shared": "yes"
             },
             "platform": {
               "default": "auto",
@@ -2342,7 +2376,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "yes"
             },
             "font_size": {
               "default": null,
@@ -2351,7 +2386,8 @@
               "type": [
                 "number",
                 "null"
-              ]
+              ],
+              "x-shared": "yes"
             },
             "margin_px": {
               "default": 12,
@@ -2366,7 +2402,8 @@
               "description": "The most agents it lists, 1 to 20.",
               "format": "uint",
               "minimum": 0,
-              "type": "integer"
+              "type": "integer",
+              "x-shared": "yes"
             },
             "min_height": {
               "default": 24,
@@ -2403,7 +2440,8 @@
             "app_links": {
               "default": false,
               "description": "Tapping an alert opens its chat in the Vendetta app.",
-              "type": "boolean"
+              "type": "boolean",
+              "x-shared": "yes"
             },
             "command": {
               "default": null,
@@ -2482,7 +2520,8 @@
             },
             "url": {
               "description": "The topic's full HTTPS URL, as `https://HOST/TOPIC`.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -2519,7 +2558,8 @@
               "description": "How often the vault is checked for changes, in seconds, 1 to 3600.",
               "format": "uint64",
               "minimum": 0,
-              "type": "integer"
+              "type": "integer",
+              "x-shared": "yes"
             },
             "vault": {
               "default": null,
@@ -2647,7 +2687,8 @@
               "description": "An agent's share of CPU time, systemd's `CPUWeight`: 1 to 10000; the\ndesktop's apps have 100.",
               "format": "uint64",
               "minimum": 0,
-              "type": "integer"
+              "type": "integer",
+              "x-shared": "yes"
             },
             "enabled": {
               "default": true,
@@ -2660,7 +2701,8 @@
               "description": "An agent's share of disk IO, systemd's `IOWeight`: 1 to 10000.",
               "format": "uint64",
               "minimum": 0,
-              "type": "integer"
+              "type": "integer",
+              "x-shared": "yes"
             },
             "memory_high": {
               "default": "20%",
@@ -2677,7 +2719,8 @@
               "description": "The most processes and threads an agent runs at once, at least 16.",
               "format": "uint64",
               "minimum": 0,
-              "type": "integer"
+              "type": "integer",
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -2710,7 +2753,8 @@
               },
               "default": {},
               "description": "Each action's key, by the action's name, such as\n`\"dictation:toggle\" = \"super+d\"`.",
-              "type": "object"
+              "type": "object",
+              "x-shared": "yes"
             },
             "platform": {
               "anyOf": [
@@ -3309,17 +3353,20 @@
                 "enabled": {
                   "default": true,
                   "description": "Stop managed agents bound to these chats after they sit idle, with no\nquestion or approval open.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 },
                 "timeout_secs": {
                   "default": 21600,
                   "description": "How long without activity, in seconds, before such an agent is stopped.",
                   "format": "uint64",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": "yes"
                 }
               },
-              "type": "object"
+              "type": "object",
+              "x-shared": "yes"
             },
             "owner_id": {
               "description": "Your Telegram user ID: only your messages reach agents.",
@@ -3339,25 +3386,30 @@
                 "commentary": {
                   "default": true,
                   "description": "The agent's commentary between tool calls.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 },
                 "reasoning": {
                   "default": true,
                   "description": "The reasoning the provider records, which may hold sensitive context.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 },
                 "separate_responses": {
                   "default": false,
                   "description": "Show each of the agent's responses as a message of its own, as the\nprovider's own interface does.\n\nEach separate assistant response begins with U+2029 so a client can\nshow them as separate messages. Reasoning then is a response of its\nown, unquoted: U+2029 and [`THINKING`] before its text, U+2029 after it.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 },
                 "tool_calls": {
                   "default": false,
                   "description": "One line per tool call, as a terminal agent shows it: the tool and a short\nsummary of its input. Tool output never appears. Off by default.",
-                  "type": "boolean"
+                  "type": "boolean",
+                  "x-shared": "yes"
                 }
               },
-              "type": "object"
+              "type": "object",
+              "x-shared": "yes"
             },
             "secret_approvals": {
               "default": true,
@@ -3424,10 +3476,12 @@
                   "description": "The most of one voice note, or of all a send's voice together, that is\ntranscribed, in seconds, 60 to 1800. Apps stop recording there; a longer\nnote is cut.",
                   "format": "uint32",
                   "minimum": 0,
-                  "type": "integer"
+                  "type": "integer",
+                  "x-shared": "yes"
                 }
               },
-              "type": "object"
+              "type": "object",
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -3461,40 +3515,48 @@
                 "agents": {
                   "default": "",
                   "description": "This project's Agents.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "yes"
                 },
                 "chooser": {
                   "default": "",
                   "description": "The chooser.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "yes"
                 },
                 "history": {
                   "default": "",
                   "description": "The chooser with its history in focus.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "yes"
                 },
                 "layout": {
                   "default": "",
                   "description": "This project's Agents: the one in view alone, or all of them side by side.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "yes"
                 },
                 "master": {
                   "default": "",
                   "description": "Open the Master agent.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "yes"
                 },
                 "overview": {
                   "default": "",
                   "description": "The overview.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "yes"
                 },
                 "previous": {
                   "default": "",
                   "description": "Open the previously focused agent.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "yes"
                 }
               },
-              "type": "object"
+              "type": "object",
+              "x-shared": "yes"
             },
             "popup": {
               "default": "auto",
@@ -3515,7 +3577,8 @@
                   "description": "An overlay window over the Kitty window.",
                   "type": "string"
                 }
-              ]
+              ],
+              "x-shared": "yes"
             },
             "sockets": {
               "default": [],
@@ -3528,7 +3591,8 @@
             "tab_labels": {
               "default": false,
               "description": "Title tabs after the agents running in them.",
-              "type": "boolean"
+              "type": "boolean",
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -3562,45 +3626,54 @@
                 "agents": {
                   "default": "",
                   "description": "This project's Agents.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "yes"
                 },
                 "chooser": {
                   "default": "",
                   "description": "The chooser.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "yes"
                 },
                 "history": {
                   "default": "",
                   "description": "The chooser with its history in focus.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "yes"
                 },
                 "layout": {
                   "default": "",
                   "description": "This project's Agents: the one in view alone, or all of them side by side.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "yes"
                 },
                 "master": {
                   "default": "",
                   "description": "Open the Master agent.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "yes"
                 },
                 "overview": {
                   "default": "",
                   "description": "The overview.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "yes"
                 },
                 "previous": {
                   "default": "",
                   "description": "Open the previously focused agent.",
-                  "type": "string"
+                  "type": "string",
+                  "x-shared": "yes"
                 }
               },
-              "type": "object"
+              "type": "object",
+              "x-shared": "yes"
             },
             "program_status": {
               "default": true,
               "description": "Read the status programs report with OSC 7501 from each pane's output.",
-              "type": "boolean"
+              "type": "boolean",
+              "x-shared": "yes"
             },
             "socket": {
               "default": null,
@@ -3616,12 +3689,14 @@
               "format": "uint16",
               "maximum": 65535,
               "minimum": 0,
-              "type": "integer"
+              "type": "integer",
+              "x-shared": "yes"
             },
             "tab_labels": {
               "default": false,
               "description": "Title windows after the agents in them.",
-              "type": "boolean"
+              "type": "boolean",
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -3823,7 +3898,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "yes"
             },
             "enabled": {
               "default": true,
@@ -3837,7 +3913,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "yes"
             },
             "model_harness": {
               "default": "claude",
@@ -3845,7 +3922,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "x-shared": "yes"
             },
             "progress_seconds": {
               "default": 45,
@@ -3855,7 +3933,8 @@
               "type": [
                 "integer",
                 "null"
-              ]
+              ],
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -3895,7 +3974,8 @@
                   "description": "Answers soonest.",
                   "type": "string"
                 }
-              ]
+              ],
+              "x-shared": "yes"
             },
             "enabled": {
               "default": true,
@@ -3913,7 +3993,8 @@
             "language": {
               "default": "en",
               "description": "The language you speak, as a code such as `en`.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "yes"
             },
             "listen": {
               "default": "127.0.0.1:8749",
@@ -3923,7 +4004,8 @@
             "model": {
               "default": "eleven_v4_turbo",
               "description": "The ElevenLabs voice model.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "yes"
             },
             "public_url": {
               "description": "The `wss://` URL ElevenLabs calls, for a proxy of your own; without\nit, the exposing plugin's public address.",
@@ -3985,11 +4067,13 @@
             "transcription": {
               "default": "scribe_v3_live",
               "description": "The ElevenLabs model that hears you.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "yes"
             },
             "voice": {
               "description": "The ElevenLabs voice ID.",
-              "type": "string"
+              "type": "string",
+              "x-shared": "yes"
             }
           },
           "type": "object",

@@ -21,6 +21,7 @@ pub struct Dictation {
     _command: Option<Vec<String>>,
     /// Where a transcript goes: `agent` submits it to the agent in the window
     /// you were in, pasting it where there is none; `paste` always pastes.
+    #[schemars(extend("x-shared" = true))]
     pub delivery: Delivery,
     /// The microphone, and how long one recording may run.
     pub recording: Recording,

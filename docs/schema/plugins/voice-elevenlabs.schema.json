@@ -21,7 +21,8 @@
           "description": "Answers soonest.",
           "type": "string"
         }
-      ]
+      ],
+      "x-shared": true
     },
     "endpoint": {
       "description": "For tests only: a stand-in API at an `http://` loopback address.",
@@ -33,7 +34,8 @@
     "language": {
       "default": "en",
       "description": "The language you speak, as a code such as `en`.",
-      "type": "string"
+      "type": "string",
+      "x-shared": true
     },
     "listen": {
       "default": "127.0.0.1:8749",
@@ -43,7 +45,8 @@
     "model": {
       "default": "eleven_v4_turbo",
       "description": "The ElevenLabs voice model.",
-      "type": "string"
+      "type": "string",
+      "x-shared": true
     },
     "public_url": {
       "description": "The `wss://` URL ElevenLabs calls, for a proxy of your own; without\nit, the exposing plugin's public address.",
@@ -105,11 +108,13 @@
     "transcription": {
       "default": "scribe_v3_live",
       "description": "The ElevenLabs model that hears you.",
-      "type": "string"
+      "type": "string",
+      "x-shared": true
     },
     "voice": {
       "description": "The ElevenLabs voice ID.",
-      "type": "string"
+      "type": "string",
+      "x-shared": true
     }
   },
   "required": [

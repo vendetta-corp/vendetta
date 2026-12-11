@@ -42,12 +42,14 @@
           "type": "string"
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-shared": true
     },
     "program_status": {
       "default": true,
       "description": "Read the status programs report with OSC 7501 from each pane's output.",
-      "type": "boolean"
+      "type": "boolean",
+      "x-shared": true
     },
     "socket": {
       "default": null,
@@ -63,12 +65,14 @@
       "format": "uint16",
       "maximum": 65535,
       "minimum": 0,
-      "type": "integer"
+      "type": "integer",
+      "x-shared": true
     },
     "tab_labels": {
       "default": false,
       "description": "Title windows after the agents in them.",
-      "type": "boolean"
+      "type": "boolean",
+      "x-shared": true
     }
   },
   "type": "object"
