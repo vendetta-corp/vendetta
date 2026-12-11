@@ -12,7 +12,8 @@ The `vendetta-pictures` plugin (`draws_pictures`) and the worker's store of what
 - `agents::pictures` (crates/agents): the worker's side: PNGs by content in
   `$STATE/pictures/`, `pictures.json` (conversation → id and style), `targets`, `report`,
   `read`, and `forget`, which `deletion::forget` calls. `Control::call_inner` marks
-  `list_agents` and `list_history` entries with `picture` while the role's holder is enabled.
+  `list_agents` and `list_history` entries with `picture` while the role's holder is enabled;
+  `configure` sends `agents` and `history` when a reload turns it on or off.
 - The app plugin shows a picture as a topic's `avatar` (`generated: true`) where the owner set
   none, and `fetch` reads a shown `gen-` id from the worker (`picture_read`).
 

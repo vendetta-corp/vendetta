@@ -1971,7 +1971,8 @@ error}`, `state` as the Claude proxy's. The plugin rereads its targets on `proxy
 
 The plugin that draws pictures (its manifest's `draws_pictures`, [plugins](plugins.md#roles);
 Vendetta ships `pictures`) draws one for each conversation, which the apps show where the
-owner set none. While no enabled plugin holds the role, the worker hands out none.
+owner set none. While no enabled plugin holds the role, the worker hands out none; a config
+change that turns its holder on or off sends `agents` and `history`, so clients list again.
 
 | Method | Callers | Result |
 |---|---|---|

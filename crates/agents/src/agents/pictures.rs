@@ -51,11 +51,30 @@ vendetta_instance::instance_local! {
     static LOADED: Mutex<Option<(PathBuf, Index)>> = Mutex::new(None);
 }
 
-/// Set at startup, and again when the worker reloads its config.
+type Publisher = Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>;
+
+vendetta_instance::instance_local! {
+    /// The worker's events, once its control socket serves.
+    static PUBLISH: std::sync::OnceLock<Publisher> = std::sync::OnceLock::new();
+}
+
+/// Tells clients through the worker's events when drawing turns on or off.
+pub fn publish_with(publisher: Publisher) {
+    let _ = PUBLISH.set(publisher);
+}
+
+/// Set at startup, and again when the worker reloads its config. When an
+/// enabled holder of `draws_pictures` comes or goes, listings gain or lose
+/// their pictures: `agents` and `history` events have clients list again.
 pub fn configure(plugins: &vendetta_plugins::Plugins) {
     let drawing = vendetta_plugins::enabled_plugins(plugins)
         .any(|(name, plugin)| plugin.manifest(name).draws_pictures);
-    DRAWING.store(drawing, Ordering::Relaxed);
+    if DRAWING.swap(drawing, Ordering::Relaxed) != drawing
+        && let Some(publish) = PUBLISH.get()
+    {
+        publish(&vendetta_protocol::Event::Agents);
+        publish(&vendetta_protocol::Event::History);
+    }
 }
 
 /// Whether an enabled plugin draws pictures, so listings carry them.
@@ -382,6 +401,34 @@ mod tests {
         assert!(forget(&["b".into()]));
         assert!(read(&id).is_err());
         assert!(!forget(&["b".into()]));
+    }
+
+    #[test]
+    fn turning_the_drawing_plugin_on_or_off_has_clients_list_again() {
+        isolated(turning_drawing_on_or_off);
+    }
+
+    fn turning_drawing_on_or_off() {
+        let events = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen = events.clone();
+        publish_with(Box::new(move |event| {
+            seen.lock().unwrap().push(format!("{event:?}"));
+        }));
+        let plugins = |toml: &str| -> vendetta_plugins::Plugins { toml::from_str(toml).unwrap() };
+        let on = plugins("[pictures]\ncommand = [\"/bin/true\"]\n");
+        let off = plugins("[pictures]\ncommand = [\"/bin/true\"]\nenabled = false\n");
+        let take = || std::mem::take(&mut *events.lock().unwrap());
+
+        configure(&on);
+        assert!(drawing());
+        assert_eq!(take(), ["Agents", "History"]);
+        configure(&on);
+        assert!(take().is_empty(), "nothing changed");
+        configure(&off);
+        assert!(!drawing());
+        assert_eq!(take(), ["Agents", "History"]);
+        configure(&plugins(""));
+        assert!(take().is_empty(), "still off");
     }
 
     #[test]

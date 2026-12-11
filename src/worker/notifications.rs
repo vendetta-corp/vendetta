@@ -549,6 +549,7 @@ pub(crate) fn run(
         )?;
         vendetta_people::secrets::start(server.owner_alert(), config.tmux_socket())?;
         vendetta_agents::agents::annotations::publish_with(server.publisher());
+        vendetta_agents::agents::pictures::publish_with(server.publisher());
         // The Secrets settings page; a sandbox's agents use their host's.
         if vendetta_instance::var_os(vendetta_base::settings::sandboxes::INSIDE_ENV).is_none() {
             let supervision = supervision.clone();
