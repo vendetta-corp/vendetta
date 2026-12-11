@@ -245,7 +245,7 @@ def main():
             with (state_dir / 'worker.lock').open('r+b') as probe:
                 fcntl.flock(probe, fcntl.LOCK_EX)
                 request_id = rpc.send('start_scheduler')
-                time.sleep(0.1)
+                time.sleep(0.1)  # sleep-ok: the probe holds the lock while the start request meets it
                 fcntl.flock(probe, fcntl.LOCK_UN)
             response = rpc.receive(request_id, timeout=15)
             started = response['result']
