@@ -118,9 +118,12 @@ debug = false
 opt-level = 2
 
 [profile.release]
-# Symbols stay, so `vendetta notify memory` names the code holding the heap.
-strip = "debuginfo"
+strip = true
 lto = "thin"
+
+# The worker keeps its symbols, so `vendetta notify memory` names the code holding the heap.
+[profile.release.package.vendetta]
+strip = "debuginfo"
 
 # What the integration tests run (tests/fixtures/build.py): release code, without the link-time
 # optimisation and stripping that only shipped binaries need, so a change rebuilds quickly.

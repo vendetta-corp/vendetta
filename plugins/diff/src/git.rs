@@ -449,9 +449,11 @@ impl Mirror {
             .name("mirror-maintain".into())
             .spawn(move || {
                 for args in MAINTAIN {
-                    if let Err(error) =
-                        run_with(command(Some(&dir), args), args, None, MAINTAIN_LIMIT)
-                    {
+                    // A repack reads the whole mirror: in a scope of its own,
+                    // its page cache is not the worker's service's.
+                    let maintain =
+                        vendetta_instance::own_unit(command(Some(&dir), args), "diff-maintain");
+                    if let Err(error) = run_with(maintain, args, None, MAINTAIN_LIMIT) {
                         eprintln!("Maintaining {}: {error:#}", dir.display());
                     }
                 }
@@ -601,6 +603,8 @@ impl Mirror {
         merge
             .env("GIT_OBJECT_DIRECTORY", &scratch)
             .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", self.dir.join("objects"));
+        // Hundreds of megabytes at a time: in a scope of its own.
+        let merge = vendetta_instance::own_unit(merge, "diff-merge-check");
         let result = run_with(merge, &args, None, LIMIT);
         let _ = std::fs::remove_dir_all(&scratch);
         let (ok, out) = result?;

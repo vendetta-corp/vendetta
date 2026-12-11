@@ -69,6 +69,9 @@ the tests slice weighted ten times a check's scope, so they go ahead of Deploy's
 (`tests/slot --light`); a gate's cargo checks run one after another (they lock one target
 folder anyway) in one of `VENDETTA_GATE_SLOTS` (4) gate slots (`tests/slot --gate`). Before
 this, a warm gate waited 3-6 minutes behind members' builds on the two build slots.
+A command already in a build or gate slot that runs `tests/slot` again (`tests/config_docs.py
+--write`'s cargo test) runs in place (`VENDETTA_SLOT_HELD`): two such held both build slots,
+each waiting for a third.
 
 ## Numbers
 

@@ -692,6 +692,16 @@ impl Terminals {
             .insert(kind.to_owned(), (Instant::now(), panes.to_vec()));
     }
 
+    /// Drops the panes kept past [`PANES_OUTLIVE`], which no read uses again:
+    /// an idle connection's copy.
+    pub fn forget_old_panes(&self) {
+        self.inventory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .panes
+            .retain(|_, (at, _)| at.elapsed() < PANES_OUTLIVE);
+    }
+
     fn last_panes(&self, kind: &str) -> Vec<crate::Pane> {
         let inventory = self
             .inventory

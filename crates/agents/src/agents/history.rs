@@ -119,7 +119,7 @@ impl Recorded for Entry {
         else {
             return false;
         };
-        if self.sandbox().is_some() || !crate::agents::harness::safe_session_id(&self.session_id) {
+        if self.elsewhere() || !crate::agents::harness::safe_session_id(&self.session_id) {
             return false;
         }
         let hint = (!self.session_file.is_empty()).then(|| Path::new(&self.session_file));
@@ -132,9 +132,7 @@ impl Recorded for Entry {
     /// A sandbox's process is never looked for here: its sandbox said it
     /// exited, and checks again as it deletes.
     fn process_exited(&self) -> bool {
-        self.sandbox().is_some()
-            || self.boot != boot_id()
-            || process_exited(self.pid, &self.process_start)
+        self.elsewhere() || self.boot != boot_id() || process_exited(self.pid, &self.process_start)
     }
 }
 

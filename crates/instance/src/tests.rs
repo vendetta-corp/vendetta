@@ -92,3 +92,29 @@ fn an_instances_environment_overlays_the_process_and_reaches_its_children() {
     assert!(var_os("VENDETTA_INSTANCE_TEST").is_none());
     assert_eq!(var("VENDETTA_INSTANCE_GONE").as_deref(), Ok("process"));
 }
+
+#[test]
+fn heavy_work_runs_in_its_own_scope_where_systemd_runs_it_and_as_it_was_elsewhere() {
+    let mut command = super::command("/bin/sh");
+    command
+        .args(["-c", "cat /proc/self/cgroup; echo \"$MARK\"; pwd"])
+        .env("MARK", "kept")
+        .current_dir("/");
+    let scoped = super::own_unit(command, "test job");
+    let out = String::from_utf8(scoped_output(scoped)).unwrap();
+    assert!(out.contains("kept\n/\n"), "{out}");
+    if super::scopes_work() {
+        assert!(
+            out.contains("vendetta-jobs.slice/vendetta-test-job-"),
+            "{out}"
+        );
+    } else {
+        assert!(!out.contains("vendetta-jobs.slice"), "{out}");
+    }
+}
+
+fn scoped_output(mut command: std::process::Command) -> Vec<u8> {
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    out.stdout
+}

@@ -114,7 +114,8 @@ pub fn bridge_environment(
 /// `agy ARGUMENTS`'s standard output when it succeeds within the limit.
 fn run(arguments: &[&str]) -> Option<String> {
     let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let mut child = Command::new("agy")
+    let mut command = Command::new("agy");
+    command
         .args(arguments)
         .envs(bridge_environment(
             &home,
@@ -123,7 +124,9 @@ fn run(arguments: &[&str]) -> Option<String> {
         // Each probe otherwise may start agy's self-updater, about 190 MB, in
         // the worker's group.
         .env("AGY_CLI_DISABLE_AUTO_UPDATE", "1")
-        .current_dir(std::env::temp_dir())
+        .current_dir(std::env::temp_dir());
+    // A probe takes about 256 MB: in a scope of its own, not the worker's service.
+    let mut child = vendetta_instance::own_unit(command, "agy-probe")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
