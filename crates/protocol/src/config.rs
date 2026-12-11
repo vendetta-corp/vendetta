@@ -59,40 +59,66 @@ pub fn merge(base: &mut toml::Table, over: toml::Table) {
     }
 }
 
-/// The configuration a worker runs with: its own `own` over the `shared`
-/// layer while it is joined (`own` has `[coordinator]`), the [`ENFORCED`]
-/// keys the shared layer's alone; else `own`.
+/// Whether the config `own` is a joined worker's: it names its coordinator
+/// (`[coordinator]`, which `vendetta coordinator join` writes and `leave`
+/// removes). The one test of joined for the shared layer and placement.
+pub fn joined(own: &toml::Table) -> bool {
+    own.contains_key("coordinator")
+}
+
+/// `shared`, a `shared.toml` as read, with only what the shared layer may
+/// set ([`crate::shared_keys`]) and its enforced keys: a stale or edited
+/// file never sets a host-only key.
+pub fn shareable(mut shared: toml::Table) -> toml::Table {
+    let enforced: Vec<(String, toml::Value)> = ENFORCED
+        .iter()
+        .filter_map(|key| Some((key.to_string(), shared.remove(*key)?)))
+        .collect();
+    let (mut kept, _ignored) = crate::shared_keys::keep_shareable(&shared);
+    kept.extend(enforced);
+    kept
+}
+
+/// The effective config of a worker whose own file is `own`: alone, or,
+/// joined, over its shared layer (`shared`, none read yet counting as
+/// empty), per key, the enforced keys the shared layer's alone.
 pub fn layered(mut own: toml::Table, shared: Option<toml::Table>) -> toml::Table {
-    let Some(mut shared) = shared.filter(|_| own.contains_key("coordinator")) else {
+    if !joined(&own) {
         return own;
-    };
+    }
     for key in ENFORCED {
         own.remove(*key);
     }
+    let mut shared = shared.map(shareable).unwrap_or_default();
     merge(&mut shared, own);
     shared
 }
 
 /// `raw`, the config file at `path`, with the shared layer beside it, as
-/// text; `raw` itself when none applies, so its errors keep their lines.
+/// text; `raw` itself when nothing changes it, so its errors keep their lines.
 pub fn layered_text(path: &std::path::Path, raw: &str) -> anyhow::Result<String> {
     use anyhow::Context;
+    let Ok(own) = toml::from_str::<toml::Table>(raw) else {
+        return Ok(raw.to_owned());
+    };
+    if !joined(&own) {
+        return Ok(raw.to_owned());
+    }
     let shared_path = shared_path(path);
     let shared = match std::fs::read_to_string(&shared_path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(raw.to_owned()),
+        Ok(text) => Some(
+            toml::from_str::<toml::Table>(&text)
+                .with_context(|| format!("Parse {}", shared_path.display()))?,
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => {
             return Err(error).with_context(|| format!("Read {}", shared_path.display()));
         }
     };
-    let own: toml::Table =
-        toml::from_str(raw).with_context(|| format!("Parse {}", path.display()))?;
-    if !own.contains_key("coordinator") {
+    if shared.is_none() && !ENFORCED.iter().any(|key| own.contains_key(*key)) {
         return Ok(raw.to_owned());
     }
-    let shared: toml::Table =
-        toml::from_str(&shared).with_context(|| format!("Parse {}", shared_path.display()))?;
-    Ok(toml::to_string(&layered(own, Some(shared)))?)
+    Ok(toml::to_string(&layered(own, shared))?)
 }
 
 #[cfg(test)]
@@ -125,7 +151,27 @@ mod layer_tests {
         // Not joined: its own alone, its own rules.
         let alone = table("[[placement]]\ndeny = 'omp'\n");
         assert_eq!(layered(alone.clone(), Some(shared)), alone);
-        assert_eq!(layered(own.clone(), None), own);
+        // Joined with no shared layer read yet: still never its own rules.
+        let mut without_rules = own.clone();
+        without_rules.remove("placement");
+        assert_eq!(layered(own.clone(), None), without_rules);
+    }
+
+    #[test]
+    fn a_shared_file_never_sets_a_host_only_key() {
+        let own = table("[coordinator]\nurl = 'https://c'\n");
+        let shared = table(
+            "icons = 'nerd'\n[launch]\nwindow = ['x']\n\
+             [plugins.personal-hub]\nenabled = true\nexecutable = '/tmp/x'\nvault = '/v'\n\
+             [[placement]]\ndeny = 'claude'\n",
+        );
+        assert_eq!(
+            layered(own, Some(shared)),
+            table(
+                "icons = 'nerd'\n[coordinator]\nurl = 'https://c'\n\
+                 [plugins.personal-hub]\nenabled = true\n[[placement]]\ndeny = 'claude'\n"
+            )
+        );
     }
 
     #[test]
@@ -135,6 +181,13 @@ mod layer_tests {
         let path = dir.join("config.toml");
         let raw = "[coordinator]\nurl = 'https://c'\n";
         assert_eq!(layered_text(&path, raw).unwrap(), raw);
+        // Joined, no shared.toml yet: its own rules are dropped all the same.
+        let with_rules = "[coordinator]\nurl = 'https://c'\n[[placement]]\ndeny = 'omp'\n";
+        assert!(!table(&layered_text(&path, with_rules).unwrap()).contains_key("placement"));
+        assert_eq!(
+            layered_text(&path, "[[placement]]\ndeny = 'omp'\n").unwrap(),
+            "[[placement]]\ndeny = 'omp'\n"
+        );
         std::fs::write(shared_path(&path), "icons = 'text'\n").unwrap();
         let text = layered_text(&path, raw).unwrap();
         assert_eq!(table(&text)["icons"].as_str(), Some("text"));

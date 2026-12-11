@@ -60,8 +60,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             let loaded = Loaded::read(&path)?;
             vendetta_plugins::commands::report(&loaded.config.plugins, &crate::builtin_commands());
             check_tui(&loaded, &path)?;
-            let joined =
-                loaded.config.coordinator.is_some() || vendetta_base::enrollment::enrolled();
+            let joined = loaded.config.coordinator.is_some();
             if let Some(warning) = vendetta_base::settings::placement::ignored(
                 &vendetta_base::settings::placement::own_rules(&path),
                 joined,

@@ -414,6 +414,7 @@ pub(crate) fn run(
     let mut current = crate::worker::config_reload::Loaded::read(&watched)?;
     vendetta_base::settings::placement::warn_ignored(
         &vendetta_base::settings::placement::own_rules(&watched),
+        current.config.coordinator.is_some(),
     );
     vendetta_base::placement::configure(&current.config);
     let triggers = crate::worker::config_reload::start(watched.clone())?;
@@ -819,6 +820,7 @@ fn reload(
     let new = crate::worker::config_reload::Loaded::read(watched)?;
     vendetta_base::settings::placement::warn_ignored(
         &vendetta_base::settings::placement::own_rules(watched),
+        new.config.coordinator.is_some(),
     );
     vendetta_base::placement::configure(&new.config);
     crate::control::delegated::forget_removed(&new.config.owner.agents_may);

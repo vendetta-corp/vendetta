@@ -326,7 +326,7 @@ impl Active {
     /// `config`'s rules: a joined worker's config holds its coordinator's
     /// (its shared layer), never its own.
     pub fn of(config: &crate::config::Config) -> Self {
-        let origin = if crate::enrollment::enrolled() {
+        let origin = if config.coordinator.is_some() {
             Origin::Coordinator
         } else {
             Origin::Own
@@ -369,6 +369,37 @@ pub fn active() -> Active {
 mod tests {
     use super::*;
     use crate::settings::placement::{Harnesses, On};
+
+    /// A joined worker never takes its own `[[placement]]`: not before its
+    /// first shared layer arrives, not with one, and its rules are the
+    /// coordinator's whatever `enrollment` says.
+    #[test]
+    fn a_joined_worker_never_uses_its_own_rules() {
+        let dir =
+            std::env::temp_dir().join(format!("vendetta-joined-rules-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let own = "[[placement]]\ndeny = '*'\n";
+        std::fs::write(
+            &path,
+            format!("[coordinator]\nurl = 'https://c.example'\n{own}"),
+        )
+        .unwrap();
+        let config = crate::config::Config::load(Some(path.clone())).unwrap();
+        let active = Active::of(&config);
+        assert!(active.rules.is_empty(), "{:?}", active.rules);
+        assert_eq!(active.origin, Some(Origin::Coordinator));
+        std::fs::write(dir.join("shared.toml"), "[[placement]]\ndeny = 'omp'\n").unwrap();
+        let config = crate::config::Config::load(Some(path.clone())).unwrap();
+        assert_eq!(Active::of(&config).rules.len(), 1);
+        assert_eq!(config.placement[0].deny, Some(Harnesses::One("omp".into())));
+        // Alone: its own rules.
+        std::fs::write(&path, own).unwrap();
+        let config = crate::config::Config::load(Some(path)).unwrap();
+        assert_eq!(Active::of(&config).origin, Some(Origin::Own));
+        assert_eq!(config.placement.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use LoginProvider::{Claude, Codex, Native};
     use std::collections::BTreeMap;
 

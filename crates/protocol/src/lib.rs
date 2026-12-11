@@ -33,6 +33,7 @@ pub mod schema;
 pub mod secrets;
 pub mod services;
 mod session;
+pub mod shared_keys;
 pub mod sharing;
 mod shortcuts;
 mod state;

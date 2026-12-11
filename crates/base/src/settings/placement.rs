@@ -214,9 +214,9 @@ vendetta_instance::instance_local! {
     static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 }
 
-/// Logs [`ignored`] once per worker.
-pub fn warn_ignored(rules: &[Rule]) {
-    let joined = crate::enrollment::enrolled();
+/// Logs [`ignored`] once per worker; `joined` as its config says
+/// (`[coordinator]`, `vendetta_protocol::config::joined`).
+pub fn warn_ignored(rules: &[Rule], joined: bool) {
     if let Some(warning) = ignored(rules, joined)
         && !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed)
     {
