@@ -57,7 +57,7 @@ pub(crate) fn fixture_launcher(dir: &Path) -> PathBuf {
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > {dir}/args-$$\n\
              case \" $* \" in *\" --resume \"*) ;; *) [ -e {dir}/vanish ] && \
              {{ printf x >> {dir}/vanished; exit 1; }} ;; esac\n\
-             export XDG_STATE_HOME={state} {DIR}={dir} {NATIVE}={native} {HOOKS}={hooks}\n\
+             export XDG_STATE_HOME={state} {DIR}={dir} {NATIVE}={native} {HOOKS}={hooks}{control}\n\
              unset TMUX TMUX_PANE\n\
              exec {program} --exact world::tests::fixture_agent --nocapture\n",
             dir = quote(dir),
@@ -68,6 +68,10 @@ pub(crate) fn fixture_launcher(dir: &Path) -> PathBuf {
             DIR = AGENT_DIR,
             NATIVE = AGENT_NATIVE,
             HOOKS = AGENT_HOOKS,
+            // Its calls reach this worker, whatever runtime folder its pane has.
+            control = vendetta_protocol::socket_path()
+                .map(|socket| format!(" {AGENT_CONTROL}={}", quote(&socket)))
+                .unwrap_or_default(),
         ),
     )
     .unwrap();
