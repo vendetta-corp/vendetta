@@ -69,13 +69,16 @@ impl Worker {
         crate::control::methods::install_handles();
         vendetta_projects::above::install();
         let config = dir.join("config.toml");
-        std::fs::write(
-            &config,
+        // A config with its own terminal-tmux table, such as a person's, keeps it.
+        let tmux_table = if toml.contains("[plugins.terminal-tmux]") {
+            String::new()
+        } else {
             format!(
-                "{toml}\n[plugins.terminal-tmux]\nsocket = {:?}\n",
+                "\n[plugins.terminal-tmux]\nsocket = {:?}\n",
                 tmux.map_or_else(|| dir.join("no-tmux"), std::path::Path::to_path_buf)
-            ),
-        )?;
+            )
+        };
+        std::fs::write(&config, format!("{toml}{tmux_table}"))?;
         Self::run_loop(instance, dir, temp, config)
     }
 
