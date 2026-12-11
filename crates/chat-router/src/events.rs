@@ -68,6 +68,8 @@ pub(super) struct History {
     ephemeral: HashSet<String>,
     /// When auto-delete will remove each stopped conversation it would.
     deletes: HashMap<String, i64>,
+    /// The picture drawn for each conversation that has one.
+    pictures: HashMap<String, String>,
     /// The project sandbox of each conversation that ran in one.
     sandboxes: HashMap<String, crate::app_wire::AgentSandbox>,
     /// The worker of each conversation another worker of the coordinator ran.
@@ -242,6 +244,7 @@ impl Router {
             .chain(&history.kept)
             .chain(&history.ephemeral)
             .chain(history.deletes.keys())
+            .chain(history.pictures.keys())
             .chain(history.sandboxes.keys())
             .chain(history.workers.keys())
             .chain(history.checkouts.keys())
@@ -257,6 +260,7 @@ impl Router {
                     kept: history.kept.contains(key),
                     ephemeral: history.ephemeral.contains(key),
                     deletes_ms: history.deletes.get(key).copied(),
+                    picture: history.pictures.get(key).cloned(),
                     sandbox: history.sandboxes.get(key).cloned(),
                     worker: history.workers.get(key).cloned(),
                     local: history.listed.contains(key) && !history.workers.contains_key(key),
@@ -315,6 +319,10 @@ impl Router {
                 deletes: entries
                     .iter()
                     .filter_map(|entry| Some((key(entry)?, entry["deletes_ms"].as_i64()?)))
+                    .collect(),
+                pictures: entries
+                    .iter()
+                    .filter_map(|entry| Some((key(entry)?, entry["picture"].as_str()?.to_owned())))
                     .collect(),
                 sandboxes: entries
                     .iter()
