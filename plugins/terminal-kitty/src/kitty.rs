@@ -511,18 +511,16 @@ impl Backend for Kitty {
                 })
             })
             .map(|tab| tab.id);
-        // The core's commands may begin with VARIABLE=value; `env` reads those.
-        let mut args: Vec<String> = command.iter().map(|part| (*part).to_owned()).collect();
-        if command[0].contains('=') {
-            args.insert(0, "env".to_owned());
-        }
+        let (assigned, args) = kitty_command(command);
+        let mut environment = passed_environment();
+        environment.extend(assigned);
         let mut payload = json!({
             "args": args,
             "cwd": cwd,
             "keep_focus": true,
             "add_to_session": project,
             "var": [format!("{PROJECT_VAR}={project}")],
-            "env": passed_environment(),
+            "env": environment,
         });
         match agents_tab {
             Some(tab) => {
@@ -934,18 +932,183 @@ impl Backend for Kitty {
     }
 }
 
+/// The core's command as Kitty launches it: the window's environment, and the
+/// program with its arguments. The command's leading `NAME=value`s, also after
+/// `env [--]`, go in that environment, so the window runs, and is titled
+/// after, the harness rather than `env`. Kitty strips and expands what it is
+/// given there (`env` in `kitty/options/utils.py`), so each `$` goes as `$$`,
+/// its literal, and a command with an assignment Kitty would strip runs
+/// through `env` as it came.
+fn kitty_command(command: &[&str]) -> (Vec<String>, Vec<String>) {
+    let owned =
+        |parts: &[&str]| -> Vec<String> { parts.iter().map(|part| (*part).to_owned()).collect() };
+    let assignment = |part: &str| {
+        part.split_once('=')
+            .is_some_and(|(name, _)| !name.is_empty() && !name.contains('/'))
+    };
+    let mut rest = command;
+    if let ["env", after @ ..] = rest
+        && after
+            .first()
+            .is_some_and(|next| *next == "--" || assignment(next))
+    {
+        rest = after.strip_prefix(&["--"][..]).unwrap_or(after);
+    }
+    let count = rest.iter().take_while(|part| assignment(part)).count();
+    let (assigned, program) = rest.split_at(count);
+    let stripped = assigned.iter().any(|part| {
+        let (name, value) = part.split_once('=').unwrap_or_default();
+        name.trim() != name || value.trim() != value
+    });
+    if stripped || program.is_empty() {
+        let mut args = owned(command);
+        if command.first().is_some_and(|first| first.contains('=')) {
+            args.insert(0, "env".to_owned());
+        }
+        return (Vec::new(), args);
+    }
+    (
+        assigned.iter().map(|part| kitty_env(part)).collect(),
+        owned(program),
+    )
+}
+
+/// `NAME=value` as Kitty's launch environment reads it back: each `$` doubled,
+/// which Kitty takes as one, never as a variable.
+fn kitty_env(assignment: &str) -> String {
+    assignment.replace('$', "$$")
+}
+
 /// What a launched agent must inherit from this worker rather than from
 /// whatever environment Kitty started with.
 fn passed_environment() -> Vec<String> {
     ["XDG_STATE_HOME", "XDG_RUNTIME_DIR", "VENDETTA_CONFIG"]
         .iter()
-        .filter_map(|name| Some(format!("{name}={}", std::env::var(name).ok()?)))
+        .filter_map(|name| Some(kitty_env(&format!("{name}={}", std::env::var(name).ok()?))))
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launches_take_the_commands_assignments_as_kitty_environment() {
+        let split = |command: &[&str]| kitty_command(command);
+        let strings = |parts: &[&str]| {
+            parts
+                .iter()
+                .map(|part| (*part).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            split(&["env", "--", "VENDETTA_LOGIN=codex=own", "codex", "--x=1"]),
+            (
+                strings(&["VENDETTA_LOGIN=codex=own"]),
+                strings(&["codex", "--x=1"])
+            )
+        );
+        assert_eq!(
+            split(&["A=1", "B=2", "codex"]),
+            (strings(&["A=1", "B=2"]), strings(&["codex"]))
+        );
+        // The Master's: several assignments, values with `=` and `/`, some empty.
+        assert_eq!(
+            split(&[
+                "VENDETTA_MASTER_CWD=/home/me/master",
+                "VENDETTA_LOGINS=claude=own,codex=own",
+                "VENDETTA_LOGIN=",
+                "claude",
+                "--resume",
+                "x=y",
+            ]),
+            (
+                strings(&[
+                    "VENDETTA_MASTER_CWD=/home/me/master",
+                    "VENDETTA_LOGINS=claude=own,codex=own",
+                    "VENDETTA_LOGIN=",
+                ]),
+                strings(&["claude", "--resume", "x=y"])
+            )
+        );
+        assert_eq!(
+            split(&[
+                "env",
+                "--",
+                "VENDETTA_LOGINS=",
+                "VENDETTA_LOGIN=",
+                "/bin/codex"
+            ]),
+            (
+                strings(&["VENDETTA_LOGINS=", "VENDETTA_LOGIN="]),
+                strings(&["/bin/codex"])
+            )
+        );
+        assert_eq!(
+            split(&["env", "A=1", "codex"]),
+            (strings(&["A=1"]), strings(&["codex"]))
+        );
+        assert_eq!(split(&["=x", "codex"]), (vec![], strings(&["=x", "codex"])));
+        assert_eq!(
+            split(&["codex", "A=1"]),
+            (vec![], strings(&["codex", "A=1"]))
+        );
+        assert_eq!(split(&["/bin/a=b"]), (vec![], strings(&["/bin/a=b"])));
+        assert_eq!(
+            split(&["env", "--", "codex"]),
+            (vec![], strings(&["codex"]))
+        );
+        // `env` with an option, or alone, runs as it came.
+        assert_eq!(
+            split(&["env", "-u", "FOO", "prog"]),
+            (vec![], strings(&["env", "-u", "FOO", "prog"]))
+        );
+        assert_eq!(split(&["env"]), (vec![], strings(&["env"])));
+        // Kitty reads `$NAME`, `${NAME}` and `$$` in a value: each `$` goes as `$$`.
+        assert_eq!(
+            split(&[
+                "VENDETTA_MASTER_CWD=/home/me/a$HOME",
+                "FOO=${BAR}/x$$",
+                "claude"
+            ]),
+            (
+                strings(&["VENDETTA_MASTER_CWD=/home/me/a$$HOME", "FOO=$${BAR}/x$$$$"]),
+                strings(&["claude"])
+            )
+        );
+        // Kitty strips names and values: such a command runs through `env` whole.
+        assert_eq!(
+            split(&["A=$x", "B= x", "codex"]),
+            (vec![], strings(&["env", "A=$x", "B= x", "codex"]))
+        );
+        assert_eq!(
+            split(&["env", "--", "A=1", "B=x\t", "codex"]),
+            (vec![], strings(&["env", "--", "A=1", "B=x\t", "codex"]))
+        );
+        assert_eq!(
+            split(&[" A=1", "codex"]),
+            (vec![], strings(&["env", " A=1", "codex"]))
+        );
+        // Only the edges: inner spaces arrive as they are.
+        assert_eq!(
+            split(&["A=x y", "codex"]),
+            (strings(&["A=x y"]), strings(&["codex"]))
+        );
+    }
+
+    #[test]
+    fn kitty_env_round_trips_through_kittys_expansion() {
+        // Kitty 0.51.1 `kitty/utils.py` expandvars: `$$` becomes a NUL, each
+        // `$NAME` or `${NAME}` a variable, then the NUL a `$`.
+        fn expand(value: &str) -> String {
+            let held = value.replace("$$", "\0");
+            assert!(!held.contains('$'), "a lone $ Kitty would expand: {value}");
+            held.replace('\0', "$")
+        }
+        for value in ["/home/me/a$HOME", "${BAR}/x", "$$", "a$", "$$$", "plain"] {
+            assert_eq!(expand(&kitty_env(value)), value);
+        }
+    }
 
     #[test]
     fn viewports_name_their_socket_and_window() {
