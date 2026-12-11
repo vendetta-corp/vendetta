@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 109 slow tests to Deploy, which runs every test.
+# leaves these 108 slow tests to Deploy, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
@@ -98,7 +98,6 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_stopped::a_stopped_sandboxs_conversations_read_exited_and_resume_inside)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::secrets::agents_read_secrets_as_their_grants_say)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::secrets_people::the_admin_shares_vaults_and_items_and_each_person_reaches_only_theirs)) |
-  (binary_id(=vendetta::bin/vendetta) & test(=world::sharing_store::the_sharing_store_takes_changes_and_the_resolver_gives_each_target_its_own)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::team_create::agents_created_in_a_team_list_in_it_muted_from_their_start)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::team_relay::a_manager_is_reminded_once_of_a_turn_it_did_not_act_on_and_told_who_still_waits)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::team_relay::a_member_of_two_managers_reaches_each_and_the_owner_only_when_neither_takes_it)) |
