@@ -240,7 +240,8 @@ def main():
             with owned_worker.worker(BINARY, socket, config, env, temp / 'worker.log'):
                 generated = Path(env['XDG_STATE_HOME']) / 'vendetta/tmux/vendetta.conf'
                 wait_for(generated.exists, 'The host wrote no bindings file')
-                time.sleep(2.5)
+                # sleep-ok: an empty table leaves no trace to wait on; the host loads the file just after writing it.
+                time.sleep(.5)
                 assert 'bind-key' not in generated.read_text(), generated.read_text()
                 assert not bound('M-s') and not bound('M-a'), bound('M-s') + bound('M-a')
                 assert server() == untouched, f'{untouched}\n---\n{server()}'
@@ -263,8 +264,11 @@ def main():
                 wait_for(lambda: not bound('M-x') and not bound('M-a'), 'Keys no longer in the table stayed bound')
                 print('PASS a changed or emptied key reaches tmux without a restart, and the old one is gone')
                 # A table that does not parse keeps what tmux has.
+                log = temp / 'worker.log'
+                refused = lambda: log.read_text(errors='replace').count('vendetta-terminal-tmux: shortcuts:')
+                before = refused()
                 config.write_text(owned_worker.tmux_table(socket) + '[plugins.terminal-tmux.keys]\nchooser = 1\n')
-                time.sleep(2.5)
+                wait_for(lambda: refused() > before, 'The host did not read the bad table')
                 assert 'display-popup' in bound('M-y'), bound('M-y')
                 config.write_text(owned_worker.tmux_table(socket) + keys.replace('alt+x', 'alt+y'))
                 subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)
