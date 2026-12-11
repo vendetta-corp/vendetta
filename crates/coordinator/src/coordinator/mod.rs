@@ -9,6 +9,7 @@
 pub mod client;
 pub mod credentials;
 pub mod enroll;
+pub mod installs;
 pub mod leases;
 use vendetta_base::link;
 pub mod master;

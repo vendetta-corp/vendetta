@@ -53,6 +53,9 @@ pub struct Coordinator {
     /// The coordinator's plugins: their connections are relayed (`plugins.rs`).
     pub supervision: vendetta_plugins::Supervision,
     pub shared: super::shared::Stores,
+    /// Plugins installed where they are enabled (`installs.rs`), shared with
+    /// the app's relay, which records the owner's confirmation.
+    pub installs: Arc<super::installs::Installs>,
     pub projects: super::projects::Projects,
     pub schedules: super::schedules::Schedules,
     /// The proxies `coordinator.toml` runs, told each worker at its welcome.
@@ -184,6 +187,9 @@ pub fn serve() -> Result<()> {
         supervision: vendetta_plugins::Supervision::default(),
         references: vendetta_secrets::policy::coordinator_references(&config.plugins),
         shared: super::shared::Stores::open(&state)?,
+        installs: Arc::new(super::installs::Installs::open(
+            state.join("installs.json"),
+        )?),
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
         proxies: super::proxies::offered(&config.plugins),
         proxy_targets: Default::default(),
@@ -775,6 +781,11 @@ fn link(stream: TcpStream, coordinator: &Arc<Coordinator>) -> Result<()> {
             return Ok(());
         }
     };
+    if let Some(plugins) = &hello.plugins_state {
+        coordinator
+            .installs
+            .report(&id, &hello_name(coordinator, &id), plugins);
+    }
     let result = session_loop(
         &mut socket,
         coordinator,
@@ -984,6 +995,7 @@ fn remove_worker(coordinator: &Coordinator, id: &str) -> Result<()> {
     coordinator.leases.drop_worker(id)?;
     coordinator.projects.drop_worker(id)?;
     coordinator.credentials.drop_worker(id)?;
+    coordinator.installs.drop_worker(id);
     Ok(())
 }
 
@@ -1042,6 +1054,7 @@ fn session_loop(
     // The shared stores' versions this link last heard: none yet.
     let mut shared_told: [Option<u64>; 2] = [None, None];
     let mut settings_told: Option<u64> = None;
+    let mut installs_told: Option<u64> = None;
     let mut schedules_told = 0;
     let mut credentials_told = 0;
     // Its own link changed the list: it asks once linked, not again for that.
@@ -1069,6 +1082,10 @@ fn session_loop(
                 {
                     eprintln!("Coordinator: {name}'s devices: {error:#}");
                 }
+                Ok(())
+            }
+            Own::PluginsState(plugins) => {
+                coordinator.installs.report(id, name, &plugins);
                 Ok(())
             }
             Own::Reads { reads } => {
@@ -1159,6 +1176,12 @@ fn session_loop(
                     entries: held.entries,
                     placement: held.placement,
                 }))?;
+            }
+            // Plugins installed where enabled, at first and on each change.
+            if installs_told != Some(coordinator.installs.version()) {
+                let installs = coordinator.installs.whole();
+                installs_told = Some(installs.version);
+                link.send(&Line::Other(Own::Installs(installs)))?;
             }
             Ok(coordinator.registry.holds(id, session))
         },

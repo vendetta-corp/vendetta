@@ -32,8 +32,10 @@ const SLOTS: [&str; 6] = [
     "people",
 ];
 /// Table keys the core reads: a manifest's `config` never sets them.
-const RESERVED: [&str; 15] = [
+const RESERVED: [&str; 17] = [
     "command",
+    "source",
+    "commit",
     "enabled",
     "host_only",
     "delivers_alerts",
@@ -373,7 +375,7 @@ impl Manifest {
 /// The keys of a table that the manifest writes, which an update replaces;
 /// every other key is a setting the owner keeps.
 pub fn manifest_key(key: &str) -> bool {
-    RESERVED.contains(&key) && key != "enabled"
+    RESERVED.contains(&key) && !["enabled", "source", "commit"].contains(&key)
 }
 
 use vendetta_base::install::shell_words;

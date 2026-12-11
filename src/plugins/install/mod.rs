@@ -6,8 +6,9 @@
 //! commit; an update is fetched and confirmed the same way, never on its own.
 //!
 //! `cli` is `vendetta plugin`, `index` the public index, `page` Settings'
-//! Plugins in the apps. Rules: docs/dev/plugin-install.md.
+//! Plugins in the apps, `auto` installs where the config turns one on. Rules: docs/dev/plugin-install.md.
 
+pub(crate) mod auto;
 pub(crate) mod cli;
 pub(crate) mod first_party;
 pub(crate) mod manifest;
@@ -87,7 +88,12 @@ use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// Fetches `source` and reads its manifest, building nothing.
 pub fn review(source: &Source, quiet: bool) -> Result<Reviewed> {
-    let staged = fetch::stage(source, &root().join(STAGING), quiet)?;
+    review_at(source, None, quiet)
+}
+
+/// As [`review`], at `commit` when given.
+pub fn review_at(source: &Source, commit: Option<&str>, quiet: bool) -> Result<Reviewed> {
+    let staged = fetch::stage_at(source, commit, &root().join(STAGING), quiet)?;
     let mut reviewed = Reviewed {
         source: source.clone(),
         commit: staged.commit.clone(),
@@ -198,9 +204,16 @@ pub fn install(reviewed: Reviewed, config_path: &Path, quiet: bool) -> Result<Re
     let name = reviewed.manifest.name.clone();
     let before = record(&name)?;
     let existing = config::table(config_path, &name)?;
-    if existing.is_some() && before.is_none() {
+    // A table that runs a program of its own is not this install's; one that
+    // only turns it on or sets its settings waits for it.
+    if before.is_none()
+        && existing
+            .as_ref()
+            .is_some_and(|table| table.contains_key("command"))
+    {
         bail!("Your config already has [plugins.{name}]: remove it, or pick another plugin");
     }
+    let on_already = before.is_none() && enabled(&name, config_path);
     if let Some(before) = &before
         && before.source.url != reviewed.source.url
     {
@@ -220,6 +233,11 @@ pub fn install(reviewed: Reviewed, config_path: &Path, quiet: bool) -> Result<Re
     std::fs::rename(&reviewed.staged.dir, &checkout)?;
     let folder = reviewed.source.folder(&checkout);
     let mut table = reviewed.manifest.table(&folder)?;
+    // Installed because its config turns it on (here or for every worker):
+    // it stays on, and a shared value stays shared.
+    if on_already {
+        table.remove("enabled");
+    }
     // An update keeps what the owner set: on or off, and its settings.
     if let Some(existing) = &existing {
         for (key, value) in existing {

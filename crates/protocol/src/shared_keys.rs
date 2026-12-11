@@ -37,6 +37,10 @@ pub const SHARED: &[&str] = &[
     // it reads (`executable`, `vault`, ...); each other key stays each worker's.
     "plugins.*.enabled",
     "plugins.*.secret_approvals",
+    // Where a plugin is installed from where it is enabled, and the commit an
+    // owner's confirmation pinned (docs/coordinator.md, "Fleet installs").
+    "plugins.*.source",
+    "plugins.*.commit",
 ];
 
 /// Keys under [`SHARED`] that stay host-only: a host name and a local folder.

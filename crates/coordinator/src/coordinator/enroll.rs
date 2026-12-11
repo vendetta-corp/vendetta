@@ -442,6 +442,7 @@ mod tests {
                 app_url: None,
                 master_harness: None,
                 master_logins: None,
+                plugins_state: None,
             })
             .unwrap();
         assert!(invites.join(&registry, join(&code)).is_err(), "linked");

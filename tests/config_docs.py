@@ -836,7 +836,7 @@ def check_plugin_files(problems):
             problems.append(f'{path.relative_to(ROOT)}: Vendetta ships no plugin {name}; remove the file')
             continue
         # Less the Shared column's marks, which the config file adds.
-        properties = {k: unshared(v) for k, v in folded['properties'].items() if k not in ('command', 'enabled')}
+        properties = {k: unshared(v) for k, v in folded['properties'].items() if k not in ('command', 'enabled', 'source')}
         if properties != (own.get('properties') or {}) or folded.get('description') != own.get('description'):
             problems.append(f'docs/schema/config.schema.json is stale for {path.relative_to(ROOT)}')
     for name in sorted(set(named) - set(files)):

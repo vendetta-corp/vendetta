@@ -373,6 +373,7 @@ fn linked(
 ) -> Result<()> {
     let mut socket = dial(url, Duration::from_secs(10))?;
     let build = vendetta_people::people::sharing::build_info();
+    let (mut plugins_told, plugins_state) = crate::plugins::install::auto::state();
     serve::send(
         &mut socket,
         &Line::Other(Own::Hello(LinkHello {
@@ -385,6 +386,7 @@ fn linked(
             app_url: app_url(path),
             master_harness: master_harness(path),
             master_logins: master_harness(path).map(|harness| master_logins(&harness)),
+            plugins_state: Some(plugins_state),
         })),
     )?;
     tick(&socket, Duration::from_millis(500))?;
@@ -488,6 +490,7 @@ fn linked(
                     placement,
                     ..
                 } => super::shared_settings::told(&name, &entries, &placement),
+                Own::Installs(installs) => crate::plugins::install::auto::told(installs),
                 Own::ProxyFolders { folders } => super::proxies::folders(folders),
                 // The coordinator's pipe from another gateway to this one's.
                 Own::Connect { s, target, socket } => link.join_pipe(
@@ -550,6 +553,12 @@ fn linked(
                 let reads = vendetta_protocol::app_reads::read(&own_reads);
                 link.send(&Line::Other(Own::Reads { reads }))?;
                 reads_told = now;
+            }
+            // Its plugins, whenever they change: the coordinator's installs.
+            let (version, plugins) = crate::plugins::install::auto::state();
+            if version != plugins_told {
+                link.send(&Line::Other(Own::PluginsState(plugins)))?;
+                plugins_told = version;
             }
             if checked.elapsed() >= check {
                 checked = Instant::now();

@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use vendetta_protocol::{
     BuildInfo,
-    rpc::coordinator::{Join, Joined, Lease, LinkHello, MasterWorker, Proxies, Release},
+    rpc::coordinator::{
+        FleetInstalls, Join, Joined, Lease, LinkHello, MasterWorker, PluginsState, Proxies, Release,
+    },
 };
 
 /// The link's own lines, beside the envelope's channels and pipes. A
@@ -146,6 +148,12 @@ pub enum Own {
         entries: Vec<crate::settings::shared::Entry>,
         placement: Vec<crate::settings::placement::Rule>,
     },
+    /// Worker to coordinator: its plugins, whenever they change (the hello
+    /// carries them first).
+    PluginsState(PluginsState),
+    /// Coordinator to worker: `installs.json`, whole, at link and whenever it
+    /// changes: what each worker installs without asking again.
+    Installs(FleetInstalls),
 }
 
 pub type Line = vendetta_link::Line<Own>;

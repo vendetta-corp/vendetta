@@ -33,6 +33,16 @@ impl Drop for Staged {
 
 /// Clones `source` into a new folder in `staging`, with its folder checked.
 pub fn stage(source: &Source, staging: &Path, quiet: bool) -> Result<Staged> {
+    stage_at(source, None, staging, quiet)
+}
+
+/// As [`stage`], at `commit` when given (a full commit, or its start).
+pub fn stage_at(
+    source: &Source,
+    commit: Option<&str>,
+    staging: &Path,
+    quiet: bool,
+) -> Result<Staged> {
     let dir = super::tempfile_in(staging, "clone")?;
     let mut staged = Staged {
         source: source.clone(),
@@ -40,6 +50,11 @@ pub fn stage(source: &Source, staging: &Path, quiet: bool) -> Result<Staged> {
         dir,
     };
     staged.commit = fetch(source, &staged.dir, quiet)?;
+    if let Some(commit) = commit
+        && !staged.commit.starts_with(commit)
+    {
+        staged.commit = check_out(source, &staged.dir, commit, quiet)?;
+    }
     ensure!(
         staged.folder().is_dir(),
         "{} has no folder {}",
@@ -66,6 +81,54 @@ pub fn sweep(staging: &Path) {
             let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
         }
     }
+}
+
+/// Fetches `commit` into the clone at `into` and checks it out: the commit.
+fn check_out(source: &Source, into: &Path, commit: &str, quiet: bool) -> Result<String> {
+    ensure!(
+        !commit.is_empty() && commit.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{commit} is no commit"
+    );
+    let git = |args: &[&str]| -> Vec<String> {
+        let mut argv: Vec<String> = vec!["git".into(), "-C".into(), into.to_string_lossy().into()];
+        argv.extend(args.iter().map(|arg| (*arg).to_owned()));
+        argv
+    };
+    let fetched = super::run(
+        &git(&["fetch", "--quiet", "--depth", "1", "origin", commit]),
+        None,
+        super::FETCH_TIME,
+        quiet,
+    )
+    .or_else(|_| {
+        // A short commit, or a server that fetches only what it advertises.
+        super::run(
+            &git(&["fetch", "--quiet", "--unshallow", "origin"]),
+            None,
+            super::FETCH_TIME,
+            quiet,
+        )
+    });
+    fetched.with_context(|| format!("Fetching {} at {commit}", source.url))?;
+    super::run(
+        &git(&["checkout", "--quiet", "--detach", commit]),
+        None,
+        super::FETCH_TIME,
+        quiet,
+    )
+    .with_context(|| format!("{} has no commit {commit}", source.url))?;
+    let output = vendetta_instance::command("git")
+        .arg("-C")
+        .arg(into)
+        .args(["rev-parse", "HEAD"])
+        .output()?;
+    let head = String::from_utf8(output.stdout)?.trim().to_owned();
+    ensure!(
+        head.starts_with(commit),
+        "{} has no commit {commit}",
+        source.url
+    );
+    Ok(head)
 }
 
 /// Clones `source` into `into` (absent), its default branch or `ref`, and
