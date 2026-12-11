@@ -441,6 +441,7 @@ mod tests {
                 build: "b".into(),
                 app_url: None,
                 master_harness: None,
+                master_logins: None,
             })
             .unwrap();
         assert!(invites.join(&registry, join(&code)).is_err(), "linked");

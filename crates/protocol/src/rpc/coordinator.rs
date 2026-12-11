@@ -282,6 +282,20 @@ pub struct LinkHello {
     /// placement rules deny it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master_harness: Option<String>,
+    /// What that harness starts with there, for placement rules naming
+    /// logins: a Master start names none, so it takes these defaults, or
+    /// where rules deny them the first allowed of `offered`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master_logins: Option<MasterLogins>,
+}
+
+/// The logins a worker's Master harness takes and may take, by source.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct MasterLogins {
+    pub defaults: Vec<crate::rpc::ui::AgentLogin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<crate::LoginProvider>,
+    pub offered: Vec<crate::rpc::ui::AgentLogin>,
 }
 
 // Leases.
@@ -703,6 +717,7 @@ mod tests {
             build: "0123456789abcdef".into(),
             app_url: None,
             master_harness: None,
+            master_logins: None,
         };
         let value = serde_json::to_value(&hello).unwrap();
         assert_eq!(value["version"], "0.9.0");

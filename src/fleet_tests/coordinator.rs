@@ -447,6 +447,7 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
             build: both["a"]["build"].as_str().unwrap().into(),
             app_url: None,
             master_harness: None,
+            master_logins: None,
         }),
         WAIT,
     );

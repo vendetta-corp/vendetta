@@ -33,7 +33,7 @@ wire_types! {
     ShareTo, Share, ReceivedShare, Shares, Person, Job, JobKind, JobState, PeopleOverview,
     OverviewMe, MyProject, SharedWith, EveryoneSharing, HostSharing, SharingAvailable,
     AdminSharing, PersonStatus, OverviewPerson, PersonSetup, PersonProject, AddressState,
-    Address, AddressFix, FixStep, SharingKind, SharingSource, SharingState, SharingItem,
+    Address, AddressFix, FixStep, SharingKind, SharingSource, SharingState, SharingItem, SettingSource,
     LoginSource, LoginProvider, AgentLogin, LaunchLogin, PlacementVerdict, DeniedLogin, SharingLogin, Connect, SharingSetResult, SharingLoginResult, SharingEntry,
     SourcesPlugin, SourceState, SharingSources, SourceItem, SharingSearch, SearchItem,
     ProviderIcon, ProviderState, ProviderFlow, ProviderItem, SandboxProject, SandboxHost,

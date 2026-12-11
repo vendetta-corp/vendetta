@@ -51,6 +51,9 @@ pub struct Record {
     /// The harness its Master starts on, as its last link said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master_harness: Option<String>,
+    /// What that harness starts with there, as its last link said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master_logins: Option<vendetta_protocol::rpc::coordinator::MasterLogins>,
     /// The worker that made this one's host (`coordinator_invite_for`): it
     /// is never sealed a synced credential nor granted a lease.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -363,6 +366,7 @@ impl Registry {
         record.build = hello.build.clone();
         record.app_url = hello.app_url.clone();
         record.master_harness = hello.master_harness.clone();
+        record.master_logins = hello.master_logins.clone();
         record.last_seen_ms = now_ms();
         self.save(&records)?;
         drop(records);
@@ -527,6 +531,7 @@ mod tests {
             build: build.into(),
             app_url: None,
             master_harness: None,
+            master_logins: None,
         }
     }
 

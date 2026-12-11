@@ -80,7 +80,8 @@ impl Master {
 }
 
 /// Whether `rules` let `record`'s host run its Master's harness: judged
-/// on the host's name, OS, and tags, by rules naming no login.
+/// on the host's name, OS, and tags, and the logins its link said that
+/// harness takes there (a worker that said none, by rules naming no login).
 fn allows(
     rules: &[vendetta_base::settings::placement::Rule],
     record: &super::registry::Record,
@@ -101,9 +102,34 @@ fn allows(
         rules,
         origin: Origin::Coordinator,
     };
-    vendetta_base::placement::verdict(rules, &place, harness, &Choices::default())
+    let choices = record
+        .master_logins
+        .as_ref()
+        .map_or_else(Choices::default, choices);
+    vendetta_base::placement::verdict(rules, &place, harness, &choices)
         .denied
         .is_none()
+}
+
+fn choices(
+    logins: &vendetta_protocol::rpc::coordinator::MasterLogins,
+) -> vendetta_base::placement::Choices {
+    use vendetta_base::logins::Login;
+    use vendetta_protocol::rpc::ui::{AgentLogin, LoginSource};
+    let pair = |login: &AgentLogin| {
+        let source = match login.source {
+            LoginSource::Own => Login::Own,
+            LoginSource::Coordinator => Login::Coordinator,
+        };
+        (login.provider, source)
+    };
+    vendetta_base::placement::Choices {
+        defaults: vendetta_base::placement::Start {
+            logins: logins.defaults.iter().map(pair).collect(),
+            pick: logins.pick,
+        },
+        offered: logins.offered.iter().map(pair).collect(),
+    }
 }
 
 /// How often the coordinator rereads `master_worker`.
@@ -150,5 +176,42 @@ mod tests {
         assert!(allows(&rules, &record("linux", Some("claude"))));
         assert!(allows(&rules, &record("macos", Some("omp"))));
         assert!(allows(&rules, &record("macos", None)));
+    }
+
+    #[test]
+    fn a_masters_login_is_judged_with_the_logins_its_worker_said() {
+        use vendetta_protocol::LoginProvider;
+        use vendetta_protocol::rpc::coordinator::MasterLogins;
+        use vendetta_protocol::rpc::ui::{AgentLogin, LoginSource};
+        let rules: Vec<vendetta_base::settings::placement::Rule> = toml::from_str::<toml::Table>(
+            "[[placement]]\ndeny = \"claude\"\non = { os = \"macos\" }\nlogin = { claude = \"own\" }\n",
+        )
+        .unwrap()["placement"]
+            .clone()
+            .try_into()
+            .unwrap();
+        let login = |source| AgentLogin {
+            provider: LoginProvider::Claude,
+            source,
+        };
+        let record = |offered: Vec<AgentLogin>| super::super::registry::Record {
+            name: "mac".into(),
+            os: "macos".into(),
+            master_harness: Some("claude".into()),
+            master_logins: Some(MasterLogins {
+                defaults: vec![login(LoginSource::Own)],
+                pick: Some(LoginProvider::Claude),
+                offered,
+            }),
+            ..Default::default()
+        };
+        assert!(!allows(&rules, &record(vec![login(LoginSource::Own)])));
+        assert!(allows(
+            &rules,
+            &record(vec![
+                login(LoginSource::Own),
+                login(LoginSource::Coordinator)
+            ])
+        ));
     }
 }

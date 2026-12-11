@@ -384,6 +384,7 @@ fn linked(
             build: build.build,
             app_url: app_url(path),
             master_harness: master_harness(path),
+            master_logins: master_harness(path).map(|harness| master_logins(&harness)),
         })),
     )?;
     tick(&socket, Duration::from_millis(500))?;
@@ -585,6 +586,27 @@ fn master_harness(path: &Path) -> Option<String> {
             .ok()
             .map(|provider| provider.to_string())
     })
+}
+
+/// What the Master's harness starts with here, and may: the coordinator
+/// judges its rules naming logins with these.
+fn master_logins(harness: &str) -> vendetta_protocol::rpc::coordinator::MasterLogins {
+    use vendetta_agents::agents::logins;
+    let choices = vendetta_projects::rules::choices(harness);
+    vendetta_protocol::rpc::coordinator::MasterLogins {
+        defaults: logins::wire(&choices.defaults.logins),
+        pick: choices.defaults.pick,
+        offered: choices
+            .offered
+            .into_iter()
+            .map(
+                |(provider, source)| vendetta_protocol::rpc::ui::AgentLogin {
+                    provider,
+                    source: source.into(),
+                },
+            )
+            .collect(),
+    }
 }
 
 fn app_url(path: &Path) -> Option<String> {

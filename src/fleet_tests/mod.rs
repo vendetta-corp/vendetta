@@ -528,6 +528,7 @@ impl StandIn {
                 build: "stand-in".into(),
                 app_url: None,
                 master_harness: None,
+                master_logins: None,
             })),
         )
         .unwrap();
