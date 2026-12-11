@@ -485,6 +485,11 @@ impl Router {
             );
             let baseline = self.state.topics[index].cursor.is_none();
             let mut args = json!({"id": agent.id});
+            // Its reply's images are loaded where it runs when this router's
+            // disk is not its worker's.
+            if agent.sandbox.is_none() && self.files_unreachable(agent) {
+                args["load_images"] = json!(true);
+            }
             if let Some(cursor) = &self.state.topics[index].cursor {
                 args["cursor"] = json!(cursor);
             }
@@ -613,7 +618,9 @@ impl Router {
                     }
                     parts.extend(self.transport.render_styled(&self.personal_finals[&key])?);
                 }
-                let images = match reply_images(message, agent, batch.local_root.as_deref()) {
+                let remote = self.files_unreachable(agent);
+                let images = match reply_images(message, agent, remote, batch.local_root.as_deref())
+                {
                     Ok(images) => images,
                     Err(_) => {
                         parts.extend(self.transport.render("Image attachments could not be safely loaded. This reply's text is preserved; no images from it were sent. Use /photo with an exact local image path to request a file explicitly.", Format::Plain)?);

@@ -397,6 +397,12 @@ pub struct ReadAgentMessages {
     /// Codex); others baseline at the end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub since_start: bool,
+    /// The images a reply names are loaded where the agent runs and come as
+    /// `images`, its `image_refs` empty (a load that fails says why in
+    /// `images_error`): for a reader whose disk is not the agent's worker's.
+    /// A sandbox's agent's always come so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub load_images: bool,
 }
 
 request!(ReadAgentMessages = "read_agent_messages" => AgentMessages);
