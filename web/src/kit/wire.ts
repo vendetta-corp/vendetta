@@ -1911,6 +1911,11 @@ export interface HistoryEntry {
 	declared?: Declared;
 	/** Another person shares this conversation. */
 	shared?: SharedFrom;
+	/**
+	 * Its picture, as its chat's `avatar` would be: the owner's for its
+	 * chat, else the one drawn for the conversation (`generated`).
+	 */
+	avatar?: Avatar;
 }
 
 /** What a place is (docs/protocol.md, "Projects"). */

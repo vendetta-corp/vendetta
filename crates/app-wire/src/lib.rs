@@ -3132,6 +3132,10 @@ pub struct HistoryEntry {
     /// Another person shares this conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared: Option<SharedFrom>,
+    /// Its picture, as its chat's `avatar` would be: the owner's for its
+    /// chat, else the one drawn for the conversation (`generated`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<Avatar>,
 }
 
 /// `agents projects`' reply: every project, Chats among it, with the places
