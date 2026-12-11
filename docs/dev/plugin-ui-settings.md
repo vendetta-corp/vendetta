@@ -90,7 +90,11 @@ Install from a repository is a button whose ask takes the source. Plugins the co
 on that this worker lacks (`want:NAME`): fetching, Waiting for you with Install, installing,
 or failed with Retry. On a joined worker, "For all your workers" (`fleet:ID`): each fleet
 install not yet everywhere, its targets and what each will do, and while unconfirmed its
-Install for every worker, which only the coordinator's own app records.
+Install for every worker, which only the coordinator's own app records. The apps' mocks serve the page the
+Rust builds (`web/mock/fixtures/plugins-page.json` and iOS's `MockPluginsPage.swift`,
+`UPDATE_FIXTURES=1`): `web/src/ui/plugins-settings.test.tsx`, VendettaTests'
+`testThePluginsPageDrawsFleetInstallsWaitsAndSources`, `ios/scripts/isim-plugins.sh`, and the
+chooser's `the_plugins_page_draws_fleet_installs_waits_and_sources`.
 
 Workflows (`workflows`, advanced mode, `workflows::page`): what waits for the owner
 first, a section per review with its whole text (or an update's changes) in `mono` text

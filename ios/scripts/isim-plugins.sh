@@ -1,0 +1,49 @@
+#!/bin/bash
+# Settings → Plugins in isim, on the app's own mock (-UITestScenario paired, MUX_PLUGINS: the page
+# src/plugins/install/page.rs builds on a joined worker, MockPluginsPage.swift): "For all your
+# workers" with each worker's state, the fleet's Install ask, this worker's Waiting for you and
+# Failed with Retry, and installed plugins' sources with Override here / Reset to shared; dark too.
+# One isim process per case, all at once, each capped at 6 GB, driven from here and waiting on the
+# screen. With SHOTS set, the cases' screenshots are copied there.
+#
+# Usage: [S=<folder of an isim build, target/ios-linux>] [SHOTS=<dir>] ios/scripts/isim-plugins.sh [--build]
+set -uo pipefail
+export ISIM_MEMORY_MAX=${ISIM_MEMORY_MAX:-6G}
+. "$(dirname "$0")/isim-scenario.sh"
+scenario plugins "${1:-}"
+
+page=vendetta://page/vendetta/plugins
+open() { until_says Master; to "openurl $1"; }
+
+top() {
+  open $page; until_says "For all your workers"
+  look top; to "shot $out/top.png; drag 200 700 200 250 1; wait 3; shot $out/middle.png"
+  look middle
+  to "drag 200 700 200 250 1; wait 3; shot $out/bottom.png"
+  look bottom
+}
+install() {
+  open $page; until_says "For all your workers"
+  # The first row's button takes the page's id in isim's dump, so it is tapped where it draws.
+  to "tap 57 302"
+  until_says "Install alert-log on"
+  look install; to "shot $out/install.png"
+}
+dark() { open $page; until_says "For all your workers"; look dark; to "shot $out/dark.png"; }
+
+drive top top MUX_PLUGINS=1
+drive install install MUX_PLUGINS=1
+ISIM_DARK=1 drive dark dark MUX_PLUGINS=1
+cases_done
+
+says() { grep -q "text=.*$2" "$out/$1.txt"; }
+# A dialog's message is one label over lines: its later lines carry no `text=`.
+shows() { grep -q "$2" "$out/$1.txt"; }
+check says top "For all your workers"
+check says top "Waiting for you"
+check says top "can't: no macOS build"
+check says top "a: installed · b: installing"
+check says install "Install alert-log on a, b, and mac?"
+check shows install "Workers that turn it on later install it too."
+if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/; fi
+exit $failed
