@@ -61,6 +61,8 @@ pub struct Coordinator {
     pub proxy_targets: super::proxies::Targets,
     /// Its own app's address, which a worker asks for (`coordinator_app`).
     pub app_url: Option<String>,
+    /// `[[shared]]` and `[[placement]]`, told every link (`settings.rs`).
+    pub settings: super::settings::SharedSettings,
     /// The `{ secret }` references `coordinator.toml`'s plugin tables name,
     /// told the worker each relayed connection goes to (`plugins.rs`).
     pub references: Vec<vendetta_protocol::secrets::ConfigReference>,
@@ -186,6 +188,11 @@ pub fn serve() -> Result<()> {
         proxies: super::proxies::offered(&config.plugins),
         proxy_targets: Default::default(),
         app_url: super::app_url(&config.plugins),
+        settings: super::settings::SharedSettings::new(
+            super::config_path(),
+            config.shared.clone(),
+            config.placement.clone(),
+        ),
     });
     {
         let coordinator = coordinator.clone();
@@ -261,6 +268,7 @@ pub fn serve() -> Result<()> {
             return Ok(());
         }
         coordinator.master.refresh();
+        coordinator.settings.refresh();
         // The Master or a lease moved, or a worker left: schedules follow.
         if let Err(error) = coordinator
             .schedules
@@ -1030,6 +1038,7 @@ fn session_loop(
     let mut told = 0;
     // The shared stores' versions this link last heard: none yet.
     let mut shared_told: [Option<u64>; 2] = [None, None];
+    let mut settings_told: Option<u64> = None;
     let mut schedules_told = 0;
     let mut credentials_told = 0;
     // Its own link changed the list: it asks once linked, not again for that.
@@ -1136,6 +1145,17 @@ fn session_loop(
                     }))?;
                     shared_told[index] = Some(version);
                 }
+            }
+            // Shared settings and placement rules, at first and on each change.
+            if settings_told != Some(coordinator.settings.version()) {
+                let held = coordinator.settings.held();
+                settings_told = Some(held.version);
+                link.send(&Line::Other(Own::SharedSettings {
+                    version: held.version,
+                    name: name.to_owned(),
+                    entries: held.entries,
+                    placement: held.placement,
+                }))?;
             }
             Ok(coordinator.registry.holds(id, session))
         },
