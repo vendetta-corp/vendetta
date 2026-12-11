@@ -481,6 +481,12 @@ fn linked(
                     }
                 }
                 Own::Schedules { version, records } => schedules_told(version, records),
+                Own::SharedSettings {
+                    name,
+                    entries,
+                    placement,
+                    ..
+                } => super::shared_settings::told(&name, &entries, &placement),
                 Own::ProxyFolders { folders } => super::proxies::folders(folders),
                 // The coordinator's pipe from another gateway to this one's.
                 Own::Connect { s, target, socket } => link.join_pipe(
@@ -925,6 +931,8 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
             .with_context(|| format!("Write {}", path.display()))?;
     }
     forget_coordinator(&directory());
+    // The coordinator's shared settings go with it.
+    super::shared_settings::forget(&path)?;
     // The schedules this worker ran are its own again; the others' go.
     if let Some(enrolled) = &enrolled
         && let Err(error) = vendetta_scheduler::left(&enrolled.worker_id)

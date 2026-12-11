@@ -411,7 +411,9 @@ pub(crate) fn run(
         None => std::path::absolute(vendetta_base::config::default_path())?,
     };
     let mut current = crate::worker::config_reload::Loaded::read(&watched)?;
-    vendetta_base::settings::placement::warn_ignored(&current.config.placement);
+    vendetta_base::settings::placement::warn_ignored(
+        &vendetta_base::settings::placement::own_rules(&watched),
+    );
     vendetta_base::placement::configure(&current.config);
     let triggers = crate::worker::config_reload::start(watched.clone())?;
     let config = current.config.clone();
@@ -814,7 +816,9 @@ fn reload(
     supervisor: Option<&mut Supervisor>,
 ) -> Result<crate::worker::config_reload::Outcome> {
     let new = crate::worker::config_reload::Loaded::read(watched)?;
-    vendetta_base::settings::placement::warn_ignored(&new.config.placement);
+    vendetta_base::settings::placement::warn_ignored(
+        &vendetta_base::settings::placement::own_rules(watched),
+    );
     vendetta_base::placement::configure(&new.config);
     crate::control::delegated::forget_removed(&new.config.owner.agents_may);
     let plan = crate::worker::config_reload::Plan::new(current, &new);

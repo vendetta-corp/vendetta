@@ -314,8 +314,8 @@ pub fn default_start(
 }
 
 /// The rules this worker applies, and whose: a joined worker's come from
-/// its coordinator's shared layer (`shared.toml`), never its own
-/// `[[placement]]`; one working alone applies its own.
+/// its coordinator's shared layer (`shared.toml`), as its config loads
+/// them; one working alone applies its own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Active {
     pub rules: Vec<Rule>,
@@ -323,18 +323,17 @@ pub struct Active {
 }
 
 impl Active {
-    /// `config`'s rules for this worker, joined or not.
+    /// `config`'s rules: a joined worker's config holds its coordinator's
+    /// (its shared layer), never its own.
     pub fn of(config: &crate::config::Config) -> Self {
-        if crate::enrollment::enrolled() {
-            // The shared layer's, once its sync wrote them; none before.
-            return Self {
-                rules: Vec::new(),
-                origin: Some(Origin::Coordinator),
-            };
-        }
+        let origin = if crate::enrollment::enrolled() {
+            Origin::Coordinator
+        } else {
+            Origin::Own
+        };
         Self {
             rules: config.placement.clone(),
-            origin: Some(Origin::Own),
+            origin: Some(origin),
         }
     }
 
