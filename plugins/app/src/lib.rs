@@ -304,6 +304,13 @@ mod tests {
     }
 
     #[test]
+    fn secret_approvals_are_on_by_default() {
+        let table = "[plugins.app]\npublic_url = 'wss://example.invalid/v1'\n";
+        let loaded = vendetta_chat_router::plugin::parse::<Settings>(table, PLUGIN).unwrap();
+        assert!(loaded.settings.unwrap().secret_approvals);
+    }
+
+    #[test]
     fn the_app_always_gets_marked_thinking_and_tool_calls() {
         let hidden = vendetta_protocol::ProgressContent {
             commentary: true,
