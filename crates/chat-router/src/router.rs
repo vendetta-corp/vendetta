@@ -2215,6 +2215,18 @@ impl Router {
         }
     }
 
+    /// A read of the worker that gives up after `timeout`.
+    pub(crate) fn read_within(
+        &mut self,
+        name: &str,
+        args: Value,
+        timeout: std::time::Duration,
+    ) -> Result<Value> {
+        debug_assert!(is_observation(name));
+        self.active()?;
+        self.control.call_within(name, args, timeout)
+    }
+
     fn notice_pending(&self, destination: &Destination) -> bool {
         self.state
             .notices

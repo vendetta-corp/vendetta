@@ -21,6 +21,11 @@ const OVERVIEW_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// Usage changes slowly: read at most this often, unless the harnesses in
 /// use change.
 const USAGE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+/// One usage read waits at most this long for a worker (a linked one may
+/// be slow), and all of a reread at most [`USAGE_BUDGET`], well inside the
+/// router's watch; a target not read in time keeps its last reading.
+const USAGE_CALL: std::time::Duration = std::time::Duration::from_secs(10);
+const USAGE_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[derive(Default)]
 pub(super) struct Live {
@@ -500,46 +505,74 @@ impl Router {
             return;
         }
         self.live.usage_read = Some(std::time::Instant::now());
-        let mut read = Vec::new();
-        for (target, conversation) in targets {
-            let reading = match self.call("agent_info", json!({"conversation_key": conversation})) {
-                Ok(info) => {
-                    let limits: Vec<vendetta_kit::live::Limit> = info["limits"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|limit| serde_json::from_value(limit.clone()).ok())
-                        .collect();
-                    // The vendor serving its model, else the harness's own name.
-                    let vendor = info["model"]["provider_name"]
-                        .as_str()
-                        .filter(|vendor| !vendor.trim().is_empty())
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| {
-                            let (provider, _) = target.split_once('@').unwrap_or((&target, ""));
-                            self.harnesses()
-                                .name(info["provider"].as_str().unwrap_or(provider))
-                        });
-                    Some(Reading {
-                        vendor,
-                        plan: info["plan"].as_str().map(str::to_owned),
-                        limits,
-                    })
-                }
-                Err(_) => self
-                    .live
-                    .usage
-                    .iter()
-                    .find(|(known, _)| *known == target)
-                    .map(|(_, reading)| reading.clone()),
-            };
-            if let Some(reading) = reading.filter(|reading| !reading.limits.is_empty()) {
-                read.push((target, reading));
-            }
-        }
+        let known = std::mem::take(&mut self.live.usage);
+        let last = |target: &str| {
+            known
+                .iter()
+                .find(|(known, _)| known == target)
+                .map(|(_, reading)| reading.clone())
+        };
+        let read = within(USAGE_BUDGET, targets, |target, conversation, left| {
+            let info = self
+                .read_within(
+                    "agent_info",
+                    json!({"conversation_key": conversation}),
+                    left.min(USAGE_CALL),
+                )
+                .ok()?;
+            let limits: Vec<vendetta_kit::live::Limit> = info["limits"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|limit| serde_json::from_value(limit.clone()).ok())
+                .collect();
+            // The vendor serving its model, else the harness's own name.
+            let vendor = info["model"]["provider_name"]
+                .as_str()
+                .filter(|vendor| !vendor.trim().is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    let (provider, _) = target.split_once('@').unwrap_or((target, ""));
+                    self.harnesses()
+                        .name(info["provider"].as_str().unwrap_or(provider))
+                });
+            Some(Reading {
+                vendor,
+                plan: info["plan"].as_str().map(str::to_owned),
+                limits,
+            })
+        })
+        .into_iter()
+        .filter_map(|(target, reading)| {
+            let reading = reading.or_else(|| last(&target))?;
+            (!reading.limits.is_empty()).then_some((target, reading))
+        })
+        .collect();
         self.live.usage = read;
         self.live.usage_providers = providers;
     }
+}
+
+/// Each target with what `read` gave of it, in order, while `budget` lasts;
+/// `read` gets the time left. Targets past the budget are not read.
+fn within<T>(
+    budget: std::time::Duration,
+    targets: Vec<(String, String)>,
+    mut read: impl FnMut(&str, &str, std::time::Duration) -> Option<T>,
+) -> Vec<(String, Option<T>)> {
+    let started = std::time::Instant::now();
+    targets
+        .into_iter()
+        .map(|(target, conversation)| {
+            let left = budget.saturating_sub(started.elapsed());
+            let reading = if left.is_zero() {
+                None
+            } else {
+                read(&target, &conversation, left)
+            };
+            (target, reading)
+        })
+        .collect()
 }
 
 /// The title the Overview shows: clean, else the provider's name.
@@ -591,6 +624,30 @@ mod tests {
                 ("vendetta".to_owned(), Some(6), 0, 2),
                 ("No project".to_owned(), None, 0, 1),
                 ("dot".to_owned(), None, 0, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_slow_usage_read_leaves_the_rest_unread_within_the_budget() {
+        let budget = std::time::Duration::from_millis(60);
+        let targets = ["a", "b", "c"]
+            .map(|target| (target.to_owned(), format!("{target}-key")))
+            .to_vec();
+        let mut asked = Vec::new();
+        let read = within(budget, targets, |target, _, left| {
+            assert!(left <= budget);
+            asked.push(target.to_owned());
+            std::thread::sleep(budget);
+            Some(target.to_owned())
+        });
+        assert_eq!(asked, ["a"]);
+        assert_eq!(
+            read,
+            [
+                ("a".to_owned(), Some("a".to_owned())),
+                ("b".to_owned(), None),
+                ("c".to_owned(), None),
             ]
         );
     }

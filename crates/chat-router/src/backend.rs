@@ -34,6 +34,20 @@ impl Backend {
         crate::trace::timed(name, || self.call_untimed(name, args))
     }
 
+    /// As [`Backend::call`], uncertain if no reply comes within `timeout`.
+    pub(crate) fn call_within(
+        &self,
+        name: &str,
+        args: Value,
+        timeout: std::time::Duration,
+    ) -> Result<Value> {
+        crate::trace::timed(name, || match self {
+            Self::Client(client) => client.call_timeout(name, args, timeout),
+            #[cfg(any(test, feature = "testing"))]
+            Self::Script(script) => (script.lock().unwrap())(name, args),
+        })
+    }
+
     fn call_untimed(&self, name: &str, args: Value) -> Result<Value> {
         let retried = vendetta_protocol::RETRIED.contains(&name);
         match self {
