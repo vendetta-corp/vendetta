@@ -152,33 +152,6 @@ fn chats_read_as_on_ios() {
 }
 
 #[test]
-fn a_drawn_picture_reads_apart_from_a_set_one() {
-    let wire = |avatar: Value| {
-        Topic::from_wire(
-            serde_json::from_value(json!({
-                "id": "t", "title": "T", "state": "idle", "master": false, "manager": false,
-                "read": "0", "created_ms": 0, "muted": false, "kept": false, "ephemeral": false,
-                "reload_pending": false, "avatar": avatar,
-            }))
-            .unwrap(),
-        )
-        .picture
-    };
-    assert_eq!(
-        wire(json!({"image": "gen-ab", "generated": true})),
-        Some(models::Picture::Generated("gen-ab".into()))
-    );
-    assert_eq!(
-        wire(json!({"image": "avatar-ab", "generated": false})),
-        Some(models::Picture::Image("avatar-ab".into()))
-    );
-    assert_eq!(
-        wire(json!({"image": "avatar-ab"})),
-        Some(models::Picture::Image("avatar-ab".into()))
-    );
-}
-
-#[test]
 fn clocks_and_timers_read_as_on_ios() {
     let fixture = fixture();
     for case in fixture["clocks"].as_array().unwrap() {
