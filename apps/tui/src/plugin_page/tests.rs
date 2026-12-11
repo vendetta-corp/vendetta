@@ -1770,3 +1770,70 @@ fn a_running_agents_card_counts_from_its_turn_start() {
     let idle = json!({"state": "idle", "updated_ms": 9_000, "turn_started_ms": 4_000});
     assert_eq!(agent_since(&idle), 9_000);
 }
+
+/// Shared settings: a row of each source, with the actions the worker adds.
+#[test]
+fn a_settings_row_says_where_its_value_comes_from_and_offers_its_actions() {
+    use vendetta_app_wire::{OVERRIDE_HERE, RESET_TO_SHARED};
+    let flip = |key: &str| json!({"action": "set", "args": {"key": key, "on": false}});
+    let nodes = json!({
+        "top": {"kind": "stack", "children": ["default", "shared", "own", "odd"]},
+        "default": {"kind": "toggle_row", "title": "Telegram", "value": true,
+            "source": "default", "on": flip("plugins.telegram.enabled")},
+        "shared": {"kind": "toggle_row", "title": "ntfy", "value": true, "status": "Ready",
+            "source": "coordinator", "on": flip("plugins.ntfy.enabled"),
+            "actions": [{"label": "Override here", "on": {"action": OVERRIDE_HERE,
+                "args": {"key": "plugins.ntfy.enabled"}}}]},
+        "own": {"kind": "toggle_row", "title": "Discord", "value": true,
+            "source": "here", "on": flip("plugins.discord.enabled"),
+            "actions": [{"label": "Reset to shared", "on": {"action": RESET_TO_SHARED,
+                "args": {"key": "plugins.discord.enabled"}}}]},
+        "odd": {"kind": "toggle_row", "title": "HUD", "value": false,
+            "source": "elsewhere", "on": flip("plugins.hud.enabled")},
+    });
+    let page = Page {
+        rev: 1,
+        title: "Settings".into(),
+        root: "top".into(),
+        nodes: serde_json::from_value(nodes).unwrap(),
+    };
+    let mut view = View::new(page, Filter::default());
+    let shown = screen(&view, 100, 20);
+    let line = |title: &str| {
+        shown
+            .lines()
+            .find(|line| line.contains(title))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    // After its status; nothing for the default or a source this chooser does not know.
+    assert!(
+        line("ntfy").contains("Ready From coordinator [Override here] ● On"),
+        "{shown}"
+    );
+    assert!(
+        line("Discord").contains("Set here [Reset to shared] ● On"),
+        "{shown}"
+    );
+    for title in ["Telegram", "HUD"] {
+        let row = line(title);
+        assert!(
+            !row.contains("From") && !row.contains("Set here"),
+            "{shown}"
+        );
+    }
+    // Enter still flips; the actions are the row's like any.
+    view.focus = Some("shared".into());
+    assert_eq!(
+        view.activate(),
+        Some(Act::Follow(On::Action, "shared".into(), None))
+    );
+    assert_eq!(
+        view.action_act("shared", 0),
+        Some(Act::Follow(On::Action, "shared".into(), Some(0)))
+    );
+    assert_eq!(
+        view.action_act("own", 0),
+        Some(Act::Follow(On::Action, "own".into(), Some(0)))
+    );
+}
