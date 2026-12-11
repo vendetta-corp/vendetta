@@ -1,5 +1,6 @@
 // What a page's `{copy}` and `{navigate: {forward: {draft}}}` do: the clipboard,
 // and a dialog of live chats, the chosen one opening with the draft in its composer.
+import { isManager } from "../../kit/teams";
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { forwardChoices } from "../../kit/forward";
@@ -67,7 +68,7 @@ export function ForwardDialog({ draft, onClose }: { draft: string; onClose: () =
           const title = topic.master ? "Master" : topic.title;
           return (
             <button type="button" role="listitem" key={topic.id} className="project-option" onClick={() => pick(topic.id)}>
-              <Avatar name={title} state={topic.state} master={topic.master} avatar={topic.avatar} size={28} />
+              <Avatar name={title} state={topic.state} master={topic.master} avatar={topic.avatar} team={isManager(topic)} size={28} />
               <span className="project-option__text">
                 <span className="project-option__title">{title}</span>
                 {project && (

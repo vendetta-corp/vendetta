@@ -1,5 +1,12 @@
 // A chat's picture as the owner sets it: an emoji, or an image cropped to a square.
 
+import type { Avatar } from "./models";
+
+/** A picture the owner set, not one Vendetta drew. */
+export function handSet(avatar: Avatar | undefined): avatar is Avatar {
+  return !!avatar && !("generated" in avatar && avatar.generated);
+}
+
 /** What the owner picked: an emoji, an image as base64 or a data URL, or nothing to remove it. */
 export type PictureChoice = { emoji: string } | { image: string; mime?: string } | null;
 

@@ -1,4 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
+import { isManager } from "../kit/teams";
 import { ArrowDown, ArrowUpRight, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, MessageSquareText, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, RefreshCw, RotateCw, Search, Server, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, UserPlus, Users, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
@@ -669,7 +670,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
       }}
     >
       <header className="chat__head">
-        <ChatMark master={info?.master} state={info && simple ? simpleState(info.state) : info?.state} avatar={info?.avatar} dim={!!away || sandboxDown(simple ? simpleSandbox(info?.sandbox) : info?.sandbox) || (!!info?.shared && info.shared.state !== "linked")} />
+        <ChatMark master={info?.master} state={info && simple ? simpleState(info.state) : info?.state} avatar={info?.avatar} team={isManager(info)} dim={!!away || sandboxDown(simple ? simpleSandbox(info?.sandbox) : info?.sandbox) || (!!info?.shared && info.shared.state !== "linked")} />
         <div className="chat__title">
           <div className="chat__name" ref={nameRow}>
             <h1 ref={title}>{name}</h1>

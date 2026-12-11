@@ -313,7 +313,8 @@ export function parseToolLine(line: string): ToolCall | undefined {
 }
 
 /** A chat's picture: an emoji, or an image blob `fetch` returns. */
-export type Avatar = { emoji: string } | { image: string };
+/** `generated`: the picture Vendetta drew for the chat, shown while the owner has set none. */
+export type Avatar = { emoji: string } | { image: string; generated?: boolean };
 
 export type MessageKind = Wire.Kind;
 export type MessageFormat = Wire.TextFormat;

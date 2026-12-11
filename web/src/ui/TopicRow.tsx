@@ -1,4 +1,5 @@
 // An agent's row in the chat lists, with its team's rails, and a starting agent's row.
+import { handSet } from "../kit/avatar";
 import { Check, ChevronDown, Pin } from "lucide-react";
 import { memo, useMemo } from "react";
 import * as chat from "../kit/chatState";
@@ -205,7 +206,7 @@ export const TopicRow = memo(function TopicRow({
           {checked && <Check size={12} strokeWidth={2.5} />}
         </span>
       )}
-      {isManager(topic) && !topic.avatar && !simple ? (
+      {isManager(topic) && !handSet(topic.avatar) && !simple ? (
         <ManagerMark topic={topic.id} state={topic.state} dim={away || sandboxDown(topic.sandbox) || (!!topic.shared && topic.shared.state !== "linked")} />
       ) : (
         <ChatMark state={topic.state} master={topic.master} avatar={topic.avatar} dim={away || sandboxDown(topic.sandbox) || (!!topic.shared && topic.shared.state !== "linked")} />

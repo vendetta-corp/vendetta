@@ -6949,6 +6949,10 @@ public struct KitTopic {
     public var createdMs: Int64
     public var emoji: String?
     public var image: String?
+    /**
+     * `image` is the picture Vendetta drew, not one the owner set.
+     */
+    public var generated: Bool
     public var tools: [KitTool]
     /**
      * The working subagents, as their wire JSON array; none when empty.
@@ -6998,7 +7002,10 @@ public struct KitTopic {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], 
+    public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, 
+        /**
+         * `image` is the picture Vendetta drew, not one the owner set.
+         */generated: Bool, tools: [KitTool], 
         /**
          * The working subagents, as their wire JSON array; none when empty.
          */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, backgroundJobs: UInt32?, backgroundSinceMs: Int64?, turnStartedMs: Int64?, stoppingMs: Int64?, 
@@ -7031,6 +7038,7 @@ public struct KitTopic {
         self.createdMs = createdMs
         self.emoji = emoji
         self.image = image
+        self.generated = generated
         self.tools = tools
         self.subagents = subagents
         self.pins = pins
@@ -7097,6 +7105,9 @@ extension KitTopic: Equatable, Hashable {
             return false
         }
         if lhs.image != rhs.image {
+            return false
+        }
+        if lhs.generated != rhs.generated {
             return false
         }
         if lhs.tools != rhs.tools {
@@ -7189,6 +7200,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(createdMs)
         hasher.combine(emoji)
         hasher.combine(image)
+        hasher.combine(generated)
         hasher.combine(tools)
         hasher.combine(subagents)
         hasher.combine(pins)
@@ -7237,6 +7249,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 createdMs: FfiConverterInt64.read(from: &buf), 
                 emoji: FfiConverterOptionString.read(from: &buf), 
                 image: FfiConverterOptionString.read(from: &buf), 
+                generated: FfiConverterBool.read(from: &buf), 
                 tools: FfiConverterSequenceTypeKitTool.read(from: &buf), 
                 subagents: FfiConverterOptionString.read(from: &buf), 
                 pins: FfiConverterSequenceTypeKitPin.read(from: &buf), 
@@ -7277,6 +7290,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterInt64.write(value.createdMs, into: &buf)
         FfiConverterOptionString.write(value.emoji, into: &buf)
         FfiConverterOptionString.write(value.image, into: &buf)
+        FfiConverterBool.write(value.generated, into: &buf)
         FfiConverterSequenceTypeKitTool.write(value.tools, into: &buf)
         FfiConverterOptionString.write(value.subagents, into: &buf)
         FfiConverterSequenceTypeKitPin.write(value.pins, into: &buf)

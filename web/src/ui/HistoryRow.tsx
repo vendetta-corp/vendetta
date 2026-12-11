@@ -1,4 +1,5 @@
 // An exited or live conversation in History, and the History list.
+import { handSet } from "../kit/avatar";
 import { Bookmark, BookmarkOff, MessageSquareText, MoreHorizontal, Play, Flame, Infinity as Lasting, Trash2 } from "lucide-react";
 import { useEffect } from "react";
 import { sandboxDown, stateLabel } from "../kit/models";
@@ -72,7 +73,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
     >
       {swipe.layer}
       <button type="button" className="row__link" onClick={open} disabled={!!deleting || (!entry.exited && !live)} title={entry.exited ? "Resume this conversation" : live ? "Open its chat" : "No chat in the app"}>
-        {manager && live && entry.topic && !avatar ? (
+        {manager && live && entry.topic && !handSet(avatar) ? (
           <ManagerMark topic={entry.topic} state={entry.state} dim={entry.exited || sandboxDown(entry.sandbox)} />
         ) : (
           <ChatMark state={entry.state} avatar={avatar} dim={entry.exited || sandboxDown(entry.sandbox)} />
