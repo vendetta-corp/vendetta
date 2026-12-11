@@ -403,6 +403,42 @@ pub fn wire(choice: &Choice) -> vendetta_harness::wire::Choice {
     }
 }
 
+/// The model a start of `provider` on login `pick` runs: `chosen`, else, for
+/// a harness that runs on several logins, the first its picker offers on
+/// that login and source, which is its default there (omp's
+/// `anthropic/…`, `openai-codex/…`, `google-…/…`). None leaves the harness's
+/// own default: a pick of its own login (`native`), a harness on one login,
+/// or a picker that offers none on it.
+pub fn login_model(
+    provider: &str,
+    pick: Option<vendetta_protocol::rpc::ui::AgentLogin>,
+    chosen: Option<&str>,
+) -> Option<String> {
+    if let Some(chosen) = chosen {
+        return Some(chosen.to_owned());
+    }
+    let pick = pick.filter(|pick| pick.provider != vendetta_protocol::LoginProvider::Native)?;
+    if crate::agents::logins::uses(provider).len() < 2 {
+        return None;
+    }
+    let harness = settings().harness(provider).ok()?;
+    first_on(&offered(&harness, provider), pick)
+}
+
+/// The first of `models` on `pick`'s login that its source has.
+fn first_on(
+    models: &[vendetta_harness::wire::OfferedModel],
+    pick: vendetta_protocol::rpc::ui::AgentLogin,
+) -> Option<String> {
+    models
+        .iter()
+        .find(|model| {
+            model.login == Some(pick.provider)
+                && model.source.is_none_or(|source| source == pick.source)
+        })
+        .map(|model| model.id.clone())
+}
+
 /// What an agent its manager creates in `project` runs with, each part on
 /// its own: what the create names, else the manager's team's for the
 /// provider, else the workflows' that apply there (every project's alone
@@ -509,6 +545,54 @@ pub fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices> {
 mod tests {
     use super::*;
     use vendetta_base::config::Config;
+
+    #[test]
+    fn a_pick_runs_its_logins_first_model_from_its_source() {
+        use vendetta_protocol::LoginProvider::{Claude, Codex, Google};
+        use vendetta_protocol::rpc::ui::{AgentLogin, LoginSource};
+        let model = |id: &str, login, source| vendetta_harness::wire::OfferedModel {
+            id: id.into(),
+            name: id.into(),
+            login: Some(login),
+            source,
+        };
+        let models = [
+            model("anthropic/opus", Claude, Some(LoginSource::Own)),
+            model("anthropic/sonnet", Claude, None),
+            model("openai-codex/gpt", Codex, None),
+        ];
+        let pick = |provider, source| AgentLogin { provider, source };
+        assert_eq!(
+            first_on(&models, pick(Claude, LoginSource::Own)).as_deref(),
+            Some("anthropic/opus")
+        );
+        assert_eq!(
+            first_on(&models, pick(Claude, LoginSource::Coordinator)).as_deref(),
+            Some("anthropic/sonnet")
+        );
+        assert_eq!(
+            first_on(&models, pick(Codex, LoginSource::Own)).as_deref(),
+            Some("openai-codex/gpt")
+        );
+        assert_eq!(first_on(&models, pick(Google, LoginSource::Own)), None);
+        assert_eq!(
+            login_model(
+                "no-such-harness",
+                Some(pick(Claude, LoginSource::Own)),
+                Some("x/y")
+            )
+            .as_deref(),
+            Some("x/y")
+        );
+        assert_eq!(
+            login_model(
+                "no-such-harness",
+                Some(pick(Claude, LoginSource::Own)),
+                None
+            ),
+            None
+        );
+    }
 
     fn parse(source: &str) -> Result<Config> {
         Config::parse(source, std::path::Path::new("config.toml"))
