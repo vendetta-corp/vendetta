@@ -223,8 +223,18 @@ web_missing() (
     local source="$1" want have
     command -v bun >/dev/null 2>&1 || printf 'Bun: https://bun.sh\n'
     want="$(sed -n 's/^wasm-bindgen = { version = "=\([^"]*\)".*/\1/p' "$source/../crates/kit/Cargo.toml" 2>/dev/null)"
-    have="$(wasm-bindgen --version 2>/dev/null | cut -d' ' -f2)"
-    if [[ -z "$have" || ( -n "$want" && "$have" != "$want" ) ]]; then
+    have=""
+    # Any wasm-bindgen of that version on PATH or in cargo's bin folder, as web/scripts/kit.sh picks it.
+    local dir version
+    while IFS= read -r dir; do
+        [[ -x "$dir/wasm-bindgen" ]] || continue
+        version="$("$dir/wasm-bindgen" --version 2>/dev/null | cut -d' ' -f2)"
+        if [[ -n "$version" && ( -z "$want" || "$version" == "$want" ) ]]; then
+            have="$version"
+            break
+        fi
+    done < <(tr : '\n' <<<"$PATH"; printf '%s\n' "${CARGO_HOME:-$HOME/.cargo}/bin")
+    if [[ -z "$have" ]]; then
         printf 'wasm-bindgen %s: cargo install wasm-bindgen-cli --version %s --locked\n' "${want:-}" "${want:-}"
     fi
     if command -v rustup >/dev/null 2>&1 && ! rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknown; then

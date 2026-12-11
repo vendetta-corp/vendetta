@@ -147,7 +147,6 @@ fn the_admin_shares_vaults_and_items_and_each_person_reaches_only_theirs() {
         "{all:?}"
     );
     assert_eq!(search("", Some(&["v-personal"]), Some("pinebox")), ["Bank"]);
-    drop(search);
 
     // A reference outside her vaults is not found, by name or id, and its vault never asked.
     let mut describe = |reference: &str, project: Option<&str>| {
@@ -182,7 +181,6 @@ fn the_admin_shares_vaults_and_items_and_each_person_reaches_only_theirs() {
         sibling.starts_with("secrets_not_found"),
         "an item's vault gave another of its items: {sibling}"
     );
-    drop(describe);
 
     // She reveals only what she gets, pinebox's item only there; the provider is told whose call.
     let reveal = |link: &mut Linked, vault: &str, item: &str, project: Option<&str>| {
