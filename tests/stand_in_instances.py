@@ -226,7 +226,7 @@ def main():
         return 1
     hang = BASE / 'hang'
     if hang.exists() and hang.read_text() in ' '.join([program, *args]):
-        time.sleep(300)
+        time.sleep(300)  # sleep-ok: a stand-in that hangs as told
         return 1
     if program == 'curl':
         return curl(args)

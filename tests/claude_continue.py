@@ -14,7 +14,7 @@ import sys
 import tempfile
 import threading
 import time
-from fixtures.waiting import wait  # noqa: E402
+from fixtures.waiting import soon, wait  # noqa: E402
 from fixtures import build  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
@@ -73,7 +73,7 @@ class Model(http.server.BaseHTTPRequestHandler):
             for part in (start, block, delta, stop):
                 self.wfile.write(f'{len(part):x}\r\n'.encode() + part + b'\r\n')
             self.wfile.flush()
-            time.sleep(.3)
+            time.sleep(.3)  # sleep-ok: the stand-in model's stream stalls before it drops
             self.close_connection = True
             self.connection.shutdown(2)
             return
@@ -125,13 +125,13 @@ def main():
         def typed():
             if PROMPT not in screen():
                 tmux('send-keys', '-t', 'continue', '-l', PROMPT)
-                time.sleep(1)
-            return PROMPT in screen()
+                return soon(lambda: PROMPT in screen(), 1)
+            return True
         wait(typed, f'Claude did not take the prompt:\n{screen()}')
         def submitted():
             if not requests:
                 tmux('send-keys', '-t', 'continue', 'Enter')
-                time.sleep(2)
+                soon(lambda: requests, 2)
             return requests
         wait(submitted, f'Claude did not submit the prompt:\n{screen()}')
         wait(lambda: REPLY in screen(), f'Claude was not continued:\n{screen()}', timeout=60)

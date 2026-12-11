@@ -418,6 +418,25 @@ struct HeldBrief {
 }
 
 /// A launch's server key and pane, where its agent is listed.
+/// `pid` and its ancestors up to init, as a process table holds them, read
+/// now: the few reads a walk up from a caller needs, not the whole table
+/// (~2,300 opens on the owner's host).
+pub(crate) fn ancestors(pid: u32) -> HashMap<u32, (u32, String)> {
+    let mut chain = HashMap::new();
+    let mut current = pid;
+    for _ in 0..128 {
+        let Some((parent, name)) = vendetta_protocol::process::info(current) else {
+            break;
+        };
+        chain.insert(current, (parent, name));
+        if parent == 0 || parent == current {
+            break;
+        }
+        current = parent;
+    }
+    chain
+}
+
 fn launch_pane(receipt: &vendetta_agents::terminals::terminal::LaunchReceipt) -> (String, String) {
     let location = receipt.location();
     let pane = location
@@ -1277,7 +1296,13 @@ impl Control {
     /// for it, else the calling agent, which becomes a manager if it was not
     /// one; never the Master, which neither manages nor joins a team.
     pub(crate) fn team_creator(&mut self) -> Option<String> {
-        let creator = self.creator()?;
+        let creator = self.creator();
+        self.team_creator_of(creator)
+    }
+
+    /// [`Self::team_creator`] of a creator already found.
+    pub(crate) fn team_creator_of(&mut self, creator: Option<String>) -> Option<String> {
+        let creator = creator?;
         (!self.master_conversation(&creator).unwrap_or(true)).then_some(creator)
     }
 
@@ -1580,7 +1605,7 @@ impl Control {
         }
         let Some(launcher) = crate::worker::alerts::caller(
             caller,
-            &discovery::processes(),
+            &ancestors(caller),
             agents,
             discovery::process_start,
         ) else {
@@ -1654,7 +1679,7 @@ impl Control {
             if Instant::now() >= deadline {
                 return (key, Err(reason));
             }
-            thread::sleep(Duration::from_millis(200));
+            thread::sleep(vendetta_protocol::scaled(Duration::from_millis(200)));
         }
     }
 
@@ -2057,7 +2082,7 @@ impl Control {
             if Instant::now() >= deadline {
                 return done(FirstOutcome::Waiting, Some(reason), conversation);
             }
-            thread::sleep(Duration::from_millis(200));
+            thread::sleep(vendetta_protocol::scaled(Duration::from_millis(200)));
         }
     }
 
@@ -2691,7 +2716,7 @@ impl Control {
                     "It stopped, but its conversation was not seen exited in time; it was not deleted. Inspect it before trying again"
                 )
             }
-            std::thread::sleep(Duration::from_millis(250));
+            std::thread::sleep(vendetta_protocol::scaled(Duration::from_millis(250)));
         };
         let plan = vendetta_agents::agents::deletion::exited(&self.terminals.server_key()?, entry)?;
         let topics = plan.entries[0].1.len();
@@ -3391,12 +3416,12 @@ impl Control {
             Some(found) => found,
             None => {
                 let (pane, agent, panes) = self.resolve_scan(id)?;
-                (
-                    pane,
-                    agent,
-                    panes,
-                    std::sync::Arc::new(discovery::processes()),
-                )
+                // Of the table, only the agent and the caller's ancestry are read.
+                let mut processes = ancestors(self.caller());
+                if let Some(info) = vendetta_protocol::process::info(agent.pid) {
+                    processes.insert(agent.pid, info);
+                }
+                (pane, agent, panes, std::sync::Arc::new(processes))
             }
         };
         ensure!(
@@ -4294,7 +4319,7 @@ impl Control {
         let listing = self.call("list_agents", json!({})).ok()?;
         crate::worker::alerts::caller(
             caller,
-            &discovery::processes(),
+            &ancestors(caller),
             listing["agents"].as_array()?,
             discovery::process_start,
         )
@@ -4306,7 +4331,7 @@ impl Control {
         let listing = self.call("list_agents", json!({})).ok()?;
         crate::worker::alerts::caller_entry(
             caller,
-            &discovery::processes(),
+            &ancestors(caller),
             listing["agents"].as_array()?,
             discovery::process_start,
         )
@@ -4364,8 +4389,8 @@ impl Control {
             !master.session_id.is_empty(),
             "Master lacks durable conversation identity"
         );
-        let processes = discovery::processes();
         let mut pid = self.caller();
+        let processes = ancestors(pid);
         for _ in 0..128 {
             if pid == master.pid {
                 return Ok(true);

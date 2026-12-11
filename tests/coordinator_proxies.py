@@ -145,7 +145,7 @@ def measure(label, pids, work=None, seconds=1.0):
     if work:
         work()
     else:
-        time.sleep(seconds)
+        time.sleep(seconds)  # sleep-ok: the idle window measured
     elapsed = time.monotonic() - started
     for name, pid in pids.items():
         cpu, rss, threads = usage(pid)

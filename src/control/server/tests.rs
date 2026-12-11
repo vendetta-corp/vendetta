@@ -378,6 +378,7 @@ fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cance
         vendetta_agents::agents::discovery::process_start(pid),
     );
     let (seen, events) = std::sync::mpsc::channel();
+    let (took, taken) = std::sync::mpsc::channel();
     thread::scope(|scope| {
         vendetta_instance::scoped(scope, || {
             while let Ok(Some(event)) = plugin.next_event(Duration::from_secs(10)) {
@@ -391,6 +392,8 @@ fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cance
                                     json!({"call": call, "result": {"caller": taken["caller"]}}),
                                 )
                                 .unwrap();
+                        } else {
+                            took.send(()).unwrap();
                         }
                     }
                     Event::ServiceCancelled { call } => {
@@ -411,7 +414,9 @@ fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cance
             let caller = caller.clone();
             vendetta_instance::scoped(scope, move || call(&caller, "transcribe"))
         };
-        thread::sleep(Duration::from_millis(300));
+        taken
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the plugin took the call");
         caller.close();
         assert!(waiting.join().unwrap().is_err());
         events

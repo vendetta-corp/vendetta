@@ -166,7 +166,6 @@ fn a_device_holds_two_messages_and_another_removes_its_least_recently_used() {
                 start(id, wire::UploadKind::Document, "text/plain", 1),
             )
             .unwrap();
-        std::thread::sleep(Duration::from_millis(2));
     }
     // Touching the first makes the second the least recently used.
     uploads.chunk("dev", 0, "u0", b"x").unwrap();

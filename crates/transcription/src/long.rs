@@ -162,7 +162,6 @@ mod tests {
         answers: Vec<&'static str>,
         heard: Mutex<Vec<usize>>,
         timeout: u64,
-        wait: Duration,
     }
 
     impl Segmented for Script {
@@ -175,7 +174,6 @@ mod tests {
             let index = heard.len();
             heard.push(wav.len());
             drop(heard);
-            std::thread::sleep(self.wait);
             crate::check_running(stop, deadline)?;
             match self.answers.get(index).copied().unwrap_or("more") {
                 "fail" => anyhow::bail!("Service failed"),
@@ -189,7 +187,6 @@ mod tests {
             answers: answers.to_vec(),
             heard: Mutex::new(Vec::new()),
             timeout: 60,
-            wait: Duration::ZERO,
         }
     }
 

@@ -42,7 +42,7 @@ class Model(http.server.BaseHTTPRequestHandler):
                 until = float(open(hold).read()) if hold else 0
             except (OSError, ValueError):
                 until = 0
-            time.sleep(max(0, min(until - time.time(), 60)))
+            time.sleep(max(0, min(until - time.time(), 60)))  # sleep-ok: the stand-in API holds the policy request as told
             # What the API answers an account with no organization policy.
             return self.reply('application/json', b'{"restrictions":{}}')
         self.reply('application/json', b'{"data":[]}')
@@ -70,7 +70,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         except (ValueError, KeyError, TypeError):
             said = ''
         if 'slow' in said:
-            time.sleep(3)
+            time.sleep(3)  # sleep-ok: the stand-in model's slow turn
         if 'ask question' in said and b'AskUserQuestion' in body:
             return self.ask()
         if 'run: ' in said and b'"Bash"' in body:

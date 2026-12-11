@@ -171,7 +171,10 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     vendetta_base::settings::sandboxes::refuse_clone(&args.cwd)?;
     // An agent's create runs under the workflows of its own project: their
     // default harness, team settings, and limits.
-    let team_creator = control.team_creator().is_some();
+    // Who creates it, found once: each lookup lists the agents.
+    let creator_key = control.creator();
+    let team_creator_key = control.team_creator_of(creator_key.clone());
+    let team_creator = team_creator_key.is_some();
     let creator = if team_creator {
         control.calling_agent()
     } else {
@@ -245,7 +248,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // that team instead.
     let manager = match args.managed_by.take() {
         Some(named) => Some(control.named_manager(&named, args.placement)?),
-        None => control.team_creator(),
+        None => team_creator_key,
     };
     if args.manager {
         ensure!(
@@ -352,7 +355,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             || (cwd.is_absolute() && cwd.is_dir() && !args.cwd.chars().any(char::is_control)),
         "cwd must be an existing absolute directory"
     );
-    let launcher = control.creator();
+    let launcher = creator_key;
     // The role's model and effort for this provider, under what the create names.
     let of_role = role
         .as_ref()

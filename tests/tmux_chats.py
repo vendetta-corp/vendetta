@@ -228,7 +228,7 @@ class Pane:
             first = self.screen()
             if not predicate(first):
                 return False
-            time.sleep(.1)
+            time.sleep(.1)  # sleep-ok: two captures apart must agree; one can hold a redraw half done
             if self.screen() != first:
                 return False
             found.append(first)

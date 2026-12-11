@@ -47,14 +47,15 @@ struct Shared {
 }
 
 /// Events queued before the oldest are dropped for one `Resync`: events
-/// only say what to reread.
+/// only say what to reread. The queue holds boxes: its slots are made with it,
+/// 16 KiB so, where events in place took 192 KiB of every connection.
 const EVENTS: usize = 1024;
 
 /// A blocking control-socket client. Calls may come from several threads;
 /// events arrive in order on one queue.
 pub struct Client {
     shared: Arc<Shared>,
-    events: Mutex<Receiver<Event>>,
+    events: Mutex<Receiver<Box<Event>>>,
     reader: Option<JoinHandle<()>>,
     welcome: Welcome,
     /// The socket and label it connected with, to ask again on a fresh
@@ -257,7 +258,7 @@ impl Client {
             return Ok(Some(Event::Resync));
         }
         match events.recv_timeout(timeout) {
-            Ok(event) => Ok(Some(event)),
+            Ok(event) => Ok(Some(*event)),
             Err(RecvTimeoutError::Timeout) => Ok(None),
             Err(RecvTimeoutError::Disconnected) => bail!("Control connection is closed"),
         }
@@ -272,7 +273,7 @@ impl Client {
         }
         loop {
             match events.try_recv() {
-                Ok(event) => drained.push(event),
+                Ok(event) => drained.push(*event),
                 Err(mpsc::TryRecvError::Empty) => return Ok(drained),
                 Err(mpsc::TryRecvError::Disconnected) if drained.is_empty() => {
                     bail!("Control connection is closed")
@@ -285,7 +286,7 @@ impl Client {
 
 impl Client {
     /// After an overflow, the queue's events are dropped for one `Resync`.
-    fn resynced(&self, events: &Receiver<Event>) -> bool {
+    fn resynced(&self, events: &Receiver<Box<Event>>) -> bool {
         if !self.shared.overflowed.swap(false, Ordering::AcqRel) {
             return false;
         }
@@ -308,7 +309,12 @@ impl Drop for Client {
     }
 }
 
-fn read_loop(stream: UnixStream, shared: &Shared, events: &SyncSender<Event>, max_frame: usize) {
+fn read_loop(
+    stream: UnixStream,
+    shared: &Shared,
+    events: &SyncSender<Box<Event>>,
+    max_frame: usize,
+) {
     let mut reader = BufReader::new(stream);
     let mut last_seq = 0;
     while let Ok(Some(frame)) = read_frame_within(&mut reader, max_frame) {
@@ -337,7 +343,7 @@ fn read_loop(stream: UnixStream, shared: &Shared, events: &SyncSender<Event>, ma
                     event
                 };
                 last_seq = seq;
-                match events.try_send(event) {
+                match events.try_send(Box::new(event)) {
                     Ok(()) => {}
                     Err(TrySendError::Full(_)) => {
                         shared.overflowed.store(true, Ordering::Release);
@@ -541,13 +547,15 @@ mod tests {
     fn timeouts_are_uncertain() {
         let (_directory, path, server) = serve(|reader, _writer| {
             request(reader);
-            std::thread::sleep(Duration::from_millis(300));
+            // Never answered: held open until the client hangs up.
+            let _ = read_frame(reader);
         });
         let client = Client::connect(&path, "test").unwrap();
         let error = client
             .call_timeout("create_agent", json!({}), Duration::from_millis(50))
             .unwrap_err();
         assert!(uncertain(&error));
+        drop(client);
         server.join().unwrap();
     }
 }

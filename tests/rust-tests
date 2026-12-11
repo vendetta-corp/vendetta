@@ -15,8 +15,8 @@ for name in GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR; do
 done
 # --gate: the gate's run, less the tests .config/nextest.toml's `gate` profile leaves to Deploy
 # (those of 2 s or more, scripts/build-speed/gate_slow_tests.py); then its budget: a test it ran
-# for 2 s or more, again alone, fails it (tests/fixtures/gate_budget.py). Without, the `whole`
-# profile, whose JUnit report Deploy's trend reads (tests/fixtures/trend.py).
+# for 2 s or more that takes 3 s or more twice again alone fails it (tests/fixtures/gate_budget.py).
+# Without, the `whole` profile, whose JUnit report Deploy's trend reads (tests/fixtures/trend.py).
 gate=
 if [ "${1:-}" = --gate ]; then
   shift
@@ -33,7 +33,7 @@ if cargo nextest --version >/dev/null 2>&1; then
   code=0
   cargo nextest run $scope --locked --no-fail-fast "$@" || code=$?
   if [ -n "$gate" ]; then
-    python3 "$(dirname "$0")/fixtures/gate_budget.py" --since "$since" || { [ $code != 0 ] || code=1; }
+    python3 "$(dirname "$0")/fixtures/gate_budget.py" --since "$since" --code "$code" || { [ $code != 0 ] || code=1; }
   fi
   exit $code
 else

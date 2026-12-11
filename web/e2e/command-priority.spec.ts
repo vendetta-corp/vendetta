@@ -70,6 +70,7 @@ async function owner(page: Page, timers: Record<string, number> = {}, onDevice =
         r.results.push({ transcript: text, final: false });
         emit(r, r.results.length - 1);
       }
+      // sleep-ok: the stand-in recognizer hears the two seconds of speech the audio source plays.
       await new Promise((resolve) => setTimeout(resolve, 2000));
       for (const r of live) {
         const last = r.results.at(-1);
@@ -238,6 +239,7 @@ test("while the Master thinks a quiet tick plays; the first word read stops it, 
   await page.screenshot({ path: test.info().outputPath("thinking.png") });
   await expect(status(page)).toHaveText("Speaking", { timeout: 15_000 });
   const spoken = await ticks();
+  // sleep-ok: a tick's length, in which no tick may sound while it speaks.
   await page.waitForTimeout(Number(process.env.VENDETTA_TEST_COMMAND_TICK_MS) || 900);
   expect(await ticks()).toBe(spoken);
   await listening(page);

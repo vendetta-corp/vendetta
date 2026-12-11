@@ -552,7 +552,7 @@ def main():
             schedule('stop')
             assert not schedule('status')['running']
             assert schedule('start')['running']
-            time.sleep(2)
+            time.sleep(2)  # sleep-ok: the restarted scheduler's window to replay the claimed occurrence, which it must not
             schedule('stop')
             received(cron_prompt, 1)
             row = next(row for row in schedule('list') if row['schedule']['id'] == 'clock')

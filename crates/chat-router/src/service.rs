@@ -166,6 +166,26 @@ struct Binding {
     name: String,
     #[serde(default)]
     deleted: bool,
+    /// The operation under way on it: a deletion sent to the platform
+    /// (`delete_topic`) has left the chat, though `deleted` is only saved
+    /// with the router's next write; it is never sent again either way.
+    #[serde(default)]
+    pending: Option<PendingKind>,
+}
+
+#[derive(Deserialize)]
+struct PendingKind {
+    kind: String,
+}
+
+impl Binding {
+    fn gone(&self) -> bool {
+        self.deleted
+            || self
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.kind == "delete_topic")
+    }
 }
 
 /// Every topic, Discord channel, and app chat bound to this exact
@@ -204,7 +224,7 @@ pub(crate) fn bound(
         }
         for binding in checkpoint.topics {
             // A resumed conversation with another process is not this one.
-            if binding.deleted
+            if binding.gone()
                 || binding.conversation_key != conversation
                 || process.is_some_and(|process| binding.process_key != process)
             {
@@ -295,11 +315,16 @@ mod tests {
                 topic("c", "p", "9", "Gone", true),
             ]}),
         );
+        let mut deleting = topic("c", "p", "b", "Deleting", false);
+        // Sent to the app, which emitted `topic_deleted`; `deleted` not saved yet.
+        deleting["pending"] = json!({"kind": "delete_topic", "sequence": 0});
+        let mut replying = topic("c", "p", "a", "Chat title", false);
+        replying["pending"] = json!({"kind": "create"});
         write(
             directory.path(),
             "messaging-app-1-2.json",
             json!({"platform": "app", "account": "1", "owner": "2", "topics": [
-                topic("c", "p", "a", "Chat title", false),
+                replying, deleting,
             ]}),
         );
         // Not a checkpoint of a platform that binds chats.

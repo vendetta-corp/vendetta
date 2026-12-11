@@ -16,6 +16,7 @@ import time
 
 import plain_terminal_control
 import owned_worker
+from fixtures import pane_input  # noqa: E402
 from fixtures import build  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
@@ -78,7 +79,7 @@ def current(client):
 
 def send(fd, value):
     os.write(fd, value)
-    time.sleep(0.2)
+    pane_input.read_through(tmux, next(os.ttyname(slave) for own, slave, *_ in clients if own == fd))
     drain()
 
 
@@ -173,7 +174,7 @@ with tempfile.TemporaryDirectory(prefix="vt-mf-") as temporary:
             # Tab goes to the next header: Chats, right below the Master.
             send(first_fd, b"\t")
             wait_for(lambda: selected("Chats"), "navigation away from Master failed")
-            time.sleep(0.4)
+            time.sleep(0.4)  # sleep-ok: nothing may move the selection for longer than the chooser's 250 ms refresh
             assert selected("Chats"), "refresh reset user navigation"
         # Preview entry uses tmux's extended key encoding, then actual M-A must
         # leave interaction locally instead of sending the escape sequence onward.
@@ -257,7 +258,7 @@ with tempfile.TemporaryDirectory(prefix="vt-mf-") as temporary:
         assert current(second_client) == other_before, "M-D moved the unrelated client"
         tmux("kill-pane", "-t", worker)
         send(first_fd, b"\x1bD")
-        time.sleep(0.5)
+        time.sleep(0.5)  # sleep-ok: the key's command may not move the client; nothing to wait on
         assert current(first_client) == f"Chats:{target}", "M-D left for a pane without an agent"
         result = subprocess.run([str(BINARY), "--socket", socket, "--config", str(config),
                                  "last-agent", "--client", first_client],

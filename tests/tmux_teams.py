@@ -30,6 +30,7 @@ from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures import pane_input  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
@@ -138,7 +139,7 @@ def main():
 
         def key(*keys):
             tmux('send-keys', '-t', chooser, *keys)
-            time.sleep(.16)  # Separate Escape from what follows.
+            pane_input.read_by(tmux, chooser)
             drain()
 
         def line(text, *, after=None):
@@ -495,7 +496,7 @@ def main():
                 # The dissolve before may still be reporting back; M waits for it.
                 if 'still under way' in screen() or 'Dissolve 1 team?' not in screen():
                     key('M')
-                    time.sleep(.3)
+                    time.sleep(.3)  # sleep-ok: retry pacing; M's dialog draws before M is pressed again
                 return 'Dissolve 1 team?' in screen()
 
             wait_for(offered, 'M did not offer the sub-manager\'s team')

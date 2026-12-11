@@ -25,6 +25,7 @@ const FOLDERS: [(&str, &str); 5] = [
 /// A new instance `name` with its own home and XDG folders in a new
 /// folder, outside every tmux server and config the process names.
 pub(crate) fn folders(name: &str) -> (tempfile::TempDir, Arc<Instance>) {
+    super::trace("the worker's folders", std::time::Instant::now());
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let instance = Instance::new(name);
     instance.set_time_scale(super::TIME_SCALE);

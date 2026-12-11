@@ -8,6 +8,10 @@ import { register } from '../hooks/register.js';
 import { cleanTitle, fallbackTitle } from '../hooks/titles.js';
 import { CONTINUE } from '../hooks/continuation.js';
 
+// Until the work under way has run: the bridge's fakes answer within
+// promise callbacks, which all run before the next turn of the event loop.
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
 const id = 'a'.repeat(32);
 const commandId = 'b'.repeat(32);
 const input = () => ({ tool: 'AskUserQuestion', tool_use_id: 'tool-1', questions: [{ question: 'Which?', header: 'Pick', options: [{ label: 'A', description: 'First' }, { label: 'B', description: 'Second', preview: 'preview' }], multiSelect: false }] });
@@ -834,7 +838,7 @@ test('a subagent\'s call running, or one the main loop does not know, changes no
     const before = harness.states.length;
     await harness.invoke('tool.run', { tool: 'Bash', tool_use_id: 'child-run', agentId: 'child' }, async () => ({ text: '' }));
     await harness.invoke('tool.run', { tool: 'Bash', tool_use_id: 'stranger' }, async () => ({ text: '' }));
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await settle();
     assert.equal(harness.states.length, before);
   } finally { await harness.close(); }
 });
@@ -908,7 +912,7 @@ test('asks no dialog follows read no approval: a settings hook decided, or no pe
 });
 
 const settledWhere = async (harness, count) => {
-  while (harness.settles.length < count) await new Promise(resolve => setTimeout(resolve, 5));
+  while (harness.settles.length < count) await settle();
   return harness.settles.at(count - 1);
 };
 
@@ -1239,13 +1243,13 @@ test('a command whose dialog holds the terminal is told, and the session takes n
   const states = () => calls.filter(c => c.url.endsWith('/state')).map(c => c.body);
   const dispatched = bridge.dispatch($, { id, session_id: 'session', op: 'submit', text: '/model opus', require_idle: false }, bridge.socket);
   // Slow, with no dialog: the run is awaited, the switch is the owner's.
-  while (fills < 2) await new Promise(resolve => setTimeout(resolve, 2));
+  while (fills < 2) await settle();
   assert.deepEqual(settled(), []);
   assert.equal(bridge.switchChosen({ source: 'command', requested_model: 'Opus' }), true);
   assert.equal(bridge.switchChosen({ source: 'command', requested_model: 'sonnet' }), false);
   assert.equal(bridge.switchChosen({ source: 'picker', requested_model: 'opus' }), false);
   dialog = true;
-  while (!settled().length) await new Promise(resolve => setTimeout(resolve, 2));
+  while (!settled().length) await settle();
   assert.deepEqual(settled(), ['terminal']);
   assert.equal(bridge.canSubmit(), false);
   assert.equal(bridge.snapshot().terminal_prompt, 'model');
@@ -1285,7 +1289,7 @@ test('a long command like /compact is accepted while it runs, and prompts sent m
   assert.deepEqual((await $.held.get()).value.map(({ text }) => text), ['after compaction']);
   // Compacted: the held prompt goes to Claude.
   run.resolve({ context: [] });
-  while (!submitted.length) await new Promise(resolve => setTimeout(resolve, 2));
+  while (!submitted.length) await settle();
   assert.deepEqual(submitted, ['after compaction']);
   assert.equal(bridge.commandRun, null);
 });
@@ -1332,7 +1336,7 @@ test('a fresh session is renamed from its first Vendetta prompt before that prom
   $.command = { run: async input => { events.push(['rename', input.args]); return {}; } };
   const submit = text => bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text }, bridge.socket);
   const first = submit('Run the Tesla news job');
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await settle();
   // Held, the prompt is accepted at once; the title never holds acceptance up.
   assert.equal(calls.find(call => call.url.endsWith('/settle')).body.status, 'accepted');
   assert.equal(requests[0].model, 'haiku');
@@ -1363,21 +1367,21 @@ test('a manager is named from its owner\'s request, never from its brief or team
   const submit = (text, naming) => bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text, naming }, bridge.socket);
   // The brief of a manager with no request runs as it is, unnamed.
   await submit('You are a Vendetta manager… wait for the owner\'s request.', 'none');
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await settle();
   assert.deepEqual(events.map(([kind]) => kind), ['prompt']);
   bridge.state = 'idle';
   await submit('Vendetta team update: …', 'none');
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await settle();
   assert.deepEqual(events.map(([kind]) => kind), ['prompt', 'prompt']);
   // The owner's first prompt names it before it runs, though it is not fresh.
   bridge.state = 'idle';
   await submit('Ship the video player', { from: 'Ship the video player' });
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await settle();
   assert.deepEqual(events.slice(2), [['rename', 'Title for Ship the video player'], ['prompt', 'Ship the video player']]);
   // A manager briefed with a request is named from the request alone.
   turns = 0; events.length = 0; bridge.firstNamed = null; bridge.state = 'idle';
   await submit('You are a Vendetta manager…\n\nThe owner\'s request:\nFix the login', { from: 'Fix the login' });
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await settle();
   assert.deepEqual(events[0], ['rename', 'Title for Fix the login']);
 });
 
@@ -1391,11 +1395,11 @@ test('a manager renamed in its terminal, or started with --name, keeps its name'
   $.command = { run: async input => { renames.push(input); return {}; } };
   await bridge.goalTitle($, { command: { name: 'rename', args: 'Mine' }, origin: { kind: 'user' } }, bridge.epoch);
   await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'Ship it', naming: { from: 'Ship it' } }, bridge.socket);
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await settle();
   assert.deepEqual(renames, []);
   bridge.renamed = null; bridge.named = 'session'; bridge.state = 'idle';
   await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'Ship it', naming: { from: 'Ship it' } }, bridge.socket);
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await settle();
   assert.deepEqual(renames, []);
 });
 
@@ -1409,17 +1413,17 @@ test('titled or concurrently typed sessions keep their names; model failure fall
   $.model = { complete: async () => { throw new Error('offline'); } };
   $.command = { run: async input => { renames.push(input); return {}; } };
   await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'Resumed work' }, bridge.socket);
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await settle();
   assert.deepEqual(renames, []);
   turns = 0; bridge.state = 'idle';
   await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'Check the cluster. Then report.' }, bridge.socket);
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await settle();
   assert.deepEqual(renames, [{ command: 'rename', args: 'Check the cluster.' }]);
   // As in a fresh session, where a prompt typed while the title is made wins.
   turns = 0; bridge.state = 'idle'; bridge.firstNamed = null;
   $.model.complete = async () => { turns++; return { isAnswered: true, text: 'Late title' }; };
   await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'Raced by a typed prompt' }, bridge.socket);
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await settle();
   assert.equal(renames.length, 1);
 });
 
@@ -1431,7 +1435,7 @@ test('a session Claude started with --name keeps it', { timeout: 2000 }, async (
     yield { stream: 'stdout', text: JSON.stringify({ v: 1, control_socket: '/private/control', named: true, identity: { provider: 'claude', pid: 123, process_start: '456', session_id: 'session' } }) + '\n' };
   } };
   bridge.spawn($);
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await settle();
   assert.equal(bridge.named, 'session');
   bridge.socket = '/private/control';
   $.prompt.submit = async ({ text }) => { turns++; return { text }; };
@@ -1440,7 +1444,7 @@ test('a session Claude started with --name keeps it', { timeout: 2000 }, async (
   $.command = { run: async input => { renames.push(input); return {}; } };
   await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'Find gym refunds' }, bridge.socket);
   await bridge.goalTitle($, { text: '/goal Ship', command: { name: 'goal', args: 'Ship' } }, bridge.epoch);
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await settle();
   assert.deepEqual(renames, []);
 });
 
@@ -2301,10 +2305,10 @@ test('a heartbeat stuck on a native call is left behind', { timeout: 2000 }, asy
   const harness = await nativeHookHarness({
     sessionId: () => { reads++; return hang ? new Promise(() => {}) : Promise.resolve('session'); } });
   try {
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await settle();
     hang = true;
     harness.heartbeat();
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await settle();
     const stuck = reads;
     for (let i = 0; i < 20; i++) harness.heartbeat();
     assert.equal(reads, stuck);
@@ -2345,17 +2349,17 @@ test("Claude's own confirmation is told with its choices, holds input, and close
     await harness.invoke('ui.render', confirm, async () => drawn, { component: 'AskUserQuestion' });
     assert.equal(harness.states.at(-1).dialog.id, told.dialog.id);
     // Still covering the prompt: open, looked at every beat. Then answered: closed after two looks, the caret left where it was.
-    for (let beat = 0; beat < 8; beat++) { harness.heartbeat(); await new Promise(resolve => setTimeout(resolve, 5)); }
+    for (let beat = 0; beat < 8; beat++) { harness.heartbeat(); await settle(); }
     assert.ok(fills.length >= 6, `${fills.length} looks`);
     assert.ok(fills.every(fill => fill.text === '' && fill.mode === 'append' && fill.cursor === 2));
     assert.ok(harness.states.at(-1).dialog);
     covered = false;
-    for (let beat = 0; beat < 8; beat++) { harness.heartbeat(); await new Promise(resolve => setTimeout(resolve, 5)); }
+    for (let beat = 0; beat < 8; beat++) { harness.heartbeat(); await settle(); }
     const closed = await harness.stateWhere(state => !state.dialog);
     assert.notEqual(closed.state, 'input');
     // A redraw of the answered dialog is never told again.
     await harness.invoke('ui.render', confirm, async () => drawn, { component: 'AskUserQuestion' });
-    await new Promise(resolve => setTimeout(resolve, 5));
+    await settle();
     assert.equal(harness.states.at(-1).dialog, undefined);
   } finally { await harness.close(); }
 });
@@ -2376,7 +2380,7 @@ test("an MCP server's request is told while Claude's form is open, and closes wi
     // Another request's result closes nothing.
     await harness.invoke('classic.ElicitationResult', { hook_event_name: 'ElicitationResult', mcp_server_name: 'calendar',
       elicitation_id: 'e-2', action: 'accept' }, async () => ({}));
-    await new Promise(resolve => setTimeout(resolve, 5));
+    await settle();
     assert.equal(harness.states.at(-1).dialog.id, told.dialog.id);
     await harness.invoke('classic.ElicitationResult', { hook_event_name: 'ElicitationResult', mcp_server_name: 'calendar',
       elicitation_id: 'e-1', action: 'accept', content: { calendar: 'Work' } }, async () => ({}));
@@ -2394,10 +2398,10 @@ test("an MCP server's form that no longer holds Claude's keys closes", { timeout
       message: 'Go ahead?', elicitation_id: 'e-3', requested_schema: { type: 'object', properties: {} } }, async () => ({}));
     const told = await harness.stateWhere(state => state.dialog);
     assert.deepEqual(told.dialog.answer, { kind: 'confirm' });
-    for (let beat = 0; beat < 4; beat++) { harness.heartbeat(); await new Promise(resolve => setTimeout(resolve, 5)); }
+    for (let beat = 0; beat < 4; beat++) { harness.heartbeat(); await settle(); }
     assert.ok(harness.states.at(-1).dialog);
     covered = false;
-    for (let beat = 0; beat < 4; beat++) { harness.heartbeat(); await new Promise(resolve => setTimeout(resolve, 5)); }
+    for (let beat = 0; beat < 4; beat++) { harness.heartbeat(); await settle(); }
     await harness.stateWhere(state => !state.dialog);
   } finally { await harness.close(); }
 });
@@ -2446,7 +2450,7 @@ test('a running turn gone quiet under a dialog nothing told of is told as one, a
     harness.$.prompt.read = async () => ({ text: '', cursor: 0 });
     harness.$.prompt.fill = async input => { fills.push(input); return covered ? { isFilled: false, refusal: 'dialog', text: '' } : { isFilled: true, text: '', cursor: 0 }; };
     await harness.invoke('turn.start', { turnId: 'quiet-turn', text: 'go' }, async () => ({ turnId: 'quiet-turn' }));
-    const beat = async count => { for (let i = 0; i < count; i++) { harness.heartbeat(); await new Promise(resolve => setTimeout(resolve, 3)); } };
+    const beat = async count => { for (let i = 0; i < count; i++) { harness.heartbeat(); await settle(); } };
     // Activity keeps the prompt untouched.
     await beat(10);
     assert.equal(fills.length, 0);
@@ -2601,7 +2605,7 @@ test('the helper starts from /, so a session whose folder was deleted still gets
   const started = [];
   $.process = { spawn: async function* (request) { started.push(request); } };
   bridge.spawn($);
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await settle();
   assert.equal(started.length, 1);
   assert.equal(started[0].cwd, '/');
   assert.equal(JSON.parse(started[0].input).cwd, '/project');

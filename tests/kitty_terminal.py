@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 import time
 from fixtures import build  # noqa: E402
+from fixtures.waiting import soon  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
 import owned_worker
@@ -173,7 +174,7 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
     assert 'closed or restarted' in refused, refused
     refused = kitty.run('kitten', f'--match=id:{window}', str(kitten), 'typed', '1', '1', 'paste', 'WRONG-PID')
     assert 'closed or restarted' in refused, refused
-    time.sleep(.2)
+    time.sleep(.2)  # sleep-ok: a window in which refused input must not reach the window
     assert log.read_bytes() == before, 'Guarded input reached a window it was not pinned to'
     print('PASS typed input is refused for any process but the pinned one')
 
@@ -217,8 +218,7 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
     # Its preview shows the agent's Kitty window; typing there reaches that window.
     def agent_previewed():
         kitty.run('send-key', '--match', f'id:{chooser}', 'down')
-        time.sleep(.2)
-        return 'FIXTURE READY' in kitty.text(chooser)
+        return soon(lambda: 'FIXTURE READY' in kitty.text(chooser), .2)
     try:
         wait_for(agent_previewed, 'The chooser never previewed a Kitty agent')
     except AssertionError:
@@ -227,11 +227,11 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
     before = log.read_bytes()
     # What the kitty.conf map sends for Shift+Enter; send-key skips maps.
     kitty.run('send-text', '--match', f'id:{chooser}', r'\x1b[13;2u')
-    time.sleep(.3)
+    time.sleep(.3)  # sleep-ok: Escape paced apart from the next keys, not read as Alt
     kitty.run('send-text', '--match', f'id:{chooser}', 'through-the-preview\r')
     wait_for(lambda: b'through-the-preview' in log.read_bytes()[len(before):], 'Preview typing did not reach the agent')
     kitty.run('send-text', '--match', f'id:{chooser}', r'\x1bq')
-    time.sleep(.3)
+    time.sleep(.3)  # sleep-ok: Escape paced apart from the next keys, not read as Alt
     # Close asks first, listing what goes, then closes that exact Kitty window.
     second_window = int(second['pane'].split('_')[1])
     def previewing_second():
@@ -240,7 +240,7 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
         if f"Preview · {second['pane']}" in kitty.text(chooser) and '└' in selected:
             return True
         kitty.run('send-key', '--match', f'id:{chooser}', 'down')
-        time.sleep(.2)
+        time.sleep(.2)  # sleep-ok: paces the chooser's down key, checked each step
         return False
     second_pid = next(item['pid'] for item in kitty.windows() if item['id'] == second_window)
     wait_for(previewing_second, 'The chooser never reached the second agent')

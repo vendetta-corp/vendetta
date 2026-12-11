@@ -188,7 +188,7 @@ command = ["{sys.executable}", "{root / 'plugin.py'}", "{plugin_log}"]
             first = threading.Thread(target=lambda: slow.append(other.call('ui_call', silent, error=True,
                                                                            timeout=30)))
             first.start()
-            time.sleep(.3)
+            time.sleep(.3)  # sleep-ok: the first call is in flight before the second
             busy = control.call('ui_call', silent, error=True)
             assert 'ui_busy' in busy, busy
             first.join()

@@ -152,7 +152,7 @@ def settled(before, count=len(NAMES)):
     def now():
         return {address: layer for address, layer in layers(HUD).items() if address not in before}
     first = now()
-    time.sleep(0.5)
+    time.sleep(0.5)  # sleep-ok: the cards hold their place for half a second
     second = now()
     keys = ('monitor', 'x', 'y', 'w', 'h')
     if len(second) == count and first.keys() == second.keys() and all(
@@ -277,7 +277,7 @@ def smoke(owned, binary):
         # A long title ellipsizes instead of widening the card.
         subprocess.run(owned.tmux + ['select-pane', '-t', 'first', '-T', 'A very long agent title ' * 8],
                        env=owned.env, check=True)
-        time.sleep(1.5)
+        time.sleep(1.5)  # sleep-ok: the HUD redraws for the new title before it settles
         wide = wait_for(cards, 'The HUD did not settle after the title changed')
         assert (wide['agents']['w'], wide['agents']['h']) == (two['agents']['w'], two['agents']['h']), (wide, two)
         print('PASS long titles keep the configured width')
@@ -294,7 +294,7 @@ def smoke(owned, binary):
                        capture_output=True, timeout=30)
         wait_for(lambda: listed()['second'].get('managers') == [keys['first']],
                  'The worker did not put the second agent in the first one\'s team')
-        time.sleep(1.5)
+        time.sleep(1.5)  # sleep-ok: the HUD redraws for the team before it settles
         teamed = wait_for(cards, 'The HUD did not settle after the team formed')
         assert teamed['agents']['w'] == two['agents']['w'], (teamed, two)
         print('PASS a team\'s tags keep the configured width')
@@ -366,11 +366,11 @@ def smoke(owned, binary):
         wait_for(lambda: picture.exists() and picture.stat().st_size > 1000,
                  'The HUD did not save a picture of the dictation card')
         phase.write_text('transcribing')
-        time.sleep(1)
+        time.sleep(1)  # sleep-ok: the card stays through the phase change
         transcribing = settled(before, len(NAMES) + 1)
         assert transcribing, 'The dictation card left while transcribing'
         phase.write_text(json.dumps({'phase': 'sending', 'agent': 'Fix the build'}))
-        time.sleep(1)
+        time.sleep(1)  # sleep-ok: the card stays through the phase change
         assert settled(before, len(NAMES) + 1), 'The dictation card left while sending'
         # A long ending wraps to be read whole.
         phase.write_text(json.dumps({'phase': 'completed', 'title': 'Queued',
@@ -389,7 +389,7 @@ def smoke(owned, binary):
             picture = owned.root / 'snapshots' / f'{HUD}.{card}.png'
             wait_for(lambda: picture.exists() and picture.stat().st_size > 1000,
                      f'The HUD did not save a picture of its {card} card')
-        time.sleep(1)
+        time.sleep(1)  # sleep-ok: the cards stay up a while before the worker stops
     wait_for(lambda: not {address for address in layers(HUD) if address not in before},
              'The HUD stayed after the worker stopped')
     print('PASS the HUD closes with the worker')
@@ -430,7 +430,7 @@ def smoke(owned, binary):
         owned.agent('alerting')
         pid = int(subprocess.run(owned.tmux + ['display-message', '-p', '-t', 'alerting', '#{pane_pid}'],
                                  env=owned.env, capture_output=True, text=True, check=True).stdout)
-        time.sleep(3)  # The worker sees it idle first, so approval is a change.
+        time.sleep(3)  # sleep-ok: the worker sees it idle first, so approval is a change.
         os.kill(pid, signal.SIGUSR1)
         card = lambda: (settled(before, 2) or {}).get(bottom)
         fresh = wait_for(lambda: (now := card()) and now['h'] > quiet['h'] and now,
@@ -469,6 +469,7 @@ def memory(owned, binary, minutes, renderers):
                            'No HUD process under the worker')[0]
             samples = []
             for at in (1, minutes):
+                # sleep-ok: memory is sampled at set minutes of the HUD's life.
                 time.sleep(60 * at - (60 * samples[-1][0] if samples else 0))
                 samples.append((at, pss(hud)))
             print(f'HUD PSS GSK_RENDERER={renderer}: '

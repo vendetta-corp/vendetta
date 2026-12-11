@@ -927,18 +927,13 @@ mod tests {
             panic!("{error}");
         }
         // Subscribed before the first read: a change since then is read.
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while worker.calls_of("people_overview").len() < 2 {
-            assert!(std::time::Instant::now() < deadline, "no reread");
-            worker.emit(Topic::People, vendetta_protocol::Event::People);
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        worker.emit(Topic::People, vendetta_protocol::Event::People);
         assert!(wait().is_ok());
-        // A change it does not watch reads nothing.
-        std::thread::sleep(Duration::from_millis(600));
-        while receiver.try_recv().is_ok() {}
         let before = worker.calls_of("people_overview").len();
+        assert_eq!(before, 2);
+        // A change it does not watch reads nothing.
         worker.emit(Topic::Tasks, vendetta_protocol::Event::Tasks);
+        // sleep-ok: a window in which no reread may come.
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(worker.calls_of("people_overview").len(), before);
         stop.store(true, Ordering::Relaxed);

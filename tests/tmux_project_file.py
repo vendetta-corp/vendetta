@@ -25,6 +25,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures import pane_input  # noqa: E402
 from project_file import FAKE  # noqa: E402
 from fixtures import build  # noqa: E402
 
@@ -122,7 +123,7 @@ def main():
 
         def key(*keys):
             tmux('send-keys', '-t', chooser, *keys)
-            time.sleep(.2)
+            pane_input.read_by(tmux, chooser)
             drain()
 
         def selected():
@@ -264,10 +265,12 @@ def main():
             # The team runs, its member beneath its manager, each with the badge.
             key('Enter')
             # Both running: the member may start a moment after its manager.
-            wait_for(lambda: all(any(name in row.split('││')[0] and '└' in row
-                                     for row in screen().splitlines())
-                                 for name in ('[Manager] Lead', 'Helper')),
-                     'the running team was not listed', timeout=30)
+            def nested():
+                rows = [row.split('││')[0] for row in screen().splitlines()]
+                lead = next((row for row in rows if '[Manager] Lead' in row and '└' in row), None)
+                helper = next((row for row in rows if 'Helper' in row and '└' in row), None)
+                return lead and helper and helper.index('└') > lead.index('└')
+            wait_for(nested, 'the running team was not listed, its member beneath its manager', timeout=30)
             rows = [row.split('││')[0] for row in screen().splitlines()]
             lead = next(row for row in rows if '[Manager] Lead' in row and '└' in row)
             helper = next(row for row in rows if 'Helper' in row and '└' in row)

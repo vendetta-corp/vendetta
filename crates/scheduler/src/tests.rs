@@ -1940,6 +1940,7 @@ fn concurrent_ticks_claim_only_once() {
                 barrier.wait();
                 execute_with(&paths, None, 101 * 60, None, |_| {
                     count.fetch_add(1, Ordering::SeqCst);
+                    // sleep-ok: the stand-in dispatch holds its claim a moment so the other ticks overlap it.
                     thread::sleep(Duration::from_millis(10));
                     Ok(serde_json::json!({"session_id": "exact-id"}))
                 })

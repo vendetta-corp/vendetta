@@ -16,6 +16,9 @@ pub(super) const ENDS: &str = "grouped and summarized with these links.";
 
 /// A worker and its fixture agents by name, each titled with its name.
 pub(super) struct Team {
+    /// Ends its tmux server when dropped (first: its socket is in the
+    /// worker's folder) or when its test ends.
+    _tmux: vendetta_layers_testing::reaper::OnExit,
     pub(super) worker: Worker,
     pub(super) agents: HashMap<String, Agent>,
     pub(super) key: HashMap<String, String>,
@@ -23,21 +26,6 @@ pub(super) struct Team {
     pub(super) owner: Agent,
     /// Kept subscribed: a worker keeps notifications only while one is.
     _listener: vendetta_protocol::Client,
-    _tmux: Tmux,
-}
-
-/// The tmux server a test owns, at this socket, ended when dropped.
-pub(super) struct Tmux(PathBuf);
-
-impl Drop for Tmux {
-    fn drop(&mut self) {
-        let _ = vendetta_instance::command("tmux")
-            .arg("-S")
-            .arg(&self.0)
-            .arg("kill-server")
-            .env_remove("TMUX")
-            .output();
-    }
 }
 
 impl Team {
@@ -69,7 +57,7 @@ impl Team {
         let (dir, instance) = super::worker::folders("relay");
         let path = dir.path().to_path_buf();
         let tmux = path.join("tmux.sock");
-        let tmux_owned = Tmux(tmux.clone());
+        let tmux_owned = vendetta_layers_testing::reaper::OnExit::tmux(&tmux).unwrap();
         vendetta_instance::command("tmux")
             .arg("-S")
             .arg(&tmux)

@@ -288,6 +288,7 @@ test("a voice note from the list closed without Send or Delete waits unsent in i
 async function slowMicrophone(page: Page, ms = 700) {
   await page.addInitScript((ms) => {
     const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    // sleep-ok: a stand-in microphone slow to open, the case under test.
     navigator.mediaDevices.getUserMedia = (constraints) => new Promise((resolve) => setTimeout(resolve, ms)).then(() => open(constraints));
   }, ms);
 }

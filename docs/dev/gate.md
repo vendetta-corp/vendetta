@@ -26,9 +26,14 @@ only Deploy does heavy work.
 A new slow test slows every member's gate, so the gate fails on one:
 
 - A Rust test the gate runs taking 2 s or more (`tests/fixtures/gate_budget.py`, from nextest's
-  JUnit report). It runs again alone, twice at most; it fails only if over 2 s each time.
+  JUnit report). It runs again alone, twice at most; it fails only if 3 s (1.5x) or more each
+  time. Alone means one test thread, beside other gates and Deploy: the margin keeps a 1.8 s
+  test from failing changes that never touched it under load, where waiting for the exclusive
+  slot would hold the gate behind Deploy's integration tests. A test between 2 and 3 s alone
+  passes; Deploy's trend reports it as it grows. A gate whose nextest passed without writing
+  this run's report, or a rerun that did not run (a build error, a bad filter), fails.
 - A light check (not cargo's) taking over 20 s, or its map entry's `budget = SECONDS`; it runs
-  again alone first.
+  again alone first, in the exclusive slot. One that fails there is reported as a flake.
 
 Make it faster: wait on the event, not a fixed sleep; shorten the timer it waits out
 (`VENDETTA_TEST_<NAME>_MS`); in the World, let `TIME_SCALE` pace it. Or mark it slow, which
@@ -40,10 +45,15 @@ TEST`), a check's `tier = "deploy"`.
 test files: `thread::sleep`, tokio's `sleep`, `time.sleep`, `waitForTimeout`, a `setTimeout`
 promise). A sleep in a loop that checks a condition each step (a `while`, or one that breaks or
 returns) is polling, and fine. A wait the test needs, such as a window in which nothing may happen,
-carries `sleep-ok: WHY` on its line or the line above.
+carries `sleep-ok: WHY` on its line or the line above. What it cannot tell, by design: a `while`
+loop, or a C-style `for` whose condition checks more than its counter, counts as polling whatever
+it checks; a `break` or `return` anywhere in a loop's body, even
+in an inner loop, does too; the loop is found by indentation, so a sleep on a line of its own
+inside a one-line loop is read alone; a sleep behind a helper of another name is not seen.
 
 Each `run.py --run` is kept in `~/.local/state/vendetta-tests/runs.jsonl`
-(`tests/fixtures/trend.py`). After a Deploy round, run.py prints `slower:` lines for what is 20% or
+(`tests/fixtures/trend.py`, under a lock beside it), each check's time in the run itself, not in
+a rerun. After a Deploy round, run.py prints `slower:` lines for what is 20% or
 more over the median of the last five rounds, past a floor for noise: the deploy tier and its
 checks, the gate's Rust tests as the round's whole run timed them, and the members' gates since
 the last round by kind of check. `run.py --trend` prints the last round's again.

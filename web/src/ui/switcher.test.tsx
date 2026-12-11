@@ -1,7 +1,7 @@
 // The chat switcher (Ctrl+K): projects listed and opened, the last visited first, and the chat
 // list showing where the app is: the shown chat's project and team unfolded. Its row scrolled into view: e2e/switcher.spec.ts.
 import { afterEach, expect, test } from "vitest";
-import { type Opened, all, openApp, openRow, reloadApp, row, screen, waitFor } from "../test/app";
+import { type Opened, all, openApp, openRow, reloadApp, row, screen, waitFor, within } from "../test/app";
 
 const titles = () => all(".switcher__title", screen.getByRole("dialog", { name: "Search" })).filter((el) => el.closest('[role="option"]')).map((el) => el.textContent);
 const open = async (user: Opened["user"]) => {
@@ -35,7 +35,8 @@ test("a project is listed, opens its page, and unfolds in the chat list", async 
   expect(absent("Checkout copy")).toBe(true);
   await open(user);
   await user.keyboard("acme-art");
-  const first = () => screen.getAllByRole("option")[0];
+  // The switcher's own: the inspector's model picker has options too, once it loads.
+  const first = () => within(screen.getByRole("listbox", { name: "Chats, projects, and messages" })).getAllByRole("option")[0];
   await waitFor(() => expect(first()).toHaveTextContent("acme-art.shop"));
   expect(first()).toHaveTextContent("Project");
   await user.keyboard("{Enter}");

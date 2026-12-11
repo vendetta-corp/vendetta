@@ -205,6 +205,20 @@ fn internal(environment: &[u8]) -> bool {
         .any(|entry| entry == marker.as_bytes())
 }
 
+/// Agent processes found to be another worker's ([`elsewhere`]) or
+/// Vendetta's own ([`internal`]), by pid, with the name and start they had:
+/// what decides it is the environment they started with, so they are not
+/// read again while they keep both. An owned test's fixture agents run by
+/// the hundred beside the owner's worker; each cost five reads every scan,
+/// on every connection's monitor. One for the worker, as [`kept_table`].
+fn foreign() -> &'static std::sync::Mutex<HashMap<u32, (String, String)>> {
+    vendetta_instance::instance_local! {
+        static FOREIGN: std::sync::OnceLock<std::sync::Mutex<HashMap<u32, (String, String)>>> =
+            std::sync::OnceLock::new();
+    }
+    FOREIGN.get_or_init(Default::default)
+}
+
 /// Whether a process's environment names another Vendetta state directory
 /// than this one, as an owned test's does: its hooks report to another worker.
 fn elsewhere(environment: &[u8], state: &Path) -> bool {
@@ -224,8 +238,6 @@ pub struct Discovered {
     terminal: bool,
     /// Runs inside a tmux server, whether or not it is the one being placed.
     multiplexed: bool,
-    /// Reports to another Vendetta's state directory; see [`elsewhere`].
-    elsewhere: bool,
     conversation_title: Option<String>,
 }
 
@@ -238,7 +250,6 @@ impl Discovered {
             agent,
             terminal: true,
             multiplexed: false,
-            elsewhere: false,
             conversation_title: None,
         }
     }
@@ -276,16 +287,12 @@ fn without_nested(discovered: Vec<Discovered>) -> Vec<Discovered> {
 /// Attach agents to the nearest pane in their ancestry, titled from the
 /// terminal. Agents outside every pane come back if they have a terminal of
 /// their own; one inside another tmux server belongs to that server. One that
-/// reports to another state directory is that directory's worker's, in a pane
-/// or not, and is dropped.
+/// reports to another state directory never comes here: that directory's
+/// worker's, in a pane or not, it is left out as it is found.
 pub(super) fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Discovered> {
     let by_pid: HashMap<_, _> = panes.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
     let mut unplaced = Vec::new();
     for mut found in discovered {
-        // Wherever it runs, even in one of this worker's panes.
-        if found.elsewhere {
-            continue;
-        }
         let Some(&index) = found.ancestry.iter().find_map(|pid| by_pid.get(pid)) else {
             if found.terminal && !found.multiplexed {
                 unplaced.push(found);
@@ -416,6 +423,11 @@ impl Monitor {
         let mut watched: BTreeMap<String, Vec<Watched>> = BTreeMap::new();
         let mut titled = HashSet::new();
         let mut discovered = Vec::new();
+        let known_foreign = foreign()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let mut found_foreign = Vec::new();
         for (&pid, (_, name)) in &processes {
             let named = detect::named(name).is_some();
             let hooked = hooks.contains_key(&pid);
@@ -453,6 +465,12 @@ impl Monitor {
             }
             // A reused table may name a pid that since ran something else.
             if reused && vendetta_protocol::process::info(pid).is_none_or(|(_, now)| now != *name) {
+                continue;
+            }
+            if known_foreign
+                .get(&pid)
+                .is_some_and(|(known, started)| known == name && *started == start)
+            {
                 continue;
             }
             let command_line = if needs_command_line(name) {
@@ -497,7 +515,9 @@ impl Monitor {
             // Bounded: an environment larger than this is not ours. Read only
             // for agents: most runtimes on a host are not one.
             let environment = vendetta_protocol::process::environment(pid).unwrap_or_default();
-            if internal(&environment) {
+            // Another worker's agent is that worker's, wherever it runs.
+            if internal(&environment) || elsewhere(&environment, &state) {
+                found_foreign.push((pid, (name.clone(), start.clone())));
                 continue;
             }
             // The transcripts it holds open: its harness reads its status
@@ -607,7 +627,6 @@ impl Monitor {
                 ancestry,
                 terminal,
                 multiplexed,
-                elsewhere: elsewhere(&environment, &state),
                 conversation_title,
             });
         }
@@ -616,6 +635,15 @@ impl Monitor {
         // A pid gone, or running something else, is read afresh.
         self.not_agents
             .retain(|pid, known| processes.get(pid).is_some_and(|(_, name)| name == known));
+        {
+            let mut foreign = foreign()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            foreign.extend(found_foreign);
+            foreign.retain(|pid, (known, _)| {
+                processes.get(pid).is_some_and(|(_, name)| name == known)
+            });
+        }
         self.processes = std::sync::Arc::new(processes);
         discovered
     }

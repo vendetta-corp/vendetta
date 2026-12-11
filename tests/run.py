@@ -44,8 +44,9 @@ failures; then it runs each failed check once more, alone: one that passes is re
 (add it to `[quarantine]` with its issue), one that fails again fails the run.
 
 The gate's budgets (docs/dev/gate.md): a light check over 20 s, or its entry's `budget`, runs again
-alone and fails the run if over there too; tests/rust-tests --gate fails on a Rust test of 2 s or
-more. Each run is kept for the trend (tests/fixtures/trend.py); a whole Deploy round ends with
+alone and fails the run if over there too (one that fails there is a flake); tests/rust-tests
+--gate fails on a Rust test of 2 s or more. Each run is kept for the trend (tests/fixtures/trend.py),
+with its checks' times in the run, not in reruns; a whole Deploy round ends with
 `slower:` lines for what grew 20% or more over the median of recent rounds.
 """
 
@@ -762,10 +763,12 @@ def main():
         print(f'\nRunning the {len(retry)} failed check{"s" * (len(retry) > 1)} again, alone:', flush=True)
     for command in retry:
         entry = entries[command]
-        if run(command, not builds_rust_tests(entry), timings, exclusive=entry.get('exclusive') or True,
-               real_dirs=entry.get('dirs') == 'real', light=light(entry))['code'] == 0:
+        again = run(command, not builds_rust_tests(entry), timings, exclusive=entry.get('exclusive') or True,
+                    real_dirs=entry.get('dirs') == 'real', light=light(entry))
+        again['rerun'] = True
+        if again['code'] == 0:
             failed.remove(command)
-            flakes.append(command)
+            flakes.append((command, 'failed, then passed alone'))
     # Each check over its budget once more, alone: load stretches a check, rarely alone.
     over = []
     if over_budget:
@@ -773,14 +776,18 @@ def main():
     for command in over_budget:
         entry = entries[command]
         again = run(command, True, timings, exclusive=True, light=light(entry))
-        if again['code'] or again['seconds'] > budget(entry):
+        again['rerun'] = True
+        if again['code']:
+            # It passed in the gate: a flake, as one that failed and then passed; its time alone is unknown.
+            flakes.append((command, 'passed, then failed alone in its budget rerun'))
+        elif again['seconds'] > budget(entry):
             failed.append(command)
             over.append((command, again['seconds'], budget(entry)))
     summary(timings)
     sweep()
     print(f'\n{sum(entry["run"] not in failed for entry, _ in selected)} of {len(selected)} passed')
-    for command in flakes:
-        print(f'flaky (failed, then passed alone; report it, and quarantine it in tests/map.toml with its issue): {command}')
+    for command, how in flakes:
+        print(f'flaky ({how}; report it, and quarantine it in tests/map.toml with its issue): {command}')
     for command in failed:
         print(f'failed: {command}')
     if over:
@@ -815,12 +822,13 @@ def without_missing(selected):
 
 
 def keep_run(tier, whole, timings, failed, began):
-    """Keeps this run for the trend (tests/fixtures/trend.py); after a whole Deploy round, prints
-    what grew 20% or more over the median of the rounds before."""
+    """Keeps this run for the trend (tests/fixtures/trend.py): each check's time in the run itself,
+    not in a rerun alone, when it passed; after a whole Deploy round, prints what grew 20% or more
+    over the median of the rounds before."""
     checks = {}
     for timing in timings:
-        if timing['code'] == 0 and timing['command'] not in failed:
-            checks[timing['command']] = round(max(timing['seconds'], checks.get(timing['command'], 0.0)), 1)
+        if timing['code'] == 0 and timing['command'] not in failed and not timing.get('rerun'):
+            checks[timing['command']] = round(timing['seconds'], 1)
     current = {'when': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'checkout': ROOT.name,
                'branch': git('rev-parse', '--abbrev-ref', 'HEAD')[0], 'commit': git('rev-parse', 'HEAD')[0],
                'tier': tier, 'whole': whole, 'checks': checks,

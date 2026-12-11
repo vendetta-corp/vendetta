@@ -216,7 +216,7 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/tmux_session_ui.py"
 tier = "deploy"
-paths = ["apps/tui/src/session_ui.rs", "apps/tui/src/dialog.rs", "crates/agents/src/terminals/terminal.rs", "crates/tmux/**"]
+paths = ["apps/tui/src/session_ui.rs", "apps/tui/src/dialog.rs", "crates/agents/src/terminals/terminal.rs", "crates/tmux/**", "apps/tui/src/ui/event_loop.rs", "tests/tmux_session_ui.py"]
 before = ["itest"]
 
 [[test]]

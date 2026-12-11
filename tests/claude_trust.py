@@ -116,7 +116,7 @@ def main():
             target = json.loads(created.stdout)['target']
             screen = lambda: tmux('capture-pane', '-p', '-t', target)
             wait(lambda: '❯' in screen() or DIALOG in screen(), 'Claude did not start')
-            time.sleep(1)
+            time.sleep(1)  # sleep-ok: a window in which the trust dialog must not open
             assert DIALOG not in screen(), screen()
             title = lambda: tmux('display-message', '-p', '-t', target, '#{pane_title}')
             wait(lambda: 'Trust smoke check' in title(), 'Claude did not take the launch name')

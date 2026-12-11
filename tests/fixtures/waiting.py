@@ -17,6 +17,15 @@ def wait(predicate, message, timeout=30, every=0.2):
     raise AssertionError(message() if callable(message) else message)
 
 
+def soon(predicate, timeout, every=0.05):
+    """The predicate's first truthy value within `timeout` seconds, else its
+    last falsy one: for giving a retried action time to show, without raising."""
+    deadline = time.monotonic() + timeout
+    while not (result := predicate()) and time.monotonic() < deadline:
+        time.sleep(every)
+    return result
+
+
 def free_port():
     """A loopback port nothing listens on now."""
     with socket.socket() as probe:

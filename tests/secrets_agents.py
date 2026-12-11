@@ -131,7 +131,7 @@ def main():
             # A call waiting on the request returns when the owner decides.
             waiting = a1.send('secret_request', {'references': [GITHUB], 'request': asked['request'],
                                                  'wait_ms': 60000})
-            time.sleep(1)
+            time.sleep(1)  # sleep-ok: the waiting call is held before the owner decides
             started = time.monotonic()
             decided = world.owner('secret_decide', {'request': request['id'], 'allow': True})
             frame = a1.receive(waiting)
@@ -387,7 +387,7 @@ def main():
                         'test://v-agents/i-npm/token']
                 started = time.monotonic()
                 waiting = a1.send('secret_request', {'references': many, 'wait_ms': 300})
-                time.sleep(2)
+                time.sleep(2)  # sleep-ok: the provider down a while before the worker is asked
                 quick = time.monotonic()
                 world.owner('secret_status')
                 assert time.monotonic() - quick < 5, 'the worker stalled while a provider was down'

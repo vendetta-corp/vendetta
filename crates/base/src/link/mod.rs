@@ -878,6 +878,7 @@ mod tests {
         let mut writer = second.try_clone().unwrap();
         let mut reader = BufReader::new(second);
         // The first stream's end, however late, leaves the second working.
+        // sleep-ok: a window for the first stream's late end, which must leave the second working.
         std::thread::sleep(Duration::from_millis(100));
         let frame = Frame::Request {
             id: 7,

@@ -197,8 +197,12 @@ pub(crate) struct Worker(
 );
 
 /// A tmux server a test owns, its socket in a folder of its own (its
-/// worker's goes first), ended when dropped.
-pub(crate) struct Tmux(PathBuf, #[allow(dead_code)] tempfile::TempDir);
+/// worker's goes first), ended when dropped or when its test ends.
+pub(crate) struct Tmux(
+    PathBuf,
+    #[allow(dead_code)] vendetta_layers_testing::reaper::OnExit,
+    #[allow(dead_code)] tempfile::TempDir,
+);
 
 impl Tmux {
     fn command(&self, args: &[&str]) -> std::process::Output {
@@ -210,12 +214,6 @@ impl Tmux {
             .env_remove("TMUX_PANE")
             .output()
             .unwrap()
-    }
-}
-
-impl Drop for Tmux {
-    fn drop(&mut self) {
-        self.command(&["kill-server"]);
     }
 }
 
@@ -243,7 +241,9 @@ impl Worker {
             instance.set_var("GIT_CONFIG_NOSYSTEM", "1");
         }
         let folder = vendetta_layers_testing::tempdir().unwrap();
-        let tmux = Tmux(folder.path().join("tmux.sock"), folder);
+        let socket = folder.path().join("tmux.sock");
+        let reaper = vendetta_layers_testing::reaper::OnExit::tmux(&socket).unwrap();
+        let tmux = Tmux(socket, reaper, folder);
         let started = std::process::Command::new("tmux")
             .arg("-S")
             .arg(&tmux.0)

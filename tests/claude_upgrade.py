@@ -126,7 +126,7 @@ def main():
             assert receipt.get('submitted') is True, receipt
             wait(lambda: reply in screen(), f'{text} did not run:\n{screen()}', timeout=60)
             agent = wait(idle, f'Claude did not settle after {text}:\n{screen()}', timeout=60)
-            time.sleep(3)
+            time.sleep(1)  # sleep-ok: time passes, so a reset activity time would show
             return agent['updated_ms']
 
         wait(idle, f'Claude never became ready for Vendetta:\n{screen()}', timeout=60)

@@ -161,7 +161,7 @@ def throttled(port, rate, delay):
                 time.sleep(max(0, at - time.monotonic()))
                 for start in range(0, len(chunk), 1024):
                     client.sendall(chunk[start:start + 1024])
-                    time.sleep(min(1024, len(chunk) - start) / rate)
+                    time.sleep(min(1024, len(chunk) - start) / rate)  # sleep-ok: the stand-in link's rate
         except OSError:
             pass
         client.close()
@@ -295,7 +295,7 @@ def connections_cost(pid, env, count, settle=10):
     they sit idle: threads, memory, and context switches a second."""
     def idle_switches():
         start = footprint(pid)
-        time.sleep(settle)
+        time.sleep(settle)  # sleep-ok: the idle window measured
         end = footprint(pid)
         return end, (end[3] - start[3]) / settle
     before, rate_before = idle_switches()
@@ -432,7 +432,7 @@ def traced(worker, action, method, thread=None):
                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     wait_for(lambda: out.exists() or tracer.poll() is not None, 'strace attached', timeout=30)
     assert tracer.poll() is None, tracer.communicate()[1]
-    time.sleep(1.5)
+    time.sleep(1.5)  # sleep-ok: strace attaches to every thread before the counted action
     action()
     subprocess.run(['sudo', '-n', 'kill', '-INT', str(tracer.pid)], capture_output=True)
     tracer.communicate(timeout=60)
@@ -478,9 +478,9 @@ def idle_counts(worker, seconds=20):
                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     wait_for(lambda: out.exists() or tracer.poll() is not None, 'strace attached', timeout=30)
     assert tracer.poll() is None, tracer.communicate()[1]
-    time.sleep(1.5)
+    time.sleep(1.5)  # sleep-ok: strace attaches to every thread before the counted window
     started = time.time()
-    time.sleep(seconds)
+    time.sleep(seconds)  # sleep-ok: the idle window measured
     ended = time.time()
     subprocess.run(['sudo', '-n', 'kill', '-INT', str(tracer.pid)], capture_output=True)
     tracer.communicate(timeout=60)
@@ -575,9 +575,12 @@ def transcribe_bench(control, root, n=10):
     out = root / 'transcribe-out.json'
     wait_for(lambda: 'speech' in json.dumps(control.call('services')), 'speech service', timeout=30)
     (root / 'transcribe-go').write_text(str(n))
-    wait_for(out.exists, 'transcribe timings', timeout=120)
-    time.sleep(0.2)
-    data = json.loads(out.read_text())
+    def written():
+        try:
+            return json.loads(out.read_text())
+        except (OSError, ValueError):
+            return None
+    data = wait_for(written, 'transcribe timings', timeout=120)
     times = sorted(data['times'])
     print(f'{"transcribe (service)":28s} median {statistics.median(times):7.1f} ms  min {times[0]:7.1f}  '
           f'max {times[-1]:7.1f}  {str(data["last"])[:120]}')
@@ -784,7 +787,7 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
         control.call('create_agent', {'provider': 'omp', 'cwd': str(root / project), 'project': project})
     wait_for(lambda: sum(a['managed'] and bool(a['session_id']) for a in control.call('list_agents')['agents']) == args.managed,
              'managed agents listed', timeout=60)
-    time.sleep(5)  # The router binds their chats.
+    time.sleep(5)  # sleep-ok: the router binds their chats.
     print(f'root {root}  agents {args.agents}  history {args.history}')
     for method in ('list_agents', 'list_history', 'teams'):
         print(timed(control, method))
@@ -1092,7 +1095,7 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
                         states.append(1000 * (time.perf_counter() - started))
                     except AssertionError:
                         states.append(float('inf'))
-                    time.sleep(.5)
+                    time.sleep(.5)  # sleep-ok: paces the bench's turns
             time.sleep(3.5)
             text = f'bench reply {n} {time.time()}'
             with target['path'].open('a') as out:
@@ -1192,7 +1195,7 @@ def blob_phase(env, token, port, snapshot, target, state, worker):
     sent = pss(app)
     print(f'blobs: 50 uploads (25 MB), 20 voice clips (19 MB), 20 pages (~4 MB) in {time.perf_counter() - started:.1f} s; '
           f'app PSS {before:.1f} -> {sent:.1f} MB')
-    time.sleep(30)
+    time.sleep(30)  # sleep-ok: memory measured 30 s after the uploads
     print(f'blobs: app PSS 30 s later {pss(app):.1f} MB')
     client.close()
 

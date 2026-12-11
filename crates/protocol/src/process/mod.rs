@@ -374,6 +374,7 @@ mod tests {
     #[ignore = "run by a_replaced_program_reads_deleted"]
     fn sleeper_for_a_replaced_program() {
         if vendetta_instance::var_os("VENDETTA_TEST_SLEEPER").is_some() {
+            // sleep-ok: a stand-in process that idles until the test kills it.
             std::thread::sleep(std::time::Duration::from_secs(30));
         }
     }

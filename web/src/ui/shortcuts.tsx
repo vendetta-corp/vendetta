@@ -1,6 +1,7 @@
 // Keyboard shortcuts: the keys every screen listens for, the list's numbered rows, the chat switcher, the cheat sheet, and their Settings panel.
 import { Keyboard, MessageSquareText, Play, RotateCcw, Search } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import * as chat from "../kit/chatState";
 import type { SearchHit } from "../kit/chatState";
 import { ACTIONS, type BindingId, FIXED, type Group, MAC, type NavEntry, type NavId, type Overrides, clash, conflicts, fromEvent, hint, label, match, refusal, resolve, rowIndex, rowKey, warning } from "../kit/keymap";
@@ -308,6 +309,8 @@ export function KeyboardHost() {
       if (event.defaultPrevented || event.isComposing || store.recordingShortcut) return;
       const pressed = fromEvent(event, MAC);
       if (!pressed) return;
+      // The screen the address names, drawn now: a key pressed right after it changed acts there.
+      flushSync(() => store.catchUpRoute());
       const target = event.target instanceof Element ? event.target : null;
       const typing = isTextField(target);
       if (typing) {

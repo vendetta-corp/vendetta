@@ -295,6 +295,7 @@ mod tests {
                 )
             })
         };
+        // sleep-ok: lets the waiter start waiting first; it gets the decision either way.
         std::thread::sleep(Duration::from_millis(50));
         assert!(requests.settle("a", Decision::Denied, 20).is_some());
         assert!(requests.settle("a", Decision::Denied, 20).is_none());

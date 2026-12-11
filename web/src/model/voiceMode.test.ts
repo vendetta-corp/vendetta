@@ -77,6 +77,7 @@ class FakeSpeaker implements VoiceSpeaker {
 }
 
 const topic = "t-master";
+// sleep-ok: no delay, one turn of the event loop for pending promise chains.
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /**

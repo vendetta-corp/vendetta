@@ -46,6 +46,7 @@ struct Jobs {
 
 fn answer(jobs: &Mutex<Jobs>, method: &str) -> Option<Reply> {
     if SLOW.contains(&method) {
+        // sleep-ok: the stand-in worker answers slowly, so the burst overlaps
         thread::sleep(Duration::from_millis(50));
     }
     let jobs = jobs.lock().unwrap();

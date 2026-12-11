@@ -395,7 +395,9 @@ describe("shares", () => {
     expect(screen.queryByRole("menuitem", { name: "New agent here" })).toBeNull();
     await user.keyboard("{Escape}");
     await mock("/sharing/peer?name=ana&state=linked");
-    await user.click(await waitFor(() => plus()!));
+    // Once it is back: a wait whose callback returns null instead of throwing ends at once.
+    await waitFor(() => expect(plus()).not.toBeNull());
+    await user.click(plus()!);
     await poll(launchedGroup, (group) => expect(group).toBe("g-peer-ana-recipes"));
   });
 
