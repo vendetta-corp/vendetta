@@ -15,6 +15,7 @@ import { diffAction, diffContributions, diffHooks, diffPage, diffRoute, resetDif
 import { forgesAction, forgesContributions, forgesPage, forgesRoute, resetForges } from "./forges";
 import { backupsPage, resetSecrets, secretsAct, secretsHooks, secretsPage, secretsRoute, settingsContributions } from "./secrets";
 import { workflowsAct, workflowsContributions, workflowsPage, workflowsRoute } from "./workflows";
+import { pluginsAct, pluginsContributions, pluginsPage, pluginsRoute } from "./plugins";
 import { resetTools, toolsAct, toolsContributions, toolsHooks, toolsPage, toolsRoute } from "./tools";
 import { appsAction, appsContributions, appsPageOf, resetApps } from "./apps";
 import { resetResources, resourcesContributions, resourcesHooks, resourcesOverview, resourcesPage, resourcesRoute } from "./resources";
@@ -255,6 +256,7 @@ function listed(): J[] {
     ...connections.contributions(),
     ...settingsContributions(),
     ...workflowsContributions(),
+    ...pluginsContributions(),
     ...toolsContributions(),
     ...resourcesContributions(),
     ...(custom.contributions?.() ?? []),
@@ -283,6 +285,7 @@ function builtPage(plugin: string, page: string) {
   // The worker's own Settings page (mock/secrets.ts).
   if (plugin === "vendetta" && page === "secrets") return secretsPage();
   if (plugin === "vendetta" && page === "workflows") return workflowsPage();
+  if (plugin === "vendetta" && page === "plugins") return pluginsPage();
   if (plugin === "backup" && page === "backups") return backupsPage();
   // The worker's MCP gateway pages (mock/tools.ts).
   if (plugin === "vendetta" && toolsPage(page)) return toolsPage(page);
@@ -402,6 +405,14 @@ export function handleUi(ws: any, frame: J): boolean {
         setTimeout(() => reply(body), 100);
         return true;
       }
+      if (frame.plugin === "vendetta" && frame.page === "plugins") {
+        const on = publishedOn(frame);
+        const reply = (body: J) => out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...body }));
+        if (typeof on?.action !== "string") return reply({ ok: false, message: "No such action" }), true;
+        const body = pluginsAct(on.action, on.args ?? {}, frame.context ?? {});
+        setTimeout(() => reply(body), 100);
+        return true;
+      }
       if (frame.plugin === "vendetta" && frame.page === "workflows") {
         const on = publishedOn(frame);
         const reply = (body: J) => out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...body }));
@@ -451,6 +462,11 @@ export function uiRoute(url: URL): Response | undefined {
   if (tools) return tools;
   const secrets = secretsRoute(url);
   if (secrets) return secrets;
+  const plugins = pluginsRoute(url);
+  if (plugins) {
+    worldChanged();
+    return plugins;
+  }
   const workflows = workflowsRoute(url);
   if (workflows) {
     worldChanged();
