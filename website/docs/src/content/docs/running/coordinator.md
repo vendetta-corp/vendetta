@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-11
 lead: false
 ---
 
@@ -20,7 +20,8 @@ agent. A worker that can't be reached drops out of the others' lists, and keeps 
 its own. Apps pair with the coordinator itself ([below](#pair-the-apps-with-it)). Every agent
 row, chat header, and the chooser's preview names the worker an agent runs on, and its
 sandbox (`workstation`, `workstation · sandbox home`), and search finds agents by it; without a
-coordinator only sandboxes are named.
+coordinator only sandboxes are named. In the apps each chat also shows its worker's
+[icon](#worker-icons).
 
 Each worker is a [place](/using/projects/#where-agents-run) for your projects. To run
 sandboxes on another host without a Vendetta of its own there, use an
@@ -133,9 +134,26 @@ Every worker gets the coordinator's devices beside its own, so the same device a
 connects to a worker directly while the coordinator is down: give each worker's
 `[plugins.app]` its `public_url`, which the snapshot names. A worker never loses a
 device of its own this way; only `vendetta coordinator revoke` removes one everywhere.
+
+An app connects to the host it was paired with. Paired with the coordinator, it shows
+every worker's chats live, falls back to a worker while the coordinator is down, and
+returns once it answers. Paired with one worker, it stays there: other workers' chats
+stay listed, marked unreachable, and read-only. You can open and read them, pin, mute,
+and mark them read, but not send, answer a question or approval, or rename, stop,
+restart, or delete them. Pair with the coordinator to work in every worker's chats.
 While a worker is linked, its own app and ntfy stay quiet, but for those browsers; once
 it is not, they push again. `[plugins.ntfy]` on the coordinator delivers every
 worker's alerts the same way.
+
+## Worker icons
+
+Each chat shows its worker's icon on its row and in its header; hover it on the web, or
+long-press it on iOS, for the worker's name. A worker on macOS shows the Apple logo, any
+other the Linux one. To change one, open **Settings → Workers** on one of the admin's
+devices: it lists each worker with its name, OS, and icon. Pick linux, apple, desktop,
+laptop, server, raspberry-pi, or cloud, or type one emoji. The coordinator keeps the
+icons, so every device shows the same; a worker's own app shows the ones it last heard,
+and changes them only while its link is up.
 
 ## See and remove workers
 

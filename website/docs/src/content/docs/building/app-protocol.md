@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-10
+lastUpdated: 2026-12-11
 lead: false
 ---
 
@@ -72,9 +72,9 @@ together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin, whose devices
 manage [people](#people); `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
 20 newest `messages`, `older`, `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
-absent when none has one), `workers` (below), and `home` (the [Home Screen pins](#home-screen-pins),
+absent when none has one), `workers` and `self_worker` ([Workers](#workers)), and `home` (the [Home Screen pins](#home-screen-pins),
 absent when there are none); `welcome` carries the same `epoch`,
-`seq`, `device`, `features`, `harnesses`, and `workers`. Every later change is an event with a strictly increasing `seq`;
+`seq`, `device`, `features`, `harnesses`, `workers`, and `self_worker`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
 voice comes from the admin once their link is up, or goes when the admin stops giving it.
 Reconnect with the last `epoch` and `seq`: the server replays missed events, or
@@ -119,7 +119,7 @@ Events (`type`):
   has none either and is keyed by its name.
 - `group_removed` `{id}`: a group merged into its project's, or one whose every chat moved to
   one other project's; its chats follow as `topic` events.
-- `workers` `{workers}`: the coordinator's workers changed; see [Workers](#workers).
+- `workers` `{workers}`: the coordinator's workers changed, or an icon; see [Workers](#workers).
 - `home` `{pins}`: the owner's [Home Screen pins](#home-screen-pins), the whole list, replacing
   the last.
 - `projects` `{}`: a project record changed (its name, colour, default place, or checkouts):
@@ -406,25 +406,48 @@ the client sends).
 
 ### Workers
 
-A topic carries `worker: {id, name}`, the worker its agent runs on: another worker's, or,
-for one the endpoint's own worker lists as its own (live or in its history), that worker:
-on a coordinator's app the one it is relayed through, on a worker's own app itself once
-the coordinator has said its name (`coordinator_status`'s `worker_name`). Absent for a
-chat no worker lists, and off a coordinator. A coordinator's app has the fleet's Master: its chat is `master`.
+`self_worker`, on `snapshot` and `welcome`, is the id of the worker this endpoint is: a
+worker's own app while it has a coordinator, linked or not. Absent on the coordinator's app
+and on a worker with no coordinator. A server naming `self_worker` is a worker: a client
+paired with it never falls back from it, and reads its `workers` for showing only.
+
+A topic carries `worker: {id, name}`, the worker its agent runs on. On a worker with a
+coordinator every chat names one, even while the link is down: its own chats `self_worker`
+by the name the coordinator last gave it, another worker's that worker. On the
+coordinator's app, its own chats name the worker it is relayed through. The endpoint keeps
+each chat's last `worker`, so a chat whose worker is gone from the listings, or a restart
+while the coordinator is down, still names it. Absent off a coordinator. A coordinator's app
+has the fleet's Master: its chat is `master`.
 
 On a coordinator's app, `agents projects` names every place by its worker: the worker
 it is relayed through by its name, never `host`, and its sandboxes `WORKER/SANDBOX`, as
 another worker's are. `create` and `project_set` take those names back.
 
-`workers` is `[{id, name, url?, state}]`: every worker of the server's
-[coordinator](/building/protocol/#coordinator), absent from a worker with no coordinator. `url`
-is its endpoint's `wss://…/v1`, absent for a worker with no app endpoint; `state` is
-`linked` or `unreachable`, as the coordinator's registry has it. A `workers` event
-carries the whole list again whenever it changes, as a worker links or drops off. A
-device paired with the coordinator is paired with each of them too: while the
-coordinator does not answer, a client connects to a worker's `url` (never to one
-without) with the same token, takes a snapshot there, and returns to the coordinator
-once it answers again.
+`workers` is `[{id, name, os, icon?, url?, state}]`: every worker of the server's
+[coordinator](/building/protocol/#coordinator), absent from a worker with no coordinator. `os` is
+the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`, `apple`,
+`desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, clients draw
+`apple` for `macos` and `linux` for any other. `url` is its endpoint's `wss://…/v1`, only
+on the coordinator's app, absent for a worker with no app endpoint; `state` is `linked` or
+`unreachable`, as the coordinator's registry has it. A worker's app serves the list it last
+heard from the coordinator: while its link is down, every other worker reads `unreachable`.
+A `workers` event carries the whole list again whenever it changes, as a worker links or
+drops off or its icon changes.
+
+Clients show each chat's worker at a glance by its icon, on its row and in its header, with
+the worker's name on hover (web) or long press (iOS); Settings → Workers lists each worker
+with its name, OS, and icon. `workers {request, action: "set_icon", args: {id, icon}}`
+(`icon` null for the default) replies `workers_result {request, ok, message?, reason?}`,
+from the admin's devices only (`admin_only` elsewhere); the coordinator keeps the icons. A
+worker's app passes it to the coordinator, and refuses it with `coordinator_unreachable`
+while its link is down; an icon outside the set that is not one emoji is refused with a
+message alone.
+
+A device paired with the coordinator is paired with each worker too: while the coordinator
+does not answer, a client connects to a worker's `url` (never to one without) with the same
+token, takes a snapshot there, and returns to the coordinator once it answers again. It
+keeps the coordinator's `workers` for that: a direct worker's list, which has no `url`,
+never replaces them.
 
 Each endpoint numbers its chats itself, so one conversation's topic has another `id`
 on the coordinator than on a worker. A topic's `fleet_key` names its conversation alike
@@ -438,11 +461,19 @@ swapped for another. The kit holds such a chat's messages by `fleet_key` until a
 snapshot names that key, since the hello's `known` kept them out of the snapshot. The coordinator's app keeps one
 topic per conversation as the worker it is relayed through changes.
 
-A chat is out of reach while a client is direct to one worker and its `worker` is
-another, or while the client is on the coordinator and its `worker` reads
-`unreachable`. Clients mark it unreachable, show no state for it, and take no input
-there until it can be reached again. A worker refuses a `send` for another worker's chat
-with `send_failed`, saying the chat's worker cannot be reached from there.
+A chat is out of reach, and read-only, while the client is on a worker (paired with it, or
+direct to it while the coordinator is down) and the chat's `worker` is another, or while the
+client is on the coordinator and its `worker` reads `unreachable` (the kit's
+`worker_unreachable`). Such a chat stays listed, marked unreachable with no state; it opens
+and reads, older messages load, its photos and videos play, and the owner may pin it, mute
+it, and mark it read. Clients take no input there: no composer (the kit's `unreachable_note`
+in its place), no answers to questions or approvals, and none of the menu's changing actions
+(the kit's `chat_menu`). A worker refuses each of them for another worker's chat before
+anything runs, with the message "This chat's worker can't be reached from here.": `send`
+with `send_failed` and `reason: "worker_unreachable"`, and `press`, a changing `queue`
+edit, and every changing `agents` request naming the chat (rename, delete, stop,
+interrupt, restart, keep, ephemeral, picture, model, managers, team changes, …) with an
+`error`. `mute` and `read` stay the owner's own and run.
 
 A chat of a worker that left or was removed is no longer the fleet's, and snapshots list
 it no more. A worker that joins again with its identity is the same worker, with its id
@@ -548,6 +579,7 @@ with each step's strip and an item reply's prompt.
 | `voice_provider {session, event}` | none |
 | `voice_stop {session}` | `voice {session, phase:"ended", reason:"stopped"}` |
 | `agents {request, action, args?}` | later `agents_result` |
+| `workers {request, action:"set_icon", args}` | `workers_result {request, ok, message?, reason?}` ([Workers](#workers)) |
 | `page {request, action, args}` | `page_result {request, ok, data?, message?}` |
 | `timer {request, action:"cancel", id}` | `timer_result {request, ok, message?}`, then an `edit` |
 | `get_message {topic?, id}` | `message_copy {topic?, id, message?}` |
