@@ -300,7 +300,7 @@ mod tests {
     /// installed here, a default harness it doesn't run. The rest applies,
     /// and one installed here is taken.
     #[test]
-    fn a_setting_unknown_here_is_left_out_alone() {
+    fn a_setting_unknown_here_is_left_out_alone_and_a_plugin_waits_to_install() {
         let temp = tempfile::tempdir().unwrap();
         let config = temp.path().join("config.toml");
         std::fs::write(&config, "[coordinator]\nurl = 'https://c.example'\n").unwrap();
@@ -312,7 +312,13 @@ mod tests {
         assert!(write(&config, "box", &shared, &[]).unwrap());
         let written =
             std::fs::read_to_string(vendetta_protocol::config::shared_path(&config)).unwrap();
-        assert!(!written.contains("not-installed-here"), "{written}");
+        // A plugin turned on and not installed here waits to be installed; a
+        // default harness this worker lacks is left out.
+        assert!(
+            written.contains("[plugins.not-installed-here]\nenabled = true"),
+            "{written}"
+        );
+        assert!(!written.contains("default"), "{written}");
         let loaded = vendetta_base::config::Config::load(Some(config.clone())).unwrap();
         assert_eq!(loaded.icons, vendetta_protocol::Icons::Nerd);
         // The worker's own table makes the plugin one it can take.
@@ -327,7 +333,7 @@ mod tests {
             ),
         )
         .unwrap();
-        assert!(write(&config, "box", &shared, &[]).unwrap());
+        write(&config, "box", &shared, &[]).unwrap();
         let written =
             std::fs::read_to_string(vendetta_protocol::config::shared_path(&config)).unwrap();
         assert!(

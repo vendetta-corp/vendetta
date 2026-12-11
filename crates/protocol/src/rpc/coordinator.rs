@@ -13,8 +13,9 @@ use serde::{Deserialize, Serialize};
 /// together, so there is never a second. 2: the coordinator's proxies, as
 /// pipes (`connect`) and the welcome's `proxies`. 3: one proxy target per
 /// sandbox and host, each pipe naming its `target`, and `proxy_folders`.
-/// 5: a worker's `sandboxes`, and targets named `sandbox:`.
-pub const LINK_PROTOCOL: u32 = 5;
+/// 5: a worker's `sandboxes`, and targets named `sandbox:`. 6: a worker's
+/// `plugins_state` and the coordinator's `installs`.
+pub const LINK_PROTOCOL: u32 = 6;
 
 /// A change that needs the coordinator while the link is down.
 pub const COORDINATOR_UNREACHABLE: &str = "coordinator_unreachable";
@@ -287,6 +288,88 @@ pub struct LinkHello {
     /// where rules deny them the first allowed of `offered`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master_logins: Option<MasterLogins>,
+    /// Its plugins, as `plugins_state` says them again on each change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugins_state: Option<PluginsState>,
+}
+
+// Plugins installed where they are enabled (docs/coordinator.md, "Fleet installs").
+
+/// A plugin a worker has: its name, where from (`shipped`, `index`, or a
+/// repository), and its commit.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InstalledPlugin {
+    pub name: String,
+    pub source: String,
+    pub commit: String,
+}
+
+/// Where a worker stands with a plugin its config turns on and it lacks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum InstallState {
+    /// Fetched and read; it installs once the owner confirms.
+    NeedsConfirm,
+    Installing,
+    Installed,
+    /// It can't install there, and why ("no macOS build").
+    Failed {
+        reason: String,
+    },
+}
+
+/// A plugin a worker's config turns on and it lacks: what it would install
+/// (`commit` empty when it could not read one) and where it stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WantedPlugin {
+    pub name: String,
+    pub source: String,
+    pub commit: String,
+    /// What it asks for, as the owner would confirm it.
+    pub asks: Vec<String>,
+    pub state: InstallState,
+}
+
+/// A worker's plugins, at link and whenever they change.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginsState {
+    pub installed: Vec<InstalledPlugin>,
+    pub wanted: Vec<WantedPlugin>,
+}
+
+/// One worker of a fleet install: its id and name, and where it stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FleetInstallWorker {
+    pub id: String,
+    pub name: String,
+    pub state: InstallState,
+}
+
+/// One `(plugin, source, commit)` some worker's config turns on and lacks:
+/// what it asks for, whether the owner confirmed it for every worker, and
+/// each target worker. `id` names it on the Plugins page; new asks get a new one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FleetInstall {
+    pub id: u64,
+    pub plugin: String,
+    pub source: String,
+    pub commit: String,
+    pub asks: Vec<String>,
+    pub confirmed: bool,
+    pub workers: Vec<FleetInstallWorker>,
+}
+
+/// The coordinator's `installs.json`, which every link hears whole on each change.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FleetInstalls {
+    pub version: u64,
+    pub entries: Vec<FleetInstall>,
 }
 
 /// The logins a worker's Master harness takes and may take, by source.
@@ -718,6 +801,7 @@ mod tests {
             app_url: None,
             master_harness: None,
             master_logins: None,
+            plugins_state: None,
         };
         let value = serde_json::to_value(&hello).unwrap();
         assert_eq!(value["version"], "0.9.0");

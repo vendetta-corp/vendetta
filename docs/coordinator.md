@@ -485,6 +485,23 @@ the rest applies.
 `[[placement]]` in `coordinator.toml` is enforced: a joined worker takes it instead of
 its own.
 
+## Installing plugins on every worker
+
+Turn a plugin on for every worker with a shared `enabled`, as its switch in the Settings of
+an app paired with the coordinator does, and each worker that lacks it fetches it from its
+`source` ([Plugins](plugins.md#installing-where-it-is-turned-on)) and waits for you. The
+Plugins page of the app paired with the coordinator shows one row for them, **Install notes
+on arch and mac?**, with what the plugin asks for, its source and commit, and what each
+worker will do or why it can't ("mac: can't: no macOS build"). One **Install** installs it
+on each of them, and on any worker that joins or turns it on later, without asking again:
+the coordinator pins its `source` and `commit` in the untargeted `[[shared]]`, so every
+worker installs that commit. A new commit, another source, or new asks need a new Install.
+When every worker that turns it on has it already, nothing asks.
+
+Each worker's own Plugins page shows its progress and failures, with **Retry**. Only you
+confirm, from that app: agents and plugins can't. Turning a plugin off stops it; it stays
+installed.
+
 ## When the coordinator is down
 
 Agents keep running on their workers. An app paired through the coordinator connects to

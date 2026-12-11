@@ -373,6 +373,12 @@ pub fn mark(row: &mut Value, layers: &Layers, key: &str) {
 /// coordinator's relay applies to `[[shared]]` when it matches what its app asked (`apply_flip`).
 pub const SHARED_SET: &str = "shared_set";
 
+/// The Plugins page's Install of a fleet install (`fleet:ID`), which only the
+/// coordinator's own app presses: a worker answers it `{install_confirm:
+/// args}` and installs nothing; the coordinator records the confirmation.
+pub const FLEET_INSTALL: &str = "fleet_install";
+pub const INSTALL_CONFIRM: &str = "install_confirm";
+
 /// The relayed plugin that is the coordinator's own app on a worker.
 pub const COORDINATOR_APP: &str = "coordinator-app";
 
@@ -396,15 +402,32 @@ pub fn flip(page: &str, action: &str, args: &Value) -> Option<(String, bool)> {
 /// What a worker does with the coordinator's own app's `action` on `page`:
 /// `Some` answer when the call is about the shared layer (a flip, which it
 /// hands back for the coordinator to apply, or a row action that only a
-/// worker's own Settings take), `None` to run it as any caller's.
+/// worker's own Settings take) or a fleet install's Install (handed back the
+/// same way), `None` to run it as any caller's.
 pub fn for_coordinator(page: &str, action: &str, args: &Value) -> Option<Result<Value>> {
     if action == OVERRIDE_HERE || action == RESET_TO_SHARED {
         return Some(Err(anyhow::anyhow!(
             "shared_only: the coordinator's Settings change the shared value itself"
         )));
     }
+    if page == "plugins" && action == FLEET_INSTALL {
+        return Some(Ok(json!({INSTALL_CONFIRM: args})));
+    }
     let (key, value) = flip(page, action, args)?;
     Some(Ok(json!({SHARED_SET: {"key": key, "value": value}})))
+}
+
+/// The fleet install the coordinator's own app's `ui_call` presses Install on,
+/// read from the call alone: the `ID` of its `fleet:ID` row on the Plugins page.
+pub fn expected_install(params: &Value) -> Option<u64> {
+    if params["plugin"] != "vendetta" || params["page"] != "plugins" {
+        return None;
+    }
+    params["node"]
+        .as_str()?
+        .strip_prefix("fleet:")?
+        .parse()
+        .ok()
 }
 
 /// What the coordinator's own app asks for with a `ui_call`, read from the

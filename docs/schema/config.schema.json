@@ -687,6 +687,15 @@
             },
             "type": "array"
           },
+          "commit": {
+            "default": null,
+            "description": "The commit its install is pinned to, which every worker installs: set when\nyou confirm an install for all your workers. None for Vendetta's own, built\nat the core's commit.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-shared": "yes"
+          },
           "delivers_alerts": {
             "default": false,
             "description": "Manifest: it delivers alerts, so `vendetta notify test` fails while it is\nenabled and not running.",
@@ -750,6 +759,15 @@
             "default": false,
             "description": "Manifest: it shares skills and MCP tools (a role).",
             "type": "boolean"
+          },
+          "source": {
+            "default": null,
+            "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-shared": "yes"
           }
         },
         "type": "object",
@@ -985,6 +1003,15 @@
               "description": "The private `wss://` URL your devices connect to, shown when pairing.",
               "type": "string"
             },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
+            },
             "voice": {
               "additionalProperties": false,
               "description": "Voice notes' longest, and the services that hold voice calls.",
@@ -1083,6 +1110,15 @@
               "default": true,
               "description": "Run the plugin.",
               "type": "boolean",
+              "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
               "x-shared": "yes"
             },
             "sources": {
@@ -1215,6 +1251,15 @@
               "type": "boolean",
               "x-shared": "yes"
             },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
+            },
             "upstream": {
               "default": "https://api.anthropic.com",
               "description": "The Claude API's address; `http://` only to loopback, for tests.",
@@ -1247,6 +1292,15 @@
               "description": "Run the plugin.",
               "type": "boolean",
               "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -1271,6 +1325,15 @@
               "default": true,
               "description": "Run the plugin.",
               "type": "boolean",
+              "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
               "x-shared": "yes"
             }
           },
@@ -1442,6 +1505,15 @@
                 }
               },
               "type": "object"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -1466,6 +1538,15 @@
               "default": true,
               "description": "Run the plugin.",
               "type": "boolean",
+              "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
               "x-shared": "yes"
             }
           },
@@ -1573,6 +1654,15 @@
               "default": true,
               "description": "Secret requests' approval cards show here; the apps' policy can turn\nthem off too.",
               "type": "boolean",
+              "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
               "x-shared": "yes"
             },
             "token": {
@@ -1773,6 +1863,15 @@
                 "type": "object"
               },
               "type": "array"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -1887,6 +1986,15 @@
               },
               "description": "The git hosts served, each under its lowercase host name\n(`[plugins.git-proxy.hosts.\"github.com\"]`); none by default.",
               "type": "object"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -1945,6 +2053,15 @@
                 "null"
               ]
             },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
+            },
             "web": {
               "default": null,
               "description": "For tests only: a stand-in for the GitHub website, on loopback.",
@@ -1977,6 +2094,15 @@
               "description": "Run the plugin.",
               "type": "boolean",
               "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -2001,6 +2127,15 @@
               "default": true,
               "description": "Run the plugin.",
               "type": "boolean",
+              "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
               "x-shared": "yes"
             }
           },
@@ -2027,6 +2162,15 @@
               "description": "Run the plugin.",
               "type": "boolean",
               "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -2052,6 +2196,15 @@
               "description": "Run the plugin.",
               "type": "boolean",
               "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -2076,6 +2229,15 @@
               "default": true,
               "description": "Run the plugin.",
               "type": "boolean",
+              "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
               "x-shared": "yes"
             }
           },
@@ -2338,6 +2500,15 @@
               },
               "type": "array"
             },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
+            },
             "width_px": {
               "default": 380,
               "description": "The column's width in pixels, 200 to 1200.",
@@ -2421,6 +2592,15 @@
               "minimum": 0,
               "type": "integer"
             },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
+            },
             "width_px": {
               "default": 640,
               "description": "The panel's width in pixels, 160 to 1600.",
@@ -2458,6 +2638,15 @@
               "default": true,
               "description": "Run the plugin.",
               "type": "boolean",
+              "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
               "x-shared": "yes"
             },
             "token": {
@@ -2561,6 +2750,15 @@
               "type": "integer",
               "x-shared": "yes"
             },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
+            },
             "vault": {
               "default": null,
               "description": "Your Personal Hub vault's folder, an absolute path. Required.",
@@ -2589,6 +2787,15 @@
               "default": true,
               "description": "Run the plugin.",
               "type": "boolean",
+              "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
               "x-shared": "yes"
             }
           },
@@ -2637,6 +2844,15 @@
                 "string",
                 "null"
               ]
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -2661,6 +2877,15 @@
               "default": true,
               "description": "Run the plugin.",
               "type": "boolean",
+              "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
               "x-shared": "yes"
             }
           },
@@ -2713,6 +2938,15 @@
               "default": "30%",
               "description": "Past this the kernel kills processes in the agent's scope: bytes with K,\nM, G or T, a percentage of the host's memory, or \"infinity\".",
               "type": "string"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
             },
             "tasks_max": {
               "default": 4096,
@@ -2784,6 +3018,15 @@
               ],
               "default": "auto",
               "description": "The desktop that holds the keys: `hyprland` or `macos`; `auto` picks this\nsystem's."
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -2940,6 +3183,15 @@
                 }
               ],
               "description": "The voice that reads replies aloud."
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
             },
             "transcription": {
               "anyOf": [
@@ -3311,6 +3563,15 @@
               },
               "type": "array"
             },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
+            },
             "tailscale": {
               "default": [
                 "tailscale"
@@ -3415,6 +3676,15 @@
               "default": true,
               "description": "Secret requests' approval cards show here; the apps' policy can turn\nthem off too.",
               "type": "boolean",
+              "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
               "x-shared": "yes"
             },
             "token": {
@@ -3588,6 +3858,15 @@
               },
               "type": "array"
             },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
+            },
             "tab_labels": {
               "default": false,
               "description": "Title tabs after the agents running in them.",
@@ -3683,6 +3962,15 @@
                 "null"
               ]
             },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
+            },
             "tab_label_width": {
               "default": 42,
               "description": "The longest title in a label, in columns.",
@@ -3770,6 +4058,15 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
             },
             "upstreams": {
               "additionalProperties": {
@@ -3935,6 +4232,15 @@
                 "null"
               ],
               "x-shared": "yes"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
             }
           },
           "type": "object",
@@ -4013,6 +4319,15 @@
                 "string",
                 "null"
               ]
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
             },
             "token": {
               "anyOf": [
@@ -4221,6 +4536,15 @@
               "default": "127.0.0.1:8787",
               "description": "The loopback address and port the hooks are served on; expose it with\n`tailscale serve` or Funnel.",
               "type": "string"
+            },
+            "source": {
+              "default": null,
+              "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-shared": "yes"
             }
           },
           "type": "object",

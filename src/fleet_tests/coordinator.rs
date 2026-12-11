@@ -591,6 +591,7 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
             app_url: None,
             master_harness: None,
             master_logins: None,
+            plugins_state: None,
         }),
         WAIT,
     );

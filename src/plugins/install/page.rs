@@ -90,6 +90,10 @@ pub struct Input {
     pub index_location: String,
     /// The config's layers, for where each switch's value comes from.
     pub layers: vendetta_base::settings::shared::Layers,
+    /// Plugins the config turns on that this worker lacks (`auto`).
+    pub wanted: Vec<super::auto::WantView>,
+    /// The coordinator's installs waiting for the owner or still going.
+    pub fleet: Vec<vendetta_protocol::rpc::coordinator::FleetInstall>,
 }
 
 /// The page was opened: read the index again once it is old.
@@ -179,6 +183,8 @@ pub fn published() -> Option<(Value, (String, Value))> {
         index,
         index_location: super::index::location(),
         layers: vendetta_base::settings::shared::Layers::read(&config).unwrap_or_default(),
+        wanted: super::auto::views(),
+        fleet: super::auto::fleet(),
     };
     Some((contribution(), (PAGE.to_owned(), page(&input))))
 }
@@ -224,9 +230,24 @@ pub fn page(input: &Input) -> Value {
         "header".into(),
         json!({"kind": "header", "title": "Plugins", "subtitle": subtitle}),
     )];
+    // For every worker: the coordinator's installs.
+    if !input.fleet.is_empty() {
+        let rows: Vec<String> = input
+            .fleet
+            .iter()
+            .map(|entry| add(format!("fleet:{}", entry.id), fleet_row(entry)))
+            .collect();
+        top.push(add(
+            "fleet".into(),
+            json!({"kind": "section", "title": "For all your workers", "children": rows}),
+        ));
+    }
     // Waiting for the owner.
-    if !input.jobs.is_empty() {
+    if !input.jobs.is_empty() || !input.wanted.is_empty() {
         let mut rows = Vec::new();
+        for want in &input.wanted {
+            rows.push(add(format!("want:{}", want.name), want_row(want)));
+        }
         for job in &input.jobs {
             let (status, tone) = match job.state {
                 "fetching" => ("Fetching", "muted"),
@@ -414,6 +435,110 @@ pub fn page(input: &Input) -> Value {
     json!({"page": PAGE, "version": 1, "title": "Plugins", "root": "root", "nodes": nodes})
 }
 
+/// What one worker of a fleet install will do, in a few words.
+fn worker_does(state: &vendetta_protocol::rpc::coordinator::InstallState) -> String {
+    use vendetta_protocol::rpc::coordinator::InstallState;
+    match state {
+        InstallState::NeedsConfirm => "installs it".into(),
+        InstallState::Installing => "installing".into(),
+        InstallState::Installed => "installed".into(),
+        InstallState::Failed { reason } => format!("can't: {reason}"),
+    }
+}
+
+/// A fleet install's row: each target worker and what it will do, and, while
+/// the owner has not confirmed it, Install for every worker, now and later.
+fn fleet_row(entry: &vendetta_protocol::rpc::coordinator::FleetInstall) -> Value {
+    use vendetta_protocol::rpc::coordinator::InstallState;
+    let workers: Vec<String> = entry
+        .workers
+        .iter()
+        .map(|worker| format!("{}: {}", worker.name, worker_does(&worker.state)))
+        .collect();
+    let failed = entry
+        .workers
+        .iter()
+        .filter(|worker| matches!(worker.state, InstallState::Failed { .. }))
+        .count();
+    let (status, tone) = if !entry.confirmed && !entry.commit.is_empty() {
+        ("Waiting for you", "ask")
+    } else if failed > 0 {
+        ("Failed", "alarm")
+    } else {
+        ("Installing", "muted")
+    };
+    let mut row = json!({"kind": "toggle_row", "title": clip(&entry.plugin, 120),
+        "status": status, "tone": tone, "detail": clip(&workers.join(" · "), 600)});
+    if status == "Waiting for you" {
+        let names: Vec<&str> = entry
+            .workers
+            .iter()
+            .filter(|worker| !matches!(worker.state, InstallState::Installed))
+            .map(|worker| worker.name.as_str())
+            .collect();
+        let on = json!({"action": "fleet_install", "args": {"id": entry.id,
+            "plugin": entry.plugin, "source": entry.source, "commit": entry.commit}});
+        let at = if entry.source == super::auto::SHIPPED {
+            format!("Built with Vendetta at {}", short(&entry.commit))
+        } else {
+            format!("From {} at {}", entry.source, short(&entry.commit))
+        };
+        row["actions"] = json!([{"label": "Install", "on": on,
+            "ask": {"title": clip(&format!("Install {} on {}?", entry.plugin, and_list(&names)), 120),
+                    "text": format!("It asks for: {}", asks_line(&entry.asks)),
+                    "note": clip(&format!("{at}. {}. Workers that turn it on later install it too.",
+                                          workers.join("; ")), 600),
+                    "choices": [{"label": "Install", "style": "primary", "on": on}]}}]);
+    }
+    row
+}
+
+/// `a`, `a and b`, `a, b, and c`.
+fn and_list(names: &[&str]) -> String {
+    match names {
+        [] => "your workers".into(),
+        [one] => (*one).to_owned(),
+        [first, second] => format!("{first} and {second}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+    }
+}
+
+/// A plugin the config turns on and this worker lacks: being read, waiting
+/// for the owner (Install), installing, or failed (Retry).
+fn want_row(want: &super::auto::WantView) -> Value {
+    let (status, tone) = match want.state {
+        "reading" => ("Fetching", "muted"),
+        "ready" => ("Waiting for you", "ask"),
+        "installing" => ("Installing", "muted"),
+        _ => ("Failed", "alarm"),
+    };
+    let detail = match &want.error {
+        Some(error) => error.clone(),
+        None if want.asks.is_empty() => want.source.clone(),
+        None => want.asks.join(" · "),
+    };
+    let mut row = json!({"kind": "toggle_row", "title": clip(&want.name, 120),
+        "status": status, "tone": tone, "detail": clip(&detail, 600)});
+    match want.state {
+        "ready" => {
+            let on = json!({"action": "install_wanted",
+                "args": {"name": want.name, "commit": want.commit}});
+            row["actions"] = json!([{"label": "Install", "on": on,
+                "ask": {"title": clip(&format!("Install {}?", want.name), 120),
+                        "text": format!("It asks for: {}", asks_line(&want.asks)),
+                        "note": clip(&format!("From {} at {}. Your config turns it on.",
+                                              want.source, short(&want.commit)), 400),
+                        "choices": [{"label": "Install", "style": "primary", "on": on}]}}]);
+        }
+        "failed" => {
+            row["actions"] = json!([{"label": "Retry",
+                "on": {"action": "retry", "args": {"name": want.name}}}]);
+        }
+        _ => {}
+    }
+    row
+}
+
 fn next_id() -> u64 {
     let mut next = NEXT.lock().unwrap();
     let id = *next;
@@ -580,6 +705,20 @@ pub fn act(action: &str, args: &Value, fields: &Value) -> Result<Value> {
                 )?;
             Ok(json!({"notice": format!("Installing {name}")}))
         }
+        "install_wanted" => {
+            let name = text_arg(args, "name")?;
+            super::auto::confirm_here(name, text_arg(args, "commit")?)?;
+            Ok(json!({"notice": format!("Installing {name}")}))
+        }
+        "retry" => {
+            let name = text_arg(args, "name")?;
+            super::auto::retry(name)?;
+            Ok(json!({"notice": format!("Fetching {name} again")}))
+        }
+        // The coordinator's app confirms these (`settings::edit::for_coordinator`).
+        "fleet_install" => bail!(
+            "fleet_only: confirm it in the app paired with your coordinator, for every worker"
+        ),
         "discard" => {
             let id = args["job"].as_u64().context("ui_invalid: job")?;
             let mut jobs = JOBS.lock().unwrap();
@@ -705,6 +844,8 @@ mod tests {
             ])),
             index_location: "https://vendetta.sh/plugins.json".into(),
             layers: Default::default(),
+            wanted: Vec::new(),
+            fleet: Vec::new(),
         };
         let page = page(&input);
         // The kit takes it as the worker publishes it.
@@ -751,6 +892,8 @@ mod tests {
             index: Some(Err("offline".into())),
             index_location: "x".into(),
             layers: Default::default(),
+            wanted: Vec::new(),
+            fleet: Vec::new(),
         });
         vendetta_plugins::ui::set_page(u64::MAX - 8, "plugins-page-test-2", &page)
             .expect("the page passes");
@@ -788,6 +931,8 @@ mod tests {
             index: Some(Ok(Vec::new())),
             index_location: "index".into(),
             layers: Default::default(),
+            wanted: Vec::new(),
+            fleet: Vec::new(),
         });
         let node = |key: &str| page["nodes"][key].clone();
         assert_eq!(node("own")["title"], "Vendetta's own");
@@ -812,6 +957,83 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("no checkout")
+        );
+    }
+
+    #[test]
+    fn fleet_installs_and_plugins_the_config_turns_on_wait_for_the_owner() {
+        use vendetta_protocol::rpc::coordinator::{FleetInstall, FleetInstallWorker, InstallState};
+        let worker = |name: &str, state: InstallState| FleetInstallWorker {
+            id: format!("{name}-id"),
+            name: name.into(),
+            state,
+        };
+        let want =
+            |name: &str, state: &'static str, error: Option<&str>| super::super::auto::WantView {
+                name: name.into(),
+                source: "me/notes".into(),
+                commit: "c".repeat(40),
+                asks: vec!["Runs `./notes` as you".into()],
+                state,
+                error: error.map(str::to_owned),
+            };
+        let page = page(&Input {
+            own: Vec::new(),
+            installed: Vec::new(),
+            jobs: Vec::new(),
+            index: Some(Ok(Vec::new())),
+            index_location: "index".into(),
+            layers: Default::default(),
+            wanted: vec![
+                want("notes", "ready", None),
+                want("pager", "failed", Some("no macOS build")),
+            ],
+            fleet: vec![FleetInstall {
+                id: 4,
+                plugin: "notes".into(),
+                source: "me/notes".into(),
+                commit: "c".repeat(40),
+                asks: vec!["Runs `./notes` as you".into()],
+                confirmed: false,
+                workers: vec![
+                    worker("arch", InstallState::NeedsConfirm),
+                    worker(
+                        "mac",
+                        InstallState::Failed {
+                            reason: "no macOS build".into(),
+                        },
+                    ),
+                ],
+            }],
+        });
+        vendetta_plugins::ui::set_page(u64::MAX - 9, "plugins-page-test-3", &page)
+            .expect("the page passes");
+        let node = |key: &str| page["nodes"][key].clone();
+        let fleet = node("fleet:4");
+        assert_eq!(fleet["status"], "Waiting for you");
+        assert_eq!(
+            fleet["detail"],
+            "arch: installs it · mac: can't: no macOS build"
+        );
+        let install = &fleet["actions"][0];
+        assert_eq!(install["on"]["action"], "fleet_install");
+        assert_eq!(install["on"]["args"]["id"], 4);
+        assert_eq!(install["ask"]["title"], "Install notes on arch and mac?");
+        assert!(
+            install["ask"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Runs `./notes`")
+        );
+        assert_eq!(
+            node("want:notes")["actions"][0]["on"]["action"],
+            "install_wanted"
+        );
+        assert_eq!(node("want:pager")["status"], "Failed");
+        assert_eq!(node("want:pager")["actions"][0]["on"]["action"], "retry");
+        assert_eq!(
+            node("root")["children"],
+            json!(["header", "fleet", "jobs", "installed", "index"])
         );
     }
 }

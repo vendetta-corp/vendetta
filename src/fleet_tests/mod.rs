@@ -530,6 +530,7 @@ impl StandIn {
                 app_url: None,
                 master_harness: None,
                 master_logins: None,
+                plugins_state: None,
             })),
         )
         .unwrap();

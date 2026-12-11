@@ -443,6 +443,17 @@ pub struct Plugin {
     /// Run the plugin.
     #[serde(default = "enabled")]
     pub enabled: bool,
+    /// Where it is installed from where it is enabled and missing: `"shipped"`
+    /// (built with Vendetta, the default for Vendetta's own), `"index"` (the
+    /// plugin index's entry of its name, the default for any other), or a
+    /// repository as `vendetta plugin install` takes it.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// The commit its install is pinned to, which every worker installs: set when
+    /// you confirm an install for all your workers. None for Vendetta's own, built
+    /// at the core's commit.
+    #[serde(default)]
+    pub commit: Option<String>,
     /// Manifest, for a plugin Vendetta does not ship: it works on this host's
     /// terminals or desktop, or serves you alone; a person's Vendetta refuses it.
     #[serde(default)]
@@ -723,9 +734,14 @@ fn enabled_where(
 /// Whether plugin `name` can run: a plugin Vendetta ships runs only when its
 /// binary is installed beside this one (`exists`), and one that is not (a group
 /// left out at install, or a sandbox's image) is skipped, said once in the log.
+/// Any other runs once installed, which gives it its `command`; until then the
+/// install waits for the owner (docs/plugins.md, "Installing where enabled").
 fn installed(name: &str, plugin: &Plugin, exists: impl Fn(&Path) -> bool) -> bool {
-    if plugin.command.is_some() || shipped_manifest(name).is_none() {
+    if plugin.command.is_some() {
         return true;
+    }
+    if shipped_manifest(name).is_none() {
+        return false;
     }
     let Ok(binary) = sibling(&format!("vendetta-{name}")) else {
         return false;
@@ -771,6 +787,8 @@ fn implicit() -> Plugin {
     Plugin {
         command: None,
         enabled: true,
+        source: None,
+        commit: None,
         host_only: false,
         delivers_alerts: false,
         exposes: false,
@@ -895,12 +913,6 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
             );
         }
         let shipped = shipped_manifest(name).is_some();
-        if plugin.enabled {
-            ensure!(
-                plugin.command.is_some() || shipped,
-                "plugins.{name}.command is required for a plugin Vendetta does not ship"
-            );
-        }
         ensure!(
             !shipped || plugin.commands.is_empty(),
             "plugins.{name}.commands: Vendetta declares its own plugins' commands"
@@ -1708,12 +1720,15 @@ mod tests {
     }
 
     #[test]
-    fn enabled_plugins_need_a_command_and_the_tmux_socket_must_be_absolute() {
+    fn an_uninstalled_plugin_waits_and_the_tmux_socket_must_be_absolute() {
         load("[plugins.app]\n").unwrap();
         assert!(load("[plugins.terminal-tmux]\nsocket = 'relative'\n[plugins.app]\n").is_err());
-        assert!(
-            load("[plugins.terminal-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\n").is_err()
-        );
+        // On with no command: not installed yet, so it does not run.
+        let waiting = load(
+            "[plugins.terminal-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\nsource = 'me/unknown'\n",
+        )
+        .unwrap();
+        assert!(!enabled_plugins(&waiting).any(|(name, _)| name == "unknown"));
         assert!(
             load(
                 "[plugins.terminal-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\ncommand = []\n"

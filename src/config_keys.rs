@@ -179,7 +179,7 @@ fn schema<T: schemars::JsonSchema>() -> Value {
 
 /// `[plugins.NAME]` of each plugin Vendetta ships, from its
 /// `docs/schema/plugins/NAME.schema.json` (each plugin's `settings_schema_is_current`
-/// writes it): the worker's `command` and `enabled`, then the plugin's own keys, and no
+/// writes it): the worker's `command`, `enabled`, and `source`, then the plugin's own keys, and no
 /// other. A plugin Vendetta does not ship takes the manifest keys and its own.
 #[cfg(test)]
 fn with_plugins(mut config: Value) -> Value {
@@ -199,7 +199,7 @@ fn with_plugins(mut config: Value) -> Value {
             "{name}: a plugin's settings schema holds no $defs"
         );
         let mut properties = serde_json::Map::new();
-        for key in ["command", "enabled"] {
+        for key in ["command", "enabled", "source"] {
             properties.insert(key.into(), any["properties"][key].clone());
         }
         for (key, value) in own["properties"].as_object().into_iter().flatten() {

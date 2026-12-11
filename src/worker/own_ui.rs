@@ -55,6 +55,8 @@ pub(crate) fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync
         .name("connections".into())
         .spawn(move || {
             loop {
+                // Plugins the config turns on and this worker lacks.
+                crate::plugins::install::auto::reconcile();
                 republished(&publish);
                 std::thread::sleep(TICK);
             }

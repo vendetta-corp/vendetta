@@ -57,6 +57,13 @@ These rules are the owner's (2026-11-28): change them only when asked.
   or schedule names, and a record a sandbox of its own took over (`registry::taken_over`)
   unless trust, a schedule, or a declared agent the sandbox's project lacks names it.
 
+- `coordinator::installs`: `installs.json` (docs/coordinator.md, "Installing plugins on
+  every worker"): per `(plugin, source, commit)` and its asks, whether the owner confirmed it,
+  and each target's state, from the workers' `plugins_state` (hello, then each change);
+  a worker that could not read a commit stands in each entry of its plugin and source. An
+  unconfirmed entry goes once every target has it; a confirmed one stays for later workers
+  until a newer confirmed one replaces it and none waits on it. Links get `installs` on each
+  version; `src/plugins/install/auto.rs` is the worker's side.
 - Shared settings (`docs/coordinator.md`, "Shared settings"): `coordinator::settings`
   holds `[[shared]]` and `[[placement]]` with a version, reread each main-loop pass
   (an invalid file keeps the last); links get `shared_settings` on each version.

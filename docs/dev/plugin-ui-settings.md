@@ -86,7 +86,11 @@ Plugins (`plugins`, advanced mode, `src/plugins/install/page.rs`): installed plu
 an on/off switch (its `ask` lists what the plugin asks for before it turns on), Update, and
 Remove; what waits for the owner (fetching, then Install or Update with what it asks for,
 new lines marked, pinned to the commit shown); and the public index's plugins with Review.
-Install from a repository is a button whose ask takes the source.
+Install from a repository is a button whose ask takes the source. Plugins the config turns
+on that this worker lacks (`want:NAME`): fetching, Waiting for you with Install, installing,
+or failed with Retry. On a joined worker, "For all your workers" (`fleet:ID`): each fleet
+install not yet everywhere, its targets and what each will do, and while unconfirmed its
+Install for every worker, which only the coordinator's own app records.
 
 Workflows (`workflows`, advanced mode, `workflows::page`): what waits for the owner
 first, a section per review with its whole text (or an update's changes) in `mono` text

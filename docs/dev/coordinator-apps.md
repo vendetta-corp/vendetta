@@ -81,6 +81,12 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
   answers `{shared_set: {key, value}}` and applies nothing; the relay writes the key it
   read, with the answer's boolean, to `coordinator.toml`'s untargeted `[[shared]]` only
   when the answer is for that key (`apply_flip`). A worker approves; it never names the key.
+- Fleet installs: the relay reads the entry from its app's `ui_call` alone (`fleet:ID`,
+  `settings::edit::expected_install`). The relay worker, after `require_admin` and
+  `require_owner_decision`, answers `{install_confirm: args}` and installs nothing; the relay
+  records the confirmation only when the answer names that entry as `installs.json` holds it
+  (`installs::confirm`), then pins its `source` and `commit` in the untargeted `[[shared]]`.
+  The same row pressed on a worker's own app is refused `fleet_only`.
 - No loops: a relayed channel sees the fleet; the coordinator's routing channels
   (`coordinator` in `serve_as`) see only the worker's own, and never relay.
 - Failover: when the relayed worker's link ends, the plugin's connection ends and it

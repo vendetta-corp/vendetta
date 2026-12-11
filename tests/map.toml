@@ -2579,3 +2579,10 @@ tier = "deploy"
 paths = ["crates/base/src/settings/shared.rs", "crates/base/src/settings/edit.rs", "crates/base/src/settings/coordinator_file.rs", "crates/protocol/src/config.rs", "crates/coordinator/src/coordinator/settings.rs", "crates/coordinator/src/coordinator/serve.rs", "src/worker/shared_settings.rs", "src/worker/coordinator.rs", "src/worker/config_reload.rs", "src/worker/config_show.rs", "crates/base/src/link/wire.rs", "crates/protocol/src/shared_keys.rs", "crates/protocol/src/plugin_shared_keys.rs", "tests/coordinator_shared_settings.py"]
 before = ["itest"]
 note = "An owned coordinator and two owned workers: the untargeted [[shared]] reaches both workers' shared.toml and config show marks it coordinator; an os entry for Linux applies and one for macOS does not, a worker entry B alone; A's config.toml overrides a shared value; a key removed from coordinator.toml leaves both; with the coordinator down each keeps shared.toml; leaving deletes it. Plugin keys: a shipped plugin's declared key reaches both, an installed plugin's only A (where installed) and only as declared; a never-list key is refused by config check."
+
+[[test]]
+run = "python3 tests/plugin_fleet_install.py"
+tier = "deploy"
+paths = ["src/plugins/install/**", "crates/coordinator/src/coordinator/installs.rs", "crates/coordinator/src/coordinator/plugins.rs", "crates/coordinator/src/coordinator/serve.rs", "src/worker/coordinator.rs", "crates/base/src/link/wire.rs", "crates/base/src/settings/edit.rs", "crates/base/src/install/**", "crates/protocol/src/rpc/coordinator.rs", "crates/plugins/src/lib.rs", "tests/plugin_fleet_install.py"]
+before = ["itest"]
+note = "An owned coordinator with its app and four owned workers: a shared enable of a local repository's plugin waits on A and B, one fleet entry for both and none for a plugin both have; one Install in the coordinator's app installs and runs it on both and pins its commit; C, joining later, installs it with no new confirmation; D, pinned to a missing commit, reports it failed with why."
