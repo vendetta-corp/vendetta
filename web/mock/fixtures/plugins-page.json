@@ -1,0 +1,391 @@
+{
+  "nodes": {
+    "fleet": {
+      "children": [
+        "fleet:4",
+        "fleet:5"
+      ],
+      "kind": "section",
+      "title": "For all your workers"
+    },
+    "fleet:4": {
+      "actions": [
+        {
+          "ask": {
+            "choices": [
+              {
+                "label": "Install",
+                "on": {
+                  "action": "fleet_install",
+                  "args": {
+                    "commit": "cccccccccccccccccccccccccccccccccccccccc",
+                    "id": 4,
+                    "plugin": "alert-log",
+                    "source": "me/alert-log"
+                  }
+                },
+                "style": "primary"
+              }
+            ],
+            "note": "From me/alert-log at cccccccccccc. a: installs it; b: installs it; mac: can't: no macOS build. Workers that turn it on later install it too.",
+            "text": "It asks for: Runs `./alert-log` as you; Serves: alerts",
+            "title": "Install alert-log on a, b, and mac?"
+          },
+          "label": "Install",
+          "on": {
+            "action": "fleet_install",
+            "args": {
+              "commit": "cccccccccccccccccccccccccccccccccccccccc",
+              "id": 4,
+              "plugin": "alert-log",
+              "source": "me/alert-log"
+            }
+          }
+        }
+      ],
+      "detail": "a: installs it · b: installs it · mac: can't: no macOS build",
+      "kind": "toggle_row",
+      "status": "Waiting for you",
+      "title": "alert-log",
+      "tone": "ask"
+    },
+    "fleet:5": {
+      "detail": "a: installed · b: installing",
+      "kind": "toggle_row",
+      "status": "Installing",
+      "title": "radio",
+      "tone": "muted"
+    },
+    "header": {
+      "kind": "header",
+      "subtitle": "2 installed, 1 on",
+      "title": "Plugins"
+    },
+    "index": {
+      "children": [
+        "index:notes",
+        "index:note"
+      ],
+      "kind": "section",
+      "title": "Available"
+    },
+    "index:note": {
+      "kind": "text",
+      "style": "caption",
+      "text": "From https://vendetta.sh/plugins.json. Plugins run as you: install only those you trust."
+    },
+    "index:notes": {
+      "detail": "Your notes",
+      "kind": "toggle_row",
+      "status": "Installed",
+      "title": "notes",
+      "tone": "ok"
+    },
+    "installed": {
+      "children": [
+        "installed:notes",
+        "installed:pager",
+        "installed:add"
+      ],
+      "kind": "section",
+      "title": "Installed"
+    },
+    "installed:add": {
+      "ask": {
+        "choices": [
+          {
+            "label": "Fetch",
+            "on": {
+              "action": "review",
+              "args": {}
+            },
+            "style": "primary"
+          }
+        ],
+        "fields": [
+          {
+            "id": "source",
+            "label": "Repository",
+            "placeholder": "owner/repo or git.example.com/owner/repo"
+          }
+        ],
+        "text": "Vendetta fetches it and shows what it asks for before anything runs.",
+        "title": "Install from a repository"
+      },
+      "icon": "plus",
+      "kind": "button",
+      "label": "Install from a repository",
+      "on": {
+        "action": "review",
+        "args": {}
+      },
+      "style": "secondary"
+    },
+    "installed:notes": {
+      "actions": [
+        {
+          "label": "Update",
+          "on": {
+            "action": "update",
+            "args": {
+              "name": "notes"
+            }
+          }
+        },
+        {
+          "ask": {
+            "choices": [
+              {
+                "label": "Remove",
+                "on": {
+                  "action": "remove",
+                  "args": {
+                    "name": "notes"
+                  }
+                },
+                "style": "destructive"
+              }
+            ],
+            "text": "Its table leaves your config and its folder is deleted.",
+            "title": "Remove notes?"
+          },
+          "label": "Remove",
+          "on": {
+            "action": "remove",
+            "args": {
+              "name": "notes"
+            }
+          }
+        },
+        {
+          "icon": {
+            "symbol": "pin"
+          },
+          "label": "Override here",
+          "on": {
+            "action": "override_here",
+            "args": {
+              "key": "plugins.notes.enabled"
+            }
+          }
+        }
+      ],
+      "detail": "1.0 · me/notes at aaaaaaaaaaaa · Your notes",
+      "kind": "toggle_row",
+      "on": {
+        "action": "enable",
+        "args": {
+          "name": "notes",
+          "on": false
+        }
+      },
+      "source": "coordinator",
+      "title": "notes",
+      "value": true
+    },
+    "installed:pager": {
+      "actions": [
+        {
+          "label": "Update",
+          "on": {
+            "action": "update",
+            "args": {
+              "name": "pager"
+            }
+          }
+        },
+        {
+          "ask": {
+            "choices": [
+              {
+                "label": "Remove",
+                "on": {
+                  "action": "remove",
+                  "args": {
+                    "name": "pager"
+                  }
+                },
+                "style": "destructive"
+              }
+            ],
+            "text": "Its table leaves your config and its folder is deleted.",
+            "title": "Remove pager?"
+          },
+          "label": "Remove",
+          "on": {
+            "action": "remove",
+            "args": {
+              "name": "pager"
+            }
+          }
+        },
+        {
+          "icon": {
+            "symbol": "undo"
+          },
+          "label": "Reset to shared",
+          "on": {
+            "action": "reset_to_shared",
+            "args": {
+              "key": "plugins.pager.enabled"
+            }
+          }
+        }
+      ],
+      "ask": {
+        "choices": [
+          {
+            "label": "Turn on",
+            "on": {
+              "action": "enable",
+              "args": {
+                "name": "pager",
+                "on": true
+              }
+            },
+            "style": "primary"
+          }
+        ],
+        "text": "It runs as you, with: Runs `./notes` as you; Serves: notes",
+        "title": "Turn on pager?"
+      },
+      "detail": "1.0 · me/pager at aaaaaaaaaaaa · Pages you",
+      "kind": "toggle_row",
+      "on": {
+        "action": "enable",
+        "args": {
+          "name": "pager",
+          "on": true
+        }
+      },
+      "source": "here",
+      "title": "pager",
+      "value": false
+    },
+    "job:3": {
+      "actions": [
+        {
+          "ask": {
+            "choices": [
+              {
+                "label": "Install",
+                "on": {
+                  "action": "install",
+                  "args": {
+                    "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "job": 3
+                  }
+                },
+                "style": "primary"
+              }
+            ],
+            "note": "From me/digest at bbbbbbbbbbbb. It stays off until you turn it on.",
+            "text": "It asks for: Runs `./digest` as you",
+            "title": "Install digest 0.2?"
+          },
+          "label": "Install",
+          "on": {
+            "action": "install",
+            "args": {
+              "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "job": 3
+            }
+          }
+        },
+        {
+          "label": "Discard",
+          "on": {
+            "action": "discard",
+            "args": {
+              "job": 3
+            }
+          }
+        }
+      ],
+      "detail": "Runs `./digest` as you",
+      "kind": "toggle_row",
+      "status": "Waiting for you",
+      "title": "digest 0.2",
+      "tone": "ask"
+    },
+    "jobs": {
+      "children": [
+        "want:alert-log",
+        "want:radio",
+        "job:3"
+      ],
+      "kind": "section",
+      "title": "To confirm"
+    },
+    "root": {
+      "axis": "column",
+      "children": [
+        "header",
+        "fleet",
+        "jobs",
+        "installed",
+        "index"
+      ],
+      "kind": "stack"
+    },
+    "want:alert-log": {
+      "actions": [
+        {
+          "ask": {
+            "choices": [
+              {
+                "label": "Install",
+                "on": {
+                  "action": "install_wanted",
+                  "args": {
+                    "commit": "cccccccccccccccccccccccccccccccccccccccc",
+                    "name": "alert-log"
+                  }
+                },
+                "style": "primary"
+              }
+            ],
+            "note": "From me/alert-log at cccccccccccc. Your config turns it on.",
+            "text": "It asks for: Runs `./alert-log` as you",
+            "title": "Install alert-log?"
+          },
+          "label": "Install",
+          "on": {
+            "action": "install_wanted",
+            "args": {
+              "commit": "cccccccccccccccccccccccccccccccccccccccc",
+              "name": "alert-log"
+            }
+          }
+        }
+      ],
+      "detail": "Runs `./alert-log` as you",
+      "kind": "toggle_row",
+      "status": "Waiting for you",
+      "title": "alert-log",
+      "tone": "ask"
+    },
+    "want:radio": {
+      "actions": [
+        {
+          "label": "Retry",
+          "on": {
+            "action": "retry",
+            "args": {
+              "name": "radio"
+            }
+          }
+        }
+      ],
+      "detail": "mac: no macOS build",
+      "kind": "toggle_row",
+      "status": "Failed",
+      "title": "radio",
+      "tone": "alarm"
+    }
+  },
+  "page": "plugins",
+  "root": "root",
+  "title": "Plugins",
+  "version": 1
+}
