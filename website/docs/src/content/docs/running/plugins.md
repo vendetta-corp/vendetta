@@ -626,3 +626,23 @@ asks for before anything is built. Only you decide there: a plugin an agent adds
 
 A plugin runs on your host as you, unsandboxed, with your permissions, and its build runs as you too.
 Install only those you trust.
+
+### Installing where it is turned on
+
+A plugin your config turns on (`enabled = true`, your own or [shared](/running/coordinator/#installing-plugins-on-every-worker))
+that this host lacks is installed from its `source`:
+
+```toml
+[plugins.notes]
+enabled = true
+source = "me/notes"   # a repository, as `vendetta plugin install` takes it
+# commit = "…"        # install exactly this commit, not the newest
+```
+
+Without a `source`, a plugin comes from the [index](https://vendetta.sh/plugins)'s entry of
+its name (`"index"`), and Vendetta's own are built from the checkout Vendetta was installed
+from (`"shipped"`).
+Vendetta fetches it, builds nothing, and shows it in Settings → Plugins as **Waiting for you**
+with what it asks for; **Install** there installs it, and it starts. One it can't install on
+this host says why, with **Retry**; a change to its table tries again. Turning it off stops
+it; it stays installed until you remove it.

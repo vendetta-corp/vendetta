@@ -213,7 +213,7 @@ pub fn install(reviewed: Reviewed, config_path: &Path, quiet: bool) -> Result<Re
     {
         bail!("Your config already has [plugins.{name}]: remove it, or pick another plugin");
     }
-    let on_already = before.is_none() && enabled(&name, config_path);
+    let on_already = before.is_none() && turned_on(&name, config_path);
     if let Some(before) = &before
         && before.source.url != reviewed.source.url
     {
@@ -311,6 +311,16 @@ pub fn enabled(name: &str, config_path: &Path) -> bool {
         .map(|layers| layers.effective())
         .and_then(|table| table.get("plugins")?.get(name)?.as_table().cloned())
         .is_some_and(|table| table.get("enabled").and_then(toml::Value::as_bool) != Some(false))
+}
+
+/// Whether the config sets plugin `name`'s `enabled = true`, its own or shared:
+/// what has it installed where it is enabled (`auto`).
+pub fn turned_on(name: &str, config_path: &Path) -> bool {
+    vendetta_base::settings::shared::Layers::read(config_path)
+        .ok()
+        .map(|layers| layers.effective())
+        .and_then(|table| table.get("plugins")?.get(name)?.get("enabled")?.as_bool())
+        == Some(true)
 }
 
 /// Removes clones and downloads a run that ended left behind.
