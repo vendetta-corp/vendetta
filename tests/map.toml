@@ -1244,10 +1244,10 @@ note = "A sandbox agent's type_secret through the tools gateway: the browser's s
 
 [[test]]
 run = "python3 tests/secrets_people.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/people/src/people/secrets/**", "crates/people/src/people/peers/serve.rs", "crates/people/src/people/shared_services.rs", "crates/people/src/people/sharing/**", "crates/people/src/secrets/mod.rs", "crates/secrets/src/lib.rs", "crates/secrets/src/sight.rs", "crates/secrets/src/policy.rs", "tests/secrets_people.py", "crates/base/src/peer.rs", "crates/people/src/people/handle.rs", "src/worker/own_ui.rs"]
 before = ["itest"]
-note = "Passwords the admin shares with people, with the stand-in password manager: the admin's link methods, its audit, and a person's worker using the admin's provider."
+note = "Nightly: the link methods, sharing and both audits run in process (world::secrets_people); this keeps people add/remove and the log scan. Passwords the admin shares with people, with the stand-in password manager: the admin's link methods, its audit, and a person's worker using the admin's provider."
 
 [[test]]
 run = "python3 tests/people_cli.py"
@@ -1302,13 +1302,6 @@ paths = ["crates/people/src/people/remote_services.rs", "crates/people/src/peopl
 before = ["itest"]
 needs = "bwrap"
 note = "service_call at a sandbox: remote methods only, as host, uncertain on a link drop, never resent."
-
-[[test]]
-run = "python3 tests/remote_services_people.py"
-tier = "deploy"
-paths = ["crates/people/src/people/remote_services.rs", "crates/people/src/people/peers/serve.rs", "crates/people/src/people/peers/link.rs", "crates/plugins/src/services.rs", "crates/protocol/src/services.rs", "tests/remote_services_people.py", "crates/base/src/peer.rs", "crates/people/src/people/handle.rs"]
-before = ["itest"]
-note = "service_call at a person, from the admin only, for methods taking the admin's calls."
 
 [[test]]
 run = "python3 tests/sandbox_projects.py"
@@ -1950,7 +1943,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/fleet_tools.py",
 ]
 "crates/base/src/peer.rs" = [
-  "python3 tests/remote_services_people.py",
   "python3 tests/annotations.py",
   "python3 tests/secrets_fill.py",
   "python3 tests/agent_scopes.py",
@@ -2063,7 +2055,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 "crates/people/src/people/handle.rs" = [
   "python3 tests/omp_unblock.py",
   "python3 tests/codex_unblock.py",
-  "python3 tests/remote_services_people.py",
 ]
 "crates/people/src/people/sharing/store.rs" = [
   "python3 tests/people_cli.py",

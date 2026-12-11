@@ -5,55 +5,10 @@
 //! worker would, asking for her sandbox `pinebox` before its container
 //! exists (`proxy_target`).
 
-use super::people_overview::admin;
+use super::people::Linked;
 use super::worker::Worker;
 use super::*;
 use std::os::unix::fs::PermissionsExt;
-
-/// One caller on a link socket the worker serves a person on: hello as
-/// `claim`, then plain frames.
-struct Linked(std::io::BufReader<std::os::unix::net::UnixStream>, u64);
-
-impl Linked {
-    fn open(path: &Path, claim: &str) -> Self {
-        let stream = std::os::unix::net::UnixStream::connect(path).unwrap();
-        stream
-            .set_read_timeout(Some(std::time::Duration::from_secs(30)))
-            .unwrap();
-        let mut linked = Self(std::io::BufReader::new(stream), 0);
-        linked
-            .call(
-                "hello",
-                json!({"plugin": format!("peer:{claim}"), "protocol": 1}),
-            )
-            .unwrap();
-        linked
-    }
-
-    fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        use std::io::{BufRead, Write};
-        self.1 += 1;
-        let request = json!({"type": "request", "id": self.1, "method": method, "params": params});
-        self.0
-            .get_mut()
-            .write_all(format!("{request}\n").as_bytes())
-            .unwrap();
-        loop {
-            let mut line = String::new();
-            assert!(
-                self.0.read_line(&mut line).unwrap() > 0,
-                "the link ended during {method}"
-            );
-            let frame: Value = serde_json::from_str(&line).unwrap();
-            if frame["id"] == self.1 {
-                return match frame["error"].as_str() {
-                    Some(error) => Err(error.to_owned()),
-                    None => Ok(frame["result"].clone()),
-                };
-            }
-        }
-    }
-}
 
 #[test]
 fn the_sharing_store_takes_changes_and_the_resolver_gives_each_target_its_own() {
@@ -75,7 +30,6 @@ fn the_sharing_store_takes_changes_and_the_resolver_gives_each_target_its_own() 
         .to_string(),
     )
     .unwrap();
-    let runtime = PathBuf::from(instance.var_os("XDG_RUNTIME_DIR").unwrap());
     let path = dir.path().to_path_buf();
     // The scripted plugin in its config from the start: it runs at once.
     let config = format!(
@@ -104,12 +58,7 @@ fn the_sharing_store_takes_changes_and_the_resolver_gives_each_target_its_own() 
         }),
     );
     // Ana's sandbox asks for its targets, through her link, before its container exists.
-    let link = runtime
-        .join("vendetta/links")
-        .join(admin())
-        .join("ana.sock");
-    wait("ana's link socket at the admin", || link.exists());
-    let mut ana = Linked::open(&link, "ana");
+    let mut ana = Linked::to_admin(&worker, "ana", "ana");
     let asked = ana
         .call("proxy_target", json!({"sandbox": "pinebox"}))
         .unwrap();

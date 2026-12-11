@@ -185,6 +185,8 @@ fn served() -> &'static Mutex<Served> {
 
 /// A stand-in, serving until dropped.
 pub(crate) struct Vault {
+    /// The instance it serves in, when not the test's own.
+    instance: Option<std::sync::Arc<vendetta_instance::Instance>>,
     service: String,
     connection: u64,
     scheme: String,
@@ -199,6 +201,17 @@ impl Vault {
 
     /// Plugin `plugin` declaring `secrets-SCHEME` and answering its calls.
     pub(crate) fn serve_as(scheme: &str, plugin: &str) -> Self {
+        Self::declare(scheme, plugin, true)
+    }
+
+    /// `fake-secrets` serving `secrets-test` to `worker`, whose loop runs:
+    /// its service calls come here, none to its plugins, and its loop keeps
+    /// its own Secrets page.
+    pub(crate) fn serve_in(worker: &super::worker::Worker) -> Self {
+        worker.run(|| Self::declare(SCHEME, PLUGIN, false))
+    }
+
+    fn declare(scheme: &str, plugin: &str, page: bool) -> Self {
         static PAGE: std::sync::Once = std::sync::Once::new();
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let connection = CONNECTION - NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -218,11 +231,13 @@ impl Vault {
         );
         vendetta_plugins::services::set(connection, plugin, &[declared]).unwrap();
         // The Secrets page kept current, as the worker's start keeps it.
-        PAGE.call_once(|| {
-            vendetta_secrets::page::start(vendetta_people::secrets::worker(), Vec::new, || {
-                let _ = crate::worker::own_ui::republish();
-            })
-        });
+        if page {
+            PAGE.call_once(|| {
+                vendetta_secrets::page::start(vendetta_people::secrets::worker(), Vec::new, || {
+                    let _ = crate::worker::own_ui::republish();
+                })
+            });
+        }
         vendetta_plugins::services::install(Box::new(|event| {
             if let Event::ServiceCall { call, service } = event {
                 let (call, service) = (*call, service.clone());
@@ -230,6 +245,7 @@ impl Vault {
             }
         }));
         Self {
+            instance: vendetta_instance::current(),
             service,
             connection,
             scheme: scheme.to_owned(),
@@ -286,7 +302,11 @@ impl Vault {
 impl Drop for Vault {
     fn drop(&mut self) {
         served().lock().unwrap().remove(&self.service);
-        vendetta_plugins::services::forget(self.connection);
+        let forget = || vendetta_plugins::services::forget(self.connection);
+        match &self.instance {
+            Some(instance) => instance.run(forget),
+            None => forget(),
+        };
     }
 }
 

@@ -21,10 +21,12 @@ mod create_photos;
 mod ephemeral;
 mod held_restart;
 mod owner_agents;
+mod people;
 mod people_overview;
 mod plain_terminal;
 mod project_file;
 mod project_file_idle;
+mod remote_services_people;
 pub(crate) mod sandbox;
 mod sandbox_agents;
 mod sandbox_host_agents;
@@ -34,6 +36,7 @@ mod sandbox_recreate;
 mod sandbox_schedules;
 mod sandbox_stopped;
 mod secrets;
+mod secrets_people;
 mod sharing_store;
 mod team_create;
 mod team_relay;
@@ -1050,6 +1053,34 @@ fn plugin_main(dir: &Path, name: &str) -> ! {
             .unwrap();
         client
     };
+    // With `plugin-services.json`, it serves those services: each call
+    // answered with its arguments and its caller, as the plugin sees them.
+    if let Ok(services) = std::fs::read_to_string(dir.join("plugin-services.json")) {
+        let services: Value = serde_json::from_str(&services).unwrap();
+        let serving = std::sync::Arc::new(connect());
+        serving
+            .call("set_services", json!({"services": services}))
+            .unwrap();
+        serving
+            .subscribe(&[vendetta_protocol::Topic::ServiceCalls])
+            .unwrap();
+        vendetta_instance::spawn(move || {
+            loop {
+                let Ok(event) = serving.next_event(std::time::Duration::from_secs(1)) else {
+                    std::process::exit(0);
+                };
+                if let Some(vendetta_protocol::Event::ServiceCall { call, .. }) = event {
+                    let serving = serving.clone();
+                    vendetta_instance::spawn(move || {
+                        let taken = serving.call("service_take", json!({"call": call})).unwrap();
+                        let result = json!({"args": taken["args"], "caller": taken["caller"]});
+                        let _ =
+                            serving.call("service_reply", json!({"call": call, "result": result}));
+                    });
+                }
+            }
+        });
+    }
     let mut client = connect();
     std::fs::write(dir.join("plugin-ready"), "").unwrap();
     let (request, answer) = (dir.join("plugin-call"), dir.join("plugin-called"));

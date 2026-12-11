@@ -7,6 +7,7 @@
 //! the Tailscale plugin does: ana's answering, boris's waiting for approval,
 //! cleo's endpoint down; dana's add stopped at a step.
 
+use super::people::admin;
 use super::*;
 use crate::world::worker::Worker;
 
@@ -99,15 +100,6 @@ fn free_port() -> u16 {
         .local_addr()
         .unwrap()
         .port()
-}
-
-/// The login name the admin's worker runs as: its people's links name it.
-pub(super) fn admin() -> String {
-    let id = std::process::Command::new("id")
-        .arg("-un")
-        .output()
-        .unwrap();
-    String::from_utf8(id.stdout).unwrap().trim().to_owned()
 }
 
 #[test]

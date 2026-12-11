@@ -11,7 +11,11 @@ a registry-only person: writes, refusals, agents' rights, the resolver per targe
 targets, lock contention, a store written elsewhere) and `world::people_overview` (stand-in people
 on their link sockets and a stand-in Tailscale report: every field of a live, a fix, an offline,
 and a setting-up person, `outdated`, and `people_connect`); `tests/people_overview.py` runs
-nightly for the CLI.
+nightly for the CLI. `world::remote_services_people` runs a person's worker in the admin's
+folders, linked to the admin's: `service_call` `at: {person}` and its refusals.
+`world::secrets_people` shares the stand-in's vaults and items with ana (her worker running) and
+bea: the admin's `admin_secret_*` link methods, a posing hello, unsharing, both audits;
+`tests/secrets_people.py` runs nightly for `people add`/`remove` and its log scan.
 Chooser changes for sharing also run `python3 tests/tmux_sharing.py`, the chooser on an
 owned worker against a scripted sharer on its link socket: the received project's row, a
 viewer's and a collaborator's actions, sender labels, and an unreachable sharer.
