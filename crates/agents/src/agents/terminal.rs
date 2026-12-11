@@ -88,14 +88,16 @@ pub fn launch(
     let marker = token
         .as_ref()
         .map(|token| format!("{}={token}", crate::agents::session_profiles::MARKER));
-    let logins = crate::agents::logins::current(provider);
-    let environment = crate::agents::above::above().launch_environment(provider, &logins);
+    let taken = crate::agents::logins::current(provider);
+    let logins = &taken.logins;
+    let mut environment = crate::agents::above::above().launch_environment(provider, logins);
+    environment.extend(crate::agents::logins::pick_marker(&taken));
     let mut command = crate::agents::launch::launch_command(&environment, &[]);
     policy.append_command(&mut command, &program, marker.as_deref());
     command.extend(chosen.iter().map(String::as_str));
     command.extend(arguments.iter().map(String::as_str));
     command.extend_from_slice(extra);
-    let shared = crate::agents::above::above().launch_arguments(provider, &logins);
+    let shared = crate::agents::above::above().launch_arguments(provider, logins);
     command.extend(shared.iter().map(String::as_str));
     crate::agents::harnesses::prepare(provider, cwd)?;
     let mut process = vendetta_instance::command(&terminal[0]);

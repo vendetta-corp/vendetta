@@ -402,11 +402,12 @@ pub enum Command {
         /// each provider's (default: as --model).
         #[arg(long)]
         effort: Option<String>,
-        /// Where it takes one login its harness uses: PROVIDER=own|coordinator;
-        /// repeat for more. `vendetta agent options` lists each harness's
-        /// (default: its `[harnesses.ID] logins`).
-        #[arg(long = "login", value_name = "PROVIDER=SOURCE", value_parser = login_argument, conflicts_with = "person")]
-        logins: Vec<Value>,
+        /// The login it starts on: PROVIDER (claude, codex, google, native),
+        /// then =own or =coordinator for its source (default: as configured).
+        /// `vendetta agent options` lists each harness's (default: its
+        /// `[harnesses.ID] login`).
+        #[arg(long = "login", value_name = "PROVIDER[=SOURCE]", value_parser = login_argument, conflicts_with = "person")]
+        login: Option<Value>,
         /// An immutable session profile, as JSON, for a harness that takes
         /// one.
         #[arg(long)]
@@ -876,7 +877,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             name,
             model,
             effort,
-            logins,
+            login,
             profile,
             manager,
             in_team,
@@ -946,7 +947,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     ("name", json!(name)),
                     ("model", json!(model)),
                     ("effort", json!(effort)),
-                    ("logins", json!((!logins.is_empty()).then_some(logins))),
+                    ("login", json!(login)),
                     ("session_profile", json!(profile)),
                     ("manager", json!(manager.then_some(true))),
                     ("managed_by", json!(in_team)),
@@ -1279,14 +1280,20 @@ fn plan_item(text: &str, status: TodoStatus) -> Result<TodoItem> {
 
 /// `--login PROVIDER=SOURCE`, as `create_agent` takes it.
 fn login_argument(text: &str) -> std::result::Result<Value, String> {
-    let (provider, source) = text
-        .split_once('=')
-        .ok_or("a login is PROVIDER=SOURCE, such as codex=coordinator")?;
+    let (provider, source) = match text.split_once('=') {
+        Some((provider, source)) => (provider, Some(source)),
+        None => (text, None),
+    };
     vendetta_protocol::LoginProvider::parse(provider).ok_or(format!(
-        "{provider:?} is no login: claude, codex, or google"
+        "{provider:?} is no login: claude, codex, google, or native"
     ))?;
+    let Some(source) = source else {
+        return Ok(json!({"provider": provider}));
+    };
     if !matches!(source, "own" | "coordinator") {
-        return Err(format!("a login is own or coordinator, not {source:?}"));
+        return Err(format!(
+            "a login's source is own or coordinator, not {source:?}"
+        ));
     }
     Ok(json!({"provider": provider, "source": source}))
 }

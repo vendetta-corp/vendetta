@@ -47,6 +47,8 @@ pub fn defaults(provider: &str) -> Logins {
         .into_iter()
         .map(|login| {
             let source = match host {
+                // The harness's own login is never routed.
+                _ if login == LoginProvider::Native => Login::Own,
                 None => in_sandbox(login),
                 Some(host) => configured.get(&login).copied().unwrap_or(host),
             };
@@ -62,62 +64,153 @@ fn choosable() -> bool {
         && crate::agents::above::above().coordinator_login()
 }
 
-/// `provider`'s agents' logins in `launch_choices`.
-pub fn offered(provider: &str) -> Vec<LaunchLogin> {
-    let choose = choosable();
-    defaults(provider)
-        .into_iter()
-        .map(|(provider, source)| LaunchLogin {
-            provider,
-            default: source.into(),
-            choose,
-        })
-        .collect()
+/// The logins one start takes: each provider its harness uses, by source,
+/// and `login`, the one it starts on (its pick); the rest are routed as
+/// configured, so a harness that switches providers live keeps them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Taken {
+    pub logins: Logins,
+    pub login: Option<LoginProvider>,
 }
 
-/// The logins a create of `provider` names, over its defaults.
-pub fn resolve(provider: &str, requested: &[AgentLogin]) -> Result<Logins> {
-    let mut logins = defaults(provider);
-    let uses = uses(provider);
-    for asked in requested {
-        let source = from_wire(asked.source);
-        ensure!(
-            uses.contains(&asked.provider),
-            "{provider} runs on no {} login{}",
-            asked.provider.name(),
-            used(&uses)
-        );
-        if logins.get(&asked.provider) == Some(&source) {
-            continue;
-        }
-        ensure!(
-            !vendetta_base::settings::sandboxes::inside(),
-            "login_sandbox: a sandbox's agents take the logins its Sharing grants"
-        );
-        ensure!(
-            source == Login::Own || crate::agents::above::above().coordinator_login(),
-            "login_unavailable: the coordinator does not serve its {} login now",
-            asked.provider.name()
-        );
-        logins.insert(asked.provider, source);
+impl Taken {
+    /// The pick with its source.
+    pub fn pick(&self) -> Option<AgentLogin> {
+        let provider = self.login?;
+        Some(AgentLogin {
+            provider,
+            source: (*self.logins.get(&provider)?).into(),
+        })
     }
-    Ok(logins)
+}
+
+/// The login `provider`'s agents start on when a create names none:
+/// `[harnesses.ID] login`, else the first its harness runs on.
+fn default_provider(provider: &str) -> Option<LoginProvider> {
+    let uses = uses(provider);
+    crate::agents::harnesses::configured_login(provider)
+        .filter(|login| uses.contains(login))
+        .or_else(|| uses.first().copied())
+}
+
+/// What a start of `provider` naming no login takes, placement aside.
+pub fn default_taken(provider: &str) -> Taken {
+    Taken {
+        logins: defaults(provider),
+        login: default_provider(provider),
+    }
+}
+
+/// The sources a start of `provider` may take for `login` here: native's
+/// and a sandbox's only their default; else its own, and the
+/// coordinator's while it serves them.
+pub fn sources(provider: &str, login: LoginProvider) -> Vec<Login> {
+    let default = defaults(provider)
+        .get(&login)
+        .copied()
+        .unwrap_or(Login::Own);
+    if login == LoginProvider::Native || vendetta_base::settings::sandboxes::inside() {
+        return vec![default];
+    }
+    let mut sources = vec![Login::Own];
+    if choosable() {
+        sources.push(Login::Coordinator);
+    }
+    sources
+}
+
+/// How the Login row names a login: "Claude · This worker", "omp's own login".
+pub fn label(provider: &str, login: LoginProvider, source: Login) -> String {
+    if login == LoginProvider::Native {
+        let name = vendetta_base::harnesses::get(provider)
+            .map(|harness| harness.declaration.name.clone())
+            .unwrap_or_else(|| provider.to_owned());
+        return format!("{name}'s own login");
+    }
+    let from = match source {
+        Login::Own if vendetta_base::settings::sandboxes::inside() => "This sandbox",
+        Login::Own => "This worker",
+        Login::Coordinator => "Coordinator",
+    };
+    format!("{} · {from}", login.label())
+}
+
+/// `provider`'s logins in `launch_options`: every one a start may pick here,
+/// and the one a start naming none takes.
+pub fn offered(provider: &str) -> (Vec<LaunchLogin>, Option<AgentLogin>) {
+    let logins = uses(provider)
+        .into_iter()
+        .flat_map(|login| {
+            sources(provider, login)
+                .into_iter()
+                .map(move |source| LaunchLogin {
+                    provider: login,
+                    source: source.into(),
+                    label: label(provider, login, source),
+                })
+        })
+        .collect();
+    (logins, default_taken(provider).pick())
+}
+
+/// The logins a create of `provider` naming `requested` takes, over its
+/// defaults: the pick's own provider from the source it names.
+pub fn resolve(
+    provider: &str,
+    requested: Option<vendetta_protocol::rpc::launch::LoginPick>,
+) -> Result<Taken> {
+    let mut taken = default_taken(provider);
+    let Some(asked) = requested else {
+        return Ok(taken);
+    };
+    let uses = uses(provider);
+    ensure!(
+        uses.contains(&asked.provider),
+        "{provider} runs on no {} login{}",
+        asked.provider.name(),
+        used(&uses)
+    );
+    taken.login = Some(asked.provider);
+    let Some(source) = asked.source.map(from_wire) else {
+        return Ok(taken);
+    };
+    if taken.logins.get(&asked.provider) == Some(&source) {
+        return Ok(taken);
+    }
+    ensure!(
+        asked.provider != LoginProvider::Native,
+        "{provider}'s own login is always its own"
+    );
+    ensure!(
+        !vendetta_base::settings::sandboxes::inside(),
+        "login_sandbox: a sandbox's agents take the logins its Sharing grants"
+    );
+    ensure!(
+        source == Login::Own || crate::agents::above::above().coordinator_login(),
+        "login_unavailable: the coordinator does not serve its {} login now",
+        asked.provider.name()
+    );
+    taken.logins.insert(asked.provider, source);
+    Ok(taken)
 }
 
 /// `provider`'s defaults with what a launch kept, as a resume takes them
 /// again: unchecked, so a coordinator that cannot serve one now refuses
 /// its requests saying why.
-pub fn overlay(provider: &str, saved: &[AgentLogin]) -> Logins {
-    let mut logins = defaults(provider);
+pub fn overlay(provider: &str, saved: &[AgentLogin], login: Option<AgentLogin>) -> Taken {
+    let mut taken = default_taken(provider);
     if vendetta_base::settings::sandboxes::inside() {
-        return logins;
+        return taken;
     }
-    for kept in saved {
-        if let Some(source) = logins.get_mut(&kept.provider) {
+    for kept in saved.iter().chain(login.as_ref()) {
+        if let Some(source) = taken.logins.get_mut(&kept.provider) {
             *source = from_wire(kept.source);
         }
     }
-    logins
+    if let Some(login) = login.filter(|login| taken.logins.contains_key(&login.provider)) {
+        taken.login = Some(login.provider);
+    }
+    taken
 }
 
 pub fn from_wire(source: LoginSource) -> Login {
@@ -138,26 +231,39 @@ pub fn wire(logins: &Logins) -> Vec<AgentLogin> {
 }
 
 thread_local! {
-    static CHOSEN: RefCell<Option<Logins>> = const { RefCell::new(None) };
+    static CHOSEN: RefCell<Option<Taken>> = const { RefCell::new(None) };
 }
 
-/// Runs `launch` with `logins` as the logins the agent it starts takes.
-pub fn with<T>(logins: Logins, launch: impl FnOnce() -> T) -> T {
-    struct Reset(Option<Logins>);
+/// Runs `launch` with `taken` as the logins the agent it starts takes.
+pub fn with<T>(taken: Taken, launch: impl FnOnce() -> T) -> T {
+    struct Reset(Option<Taken>);
     impl Drop for Reset {
         fn drop(&mut self) {
             CHOSEN.with(|chosen| *chosen.borrow_mut() = self.0.take());
         }
     }
-    let _reset = Reset(CHOSEN.with(|chosen| chosen.borrow_mut().replace(logins)));
+    let _reset = Reset(CHOSEN.with(|chosen| chosen.borrow_mut().replace(taken)));
     launch()
 }
 
 /// What a launch of `provider` takes: what [`with`] names, else its defaults.
-pub fn current(provider: &str) -> Logins {
+pub fn current(provider: &str) -> Taken {
     CHOSEN
         .with(|chosen| chosen.borrow().clone())
-        .unwrap_or_else(|| defaults(provider))
+        .unwrap_or_else(|| default_taken(provider))
+}
+
+/// The variable a launch carries its pick in, beside [`MARKER`].
+pub const PICK: &str = "VENDETTA_LOGIN";
+
+/// The [`PICK`] assignment for `taken`: `VENDETTA_LOGIN=claude=coordinator`.
+pub fn pick_marker(taken: &Taken) -> Option<String> {
+    let pick = taken.pick()?;
+    Some(format!(
+        "{PICK}={}={}",
+        pick.provider.name(),
+        source_name(from_wire(pick.source))
+    ))
 }
 
 /// The [`MARKER`] assignment for `logins`; none where all are its own, as a
@@ -194,22 +300,29 @@ pub fn read_marker(value: &str) -> Logins {
 }
 
 /// The logins process `pid` of harness `provider` was started with, from its
-/// environment: with no marker, its own.
-pub fn of_process(provider: &str, pid: u32) -> Logins {
+/// environment: with no marker, its own; with no pick, the first it uses.
+pub fn of_process(provider: &str, pid: u32) -> Taken {
     let Ok(environ) = std::fs::read(format!("/proc/{pid}/environ")) else {
-        return Logins::new();
+        return Taken::default();
     };
-    let prefix = format!("{MARKER}=");
-    environ
-        .split(|byte| *byte == 0)
-        .find_map(|entry| std::str::from_utf8(entry).ok()?.strip_prefix(&prefix))
-        .map(read_marker)
-        .unwrap_or_else(|| {
-            uses(provider)
-                .into_iter()
-                .map(|login| (login, Login::Own))
-                .collect()
+    let variable = |name: &str| {
+        let prefix = format!("{name}=");
+        environ.split(|byte| *byte == 0).find_map(|entry| {
+            std::str::from_utf8(entry)
+                .ok()?
+                .strip_prefix(&prefix)
+                .map(str::to_owned)
         })
+    };
+    let uses = uses(provider);
+    let logins = variable(MARKER)
+        .map(|value| read_marker(&value))
+        .unwrap_or_else(|| uses.iter().map(|login| (*login, Login::Own)).collect());
+    let login = variable(PICK)
+        .and_then(|value| read_marker(&value).into_keys().next())
+        .or_else(|| uses.first().copied())
+        .filter(|login| logins.contains_key(login));
+    Taken { logins, login }
 }
 
 #[cfg(test)]
@@ -257,9 +370,16 @@ mod tests {
     #[test]
     fn a_launch_takes_the_logins_it_runs_with() {
         crate::agents::above::stand_in();
-        let chosen = Logins::from([(LoginProvider::Codex, Login::Coordinator)]);
+        let chosen = Taken {
+            logins: Logins::from([(LoginProvider::Codex, Login::Coordinator)]),
+            login: Some(LoginProvider::Codex),
+        };
         let inside = with(chosen.clone(), || current("no-such-harness"));
         assert_eq!(inside, chosen);
-        assert_eq!(current("no-such-harness"), Logins::new());
+        assert_eq!(current("no-such-harness"), Taken::default());
+        assert_eq!(
+            pick_marker(&chosen).as_deref(),
+            Some("VENDETTA_LOGIN=codex=coordinator")
+        );
     }
 }

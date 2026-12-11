@@ -414,19 +414,16 @@ fn agent_info_now(control: &mut Control, _name: &str, arguments: Value) -> Resul
         control.transcript_paths.insert(id.clone(), path);
     }
     // Where its live agent takes its logins, as it was started.
-    let logins = control
+    let taken = control
         .live_pid(&conversation)
-        .map(|pid| {
-            vendetta_agents::agents::logins::wire(&vendetta_agents::agents::logins::of_process(
-                &provider, pid,
-            ))
-        })
+        .map(|pid| vendetta_agents::agents::logins::of_process(&provider, pid))
         .unwrap_or_default();
     Ok(serde_json::to_value(ConversationInfo {
         info,
         id: args.id,
         conversation_key: conversation,
-        logins,
+        logins: vendetta_agents::agents::logins::wire(&taken.logins),
+        login: taken.pick(),
     })?)
 }
 

@@ -88,6 +88,10 @@ pub struct LaunchChoices {
     /// from their `team`: the workflows that project reads set them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_teams: BTreeMap<String, BTreeMap<String, TeamChoice>>,
+    /// Per place, per harness, what placement rules deny there: only places
+    /// and harnesses with something denied.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub placement: BTreeMap<String, BTreeMap<String, crate::rpc::ui::PlacementVerdict>>,
 }
 
 /// One provider a new agent can run.
@@ -99,9 +103,12 @@ pub struct LaunchProvider {
     /// What a manager's agents of this provider run with when its team chose
     /// nothing: the team settings of the workflows every project reads.
     pub team: TeamChoice,
-    /// The logins its agents run on, one per provider its harness uses.
+    /// Every login a new agent of it can start on here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub logins: Vec<crate::rpc::ui::LaunchLogin>,
+    /// The login a start naming none takes, placement aside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_login: Option<crate::rpc::ui::AgentLogin>,
 }
 
 /// A model and effort, each null for the provider's own default.
@@ -335,6 +342,10 @@ pub struct ConversationInfo {
     /// was started; empty when it is not running or its harness uses none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub logins: Vec<crate::rpc::ui::AgentLogin>,
+    /// The login its running agent started on (its pick); none when it is
+    /// not running or its harness uses none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<crate::rpc::ui::AgentLogin>,
 }
 
 /// The slash commands a conversation's provider offers.

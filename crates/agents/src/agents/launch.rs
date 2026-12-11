@@ -33,6 +33,9 @@ struct SavedLaunch {
     /// Where it took each login, which a resume takes again (#370).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     logins: Vec<vendetta_protocol::rpc::ui::AgentLogin>,
+    /// The login it started on, which a resume starts on again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    login: Option<vendetta_protocol::rpc::ui::AgentLogin>,
 }
 
 impl SavedLaunch {
@@ -448,16 +451,21 @@ fn remember_launch<H: Terminal + ?Sized>(
     command: &[&str],
     base_len: usize,
     resume: Option<&ResumeGuard>,
-    saved: Option<&[vendetta_protocol::rpc::ui::AgentLogin]>,
+    saved: Option<(
+        &[vendetta_protocol::rpc::ui::AgentLogin],
+        Option<vendetta_protocol::rpc::ui::AgentLogin>,
+    )>,
 ) -> Result<LaunchReceipt> {
     // The logins a resume took before, else this launch's.
-    let logins = match saved {
-        Some(saved) => crate::agents::logins::overlay(provider, saved),
+    let taken = match saved {
+        Some((saved, login)) => crate::agents::logins::overlay(provider, saved, login),
         None => crate::agents::logins::current(provider),
     };
+    let logins = &taken.logins;
     // The coordinator's proxies, as they are now: never kept with the launch.
-    let environment = crate::agents::above::above().launch_environment(provider, &logins);
-    let shared = crate::agents::above::above().launch_arguments(provider, &logins);
+    let mut environment = crate::agents::above::above().launch_environment(provider, logins);
+    environment.extend(crate::agents::logins::pick_marker(&taken));
+    let shared = crate::agents::above::above().launch_arguments(provider, logins);
     let mut launched = crate::agents::launch::launch_command(&environment, command);
     launched.extend(shared.iter().map(String::as_str));
     let receipt = command_with_resume(host, cwd, destination, &launched, resume)?;
@@ -473,7 +481,8 @@ fn remember_launch<H: Terminal + ?Sized>(
         resumed: resume.map(|guard| guard.session.clone()),
         launched_by: None,
         scheduled_by: None,
-        logins: crate::agents::logins::wire(&logins),
+        logins: crate::agents::logins::wire(logins),
+        login: taken.pick(),
     };
     save_launch_value(
         &process_launch_path(&root.server, root.pane_pid, &root.pane_start)?,
@@ -571,7 +580,7 @@ pub fn restore<H: Terminal + ?Sized>(
             &command,
             base_len,
             Some(&guard),
-            Some(&saved.logins),
+            Some((&saved.logins, saved.login)),
         )?;
         guard.record(host, &receipt)?;
         if let Some((_, digest)) = &carried {
@@ -662,7 +671,7 @@ pub fn scheduled<H: Terminal + ?Sized>(
             &command,
             base_len,
             Some(guard),
-            Some(&saved.logins),
+            Some((&saved.logins, saved.login)),
         )?;
         guard.record(host, &receipt)?;
         return Ok(receipt);

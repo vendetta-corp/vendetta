@@ -240,7 +240,7 @@ login, and nothing is copied into sandboxes: they reach a login only through a p
 
 omp agents on the host take the host's source too. On the coordinator's login, omp's
 Anthropic models go through the same proxy, whatever omp's own `/login` holds, and its
-usage meter shows that login's usage, never using or refreshing omp's own, and its Anthropic model list is that login's, so newer models show. On the coordinator's Codex login, omp's Codex (`openai-codex`) models, usage, and model list go through the coordinator's Codex proxy the same way; its other providers are untouched. On this worker's own login, omp uses its own `/login`, as
+usage meter shows that login's usage, never using or refreshing omp's own, and its Anthropic model list is that login's, so newer models show. On the coordinator's Codex login, omp's Codex (`openai-codex`) models, usage, and model list go through the coordinator's Codex proxy the same way, and on its Google login, its Antigravity (`google-antigravity`) models, usage, and model list go through the coordinator's Antigravity proxy; its other providers are untouched. On this worker's own login, omp uses its own `/login`, as
 before. This needs Vendetta's omp extension (`vendetta install omp`).
 
 Codex agents on the host follow the host's source as well. On the coordinator's login, the
@@ -273,10 +273,13 @@ config names another:
 logins = { claude = "own", codex = "coordinator" }  # own or coordinator, by claude, codex, google
 ```
 
-A login a harness doesn't use is a config error. A new agent can take another: New Agent in
-the apps has a Logins row per login (This worker or Coordinator), and
-`vendetta agent create --login codex=coordinator` does the same. Coordinator is offered only
-while joined to a coordinator that runs the Claude proxy. A resume keeps the agent's logins.
+A login a harness doesn't use is a config error. A new agent starts on one login: New Agent in
+the apps has a Login row ("Claude · This worker", "ChatGPT · Coordinator", "omp's own
+login"), and `vendetta agent create --login codex=coordinator` does the same (`--login codex`
+takes Codex from its configured source). `[harnesses.ID] login = "codex"` sets the default,
+else the first the harness runs on; the harness's other logins stay routed as configured.
+Coordinator is offered only while joined to a coordinator that serves it. A resume keeps the
+agent's logins.
 The agent's details show them (`vendetta agent info`). Sandbox projects' agents take what
 Sharing grants their sandbox.
 

@@ -49,8 +49,8 @@ These rules are the owner's (2026-11-29): change them only when asked.
   and `agy` flags are set (`host` alone for now), and Codex and agy reach them through the
   worker's loopback bridge (`people::login_bridge`), which their TCP-only clients
   need; started once the host is listed, its port and keys kept for agents already running.
-- Agents it starts on its host get Claude's socket mode, or omp's routed base URL
-  (`plugins/harness-omp/AGENTS.md`), or Codex's placeholder and base URLs to the bridge, or
+- Agents it starts on its host get Claude's socket mode, or omp's routed base URLs, its
+  Antigravity models on `agy.sock` (`plugins/harness-omp/AGENTS.md`), or Codex's placeholder and base URLs to the bridge, or
   agy's Cloud Code URL on it and its key in agy's token file,
   while `host` takes the coordinator's login, and an
   include of the `gitconfig` in their launch environment, added at launch and never kept

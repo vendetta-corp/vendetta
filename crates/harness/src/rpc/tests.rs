@@ -204,6 +204,8 @@ impl Harness for Echo {
             .map(|id| crate::wire::OfferedModel {
                 id: id.clone(),
                 name: id.to_uppercase(),
+                login: None,
+                source: None,
             })
             .collect())
     }

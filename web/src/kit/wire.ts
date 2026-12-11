@@ -1058,11 +1058,12 @@ export interface PeopleOverview {
  * A provider whose login an agent runs on: its harness's own, or the
  * coordinator's through its proxy (#370).
  */
-export type LoginProvider = "claude" | "codex" | "google";
+export type LoginProvider = "claude" | "codex" | "google" | "native";
 
 /**
- * Where an agent takes one provider's login: `agents create`'s `logins`,
- * and a running agent's in `agents info`.
+ * A login: a provider and where it comes from. `agents create`'s
+ * `login` (the one a new agent starts on), a running agent's `login` and
+ * `logins` in `agents info`.
  */
 export interface AgentLogin {
 	provider: LoginProvider;
@@ -1070,14 +1071,33 @@ export interface AgentLogin {
 }
 
 /**
- * A login a new agent of a harness runs on: where it comes from unless the
- * create names another, and whether it may (`choose`: only while the
- * coordinator serves that login).
+ * A login a new agent of a harness can start on here, as the Login row
+ * names it ("Claude · This worker").
  */
 export interface LaunchLogin {
 	provider: LoginProvider;
-	default: LoginSource;
-	choose: boolean;
+	source: LoginSource;
+	label: string;
+}
+
+/** A login a placement rule denies, and why. */
+export interface DeniedLogin {
+	provider: LoginProvider;
+	source: LoginSource;
+	reason: string;
+}
+
+/** What placement rules deny one harness on one place (`options.placement`). */
+export interface PlacementVerdict {
+	/** Set: the harness may not start there, saying why. */
+	reason?: string;
+	/** The logins it may not start on there. */
+	logins?: DeniedLogin[];
+	/**
+	 * What a start there takes when it differs from the harness's
+	 * `default_login`.
+	 */
+	default_login?: AgentLogin;
 }
 
 /** One store entry: `to` gets `what`. */
@@ -1995,6 +2015,13 @@ export interface LaunchChoice {
 export interface LaunchModel {
 	id: string;
 	name: string;
+	/**
+	 * The login it runs on; the Login row's pick shows only its models.
+	 * Absent: offered on every login.
+	 */
+	login?: LoginProvider;
+	/** Set when only that source of its login has it. */
+	source?: LoginSource;
 }
 
 /**
@@ -2007,8 +2034,13 @@ export interface LaunchProvider {
 	provider: string;
 	models: LaunchModel[];
 	team: LaunchChoice;
-	/** The logins its agents run on, one per provider its harness uses. */
+	/**
+	 * Every login a new agent of it can start on here: coordinator ones
+	 * only while joined and served; a sandbox's, what its Sharing grants.
+	 */
 	logins?: LaunchLogin[];
+	/** The login a start naming none takes, placement aside. */
+	default_login?: AgentLogin;
 }
 
 /**
@@ -2119,6 +2151,12 @@ export interface LaunchOptions {
 	 * from their `team`, as that project's workflows set them.
 	 */
 	project_teams?: Record<string, Record<string, LaunchChoice>>;
+	/**
+	 * Per place (`host`, a sandbox, `WORKER`, `WORKER/SANDBOX`), per
+	 * harness, what placement rules deny there: only places and harnesses
+	 * with something denied.
+	 */
+	placement?: Record<string, Record<string, PlacementVerdict>>;
 }
 
 /** One message of an overview peek, as one plain paragraph. */

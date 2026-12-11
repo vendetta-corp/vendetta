@@ -1,0 +1,147 @@
+//! A new agent's Login row (docs/app-protocol.md, "Options"): every app
+//! builds the row, its grayed entries, its preselection, and the models it
+//! shows from `agents options` here.
+
+use serde::Serialize;
+use vendetta_app_wire::{
+    AgentLogin, LaunchOptions, LaunchProvider, LoginProvider, LoginSource, PlacementVerdict,
+};
+
+/// One entry of the Login row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct KitLoginEntry {
+    /// `claude`, `codex`, `google`, or `native`.
+    pub provider: String,
+    /// `own` or `coordinator`.
+    pub source: String,
+    /// "Claude · This worker".
+    pub label: String,
+    /// Whether it may be picked on the place; a denied one shows grayed.
+    pub allowed: bool,
+    /// Why it is denied, shown under it.
+    pub reason: Option<String>,
+    /// The one to preselect: the place's default, else the harness's, else
+    /// the first allowed.
+    pub selected: bool,
+}
+
+/// The place an app passes for "no place chosen": this worker's host.
+const HOST: &str = "host";
+
+pub(crate) fn verdict_of<'a>(
+    options: &'a LaunchOptions,
+    place: &str,
+    provider: &str,
+) -> Option<&'a PlacementVerdict> {
+    let place = if place.is_empty() { HOST } else { place };
+    options.placement.get(place)?.get(provider)
+}
+
+fn listed<'a>(options: &'a LaunchOptions, provider: &str) -> Option<&'a LaunchProvider> {
+    options
+        .providers
+        .iter()
+        .find(|listed| listed.provider == provider)
+}
+
+fn wire_name<T: Serialize>(value: T) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// The Login row of `provider` on `place` (empty: the host): each login it
+/// can start on, denied ones with their reason, one selected. Empty for a
+/// harness that runs on no login, or one the options do not list.
+pub fn row(options: &LaunchOptions, place: &str, provider: &str) -> Vec<KitLoginEntry> {
+    let Some(listed) = listed(options, provider) else {
+        return Vec::new();
+    };
+    let verdict = verdict_of(options, place, provider);
+    let denial = |login: &vendetta_app_wire::LaunchLogin| {
+        verdict.and_then(|verdict| {
+            verdict
+                .logins
+                .iter()
+                .find(|denied| denied.provider == login.provider && denied.source == login.source)
+                .map(|denied| denied.reason.clone())
+        })
+    };
+    let harness_denied = verdict.and_then(|verdict| verdict.reason.clone());
+    let mut entries: Vec<KitLoginEntry> = listed
+        .logins
+        .iter()
+        .map(|login| {
+            let reason = harness_denied.clone().or_else(|| denial(login));
+            KitLoginEntry {
+                provider: login.provider.name().to_owned(),
+                source: wire_name(login.source),
+                label: login.label.clone(),
+                allowed: reason.is_none(),
+                reason,
+                selected: false,
+            }
+        })
+        .collect();
+    let preferred = verdict
+        .and_then(|verdict| verdict.default_login)
+        .or(listed.default_login);
+    let is = |entry: &KitLoginEntry, login: &AgentLogin| {
+        entry.provider == login.provider.name() && entry.source == wire_name(login.source)
+    };
+    let chosen = preferred
+        .and_then(|login| {
+            entries
+                .iter()
+                .position(|entry| entry.allowed && is(entry, &login))
+        })
+        .or_else(|| {
+            // Keep the preferred provider where another source of it is allowed.
+            preferred.and_then(|login| {
+                entries
+                    .iter()
+                    .position(|entry| entry.allowed && entry.provider == login.provider.name())
+            })
+        })
+        .or_else(|| entries.iter().position(|entry| entry.allowed));
+    if let Some(index) = chosen {
+        entries[index].selected = true;
+    }
+    entries
+}
+
+/// The indexes of `provider`'s models offered on the picked login: those
+/// on its provider (or on every login), and of its source where a model
+/// names one. `login` and `source` as the wire names them; an unknown one
+/// keeps every model.
+pub fn models(options: &LaunchOptions, provider: &str, login: &str, source: &str) -> Vec<u32> {
+    let Some(listed) = listed(options, provider) else {
+        return Vec::new();
+    };
+    let login = LoginProvider::parse(login);
+    let source: Option<LoginSource> = serde_json::from_value(serde_json::Value::from(source)).ok();
+    listed
+        .models
+        .iter()
+        .enumerate()
+        .filter(|(_, model)| {
+            let on_login = match (login, model.login) {
+                (Some(picked), Some(runs)) => picked == runs,
+                _ => true,
+            };
+            let from_source = match (source, model.source) {
+                (Some(picked), Some(only)) => picked == only,
+                _ => true,
+            };
+            on_login && from_source
+        })
+        .map(|(index, _)| index as u32)
+        .collect()
+}
+
+/// Options as the apps hold them, from JSON; none when they do not read.
+pub fn parse(options: &str) -> Option<LaunchOptions> {
+    serde_json::from_str(options).ok()
+}

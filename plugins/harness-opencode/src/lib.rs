@@ -46,7 +46,7 @@ impl Plugin for OpenCode {
             profile_tools: Vec::new(),
             refusals: Default::default(),
             status_source: "plugin".into(),
-            logins: Vec::new(),
+            logins: vec![vendetta_protocol::LoginProvider::Native],
             open_transcript_prefix: None,
             pane_title: Default::default(),
         }
