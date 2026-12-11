@@ -728,6 +728,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                 id: handle(id)?,
                 cursor,
                 since_start: false,
+                load_images: false,
             })?
         }
         Command::Transcript {

@@ -953,8 +953,8 @@ pub struct MasterStarted {
     pub receipt: Map<String, Value>,
 }
 
-/// A sandbox agent's image at `path`, an absolute path inside the sandbox,
-/// at most 8 MiB. Refused for a host agent. Never retried.
+/// The image at `path`, an absolute path where the agent runs (in its
+/// sandbox or on its worker), at most 8 MiB. Never retried.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadAgentFileImage {
@@ -969,6 +969,44 @@ pub struct AgentFileImage {
     pub id: String,
     /// Validated as an image; its data base64.
     pub image: crate::MessageImage,
+}
+
+/// One piece of a file the owner sends an agent, written on the agent's
+/// worker, where it reads it: a document or a video from an app whose
+/// disk is not that worker's. The first piece names no `upload`; each next
+/// one names the upload the first began and starts where the last ended.
+/// Pieces are at most [`MAX_STAGED_PIECE`] bytes; the file at most 256 MiB.
+/// Never retried: a lost answer ends the upload.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StageAgentFile {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<String>,
+    pub offset: u64,
+    /// The whole file's size.
+    pub size: u64,
+    /// This piece, base64.
+    pub data: String,
+    /// A video (`mp4` or `mov`), else a document.
+    #[serde(default)]
+    pub video: bool,
+    /// The file's extension, 1 to 16 ASCII letters and digits.
+    pub extension: String,
+}
+
+/// The most bytes one [`StageAgentFile`] piece carries.
+pub const MAX_STAGED_PIECE: usize = 4 * 1024 * 1024;
+
+request!(StageAgentFile = "stage_agent_file" => StagedAgentFile);
+
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct StagedAgentFile {
+    pub id: String,
+    pub upload: String,
+    /// Once the last piece is written: the file's path on the agent's worker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<std::path::PathBuf>,
 }
 
 /// A sandbox agent's page from the sandbox's own pages folder: its file name

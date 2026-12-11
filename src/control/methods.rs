@@ -4891,6 +4891,7 @@ mod resources;
 mod restart;
 mod schedules;
 mod teams;
+mod uploads;
 mod workflows;
 
 /// One worker method: its handler gets the method's name and arguments.
@@ -4913,6 +4914,7 @@ const METHODS: &[&[Method]] = &[
     resources::METHODS,
     schedules::METHODS,
     teams::METHODS,
+    uploads::METHODS,
     workflows::METHODS,
 ];
 

@@ -137,9 +137,10 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
         })
         .collect();
     let local_root = result.local_root.clone();
-    if vendetta_base::settings::sandboxes::inside() {
+    if vendetta_base::settings::sandboxes::inside() || args.load_images {
         // In a sandbox, its own images go out as bytes: the host
-        // never opens a path of the sandbox's.
+        // never opens a path of the sandbox's. So do they for a reader away
+        // from this disk (another worker, the coordinator's app).
         let cwd = control
             .resolve_recent(&args.id)
             .map(|(_, agent)| agent.cwd)
