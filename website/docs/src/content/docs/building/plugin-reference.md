@@ -1,7 +1,7 @@
 ---
 title: "Writing a plugin"
 description: "A plugin is a program the worker starts, keeps running, and stops with itself; it reaches Vendetta only through the worker's control socket (Control protocol)."
-lastUpdated: 2026-12-10
+lastUpdated: 2026-12-11
 lead: false
 ---
 
@@ -335,6 +335,7 @@ the rest of what a plugin's main loop needs. They are not on crates.io, so depen
 checkout:
 
 ```toml
+# Cargo.toml
 [dependencies]
 anyhow = "1"
 vendetta-protocol = { path = "../vendetta/crates/protocol" }
@@ -378,6 +379,7 @@ plugins/terminal-tmux (`plugins/terminal-tmux/src/main.rs`) is the smallest real
 Put a `vendetta-plugin.toml` beside the plugin, at the repository's root or in a folder:
 
 ```toml
+# vendetta-plugin.toml
 name = "alert-log"                  # its [plugins.NAME]; lowercase letters, digits, hyphens
 version = "0.1.0"
 description = "Writes a line to a file for each alert"

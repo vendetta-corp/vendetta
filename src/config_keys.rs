@@ -1,228 +1,171 @@
-//! The configuration reference, `docs/configuration-keys.md`: every key
-//! `config.toml` takes, with its type, default, and what it sets, from the
-//! config types' schema (`config::Config`). `config_reference_is_current`
-//! keeps the file so; `UPDATE_SCHEMA=1` rewrites it.
+//! The config files' schemas, `docs/schema/config.schema.json` (the worker's
+//! `config.toml`) and `docs/schema/coordinator.schema.json` (`coordinator.toml`),
+//! from their types. `tests/config_docs.py` builds the configuration pages from
+//! them; `config_reference_is_current` keeps them so, `UPDATE_SCHEMA=1` rewrites
+//! them, and `config_examples_are_valid` reads every config example in the docs
+//! as the worker and the coordinator do.
 
 use serde_json::Value;
 
-/// The reference, as Markdown.
-pub(crate) fn reference() -> String {
+/// The worker's and the coordinator's config files, with their schema files.
+const FILES: [(&str, fn() -> Value); 2] = [
+    ("docs/schema/config.schema.json", || {
+        schema::<vendetta_base::config::Config>()
+    }),
+    ("docs/schema/coordinator.schema.json", || {
+        schema::<vendetta_base::settings::coordinator_file::Config>()
+    }),
+];
+
+fn schema<T: schemars::JsonSchema>() -> Value {
     let settings = schemars::generate::SchemaSettings::draft2020_12().with(|settings| {
         settings.inline_subschemas = true;
     });
-    let schema = settings
+    settings
         .into_generator()
-        .into_root_schema_for::<vendetta_base::config::Config>()
-        .to_value();
-    let mut rows = Vec::new();
-    table(&schema, &[], &mut rows);
-    let mut text = String::from(
-        "# Configuration keys\n\n\
-         <!-- Generated from the config types (crates/base/src/config.rs) by \
-         `UPDATE_SCHEMA=1 cargo test -p vendetta config_reference`. Do not edit. -->\n\n\
-         Every key `~/.config/vendetta/config.toml` takes, with its default. \
-         [Configuration](configuration.md) says how the file applies and links each table's \
-         guide. `NAME` in a table stands for any name, as in `[plugins.NAME]`; a table \
-         listed as `table` takes keys of its own, which its guide lists.\n\n\
-         | Key | Type | Default | What it sets |\n| --- | --- | --- | --- |\n",
-    );
-    for row in rows {
-        text.push_str(&row);
-        text.push('\n');
-    }
-    text
-}
-
-/// A schema without its `null` alternative.
-fn real(schema: &Value) -> &Value {
-    for key in ["anyOf", "oneOf"] {
-        if let Some(choices) = schema[key].as_array() {
-            let real: Vec<&Value> = choices.iter().filter(|c| c["type"] != "null").collect();
-            if let [only] = real.as_slice() {
-                return only;
-            }
-        }
-    }
-    schema
-}
-
-fn kinds(schema: &Value) -> Vec<&str> {
-    match &schema["type"] {
-        Value::String(kind) => vec![kind.as_str()],
-        Value::Array(kinds) => kinds
-            .iter()
-            .filter_map(Value::as_str)
-            .filter(|kind| *kind != "null")
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn is_table(schema: &Value) -> bool {
-    schema["properties"].is_object()
-}
-
-/// What a key holds, in a few words.
-fn kind(schema: &Value) -> String {
-    let schema = real(schema);
-    let values: Vec<String> = schema["enum"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .chain(
-            schema["oneOf"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .flat_map(|choice| {
-                    choice
-                        .get("const")
-                        .into_iter()
-                        .chain(choice["enum"].as_array().into_iter().flatten())
-                }),
-        )
-        .map(|value| format!("`{value}`"))
-        .collect();
-    if !values.is_empty() {
-        return values.join(", ");
-    }
-    match kinds(schema).first().copied() {
-        Some("array") => format!("list of {}", kind(&schema["items"])),
-        Some("object") => "table".into(),
-        Some("integer") => "integer".into(),
-        Some("number") => "number".into(),
-        Some("boolean") => "boolean".into(),
-        Some("string") => "string".into(),
-        _ => "value".into(),
-    }
-}
-
-/// A default as TOML writes it; none for an absent optional value.
-fn default(schema: &Value) -> String {
-    match &schema["default"] {
-        Value::Null => String::new(),
-        Value::Array(items) if items.is_empty() => "`[]`".into(),
-        Value::Object(map) if map.is_empty() => String::new(),
-        value => format!("`{value}`"),
-    }
-}
-
-/// A description on one line, safe in a table cell.
-fn words(schema: &Value) -> String {
-    schema["description"]
-        .as_str()
-        .unwrap_or_default()
-        .split("\n\n")
-        .next()
-        .unwrap_or_default()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .replace('|', "\\|")
-}
-
-fn table(schema: &Value, path: &[String], rows: &mut Vec<String>) {
-    // A table that also takes any name, as `[harnesses.NAME]` beside its keys.
-    let named = &schema["additionalProperties"];
-    if !path.is_empty() && is_table(real(named)) {
-        let mut inner = path.to_vec();
-        inner.push("NAME".into());
-        rows.push(format!(
-            "| `[{}]` | table | | {} |",
-            inner.join("."),
-            words(real(named))
-        ));
-        table(real(named), &inner, rows);
-    }
-    let Some(properties) = schema["properties"].as_object() else {
-        return;
-    };
-    for (name, field) in properties {
-        let field_real = real(field);
-        let described = if words(field).is_empty() {
-            words(field_real)
-        } else {
-            words(field)
-        };
-        let mut inner: Vec<String> = path.to_vec();
-        inner.push(name.clone());
-        if is_table(field_real) {
-            rows.push(format!(
-                "| `[{}]` | table | | {described} |",
-                inner.join(".")
-            ));
-            table(field_real, &inner, rows);
-            continue;
-        }
-        let map = &field_real["additionalProperties"];
-        if kinds(field_real).contains(&"object") && map.is_object() {
-            let entry = real(map);
-            inner.push("NAME".into());
-            if is_table(entry) {
-                rows.push(format!(
-                    "| `[{}]` | table | | {described} |",
-                    inner.join(".")
-                ));
-                table(entry, &inner, rows);
-            } else {
-                rows.push(format!(
-                    "| `[{}]` | {} | | {described} |",
-                    inner.join("."),
-                    kind(entry)
-                ));
-            }
-            continue;
-        }
-        if kind(field) == "table" {
-            rows.push(format!(
-                "| `[{}]` | table | | {described} |",
-                inner.join(".")
-            ));
-            continue;
-        }
-        let key = match path {
-            [] => format!("`{name}`"),
-            _ => format!("`[{}] {name}`", path.join(".")),
-        };
-        rows.push(format!(
-            "| {key} | {} | {} | {described} |",
-            kind(field),
-            default(field)
-        ));
-    }
+        .into_root_schema_for::<T>()
+        .to_value()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::{Path, PathBuf};
 
-    /// docs/configuration-keys.md is this reference; `UPDATE_SCHEMA=1` rewrites it.
+    fn root() -> &'static Path {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+    }
+
+    /// The schema files are the config types'; `UPDATE_SCHEMA=1` rewrites them.
+    /// `python3 tests/config_docs.py --write` runs this, then the pages.
     #[test]
     fn config_reference_is_current() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/configuration-keys.md");
-        let expected = reference();
-        if vendetta_instance::var_os("UPDATE_SCHEMA").is_some() {
-            std::fs::write(&path, &expected).unwrap();
+        let mut stale = Vec::new();
+        for (file, schema) in FILES {
+            let path = root().join(file);
+            let expected = serde_json::to_string_pretty(&schema()).unwrap() + "\n";
+            if vendetta_instance::var_os("UPDATE_SCHEMA").is_some() {
+                std::fs::write(&path, &expected).unwrap();
+            }
+            if std::fs::read_to_string(&path).unwrap_or_default() != expected {
+                stale.push(file);
+            }
         }
-        let current = std::fs::read_to_string(&path).unwrap_or_default();
         assert!(
-            current == expected,
-            "{} is stale; run UPDATE_SCHEMA=1 cargo test -p vendetta config_reference",
-            path.display()
+            stale.is_empty(),
+            "{stale:?} stale; run python3 tests/config_docs.py --write"
         );
     }
 
-    #[test]
-    fn the_reference_has_keys_with_their_defaults() {
-        let text = reference();
-        for row in [
-            "| `[teams] remind_after` | string | `\"15m\"` |",
-            "| `[auto_delete] ephemeral_after` | string | `\"30m\"` |",
-            "| `[schedules] keep_finished` | integer | `20` |",
-        ] {
-            assert!(text.contains(row), "{row} not in\n{text}");
+    /// The pages whose TOML examples are config: `docs/*.md`, and the docs
+    /// site's own pages, those not copied from `docs/`.
+    fn pages() -> Vec<PathBuf> {
+        let mut pages = Vec::new();
+        for (dir, nested) in [("docs", false), ("website/docs/src/content/docs", true)] {
+            let mut stack = vec![root().join(dir)];
+            while let Some(dir) = stack.pop() {
+                for entry in std::fs::read_dir(&dir).unwrap() {
+                    let path = entry.unwrap().path();
+                    if path.is_dir() {
+                        if nested {
+                            stack.push(path);
+                        }
+                    } else if path
+                        .extension()
+                        .is_some_and(|ext| ext == "md" || ext == "mdx")
+                        && !std::fs::read_to_string(&path)
+                            .unwrap()
+                            .contains("Generated by")
+                    {
+                        pages.push(path);
+                    }
+                }
+            }
         }
-        assert!(text.contains("| `[plugins.NAME]` |"), "{text}");
+        pages.sort();
+        pages
+    }
+
+    /// Each ```toml block of `text`, with its line, and the file it is a part of:
+    /// the name on its first line's comment (`# coordinator.toml`), else `config.toml`.
+    /// `tests/config_docs.py` reads them the same way.
+    fn blocks(text: &str) -> Vec<(usize, String, String)> {
+        let mut blocks = Vec::new();
+        let mut lines = text.lines().enumerate();
+        while let Some((at, line)) = lines.next() {
+            if line.trim_start() != "```toml" {
+                continue;
+            }
+            let indent = line.len() - line.trim_start().len();
+            let body: Vec<&str> = lines
+                .by_ref()
+                .map(|(_, line)| line)
+                .take_while(|line| line.trim_start() != "```")
+                .map(|line| line.get(indent..).unwrap_or(line.trim_start()))
+                .collect();
+            let file = body
+                .iter()
+                .find(|line| !line.trim().is_empty())
+                .and_then(|line| line.strip_prefix('#'))
+                .and_then(|comment| comment.split_whitespace().next())
+                .filter(|word| word.ends_with(".toml"))
+                .map(|word| word.rsplit('/').next().unwrap().to_owned())
+                .unwrap_or_else(|| "config.toml".into());
+            blocks.push((at + 1, file, body.join("\n")));
+        }
+        blocks
+    }
+
+    /// Every config example in the docs, and config.example.toml, is read as
+    /// `vendetta config check` and the coordinator read their file.
+    #[test]
+    fn config_examples_are_valid() {
+        let mut failures = Vec::new();
+        let mut checked = 0;
+        let check = |file: &str, toml: &str| -> anyhow::Result<()> {
+            match file {
+                "coordinator.toml" => {
+                    vendetta_base::settings::coordinator_file::Config::parse(toml).map(drop)
+                }
+                _ => vendetta_base::config::Config::parse(toml, Path::new(file)).map(drop),
+            }
+        };
+        let example = root().join("config.example.toml");
+        if let Err(error) = check("config.toml", &std::fs::read_to_string(&example).unwrap()) {
+            failures.push(format!("config.example.toml: {error:#}"));
+        }
+        for page in pages() {
+            let text = std::fs::read_to_string(&page).unwrap();
+            for (line, file, toml) in blocks(&text) {
+                if file != "config.toml" && file != "coordinator.toml" {
+                    continue;
+                }
+                checked += 1;
+                if let Err(error) = check(&file, &toml) {
+                    let page = page.strip_prefix(root()).unwrap().display();
+                    failures.push(format!("{page}:{line} ({file}): {error:#}"));
+                }
+            }
+        }
+        assert!(checked > 50, "only {checked} config examples found");
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn blocks_name_their_file() {
+        let text = "a\n```toml\n# ~/.config/vendetta/coordinator.toml\n[coordinator]\n```\n\
+                    ```toml\n[teams]\n```\n  ```toml\n  # vendetta.toml\n  x = 1\n  ```\n";
+        let found: Vec<_> = blocks(text)
+            .into_iter()
+            .map(|(line, file, _)| (line, file))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (2, "coordinator.toml".into()),
+                (6, "config.toml".into()),
+                (9, "vendetta.toml".into())
+            ]
+        );
     }
 }

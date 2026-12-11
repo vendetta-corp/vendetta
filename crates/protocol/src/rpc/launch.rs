@@ -53,12 +53,14 @@ pub enum Placement {
     Terminal,
 }
 
-/// A launch's model and effort; `None` leaves the provider's own default.
+/// A launch's model and effort; one left out takes the harness's own default.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Choice {
+    /// The model, as the harness names it (`opus`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The reasoning effort, as the harness names it (`medium`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
 }

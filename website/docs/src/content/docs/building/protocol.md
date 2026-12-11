@@ -1006,10 +1006,12 @@ its own agents' do, read from the sandbox's activity feed.
   every referenced image itself, under the same rules and bounds, and returns it in
   `images`; when that fails, the message has `images_error`, why, and no images. A final reply's `final_reference` has `sandbox`; `read_final` reads it
   through that sandbox, and the host never opens its `path`.
-- `send_image` to a sandbox agent whose provider takes no native images (Claude) writes
-  each image as a private file inside the sandbox, kept 24 hours, and sends the prompt
-  naming them, as messaging does for a local agent. Messaging sends a sandbox agent's
-  photos with `send_image` whatever its provider; it never writes a file for one.
+- `send_image` to an agent whose provider takes no native images (Claude) writes each
+  image as a private file on the agent's worker (inside its sandbox for a sandbox's),
+  kept 24 hours, and sends the prompt naming them, as messaging does for a local agent.
+  It reaches another worker's agent through the coordinator. Messaging sends photos with
+  `send_image` whatever the provider for a sandbox's agent, another worker's, and from
+  the coordinator's app; it never writes a file for one, and refuses their documents.
 - Deleting a sandbox conversation (`plan_history_deletion`, `delete_history`,
   `delete_agent`, auto-delete) deletes its entry in the sandbox; the host settles its
   topics and chats as for its own.
