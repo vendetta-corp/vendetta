@@ -8,6 +8,7 @@
 //! `vendetta_base::settings::shared`), which `vendetta config show` reads too.
 
 use serde_json::Value;
+#[cfg(test)]
 use std::path::Path;
 
 #[cfg(test)]
@@ -160,6 +161,7 @@ fn schema<T: schemars::JsonSchema>() -> Value {
 /// `docs/schema/plugins/NAME.schema.json` (each plugin's `settings_schema_is_current`
 /// writes it): the worker's `command` and `enabled`, then the plugin's own keys, and no
 /// other. A plugin Vendetta does not ship takes the manifest keys and its own.
+#[cfg(test)]
 fn with_plugins(mut config: Value) -> Value {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/schema/plugins");
     let plugins = &mut config["properties"]["plugins"];

@@ -17,13 +17,14 @@ Which harness, with which logins, may start on which place (`[[placement]]`; the
   and `launch_options`' `placement`. Rules are the fleet's, so another worker's place is
   judged with this worker's logins; the worker that starts the agent checks again.
 - Enforced in `create_agent` and `resume_agent`, the sandbox route (people's
-  `Above::check_start`, before `check_only` returns when the harness is known), schedule
+  `Above::check_start`, before a stopped sandbox starts and before `check_only` returns), schedule
   edits naming a place (`Agents::check_place`: a schedule names no login, so it fails only
   where every start is denied, as its create would), project-file placement
   (`reconcile::allowed_places`), and `coordinator::master` (a record's `master_harness` and
   `master_logins`, from its link's hello).
 - The apps read `placement` and the Login row through the kit: `logins::row`,
-  `placement::verdict`, `logins::models` (`fixtures/kit/logins.json`).
+  `placement::verdict`, `logins::models` (`fixtures/kit/logins.json`); the web's in
+  `src/kit/placement.ts` and `src/ui/loginPick.ts`.
 
 ## Behavior to preserve
 

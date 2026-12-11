@@ -22,7 +22,7 @@ Rules for discovering, launching, and controlling agents (`agents`, the worker's
   members' events. `agents::kept` keeps the owner's kept conversations the same way (`keep_agents`).
 - `agents::auto_delete`: `[auto_delete]`, which stopped conversations a pass deletes and why the rest stay
   (`auto_delete_plan`), and the worker's watched pass, through `agents::deletion`'s confirmed-deletion path.
-- Placement rules (`[[placement]]`, `vendetta_base::placement`, `vendetta_projects::rules`): `placement.md`.
+- Placement rules (`[[placement]]`): `placement.md`.
 - `agents::interactive` and `crates/harness/integrations/interactive.ts`: exact-process native question/image IPC.
 - `agents::dialogs`: dialog answers and panel closes, typed into the tmux pane; rules in `plugins/harness-claude/AGENTS.md`.
 - `agents::plans`: plans agents set themselves (`vendetta agent plan`).
