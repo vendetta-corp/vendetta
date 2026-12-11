@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { choiceOffered, loginLabel, loginsLine, modelsOn, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_PROJECT, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, projectTeam, providerChoices, rankProjects, sameChoice, sandboxProvider, shortPath, modelName, suggests, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
+import { choiceOffered, loginsLine, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_PROJECT, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, projectTeam, providerChoices, rankProjects, sameChoice, sandboxProvider, shortPath, modelName, suggests, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
 
 const harness = (id: string, efforts: string[], capabilities: string[] = []) => ({ id, name: id, capabilities: ["launch", ...capabilities], efforts, launchable: true, running: true });
 const harnesses = [
@@ -121,8 +121,8 @@ describe("a new agent's logins", () => {
         logins: [
           { provider: "claude", source: "own", label: "Claude · This worker" },
           { provider: "codex", source: "coordinator" },
-          { provider: "native", source: "own" },
-          { provider: "openai", source: "own" },
+          { provider: "native", source: "own", label: "omp's own login" },
+          { provider: "openai", source: "own", label: "x" },
           { provider: "google", source: "theirs" },
         ],
         default_login: { provider: "codex", source: "coordinator" },
@@ -130,22 +130,13 @@ describe("a new agent's logins", () => {
       { provider: "opencode", models: [], team: {} },
     ],
   }).providers;
-  it("reads each harness's logins, labelling those the wire leaves unnamed, and drops malformed ones", () => {
+  it("reads each harness's logins, dropping malformed and unlabelled ones", () => {
     expect(omp[0].logins).toEqual([
       { provider: "claude", source: "own", label: "Claude · This worker" },
-      { provider: "codex", source: "coordinator", label: "ChatGPT · Coordinator" },
       { provider: "native", source: "own", label: "omp's own login" },
     ]);
     expect(omp[0].default_login).toEqual({ provider: "codex", source: "coordinator" });
-    expect(omp[1].logins).toBeUndefined();
-    expect(loginLabel({ provider: "google", source: "own" }, "agy")).toBe("Google · This worker");
-  });
-  it("offers the models of the picked login, and those tagged with none", () => {
-    const ids = (login: Parameters<typeof modelsOn>[1]) => modelsOn(omp[0], login).models.map((m) => m.id);
-    expect(ids({ provider: "claude", source: "own" })).toEqual(["anthropic/opus", "untagged"]);
-    expect(ids({ provider: "codex", source: "own" })).toEqual(["untagged"]);
-    expect(ids({ provider: "codex", source: "coordinator" })).toEqual(["openai-codex/gpt", "untagged"]);
-    expect(ids(undefined)).toHaveLength(4);
+    expect(omp[1].logins).toEqual([]);
   });
   it("says where a running agent takes them", () => {
     expect(loginsLine([{ provider: "claude", source: "coordinator" }, { provider: "codex", source: "own" }])).toBe("Claude: Coordinator · ChatGPT: This worker");

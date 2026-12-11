@@ -1,16 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { parseLaunchOptions } from "./launch";
-import { keptLogin, loginRow, verdict } from "./placement";
+import { keptLogin, loginRow, modelsOn, verdict } from "./placement";
 
+const own = (provider: string, label: string) => ({ provider, source: "own", label });
+const coordinator = (provider: string, label: string) => ({ provider, source: "coordinator", label });
 const options = parseLaunchOptions({
   default_provider: "claude",
+  ephemeral_after_ms: 1000,
   providers: [
-    { provider: "claude", models: [], team: {}, logins: [{ provider: "claude", source: "own" }, { provider: "claude", source: "coordinator" }], default_login: { provider: "claude", source: "own" } },
+    { provider: "claude", models: [], team: {}, logins: [own("claude", "Claude · This worker"), coordinator("claude", "Claude · Coordinator")], default_login: { provider: "claude", source: "own" } },
     {
       provider: "omp",
-      models: [],
+      models: [{ id: "anthropic/opus", name: "anthropic/opus", login: "claude" }, { id: "openai-codex/gpt", name: "openai-codex/gpt", login: "codex" }, { id: "any", name: "any" }],
       team: {},
-      logins: [{ provider: "claude", source: "own" }, { provider: "claude", source: "coordinator" }, { provider: "native", source: "own" }],
+      logins: [own("claude", "Claude · This worker"), coordinator("claude", "Claude · Coordinator"), own("native", "omp's own login")],
       default_login: { provider: "claude", source: "own" },
     },
   ],
@@ -22,29 +25,30 @@ const options = parseLaunchOptions({
   },
 });
 
-describe("placement", () => {
+// The kit decides these (crates/kit/src/logins.rs, fixtures/kit/logins.json); here, that the web reads its answers.
+describe("placement through the kit", () => {
   it("denies a harness at a place with its reason, and nothing elsewhere", () => {
     expect(verdict(options, "mac", "claude")).toMatchObject({ denied: true, reason: "Claude stays off the Mac" });
-    expect(verdict(options, "host", "claude")).toEqual({ denied: false, logins: [] });
+    expect(verdict(options, "host", "claude").denied).toBe(false);
     expect(verdict(options, "mac", "omp").denied).toBe(false);
   });
   it("grays a denied login with its reason and preselects the place's default", () => {
     const row = loginRow(options, "mac", "omp");
-    expect(row.logins.map((l) => [l.label, l.reason])).toEqual([
-      ["Claude · This worker", "Coordinator's only"],
-      ["Claude · Coordinator", undefined],
-      ["omp's own login", undefined],
+    expect(row.map((l) => [l.label, l.allowed, l.reason, l.selected])).toEqual([
+      ["Claude · This worker", false, "Coordinator's only", false],
+      ["Claude · Coordinator", true, undefined, true],
+      ["omp's own login", true, undefined, false],
     ]);
-    expect(row.default).toEqual({ provider: "claude", source: "coordinator" });
-    expect(loginRow(options, "host", "omp").default).toEqual({ provider: "claude", source: "own" });
+    expect(loginRow(options, "host", "omp").find((l) => l.selected)?.label).toBe("Claude · This worker");
   });
-  it("grays every login of a denied harness", () => {
-    expect(loginRow(options, "mac", "claude").logins.every((l) => l.reason === "Claude stays off the Mac")).toBe(true);
-    expect(loginRow(options, "mac", "claude").default).toBeUndefined();
-  });
-  it("keeps a pick the place allows, and moves a denied one to the default", () => {
-    const own = { provider: "native" as const, source: "own" as const };
-    expect(keptLogin(loginRow(options, "mac", "omp"), own)).toEqual(own);
+  it("keeps a pick the place allows, and moves a denied one to the preselected", () => {
+    const native = { provider: "native" as const, source: "own" as const };
+    expect(keptLogin(loginRow(options, "mac", "omp"), native)).toEqual(native);
     expect(keptLogin(loginRow(options, "mac", "omp"), { provider: "claude", source: "own" })).toEqual({ provider: "claude", source: "coordinator" });
+  });
+  it("offers the picked login's models", () => {
+    const omp = options.providers[1];
+    expect(modelsOn(options, omp, { provider: "claude", source: "own" }).models.map((m) => m.id)).toEqual(["anthropic/opus", "any"]);
+    expect(modelsOn(options, omp, { provider: "native", source: "own" }).models.map((m) => m.id)).toEqual(["any"]);
   });
 });

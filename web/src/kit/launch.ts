@@ -5,31 +5,13 @@ import type { ProjectSession } from "./support";
 import type * as Wire from "./wire";
 import { CHATS } from "./constants";
 
-/** A login provider; `native` is the harness's own `/login` or provider config (source `own` only). */
-export type LoginProvider = Wire.LoginProvider | "native";
 /** One login a new agent starts on: its provider and where it comes from (`agents create`'s `login`). */
-export interface Login {
-  provider: LoginProvider;
-  source: Wire.LoginSource;
-}
-/** A login a harness can run on here, as its row names it. */
-export interface OfferedLogin extends Login {
-  label: string;
-}
-/** A model a picker offers, with the login it runs on (`login`), and the one source that has it, if only one does. */
-export type LaunchModel = Wire.LaunchModel & { login?: LoginProvider; source?: Wire.LoginSource };
-/** What a place denies of one harness: the harness itself (`reason`), some logins, and the login a start there takes instead. */
-export interface PlacementEntry {
-  reason?: string;
-  logins?: (Login & { reason: string })[];
-  default_login?: Login;
-}
-/** Per place, per harness, what is denied there: only places with something denied. */
-export type Placement = Record<string, Record<string, PlacementEntry>>;
+export type Login = Wire.AgentLogin;
+type LaunchModel = Wire.LaunchModel;
 
 /** A launchable provider's choices, with its harness's efforts and whether a running agent of it changes them (`live`). */
-export type LaunchProvider = Omit<Wire.LaunchProvider, "logins" | "models"> & { models: LaunchModel[]; logins?: OfferedLogin[]; default_login?: Login; efforts: string[]; live?: true };
-export type LaunchOptions = Omit<Wire.LaunchOptions, "providers"> & { providers: LaunchProvider[]; placement?: Placement };
+export type LaunchProvider = Wire.LaunchProvider & { efforts: string[]; live?: true };
+export type LaunchOptions = Omit<Wire.LaunchOptions, "providers"> & { providers: LaunchProvider[] };
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === "string" && x !== "") : []);
 const optional = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
@@ -57,7 +39,7 @@ export function modelName(provider: LaunchProvider | undefined, id: string): str
 }
 
 const LOGIN_PROVIDERS: readonly string[] = ["claude", "codex", "google", "native"];
-const isProvider = (value: unknown): value is LoginProvider => typeof value === "string" && LOGIN_PROVIDERS.includes(value);
+const isProvider = (value: unknown): value is Wire.LoginProvider => typeof value === "string" && LOGIN_PROVIDERS.includes(value);
 const isSource = (value: unknown): value is Wire.LoginSource => value === "own" || value === "coordinator";
 
 /** A login as the wire names it, if well-formed. */
@@ -67,25 +49,25 @@ function parseLogin(value: unknown): Login | undefined {
 }
 
 /** The logins a provider's agents can run on, keeping only well-formed ones. */
-function parseLogins(value: unknown, harness: string): OfferedLogin[] {
-  return (Array.isArray(value) ? value : []).flatMap((entry): OfferedLogin[] => {
+function parseLogins(value: unknown): Wire.LaunchLogin[] {
+  return (Array.isArray(value) ? value : []).flatMap((entry): Wire.LaunchLogin[] => {
     const login = parseLogin(entry);
-    if (!login) return [];
-    return [{ ...login, label: optional((entry as Record<string, unknown>).label) ?? loginLabel(login, harness) }];
+    const label = optional((entry as Record<string, unknown> | null)?.label);
+    return login && label ? [{ ...login, label }] : [];
   });
 }
 
 /** What each place denies, keeping only well-formed entries. */
-function parsePlacement(value: unknown): { placement: Placement } | undefined {
+function parsePlacement(value: unknown): { placement: NonNullable<Wire.LaunchOptions["placement"]> } | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const placement: Placement = {};
+  const placement: NonNullable<Wire.LaunchOptions["placement"]> = {};
   for (const [place, harnesses] of Object.entries(value as Record<string, unknown>)) {
     if (!harnesses || typeof harnesses !== "object" || Array.isArray(harnesses)) continue;
-    const entries: Record<string, PlacementEntry> = {};
+    const entries: Record<string, Wire.PlacementVerdict> = {};
     for (const [harness, raw] of Object.entries(harnesses as Record<string, unknown>)) {
       const e = (raw ?? {}) as Record<string, unknown>;
       const reason = optional(e.reason);
-      const logins = (Array.isArray(e.logins) ? e.logins : []).flatMap((l): (Login & { reason: string })[] => {
+      const logins = (Array.isArray(e.logins) ? e.logins : []).flatMap((l): Wire.DeniedLogin[] => {
         const login = parseLogin(l);
         return login ? [{ ...login, reason: optional((l as Record<string, unknown>).reason) ?? "Not allowed there" }] : [];
       });
@@ -98,7 +80,7 @@ function parsePlacement(value: unknown): { placement: Placement } | undefined {
 }
 
 /** How a login provider reads: "Claude", "ChatGPT", "Google". */
-export function loginName(provider: LoginProvider): string {
+export function loginName(provider: Wire.LoginProvider): string {
   return provider === "google" ? "Google" : provider === "codex" ? "ChatGPT" : provider === "native" ? "Its own" : "Claude";
 }
 
@@ -107,18 +89,7 @@ export function sourceName(source: Wire.LoginSource): string {
   return source === "coordinator" ? "Coordinator" : "This worker";
 }
 
-/** A login as the sheet's row names it: "Claude · This worker", "ChatGPT · Coordinator", "omp's own login". */
-export function loginLabel(login: Login, harness: string): string {
-  return login.provider === "native" ? `${harness}'s own login` : `${loginName(login.provider)} · ${sourceName(login.source)}`;
-}
-
 export const sameLogin = (a: Login | undefined, b: Login | undefined): boolean => !!a && !!b && a.provider === b.provider && a.source === b.source;
-
-/** The models a picker offers on `login`: those it runs, and those tagged with no login. */
-export function modelsOn(provider: LaunchProvider, login: Login | undefined): LaunchProvider {
-  if (!login) return provider;
-  return { ...provider, models: provider.models.filter((m) => (!m.login || m.login === login.provider) && (!m.source || m.source === login.source)) };
-}
 
 /** An agent's logins as `info` gives them: "Claude: Coordinator · ChatGPT: This worker". */
 export function loginsLine(logins: readonly Wire.AgentLogin[] | undefined): string | undefined {
@@ -140,9 +111,9 @@ export function parseLaunchOptions(value: unknown, harnesses: readonly Wire.Harn
   const providers = (Array.isArray(raw.providers) ? raw.providers : []).flatMap((entry): LaunchProvider[] => {
     const p = (entry ?? {}) as Record<string, unknown>;
     if (typeof p.provider !== "string" || !p.provider) return [];
-    const logins = parseLogins(p.logins, p.provider);
+    const logins = parseLogins(p.logins);
     const default_login = parseLogin(p.default_login);
-    return [{ provider: p.provider, models: parseModels(p.models), efforts: [], team: parseChoice(p.team), ...(logins.length ? { logins } : {}), ...(default_login ? { default_login } : {}) }];
+    return [{ provider: p.provider, models: parseModels(p.models), efforts: [], team: parseChoice(p.team), logins, ...(default_login ? { default_login } : {}) }];
   });
   return withHarnesses(
     {

@@ -2,7 +2,7 @@
 import { Check, ChevronDown, Folder, Plus, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
-import { type Choice, type LaunchProject, choiceArgs, sameLogin, launchableProviders, sandboxOnlyWords, sandboxProvider, sandboxProviders, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_NOTE, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import { type Choice, type LaunchProject, choiceArgs, launchableProviders, sandboxOnlyWords, sandboxProvider, sandboxProviders, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_NOTE, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
 import { CHATS } from "../kit/constants";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
@@ -269,7 +269,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           })}
         />
         </div>
-        {!inSandbox && row && row.logins.length > 0 && (
+        {!inSandbox && row && row.length > 0 && (
           <>
             <span className="launch-choices__label" aria-hidden>
               Login
@@ -279,14 +279,14 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
                 label="Login"
                 value={loginValue(login)}
                 onChange={pickLogin}
-                options={row.logins.map((l) => ({
+                options={row.map((l) => ({
                   value: loginValue(l),
                   label: l.label,
-                  disabled: l.reason !== undefined,
-                  title: sameLogin(l, row.default) ? "The default here" : undefined,
+                  disabled: !l.allowed,
+                  title: l.selected ? "The default here" : undefined,
                 }))}
               />
-              <DeniedLines label="Logins not allowed here" lines={harnessDenied ? [] : row.logins.flatMap((l) => (l.reason !== undefined ? [{ key: loginValue(l), name: l.label, reason: l.reason }] : []))} />
+              <DeniedLines label="Logins not allowed here" lines={harnessDenied ? [] : row.flatMap((l) => (!l.allowed ? [{ key: loginValue(l), name: l.label, reason: l.reason ?? "" }] : []))} />
             </div>
           </>
         )}

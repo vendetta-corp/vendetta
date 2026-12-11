@@ -320,9 +320,9 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
                 {(chosenProvider || options?.default_provider) && <ProviderIcon provider={chosenProvider || options?.default_provider || ""} decorative />}
                 {providerLabel} <ChevronDown size={12} aria-hidden />
               </button>
-              {!inSandbox && row && row.logins.length > 0 && (
-                <button type="button" className="q-chip new-chat__chip" onClick={loginMenu.fromButton} aria-label={`Login: ${row.logins.find((l) => loginValue(l) === loginValue(login))?.label ?? "None allowed"}`} aria-haspopup="menu">
-                  {row.logins.find((l) => loginValue(l) === loginValue(login))?.label ?? "No login allowed here"} <ChevronDown size={12} aria-hidden />
+              {!inSandbox && row && row.length > 0 && (
+                <button type="button" className="q-chip new-chat__chip" onClick={loginMenu.fromButton} aria-label={`Login: ${row.find((l) => loginValue(l) === loginValue(login))?.label ?? "None allowed"}`} aria-haspopup="menu">
+                  {row.find((l) => loginValue(l) === loginValue(login))?.label ?? "No login allowed here"} <ChevronDown size={12} aria-hidden />
                 </button>
               )}
               {choices && (
@@ -380,10 +380,10 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
           within={dialog.current}
           onClose={loginMenu.close}
           title="Login"
-          items={row.logins.map((l) => ({
+          items={row.map((l) => ({
             label: l.label,
             selected: loginValue(l) === loginValue(login),
-            ...(l.reason !== undefined ? { disabled: true, detail: l.reason } : {}),
+            ...(!l.allowed ? { disabled: true, detail: l.reason } : {}),
             onSelect: () => pickLogin(loginValue(l)),
           }))}
         />

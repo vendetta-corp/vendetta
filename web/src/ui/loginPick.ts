@@ -1,7 +1,7 @@
 // The Login row's state, shared by New agent and the new chat: the owner's pick for one harness, kept while the place allows it.
 import { useEffect, useMemo, useState } from "react";
-import { type LaunchOptions, type LaunchProvider, type Login, launchableProviders, modelsOn, sameLogin } from "../kit/launch";
-import { keptLogin, loginRow, verdict } from "../kit/placement";
+import { type LaunchOptions, type LaunchProvider, type Login, launchableProviders, sameLogin } from "../kit/launch";
+import { keptLogin, loginRow, modelsOn, verdict } from "../kit/placement";
 import type * as Wire from "../kit/wire";
 
 /** A login's value in a picker. */
@@ -14,14 +14,15 @@ export const loginValue = (login: Login | undefined): string => (login ? `${logi
 export function useLoginPick(options: LaunchOptions | undefined, place: string, offered: LaunchProvider | undefined) {
   const [picked, setPicked] = useState<{ harness: string; login: Login }>();
   const row = useMemo(() => (offered ? loginRow(options, place, offered.provider) : undefined), [options, place, offered]);
+  const preselected = row?.find((l) => l.selected);
   const login = row ? keptLogin(row, picked?.harness === offered?.provider ? picked?.login : undefined) : undefined;
-  const choices = useMemo(() => offered && modelsOn(offered, login), [offered, login?.provider, login?.source]); // eslint-disable-line react-hooks/exhaustive-deps
+  const choices = useMemo(() => offered && modelsOn(options, offered, login), [options, offered, login?.provider, login?.source]); // eslint-disable-line react-hooks/exhaustive-deps
   const pick = (value: string) => {
-    const found = row?.logins.find((l) => loginValue(l) === value);
+    const found = row?.find((l) => loginValue(l) === value);
     if (found && offered) setPicked({ harness: offered.provider, login: { provider: found.provider, source: found.source } });
   };
   // Sent only when picked other than the default there, which a start without one takes.
-  const arg = login && !sameLogin(login, row?.default) ? { login } : {};
+  const arg = login && !sameLogin(login, preselected) ? { login } : {};
   return { row, login, choices, pick, arg };
 }
 
