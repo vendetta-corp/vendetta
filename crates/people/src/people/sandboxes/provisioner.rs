@@ -1220,8 +1220,9 @@ mod tests {
             },
             host_image: true,
         };
+        // The argv the host gave; `build_command` runs it in a scope of its own.
         let command = runtime
-            .build_command("vendetta-sandbox-host:x", Path::new("/ctx"), Vec::new())
+            .build_argv("vendetta-sandbox-host:x", Path::new("/ctx"), Vec::new())
             .unwrap();
         assert_eq!(command.get_program(), "stand-build");
         let seen = std::fs::read_to_string(&seen).unwrap();
