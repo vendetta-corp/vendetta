@@ -82,10 +82,11 @@ A new worktree's first gate, 2026-12-11, src/worker edit, alone (load 13-21):
 |---|---|---|---|
 | cold (dependencies from sccache) | 134 s | 465 s | 3.2 GiB |
 | reflink copy of a warm target, built at its own path | 132 s | 387 s | 3.3 GiB |
-| seeded by `tests/worktree` (fixed path) | 22-27 s | 153-234 s | 0.5-0.7 GiB |
-| warm, second gate | 23 s | 188 s | 0.7 GiB |
+| seeded by `tests/worktree` | 22 s | 133 s | 157 MiB |
+| the same worktree's second gate (warm) | 20 s | 126 s | 157 MiB |
 
-Seeded, the edit recompiles `vendetta` alone (test build 2.6-3.1 s); the rest is its tests. A
+Seeded, the edit recompiles `vendetta` alone (test build 4 s, its test binary rebuilt for the new
+checkout's path); the rest is its tests. A
 seed whose commit differs in a widely used crate (`protocol`) costs what a warm worktree pays to
 build that change: 116 s for ten merges.
 

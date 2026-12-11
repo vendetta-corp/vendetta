@@ -67,7 +67,7 @@ cargo's fingerprints hold no absolute path (a target built in place, then at a f
 only the edited crate) and do not track `CARGO_MANIFEST_DIR` (a copied test binary reads the seed's
 fixtures), and a rebuilt crate's incremental cache is thrown away at another path. With rustc at one fixed path in
 a mount namespace and equal files given the seed's times, a seeded worktree's first src/worker gate
-took 22-27 s against 23 s warm and 134 s cold ([gate.md](gate.md), "Builds"). Running cargo and
+took 22 s against 20 s warm and 134 s cold ([gate.md](gate.md), "Builds"). Running cargo and
 the tests in the namespace too failed 7 of 4,183 tests: root-owned folders read as `nobody` there.
 
 Also: any `RUSTC_BOOTSTRAP` change dirties proc-macro2, anyhow and thiserror and everything above
