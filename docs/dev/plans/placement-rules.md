@@ -118,3 +118,78 @@ prints the denials per place; `vendetta config check` validates `[[placement]]`.
 configuration.md + configuration-keys.md, coordinator.md (rules live there when joined),
 project-file.md (Placement), the example config, docs/protocol.md + app-protocol.md,
 the `vendetta-teams` skill (`--place` may be refused `harness_denied`).
+
+## Delta: the login picker (scope addition)
+
+A new agent starts **on one login**: a login provider and its source. The sheet lists,
+per harness, the logins it can run on; the owner picks one; config only sets the default.
+
+### Logins per harness
+
+| Harness | Can run on | Notes |
+|---|---|---|
+| claude | Claude | own / coordinator |
+| codex | ChatGPT (`codex`) | own / coordinator |
+| agy | Google | own / coordinator |
+| omp | Claude, ChatGPT, Google, its own login (`native`) | Google via coordinator is new (below) |
+| opencode | its own login (`native`) | only its own provider config; a coordinator route is an issue |
+
+There is no gemini harness; `native` means the harness's own `/login` or provider config.
+`LoginProvider` gains `native` (source `own` only).
+
+### What a pick does
+
+- `create` gains `login: {provider, source}` (the pick); CLI `--login-on PROVIDER[=SOURCE]`.
+  Absent: `[harnesses.ID] login = "claude"` (new key), else the first the harness declares,
+  source from `[harnesses.ID] logins` / `[claude] login` as today.
+- `logins` (sources per provider, as today) stays for the harness's other providers: an omp
+  on Claude keeps ChatGPT routed per its default, so `/switch` still works. The pick
+  overrides its own provider's source.
+- Reaching the harness: unchanged mechanism (`people::proxies::launch_environment`): the
+  coordinator source sets the proxy socket / bridge env as today; `own` sets nothing.
+  New: the pick's provider becomes the start's default model provider: omp gets
+  `--model=anthropic/…`, `openai-codex/…`, or `google-…/…` (its default model for that login
+  when none was chosen); `native` leaves omp's own default.
+- omp Google via coordinator: the extension registers the Google provider through the agy
+  bridge (`VENDETTA_GOOGLE_UNIX_SOCKET`, as `sharedClaudeLogin` does). If omp's Google
+  provider can't take a routed base URL, coordinator Google for omp is not offered and
+  becomes an issue.
+- `info` reports `login` (the pick) beside `logins`; the `VENDETTA_LOGINS` marker carries it.
+
+### Models and usage follow the login
+
+- Each offered model gains `login: PROVIDER` (omp ids map `anthropic/*` → claude,
+  `openai-codex/*` → codex, `google-*` → google, the rest → native; single-login harnesses
+  tag all theirs). Clients show only the models of the picked login.
+- omp's model cache is kept per login: the extension writes `omp-models.json` keyed by
+  provider and source (a routed provider's list is the coordinator account's), not one
+  global list from whichever session ran last. Options merge them, tagging `source` on a
+  model only one source has.
+- Usage already follows the login (proxy usage readers); unchanged.
+
+### Options wire
+
+`providers[]` gains, replacing `logins`:
+
+```json
+"logins": [
+  {"provider": "claude", "source": "own", "label": "Claude · this worker"},
+  {"provider": "claude", "source": "coordinator", "label": "Claude · coordinator"},
+  {"provider": "codex", "source": "own", "label": "ChatGPT · this worker"}
+],
+"default_login": {"provider": "claude", "source": "coordinator"}
+```
+
+Every login it can run on here (coordinator ones only while joined and served).
+`placement.PLACE.HARNESS.logins` becomes `[{provider, source, reason}]` (denied picks);
+`default_login` there replaces `default_logins`. Placement evaluates the pick plus the
+harness's other providers' sources; `login = { claude = "own" }` in a rule matches when
+the start uses Claude from its own source (picked or routed).
+
+### Surfaces
+
+The sheet shows a Login row after Harness: each login as "Claude · This worker",
+"ChatGPT · Coordinator", "omp's own login"; preselects `default_login` (placement's for
+the chosen place when present); denied ones grayed with the reason; the model list
+filters to the picked login. TUI, web, iOS alike; the kit builds the row
+(`logins::row(options, place, provider)`).
