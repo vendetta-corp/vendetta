@@ -383,6 +383,7 @@ fn linked(
             revision: build.revision,
             build: build.build,
             app_url: app_url(path),
+            master_harness: master_harness(path),
         })),
     )?;
     tick(&socket, Duration::from_millis(500))?;
@@ -571,6 +572,21 @@ fn linked(
 
 /// This worker's app endpoint, where apps reach it while the coordinator
 /// does not answer: its app plugin's `public_url` as `ws(s)://…/v1`.
+/// The harness this worker's Master starts on: `[master.start] harness`,
+/// else the default harness; none when it starts by a command of its own.
+fn master_harness(path: &Path) -> Option<String> {
+    let config = vendetta_base::config::Config::load(Some(path.to_owned())).ok()?;
+    let start = config.master.start?;
+    if !start.command.is_empty() {
+        return None;
+    }
+    start.harness.or_else(|| {
+        vendetta_agents::agents::harnesses::default_provider()
+            .ok()
+            .map(|provider| provider.to_string())
+    })
+}
+
 fn app_url(path: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(path).ok()?;
     let table: toml::Table = toml::from_str(&raw).ok()?;

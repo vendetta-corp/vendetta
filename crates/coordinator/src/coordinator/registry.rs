@@ -48,6 +48,9 @@ pub struct Record {
     /// The owner's pick of its icon; none, its OS's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// The harness its Master starts on, as its last link said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master_harness: Option<String>,
     /// The worker that made this one's host (`coordinator_invite_for`): it
     /// is never sealed a synced credential nor granted a lease.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -359,6 +362,7 @@ impl Registry {
         record.revision = hello.revision.clone();
         record.build = hello.build.clone();
         record.app_url = hello.app_url.clone();
+        record.master_harness = hello.master_harness.clone();
         record.last_seen_ms = now_ms();
         self.save(&records)?;
         drop(records);
@@ -522,6 +526,7 @@ mod tests {
             revision: None,
             build: build.into(),
             app_url: None,
+            master_harness: None,
         }
     }
 

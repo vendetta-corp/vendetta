@@ -11,11 +11,18 @@ use std::{path::PathBuf, sync::Mutex, time::Duration};
 pub struct Master {
     config: PathBuf,
     configured: Mutex<Option<String>>,
+    /// `[[placement]]`: a worker whose rules deny its Master's harness is skipped.
+    placement: Mutex<Vec<vendetta_base::settings::placement::Rule>>,
 }
 
 impl Master {
     pub fn new(config: PathBuf, configured: Option<String>) -> Self {
         Self {
+            placement: Mutex::new(
+                super::Config::load(&config)
+                    .map(|config| config.placement)
+                    .unwrap_or_default(),
+            ),
             config,
             configured: Mutex::new(configured),
         }
@@ -33,6 +40,7 @@ impl Master {
         }
         if let Ok(config) = super::Config::load(&self.config) {
             *self.configured.lock().unwrap() = config.coordinator.master_worker;
+            *self.placement.lock().unwrap() = config.placement;
         }
     }
 
@@ -42,18 +50,60 @@ impl Master {
     }
 
     /// The worker that runs the Master now: the configured one while it is
-    /// enrolled, else none; with none configured, the first enrolled.
+    /// enrolled, else none; with none configured, the first enrolled. One
+    /// whose placement rules deny its Master's harness is skipped for the
+    /// first enrolled that allows it.
     pub fn resolve(&self, registry: &Registry) -> Option<MasterWorker> {
         let records = registry.records();
+        let rules = self.placement.lock().unwrap().clone();
+        let allowed = |record: &&super::registry::Record| allows(&rules, record);
         let chosen = match self.configured() {
-            Some(name) => records.iter().find(|record| record.name == name),
-            None => records.iter().min_by_key(|record| record.enrolled_ms),
+            Some(name) => {
+                let named = records.iter().find(|record| record.name == name)?;
+                Some(named).filter(allowed).or_else(|| {
+                    records
+                        .iter()
+                        .filter(allowed)
+                        .min_by_key(|record| record.enrolled_ms)
+                })
+            }
+            None => records
+                .iter()
+                .filter(allowed)
+                .min_by_key(|record| record.enrolled_ms),
         }?;
         Some(MasterWorker {
             id: chosen.id.clone(),
             name: chosen.name.clone(),
         })
     }
+}
+
+/// Whether `rules` let `record`'s host run its Master's harness: judged
+/// on the host's name, OS, and tags, by rules naming no login.
+fn allows(
+    rules: &[vendetta_base::settings::placement::Rule],
+    record: &super::registry::Record,
+) -> bool {
+    use vendetta_base::placement::{Choices, Origin, Place, Rules};
+    use vendetta_base::settings::placement::{Kind, Os};
+    let Some(harness) = &record.master_harness else {
+        return true;
+    };
+    let place = Place {
+        name: record.name.clone(),
+        worker: record.name.clone(),
+        os: Os::parse(&record.os).unwrap_or(Os::Linux),
+        tags: record.tags.clone(),
+        kind: Kind::Host,
+    };
+    let rules = Rules {
+        rules,
+        origin: Origin::Coordinator,
+    };
+    vendetta_base::placement::verdict(rules, &place, harness, &Choices::default())
+        .denied
+        .is_none()
 }
 
 /// How often the coordinator rereads `master_worker`.
@@ -79,5 +129,26 @@ mod tests {
         std::fs::write(&path, "[coordinator]\n").unwrap();
         master.refresh();
         assert_eq!(master.configured(), None);
+    }
+
+    #[test]
+    fn a_worker_whose_rules_deny_its_masters_harness_is_skipped() {
+        let rules: Vec<vendetta_base::settings::placement::Rule> = toml::from_str::<toml::Table>(
+            "[[placement]]\ndeny = \"claude\"\non = { os = \"macos\" }\n",
+        )
+        .unwrap()["placement"]
+            .clone()
+            .try_into()
+            .unwrap();
+        let record = |os: &str, harness: Option<&str>| super::super::registry::Record {
+            name: "mac".into(),
+            os: os.into(),
+            master_harness: harness.map(Into::into),
+            ..Default::default()
+        };
+        assert!(!allows(&rules, &record("macos", Some("claude"))));
+        assert!(allows(&rules, &record("linux", Some("claude"))));
+        assert!(allows(&rules, &record("macos", Some("omp"))));
+        assert!(allows(&rules, &record("macos", None)));
     }
 }

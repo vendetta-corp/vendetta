@@ -4813,7 +4813,7 @@ fn empty(value: &Value) -> Result<()> {
     Ok(())
 }
 
-mod agents;
+pub(crate) mod agents;
 mod conversation;
 mod coordinator;
 mod credentials;

@@ -272,6 +272,10 @@ prompt = "Review last week's work."
   it within 5 minutes.
 - `on` picks where an agent runs: `os`, a place's `tag`, or a `place` name
   (`host` is this host). An agent no place matches waits for one.
+- The owner's placement rules may deny a harness or a login on a place: a create there
+  (`--place` too) is refused `harness_denied` or `login_denied` with the reason; pick
+  another harness, login, or place. A create naming no login takes the first one allowed
+  and says which under `login`.
 - A declared agent leads a team when `manager = true`, another declared agent
   names it in `manager = "ID"`, or it starts agents of its own, which join its team.
 

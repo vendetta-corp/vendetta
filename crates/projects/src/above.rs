@@ -100,6 +100,15 @@ impl vendetta_people::people::above::Above for Areas {
         crate::workflows::host::is_ask(payload)
             .then(|| crate::workflows::host::serve(link, payload))
     }
+
+    fn check_start(
+        &self,
+        place: &str,
+        provider: &str,
+        login: Option<vendetta_protocol::rpc::launch::LoginPick>,
+    ) -> Result<()> {
+        crate::rules::resolve(place, provider, login).map(drop)
+    }
 }
 
 /// Lets agents and people ask the areas above them: once, at startup, or in

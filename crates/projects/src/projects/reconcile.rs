@@ -2333,6 +2333,13 @@ impl Reconciler {
                         Some("stopped while idle; a prompt, schedule, or team update starts it".into()),
                     ),
                     Some(_) if running => ("running", run.and_then(|run| run.note.clone())),
+                    Some(binding)
+                        if binding.place.is_none()
+                            && let Some(why) =
+                                denied_everywhere(&folder, declared.provider.as_str()) =>
+                    {
+                        ("waiting_place", Some(why))
+                    }
                     Some(binding) if binding.place.is_none() && declared.on.is_some() => (
                         "waiting_place",
                         declared.on.as_ref().map(|on| {
@@ -3060,6 +3067,36 @@ fn places_for(folder: &str) -> crate::projects::placement::Places {
     }
 }
 
+/// `places` without those where placement rules deny `provider`.
+fn allowed_places(
+    places: &crate::projects::placement::Places,
+    provider: &str,
+) -> crate::projects::placement::Places {
+    crate::projects::placement::Places {
+        candidates: places
+            .candidates
+            .iter()
+            .filter(|candidate| crate::rules::harness_denied(&candidate.place, provider).is_none())
+            .cloned()
+            .collect(),
+        default: places.default.clone(),
+    }
+}
+
+/// Why `provider` waits for a place in `folder`'s project: placement rules
+/// deny it on every place it has, saying the first one's reason.
+fn denied_everywhere(folder: &str, provider: &str) -> Option<String> {
+    let places = places_for(folder);
+    let mut reasons = places
+        .candidates
+        .iter()
+        .map(|candidate| crate::rules::harness_denied(&candidate.place, provider));
+    let first = reasons.next()??;
+    reasons
+        .all(|reason| reason.is_some())
+        .then(|| format!("placement rules deny {provider} on every place: {first}"))
+}
+
 /// A binding as the coordinator keeps it: no folder, its keys wrapped as
 /// their worker's, its place by worker name (`me` for this worker's own).
 fn shared_binding(
@@ -3191,7 +3228,9 @@ fn bind(
                         })
                 })
             });
-            let placed = decide(current.as_ref(), agent.on.as_ref(), places, random);
+            // Places where placement rules deny its harness drop out.
+            let allowed = allowed_places(places, agent.provider.as_str());
+            let placed = decide(current.as_ref(), agent.on.as_ref(), &allowed, random);
             let cwd = placed
                 .as_ref()
                 .map(|placed| cwd_in(folder, &agent.cwd, &placed.root));

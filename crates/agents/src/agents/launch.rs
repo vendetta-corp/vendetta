@@ -529,6 +529,18 @@ pub fn validate_idle_restore(
     Ok(())
 }
 
+/// The logins a resume of `entry` starts on: those its launch kept, else
+/// its harness's defaults.
+pub fn resumed_logins(entry: &crate::agents::history::Entry) -> crate::agents::logins::Taken {
+    let saved = process_launch_path(&entry.server, entry.pid, &entry.process_start)
+        .ok()
+        .and_then(|path| read_private_json::<SavedLaunch>(&path).ok().flatten());
+    match saved {
+        Some(saved) => crate::agents::logins::overlay(&entry.provider, &saved.logins, saved.login),
+        None => crate::agents::logins::default_taken(&entry.provider),
+    }
+}
+
 pub fn restore<H: Terminal + ?Sized>(
     host: &H,
     entry: &crate::agents::history::Entry,

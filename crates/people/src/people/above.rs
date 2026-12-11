@@ -21,6 +21,15 @@ pub trait Above: Send + Sync {
         link: &crate::people::sandboxes::link::Link,
         payload: &Value,
     ) -> Option<Result<Value>>;
+    /// Placement rules' word on a start of `provider` on place `place` (a
+    /// sandbox of this worker's), naming `login` or none: refused
+    /// `harness_denied`/`login_denied` before anything starts.
+    fn check_start(
+        &self,
+        place: &str,
+        provider: &str,
+        login: Option<vendetta_protocol::rpc::launch::LoginPick>,
+    ) -> Result<()>;
 }
 
 static ABOVE: OnceLock<&'static dyn Above> = OnceLock::new();

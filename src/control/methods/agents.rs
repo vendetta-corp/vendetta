@@ -74,13 +74,34 @@ fn screen(control: &mut Control, name: &str, arguments: Value) -> Result<Value> 
 /// What creating an agent offers: providers, models, and efforts.
 fn launch_options(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let _: LaunchOptions = serde_json::from_value(arguments)?;
-    let options = LaunchChoices {
+    let mut options = LaunchChoices {
         master_start: vendetta_agents::agents::master_start::startable(),
         window: vendetta_agents::agents::terminal::configured(),
         terminal: vendetta_agents::agents::terminal::default_terminal().to_owned(),
         ..vendetta_agents::agents::harnesses::options()?
     };
+    // What rules deny on this worker's own places: its host and sandboxes.
+    let mut places = vec![vendetta_protocol::rpc::projects::HOST.to_owned()];
+    places.extend(
+        vendetta_people::people::sandboxes::project_file::places()
+            .into_iter()
+            .map(|place| place.name),
+    );
+    placement(&mut options, &places);
     Ok(serde_json::to_value(options)?)
+}
+
+/// Sets `options`' `placement` for `places`.
+pub(crate) fn placement(options: &mut LaunchChoices, places: &[String]) {
+    let providers: Vec<&str> = options
+        .providers
+        .iter()
+        .map(|listed| listed.provider.as_str())
+        .collect();
+    options.placement = vendetta_projects::rules::options(
+        places.iter().map(String::as_str),
+        providers.iter().copied(),
+    );
 }
 
 /// Every harness, as clients show it.

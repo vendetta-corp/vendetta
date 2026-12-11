@@ -6,5 +6,6 @@
 pub mod above;
 pub mod places;
 pub mod projects;
+pub mod rules;
 pub mod scheduling;
 pub mod workflows;

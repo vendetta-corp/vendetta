@@ -24,6 +24,10 @@ pub mod refusals {
     /// Another worker of the coordinator's that does not answer now: not
     /// linked, or its listing failed.
     pub const WORKER_UNREACHABLE: &str = "worker_unreachable";
+    /// A placement rule denies the harness on that place.
+    pub const HARNESS_DENIED: &str = "harness_denied";
+    /// A placement rule denies the login named on that place.
+    pub const LOGIN_DENIED: &str = "login_denied";
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
