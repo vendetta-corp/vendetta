@@ -217,11 +217,24 @@ fn pick(coordinator: &Coordinator) -> Option<(String, Arc<super::link::Link>)> {
         .find_map(|record| Some((record.id.clone(), linked(&record.id)?)))
 }
 
+/// Whether relayed plugin `plugin` speaks for the owner's devices, as setting a worker's icon
+/// needs: the app alone, which checks each device is the admin's.
+fn speaks_for_devices(plugin: &str) -> bool {
+    plugin == "app"
+}
+
 /// What the coordinator answers itself of a relayed plugin's calls: what is
 /// the coordinator's, not the worker's it is relayed to.
-fn answered(coordinator: &Coordinator, method: &str, params: &Value) -> Option<Result<Value>> {
+fn answered(
+    coordinator: &Coordinator,
+    plugin: &str,
+    method: &str,
+    params: &Value,
+) -> Option<Result<Value>> {
     match method {
-        // The app checked its device is the admin's.
+        "worker_set_icon" if !speaks_for_devices(plugin) => Some(Err(anyhow::anyhow!(
+            "admin_only: only the admin's devices set a worker's icon, not the {plugin} plugin"
+        ))),
         "worker_set_icon" => Some(
             serde_json::from_value::<vendetta_protocol::rpc::coordinator::WorkerSetIcon>(
                 params.clone(),
@@ -359,7 +372,7 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
     };
     while let Ok(Some(line)) = vendetta_link::read_line(&mut reader) {
         if let Ok(Frame::Request { id, method, params }) = serde_json::from_slice::<Frame>(&line)
-            && let Some(result) = answered(coordinator, &method, &params)
+            && let Some(result) = answered(coordinator, plugin, &method, &params)
         {
             let frame = Frame::response(id, result, "The answer is too large");
             let _ = vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame);
@@ -569,4 +582,15 @@ pub(crate) fn copy_devices(coordinator: Arc<Coordinator>) -> Result<()> {
             }
         })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_the_app_speaks_for_the_admins_devices() {
+        assert!(super::speaks_for_devices("app"));
+        for plugin in ["ntfy", "telegram", "discord", "webhooks"] {
+            assert!(!super::speaks_for_devices(plugin), "{plugin}");
+        }
+    }
 }

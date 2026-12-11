@@ -73,6 +73,12 @@ fn a_workers_host_is_its_own_and_contained() {
         json!({"name": "deeper", "provisioned_by": lab.id}),
     ));
     assert!(nested.starts_with("provisioned_host"), "{nested}");
+    // Nor sets a worker's icon, which the owner's own workers pass on from the admin's devices.
+    let icon = error(link_lab.call("worker_set_icon", json!({"id": a.id, "icon": "cloud"})));
+    assert!(icon.starts_with("admin_only"), "{icon}");
+    link_a
+        .call("worker_set_icon", json!({"id": a.id, "icon": "cloud"}))
+        .unwrap();
     let lease = link_lab
         .call("lease_acquire", json!({"job": "forges"}))
         .unwrap();
