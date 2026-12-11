@@ -791,6 +791,17 @@ impl Control {
         self.monitor.reuse_table(within);
     }
 
+    /// Lets go of what only serves reads in the next moments, the last scan,
+    /// its process table, and the panes kept with it, once the connection
+    /// has been idle past every window that reuses them.
+    pub(crate) fn release_idle(&mut self) {
+        if self.scope.is_none() {
+            self.recent = None;
+        }
+        self.monitor.forget_table();
+        self.terminals.forget_old_panes();
+    }
+
     /// The next scan reads the host afresh.
     pub(crate) fn forget_scan(&mut self) {
         self.recent = None;

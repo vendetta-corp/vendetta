@@ -179,6 +179,24 @@ fn reads_reuse_the_workers_newest_scan_while_it_is_recent() {
 }
 
 #[test]
+fn an_idle_connection_lets_go_of_its_scan_but_not_the_workers() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let host =
+        vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let shared = SharedScan::default();
+    let mut reader = Control::new(host).sharing_scans(shared.clone());
+    reader.recent = Some(scan_at(std::time::Instant::now(), "own"));
+    assert!(reader.scanned_processes().is_some());
+    reader.release_idle();
+    assert!(reader.scanned_processes().is_none());
+    // The worker's newest scan stays shared, and a read adopts it again.
+    shared.offer(&scan_at(std::time::Instant::now(), "shared"));
+    reader.release_idle();
+    assert_eq!(reader.recent_scan(recent_read()).unwrap().server, "shared");
+}
+
+#[test]
 fn the_coordinators_reads_list_on_a_scan_up_to_a_second_old_unless_a_launch_came_since() {
     vendetta_layers_testing::serve();
     let dir = vendetta_layers_testing::tempdir().unwrap();

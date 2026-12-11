@@ -851,6 +851,26 @@ impl Peer {
     }
 }
 
+/// How long a connection waits with no request before it lets go of its
+/// last scan ([`Control::release_idle`]): past the longest window a read
+/// reuses one in, a terminal's kept panes' 30 s.
+const IDLE_RELEASE: Duration = Duration::from_secs(60);
+
+/// Whether `stream` has something to read, or has closed, within `wait`.
+fn readable_within(stream: &UnixStream, wait: Duration) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut fd = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let milliseconds = i32::try_from(wait.as_millis()).unwrap_or(i32::MAX);
+    // SAFETY: one valid pollfd for an open descriptor, for the call's length.
+    let ready = unsafe { libc::poll(&mut fd, 1, milliseconds) };
+    // An error or interruption reads at once, as before.
+    ready != 0
+}
+
 fn serve_connection(
     writer: Writer,
     mut reader: BufReader<UnixStream>,
@@ -991,7 +1011,15 @@ fn serve_connection(
     let mut exposed_public = false;
     let mut annotated = false;
     let result = (|| -> Result<()> {
-        while let Some(frame) = vendetta_protocol::read_frame(&mut reader)? {
+        loop {
+            // Idle past every window that reuses the last scan, the
+            // connection lets go of it until its next request.
+            if reader.buffer().is_empty() && !readable_within(reader.get_ref(), IDLE_RELEASE) {
+                control.release_idle();
+            }
+            let Some(frame) = vendetta_protocol::read_frame(&mut reader)? else {
+                break;
+            };
             let Frame::Request { id, method, params } = frame else {
                 bail!("Control clients may only send requests");
             };
