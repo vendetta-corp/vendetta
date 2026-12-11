@@ -282,7 +282,8 @@ mod tests {
         let begun = Instant::now();
         std::thread::scope(|scope| {
             vendetta_instance::scoped(scope, || {
-                std::thread::sleep(Duration::from_millis(300));
+                // sleep-ok: lets the read start its command first; a stop before it is cancelled too.
+                std::thread::sleep(Duration::from_millis(100));
                 stop.store(true, Ordering::Release);
             });
             let mut reading = voice(&sh("exec sleep 600"), 60).begin(&stop).unwrap();

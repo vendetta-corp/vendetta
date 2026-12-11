@@ -599,7 +599,10 @@ mod tests {
         let first = reporters
             .status("%1", pid, vec![record("", ProgramState::Working, "a")])
             .unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        // The clock moves on, so a needless update would show.
+        while now_ms() <= first.updated_ms {
+            std::thread::yield_now();
+        }
         let same = reporters
             .status("%1", pid, vec![record("", ProgramState::Working, "a")])
             .unwrap();
