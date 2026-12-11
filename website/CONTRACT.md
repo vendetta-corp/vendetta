@@ -74,8 +74,9 @@ home paths, emails, or tokens in any frame.
 ```
 
   `kind`: clip, film, still. `frame`: phone, browser, terminal, none (what chrome the site
-  draws around it; captures contain no device frame themselves). Stills use `src` and
-  optional `srcLight`.
+  draws around it; captures contain no device frame themselves). An iPhone still
+  (`surface` iphone) is cut to the screen's rounded corners, 62 of its 402 points, and the
+  frame follows them. Stills use `src` and optional `srcLight`.
 - `phone`, optional: the slug of the take made at phone size, which the site shows under
   760 px in place of this one, with a "Desktop view" control that opens this one enlarged.
   A list of slugs stacks them, each labelled by its surface. A capture that already reads

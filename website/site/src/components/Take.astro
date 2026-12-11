@@ -43,7 +43,7 @@ const img = { width: m.width, height: m.height, sizes, loading: eager ? "eager" 
 <figure class:list={["media", `media-${m.frame}`, skip === "phone" && "take-wide", skip === "wide" && "take-phone", cls]} data-slug={m.slug}
   data-zoom={zoom ? (m.kind === "still" ? "still" : "clip") : undefined} data-zoom-src={zoom ? m.src : undefined} data-zoom-light={zoom ? light : undefined}
   data-zoom-w={zoom ? m.width : undefined} data-zoom-h={zoom ? m.height : undefined} data-zoom-alt={zoom ? m.alt : undefined}>
-  <div class:list={[m.frame === "phone" ? "phone" : "frame", m.frame === "terminal" && "terminal", dark && "dark"]}>
+  <div class:list={[m.frame === "phone" ? "phone" : "frame", m.surface === "iphone" && "iphone", m.frame === "terminal" && "terminal", dark && "dark"]}>
     {window && <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i>{title && <span>{title}</span>}</div>}
     <div class="media-box" style={`--ar:${m.width}/${m.height}`}>
       {video ? (

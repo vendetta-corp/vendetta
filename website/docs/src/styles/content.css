@@ -378,6 +378,11 @@
 .sl-markdown-content img[src*="/hud"] {
   max-width: min(100%, 320px);
 }
+/* An iPhone still is cut to the screen's rounded corners already: no border around it. */
+.sl-markdown-content img[src*="/ios-"] {
+  border: 0;
+  border-radius: 0;
+}
 
 /* Clips, films, and stills */
 .vt-media {
@@ -411,10 +416,17 @@
   --color-rule: color-mix(in oklab, var(--color-terminal-ink) 16%, transparent);
   --color-rule-2: color-mix(in oklab, var(--color-terminal-ink) 28%, transparent);
 }
+/* A phone's rim is a shadow, so it follows the screen's corners; an iPhone's are the stills' own,
+   62 of its 402 points. */
 .vt-frame-phone .vt-frame {
   max-width: 300px;
-  border: 2px solid var(--color-rule-2);
-  border-radius: 36px;
+  border: 0;
+  border-radius: 34px;
+  box-shadow: 0 0 0 2px var(--color-rule-2);
+}
+.vt-iphone .vt-frame {
+  border-radius: 15.42% / 7.09%;
+  background: var(--color-rule-2);
 }
 .vt-media figcaption {
   margin-top: 8px;

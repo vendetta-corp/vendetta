@@ -923,25 +923,31 @@ html.zoom-open body {
 .frame.terminal .frame-bar {
   background: var(--color-terminal);
 }
+/* A phone: the screen with rounded corners, and a bezel and rim drawn as shadows, so every curve
+   shares a centre. An iPhone capture's corners are the screen's, 62 of its 402 points, as the
+   stills are cut. */
 .phone {
+  --bezel: var(--color-paper);
+  --rim: var(--color-rule-2);
   width: min(100%, 272px);
   margin-inline: auto;
-  border: 2px solid var(--color-rule-2);
-  border-radius: 36px;
-  padding: 8px;
-  background: var(--color-paper);
+  padding: 10px;
 }
 .phone.dark {
-  border-color: var(--s-film-rule-2);
-  background: var(--s-film-screen);
+  --bezel: var(--s-film-screen);
+  --rim: var(--s-film-rule-2);
 }
-.frame.dark .media-box,
-.phone.dark .media-box {
+.frame.dark .media-box {
   background: var(--s-film);
 }
 .phone .media-box {
   border-radius: 26px;
   overflow: hidden;
+  background: var(--bezel);
+  box-shadow: 0 0 0 8px var(--bezel), 0 0 0 10px var(--rim);
+}
+.phone.iphone .media-box {
+  border-radius: 15.42% / 7.09%;
 }
 .media-box {
   position: relative;
@@ -1235,6 +1241,9 @@ table.pairs td:first-child {
 }
 .tile .frame-bar {
   display: none;
+}
+.tile .phone .media-box {
+  box-shadow: none;
 }
 .tile .media-box {
   aspect-ratio: var(--crop, 4 / 3);

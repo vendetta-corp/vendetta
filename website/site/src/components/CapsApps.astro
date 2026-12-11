@@ -45,7 +45,7 @@ const where: Record<string, string> = {
                 <b>{c.name}</b>
                 <span set:html={code(c.summary)} />
                 {plug && (
-                  <span class="plug" title="You pick which one">
+                  <span class="plug">
                     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1.5v3M10 1.5v3M4 4.5h8v3a4 4 0 0 1-8 0zM8 11.5v3" /></svg>
                     {plug}
                   </span>
@@ -59,7 +59,7 @@ const where: Record<string, string> = {
     </div>
     <figure class="pv">
       {[...topPics.values()].map((s, n) => (
-        <picture data-pic={s.slug} class={s.frame} hidden={n !== 0}>
+        <picture data-pic={s.slug} class:list={[s.frame, s.surface === "iphone" && "iphone"]} hidden={n !== 0}>
           {s.light && <source media="(prefers-color-scheme: light)" srcset={s.light} sizes="400px" />}
           <img srcset={s.dark} sizes="400px" alt={s.alt} loading="lazy" decoding="async" />
         </picture>
@@ -117,7 +117,7 @@ const where: Record<string, string> = {
         {pics.size > 0 && (
           <figure class="pv">
             {[...pics.values()].map((s, n) => (
-              <picture data-pic={s.slug} class={s.frame} hidden={n !== 0}>
+              <picture data-pic={s.slug} class:list={[s.frame, s.surface === "iphone" && "iphone"]} hidden={n !== 0}>
                 {s.light && <source media="(prefers-color-scheme: light)" srcset={s.light} sizes="400px" />}
                 <img srcset={s.dark} sizes="400px" alt={s.alt} loading="lazy" decoding="async" />
               </picture>
@@ -573,11 +573,21 @@ const where: Record<string, string> = {
   .pv picture[hidden] {
     display: none;
   }
+  /* Not the global .phone frame's padding: the bezel is the shadow, following the screen's corners
+     (an iPhone's are the stills' own, 62 of 402 points), and the whole screen shows. */
   .pv picture.phone {
     width: 250px;
+    margin: 7px 0 0;
+    padding: 0;
     border-radius: 30px;
+    background: var(--color-paper-3);
     box-shadow: 0 0 0 6px var(--color-paper-3), 0 0 0 7px var(--color-rule-2), 0 24px 50px -24px rgb(0 0 0 / 0.6);
-    margin-top: 7px;
+  }
+  .pv picture.phone.iphone {
+    border-radius: 15.42% / 7.09%;
+  }
+  .pv picture.phone img {
+    max-height: none;
   }
   .pv picture.terminal,
   .pv picture.browser,
