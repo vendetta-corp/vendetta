@@ -33,13 +33,7 @@ pub(super) fn watch_harnesses(shared: Arc<Shared>) -> Result<()> {
                 let Some(client) = events.as_ref() else {
                     continue;
                 };
-                // Unread yet on this connection: read now, without waiting for an event.
-                let event = if checked.is_none() {
-                    Ok(None)
-                } else {
-                    client.next_event(Duration::from_secs(1))
-                };
-                match event {
+                match client.next_event(Duration::from_secs(1)) {
                     Ok(Some(_)) => {}
                     Ok(None) if checked.is_some_and(|at| at.elapsed() < RECHECK) => continue,
                     Ok(None) => {}

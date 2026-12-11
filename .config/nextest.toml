@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 76 slow tests to Deploy, which runs every test.
+# leaves these 79 slow tests to Deploy, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
@@ -14,10 +14,13 @@ default-filter = """not (
   (binary_id(=vendetta-agents) & test(=agents::master_start::tests::invalid_boot_identity_does_not_retire_receipt)) |
   (binary_id(=vendetta-agents) & test(=agents::master_start::tests::malformed_or_nonprivate_receipt_fails_closed)) |
   (binary_id(=vendetta-agents) & test(=agents::master_start::tests::previous_boot_receipt_retries_even_with_reused_live_pid)) |
+  (binary_id(=vendetta-app) & test(=app_server::tests::jobs::jobs_and_the_people_overview_reach_devices_as_the_worker_changes_them)) |
+  (binary_id(=vendetta-app) & test(=app_server::tests::live_activity::a_question_updates_the_status_at_once_and_a_disowned_token_starts_it_again)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::page_state::followers_hear_state_changes_from_file_times)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::serve::a_quiet_device_that_answers_pings_stays_connected_and_a_silent_one_goes)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::serve::repeated_failures_throttle_new_attempts)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::starting::a_chat_whose_agent_exits_before_the_router_binds_it_reads_exited)) |
+  (binary_id(=vendetta-app) & test(=app_server::tests::transport::a_device_pairs_resumes_and_catches_up_through_the_router)) |
   (binary_id(=vendetta-app) & test(=media_store::tests::removes_the_oldest_and_reports_them_gone)) |
   (binary_id(=vendetta-app) & test(=narration::tests::pieces_are_read_while_the_rewrite_is_still_writing)) |
   (binary_id(=vendetta-app) & test(=narration::tests::until_the_rewrite_ends_it_is_expected_to_run_as_long_as_the_prose)) |
