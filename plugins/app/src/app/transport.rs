@@ -587,6 +587,7 @@ impl Transport for App {
     }
 
     fn set_inbox(&mut self, inbox: Arc<Inbox>) {
+        self.hub.set_router(inbox.clone());
         self.inbox = Some(inbox);
     }
 

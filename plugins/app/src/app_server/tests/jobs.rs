@@ -39,13 +39,15 @@ const BURST: [(&str, &str); 14] = [
 ];
 
 struct Jobs {
+    /// Answering [`SLOW`] slowly: through the connect burst.
+    slow: bool,
     job: Value,
     broken: Option<Value>,
     line: String,
 }
 
 fn answer(jobs: &Mutex<Jobs>, method: &str) -> Option<Reply> {
-    if SLOW.contains(&method) {
+    if SLOW.contains(&method) && jobs.lock().unwrap().slow {
         // sleep-ok: the stand-in worker answers slowly, so the burst overlaps
         thread::sleep(Duration::from_millis(50));
     }
@@ -86,6 +88,7 @@ fn answer(jobs: &Mutex<Jobs>, method: &str) -> Option<Reply> {
 #[test]
 fn jobs_and_the_people_overview_reach_devices_as_the_worker_changes_them() {
     let jobs = Arc::new(Mutex::new(Jobs {
+        slow: true,
         job: json!({"id": "job-1", "kind": "people_add", "person": null, "target": "mira",
                     "step": null, "steps": STEPS, "state": "running",
                     "started_ms": 1_700_000_000_000_i64}),
@@ -127,6 +130,7 @@ fn jobs_and_the_people_overview_reach_devices_as_the_worker_changes_them() {
             "{id}: {reply}"
         );
     }
+    jobs.lock().unwrap().slow = false;
     let index = |wanted| BURST.iter().position(|pair| *pair == wanted).unwrap();
     assert_eq!(
         replies[&format!("burst-{}", index(("projects", "list")))]["value"]["projects"][0]["name"],
