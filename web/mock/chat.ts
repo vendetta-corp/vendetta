@@ -294,7 +294,8 @@ export function handleSend(ws: any, frame: J) {
   // Claude's harness holds it, so it can be cancelled; omp takes it into its own queue.
   if (topic && kind === "text" && turning.has(topic) && topics[topic].state === "running" && ["claude", "omp"].includes(providers[topic] ?? "claude")) {
     (midTurn[topic] ??= []).push(owner);
-    later(() => receipt(owner, "waiting", (providers[topic] ?? "claude") === "claude"), 400);
+    // Only while it still waits: a turn that ended meanwhile took it, read.
+    later(() => midTurn[topic]?.includes(owner) && receipt(owner, "waiting", (providers[topic] ?? "claude") === "claude"), 400);
     return;
   }
   // A prompt to an agent whose provider reports reading it: accepted waiting, then read; a voice note once transcribed.
