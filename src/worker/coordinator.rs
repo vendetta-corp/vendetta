@@ -538,11 +538,13 @@ fn linked(
             let now = vendetta_coordinator::app_devices::stamp(
                 &vendetta_protocol::notifications_directory(),
             );
-            if now != devices_told {
-                if let Some((devices, web_push)) = vendetta_coordinator::app_devices::own() {
-                    link.send(&Line::Other(Own::Paired { devices, web_push }))?;
-                }
-                devices_told = now;
+            // Told once a link even with none: the coordinator's app waits for
+            // the Master's worker's devices before it starts.
+            if devices_told != Some(now) {
+                let (devices, web_push) =
+                    vendetta_coordinator::app_devices::own().unwrap_or_default();
+                link.send(&Line::Other(Own::Paired { devices, web_push }))?;
+                devices_told = Some(now);
             }
             // Its app's read markers, whole, whenever they change: the
             // coordinator's app reads its chats up to them. A new link sends them again.
