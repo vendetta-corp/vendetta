@@ -16,6 +16,7 @@ label = ""            # optional host name shown in each alert
 vendetta notify start   # the worker, detached; repeated starts are harmless
 vendetta notify status  # its plugins, and whether an install replaced its binary or an attach pane's
 vendetta notify test    # a test to every destination
+vendetta notify memory  # what holds the worker's heap, by the code that allocated it
 vendetta notify stop
 vendetta notify run     # foreground, for a service manager
 ```

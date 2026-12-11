@@ -2874,6 +2874,20 @@ Send a test alert through every plugin that delivers alerts; fail if any of them
 vendetta notify test [OPTIONS]
 ```
 
+### `vendetta notify memory`
+
+What holds the running worker's heap: glibc's counts, then the code that allocated what is live, sampled, largest first
+
+```text
+vendetta notify memory [OPTIONS]
+```
+
+```text
+Options:
+      --top <TOP>        How many places to list [default: 15]
+      --json             Print the worker's answer as JSON, its frames unnamed
+```
+
 ## `vendetta alert`
 
 Sound an alert on the owner's devices, in this agent's chat, now or up to a day ahead. Pending alerts live in the worker's memory only
