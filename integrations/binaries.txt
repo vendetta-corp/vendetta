@@ -45,6 +45,7 @@ bin vendetta-git-proxy
 bin vendetta-tailscale
 bin vendetta-github
 bin vendetta-dashboard
+bin vendetta-pictures
 bin vendetta-resources
 bin vendetta-diff
 bin vendetta-apps

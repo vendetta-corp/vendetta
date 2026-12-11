@@ -1,0 +1,20 @@
+[package]
+name = "vendetta-pictures"
+version = "0.1.0"
+edition = "2024"
+description = "Draws a picture for each Vendetta conversation, which the apps show where the owner set none"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-pictures"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tiny-skia = "0.12"
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-ui-common = { path = "../../crates/ui-common" }

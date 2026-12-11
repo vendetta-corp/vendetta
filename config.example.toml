@@ -141,6 +141,9 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 [plugins.dashboard]
 # The apps' Overview page (lanes of agents, filters, what comes up) and its place in
 # the sidebar. Without it, the apps open on the chat list. See docs/plugins.md.
+[plugins.pictures]
+# A picture for each conversation, shown in the apps where you set none.
+# Without it, rows show a status dot alone. See docs/plugins.md.
 # Optional: the apps' Resources page: CPU, memory, disks, network, agents, and sandboxes
 # of this host and every worker linked to your coordinator, with a card on the
 # Overview. See docs/plugins.md#resources.

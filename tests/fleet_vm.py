@@ -97,7 +97,7 @@ TERMINAL = 'export TERM=xterm-256color'
 CORE = ['vendetta', 'vendetta-harness-codex', 'vendetta-harness-claude', 'vendetta-harness-agy',
         'vendetta-harness-opencode', 'vendetta-harness-omp', 'vendetta-desktop-alerts', 'vendetta-scopes',
         'vendetta-diff', 'vendetta-apps', 'vendetta-resources', 'vendetta-master-autostart']
-DEFAULTS = ['vendetta-app', 'vendetta-telegram', 'vendetta-tui', 'vendetta-dashboard', 'vendetta-speech',
+DEFAULTS = ['vendetta-app', 'vendetta-pictures', 'vendetta-telegram', 'vendetta-tui', 'vendetta-dashboard', 'vendetta-speech',
             'vendetta-dictation', 'vendetta-shortcuts', 'vendetta-terminal-tmux']
 
 # The VM's own tools made macOS's, run as root once it is provisioned, so a caller naming
