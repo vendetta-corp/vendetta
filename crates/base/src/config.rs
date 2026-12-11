@@ -157,6 +157,12 @@ impl Default for Config {
     }
 }
 
+/// The coordinator's shared layer this worker applies (`shared.toml` beside
+/// the config it runs with).
+pub fn shared_path() -> PathBuf {
+    vendetta_protocol::config::shared_path(running().unwrap_or(&default_path()))
+}
+
 pub fn default_path() -> PathBuf {
     vendetta_protocol::dirs::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -198,7 +204,10 @@ impl Config {
         }
         let raw =
             std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
-        Self::parse(&raw, &path)
+        Self::parse(
+            &vendetta_protocol::config::layered_text(&path, &raw)?,
+            &path,
+        )
     }
 
     /// The configuration `raw`, read from `path`, parsed and validated whole.

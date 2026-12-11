@@ -31,8 +31,16 @@ const SHARED: [&str; 2] = ["master", "icons"];
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Command {
-    /// Parse and validate the config file without applying it.
+    /// Parse and validate the config file, with the coordinator's shared
+    /// layer and, on a coordinator, coordinator.toml's [[shared]], without
+    /// applying it.
     Check,
+    /// Each value this worker runs with and where it comes from: default,
+    /// coordinator, or this worker.
+    Show {
+        /// One key or table, dotted: `auto_delete.after`, `plugins.ntfy`.
+        key: Option<String>,
+    },
     /// Have the worker read and apply the config file now; it also does
     /// whenever the file changes.
     Reload,
@@ -50,12 +58,21 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             check_tui(&loaded, &path)?;
             let joined =
                 loaded.config.coordinator.is_some() || vendetta_base::enrollment::enrolled();
-            if let Some(warning) =
-                vendetta_base::settings::placement::ignored(&loaded.config.placement, joined)
-            {
+            if let Some(warning) = vendetta_base::settings::placement::ignored(
+                &vendetta_base::settings::placement::own_rules(&path),
+                joined,
+            ) {
                 eprintln!("Warning: {warning}");
             }
+            check_shared(&path)?;
             println!("{} is valid", path.display());
+            Ok(())
+        }
+        Command::Show { key } => {
+            let path = config.unwrap_or_else(vendetta_base::config::default_path);
+            for line in crate::worker::config_show::lines(&path, key.as_deref())? {
+                println!("{line}");
+            }
             Ok(())
         }
         Command::Reload => {
@@ -73,6 +90,27 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// The shared layer beside `path`: every key one the coordinator may share
+/// (a worker ignores the rest); and, on a coordinator, its `[[shared]]`.
+fn check_shared(path: &Path) -> Result<()> {
+    let shared = vendetta_protocol::config::shared_path(path);
+    if let Ok(text) = std::fs::read_to_string(&shared) {
+        let mut table: toml::Table = text
+            .parse()
+            .with_context(|| format!("Parse {}", shared.display()))?;
+        table.remove("placement");
+        vendetta_base::settings::shared::check(&table)
+            .with_context(|| format!("{}", shared.display()))?;
+        println!("{} is valid", shared.display());
+    }
+    let coordinator = vendetta_base::settings::coordinator_file::config_path();
+    if coordinator.exists() {
+        vendetta_base::settings::coordinator_file::Config::load(&coordinator)?;
+        println!("{} is valid", coordinator.display());
+    }
+    Ok(())
 }
 
 /// `[tui]` and its profiles, by the chooser's own `check`, when a plugin
@@ -123,7 +161,7 @@ impl Loaded {
     /// The file at `path`, or the defaults while there is none.
     pub(super) fn read(path: &Path) -> Result<Self> {
         let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
+            Ok(text) => vendetta_protocol::config::layered_text(path, &text)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Self {
                     config: Config::default(),
@@ -294,12 +332,11 @@ fn watch(path: &Path, sender: &Sender<Trigger>) {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
         .to_owned();
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let mut wake = vendetta_base::file_wake::Wake::named(&name);
-    let mut last = std::fs::read(path).ok();
+    // The config and the coordinator's shared layer beside it.
+    let shared = vendetta_protocol::config::shared_path(path);
+    let read = || (std::fs::read(path).ok(), std::fs::read(&shared).ok());
+    let mut wake = vendetta_base::file_wake::Wake::new();
+    let mut last = read();
     loop {
         wake.watch(&HashSet::from([directory.clone()]));
         if wake.sleep(Instant::now(), Instant::now() + BACKSTOP) {
@@ -313,7 +350,7 @@ fn watch(path: &Path, sender: &Sender<Trigger>) {
                 }
             }
         }
-        let now = std::fs::read(path).ok();
+        let now = read();
         if now != last {
             last = now;
             if sender.send(Trigger::Changed).is_err() {

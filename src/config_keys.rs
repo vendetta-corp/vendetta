@@ -23,14 +23,85 @@ pub(crate) fn reference() -> String {
          Every key `~/.config/vendetta/config.toml` takes, with its default. \
          [Configuration](configuration.md) says how the file applies and links each table's \
          guide. `NAME` in a table stands for any name, as in `[plugins.NAME]`; a table \
-         listed as `table` takes keys of its own, which its guide lists.\n\n\
-         | Key | Type | Default | What it sets |\n| --- | --- | --- | --- |\n",
+         listed as `table` takes keys of its own, which its guide lists. \
+         Shared says whether a coordinator may set it for every worker \
+         ([shared settings](coordinator.md#shared-settings)): `yes`; `enforced`, only the \
+         coordinator while joined; `some`, a table with shared keys below it; blank, this \
+         worker's own.\n\n\
+         | Key | Type | Default | Shared | What it sets |\n| --- | --- | --- | --- | --- |\n",
     );
     for row in rows {
         text.push_str(&row);
         text.push('\n');
     }
     text
+}
+
+/// The reference's default of the key `key` (dotted, any part a name),
+/// as its Default column writes it; none when it has none or is unknown.
+pub(crate) fn default_of(key: &str) -> Option<String> {
+    let text = reference();
+    let parts: Vec<&str> = key.split('.').collect();
+    // Each part may be a name the reference writes `NAME`.
+    let mut candidates: Vec<Vec<String>> = vec![Vec::new()];
+    for part in &parts {
+        candidates = candidates
+            .into_iter()
+            .flat_map(|prefix| {
+                [part.to_string(), "NAME".to_string()].map(|next| {
+                    let mut path = prefix.clone();
+                    path.push(next);
+                    path
+                })
+            })
+            .collect();
+    }
+    candidates.iter().find_map(|path| {
+        let (last, table) = path.split_last()?;
+        let key = if table.is_empty() {
+            format!("| `{last}` |")
+        } else {
+            format!("| `[{}] {last}` |", table.join("."))
+        };
+        let line = text.lines().find(|line| line.starts_with(&key))?;
+        let default = line.split(" | ").nth(2)?.trim().trim_matches('`');
+        (!default.is_empty()).then(|| default.to_owned())
+    })
+}
+
+/// Whether the reference lists `key` (dotted, any part a name) at all.
+pub(crate) fn known(key: &str) -> bool {
+    let text = reference();
+    let parts: Vec<&str> = key.split('.').collect();
+    text.lines().any(|line| {
+        let Some(cell) = line.split(" | ").next() else {
+            return false;
+        };
+        let cell = cell.trim_start_matches("| ").replace(['`', '[', ']'], "");
+        let named: Vec<&str> = cell.split(['.', ' ']).collect();
+        named.len() == parts.len()
+            && named
+                .iter()
+                .zip(&parts)
+                .all(|(have, want)| *have == "NAME" || have == want)
+    })
+}
+
+/// The Shared column: whether the coordinator's shared layer may set the
+/// key at `path` (`NAME` any name), by the registry
+/// (`vendetta_base::settings::shared`).
+fn shared(path: &[String]) -> &'static str {
+    use vendetta_base::settings::shared::{Sharing, partly_shared, sharing};
+    let parts: Vec<&str> = path
+        .iter()
+        .map(|part| if part == "NAME" { "*" } else { part.as_str() })
+        .collect();
+    match sharing(&parts) {
+        Sharing::Shared => "yes",
+        Sharing::Enforced => "enforced",
+        Sharing::HostOnly if partly_shared(&parts) => "some",
+        Sharing::HostOnly => "",
+    }
 }
 
 /// A schema without its `null` alternative.
@@ -128,8 +199,9 @@ fn table(schema: &Value, path: &[String], rows: &mut Vec<String>) {
         let mut inner = path.to_vec();
         inner.push("NAME".into());
         rows.push(format!(
-            "| `[{}]` | table | | {} |",
+            "| `[{}]` | table | | {} | {} |",
             inner.join("."),
+            shared(&inner),
             words(real(named))
         ));
         table(real(named), &inner, rows);
@@ -148,8 +220,9 @@ fn table(schema: &Value, path: &[String], rows: &mut Vec<String>) {
         inner.push(name.clone());
         if is_table(field_real) {
             rows.push(format!(
-                "| `[{}]` | table | | {described} |",
-                inner.join(".")
+                "| `[{}]` | table | | {} | {described} |",
+                inner.join("."),
+                shared(&inner)
             ));
             table(field_real, &inner, rows);
             continue;
@@ -160,23 +233,26 @@ fn table(schema: &Value, path: &[String], rows: &mut Vec<String>) {
             inner.push("NAME".into());
             if is_table(entry) {
                 rows.push(format!(
-                    "| `[{}]` | table | | {described} |",
-                    inner.join(".")
+                    "| `[{}]` | table | | {} | {described} |",
+                    inner.join("."),
+                    shared(&inner)
                 ));
                 table(entry, &inner, rows);
             } else {
                 rows.push(format!(
-                    "| `[{}]` | {} | | {described} |",
+                    "| `[{}]` | {} | | {} | {described} |",
                     inner.join("."),
-                    kind(entry)
+                    kind(entry),
+                    shared(&inner)
                 ));
             }
             continue;
         }
         if kind(field) == "table" {
             rows.push(format!(
-                "| `[{}]` | table | | {described} |",
-                inner.join(".")
+                "| `[{}]` | table | | {} | {described} |",
+                inner.join("."),
+                shared(&inner)
             ));
             continue;
         }
@@ -185,9 +261,10 @@ fn table(schema: &Value, path: &[String], rows: &mut Vec<String>) {
             _ => format!("`[{}] {name}`", path.join(".")),
         };
         rows.push(format!(
-            "| {key} | {} | {} | {described} |",
+            "| {key} | {} | {} | {} | {described} |",
             kind(field),
-            default(field)
+            default(field),
+            shared(&inner)
         ));
     }
 }
@@ -217,12 +294,49 @@ mod tests {
     fn the_reference_has_keys_with_their_defaults() {
         let text = reference();
         for row in [
-            "| `[teams] remind_after` | string | `\"15m\"` |",
-            "| `[auto_delete] ephemeral_after` | string | `\"30m\"` |",
-            "| `[schedules] keep_finished` | integer | `20` |",
+            "| `[teams] remind_after` | string | `\"15m\"` | yes |",
+            "| `[auto_delete] ephemeral_after` | string | `\"30m\"` | yes |",
+            "| `[schedules] keep_finished` | integer | `20` | yes |",
+            "| `[launch] window` | list of string | `[]` |  |",
+            "| `placement` | list of table | `[]` | enforced |",
+            "| `[harnesses.NAME]` | table | | some |",
         ] {
             assert!(text.contains(row), "{row} not in\n{text}");
         }
         assert!(text.contains("| `[plugins.NAME]` |"), "{text}");
+    }
+
+    /// Every key the shared layer's registry names is one the reference lists
+    /// (a plugin's own keys aside, which its table holds).
+    #[test]
+    fn the_shared_registry_names_real_keys() {
+        use vendetta_base::settings::shared::{HOST_ONLY, SHARED};
+        let text = reference();
+        for pattern in SHARED.iter().chain(HOST_ONLY) {
+            if pattern.starts_with("plugins.") {
+                continue;
+            }
+            let parts: Vec<String> = pattern
+                .split('.')
+                .map(|part| {
+                    if part == "*" {
+                        "NAME".into()
+                    } else {
+                        part.to_owned()
+                    }
+                })
+                .collect();
+            let (last, table) = parts.split_last().unwrap();
+            let forms = [
+                format!("| `[{}]` |", parts.join(".")),
+                format!("| `[{}] {last}` |", table.join(".")),
+                format!("| `{}` |", parts.join(".")),
+                format!("| `[{}.NAME]` |", parts.join(".")),
+            ];
+            assert!(
+                forms.iter().any(|form| text.contains(form.as_str())),
+                "{pattern} names no key of the reference"
+            );
+        }
     }
 }

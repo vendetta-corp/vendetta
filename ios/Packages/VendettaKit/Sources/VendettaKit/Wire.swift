@@ -3554,6 +3554,18 @@ public struct WireProjectColors: Codable, Equatable, Sendable {
 	}
 }
 
+/// Where a settings row's value comes from: a settings page's `toggle_row`
+/// bound to a config key carries it as `source` (docs/dev/plugin-ui-settings.md,
+/// "Where a value comes from"). `default`: neither layer sets it; `coordinator`:
+/// the coordinator's shared layer ("From coordinator"); `here`: this worker's
+/// config.toml ("Set here"). On the coordinator's own Settings, `coordinator`
+/// is the shared layer every worker takes.
+public enum WireSettingSource: String, Codable, Equatable, Sendable {
+	case `default`
+	case coordinator
+	case here
+}
+
 /// Why the worker refused a request about a project sandbox, before
 /// anything reached it: `send_failed` and `*_result` carry it as `reason`
 /// beside a `message` for people.

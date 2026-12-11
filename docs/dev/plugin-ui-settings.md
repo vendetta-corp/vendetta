@@ -31,6 +31,29 @@ shows busy until its call answers and the page's next patch shows the change; a 
 changes only when what it shows does: times are spans the app words, never text the
 worker rewords each minute.
 
+## Where a value comes from
+
+A `toggle_row` bound to a config key carries `source` (app-wire `SettingSource`): `default`
+(no layer sets it), `coordinator` (the coordinator's shared layer, `shared.toml`), or `here`
+(this worker's config.toml). The row shows it after `status`: "From coordinator", "Set
+here"; `default` shows nothing. An app that does not know a value shows nothing.
+
+On a joined worker its `actions` gain, beside the row's own:
+
+- **Override here**, `{action: "override_here", args: {key}}`, on a `coordinator` value:
+  copies it into config.toml, so this worker keeps it whatever the coordinator shares.
+- **Reset to shared**, `{action: "reset_to_shared", args: {key}}`, on a `here` value the
+  shared layer also has: removes this worker's own, so the shared value applies.
+
+`key` is the dotted config key (`plugins.ntfy.enabled`). They are ordinary row actions:
+an app draws them as it draws any.
+
+Flipping the switch on a worker writes that worker's config.toml whatever the source: a
+shared value becomes this worker's own (`here`). Workers never change the shared layer.
+On the coordinator's own Settings (an app paired with the coordinator), a flip writes
+coordinator.toml's untargeted `[[shared]]` entry and reaches every worker; its rows carry
+`source: coordinator` for what the shared layer sets, and no Override or Reset.
+
 ## In the chooser
 
 The overview's last tab, Settings, is the chooser's own page listing the contributions;

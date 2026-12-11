@@ -11,5 +11,6 @@ pub mod owner;
 pub mod person;
 pub mod placement;
 pub mod sandboxes;
+pub mod shared;
 pub mod teams;
 pub mod workflows;

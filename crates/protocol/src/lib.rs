@@ -4,7 +4,7 @@ pub mod agent;
 pub mod app_reads;
 mod chats;
 mod client;
-mod config;
+pub mod config;
 pub mod deletion;
 mod dictation;
 pub mod dirs;

@@ -1754,6 +1754,31 @@ pub struct SharingItem {
     pub login: Option<SharingLogin>,
 }
 
+/// Where a settings row's value comes from: a settings page's `toggle_row`
+/// bound to a config key carries it as `source` (docs/dev/plugin-ui-settings.md,
+/// "Where a value comes from"). `default`: neither layer sets it; `coordinator`:
+/// the coordinator's shared layer ("From coordinator"); `here`: this worker's
+/// config.toml ("Set here"). On the coordinator's own Settings, `coordinator`
+/// is the shared layer every worker takes.
+#[typeshare]
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingSource {
+    #[default]
+    Default,
+    Coordinator,
+    Here,
+}
+
+/// A settings row's action on a shared value: `override_here` copies it into
+/// this worker's config.toml; `reset_to_shared` removes this worker's own, so
+/// the shared value applies. Each is `{action, args: {key}}`, `key` the row's
+/// dotted config key.
+pub const OVERRIDE_HERE: &str = "override_here";
+pub const RESET_TO_SHARED: &str = "reset_to_shared";
+
 /// Where a Claude login comes from: this worker's own, or the coordinator's.
 #[typeshare]
 #[derive(

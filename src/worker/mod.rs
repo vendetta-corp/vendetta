@@ -5,6 +5,7 @@
 pub(crate) mod activity;
 pub(crate) mod alerts;
 pub(crate) mod config_reload;
+pub(crate) mod config_show;
 pub(crate) mod coordinator;
 pub(crate) mod credentials;
 pub(crate) mod fleet;
@@ -15,6 +16,7 @@ pub(crate) mod origin;
 pub(crate) mod own_ui;
 pub(crate) mod proxies;
 pub(crate) mod relay;
+pub(crate) mod shared_settings;
 
 #[cfg(test)]
 mod team_choice_tests;

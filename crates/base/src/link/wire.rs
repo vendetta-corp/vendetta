@@ -136,6 +136,16 @@ pub enum Own {
         version: u64,
         records: Vec<vendetta_schedule::Record>,
     },
+    /// `coordinator.toml`'s `[[shared]]` entries and `[[placement]]` rules,
+    /// whole, at link and whenever they change; `name` is the worker's own at
+    /// the coordinator, which `on.worker` selects. The worker resolves them
+    /// into `shared.toml`.
+    SharedSettings {
+        version: u64,
+        name: String,
+        entries: Vec<crate::settings::shared::Entry>,
+        placement: Vec<crate::settings::placement::Rule>,
+    },
 }
 
 pub type Line = vendetta_link::Line<Own>;
