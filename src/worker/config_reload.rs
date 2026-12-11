@@ -430,6 +430,7 @@ mod tests {
         // The burst's writes are far closer than DEBOUNCE, whatever the load.
         for index in 0..5 {
             save(&format!("tui.view = 'all'\n# {index}\n"));
+            // sleep-ok: the burst's writes are spread out, each well within DEBOUNCE.
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(matches!(receiver.recv_timeout(seen), Ok(Trigger::Changed)));
