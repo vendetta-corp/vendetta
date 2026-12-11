@@ -1976,7 +1976,7 @@ change that turns its holder on or off sends `agents` and `history`, so clients 
 
 | Method | Callers | Result |
 |---|---|---|
-| `picture_targets {style}` | the plugin that draws pictures | `{targets: [{conversation_key, project, index}]}`: each conversation, live or in the history, with no picture at `style` (1 to 64 of `a-z`, `0-9`, `-`, `.`); never the Master's, another worker's, or another person's. `project` is its project's id, else its name, empty for none; `index` its place among the project's conversations, those drawn at `style` first, then these targets in key order, so colours can spread within a project. |
+| `picture_targets {style}` | the plugin that draws pictures | `{targets: [{conversation_key, project, index}]}`: each conversation, live or in the history, with no picture at `style` (1 to 64 of `a-z`, `0-9`, `-`, `.`); never the Master's or another person's. Another worker's are drawn here too, the same bytes, since their own pictures are theirs: listings drop another worker's `picture` and carry this worker's. `project` is its project's id, else its name, empty for none; `index` its place among the project's conversations, those drawn at `style` first, then these targets in key order, so colours can spread within a project. |
 | `picture_report {conversation_key, style, png}` | the plugin that draws pictures | Keeps `png` (base64, a square PNG of at most 64 KiB) as the conversation's picture at `style`, replacing any other, and publishes `agents`. `{id}`, `gen-` and the SHA-256 of its bytes in hex. Refused for a conversation the last `picture_targets` did not list. |
 | `picture_read {id}` | supervised plugins | `{png}`, base64, or refused `not_found`. |
 

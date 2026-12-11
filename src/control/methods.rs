@@ -4465,7 +4465,11 @@ impl Control {
         // Only a caller's own call: one the worker makes while serving another stays here.
         if self.depth == 0 && !self.local_only && !self.coordinator_link {
             match crate::worker::fleet::route(self, name, &arguments) {
-                Ok(Some(result)) => return Ok(result),
+                Ok(Some(mut result)) => {
+                    // Other workers' entries come without pictures: this worker's own.
+                    mark_pictures(name, &mut result);
+                    return Ok(result);
+                }
                 Ok(None) => {}
                 Err(error) => return Err(error),
             }
@@ -4495,14 +4499,7 @@ impl Control {
         // Drawn pictures, on this worker's and its sandboxes' and people's entries alike.
         let mut result = result;
         if let Ok(listing) = &mut result {
-            let entries = match name {
-                "list_agents" => listing.get_mut("agents"),
-                "list_history" => listing.get_mut("entries"),
-                _ => None,
-            };
-            if let Some(Value::Array(entries)) = entries {
-                vendetta_agents::agents::pictures::mark(entries);
-            }
+            mark_pictures(name, listing);
         }
         result
     }
@@ -4889,6 +4886,18 @@ const METHODS: &[&[Method]] = &[
     teams::METHODS,
     workflows::METHODS,
 ];
+
+/// Marks a listing's entries with their drawn pictures (`agents::pictures`).
+fn mark_pictures(name: &str, listing: &mut Value) {
+    let entries = match name {
+        "list_agents" => listing.get_mut("agents"),
+        "list_history" => listing.get_mut("entries"),
+        _ => None,
+    };
+    if let Some(Value::Array(entries)) = entries {
+        vendetta_agents::agents::pictures::mark(entries);
+    }
+}
 
 #[cfg(test)]
 mod schema_tests;

@@ -368,39 +368,13 @@ pub(crate) fn unlinked() -> Vec<Unanswered> {
 }
 
 /// An entry of another worker's, marked as its, with this connection's handle.
-/// Another worker's entry as this worker lists it: nothing in it reads as
-/// this worker's own process or pane (docs/protocol.md, "Routing"). The
-/// other worker's `pid`, `pane`, `window`, and tmux session move to `worker`
-/// with its id and name, the top-level fields zeroed as a sandbox's and a
-/// person's are, and a sandbox's attach pane on that worker is none here.
 fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history: bool) -> Value {
     let field = if history {
         "conversation_key"
     } else {
         "process_key"
     };
-    if let Some(map) = entry.as_object_mut() {
-        let theirs = |field: &str| map.get(field).cloned().unwrap_or(Value::Null);
-        let worker = json!({"id": id, "name": name, "pid": theirs("pid"), "pane": theirs("pane"),
-            "window": theirs("window"), "session": theirs("tmux_session_id")});
-        for field in ["pid", "pane_index", "window_index"] {
-            if map.contains_key(field) {
-                map.insert(field.into(), json!(0));
-            }
-        }
-        for field in ["pane", "window", "window_name", "tmux_session_id"] {
-            if map.contains_key(field) {
-                map.insert(field.into(), json!(""));
-            }
-        }
-        if map.contains_key("sessions") {
-            map.insert("sessions".into(), json!([]));
-        }
-        if let Some(sandbox) = map.get_mut("sandbox").and_then(Value::as_object_mut) {
-            sandbox.insert("host_pane".into(), Value::Null);
-        }
-        map.insert("worker".into(), worker);
-    }
+    theirs(&mut entry, id, name);
     let key = text(&entry, field).to_owned();
     if entry.get("id").is_some() {
         entry["id"] = if worker_identity(&key).is_some() {
@@ -410,6 +384,40 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
         };
     }
     entry
+}
+
+/// Another worker's entry as this worker lists it: nothing in it reads as
+/// this worker's own process or pane (docs/protocol.md, "Routing"). The
+/// other worker's `pid`, `pane`, `window`, and tmux session move to `worker`
+/// with its id and name, the top-level fields zeroed as a sandbox's and a
+/// person's are, and a sandbox's attach pane on that worker is none here.
+/// Its `picture` goes: that file is the other worker's, and this one draws
+/// its own, the same bytes, which its apps fetch from it.
+fn theirs(entry: &mut Value, id: &str, name: &str) {
+    let Some(map) = entry.as_object_mut() else {
+        return;
+    };
+    let theirs = |field: &str| map.get(field).cloned().unwrap_or(Value::Null);
+    let worker = json!({"id": id, "name": name, "pid": theirs("pid"), "pane": theirs("pane"),
+        "window": theirs("window"), "session": theirs("tmux_session_id")});
+    for field in ["pid", "pane_index", "window_index"] {
+        if map.contains_key(field) {
+            map.insert(field.into(), json!(0));
+        }
+    }
+    for field in ["pane", "window", "window_name", "tmux_session_id"] {
+        if map.contains_key(field) {
+            map.insert(field.into(), json!(""));
+        }
+    }
+    if map.contains_key("sessions") {
+        map.insert("sessions".into(), json!([]));
+    }
+    if let Some(sandbox) = map.get_mut("sandbox").and_then(Value::as_object_mut) {
+        sandbox.insert("host_pane".into(), Value::Null);
+    }
+    map.remove("picture");
+    map.insert("worker".into(), worker);
 }
 
 fn listing(
@@ -917,6 +925,19 @@ mod tests {
             why: "Not linked to the coordinator now".into(),
             linked,
         }
+    }
+
+    #[test]
+    fn another_workers_entry_keeps_no_process_pane_or_picture_of_its() {
+        let mut entry = json!({"conversation_key": "claude:a", "pid": 7, "pane": "%1",
+            "window": "@2", "tmux_session_id": "$3", "picture": format!("gen-{}", "a".repeat(64))});
+        theirs(&mut entry, "w2", "studio");
+        assert_eq!(
+            entry,
+            json!({"conversation_key": "claude:a", "pid": 0, "pane": "", "window": "",
+                "tmux_session_id": "", "worker": {"id": "w2", "name": "studio", "pid": 7,
+                "pane": "%1", "window": "@2", "session": "$3"}})
+        );
     }
 
     #[test]

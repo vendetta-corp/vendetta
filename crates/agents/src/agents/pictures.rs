@@ -168,7 +168,9 @@ pub fn targets(style: &str, listed: &[&Value]) -> Result<Vec<Target>> {
         else {
             continue;
         };
-        if entry["master"] == true || !entry["worker"].is_null() || !entry["shared"].is_null() {
+        // Another worker's conversations are drawn here too, the same bytes as
+        // there: this worker's apps fetch them from it.
+        if entry["master"] == true || !entry["shared"].is_null() {
             continue;
         }
         let project = [&entry["project_id"], &entry["project"]]
@@ -369,7 +371,11 @@ mod tests {
             .iter()
             .map(|t| (t.conversation_key.as_str(), t.project.as_str(), t.index))
             .collect();
-        assert_eq!(shown, [("a", "p", 0), ("b", "p", 1), ("c", "q", 0)]);
+        // Another worker's conversation is drawn here too; the Master's never.
+        assert_eq!(
+            shown,
+            [("a", "p", 0), ("b", "p", 1), ("c", "q", 0), ("w", "p", 2)]
+        );
 
         let (id, changed) = report("a", "v1", &png(256, 1)).unwrap();
         assert!(changed && valid_id(&id), "{id}");
@@ -381,16 +387,19 @@ mod tests {
         assert_eq!(report("b", "v1", &png(256, 1)).unwrap().0, id);
         assert_eq!(read(&id).unwrap(), png(256, 1));
         let left = targets("v1", &refs).unwrap();
-        assert_eq!(left.len(), 1);
+        assert_eq!(left.len(), 2);
         assert_eq!((left[0].conversation_key.as_str(), left[0].index), ("c", 0));
         // A new style draws every one again, past those drawn at it.
-        assert_eq!(targets("v2", &refs).unwrap().len(), 3);
+        assert_eq!(targets("v2", &refs).unwrap().len(), 4);
         targets("v1", &refs).unwrap();
+        let (theirs, _) = report("w", "v1", &png(256, 2)).unwrap();
 
         let mut entries = listed.to_vec();
         mark(&mut entries);
         assert_eq!(entries[0]["picture"], id.as_str());
         assert!(entries[2].get("picture").is_none());
+        // Another worker's entry, its own picture dropped, gets this worker's.
+        assert_eq!(entries[4]["picture"], theirs.as_str());
         set_drawing(false);
         let mut hidden = listed.to_vec();
         mark(&mut hidden);
