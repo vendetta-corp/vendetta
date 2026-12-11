@@ -12,17 +12,25 @@ use super::*;
 const FEED: &str = "Vendetta command feed";
 /// How every command feed prompt ends.
 const ENDS: &str = "holding only its chat link.";
-const URGENT: std::time::Duration = std::time::Duration::from_millis(300);
-const BATCH: std::time::Duration = std::time::Duration::from_secs(4);
+const URGENT: std::time::Duration = std::time::Duration::from_millis(150);
+const BATCH: std::time::Duration = std::time::Duration::from_secs(2);
+/// The relay's alert repeat window (`ALERT_REPEAT`).
+const REPEAT: std::time::Duration = std::time::Duration::from_millis(500);
 
 #[test]
 fn the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode() {
-    // SAFETY: set before the worker starts any thread of this test process.
-    unsafe {
-        std::env::set_var("VENDETTA_TEST_COMMAND_URGENT_MS", "300");
-        std::env::set_var("VENDETTA_TEST_COMMAND_BATCH_MS", "4000");
-    }
-    let team = Team::placed(
+    // Every window half the other relay tests': the feed's short one still
+    // shorter than the relay's, its batch longer than a member's turn and
+    // the repeat window together.
+    let timers = [
+        ("VENDETTA_TEST_COMMAND_URGENT_MS", "150"),
+        ("VENDETTA_TEST_COMMAND_BATCH_MS", "2000"),
+        ("VENDETTA_TEST_RELAY_WINDOW_MS", "250"),
+        ("VENDETTA_TEST_RELAY_IDLE_POLL_MS", "100"),
+        ("VENDETTA_TEST_ALERT_REPEAT_MS", "500"),
+        ("VENDETTA_TEST_ALERT_HOLD_MS", "125"),
+    ];
+    let team = Team::placed_with(
         "",
         &["master", "top", "lead", "member", "loose", "other"],
         // The Master in its folder in Chats, where the worker finds it.
@@ -33,6 +41,7 @@ fn the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode() {
             ),
             _ => (worker.dir.join("work"), Some("work")),
         },
+        &timers,
     );
     // The Master already runs; were it not, the worker would start a fixture.
     team.worker
@@ -108,7 +117,7 @@ fn the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode() {
         "{refused:?}"
     );
     // Another top-level agent asks: alerts for one chat within the repeat
-    // window (`ALERT_REPEAT`, 1 s) of the last are one, and top asks next.
+    // window (`ALERT_REPEAT`) of the last are one, and top asks next.
     ask("other", "OFF_QUESTION?");
     member_turn("MEMBER_OFF_REPLY");
     settle("other");
@@ -171,7 +180,7 @@ fn the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode() {
     member_turn("MEMBER_ON_REPLY");
     // Past the repeat window of the member's last alert, its approval is one of its own.
     // sleep-ok: waits out ALERT_REPEAT within the batch window the test waits out anyway.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    std::thread::sleep(REPEAT + std::time::Duration::from_millis(100));
     team.set(
         "member",
         json!({"state": "approval", "detail": "Bash ./deploy.sh --env staging"}),

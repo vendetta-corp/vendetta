@@ -233,8 +233,9 @@ impl Carry for Deletion {
                 "Local close was not confirmed; topic and chat cleanup remains blocked"
             );
             for (entry, _) in &self.entries {
-                // A sandbox's entry is in its own history, which it deleted.
-                if entry.sandbox().is_some() {
+                // A sandbox's or another worker's entry is in its own
+                // history, which it deleted.
+                if entry.elsewhere() {
                     continue;
                 }
                 let mut exited = entry.clone();

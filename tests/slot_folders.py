@@ -155,6 +155,16 @@ def checks():
         assert done.returncode != 0 and 'changed the user\'s global git config' in done.stderr, done
         assert '/vendetta/providers/gitconfig' in done.stderr.split('global git config:', 1)[1], done.stderr
         print('PASS a check that adds its own providers\' gitconfig to the global git config fails')
+
+        # A build slot's command that runs tests/slot again (tests/config_docs.py --write's
+        # cargo test) runs in place: with the one slot held, waiting for another never ends.
+        env = {**os.environ, **EXTRA, 'XDG_RUNTIME_DIR': str(real), 'VENDETTA_SLOT_LOCKS': str(locks),
+               'VENDETTA_SLICE': '0', 'VENDETTA_SLOTS': '1'}
+        env.pop('VENDETTA_SLOT_HELD', None)
+        done = subprocess.run([str(ROOT / 'tests/slot'), str(ROOT / 'tests/slot'), 'sh', '-c', 'echo nested'],
+                              env=env, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0 and done.stdout.strip() == 'nested', done
+        print('PASS a command inside a build slot that asks for one again runs in place')
         desktop.close()
 
 

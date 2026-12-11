@@ -425,6 +425,8 @@ pub(crate) struct Hub {
     media: Mutex<crate::media_store::Store>,
     /// Signalled on any new event, direct output, or input.
     pub changed: Condvar,
+    /// The router's wakeup: input wakes it between its polls too.
+    router: Mutex<Option<Arc<Inbox>>>,
     /// The router can transcribe voice, which spoken marks need.
     pub transcription: AtomicBool,
     /// `[plugins.app.voice] max_seconds`: one note, or one send's voice together.
@@ -432,6 +434,20 @@ pub(crate) struct Hub {
 }
 
 impl Hub {
+    /// A device's input was queued: whoever waits on the hub, and the
+    /// router between its polls, hear it at once.
+    pub(crate) fn input_queued(&self) {
+        self.changed.notify_all();
+        if let Some(router) = self.router.lock().unwrap().as_ref() {
+            router.notify();
+        }
+    }
+
+    /// The router that polls this hub now wakes on its input.
+    pub(crate) fn set_router(&self, inbox: Arc<Inbox>) {
+        *self.router.lock().unwrap() = Some(inbox);
+    }
+
     pub(crate) fn open(directory: PathBuf) -> Result<Self> {
         let mut persisted = read_persisted(&directory)?;
         starting::restarted_starts(&mut persisted.topics);
@@ -531,6 +547,7 @@ impl Hub {
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),
+            router: Mutex::new(None),
             transcription: AtomicBool::new(false),
             voice_max_seconds: AtomicU32::new(crate::VoiceSettings::default().max_seconds),
         })

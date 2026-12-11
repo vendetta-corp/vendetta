@@ -199,12 +199,6 @@ struct Setup {
 /// The plugin with APNs on a stand-in, a device paired that reports its
 /// push-to-start token, and the status activity's start.
 fn setup() -> Setup {
-    // SAFETY: set before this test starts any thread; nextest runs each
-    // test in a process of its own.
-    unsafe {
-        std::env::set_var("VENDETTA_TEST_LIVE_TICK_MS", "50");
-        std::env::set_var("VENDETTA_TEST_OVERVIEW_GAP_MS", "100");
-    }
     let sandbox = Arc::new(Mutex::new(Sandbox::default()));
     let live = Arc::new(Mutex::new(Live {
         activities: Vec::new(),

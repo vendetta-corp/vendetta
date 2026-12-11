@@ -205,8 +205,9 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   for a day: up to 20 MiB from Telegram, whose Bot API downloads no more (send
   uncompressed for originals, such as HEIC), and up to 256 MiB from the app, which
   uploads larger files and videos in resumable pieces. Videos from the app also play
-  in the chat. Files and videos cannot reach an agent on another machine yet (another
-  worker's, or any agent from the coordinator's app); they are refused with why.
+  in the chat. For an agent on another machine (another worker's, or any from the
+  coordinator's app), files and photos are written on its worker, and the images its
+  replies name are read there.
 - Discord takes one image per message and no other files.
 - **Images from agents**: final-answer images, tool screenshots, and local image
   links are sent to the topic.
