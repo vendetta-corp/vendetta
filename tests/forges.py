@@ -353,7 +353,7 @@ git = "http://127.0.0.1:{cls.port}"
 # Read in this order each pass.
 FORGES = [Forgejo, Gitlab, Github]
 # Seconds a Refresh skips a repo read this recently: 30 for the owner.
-MIN_REFRESH = 3
+MIN_REFRESH = 1.5
 
 
 def main():
@@ -380,7 +380,7 @@ def main():
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'GIT_'))}
         env.update(XDG_STATE_HOME=str(stateroot), XDG_RUNTIME_DIR=str(runtime), VENDETTA_CONFIG=str(config),
                    FORGES_TEST_FORGEJO=Forgejo.TOKEN, FORGES_TEST_GITLAB=Gitlab.TOKEN,
-                   VENDETTA_TEST_FORGE_MIN_REFRESH_MS=str(MIN_REFRESH * 1000),
+                   VENDETTA_TEST_FORGE_MIN_REFRESH_MS=str(int(MIN_REFRESH * 1000)),
                    VENDETTA_TEST_FORGE_SAVE_EVERY_MS='1000', **quiet)
         # The connected github plugin's git plumbing writes an include here.
         env['GIT_CONFIG_GLOBAL'] = str(root / 'gitconfig')
@@ -496,7 +496,7 @@ def check(control, log):
     print('PASS item pages show the description and the latest comments, read when opened')
 
     # Refresh reads a repo again only past the minimum refresh since its last read.
-    time.sleep(max(0.0, MIN_REFRESH + 0.5 - (time.monotonic() - first_read)))
+    time.sleep(max(0.0, MIN_REFRESH + 0.5 - (time.monotonic() - first_read)))  # sleep-ok: past the minimum refresh
     before = {forge.KIND: len(forge.seen) for forge in FORGES}
     Gitlab.limited.set()
     refresh(control)
@@ -524,7 +524,7 @@ def check(control, log):
     rows = {key[len('item:'):] for key in shown['nodes'] if key.startswith('item:')}
     assert set(keys) <= rows, 'a 429 dropped items'
     count, after = len(Gitlab.lists()), len(Github.seen)
-    time.sleep(MIN_REFRESH + 0.5)
+    time.sleep(MIN_REFRESH + 0.5)  # sleep-ok: past the minimum refresh
     refresh(control)
     # GitHub is read after GitLab in the same pass.
     wait(lambda: Github.lists(after), 'GitHub not read again past the minimum refresh')
