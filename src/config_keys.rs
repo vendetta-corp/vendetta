@@ -7,8 +7,11 @@
 
 use serde_json::Value;
 
+/// A schema file, and how to make its schema.
+type SchemaFile = (&'static str, fn() -> Value);
+
 /// The worker's and the coordinator's config files, with their schema files.
-const FILES: [(&str, fn() -> Value); 2] = [
+const FILES: [SchemaFile; 2] = [
     ("docs/schema/config.schema.json", || {
         schema::<vendetta_base::config::Config>()
     }),
