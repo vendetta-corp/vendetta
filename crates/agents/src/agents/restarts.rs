@@ -293,7 +293,7 @@ pub fn resend(tmux_socket: PathBuf, conversation_key: String, old_pid: u32, prom
                 return;
             };
             let mut control = crate::agents::handle::open(host, crate::agents::handle::Open { local_only: true, ..Default::default() });
-            let deadline = Instant::now() + vendetta_protocol::timer("RESTART_READY", READY);
+            let deadline = Instant::now() + vendetta_protocol::deadline("RESTART_READY", READY);
             let id = loop {
                 let found = control
                     .call("list_agents", json!({}))

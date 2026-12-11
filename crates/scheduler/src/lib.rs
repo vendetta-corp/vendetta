@@ -2499,7 +2499,8 @@ fn await_worker(heartbeat: &vendetta_protocol::Heartbeat) {
     let Ok(socket) = vendetta_protocol::socket_path() else {
         return;
     };
-    let deadline = Instant::now() + vendetta_protocol::timer("SCHEDULE_WORKER_WAIT", WORKER_WAIT);
+    let deadline =
+        Instant::now() + vendetta_protocol::deadline("SCHEDULE_WORKER_WAIT", WORKER_WAIT);
     while Instant::now() < deadline
         && vendetta_protocol::Client::connect(&socket, "schedule").is_err()
     {

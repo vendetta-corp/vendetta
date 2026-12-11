@@ -57,11 +57,11 @@ impl Team {
         // SAFETY: set before the worker starts any thread of this test process.
         unsafe {
             for (name, value) in [
-                ("VENDETTA_TEST_RELAY_WINDOW_MS", "1500"),
-                ("VENDETTA_TEST_RELAY_IDLE_POLL_MS", "500"),
+                ("VENDETTA_TEST_RELAY_WINDOW_MS", "500"),
+                ("VENDETTA_TEST_RELAY_IDLE_POLL_MS", "200"),
                 ("VENDETTA_TEST_ALERT_REPEAT_MS", "1000"),
                 ("VENDETTA_TEST_ALERT_HOLD_MS", "250"),
-                ("VENDETTA_TEST_AGENT_SCAN_MS", "250"),
+                ("VENDETTA_TEST_AGENT_SCAN_MS", "100"),
             ] {
                 std::env::set_var(name, value);
             }
@@ -215,7 +215,7 @@ impl Team {
         self.set(name, json!({"state": "running", "detail": "Working"}));
         wait(&format!("{name} runs"), || self.state(name) == "running");
         // Two scans: the worker's own sees the turn.
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        std::thread::sleep(SCANS);
     }
 
     /// `name`'s turn, ending with `text`.
@@ -440,7 +440,7 @@ fn a_notices_turn_is_quiet_unless_flagged_a_read_reply_is_not_relayed_and_a_refu
     assert_eq!(quiet(), true, "{}", team.listed("manager"));
     turn("manager", "MANAGER_QUIET");
     assert_eq!(quiet(), true);
-    let pause = || std::thread::sleep(std::time::Duration::from_millis(1500));
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(600));
     pause();
     turn("loud", "LOUD_SENTINEL");
     wait("the sentinel alerts", || !team.alerted("loud").is_empty());
@@ -490,7 +490,7 @@ fn a_notices_turn_is_quiet_unless_flagged_a_read_reply_is_not_relayed_and_a_refu
     let second = "RELAY_REPLY_TWO: read by the manager already.";
     let before = team.typed("manager").len();
     turn("finisher", second);
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::thread::sleep(SCANS);
     let read = team
         .worker
         .as_agent(
@@ -659,6 +659,9 @@ fn a_member_of_two_managers_reaches_each_and_the_owner_only_when_neither_takes_i
     assert!(owner_heard("RELAY_ONE_TOOK").is_empty());
 }
 
+/// Long enough for the worker's scans (`AGENT_SCAN`, 100 ms here) to see a change twice.
+const SCANS: std::time::Duration = std::time::Duration::from_millis(250);
+
 const REMINDED: &str = "Reminder: you have not acted on these members since their team update.";
 
 /// Each of `turns`' agents runs, then all end at once, each with its text.
@@ -669,7 +672,7 @@ fn turns(team: &Team, turns: &[(&str, &str)]) {
     wait("the members run", || {
         turns.iter().all(|(name, _)| team.state(name) == "running")
     });
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::thread::sleep(SCANS);
     for (name, text) in turns {
         team.worker.reply(team.agent(name), text);
     }
@@ -683,7 +686,7 @@ fn a_manager_is_reminded_once_of_a_turn_it_did_not_act_on_and_told_who_still_wai
     let team = Team::start("", &["manager", "finisher", "approver"]);
     team.assign("manager", &["finisher", "approver"]);
     team.worker
-        .configure("[teams]\nremind_after = \"3s\"\n")
+        .configure("[teams]\nremind_after = \"1s\"\n")
         .unwrap();
     let key = &team.key;
     let reply = |name: &str, text: &str| format!("[reply]({})", link(&key[name], Some(text)));
@@ -772,10 +775,10 @@ fn a_turn_ending_with_background_work_is_told_after_the_hold_once_unless_the_nex
     let team = Team::start("", &["manager", "finisher", "approver"]);
     team.assign("manager", &["finisher", "approver"]);
     team.worker
-        .configure("[teams]\nhold_background = \"4s\"\n")
+        .configure("[teams]\nhold_background = \"1s\"\n")
         .unwrap();
     let key = &team.key;
-    let hold = std::time::Duration::from_secs(4);
+    let hold = std::time::Duration::from_secs(1);
 
     // Told only after the hold, with what still runs; it reads running meanwhile.
     team.set(
@@ -783,7 +786,7 @@ fn a_turn_ending_with_background_work_is_told_after_the_hold_once_unless_the_nex
         json!({"state": "running", "detail": "Working", "background": []}),
     );
     wait("the finisher runs", || team.state("finisher") == "running");
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::thread::sleep(SCANS);
     team.worker
         .reply(team.agent("finisher"), "RELAY_WITH_BACKGROUND");
     let before = team.typed("manager").len();
@@ -796,7 +799,7 @@ fn a_turn_ending_with_background_work_is_told_after_the_hold_once_unless_the_nex
     let told = team.typed_after("manager", before, "the held turn", |text| {
         text.contains("RELAY_WITH_BACKGROUND")
     });
-    assert!(ended.elapsed() >= hold - std::time::Duration::from_millis(500));
+    assert!(ended.elapsed() >= hold - std::time::Duration::from_millis(100));
     assert!(
         told.contains(&format!(
             "finished its turn; 2 background jobs still running: [reply]({})",
@@ -832,7 +835,7 @@ fn a_turn_ending_with_background_work_is_told_after_the_hold_once_unless_the_nex
         json!({"state": "running", "detail": "Working", "background": []}),
     );
     wait("the finisher runs", || team.state("finisher") == "running");
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::thread::sleep(SCANS);
     team.worker
         .reply(team.agent("finisher"), "RELAY_HELD_THEN_REPLACED");
     let before = team.typed("manager").len();
@@ -840,7 +843,7 @@ fn a_turn_ending_with_background_work_is_told_after_the_hold_once_unless_the_nex
         "finisher",
         json!({"state": "idle", "detail": "Done", "background": [{"id": "b2", "kind": "shell"}]}),
     );
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::thread::sleep(SCANS);
     team.worker.reply(team.agent("finisher"), "RELAY_REPLACES");
     team.set(
         "finisher",
@@ -889,7 +892,7 @@ fn idle_members_are_listed_to_their_manager_once_but_one_it_acknowledged() {
 
     let before = team.typed("manager").len();
     team.worker
-        .configure("[teams]\nidle_after = \"2s\"\n")
+        .configure("[teams]\nidle_after = \"1s\"\n")
         .unwrap();
     let idle = "These members have been idle with nothing to do.";
     let told = team.typed_after("manager", before, "the idle members", |text| {
@@ -906,6 +909,6 @@ fn idle_members_are_listed_to_their_manager_once_but_one_it_acknowledged() {
         team.listed("finisher")["idle_member_ms"].is_i64()
     });
     // Past further polls: told once per idle stretch.
-    std::thread::sleep(std::time::Duration::from_secs(2));
+    std::thread::sleep(std::time::Duration::from_secs(1));
     assert_eq!(team.typed("manager")[before..].matches(idle).count(), 1);
 }

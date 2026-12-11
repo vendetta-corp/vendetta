@@ -226,7 +226,7 @@ fn convert(hub: &Arc<Hub>, job: &Job) -> std::result::Result<wire::BlobRef, Stri
         let mut child = command
             .spawn()
             .map_err(|_| "ffmpeg did not start".to_owned())?;
-        let deadline = Instant::now() + vendetta_protocol::timer("CONVERT", LIMIT);
+        let deadline = Instant::now() + vendetta_protocol::deadline("CONVERT", LIMIT);
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break status,

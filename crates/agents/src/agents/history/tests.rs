@@ -1262,3 +1262,21 @@ fn a_process_proven_gone_stays_gone_and_a_running_one_is_never_remembered_gone()
     assert!(process_exited(pid, &earlier));
     assert!(!process_exited(pid, &start));
 }
+
+#[test]
+fn a_process_that_ended_unreaped_has_exited() {
+    #[allow(clippy::disallowed_methods)]
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let pid = child.id();
+    let start = crate::agents::discovery::process_start(pid);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !vendetta_protocol::process::zombie(pid) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the child never ended"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(process_exited(pid, &start));
+    child.wait().unwrap();
+}

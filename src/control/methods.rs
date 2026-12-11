@@ -1644,7 +1644,7 @@ impl Control {
         task: Option<&str>,
     ) -> (String, Handoff) {
         let (server, pane) = launch_pane(receipt);
-        let wait = vendetta_protocol::timer("BRIEF", BRIEF_TIMEOUT);
+        let wait = vendetta_protocol::deadline("BRIEF", BRIEF_TIMEOUT);
         let (key, ready) = self.await_input((&server, &pane), started, "manager", wait);
         if let Err(reason) = ready {
             if process_gone(started).is_ok_and(|(gone, _)| !gone) {
@@ -1769,7 +1769,7 @@ impl Control {
         provider: &str,
         images: Vec<vendetta_media::Image>,
     ) -> (String, Handoff) {
-        let wait = vendetta_protocol::timer("FIRST_PROMPT", FIRST_PROMPT_WAIT);
+        let wait = vendetta_protocol::deadline("FIRST_PROMPT", FIRST_PROMPT_WAIT);
         let (server, pane) = launch_pane(receipt);
         let (key, ready) = self.await_input((&server, &pane), started, "agent", wait);
         let id = match ready {
@@ -3582,7 +3582,7 @@ impl Control {
         }
         vendetta_agents::agents::stopping::record(&key, pid, &start);
         // Still running past the wait: it is stopping, and may be force stopped.
-        if !process.exited(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))? {
+        if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {
             return Ok(Closed {
                 stopping: true,
                 ..closed(false)
@@ -3636,7 +3636,7 @@ impl Control {
             ));
         }
         process.kill()?;
-        process.wait_for_exit(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))?;
+        process.wait_for_exit(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))?;
         vendetta_agents::agents::stopping::forget(&key);
         Ok(Killed {
             id: id.to_owned(),
@@ -3954,7 +3954,7 @@ impl Control {
             let _ = vendetta_agents::agents::bindings::idle_unstop(&marked);
             return Err(error);
         }
-        process.wait_for_exit(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))?;
+        process.wait_for_exit(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))?;
         Ok(closed(true))
     }
 

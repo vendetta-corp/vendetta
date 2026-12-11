@@ -203,7 +203,7 @@ fn stop_workers() {
     if let Err(error) = vendetta_base::worker_state::stop_running() {
         eprintln!("Stopping the worker: {error:#}");
     }
-    let deadline = Instant::now() + vendetta_protocol::timer("UPDATE_STOP", STOP_WAIT);
+    let deadline = Instant::now() + vendetta_protocol::deadline("UPDATE_STOP", STOP_WAIT);
     while !workers_here().is_empty() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -332,7 +332,7 @@ fn start(layout: &Layout, before: &Before, service: &Service, name: &str) -> Res
 /// Waits until everything that ran before runs healthy on the install.
 pub(super) fn healthy(layout: &Layout, before: &Before) -> Result<()> {
     let expected = vendetta_people::people::sharing::build_of(&layout.bin.join("vendetta"));
-    let deadline = Instant::now() + vendetta_protocol::timer("UPDATE_HEALTH", HEALTH);
+    let deadline = Instant::now() + vendetta_protocol::deadline("UPDATE_HEALTH", HEALTH);
     loop {
         let reason = match unhealthy(before, &expected) {
             Ok(None) => return Ok(()),

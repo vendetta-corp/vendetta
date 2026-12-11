@@ -342,6 +342,8 @@ fn run<T>(
     let mut held: Vec<(String, Told, Instant)> = Vec::new();
     let idle_poll = vendetta_protocol::timer("RELAY_IDLE_POLL", IDLE_POLL);
     let mut polled = Instant::now();
+    // How often held turns and the idle poll are looked at, with no batch due sooner.
+    let tick = vendetta_protocol::scaled(Duration::from_secs(1));
     loop {
         heartbeat.beat();
         let now = Instant::now();
@@ -349,8 +351,8 @@ fn run<T>(
             .iter()
             .map(|batch| (batch.first + window).saturating_duration_since(now))
             .min()
-            .unwrap_or(Duration::from_secs(1))
-            .min(Duration::from_secs(1));
+            .unwrap_or(tick)
+            .min(tick);
         match incoming.recv_timeout(wait) {
             Ok(mut event) => {
                 let mut managers = std::mem::take(&mut event.managers);

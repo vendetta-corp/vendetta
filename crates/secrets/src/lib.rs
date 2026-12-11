@@ -50,7 +50,7 @@ pub(crate) const MAX_CONFIG_WAIT: Duration = Duration::from_secs(60);
 /// A project grant's minute; `VENDETTA_TEST_SECRETS_MINUTE_MS` in a test, which waits for one
 /// to end.
 fn project_minute_ms() -> u64 {
-    let minute = vendetta_protocol::timer("SECRETS_MINUTE", Duration::from_secs(60));
+    let minute = vendetta_protocol::deadline("SECRETS_MINUTE", Duration::from_secs(60));
     u64::try_from(minute.as_millis()).unwrap_or(60_000)
 }
 /// Search results when the caller names no limit.

@@ -24,7 +24,7 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a launched agent has to appear and take input;
 /// `VENDETTA_TEST_SCHEDULE_STARTUP_MS` in a test.
 fn startup_timeout() -> Duration {
-    vendetta_protocol::timer("SCHEDULE_STARTUP", STARTUP_TIMEOUT)
+    vendetta_protocol::deadline("SCHEDULE_STARTUP", STARTUP_TIMEOUT)
 }
 /// How long a guard's answer may take: its method's own deadline is shorter.
 const GUARD_TIMEOUT: Duration = Duration::from_secs(60);

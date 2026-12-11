@@ -6,13 +6,13 @@
 //! the file keeps running never stops; a manager waits while its team works
 //! and stops once its team is idle; the owner's close still pauses one.
 
-use super::project_file::Shop;
+use super::project_file::{PACING, Shop};
 use super::*;
 use std::collections::HashMap;
 
 const SOLO: &str = r#"
 [defaults]
-idle_timeout = "3s"
+idle_timeout = "1s"
 
 [agents.solo]
 provider = "fixture"
@@ -31,7 +31,7 @@ const TEAM: &str = r#"
 [agents.lead]
 provider = "fixture"
 manager = true
-idle_timeout = "3s"
+idle_timeout = "1s"
 brief = "LEAD BRIEF"
 
 [agents.member]
@@ -86,7 +86,7 @@ fn an_idle_agent_its_file_lets_stop_stops_and_its_schedule_or_an_agent_starts_it
     assert_eq!(entry["declared"]["idle_stopped"], true, "{entry}");
     assert_eq!(entry["declared"]["paused"], false, "{entry}");
     let count = shop.starts().len();
-    shop.passes(Some(std::time::Duration::from_millis(2500)));
+    shop.passes(Some(PACING));
     assert!(
         shop.declared("solo").is_none(),
         "an idle-stopped agent restarted"
@@ -94,7 +94,7 @@ fn an_idle_agent_its_file_lets_stop_stops_and_its_schedule_or_an_agent_starts_it
     assert_eq!(shop.starts().len(), count);
 
     // One its file keeps running stays past the timeout.
-    wait("past the timeout", || since.elapsed().as_secs() > 6);
+    wait("past the timeout", || since.elapsed().as_secs() > 2);
     assert_eq!(shop.declared("always").unwrap()["pid"], always["pid"]);
 
     // Its file schedule starts it again in its own conversation and prompts it.
@@ -128,7 +128,7 @@ fn an_idle_agent_its_file_lets_stop_stops_and_its_schedule_or_an_agent_starts_it
         .call("close_agent", json!({"id": again["id"]}))
         .unwrap();
     wait("closing pauses solo", || shop.state("solo") == "paused");
-    shop.passes(Some(std::time::Duration::from_millis(2500)));
+    shop.passes(Some(PACING));
     assert!(shop.declared("solo").is_none(), "a paused agent restarted");
 }
 
@@ -165,7 +165,7 @@ fn a_manager_waits_while_its_team_works_and_stops_once_it_is_idle() {
     shop.world
         .status_of(pid(&lead), json!({"state": "idle", "detail": "Done"}));
     let since = std::time::Instant::now();
-    wait("past the lead's timeout", || since.elapsed().as_secs() > 6);
+    wait("past the lead's timeout", || since.elapsed().as_secs() > 2);
     assert_eq!(shop.declared("lead").unwrap()["pid"], lead["pid"]);
     assert_eq!(shop.state("lead"), "running");
 

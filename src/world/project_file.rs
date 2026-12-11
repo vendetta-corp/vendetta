@@ -305,6 +305,10 @@ fn error(result: anyhow::Result<Value>) -> String {
     format!("{:#}", result.expect_err("refused"))
 }
 
+/// Longer than the reconciler's restart pacing (`FAST_RESTARTS`' second,
+/// scaled by the world's time scale) several times over.
+pub(super) const PACING: std::time::Duration = std::time::Duration::from_millis(300);
+
 pub(super) fn kill(agent: &Value) {
     let pid = agent["pid"].as_u64().unwrap() as i32;
     // SAFETY: the pid is a fixture agent this test started.
@@ -879,7 +883,7 @@ fn closing_pauses_a_declared_agent_and_deleting_its_conversation_starts_it_fresh
         .unwrap();
     assert_eq!(closed["terminated"], true, "{closed}");
     wait("closing pauses it", || shop.state("helper") == "paused");
-    shop.passes(Some(std::time::Duration::from_millis(1500)));
+    shop.passes(Some(PACING));
     assert!(
         shop.declared("helper").is_none(),
         "a paused agent was restarted"
@@ -983,7 +987,7 @@ fn crash_loops_and_uncertain_starts_fail_and_an_unmatched_place_waits() {
     assert!(alerts.to_string().contains("keeps exiting"), "{alerts}");
     let notices = events.call("notifications", json!({})).unwrap();
     assert!(notices.to_string().contains("keeps exiting"), "{notices}");
-    shop.passes(Some(std::time::Duration::from_millis(1500)));
+    shop.passes(Some(PACING));
     assert_eq!(
         shop.starts().len() - before,
         4,
@@ -1016,7 +1020,7 @@ fn crash_loops_and_uncertain_starts_fail_and_an_unmatched_place_waits() {
         reason.starts_with("start_uncertain") && reason.contains("may have started"),
         "{reason}"
     );
-    shop.passes(Some(std::time::Duration::from_millis(1500)));
+    shop.passes(Some(PACING));
     assert_eq!(
         std::fs::read_to_string(&vanished).unwrap(),
         "x",
@@ -1045,7 +1049,7 @@ fn crash_loops_and_uncertain_starts_fail_and_an_unmatched_place_waits() {
         "{waiting}"
     );
     assert!(waiting.get("place").is_none(), "{waiting}");
-    shop.passes(Some(std::time::Duration::from_millis(1500)));
+    shop.passes(Some(PACING));
     let alerts = events.call("alerts", json!({})).unwrap()["alerts"].clone();
     let told: Vec<&Value> = alerts
         .as_array()
@@ -1080,7 +1084,7 @@ fn crash_loops_and_uncertain_starts_fail_and_an_unmatched_place_waits() {
     }
     assert_eq!(shop.states()["picky"]["place"], "host");
     let placed = shop.wait_declared("picky", "picky is listed", None)["conversation_key"].clone();
-    shop.passes(Some(std::time::Duration::from_millis(1500)));
+    shop.passes(Some(PACING));
     assert_eq!(
         shop.declared("picky").unwrap()["conversation_key"],
         placed,

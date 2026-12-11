@@ -134,6 +134,7 @@ impl Drop for Coordinator {
         if let Err(error) = self.stop_now() {
             eprintln!("Stopping coordinator {}: {error:#}", self.instance.name());
         }
+        super::worker::end(&self.instance);
     }
 }
 

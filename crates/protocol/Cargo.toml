@@ -18,5 +18,6 @@ schemars.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+vendetta-instance = { path = "../instance", features = ["test-hooks"] }
 tempfile.workspace = true
 toml.workspace = true

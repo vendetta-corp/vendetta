@@ -64,7 +64,7 @@ fn starts_per_minute() -> usize {
 
 fn backoff(quick: u32) -> Duration {
     if fast() {
-        return Duration::from_secs(1);
+        return vendetta_protocol::scaled(Duration::from_secs(1));
     }
     match quick {
         0 | 1 => Duration::from_secs(5),
@@ -204,7 +204,7 @@ pub fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> std::io:
 /// started an agent, so the next due start (still within one in flight and
 /// [`STARTS_PER_MINUTE`]) is not a pass late; [`PASS`] otherwise.
 fn next_pass(started: bool) -> Option<Duration> {
-    (!started).then_some(PASS)
+    (!started).then(|| vendetta_protocol::scaled(PASS))
 }
 
 /// What one file was when last read.
@@ -237,6 +237,9 @@ struct Run {
     next: Option<Instant>,
     /// When it was first seen gone.
     exited: Option<Instant>,
+    /// The process counted as its last exit: a listing taken before that
+    /// exit still shows it, and must not count it as running again.
+    ended: Option<String>,
     /// Why its team placement or brief failed, for its status.
     note: Option<String>,
     team_tried: Option<(String, String)>,
@@ -415,7 +418,7 @@ impl Reconciler {
         self.last_trust = Some(trust.clone());
         // Soon after the worker starts its terminals may still be coming up.
         let every = if now.duration_since(self.born) < COLD {
-            Duration::from_secs(if fast() { 1 } else { 5 })
+            vendetta_protocol::scaled(Duration::from_secs(if fast() { 1 } else { 5 }))
         } else {
             COLD
         };
@@ -920,6 +923,9 @@ impl Reconciler {
             self.waiting.remove(&key);
             let sandbox = self.away(declared);
             let run = self.runs.entry(key.clone()).or_default();
+            let found = found.filter(|agent| {
+                run.ended.is_none() || agent["process_key"].as_str() != run.ended.as_deref()
+            });
             if let Some(agent) = found {
                 run.exited = None;
                 run.next = None;
@@ -952,7 +958,7 @@ impl Reconciler {
                 if declared.process_key.is_some() && declared.starting.is_none() {
                     let since = *run.missing_since.get_or_insert(now);
                     if now.duration_since(since)
-                        < vendetta_protocol::timer("SANDBOX_GONE", SANDBOX_GONE)
+                        < vendetta_protocol::deadline("SANDBOX_GONE", SANDBOX_GONE)
                     {
                         continue;
                     }
@@ -987,6 +993,7 @@ impl Reconciler {
             // Gone: a quick exit counts toward a crash loop.
             if let Some(started) = run.started.take() {
                 run.exited = Some(now);
+                run.ended.clone_from(&declared.process_key);
                 if now.duration_since(started) < QUICK {
                     run.quick += 1;
                 } else {
@@ -1052,7 +1059,7 @@ impl Reconciler {
         }
         let now = Instant::now();
         let every = if fast() {
-            Duration::from_secs(1)
+            vendetta_protocol::scaled(Duration::from_secs(1))
         } else {
             IDLE_CHECK
         };
@@ -2554,7 +2561,7 @@ fn await_agent(
         },
         ready,
         true,
-        vendetta_protocol::timer("PROJECT_STARTUP", STARTUP),
+        vendetta_protocol::deadline("PROJECT_STARTUP", STARTUP),
         heartbeat,
     )
 }
