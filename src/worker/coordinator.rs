@@ -112,6 +112,26 @@ vendetta_instance::instance_local! {
     static WANT_WORKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 }
 
+vendetta_instance::instance_local! {
+    /// A `list_workers` call is under way: one at a time.
+    static ASKING_WORKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+}
+
+/// Holds `flag` while one call runs; none while another already does.
+struct OneAtATime(&'static std::sync::atomic::AtomicBool);
+
+impl OneAtATime {
+    fn start(flag: &'static std::sync::atomic::AtomicBool) -> Option<Self> {
+        (!flag.swap(true, std::sync::atomic::Ordering::AcqRel)).then_some(Self(flag))
+    }
+}
+
+impl Drop for OneAtATime {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// The coordinator's `workers` event: its list is asked again.
 pub(crate) fn want_workers() {
     WANT_WORKERS.store(true, std::sync::atomic::Ordering::Release);
@@ -135,11 +155,17 @@ fn remember_workers(directory: &Path, workers: &ListWorkersReply) -> Result<bool
 
 /// Asks the coordinator for its workers, on a thread and channel of its
 /// own; kept for `list_workers`, which apps show while the link is down too.
+/// One call at a time: asked while one runs, it asks again once that ends.
 fn ask_workers(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker::fleet::Hooks>) {
+    let Some(asking) = OneAtATime::start(ASKING_WORKERS.instance_value()) else {
+        want_workers();
+        return;
+    };
     let (link, hooks) = (link.clone(), hooks.clone());
     let _ = vendetta_instance::Builder::new()
         .name("coordinator workers".into())
         .spawn(move || {
+            let _asking = asking;
             let told = link
                 .lease()
                 .and_then(|mut lease| {
@@ -1037,6 +1063,15 @@ mod tests {
         );
         assert!(remember_app(directory, None).unwrap());
         assert_eq!(told_app(directory), None);
+    }
+
+    #[test]
+    fn one_call_at_a_time() {
+        static FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let first = OneAtATime::start(&FLAG).expect("none under way");
+        assert!(OneAtATime::start(&FLAG).is_none(), "one is under way");
+        drop(first);
+        assert!(OneAtATime::start(&FLAG).is_some(), "the first ended");
     }
 
     #[test]
