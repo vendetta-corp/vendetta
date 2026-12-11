@@ -196,6 +196,10 @@ pub(crate) struct Fixture {
     pub(crate) status_calls: Arc<AtomicUsize>,
     /// Its status call hangs until stopped, as a stuck provider's would.
     pub(crate) hangs: bool,
+    /// It runs on demand and is down.
+    pub(crate) asleep: Arc<AtomicBool>,
+    /// The status calls made as a background read.
+    pub(crate) quiet_calls: Arc<AtomicUsize>,
 }
 
 pub(crate) fn vault(id: &str, name: &str, writable: bool) -> Vault {
@@ -210,8 +214,14 @@ impl Providers for Fixture {
     fn served(&self) -> Vec<(String, String)> {
         vec![("test".into(), "fake".into())]
     }
-    fn status(&self, _: &str, _: &crate::Asker, stop: &AtomicBool) -> Result<ProviderStatus> {
+    fn asleep(&self, _: &str) -> bool {
+        self.asleep.load(Ordering::SeqCst)
+    }
+    fn status(&self, _: &str, asker: &crate::Asker, stop: &AtomicBool) -> Result<ProviderStatus> {
         self.status_calls.fetch_add(1, Ordering::SeqCst);
+        if asker.quiet {
+            self.quiet_calls.fetch_add(1, Ordering::SeqCst);
+        }
         if self.hangs {
             let started = Instant::now();
             while !stop.load(Ordering::Acquire) {
@@ -307,6 +317,8 @@ pub(crate) struct Store {
     pub(crate) secrets: Secrets,
     pub(crate) config: Arc<Mutex<String>>,
     pub(crate) status_calls: Arc<AtomicUsize>,
+    pub(crate) asleep: Arc<AtomicBool>,
+    pub(crate) quiet_calls: Arc<AtomicUsize>,
     pub(crate) _dir: tempfile::TempDir,
 }
 
@@ -319,6 +331,10 @@ pub(crate) fn store_over(hangs: bool) -> Store {
     let dir = tempfile::tempdir().unwrap();
     let config = Arc::new(Mutex::new(CONFIG.to_owned()));
     let status_calls = Arc::new(AtomicUsize::new(0));
+    let (asleep, quiet_calls) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicUsize::new(0)),
+    );
     let read = {
         let config = config.clone();
         Box::new(move || policy::parse_config(&config.lock().unwrap()))
@@ -328,6 +344,8 @@ pub(crate) fn store_over(hangs: bool) -> Store {
         Box::new(Fixture {
             status_calls: status_calls.clone(),
             hangs,
+            asleep: asleep.clone(),
+            quiet_calls: quiet_calls.clone(),
         }),
         read,
         Box::new(|| std::path::PathBuf::from("/nonexistent/config.toml")),
@@ -338,6 +356,8 @@ pub(crate) fn store_over(hangs: bool) -> Store {
         secrets,
         config,
         status_calls,
+        asleep,
+        quiet_calls,
         _dir: dir,
     }
 }

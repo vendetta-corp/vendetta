@@ -16,7 +16,7 @@ pub mod services;
 mod supervision;
 pub mod ui;
 
-pub use demand::demand;
+pub use demand::{demand, on_demand, secrets_plugin, secrets_plugins};
 pub use supervision::{Elsewhere, HarnessHooks, LeaseGate, Supervised, Supervision};
 
 use anyhow::{Context, Result, ensure};
@@ -313,7 +313,13 @@ const SHIPPED: [(&str, Manifest); 34] = [
     ),
     ("github", NONE),
     // The `pass` secrets provider (docs/dev/plans/secrets.md).
-    ("proton-pass", NONE),
+    (
+        "proton-pass",
+        Manifest {
+            on_demand: true,
+            ..NONE
+        },
+    ),
     ("dashboard", NONE),
     // A voice call's brain: it runs the owner's own model login.
     ("voice-brain", HOST_ONLY),
@@ -955,6 +961,15 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
 /// The `[plugins]` tables, by plugin name.
 pub type Plugins = BTreeMap<String, Plugin>;
 
+/// Tells [`demand`] which enabled plugins run on demand.
+fn set_on_demand(plugins: &Plugins) {
+    demand::enabled(
+        enabled_plugins(plugins)
+            .filter(|(name, plugin)| plugin.manifest(name).on_demand)
+            .map(|(name, _)| name.clone()),
+    );
+}
+
 #[derive(Default)]
 struct Slot {
     spawned: bool,
@@ -1043,6 +1058,7 @@ impl Supervisor {
             plugins: Vec::new(),
             retiring: Vec::new(),
         };
+        set_on_demand(plugins);
         for (name, plugin) in enabled_plugins(plugins) {
             supervisor.add(name, plugin, table(raw, name, plugin.manifest(name)))?;
         }
@@ -1117,6 +1133,7 @@ impl Supervisor {
     ) -> (Changes, Vec<String>) {
         let mut changes = Changes::default();
         let mut errors = Vec::new();
+        set_on_demand(plugins);
         self.reap();
         crate::commands::report(plugins, &self.builtins);
         let mut index = 0;
