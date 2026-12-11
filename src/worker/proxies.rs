@@ -30,7 +30,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -301,21 +301,29 @@ vendetta_instance::instance_local! {
     static MIRRORED: Mutex<(bool, bool)> = Mutex::new((false, false));
 }
 
-fn wanted() -> Wanted {
+/// Runs `f` on the coordinator's word on the sockets, else what was kept of it.
+fn with_wanted<R>(f: impl FnOnce(&Wanted) -> R) -> R {
     let mut wanted = WANTED.lock().unwrap();
-    wanted
-        .get_or_insert_with(|| {
-            std::fs::read(coordinator_dir().join(SOCKETS_FILE))
-                .ok()
-                .and_then(|bytes| {
-                    serde_json::from_slice::<Vec<((String, String), PathBuf)>>(&bytes).ok()
-                })
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|((_, socket), _)| valid_socket(socket))
-                .collect()
-        })
-        .clone()
+    f(wanted.get_or_insert_with(|| {
+        std::fs::read(coordinator_dir().join(SOCKETS_FILE))
+            .ok()
+            .and_then(|bytes| {
+                serde_json::from_slice::<Vec<((String, String), PathBuf)>>(&bytes).ok()
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|((_, socket), _)| valid_socket(socket))
+            .collect()
+    }))
+}
+
+fn wanted() -> Wanted {
+    with_wanted(Wanted::clone)
+}
+
+/// Whether the coordinator's word has `target`'s `socket`: its folder there has it.
+fn told_of(target: &str, socket: &str) -> bool {
+    with_wanted(|wanted| wanted.contains_key(&(target.to_owned(), socket.to_owned())))
 }
 
 /// Serves exactly the mirrored sockets of the proxies the coordinator's
@@ -339,24 +347,19 @@ pub fn sync() {
         }
         *mirrored = (claude, git);
     }
-    let told = if claude || git {
+    let mut wanted: Wanted = if git {
         wanted()
+            .into_iter()
+            .filter(|((_, socket), _)| is_git(socket))
+            .collect()
     } else {
         Wanted::new()
     };
-    // Claude's: once the coordinator serves the target, so the first
-    // connection goes through; at once while it cannot, refused with why.
-    let serving = claude && vendetta_base::link::link().is_some_and(|link| !link.closed());
-    let mut wanted: Wanted = told
-        .iter()
-        .filter(|((_, socket), _)| git && is_git(socket))
-        .map(|(key, path)| (key.clone(), path.clone()))
-        .collect();
-    wanted.extend(
-        claude_sockets
-            .into_iter()
-            .filter(|(key, _)| !serving || told.contains_key(key)),
-    );
+    // Claude's: at once, linked or not. A connection before the coordinator
+    // serves its target waits for it there ([`accept`]), and one it cannot
+    // serve is refused with why; a socket gone for that while gave an agent
+    // started then nothing to reach (#417).
+    wanted.extend(claude_sockets);
     let mut served = SERVED.lock().unwrap();
     let gone: Vec<_> = served
         .iter()
@@ -473,34 +476,99 @@ fn accept(target: &str, socket: &str, listener: &UnixListener, stop: &AtomicBool
             Some(_) => None,
         };
         if let Some(why) = why {
-            let login = match socket {
-                CODEX_SOCKET => "Codex",
-                AGY_SOCKET => "Antigravity",
-                _ => "Claude",
-            };
-            let _ = vendetta_instance::Builder::new()
-                .name("login refusal".into())
-                .spawn(move || {
-                    refuse(
-                        stream,
-                        &why.replace("Claude login", &format!("{login} login")),
-                    )
-                });
+            refuse_soon(stream, socket, why);
             continue;
         }
         let Some(link) = link else {
             // Unlinked: the client sees its connection end, and tries again later.
             continue;
         };
+        if login_socket && !told_of(target, socket) {
+            await_told(link, target, socket, stream);
+            continue;
+        }
         if let Err(error) = link.open_pipe(target, socket, stream) {
             eprintln!("Coordinator proxies: a {socket} connection: {error:#}");
         }
     }
 }
 
+vendetta_instance::instance_local! {
+    /// Login connections waiting for the coordinator to serve their target.
+    static AWAITING: AtomicUsize = AtomicUsize::new(0);
+}
+/// The most that wait at once; the rest are refused at once.
+const MAX_AWAITING: usize = 64;
+
+/// A login connection before the coordinator's word has its target's
+/// socket, as just after the link comes up: piped once it does, refused with
+/// why if it does not within a while or the link ends.
+fn await_told(
+    link: Arc<vendetta_base::link::Link>,
+    target: &str,
+    socket: &str,
+    stream: UnixStream,
+) {
+    if AWAITING.fetch_add(1, Ordering::AcqRel) >= MAX_AWAITING {
+        AWAITING.fetch_sub(1, Ordering::AcqRel);
+        refuse_soon(stream, socket, STARTING);
+        return;
+    }
+    let (target, socket) = (target.to_owned(), socket.to_owned());
+    let spawned = vendetta_instance::Builder::new()
+        .name("login await".into())
+        .spawn(move || {
+            let deadline =
+                Instant::now() + vendetta_protocol::timer("PROXY_TOLD", Duration::from_secs(10));
+            let mut why = Some(STARTING);
+            while Instant::now() < deadline {
+                if link.closed() {
+                    why = Some(UNREACHABLE);
+                    break;
+                }
+                if told_of(&target, &socket) {
+                    why = None;
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            AWAITING.fetch_sub(1, Ordering::AcqRel);
+            match why {
+                None => {
+                    if let Err(error) = link.open_pipe(&target, &socket, stream) {
+                        eprintln!("Coordinator proxies: a {socket} connection: {error:#}");
+                    }
+                }
+                Some(why) => refuse(stream, &login_why(&socket, why)),
+            }
+        });
+    if spawned.is_err() {
+        AWAITING.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 const NOT_JOINED: &str = "Vendetta: this Claude login comes from the coordinator, and this worker is not joined to one. Choose This worker for it in People, or join a coordinator.";
 const UNREACHABLE: &str = "Vendetta: the coordinator is unreachable, and this Claude login comes from it. Agents on this worker's own login keep working; this one works again once the coordinator is back.";
+const STARTING: &str = "Vendetta: this Claude login comes from the coordinator, which has not started serving it for this worker yet. Try again in a moment.";
 const NOT_OFFERED: &str = "Vendetta: this Claude login comes from the coordinator, which runs no Claude proxy. Choose This worker for it in People, or add [plugins.claude-proxy] to the coordinator.";
+
+/// `why` for the login `socket` gives.
+fn login_why(socket: &str, why: &str) -> String {
+    let login = match socket {
+        CODEX_SOCKET => "Codex",
+        AGY_SOCKET => "Antigravity",
+        _ => "Claude",
+    };
+    why.replace("Claude login", &format!("{login} login"))
+}
+
+/// [`refuse`] on a thread of its own.
+fn refuse_soon(stream: UnixStream, socket: &str, why: &str) {
+    let why = login_why(socket, why);
+    let _ = vendetta_instance::Builder::new()
+        .name("login refusal".into())
+        .spawn(move || refuse(stream, &why));
+}
 
 /// Answers a Claude request the coordinator cannot serve now with an API
 /// error naming why, after reading its head, so Claude shows it.

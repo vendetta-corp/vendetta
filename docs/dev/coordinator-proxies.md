@@ -35,10 +35,11 @@ These rules are the owner's (2026-11-29): change them only when asked.
   tools plugin's `shared/` there is never the mirror's. Across link drops and restarts
   the git sockets stay (`coordinator/proxy-sockets.json`), and a connection while unlinked
   ends at once. Leaving removes them. `claude.sock` is bound only for targets whose login
-  is the coordinator's, from the worker's own targets every 2 s (`watch`): while linked to
-  a coordinator that runs the proxy, once its folder there has the socket, and each
-  connection is piped there; while it cannot serve (not joined, unlinked, no proxy), at
-  once, each connection answered with an API error saying why. A socket is removed only if it is
+  is the coordinator's, from the worker's own targets every 2 s (`watch`), at once and
+  linked or not, so an agent started just after the link finds it (#417). Linked to a
+  coordinator that runs the proxy, a connection is piped there once its folder there has
+  the socket, waiting up to 10 s for that (`PROXY_TOLD`); else, and while it cannot serve
+  (not joined, unlinked, no proxy), it is answered with an API error saying why. A socket is removed only if it is
   still the one bound (by inode), so the worker's own proxy taking a target over keeps its
   own.
 - A worker keeps a proxy's reports only from the side that runs it for it now, and forgets
@@ -78,6 +79,7 @@ These rules are the owner's (2026-11-29): change them only when asked.
 
 Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
+`fleet_tests::proxies`: a joined worker's login sockets before the coordinator's word on them.
 `python3 tests/coordinator_proxies.py`: an owned coordinator with the real proxies on a
 synthetic Claude login and git token, stand-in API and git host, and an owned worker with
 proxy tables of its own on other logins: alone it runs them, joined they stand by; its
