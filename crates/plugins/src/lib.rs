@@ -1889,6 +1889,7 @@ mod tests {
         wait_for("an ask did not start it", || count() == 1);
         // Asked again while it runs, it keeps running.
         for _ in 0..4 {
+            // sleep-ok: asks spread past the idle time must keep it running.
             thread::sleep(Duration::from_millis(150));
             demand("harness-agy");
         }
