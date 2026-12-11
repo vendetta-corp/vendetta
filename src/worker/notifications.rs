@@ -679,7 +679,7 @@ pub(crate) fn run(
             drop(launch.take());
         }
         let poll = if awaiting.held.is_empty() {
-            POLL
+            vendetta_protocol::scaled(POLL)
         } else {
             SHOWN_POLL
         };

@@ -103,8 +103,6 @@ pub use wire::{
     Topic, Welcome, read_frame, read_frame_within, socket_path, socket_path_in, write_frame,
 };
 
-/// A product timer, shortened for an owned test worker by `VENDETTA_TEST_<NAME>_MS`, which
-/// only tests set; `real` otherwise.
 /// A monotonic clock of a few milliseconds' resolution that costs no system
 /// call: on Linux `CLOCK_MONOTONIC_COARSE`, read from memory the kernel
 /// shares, where `Instant::now()` is a system call whenever the sandbox's
@@ -126,17 +124,41 @@ pub fn coarse_now() -> std::time::Duration {
     START.get_or_init(std::time::Instant::now).elapsed()
 }
 
+/// A product timer: a pace or delay, `real` but in a test, which sets
+/// `VENDETTA_TEST_<NAME>_MS` or scales its instance's time ([`scaled`]).
 pub fn timer(name: &str, real: std::time::Duration) -> std::time::Duration {
-    shortened(
-        vendetta_instance::var(format!("VENDETTA_TEST_{name}_MS")).ok(),
-        real,
-    )
+    explicit(name).unwrap_or_else(|| scaled(real))
 }
 
-fn shortened(millis: Option<String>, real: std::time::Duration) -> std::time::Duration {
-    millis
-        .and_then(|millis| millis.parse::<u64>().ok())
-        .map_or(real, std::time::Duration::from_millis)
+/// A product deadline or silence: how long something may take before it is
+/// given up on. Shortened only by `VENDETTA_TEST_<NAME>_MS`, never by a
+/// test's time scale, which work under load does not follow.
+pub fn deadline(name: &str, real: std::time::Duration) -> std::time::Duration {
+    explicit(name).unwrap_or(real)
+}
+
+/// The shortest a scaled pace gets: below it, a loop would spin.
+pub const SCALED_FLOOR: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// A pace or delay of the product, in the calling thread's instance's time:
+/// `real` but in a test that scaled its instance's time
+/// (`vendetta_instance::time_scale`), never below [`SCALED_FLOOR`].
+pub fn scaled(real: std::time::Duration) -> std::time::Duration {
+    let scale = vendetta_instance::time_scale();
+    if scale >= 1.0 {
+        return real;
+    }
+    real.mul_f64(scale.max(0.0)).max(SCALED_FLOOR.min(real))
+}
+
+fn explicit(name: &str) -> Option<std::time::Duration> {
+    millis(&vendetta_instance::var(format!("VENDETTA_TEST_{name}_MS")).ok()?)
+}
+
+fn millis(text: &str) -> Option<std::time::Duration> {
+    text.parse::<u64>()
+        .ok()
+        .map(std::time::Duration::from_millis)
 }
 
 /// Text a prompt may carry: not blank, at most `limit` bytes, and no
@@ -187,13 +209,32 @@ mod timer_tests {
     #[test]
     fn a_test_timer_takes_whole_milliseconds_and_ignores_anything_else() {
         let real = Duration::from_secs(20);
-        assert_eq!(shortened(None, real), real);
-        assert_eq!(
-            shortened(Some("1500".into()), real),
-            Duration::from_millis(1500)
-        );
-        assert_eq!(shortened(Some("1.5".into()), real), real);
-        assert_eq!(shortened(Some(String::new()), real), real);
+        assert_eq!(millis("1500"), Some(Duration::from_millis(1500)));
+        assert_eq!(millis("1.5"), None);
+        assert_eq!(millis(""), None);
         assert_eq!(timer("UNSET_IN_ANY_TEST", real), real);
+        assert_eq!(deadline("UNSET_IN_ANY_TEST", real), real);
+        // Unscaled, a pace is real.
+        assert_eq!(scaled(real), real);
+    }
+
+    #[test]
+    fn a_scaled_instance_shortens_paces_to_a_floor_and_never_deadlines() {
+        let instance = vendetta_instance::Instance::new("scaled");
+        instance.set_time_scale(0.001);
+        instance.run(|| {
+            assert_eq!(scaled(Duration::from_secs(60)), Duration::from_millis(60));
+            assert_eq!(scaled(Duration::from_secs(1)), SCALED_FLOOR);
+            assert_eq!(scaled(Duration::from_millis(5)), Duration::from_millis(5));
+            assert_eq!(
+                timer("UNSET_IN_ANY_TEST", Duration::from_secs(20)),
+                Duration::from_millis(20)
+            );
+            assert_eq!(
+                deadline("UNSET_IN_ANY_TEST", Duration::from_secs(20)),
+                Duration::from_secs(20)
+            );
+        });
+        assert_eq!(scaled(Duration::from_secs(1)), Duration::from_secs(1));
     }
 }

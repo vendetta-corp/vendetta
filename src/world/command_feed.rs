@@ -12,14 +12,14 @@ use super::*;
 const FEED: &str = "Vendetta command feed";
 /// How every command feed prompt ends.
 const ENDS: &str = "holding only its chat link.";
-const URGENT: std::time::Duration = std::time::Duration::from_millis(500);
+const URGENT: std::time::Duration = std::time::Duration::from_millis(300);
 const BATCH: std::time::Duration = std::time::Duration::from_secs(4);
 
 #[test]
 fn the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode() {
     // SAFETY: set before the worker starts any thread of this test process.
     unsafe {
-        std::env::set_var("VENDETTA_TEST_COMMAND_URGENT_MS", "500");
+        std::env::set_var("VENDETTA_TEST_COMMAND_URGENT_MS", "300");
         std::env::set_var("VENDETTA_TEST_COMMAND_BATCH_MS", "4000");
     }
     let team = Team::placed(
@@ -112,8 +112,8 @@ fn the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode() {
     std::thread::sleep(URGENT * 2);
     assert!(!team.typed("master").contains(FEED));
     settle("top");
-    // Alerts for one chat within the repeat window of the last are one.
-    std::thread::sleep(std::time::Duration::from_millis(1500));
+    // Alerts for one chat within the repeat window (`ALERT_REPEAT`, 1 s) of the last are one.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
 
     assert_eq!(mode(true), json!({"devices": 1, "on": true}));
     // A top-level question arrives within the short window, alone.
@@ -166,6 +166,8 @@ fn the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode() {
     team.turn("top", "TOP_REPLY: the migration is done.");
     let finished = std::time::Instant::now();
     member_turn("MEMBER_ON_REPLY");
+    // Past the repeat window of the member's last alert, its approval is one of its own.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     team.set(
         "member",
         json!({"state": "approval", "detail": "Bash ./deploy.sh --env staging"}),
@@ -184,7 +186,7 @@ fn the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode() {
     let before = team.typed("master").len();
     let told = prompt(before, "the finished turn");
     assert!(
-        finished.elapsed() >= BATCH - std::time::Duration::from_secs(1),
+        finished.elapsed() >= BATCH - URGENT,
         "{:?}",
         finished.elapsed()
     );

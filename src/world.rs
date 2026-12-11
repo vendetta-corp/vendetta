@@ -178,6 +178,10 @@ impl Drop for Agent {
     }
 }
 
+/// What a world's timers are multiplied by (`vendetta_protocol::scaled`):
+/// its paces and delays run twenty times faster; deadlines keep real time.
+pub(crate) const TIME_SCALE: f64 = 0.05;
+
 pub(crate) struct World {
     pub(crate) dir: tempfile::TempDir,
     owner: std::cell::RefCell<Option<Control>>,
@@ -211,6 +215,7 @@ impl World {
     }
 
     fn make(tmux: bool) -> Self {
+        vendetta_instance::set_process_time_scale(TIME_SCALE);
         vendetta_layers_testing::serve();
         crate::control::methods::install_handles();
         vendetta_projects::above::install();
@@ -989,7 +994,16 @@ fn answer_calls(dir: &Path, pid: u32) {
                     .and_then(|client| {
                         // A connection knows the ids it listed: an `id` given as a
                         // conversation key is resolved by its listing, as the CLI does.
-                        let listed = client.call("list_agents", json!({}))?;
+                        // A history method's: its entry, as listed here, even while
+                        // a closing agent of the conversation is still listed live.
+                        let history = asked["method"]
+                            .as_str()
+                            .is_some_and(|method| method.contains("history"));
+                        let listed = if history {
+                            json!({})
+                        } else {
+                            client.call("list_agents", json!({}))?
+                        };
                         let mut params = asked["params"].clone();
                         if let Some(key) = params["id"]
                             .as_str()
@@ -1006,11 +1020,8 @@ fn answer_calls(dir: &Path, pid: u32) {
                             .as_str()
                             .filter(|id| id.starts_with("vendetta:"))
                             .map(str::to_owned)
-                            && asked["method"]
-                                .as_str()
-                                .is_some_and(|method| method.contains("history"))
+                            && history
                         {
-                            // A history method's: its exited entry, as listed here.
                             let history = client.call("list_history", json!({}))?;
                             if let Some(found) = history["entries"]
                                 .as_array()

@@ -263,10 +263,12 @@ pub fn process_exited(pid: u32, start: &str) -> bool {
         return true;
     }
     let current = crate::agents::discovery::process_start(pid);
+    // A zombie has exited too: discovery no longer lists it, so until its
+    // parent reaps it, its conversation would be in neither listing.
     let gone = if current.is_empty() {
         !vendetta_protocol::process::alive(pid)
     } else {
-        !start.is_empty() && current != start
+        (!start.is_empty() && current != start) || vendetta_protocol::process::zombie(pid)
     };
     if gone && !start.is_empty() {
         let mut exited = exited();

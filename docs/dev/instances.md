@@ -45,3 +45,19 @@ which only the `vendetta` crate's dev-dependencies enable; the worker's reporter
 are `#[cfg(test)]`.
 The worker side's statics are `instance_local!`, so a process's workers share only process
 facts (boot, namespace), install-once code tables, static data, and signal handling.
+
+## Time
+
+- A product pace or delay is `vendetta_protocol::timer(NAME, real)`: `VENDETTA_TEST_<NAME>_MS`
+  when a test sets it, else `real` times the instance's time scale. An unnamed pace (a loop's
+  tick) is `vendetta_protocol::scaled(real)`. A deadline or silence, how long something may take
+  before it is given up on, is `vendetta_protocol::deadline(NAME, real)`: never scaled, since
+  work under load does not speed up with the clock.
+- Scaled time never goes below `SCALED_FLOOR` (20 ms), so a loop never spins.
+- The scale is `Instance::set_time_scale`, and `set_process_time_scale` for threads of no
+  instance, behind `vendetta-instance`'s `test-hooks` feature: an installed Vendetta reads
+  scale 1. World runs at `world::TIME_SCALE` (0.05): a 1 s pass takes 50 ms.
+- Configured durations (`idle_timeout`, `[teams]` windows) are never scaled: a test sets
+  short ones.
+- A test waits on what it checks (`world::wait`); it sleeps only to show nothing happens,
+  for a span named after the timer it outlasts.

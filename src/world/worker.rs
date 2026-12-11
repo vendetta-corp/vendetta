@@ -27,6 +27,7 @@ const FOLDERS: [(&str, &str); 5] = [
 pub(crate) fn folders(name: &str) -> (tempfile::TempDir, Arc<Instance>) {
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let instance = Instance::new(name);
+    instance.set_time_scale(super::TIME_SCALE);
     for (variable, folder) in FOLDERS {
         let path = dir.path().join(folder);
         super::private(&path);
@@ -264,6 +265,7 @@ impl Worker {
     /// instance, beyond its folders, that the new one takes too.
     pub(crate) fn restart(mut self, carry: &[&str]) -> Result<Self> {
         let instance = Instance::new(self.instance.name());
+        instance.set_time_scale(super::TIME_SCALE);
         for variable in FOLDERS.iter().map(|(variable, _)| *variable).chain(
             ["FIXTURE_AGENT_DIR"]
                 .into_iter()

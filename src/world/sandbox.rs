@@ -78,6 +78,7 @@ impl Made {
     /// A new process in it: an instance with its environment.
     fn process(&self, name: &str) -> Arc<Instance> {
         let instance = Instance::new(format!("{name} in {}", self.spec.name));
+        instance.set_time_scale(super::TIME_SCALE);
         for (variable, value) in &self.env {
             match value {
                 Some(value) => instance.set_var(variable, value),

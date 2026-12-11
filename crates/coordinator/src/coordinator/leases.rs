@@ -22,7 +22,7 @@ use vendetta_protocol::write_private;
 
 /// How long a grant lasts unless renewed.
 pub fn ttl() -> Duration {
-    vendetta_protocol::timer("LEASE_TTL", Duration::from_secs(60))
+    vendetta_protocol::deadline("LEASE_TTL", Duration::from_secs(60))
 }
 
 /// How often a holder renews: three times a TTL.

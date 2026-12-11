@@ -142,7 +142,7 @@ pub type Line = vendetta_link::Line<Own>;
 
 /// How long a link may be silent, pings included, before it ends.
 pub fn silence() -> Duration {
-    vendetta_protocol::timer("LINK_SILENCE", vendetta_link::SILENCE)
+    vendetta_protocol::deadline("LINK_SILENCE", vendetta_link::SILENCE)
 }
 
 /// How often a linked worker pings.

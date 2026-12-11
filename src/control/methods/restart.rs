@@ -154,9 +154,9 @@ impl Control {
             );
             return Err(error);
         }
-        if !process.exited(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))? {
+        if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {
             process.kill()?;
-            process.wait_for_exit(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))?;
+            process.wait_for_exit(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))?;
         }
         let claim = if declared {
             vendetta_agents::agents::bindings::claim_owner_resume(&keys)?
@@ -167,7 +167,7 @@ impl Control {
         // (a launch wrapper) ends just after it: a resume, whose fence counts a
         // process until then, waits for both.
         let deadline = std::time::Instant::now()
-            + vendetta_protocol::timer("RESTART_REAPED", Duration::from_secs(5));
+            + vendetta_protocol::deadline("RESTART_REAPED", Duration::from_secs(5));
         let mut roots = vec![(agent.pid, identity.start.clone())];
         if pane
             .as_ref()

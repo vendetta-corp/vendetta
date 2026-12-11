@@ -51,6 +51,9 @@ pub struct Instance {
     /// Its variables over the process's: `None` unsets one.
     env: RwLock<BTreeMap<String, Option<OsString>>>,
     slots: Box<[OnceLock<Value>]>,
+    /// Its time scale's bits (`f64`): what its timers are multiplied by.
+    #[cfg(feature = "test-hooks")]
+    time_scale: std::sync::atomic::AtomicU64,
 }
 
 impl Instance {
@@ -61,7 +64,16 @@ impl Instance {
             name: name.into(),
             env: RwLock::default(),
             slots: (0..SLOTS).map(|_| OnceLock::new()).collect(),
+            #[cfg(feature = "test-hooks")]
+            time_scale: std::sync::atomic::AtomicU64::new(1f64.to_bits()),
         })
+    }
+
+    /// Multiplies this instance's timers by `scale` (below 1 in a test, so
+    /// a 20 s window takes 20 ms at 0.001): read by [`time_scale`].
+    #[cfg(feature = "test-hooks")]
+    pub fn set_time_scale(&self, scale: f64) {
+        self.time_scale.store(scale.to_bits(), Ordering::Relaxed);
     }
 
     pub fn name(&self) -> &str {
@@ -150,6 +162,37 @@ pub fn own_var(name: impl AsRef<OsStr>) -> Option<Option<OsString>> {
             .as_ref()
             .and_then(|instance| instance.env.read().unwrap().get(name).cloned())
     })
+}
+
+/// What the calling thread's instance's timers are multiplied by: 1 but in
+/// a test that set it ([`Instance::set_time_scale`], feature `test-hooks`).
+#[cfg(feature = "test-hooks")]
+pub fn time_scale() -> f64 {
+    CURRENT.with(|current| {
+        f64::from_bits(match current.borrow().as_ref() {
+            Some(instance) => instance.time_scale.load(Ordering::Relaxed),
+            None => PROCESS_TIME_SCALE.load(Ordering::Relaxed),
+        })
+    })
+}
+
+/// The time scale of threads of no instance.
+#[cfg(feature = "test-hooks")]
+static PROCESS_TIME_SCALE: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0x3FF0_0000_0000_0000);
+
+/// Multiplies the timers of threads of no instance by `scale`, as
+/// [`Instance::set_time_scale`] does an instance's.
+#[cfg(feature = "test-hooks")]
+pub fn set_process_time_scale(scale: f64) {
+    PROCESS_TIME_SCALE.store(scale.to_bits(), Ordering::Relaxed);
+}
+
+/// What the calling thread's instance's timers are multiplied by: always 1
+/// without feature `test-hooks`.
+#[cfg(not(feature = "test-hooks"))]
+pub const fn time_scale() -> f64 {
+    1.0
 }
 
 /// `name` as the calling thread's instance sees it.

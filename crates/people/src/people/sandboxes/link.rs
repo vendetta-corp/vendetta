@@ -137,7 +137,7 @@ impl Conn {
     fn stalled(&self) -> bool {
         self.writer.stalled(
             WRITE_DEADLINE,
-            vendetta_protocol::timer("LINK_SILENCE", SILENCE),
+            vendetta_protocol::deadline("LINK_SILENCE", SILENCE),
         )
     }
 
