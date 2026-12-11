@@ -215,8 +215,8 @@ final class AppModelTests: XCTestCase {
         let tesla = try XCTUnwrap(model.history.first { $0.conversationKey == "conv-tesla" })
         XCTAssertEqual(tesla.picture?.handSet, false)
         XCTAssertNotNil(tesla.picture?.imageId)
-        let lead = try XCTUnwrap(model.history.first { $0.topic == "t-lead" })
-        XCTAssertEqual(model.shown(lead).picture, model.state.topics["t-lead"]?.picture)
+        let leadEntry = try XCTUnwrap(model.history.first { $0.topic == "t-lead" })
+        XCTAssertEqual(model.shown(leadEntry).picture, model.state.topics["t-lead"]?.picture)
     }
 
     func testASendRefusedForAStoppedSandboxSaysWhyAndIsNotSentAgain() async throws {
