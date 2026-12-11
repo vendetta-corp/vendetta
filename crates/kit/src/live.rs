@@ -48,6 +48,9 @@ pub struct Limit {
     pub window_minutes: Option<u32>,
     #[serde(default)]
     pub resets_at_ms: Option<i64>,
+    /// When its harness last learned it.
+    #[serde(default)]
+    pub as_of_ms: Option<i64>,
 }
 
 /// A limit's window in a few letters, as the Overview's usage strip writes

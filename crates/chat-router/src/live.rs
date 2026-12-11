@@ -3,10 +3,11 @@
 //! its transport with each activity's chat. The status activity counts the
 //! Overview's lanes: the router rereads the worker's `overview` after agents
 //! change, at most every [`OVERVIEW_GAP`], and hands the lanes on with each
-//! agent's chat. Beside them, each provider's usage left, read with the
+//! agent's chat. Beside them, each account's usage left, read with the
 //! `agent_info` the apps' usage strip reads, of the Master's conversation for
-//! its provider and of the most pressing other agent for the rest, at most
-//! every [`USAGE_EVERY`]. Only the app shows them.
+//! its harness and of the most pressing other agent of each harness on each
+//! worker and sandbox, at most every [`USAGE_EVERY`]: harnesses on one
+//! account show as one, its freshest reading. Only the app shows them.
 
 use super::Router;
 use crate::Destination;
@@ -17,7 +18,7 @@ use serde_json::json;
 const OVERVIEW_GAP: std::time::Duration = std::time::Duration::from_secs(2);
 /// The overview is read at least this often, changes or not.
 const OVERVIEW_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
-/// Usage changes slowly: read at most this often, unless the providers in
+/// Usage changes slowly: read at most this often, unless the harnesses in
 /// use change.
 const USAGE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -32,8 +33,8 @@ pub(super) struct Live {
     /// Each project's colour as the worker last gave them, and when.
     colors: Vec<(String, Option<String>, u32)>,
     colors_read: Option<std::time::Instant>,
-    /// Each provider's usage as last read, the providers it was read for, and when.
-    usage: Vec<(String, Vec<vendetta_kit::live::Usage>)>,
+    /// Each target's reading as last read, the targets it was read for, and when.
+    usage: Vec<(String, Reading)>,
     usage_providers: Vec<String>,
     usage_read: Option<std::time::Instant>,
 }
@@ -67,12 +68,12 @@ pub struct StatusSource {
     pub working: Vec<StatusAgent>,
     /// Those needing the owner first, then the busiest, then by name.
     pub projects: Vec<ProjectCount>,
-    /// One provider's weekly and 5-hour windows, or each provider's weekly.
+    /// One account's weekly and 5-hour windows, or each account's weekly.
     pub usage: Vec<vendetta_kit::live::Usage>,
 }
 
-/// What the status shows of each provider's windows: one provider's weekly
-/// and 5-hour, several providers' weekly each (the owner cares most for it).
+/// What the status shows of each account's windows: one account's weekly
+/// and 5-hour, several accounts' weekly each (the owner cares most for it).
 pub(crate) fn shown_usage(
     read: &[(String, Vec<vendetta_kit::live::Usage>)],
 ) -> Vec<vendetta_kit::live::Usage> {
@@ -86,11 +87,127 @@ pub(crate) fn shown_usage(
     }
 }
 
-/// Whose `agent_info` says each provider's usage: the Master's conversation
-/// for its provider, as the apps' strip reads it, else the provider's first
-/// agent of the lanes (needing the owner, working, ready), this sandbox's
-/// before a project sandbox's; never another person's. One per harness with
-/// `usage_limits`, the Master's first, then in the worker's order.
+/// Harness readings of the account they use, at most this many a read.
+const MAX_TARGETS: usize = 8;
+
+/// One harness's reading of the account its agent uses: the vendor serving
+/// its model, as people write it, its plan, and its limits.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Reading {
+    pub vendor: String,
+    pub plan: Option<String>,
+    pub limits: Vec<vendetta_kit::live::Limit>,
+}
+
+impl Reading {
+    /// When it last learned of its account.
+    fn as_of(&self) -> Option<i64> {
+        self.limits.iter().filter_map(|limit| limit.as_of_ms).max()
+    }
+
+    /// Whether `other` reads the same account: the same vendor, and a window
+    /// of all use that resets at the same moment, which the vendor sets per
+    /// account.
+    fn same_account(&self, other: &Reading) -> bool {
+        let windows = |reading: &Reading| -> Vec<(u32, i64)> {
+            reading
+                .limits
+                .iter()
+                .filter(|limit| limit.scope.is_none())
+                .filter_map(|limit| Some((limit.window_minutes?, limit.resets_at_ms?)))
+                .collect()
+        };
+        let theirs = windows(other);
+        self.vendor == other.vendor && windows(self).iter().any(|window| theirs.contains(window))
+    }
+}
+
+/// Each account the readings are of, in the order first read, named by its
+/// vendor (and its plan, or a number, beside another account of that
+/// vendor), as its freshest reading says it.
+pub(crate) fn accounts(readings: &[Reading]) -> Vec<(String, Vec<vendetta_kit::live::Usage>)> {
+    let mut groups: Vec<Vec<&Reading>> = Vec::new();
+    for reading in readings.iter().filter(|reading| !reading.limits.is_empty()) {
+        match groups
+            .iter_mut()
+            .find(|group| group.iter().any(|known| known.same_account(reading)))
+        {
+            Some(group) => group.push(reading),
+            None => groups.push(vec![reading]),
+        }
+    }
+    let freshest: Vec<&Reading> = groups
+        .iter()
+        .map(|group| {
+            // The first read wins a tie: the Master's.
+            group
+                .iter()
+                .copied()
+                .reduce(|best, next| {
+                    if next.as_of() > best.as_of() {
+                        next
+                    } else {
+                        best
+                    }
+                })
+                .expect("a group holds a reading")
+        })
+        .collect();
+    freshest
+        .iter()
+        .enumerate()
+        .map(|(index, reading)| {
+            let alike: Vec<&&Reading> = freshest
+                .iter()
+                .filter(|other| other.vendor == reading.vendor)
+                .collect();
+            let plan = |reading: &Reading| {
+                reading
+                    .plan
+                    .as_deref()
+                    .and_then(|plan| plan.split_whitespace().next())
+                    .map(str::to_owned)
+            };
+            let name = if alike.len() < 2 {
+                reading.vendor.clone()
+            } else if let Some(own) = plan(reading)
+                && alike
+                    .iter()
+                    .filter(|other| plan(other).as_ref() == Some(&own))
+                    .count()
+                    == 1
+            {
+                format!("{} {own}", reading.vendor)
+            } else {
+                let place = freshest[..index]
+                    .iter()
+                    .filter(|other| other.vendor == reading.vendor)
+                    .count();
+                if place == 0 {
+                    reading.vendor.clone()
+                } else {
+                    format!("{} {}", reading.vendor, place + 1)
+                }
+            };
+            let usage = vendetta_kit::live::usage(&name, &reading.limits);
+            (name, usage)
+        })
+        .collect()
+}
+
+/// Where an agent runs, as its account goes: its worker, its sandbox, or here.
+fn place(key: &str) -> String {
+    let (worker, inner) = vendetta_protocol::worker_identity(key).unwrap_or(("", key));
+    let sandbox = vendetta_protocol::sandbox_identity(inner).map_or("", |(name, _)| name);
+    format!("{worker}/{sandbox}")
+}
+
+/// Whose `agent_info` says each account's usage: the Master's conversation
+/// for its harness, as the apps' strip reads it, else the harness's first
+/// agent of the lanes (needing the owner, working, ready) on each worker and
+/// sandbox, this sandbox's before a project sandbox's; never another
+/// person's. One per harness with `usage_limits` and place, the Master's
+/// first, then in the worker's order; each named `harness@place`.
 pub(crate) fn usage_targets(
     overview: &serde_json::Value,
     master: Option<&str>,
@@ -126,18 +243,20 @@ pub(crate) fn usage_targets(
     {
         providers[..=index].rotate_right(1);
     }
-    providers
-        .into_iter()
-        .filter_map(|provider| {
-            master
-                .into_iter()
-                .chain(agents.iter().copied())
-                .find(|agent| agent["provider"] == provider)
-                .and_then(key)
-                .map(|key| (provider.to_owned(), key))
-        })
-        .take(vendetta_kit::live::MAX_USAGE)
-        .collect()
+    let mut targets: Vec<(String, String)> = Vec::new();
+    for provider in providers {
+        for agent in master.into_iter().chain(agents.iter().copied()) {
+            let Some(key) = key(agent).filter(|_| agent["provider"] == provider) else {
+                continue;
+            };
+            let target = format!("{provider}@{}", place(&key));
+            if !targets.iter().any(|(known, _)| *known == target) {
+                targets.push((target, key));
+            }
+        }
+    }
+    targets.truncate(MAX_TARGETS);
+    targets
 }
 
 /// Each project with agents in Needs you or Working, counted as the lanes
@@ -350,15 +469,21 @@ impl Router {
         };
         let master = self.personal_master.as_ref().map(|(key, _)| key.clone());
         self.read_usage(&overview, master.as_deref());
-        source.usage = shown_usage(&self.live.usage);
+        let readings: Vec<Reading> = self
+            .live
+            .usage
+            .iter()
+            .map(|(_, reading)| reading.clone())
+            .collect();
+        source.usage = shown_usage(&accounts(&readings));
         if self.commit_or_skip() {
             self.transport.unrecorded().live_status(&source);
         }
     }
 
-    /// Rereads each provider's usage at most every [`USAGE_EVERY`], or at
-    /// once when the providers in use change; a failed read keeps that
-    /// provider's last.
+    /// Rereads each target's usage at most every [`USAGE_EVERY`], or at
+    /// once when the targets in use change; a failed read keeps that
+    /// target's last.
     fn read_usage(&mut self, overview: &serde_json::Value, master: Option<&str>) {
         let harnesses = self.harnesses().clone();
         let targets = usage_targets(overview, master, &harnesses);
@@ -376,8 +501,8 @@ impl Router {
         }
         self.live.usage_read = Some(std::time::Instant::now());
         let mut read = Vec::new();
-        for (provider, conversation) in targets {
-            let usage = match self.call("agent_info", json!({"conversation_key": conversation})) {
+        for (target, conversation) in targets {
+            let reading = match self.call("agent_info", json!({"conversation_key": conversation})) {
                 Ok(info) => {
                     let limits: Vec<vendetta_kit::live::Limit> = info["limits"]
                         .as_array()
@@ -385,20 +510,31 @@ impl Router {
                         .flatten()
                         .filter_map(|limit| serde_json::from_value(limit.clone()).ok())
                         .collect();
-                    let name = self
-                        .harnesses()
-                        .name(info["provider"].as_str().unwrap_or(&provider));
-                    Some(vendetta_kit::live::usage(&name, &limits))
+                    // The vendor serving its model, else the harness's own name.
+                    let vendor = info["model"]["provider_name"]
+                        .as_str()
+                        .filter(|vendor| !vendor.trim().is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| {
+                            let (provider, _) = target.split_once('@').unwrap_or((&target, ""));
+                            self.harnesses()
+                                .name(info["provider"].as_str().unwrap_or(provider))
+                        });
+                    Some(Reading {
+                        vendor,
+                        plan: info["plan"].as_str().map(str::to_owned),
+                        limits,
+                    })
                 }
                 Err(_) => self
                     .live
                     .usage
                     .iter()
-                    .find(|(known, _)| *known == provider)
-                    .map(|(_, usage)| usage.clone()),
+                    .find(|(known, _)| *known == target)
+                    .map(|(_, reading)| reading.clone()),
             };
-            if let Some(usage) = usage.filter(|usage| !usage.is_empty()) {
-                read.push((provider, usage));
+            if let Some(reading) = reading.filter(|reading| !reading.limits.is_empty()) {
+                read.push((target, reading));
             }
         }
         self.live.usage = read;
@@ -460,13 +596,21 @@ mod tests {
     }
 
     #[test]
-    fn usage_reads_the_masters_provider_from_the_master_and_each_other_from_its_first_agent() {
+    fn usage_reads_the_masters_harness_from_the_master_and_each_other_once_per_place() {
+        let inner = "vendetta:conversation:v1/6:claude/1:s";
+        let on_mac = format!(
+            "vendetta:worker:v1/16:57d7de7dc0f986f4/{}:{inner}",
+            inner.len()
+        );
+        let in_box = format!("vendetta:machine:v1/3:box/{}:{inner}", inner.len());
+        let on_mac = on_mac.as_str();
         let overview = json!({
             "attention": [{"conversation_key": "asks", "provider": "codex"}],
             "running": [
                 {"conversation_key": "member", "provider": "claude"},
                 {"conversation_key": "theirs", "provider": "codex", "person": "nora"},
                 {"conversation_key": "omp", "provider": "omp"},
+                {"conversation_key": on_mac, "provider": "claude"},
             ],
             "ready": [{"conversation_key": "master", "provider": "claude"}],
             "ended": [{"conversation_key": "old", "provider": "claude"}],
@@ -475,23 +619,88 @@ mod tests {
         let pairs = |master| {
             usage_targets(&overview, master, &harnesses)
                 .into_iter()
-                .map(|(provider, key)| format!("{provider}:{key}"))
+                .map(|(target, key)| format!("{target}:{key}"))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(pairs(Some("master")), ["claude:master", "codex:asks"]);
-        assert_eq!(pairs(None), ["codex:asks", "claude:member"]);
-        let sandbox = json!({"running": [{"conversation_key": "box", "provider": "claude", "sandbox": {"name": "box"}},
-                                          {"conversation_key": "here", "provider": "claude"}],
+        let mac = format!("claude@57d7de7dc0f986f4/:{on_mac}");
+        assert_eq!(
+            pairs(Some("master")),
+            ["claude@/:master", mac.as_str(), "codex@/:asks"]
+        );
+        assert_eq!(
+            pairs(None),
+            ["codex@/:asks", "claude@/:member", mac.as_str()]
+        );
+        // A sandbox's agents are read apart from this worker's: it may have
+        // its own login.
+        let sandbox = json!({"running": [{"conversation_key": in_box, "provider": "claude", "sandbox": {"name": "box"}},
+                                          {"conversation_key": "here", "provider": "claude"},
+                                          {"conversation_key": "again", "provider": "claude"}],
                              "ended": [{"conversation_key": "old", "provider": "claude"}]});
         assert_eq!(
             usage_targets(&sandbox, None, &harnesses),
-            [("claude".to_owned(), "here".to_owned())]
+            [
+                ("claude@/".to_owned(), "here".to_owned()),
+                ("claude@/box".to_owned(), in_box.clone())
+            ]
         );
-        let away = json!({"running": [{"conversation_key": "box", "provider": "claude", "sandbox": {"name": "box"}}],
-                          "ended": [{"conversation_key": "old", "provider": "claude"}]});
+    }
+
+    #[test]
+    fn harnesses_on_one_account_show_as_one_and_its_freshest_reading_wins() {
+        use vendetta_kit::live::Limit;
+        let week = |used: f64, resets: i64, as_of: i64| Limit {
+            name: "weekly".into(),
+            used_percent: used,
+            window_minutes: Some(10_080),
+            resets_at_ms: Some(resets),
+            as_of_ms: Some(as_of),
+            ..Limit::default()
+        };
+        let reading = |vendor: &str, plan: Option<&str>, limits| Reading {
+            vendor: vendor.into(),
+            plan: plan.map(str::to_owned),
+            limits,
+        };
+        let left = |accounts: Vec<(String, Vec<vendetta_kit::live::Usage>)>| {
+            accounts
+                .into_iter()
+                .map(|(name, usage)| (name, usage[0].left))
+                .collect::<Vec<_>>()
+        };
+        // Claude Code read now, omp two days ago: one account, now's reading.
+        let claude = reading("Claude", Some("max 20x"), vec![week(24.0, 900, 50)]);
+        let omp = reading("Claude", None, vec![week(3.0, 900, 10)]);
         assert_eq!(
-            usage_targets(&away, None, &harnesses),
-            [("claude".to_owned(), "box".to_owned())]
+            left(accounts(&[claude.clone(), omp.clone()])),
+            [("Claude".into(), 76)]
+        );
+        assert_eq!(
+            left(accounts(&[omp.clone(), claude.clone()])),
+            [("Claude".into(), 76)]
+        );
+        // Another account of that vendor resets at another moment: its own row,
+        // the two told apart by plan, else by number.
+        let enterprise = reading("Claude", Some("enterprise"), vec![week(40.0, 700, 60)]);
+        assert_eq!(
+            left(accounts(&[claude.clone(), enterprise.clone(), omp])),
+            [("Claude max".into(), 76), ("Claude enterprise".into(), 60)]
+        );
+        let unnamed = reading("Claude", None, vec![week(40.0, 700, 60)]);
+        let unplanned = reading("Claude", None, vec![week(24.0, 900, 50)]);
+        assert_eq!(
+            left(accounts(&[unplanned, unnamed])),
+            [("Claude".into(), 76), ("Claude 2".into(), 60)]
+        );
+        // Another vendor with the same reset is another account.
+        let codex = reading("OpenAI", None, vec![week(50.0, 900, 50)]);
+        assert_eq!(
+            left(accounts(&[
+                claude,
+                codex,
+                reading("Gemini", None, Vec::new())
+            ])),
+            [("Claude".into(), 76), ("OpenAI".into(), 50)]
         );
     }
 
