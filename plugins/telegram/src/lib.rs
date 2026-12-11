@@ -48,9 +48,6 @@ pub struct Settings {
     #[serde(default = "on")]
     pub secret_approvals: bool,
     /// Read by the core's supervisor.
-    #[serde(default, rename = "command")]
-    #[schemars(skip)]
-    _command: serde::de::IgnoredAny,
     #[serde(default, rename = "enabled")]
     #[schemars(skip)]
     _enabled: serde::de::IgnoredAny,
@@ -142,6 +139,9 @@ provider = "omp"
 [plugins.telegram]
 command = ["vendetta-telegram"]
 enabled = true
+source = "shipped"
+commit = "0123456789abcdef0123456789abcdef01234567"
+lease = "chat"
 owner_id = 42
 token = { env = "TEST_TOKEN" }
 [plugins.hud-kitty]

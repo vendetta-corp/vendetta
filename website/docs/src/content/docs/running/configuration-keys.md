@@ -1,7 +1,7 @@
 ---
 title: "Configuration keys"
 description: "Every key each config file takes, with its default."
-lastUpdated: 2026-12-11
+lastUpdated: 2026-12-12
 lead: false
 ---
 
@@ -118,6 +118,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.app] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.app] listen` | string | `"127.0.0.1:8743"` |  | Where the endpoint listens, a loopback address; Tailscale or a reverse proxy carries it to your devices. |
 | `[plugins.app] public_url` | string |  |  | The private `wss://` URL your devices connect to, shown when pairing. |
+| `[plugins.app] secret_approvals` | boolean | `true` | yes | Secret requests' approval cards show here; the apps' policy can turn them off too. |
 | `[plugins.app] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
 | `[plugins.app] web` | string | `"~/.local/share/vendetta/web"` |  | The built web client's folder, served on the same port. Without it, the default install location is served when it holds a built client. |
 | `[plugins.app.apns]` | table |  |  | Push notifications to the iPhone app through Apple; off unless set. |

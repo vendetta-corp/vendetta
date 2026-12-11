@@ -36,9 +36,6 @@ pub(crate) struct Settings {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// Your app's Tailscale Service name; empty serves it by port only. Unset, it
     /// is `vendetta-HOST`, HOST this machine's tailnet name, since a Service name
     /// is the whole tailnet's.
@@ -64,7 +61,6 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             _enabled: None,
-            _command: None,
             admin: None,
             prefix: None,
             coordinator: None,

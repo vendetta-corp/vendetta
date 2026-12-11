@@ -19,6 +19,43 @@ pub fn config_path(explicit: Option<PathBuf>) -> (PathBuf, bool) {
     (base.join("vendetta/config.toml"), false)
 }
 
+/// Whether a plugin never sees `key` of its `[plugins.NAME]` table: the core's
+/// ([`crate::shared_keys::PLUGIN_CORE_KEYS`], which a coordinator may share or
+/// `vendetta plugin install` write) but `enabled`, which a plugin may read to
+/// know whether it is on, and `secret_approvals` but for a chat plugin.
+pub fn hidden_from_plugin(key: &str, chat: bool) -> bool {
+    (key != "enabled" && crate::shared_keys::PLUGIN_CORE_KEYS.contains(&key))
+        || (!chat && key == "secret_approvals")
+}
+
+/// Removes from `table`, a `[plugins.NAME]` table, the keys its plugin never
+/// sees ([`hidden_from_plugin`]); whether it held any.
+pub fn strip_core_keys(table: &mut toml::Table, chat: bool) -> bool {
+    let before = table.len();
+    table.retain(|key, _| !hidden_from_plugin(key, chat));
+    table.len() != before
+}
+
+/// `raw`, a config file's text, as a plugin reads it: without the keys it never
+/// sees in `[plugins.NAME]`, or in every plugin's table when `name` is none.
+/// None when there are none, so the caller parses `raw` and its errors keep
+/// their lines.
+pub fn plugin_view(raw: &str, name: Option<&str>) -> Result<Option<toml::Table>, toml::de::Error> {
+    let mut file: toml::Table = toml::from_str(raw)?;
+    let Some(plugins) = file.get_mut("plugins").and_then(toml::Value::as_table_mut) else {
+        return Ok(None);
+    };
+    let mut stripped = false;
+    for (plugin, table) in plugins.iter_mut() {
+        if name.is_none_or(|name| name == plugin)
+            && let Some(table) = table.as_table_mut()
+        {
+            stripped |= strip_core_keys(table, false);
+        }
+    }
+    Ok(stripped.then_some(file))
+}
+
 /// The top-level `icons`: how the clients choose glyphs, by local Nerd Font
 /// coverage, always Nerd, or text. The worker only checks it.
 #[derive(

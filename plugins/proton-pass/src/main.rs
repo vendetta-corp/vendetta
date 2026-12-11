@@ -42,9 +42,6 @@ struct Settings {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// The `pass-cli` program: an absolute path, `~/` for your home, or a name on
     /// `PATH`. Unset, `pass-cli` on `PATH`, else `~/.local/bin/pass-cli`.
     pass_cli: Option<String>,

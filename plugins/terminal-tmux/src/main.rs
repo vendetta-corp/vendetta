@@ -46,9 +46,6 @@ struct Settings {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: bool,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// The tmux server's socket, an absolute path; tmux's default server when unset.
     #[serde(rename = "socket")]
     _socket: Option<PathBuf>,
@@ -71,7 +68,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             _enabled: true,
-            _command: None,
             _socket: None,
             tab_labels: false,
             tab_label_width: 42,

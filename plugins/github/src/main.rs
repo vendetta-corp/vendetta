@@ -53,9 +53,6 @@ struct Settings {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// The client ID of the GitHub OAuth App you sign in through; it is public, as
     /// device sign-in needs no secret. GitHub cannot be connected while it is unset.
     client_id: Option<String>,

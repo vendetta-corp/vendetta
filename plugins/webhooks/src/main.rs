@@ -67,9 +67,6 @@ struct Settings {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// The loopback address and port the hooks are served on; expose it with
     /// `tailscale serve` or Funnel.
     listen: SocketAddr,
@@ -82,7 +79,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             _enabled: None,
-            _command: None,
             listen: SocketAddr::from(([127, 0, 0, 1], 8787)),
             hooks: BTreeMap::new(),
         }

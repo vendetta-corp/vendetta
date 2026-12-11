@@ -75,13 +75,18 @@ pub struct Settings {
     #[serde(default)]
     #[schemars(extend("x-shared" = true))]
     pub voice: voice::VoiceSettings,
+    /// Secret requests' approval cards show here; the apps' policy can turn
+    /// them off too.
+    #[serde(default = "on")]
+    pub secret_approvals: bool,
     /// Read by the core's supervisor.
-    #[serde(default, rename = "command")]
-    #[schemars(skip)]
-    _command: serde::de::IgnoredAny,
     #[serde(default, rename = "enabled")]
     #[schemars(skip)]
     _enabled: serde::de::IgnoredAny,
+}
+
+fn on() -> bool {
+    true
 }
 
 /// `[plugins.app.progress]` as the app takes it: thinking, tool calls, and
@@ -252,7 +257,7 @@ pub fn start(
         serving,
         vendetta_chat_router::run::Platform {
             name: PLUGIN,
-            secret_approvals: true,
+            secret_approvals: settings.secret_approvals,
             progress: progress(settings.progress),
             connect: Box::new(move |stop| {
                 Ok(Box::new(app::App::connect(&app, &options, stop)?) as Box<dyn Transport>)

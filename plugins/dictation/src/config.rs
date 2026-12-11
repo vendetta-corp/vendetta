@@ -16,9 +16,6 @@ pub struct Dictation {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// Where a transcript goes: `agent` submits it to the agent in the window
     /// you were in, pasting it where there is none; `paste` always pastes.
     #[schemars(extend("x-shared" = true))]

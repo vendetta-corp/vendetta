@@ -9,9 +9,6 @@ pub struct Settings {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// Your Claude's credentials file, which holds your sign-ins to HTTP servers.
     #[schemars(extend("default" = "~/.claude/.credentials.json"))]
     pub credentials: Option<PathBuf>,
