@@ -527,46 +527,35 @@ KEY_SPAN = re.compile(r'`(?:\[([A-Za-z0-9_.-]+)\] )?([a-z_][a-z0-9_]*)`')
 TABLE_SPAN = re.compile(r'`\[\[?([A-Za-z0-9_.-]+)\]\]?(?: [a-z_][a-z0-9_]*)?`')
 
 
-def clauses(text):
-    """Each prose clause of a page with its first line, `(line, None)` at a heading:
-    paragraphs and list items joined, then split at a sentence's end or a semicolon
-    outside code spans; a table's cells; and of a code block, its TOML table headers
-    alone, as `` `[table]` ``."""
-    lines = text.split('\n')
+SENTENCE_END = re.compile(r'(?<=\.)\s+(?=[A-Z])|;\s+')
+CODE_SPLIT = re.compile(r'(`[^`]*`)')
+TOML_HEADER = re.compile(r'#?\s*\[\[?([A-Za-z0-9_.-]+)\]\]?\s*(?:#.*)?$')
+LIST_ITEM = re.compile(r'\s*(?:[-*+]|\d+\.)\s')
+
+
+def paragraphs_of(text):
+    """Each prose paragraph or list item of a page, joined, with its first line;
+    `(line, None)` at a heading; a table's cells; and of a code block, its TOML table
+    headers alone, as `` `[table]` ``."""
     fenced = False
     item, start = [], 0
-
-    def split():
-        pieces, current = [], ''
-        for part in re.split(r'(`[^`]*`)', ' '.join(item)):
-            if part.startswith('`'):
-                current += part
-                continue
-            bits = re.split(r'(?<=\.)\s+(?=[A-Z])|;\s+', part)
-            current += bits[0]
-            for bit in bits[1:]:
-                pieces.append(current)
-                current = bit
-        pieces.append(current)
-        return [(start, piece) for piece in pieces if piece.strip()]
-
-    for number, line in enumerate(lines, 1):
+    for number, line in enumerate(text.split('\n'), 1):
         stripped = line.strip()
         if stripped.startswith('```'):
             fenced = not fenced
             stripped = ''
         elif fenced:
-            header = re.match(r'#?\s*\[\[?([A-Za-z0-9_.-]+)\]\]?\s*(?:#.*)?$', stripped)
+            header = TOML_HEADER.match(stripped) if '[' in stripped else None
             if header:
                 yield number, f'`[{header.group(1)}]`'
             continue
-        boundary = not stripped or stripped.startswith(('|', '#', '<!--'))
-        if (boundary or re.match(r'\s*(?:[-*+]|\d+\.)\s', line)) and item:
-            yield from split()
+        boundary = not stripped or stripped[0] in '|#<'
+        if item and (boundary or LIST_ITEM.match(line)):
+            yield start, ' '.join(item)
             item = []
         if stripped.startswith('#'):
             yield number, None
-        if stripped.startswith('|'):
+        elif stripped.startswith('|'):
             for cell in stripped.strip('|').split('|'):
                 if cell.strip() and not set(cell.strip()) <= set('-: '):
                     yield number, cell.strip()
@@ -576,7 +565,23 @@ def clauses(text):
             start = number
         item.append(stripped)
     if item:
-        yield from split()
+        yield start, ' '.join(item)
+
+
+def sentences(paragraph):
+    """A paragraph's clauses: split at a sentence's end or a semicolon outside code spans."""
+    pieces, current = [], ''
+    for part in CODE_SPLIT.split(paragraph):
+        if part.startswith('`'):
+            current += part
+            continue
+        bits = SENTENCE_END.split(part)
+        current += bits[0]
+        for bit in bits[1:]:
+            pieces.append(current)
+            current = bit
+    pieces.append(current)
+    return pieces
 
 
 def claims(text):
@@ -585,24 +590,29 @@ def claims(text):
     before the value naming one: `[table] key`, or `key` of the table last named in
     the section."""
     table = None
-    for number, clause in clauses(text):
-        if clause is None:
+    for number, paragraph in paragraphs_of(text):
+        if paragraph is None:
             table = None
             continue
-        for found in CLAIM.finditer(clause):
-            value = found.group(1) or found.group(2)
-            before = clause[:found.start() if found.group(1) else found.start(2)]
-            if not value.startswith('`') and before.rstrip().endswith('('):
-                before = before.rstrip()[:-1]
-            spans = list(KEY_SPAN.finditer(before))
-            if not spans or value.startswith('`['):
-                continue
-            context = table
-            for named in TABLE_SPAN.finditer(before[:spans[-1].start()]):
-                context = named.group(1)
-            yield number, spans[-1].group(1) or context, spans[-1].group(2), value.strip('`')
-        for named in TABLE_SPAN.finditer(clause):
-            table = named.group(1)
+        if 'default' not in paragraph:
+            for named in TABLE_SPAN.finditer(paragraph):
+                table = named.group(1)
+            continue
+        for clause in sentences(paragraph):
+            for found in CLAIM.finditer(clause):
+                value = found.group(1) or found.group(2)
+                before = clause[:found.start() if found.group(1) else found.start(2)]
+                if not value.startswith('`') and before.rstrip().endswith('('):
+                    before = before.rstrip()[:-1]
+                spans = list(KEY_SPAN.finditer(before))
+                if not spans or value.startswith('`['):
+                    continue
+                context = table
+                for named in TABLE_SPAN.finditer(before[:spans[-1].start()]):
+                    context = named.group(1)
+                yield number, spans[-1].group(1) or context, spans[-1].group(2), value.strip('`')
+            for named in TABLE_SPAN.finditer(clause):
+                table = named.group(1)
 
 
 def check_sentences(path, text, schemas, problems):
