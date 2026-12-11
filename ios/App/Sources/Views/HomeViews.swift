@@ -625,10 +625,10 @@ struct NewAgentSheet: View {
                 if options.loginRow(provider, place: placeName).refuses(login) { login = nil }
             }
             // Models follow the login: one the picked login does not run gives way to Default.
-            .onChange(of: pickedLogin?.provider) {
-                guard let choices = model.launchOptions?.choices(for: provider), let id = pick.model, choices.suggests(id)
+            .onChange(of: pickedLogin) {
+                guard let options = model.launchOptions, let id = pick.model, options.choices(for: provider)?.suggests(id) == true
                 else { return }
-                if !choices.models(on: pickedLogin?.provider).suggests(id) { pick.model = nil }
+                if options.choices(for: provider, on: pickedLogin)?.suggests(id) != true { pick.model = nil }
             }
             .alert(typingTeam ? "Other Team Model" : "Other Model", isPresented: $typingModel) {
                 TextField("Model", text: $typedModel)
@@ -828,7 +828,7 @@ struct NewAgentSheet: View {
                 }
             }
         }
-        if let choices = choices?.models(on: pickedLogin?.provider) {
+        if let choices = options?.choices(for: provider, on: pickedLogin) {
             layout {
                 ModelChoice(title: "Model", id: "new-agent-model", choices: choices, model: $pick.model) {
                     typeModel(pick.model, of: choices, team: false)

@@ -202,10 +202,10 @@ struct NewChatScreen: View {
             if options.loginRow(provider, place: placeName).refuses(login) { login = nil }
         }
         // Models follow the login: one the picked login does not run gives way to Default.
-        .onChange(of: pickedLogin?.provider) {
-            guard let choices = model.launchOptions?.choices(for: provider), let id = pick.model, choices.suggests(id)
+        .onChange(of: pickedLogin) {
+            guard let options = model.launchOptions, let id = pick.model, options.choices(for: provider)?.suggests(id) == true
             else { return }
-            if !choices.models(on: pickedLogin?.provider).suggests(id) { pick.model = nil }
+            if options.choices(for: provider, on: pickedLogin)?.suggests(id) != true { pick.model = nil }
         }
         .alert("Other Model", isPresented: $typingModel) {
             TextField("Model", text: $typedModel)
@@ -423,7 +423,7 @@ struct NewChatScreen: View {
     private var choices: some View {
         let options = model.launchOptions
         let sandbox = session.map(inSandbox) ?? false
-        let current = options?.choices(for: sandbox ? effectiveProvider : provider)?.models(on: pickedLogin?.provider)
+        let current = options?.choices(for: sandbox ? effectiveProvider : provider, on: pickedLogin)
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ChoiceChip(value: kind.rawValue, id: "new-chat-kind") {

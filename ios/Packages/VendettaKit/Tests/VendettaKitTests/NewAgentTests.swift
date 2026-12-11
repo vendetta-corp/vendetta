@@ -15,7 +15,10 @@ final class NewAgentTests: XCTestCase {
         "default_provider": "claude", "ephemeral_after_ms": 1,
         "providers": [
             ["provider": "claude", "models": [["id": "opus", "name": "Opus", "login": "claude"]], "team": [:],
-             "logins": [["provider": "claude", "source": "own"], ["provider": "claude", "source": "coordinator"]],
+             "logins": [
+                ["provider": "claude", "source": "own", "label": "Claude · This worker"],
+                ["provider": "claude", "source": "coordinator", "label": "Claude · Coordinator"],
+             ],
              "default_login": ["provider": "claude", "source": "own"]],
             ["provider": "omp", "models": [
                 ["id": "anthropic/opus", "name": "Opus", "login": "claude"],
@@ -23,8 +26,10 @@ final class NewAgentTests: XCTestCase {
                 ["id": "local/qwen", "name": "Qwen", "login": "native"],
             ], "team": [:],
              "logins": [
-                ["provider": "claude", "source": "own"], ["provider": "claude", "source": "coordinator"],
-                ["provider": "codex", "source": "coordinator"], ["provider": "native", "source": "own"],
+                ["provider": "claude", "source": "own", "label": "Claude · This worker"],
+                ["provider": "claude", "source": "coordinator", "label": "Claude · Coordinator"],
+                ["provider": "codex", "source": "coordinator", "label": "ChatGPT · Coordinator"],
+                ["provider": "native", "source": "own", "label": "omp's own login"],
              ],
              "default_login": ["provider": "claude", "source": "own"]],
         ],
@@ -66,10 +71,11 @@ final class NewAgentTests: XCTestCase {
 
     /// The models shown are the picked login's.
     func testModelsFollowTheLogin() throws {
-        let omp = try XCTUnwrap(LaunchOptions(Self.placed)?.choices(for: "omp"))
-        XCTAssertEqual(omp.models(on: "codex").models.map(\.id), ["openai-codex/gpt-5.5"])
-        XCTAssertEqual(omp.models(on: "native").models.map(\.id), ["local/qwen"])
-        XCTAssertEqual(omp.models(on: nil).models.count, 3)
+        let options = try XCTUnwrap(LaunchOptions(Self.placed))
+        let row = options.loginRow("omp", place: nil)
+        XCTAssertEqual(options.choices(for: "omp", on: row.login("codex=coordinator"))?.models.map(\.id), ["openai-codex/gpt-5.5"])
+        XCTAssertEqual(options.choices(for: "omp", on: row.login("native=own"))?.models.map(\.id), ["local/qwen"])
+        XCTAssertEqual(options.choices(for: "omp", on: nil)?.models.count, 3)
     }
 
     /// A running agent's logins as its details say them.
@@ -543,7 +549,7 @@ final class NewAgentTests: XCTestCase {
 
     func testARunningAgentsModelChangesWhereItsProviderTakesIt() {
         let team = WireLaunchChoice(model: nil, effort: nil)
-        let claude = LaunchChoices(provider: "claude", models: [WireLaunchModel(id: "opus", name: "Opus (latest)")], efforts: ["low"], live: true, team: team)
+        let claude = LaunchChoices(provider: "claude", models: [WireLaunchModel(id: "opus", name: "Opus (latest)", login: nil, source: nil)], efforts: ["low"], live: true, team: team)
         let codex = LaunchChoices(provider: "codex", models: [], efforts: ["low"], live: false, team: team)
         XCTAssertTrue(AgentChoice.offered(Topic(id: "t", title: "Fix", state: .running), claude))
         XCTAssertTrue(AgentChoice.offered(Topic(id: "t", title: "Fix", state: .idle), claude))

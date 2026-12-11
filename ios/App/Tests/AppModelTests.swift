@@ -1646,12 +1646,12 @@ final class AppModelTests: XCTestCase {
         let omp = options.loginRow("omp", place: gpu)
         XCTAssertEqual(
             omp.logins.map(\.label),
-            ["Claude · This worker", "Claude · Coordinator", "ChatGPT · Coordinator", "OMP's own login"])
+            ["Claude · This worker", "Claude · Coordinator", "ChatGPT · Coordinator", "omp's own login"])
         XCTAssertEqual(omp.logins.first?.reason, "The GPU box takes Claude only from the coordinator")
         XCTAssertEqual(omp.preselected?.label, "Claude · Coordinator")
         XCTAssertEqual(options.loginRow("omp", place: "host").preselected?.label, "Claude · This worker")
         XCTAssertEqual(
-            options.choices(for: "omp")?.models(on: "codex").models.map(\.id), ["openai-codex/gpt-5.5"])
+            options.choices(for: "omp", on: omp.login("codex=coordinator"))?.models.map(\.id), ["openai-codex/gpt-5.5"])
 
         let started = await model.startAgent(in: shop, provider: "omp", login: omp.login("codex=coordinator")?.wire)
         XCTAssertTrue(started)

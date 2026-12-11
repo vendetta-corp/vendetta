@@ -26,9 +26,9 @@ public struct LaunchLogin: Equatable, Hashable, Sendable, Identifiable {
     public var wire: JSON { ["provider": .string(provider), "source": .string(source)] }
 }
 
-/// A harness's Login row on one place: every login it can run on, in the
-/// server's order, those the place refuses with their reason, and the one
-/// a start there takes unless another is picked.
+/// A harness's Login row on one place (the kit's `logins::row`): every login
+/// it can run on, in the server's order, those the place refuses with their
+/// reason, and the one a start there takes unless another is picked.
 public struct LoginRow: Equatable, Sendable {
     public var logins: [LaunchLogin]
     /// The place's default login when it names one, else the harness's;
@@ -52,30 +52,20 @@ public struct LoginRow: Equatable, Sendable {
     }
 }
 
-/// How the Login row names a login provider: "Claude", "ChatGPT", "Google".
-public func loginProviderName(_ provider: String) -> String {
-    switch provider {
-    case "claude": "Claude"
-    case "codex": "ChatGPT"
-    case "google": "Google"
-    default: provider
-    }
-}
-
-/// A login as the Login row says it: "Claude · This worker",
-/// "ChatGPT · Coordinator", "omp's own login".
-public func launchLoginLabel(harness: String, provider: String, source: String) -> String {
-    if provider == "native" { return "\(KnownHarnesses.name(harness))'s own login" }
-    return "\(loginProviderName(provider)) · \(source == "coordinator" ? "Coordinator" : "This worker")"
-}
-
 extension LaunchOptions {
+    /// The kit's place: none chosen is this worker's host.
+    private func kitPlace(_ place: String?) -> String { place ?? "" }
+
+    /// The harness a choice names: the empty one is the default.
+    private func harness(_ provider: String) -> String { provider.isEmpty ? defaultProvider : provider }
+
     /// Why `place` refuses harness `provider` (the empty one is the
-    /// default); nil where it may start there, or no place is known.
+    /// default); nil where it may start there.
     public func harnessDenied(_ provider: String, place: String?) -> String? {
-        guard let place else { return nil }
-        let name = provider.isEmpty ? defaultProvider : provider
-        return placement[place][name]["reason"].string
+        guard let verdict = placementVerdict(options: json, place: kitPlace(place), provider: harness(provider)),
+            verdict.denied
+        else { return nil }
+        return verdict.reason ?? "Not allowed here"
     }
 
     /// The harness a sheet keeps on `place`: `chosen` while allowed there, else
@@ -89,31 +79,25 @@ extension LaunchOptions {
 
     /// Harness `provider`'s Login row on `place`.
     public func loginRow(_ provider: String, place: String?) -> LoginRow {
-        guard let choices = choices(for: provider) else { return LoginRow(logins: [], preselected: nil) }
-        let rules = place.map { placement[$0][choices.provider] } ?? .null
-        let refused = rules["logins"].array ?? []
-        let logins = choices.loginOptions.map { login in
-            var login = login
-            login.reason = refused.first {
-                $0["provider"].string == login.provider && $0["source"].string == login.source
-            }.map { $0["reason"].string ?? "Not allowed here" }
-            return login
+        let entries = loginsRow(options: json, place: kitPlace(place), provider: harness(provider))
+        let logins = entries.map { entry in
+            LaunchLogin(
+                provider: entry.provider, source: entry.source, label: entry.label,
+                reason: entry.allowed ? nil : (entry.reason ?? "Not allowed here"))
         }
-        func named(_ value: JSON) -> LaunchLogin? {
-            logins.first { $0.provider == value["provider"].string && $0.source == value["source"].string }
-        }
-        let preferred = named(rules["default_login"]) ?? choices.defaultLogin.flatMap { id in logins.first { $0.id == id } }
-        let preselected = preferred.flatMap { $0.denied ? nil : $0 } ?? logins.first { !$0.denied }
-        return LoginRow(logins: logins, preselected: preselected)
+        let selected = entries.firstIndex(where: \.selected).map { logins[$0] }
+        return LoginRow(logins: logins, preselected: selected)
     }
-}
 
-extension LaunchChoices {
-    /// Its models that run on login provider `login`; all of them with none.
-    public func models(on login: String?) -> LaunchChoices {
-        guard let login else { return self }
-        var choices = self
-        choices.models = models.filter { modelLogins[$0.id].map { $0 == login } ?? true }
+    /// Harness `provider`'s choices with only the models `login` runs; all
+    /// of them with none.
+    public func choices(for provider: String, on login: LaunchLogin?) -> LaunchChoices? {
+        guard var choices = choices(for: provider) else { return nil }
+        guard let login else { return choices }
+        let offered = loginsModels(options: json, provider: choices.provider, login: login.provider, source: login.source)
+        choices.models = offered.compactMap { index in
+            choices.models.indices.contains(Int(index)) ? choices.models[Int(index)] : nil
+        }
         return choices
     }
 }
