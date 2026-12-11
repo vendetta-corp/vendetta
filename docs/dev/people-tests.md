@@ -46,7 +46,8 @@ Docker or Podman. Sandboxes' logic with fixture agents runs in process on `world
 a sandbox's own schedules (one that fires, one missed while stopped), `world::sandbox_project_file`
 a sandbox project's trusted `vendetta.toml` running its team and schedules inside, `world::sandbox_agents`
 the host's view of a sandbox's agents (listing, filed checkout, overview, schedules, history), `world::sandbox_stopped`
-a stopped sandbox's conversations (exited, resumed by `resume_agent` and `agent send`, deleted by plan).
+a stopped sandbox's conversations (exited, resumed by `resume_agent` and `agent send`, deleted by plan), `world::sandbox_link`
+a frozen, paused, or ended reporter (`Boxes::{freeze,pause,end_reporters}`).
 Chooser changes for sandboxes also run `python3 tests/tmux_sandboxes.py`, the chooser in an owned
 client against such a sandbox: the badge, the read-only preview, Enter to the attach pane, stop,
 restore and delete from the history, an unreachable and a stopped sandbox, and refusals' sentences.
