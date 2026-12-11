@@ -315,6 +315,13 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         let team_provider = vendetta_agents::agents::harnesses::launchable(Some(name))?;
         vendetta_agents::agents::harnesses::arguments(&team_provider, choice)?;
     }
+    // The login it starts on, placement rules on this host applied: before a
+    // chat's folder is made.
+    let logins = vendetta_projects::rules::resolve(
+        vendetta_protocol::rpc::projects::HOST,
+        provider,
+        args.login,
+    )?;
     // Without a project or cwd, a chat: in Chats, in a folder of its own,
     // made only once everything else is checked, and never for a check.
     let chat = args.cwd.is_empty() && args.project.is_empty();
@@ -388,12 +395,6 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         _ => chosen,
     };
     vendetta_agents::agents::harnesses::arguments(provider, &choice)?;
-    // The login it starts on, placement rules on this host applied.
-    let logins = vendetta_projects::rules::resolve(
-        vendetta_protocol::rpc::projects::HOST,
-        provider,
-        args.login,
-    )?;
     let login = logins.pick();
     if args.check_only {
         ensure!(

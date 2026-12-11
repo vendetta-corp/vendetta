@@ -1,5 +1,5 @@
 //! Placement rules through the worker: a create of a denied harness on this
-//! host is refused before anything starts, `launch_options` says so per
+//! host is refused before anything starts, a chat's folder too, `launch_options` says so per
 //! place, and an `allow` after the `deny` lets it start.
 
 use super::{tests::wait_for_pid, *};
@@ -30,6 +30,20 @@ fn a_denied_harness_is_refused_and_options_say_why() {
         world.call("list_agents", json!({})).unwrap()["agents"],
         json!([]),
         "a refused create started an agent"
+    );
+    // A refused chat leaves no folder in Chats.
+    let chats = vendetta_protocol::chats_directory();
+    let refused = world
+        .call("create_agent", json!({"provider": "fixture"}))
+        .unwrap_err();
+    assert!(
+        format!("{refused:#}").starts_with("harness_denied"),
+        "{refused:#}"
+    );
+    assert!(
+        std::fs::read_dir(&chats).map_or(true, |mut entries| entries.next().is_none()),
+        "a refused chat left a folder in {}",
+        chats.display()
     );
     let options = world.call("launch_options", json!({})).unwrap();
     assert_eq!(
