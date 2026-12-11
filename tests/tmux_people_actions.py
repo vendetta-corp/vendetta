@@ -31,6 +31,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures import pane_input  # noqa: E402
 from people import People, free_port, short_runtime  # noqa: E402
 from fixtures import build  # noqa: E402
 
@@ -103,12 +104,12 @@ def main():
 
     def press(*keys):
         tmux('send-keys', '-t', state['chooser'], *keys)
-        time.sleep(.16)
+        pane_input.read_by(tmux, state['chooser'])
         drain()
 
     def typed(text):
         tmux('send-keys', '-t', state['chooser'], '-l', text)
-        time.sleep(.16)
+        pane_input.read_by(tmux, state['chooser'])
 
     def selected(s, text):
         return any(line.startswith('│ ›') and text in line for line in s.splitlines())

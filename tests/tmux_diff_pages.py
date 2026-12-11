@@ -27,6 +27,7 @@ import termios
 import time
 
 import owned_worker
+from fixtures import pane_input  # noqa: E402
 from fixtures import build  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
@@ -107,13 +108,13 @@ def wait_for(fn, description, timeout=30):
 
 def key(*keys):
     tmux('send-keys', '-t', chooser, *keys)
-    time.sleep(0.16)  # Separate Escape from following characters (Alt encoding).
+    pane_input.read_by(tmux, chooser)
     drain()
 
 
 def text(value):
     tmux('send-keys', '-t', chooser, '-l', '--', value)
-    time.sleep(0.16)
+    pane_input.read_by(tmux, chooser)
 
 
 def selected():

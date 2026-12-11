@@ -39,6 +39,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures import pane_input  # noqa: E402
 from people import ADMIN, People, short_runtime  # noqa: E402
 from fixtures import build  # noqa: E402
 
@@ -287,7 +288,7 @@ def main():
 
     def press(*keys):
         tmux('send-keys', '-t', state['chooser'], *keys)
-        time.sleep(.16)
+        pane_input.read_by(tmux, state['chooser'])
         drain()
 
     def open_chooser(focus=None):
@@ -320,11 +321,11 @@ def main():
         def selected():
             if any(line.startswith('│›') and predicate(line) for line in screen().splitlines()):
                 return True
-            time.sleep(.3)
+            time.sleep(.3)  # sleep-ok: retry pacing; the selection settles before the next hint
             row, hint = hint_of(predicate, what)
             if not row.startswith('│›'):
                 press(*hint)
-            time.sleep(.3)
+            time.sleep(.3)  # sleep-ok: retry pacing; the hint's selection draws before it is read
             return any(line.startswith('│›') and predicate(line) for line in screen().splitlines())
         try:
             wait(selected, f'{what}, selected', timeout=30, every=.2)
