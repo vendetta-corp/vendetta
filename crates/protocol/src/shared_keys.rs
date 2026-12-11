@@ -66,6 +66,10 @@ const SECRET_WORDS: &[&str] = &[
     "pin",
 ];
 
+/// Names a [`SECRET_WORDS`] word would make a credential that are not one:
+/// whom a secret's use asks, a switch.
+const NOT_SECRET: &[&str] = &["secret_approvals"];
+
 /// Words of a plugin's keys that are never shared, whatever it declares:
 /// its program and what it runs, and a path, file, folder, device, monitor,
 /// socket, or vault of this host.
@@ -549,6 +553,7 @@ pub fn partly_shared(path: &[&str]) -> bool {
 /// Whether the key at `path` holds a credential: a word of one of its parts names one.
 pub fn secret(path: &[&str]) -> bool {
     path.iter()
+        .filter(|part| !NOT_SECRET.contains(part))
         .flat_map(|part| words(part))
         .any(|word| SECRET_WORDS.contains(&word))
 }
@@ -872,7 +877,14 @@ mod tests {
         ] {
             assert!(secret(&[key]), "{key}");
         }
-        for key in ["keys", "author", "pattern", "spinner", "tokenizer"] {
+        for key in [
+            "keys",
+            "author",
+            "pattern",
+            "spinner",
+            "tokenizer",
+            "secret_approvals",
+        ] {
             assert!(!secret(&[key]), "{key}");
         }
     }
