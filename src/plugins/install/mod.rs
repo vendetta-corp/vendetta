@@ -45,6 +45,10 @@ pub struct Record {
     pub asks: Vec<String>,
     /// Its clone, which its command runs from.
     pub checkout: PathBuf,
+    /// Its keys a coordinator may share (the manifest's `shared`), which the
+    /// worker's shared layer keeps (`vendetta_protocol::shared_keys::Registry`).
+    #[serde(default)]
+    pub shared: Vec<String>,
 }
 
 impl Record {
@@ -255,6 +259,7 @@ pub fn install(reviewed: Reviewed, config_path: &Path, quiet: bool) -> Result<Re
         installed_ms: now_ms(),
         asks: reviewed.manifest.asks(),
         checkout: checkout.clone(),
+        shared: reviewed.manifest.shared.clone(),
     };
     let written = config::edit(config_path, |text| config::set_text(text, &name, &table));
     if let Err(error) = written {

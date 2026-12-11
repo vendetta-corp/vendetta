@@ -47,17 +47,21 @@ struct Table {
     // Any harness that declares `talks`. (`harness` is the worker's own key in
     // every plugin table.)
     #[schemars(extend("default" = "claude"))]
+    #[schemars(extend("x-shared" = true))]
     model_harness: Option<String>,
     /// The model; with a harness other than Claude, that harness's own default
     /// when unset.
     #[schemars(extend("default" = "sonnet"))]
+    #[schemars(extend("x-shared" = true))]
     model: Option<String>,
     /// How hard the model thinks; with a harness other than Claude, that
     /// harness's own default when unset.
     #[schemars(extend("default" = "low"))]
+    #[schemars(extend("x-shared" = true))]
     effort: Option<String>,
     /// How often it tells you how the work goes, in seconds, 15 to 300.
     #[schemars(extend("default" = 45))]
+    #[schemars(extend("x-shared" = true))]
     progress_seconds: Option<u64>,
 }
 

@@ -539,6 +539,7 @@ mod tests {
             installed_ms: 0,
             asks: Vec::new(),
             checkout: "/x".into(),
+            shared: Vec::new(),
         };
         let want = |source: &str, pinned: Option<&str>| Want {
             name: "notes".into(),

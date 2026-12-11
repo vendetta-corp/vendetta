@@ -18,12 +18,15 @@ pub struct Hud {
     #[schemars(skip)]
     _command: Option<Vec<String>>,
     /// The most agents it lists, 1 to 20.
+    #[schemars(extend("x-shared" = true))]
     pub max_agents: usize,
     /// The panel's width in pixels, 160 to 1600.
     pub width_px: u16,
     /// The panel's text size, 6 to 36; Kitty's own when unset.
+    #[schemars(extend("x-shared" = true))]
     pub font_size: Option<f32>,
     /// The panel's font; Kitty's own when unset.
+    #[schemars(extend("x-shared" = true))]
     pub font_family: Option<String>,
     /// The gap between the panel and the terminal's edges, in pixels, up to 200.
     pub margin_px: u16,

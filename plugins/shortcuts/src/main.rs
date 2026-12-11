@@ -48,6 +48,7 @@ struct Settings {
     platform: Option<Platform>,
     /// Each action's key, by the action's name, such as
     /// `"dictation:toggle" = "super+d"`.
+    #[schemars(extend("x-shared" = true))]
     keys: BTreeMap<String, String>,
 }
 

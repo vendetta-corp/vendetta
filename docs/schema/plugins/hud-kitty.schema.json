@@ -8,7 +8,8 @@
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "x-shared": true
     },
     "font_size": {
       "default": null,
@@ -17,7 +18,8 @@
       "type": [
         "number",
         "null"
-      ]
+      ],
+      "x-shared": true
     },
     "margin_px": {
       "default": 12,
@@ -32,7 +34,8 @@
       "description": "The most agents it lists, 1 to 20.",
       "format": "uint",
       "minimum": 0,
-      "type": "integer"
+      "type": "integer",
+      "x-shared": true
     },
     "min_height": {
       "default": 24,

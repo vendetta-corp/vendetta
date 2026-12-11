@@ -105,7 +105,8 @@
           "type": "integer"
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-shared": true
     },
     "listen": {
       "default": "127.0.0.1:8743",
@@ -195,7 +196,8 @@
           "type": "boolean"
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-shared": true
     },
     "public_url": {
       "description": "The private `wss://` URL your devices connect to, shown when pairing.",
@@ -236,7 +238,8 @@
           ]
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-shared": true
     },
     "web": {
       "default": "~/.local/share/vendetta/web",
@@ -258,7 +261,8 @@
         "preview": {
           "default": true,
           "description": "Include a short message preview; otherwise only the chat and what happened.",
-          "type": "boolean"
+          "type": "boolean",
+          "x-shared": true
         },
         "subject": {
           "description": "The contact push services may use, a `mailto:` or `https://` URL; the\napp's public address when unset.",

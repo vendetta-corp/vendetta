@@ -126,9 +126,9 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.app.apns] team_id` | string |  |  | Your Apple Developer team ID, 10 characters. |
 | `[plugins.app.apns] topics` | list of string |  |  | The apps' bundle identifiers. A device pushes under the one it registered from; a device that did not say gets the first. |
 | `[plugins.app.apns.key]` | table |  |  | The APNs `.p8` key, in PEM form: from the environment, a command, or the password manager. |
-| `[plugins.app.idle_timeout]` | table |  |  | When the worker stops idle managed agents bound to the app's chats. |
-| `[plugins.app.idle_timeout] enabled` | boolean | `true` |  | Stop managed agents bound to these chats after they sit idle, with no question or approval open. |
-| `[plugins.app.idle_timeout] timeout_secs` | integer | `21600` |  | How long without activity, in seconds, before such an agent is stopped. |
+| `[plugins.app.idle_timeout]` | table |  | yes | When the worker stops idle managed agents bound to the app's chats. |
+| `[plugins.app.idle_timeout] enabled` | boolean | `true` | yes | Stop managed agents bound to these chats after they sit idle, with no question or approval open. |
+| `[plugins.app.idle_timeout] timeout_secs` | integer | `21600` | yes | How long without activity, in seconds, before such an agent is stopped. |
 | `[plugins.app.narration]` | table |  |  | How replies are read aloud in the app's voice. |
 | `[plugins.app.narration.rewrite]` | table |  |  | A small model that first turns each reply into something made for listening; replies are read as they are when unset. |
 | `[plugins.app.narration.rewrite] command` | list of string | `[]` |  | A command that rewrites instead of a harness: it reads the instructions and the reply on its input and prints the rewritten text. |
@@ -136,28 +136,28 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.app.narration.rewrite] model` | string |  |  | The model the harness rewrites with; its own default when unset. |
 | `[plugins.app.narration.rewrite] provider` | string |  |  | The harness that rewrites, by id, such as `claude`; the default harness when neither it nor `command` is set. |
 | `[plugins.app.narration.rewrite] timeout_seconds` | integer | `30` |  | The longest one rewrite may take, in seconds: 5 to 120. |
-| `[plugins.app.progress]` | table |  |  | What a running turn's progress shows; each device shows or hides it. |
-| `[plugins.app.progress] commentary` | boolean | `true` |  | Show the agent's commentary between tool calls. |
-| `[plugins.app.progress] reasoning` | boolean | `true` |  | Show the agent's thinking; always on in the app. |
-| `[plugins.app.progress] separate_responses` | boolean | `true` |  | Show each response as its own message; always on in the app. |
-| `[plugins.app.progress] tool_calls` | boolean | `true` |  | Show one line per tool call; always on in the app. |
-| `[plugins.app.voice]` | table |  |  | Voice notes' longest, and the services that hold voice calls. |
-| `[plugins.app.voice] brain` | string |  |  | The service that answers in a call. |
-| `[plugins.app.voice] max_minutes` | integer | `60` |  | The longest call, in minutes: 1 to 120. |
-| `[plugins.app.voice] max_seconds` | integer | `900` |  | The longest voice note, or all of one send's voice notes together, in seconds: 60 to 1800. The app stops recording there. |
-| `[plugins.app.voice] provider` | string |  |  | The service that holds a call's voice; with `brain`, it turns calls on. |
+| `[plugins.app.progress]` | table |  | yes | What a running turn's progress shows; each device shows or hides it. |
+| `[plugins.app.progress] commentary` | boolean | `true` | yes | Show the agent's commentary between tool calls. |
+| `[plugins.app.progress] reasoning` | boolean | `true` | yes | Show the agent's thinking; always on in the app. |
+| `[plugins.app.progress] separate_responses` | boolean | `true` | yes | Show each response as its own message; always on in the app. |
+| `[plugins.app.progress] tool_calls` | boolean | `true` | yes | Show one line per tool call; always on in the app. |
+| `[plugins.app.voice]` | table |  | yes | Voice notes' longest, and the services that hold voice calls. |
+| `[plugins.app.voice] brain` | string |  | yes | The service that answers in a call. |
+| `[plugins.app.voice] max_minutes` | integer | `60` | yes | The longest call, in minutes: 1 to 120. |
+| `[plugins.app.voice] max_seconds` | integer | `900` | yes | The longest voice note, or all of one send's voice notes together, in seconds: 60 to 1800. The app stops recording there. |
+| `[plugins.app.voice] provider` | string |  | yes | The service that holds a call's voice; with `brain`, it turns calls on. |
 | `[plugins.app.web_push]` | table |  |  | Web Push to browsers that subscribe from their Settings. |
 | `[plugins.app.web_push] enabled` | boolean | `true` |  | Send Web Push to browsers that subscribe. |
-| `[plugins.app.web_push] preview` | boolean | `true` |  | Include a short message preview; otherwise only the chat and what happened. |
+| `[plugins.app.web_push] preview` | boolean | `true` | yes | Include a short message preview; otherwise only the chat and what happened. |
 | `[plugins.app.web_push] subject` | string |  |  | The contact push services may use, a `mailto:` or `https://` URL; the app's public address when unset. |
 | `[plugins.apps]` | table |  | some | The marketplace of apps agents fill in instead of writing a page, and the Apps screen. |
 | `[plugins.apps] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.apps] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.apps] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
-| `[[plugins.apps.sources]]` | list of table | `[]` |  | Sources of apps besides the official one and your own. |
-| `[[plugins.apps.sources]] name` | string |  |  | The source's name: a lowercase letter, then lowercase letters, digits, and dashes, at most 19 characters; never `vendetta` or `local`. |
-| `[[plugins.apps.sources]] review` | boolean | `false` |  | Each of the source's apps waits for your Allow before agents use it. |
-| `[[plugins.apps.sources]] url` | string |  |  | The https URL of the source's index. |
+| `[[plugins.apps.sources]]` | list of table | `[]` | yes | Sources of apps besides the official one and your own. |
+| `[[plugins.apps.sources]] name` | string |  | yes | The source's name: a lowercase letter, then lowercase letters, digits, and dashes, at most 19 characters; never `vendetta` or `local`. |
+| `[[plugins.apps.sources]] review` | boolean | `false` | yes | Each of the source's apps waits for your Allow before agents use it. |
+| `[[plugins.apps.sources]] url` | string |  | yes | The https URL of the source's index. |
 | `[plugins.claude-proxy]` | table |  | some | Your Claude login, and your Codex and Antigravity logins, for your sandboxes and people's, the tokens kept on your side. |
 | `[plugins.claude-proxy] agy` | string |  |  | Your agy, run as `agy usage --json` to refresh the login; by default `agy` on `PATH`, else `~/.local/bin/agy`. |
 | `[plugins.claude-proxy] agy_auth` | string |  |  | Your Antigravity login: `keyring`, or agy's token file. By default the keyring when `secret-tool` is on `PATH`, falling back to `~/.gemini/antigravity-cli/antigravity-oauth-token`. |
@@ -182,7 +182,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.desktop-alerts] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
 | `[plugins.dictation]` | table |  | some | Push-to-talk dictation: a shortcut records you, and the transcript goes to the agent in the window you were in, or is pasted. |
 | `[plugins.dictation] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
-| `[plugins.dictation] delivery` | `"agent"`, `"paste"` | `"agent"` |  | Where a transcript goes: `agent` submits it to the agent in the window you were in, pasting it where there is none; `paste` always pastes. |
+| `[plugins.dictation] delivery` | `"agent"`, `"paste"` | `"agent"` | yes | Where a transcript goes: `agent` submits it to the agent in the window you were in, pasting it where there is none; `paste` always pastes. |
 | `[plugins.dictation] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.dictation] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
 | `[plugins.dictation.frontend]` | table |  |  | The desktop frontend each dictation starts, which shows it and pastes. |
@@ -200,7 +200,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.dictation.frontend] wl_copy_command` | string | `"wl-copy"` |  | The `wl-copy` program to run. |
 | `[plugins.dictation.recording]` | table |  |  | The microphone, and how long one recording may run. |
 | `[plugins.dictation.recording] device` | string |  |  | A microphone ID or name from `vendetta-dictation devices`; the default input otherwise. |
-| `[plugins.dictation.recording] max_seconds` | integer | `1800` |  | At this length the recording stops and is transcribed, up to 7200. |
+| `[plugins.dictation.recording] max_seconds` | integer | `1800` | yes | At this length the recording stops and is transcribed, up to 7200. |
 | `[plugins.diff]` | table |  | some | Changes: each agent's committed work as diffs you read and comment on in the apps. |
 | `[plugins.diff] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.diff] enabled` | boolean | `true` | yes | Run the plugin. |
@@ -214,17 +214,17 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.discord] owner_id` | string |  |  | Your Discord user ID, a quoted decimal string: only your messages reach agents. |
 | `[plugins.discord] secret_approvals` | boolean | `true` | yes | Secret requests' approval cards show here; the apps' policy can turn them off too. |
 | `[plugins.discord] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
-| `[plugins.discord.idle_timeout]` | table |  |  | Accepted and checked, but Discord-bound agents never stop idle: only Telegram- and app-bound ones do. |
-| `[plugins.discord.idle_timeout] enabled` | boolean | `true` |  | Stop managed agents bound to these chats after they sit idle, with no question or approval open. |
-| `[plugins.discord.idle_timeout] timeout_secs` | integer | `21600` |  | How long without activity, in seconds, before such an agent is stopped. |
-| `[plugins.discord.progress]` | table |  |  | What agents' progress messages show. |
-| `[plugins.discord.progress] commentary` | boolean | `true` |  | The agent's commentary between tool calls. |
-| `[plugins.discord.progress] reasoning` | boolean | `true` |  | The reasoning the provider records, which may hold sensitive context. |
-| `[plugins.discord.progress] separate_responses` | boolean | `false` |  | Show each of the agent's responses as a message of its own, as the provider's own interface does. |
-| `[plugins.discord.progress] tool_calls` | boolean | `false` |  | One line per tool call, as a terminal agent shows it: the tool and a short summary of its input. Tool output never appears. Off by default. |
+| `[plugins.discord.idle_timeout]` | table |  | yes | Accepted and checked, but Discord-bound agents never stop idle: only Telegram- and app-bound ones do. |
+| `[plugins.discord.idle_timeout] enabled` | boolean | `true` | yes | Stop managed agents bound to these chats after they sit idle, with no question or approval open. |
+| `[plugins.discord.idle_timeout] timeout_secs` | integer | `21600` | yes | How long without activity, in seconds, before such an agent is stopped. |
+| `[plugins.discord.progress]` | table |  | yes | What agents' progress messages show. |
+| `[plugins.discord.progress] commentary` | boolean | `true` | yes | The agent's commentary between tool calls. |
+| `[plugins.discord.progress] reasoning` | boolean | `true` | yes | The reasoning the provider records, which may hold sensitive context. |
+| `[plugins.discord.progress] separate_responses` | boolean | `false` | yes | Show each of the agent's responses as a message of its own, as the provider's own interface does. |
+| `[plugins.discord.progress] tool_calls` | boolean | `false` | yes | One line per tool call, as a terminal agent shows it: the tool and a short summary of its input. Tool output never appears. Off by default. |
 | `[plugins.discord.token]` | table |  |  | The bot's token: from an environment variable, a command, or the password manager. |
-| `[plugins.discord.voice]` | table |  |  | Your voice notes. |
-| `[plugins.discord.voice] max_seconds` | integer | `900` |  | The most of one voice note, or of all a send's voice together, that is transcribed, in seconds, 60 to 1800. Apps stop recording there; a longer note is cut. |
+| `[plugins.discord.voice]` | table |  | yes | Your voice notes. |
+| `[plugins.discord.voice] max_seconds` | integer | `900` | yes | The most of one voice note, or of all a send's voice together, that is transcribed, in seconds, 60 to 1800. Apps stop recording there; a longer note is cut. |
 | `[plugins.forges]` | table |  | some | Issues and pull requests from GitHub, GitLab, and Forgejo for your projects' repositories. |
 | `[plugins.forges] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.forges] enabled` | boolean | `true` | yes | Run the plugin. |
@@ -276,23 +276,23 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.harness-opencode] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.harness-opencode] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
 | `[plugins.hud]` | table |  | some | A column of cards over every window: your agents, alerts, tasks, a running dictation, and sections of your own. |
-| `[plugins.hud] collapse` | `"manual"`, `"hover"` | `"manual"` |  | Whether cards open only while hovered, unless kept open. |
+| `[plugins.hud] collapse` | `"manual"`, `"hover"` | `"manual"` | yes | Whether cards open only while hovered, unless kept open. |
 | `[plugins.hud] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.hud] enabled` | boolean | `true` | yes | Run the plugin. |
-| `[plugins.hud] font_size` | number | `15.0` |  | The rows' text size in pixels, 6 to 36; titles and notes follow it. |
-| `[plugins.hud] layer` | `"top"`, `"overlay"` | `"top"` |  | Where the cards sit among windows: `top` stays under fullscreen windows, `overlay` above everything. |
+| `[plugins.hud] font_size` | number | `15.0` | yes | The rows' text size in pixels, 6 to 36; titles and notes follow it. |
+| `[plugins.hud] layer` | `"top"`, `"overlay"` | `"top"` | yes | Where the cards sit among windows: `top` stays under fullscreen windows, `overlay` above everything. |
 | `[plugins.hud] monitor` | string |  |  | A connector name such as "DP-2"; the focused monitor otherwise. |
-| `[plugins.hud] opacity` | number | `0.75` |  | How opaque the cards' background is, from 0 to 1; text stays solid. |
+| `[plugins.hud] opacity` | number | `0.75` | yes | How opaque the cards' background is, from 0 to 1; text stays solid. |
 | `[plugins.hud] platform` | `"auto"`, `"hyprland"`, `"macos"` | `"auto"` |  | Which desktop's HUD runs: `hyprland` or `macos`; `auto` picks the one it finds. |
 | `[plugins.hud] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
 | `[plugins.hud] width_px` | integer | `380` |  | The column's width in pixels, 200 to 1200. |
 | `[plugins.hud-kitty]` | table |  | some | A small panel in your terminal's top-right corner on Hyprland, listing running agents first, then recent ones. |
 | `[plugins.hud-kitty] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.hud-kitty] enabled` | boolean | `true` | yes | Run the plugin. |
-| `[plugins.hud-kitty] font_family` | string |  |  | The panel's font; Kitty's own when unset. |
-| `[plugins.hud-kitty] font_size` | number |  |  | The panel's text size, 6 to 36; Kitty's own when unset. |
+| `[plugins.hud-kitty] font_family` | string |  | yes | The panel's font; Kitty's own when unset. |
+| `[plugins.hud-kitty] font_size` | number |  | yes | The panel's text size, 6 to 36; Kitty's own when unset. |
 | `[plugins.hud-kitty] margin_px` | integer | `12` |  | The gap between the panel and the terminal's edges, in pixels, up to 200. |
-| `[plugins.hud-kitty] max_agents` | integer | `5` |  | The most agents it lists, 1 to 20. |
+| `[plugins.hud-kitty] max_agents` | integer | `5` | yes | The most agents it lists, 1 to 20. |
 | `[plugins.hud-kitty] min_height` | integer | `24` |  | The panel hides in a terminal shorter than this many rows, at least 8. |
 | `[plugins.hud-kitty] min_width` | integer | `100` |  | The panel hides in a terminal narrower than this many columns, at least 24. |
 | `[plugins.hud-kitty] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
@@ -308,17 +308,17 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[[plugins.hud.sections]] type` | `"agents"`, `"todo"`, `"command"`, `"dictation"`, `"notifications"` |  |  | Which kind: `agents`: Your agents, running first, then the most recent; `todo`: The Personal Hub's tasks; needs a plugin serving tasks, such as `personal-hub`; `command`: A program of your own that prints its section as JSON lines; `dictation`: Where a running dictation's card goes; on top when not listed; `notifications`: The worker's alerts, each shown for `seconds`, with their history. |
 | `[[plugins.hud.sections]] visible` | integer | `8` |  | History rows shown before the rest scroll, 1 to 50. (only `notifications`) |
 | `[plugins.ntfy]` | table |  | some | Alerts pushed to an ntfy topic, so a phone without the Vendetta app still hears them. |
-| `[plugins.ntfy] app_links` | boolean | `false` |  | Tapping an alert opens its chat in the Vendetta app. |
+| `[plugins.ntfy] app_links` | boolean | `false` | yes | Tapping an alert opens its chat in the Vendetta app. |
 | `[plugins.ntfy] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.ntfy] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.ntfy] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
-| `[plugins.ntfy] url` | string |  |  | The topic's full HTTPS URL, as `https://HOST/TOPIC`. |
+| `[plugins.ntfy] url` | string |  | yes | The topic's full HTTPS URL, as `https://HOST/TOPIC`. |
 | `[plugins.ntfy.token]` | table |  |  | The bearer token for a protected topic: from the environment, a command, or the password manager. |
 | `[plugins.personal-hub]` | table |  | some | Your Personal Hub tasks in the chooser, apps, and HUD, and its reminders and captures as the Master's schedules. |
 | `[plugins.personal-hub] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.personal-hub] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.personal-hub] executable` | string | `"personal-hub"` |  | The `personal-hub` program: a name on `PATH` or an absolute path. |
-| `[plugins.personal-hub] poll_seconds` | integer | `3` |  | How often the vault is checked for changes, in seconds, 1 to 3600. |
+| `[plugins.personal-hub] poll_seconds` | integer | `3` | yes | How often the vault is checked for changes, in seconds, 1 to 3600. |
 | `[plugins.personal-hub] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
 | `[plugins.personal-hub] vault` | string |  |  | Your Personal Hub vault's folder, an absolute path. Required. |
 | `[plugins.pictures]` | table |  | some | Draws a picture for each conversation, which the apps show where you set none. |
@@ -337,19 +337,19 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.resources] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
 | `[plugins.scopes]` | table |  | some | Each agent in a systemd user scope of its own, with CPU, IO, task, and memory limits. |
 | `[plugins.scopes] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
-| `[plugins.scopes] cpu_weight` | integer | `50` |  | An agent's share of CPU time, systemd's `CPUWeight`: 1 to 10000; the desktop's apps have 100. |
+| `[plugins.scopes] cpu_weight` | integer | `50` | yes | An agent's share of CPU time, systemd's `CPUWeight`: 1 to 10000; the desktop's apps have 100. |
 | `[plugins.scopes] enabled` | boolean | `true` | yes | Run the plugin. |
-| `[plugins.scopes] io_weight` | integer | `50` |  | An agent's share of disk IO, systemd's `IOWeight`: 1 to 10000. |
+| `[plugins.scopes] io_weight` | integer | `50` | yes | An agent's share of disk IO, systemd's `IOWeight`: 1 to 10000. |
 | `[plugins.scopes] memory_high` | string | `"20%"` |  | Above this the kernel reclaims the agent's memory hard: bytes with K, M, G or T, a percentage of the host's memory, or "infinity". |
 | `[plugins.scopes] memory_max` | string | `"30%"` |  | Past this the kernel kills processes in the agent's scope: bytes with K, M, G or T, a percentage of the host's memory, or "infinity". |
 | `[plugins.scopes] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
-| `[plugins.scopes] tasks_max` | integer | `4096` |  | The most processes and threads an agent runs at once, at least 16. |
+| `[plugins.scopes] tasks_max` | integer | `4096` | yes | The most processes and threads an agent runs at once, at least 16. |
 | `[plugins.shortcuts]` | table |  | some | Desktop-wide keys for the actions Vendetta and its plugins offer, on Hyprland or macOS. |
 | `[plugins.shortcuts] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.shortcuts] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.shortcuts] platform` | `"auto"`, `"hyprland"`, `"macos"` | `"auto"` |  | The desktop that holds the keys: `hyprland` or `macos`; `auto` picks this system's. |
 | `[plugins.shortcuts] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
-| `[plugins.shortcuts.keys.NAME]` | string |  |  | Each action's key, by the action's name, such as `"dictation:toggle" = "super+d"`. |
+| `[plugins.shortcuts.keys.NAME]` | string |  | yes | Each action's key, by the action's name, such as `"dictation:toggle" = "super+d"`. |
 | `[plugins.speech]` | table |  | some | Transcription of voice notes and dictation, and the voice that reads replies aloud, for the other plugins. |
 | `[plugins.speech] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.speech] enabled` | boolean | `true` | yes | Run the plugin. |
@@ -388,48 +388,48 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.telegram] owner_id` | integer |  |  | Your Telegram user ID: only your messages reach agents. |
 | `[plugins.telegram] secret_approvals` | boolean | `true` | yes | Secret requests' approval cards show here; the apps' policy can turn them off too. |
 | `[plugins.telegram] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
-| `[plugins.telegram.idle_timeout]` | table |  |  | Stopping managed agents bound to Telegram after they sit idle. |
-| `[plugins.telegram.idle_timeout] enabled` | boolean | `true` |  | Stop managed agents bound to these chats after they sit idle, with no question or approval open. |
-| `[plugins.telegram.idle_timeout] timeout_secs` | integer | `21600` |  | How long without activity, in seconds, before such an agent is stopped. |
-| `[plugins.telegram.progress]` | table |  |  | What agents' progress messages show. |
-| `[plugins.telegram.progress] commentary` | boolean | `true` |  | The agent's commentary between tool calls. |
-| `[plugins.telegram.progress] reasoning` | boolean | `true` |  | The reasoning the provider records, which may hold sensitive context. |
-| `[plugins.telegram.progress] separate_responses` | boolean | `false` |  | Show each of the agent's responses as a message of its own, as the provider's own interface does. |
-| `[plugins.telegram.progress] tool_calls` | boolean | `false` |  | One line per tool call, as a terminal agent shows it: the tool and a short summary of its input. Tool output never appears. Off by default. |
+| `[plugins.telegram.idle_timeout]` | table |  | yes | Stopping managed agents bound to Telegram after they sit idle. |
+| `[plugins.telegram.idle_timeout] enabled` | boolean | `true` | yes | Stop managed agents bound to these chats after they sit idle, with no question or approval open. |
+| `[plugins.telegram.idle_timeout] timeout_secs` | integer | `21600` | yes | How long without activity, in seconds, before such an agent is stopped. |
+| `[plugins.telegram.progress]` | table |  | yes | What agents' progress messages show. |
+| `[plugins.telegram.progress] commentary` | boolean | `true` | yes | The agent's commentary between tool calls. |
+| `[plugins.telegram.progress] reasoning` | boolean | `true` | yes | The reasoning the provider records, which may hold sensitive context. |
+| `[plugins.telegram.progress] separate_responses` | boolean | `false` | yes | Show each of the agent's responses as a message of its own, as the provider's own interface does. |
+| `[plugins.telegram.progress] tool_calls` | boolean | `false` | yes | One line per tool call, as a terminal agent shows it: the tool and a short summary of its input. Tool output never appears. Off by default. |
 | `[plugins.telegram.token]` | table |  |  | The bot's token: from an environment variable, a command, or the password manager. |
-| `[plugins.telegram.voice]` | table |  |  | Your voice notes. |
-| `[plugins.telegram.voice] max_seconds` | integer | `900` |  | The most of one voice note, or of all a send's voice together, that is transcribed, in seconds, 60 to 1800. Apps stop recording there; a longer note is cut. |
+| `[plugins.telegram.voice]` | table |  | yes | Your voice notes. |
+| `[plugins.telegram.voice] max_seconds` | integer | `900` | yes | The most of one voice note, or of all a send's voice together, that is transcribed, in seconds, 60 to 1800. Apps stop recording there; a longer note is cut. |
 | `[plugins.terminal-kitty]` | table |  | some | Kitty as a terminal: its windows and tabs, the chooser over them, tab titles, and shortcuts. |
 | `[plugins.terminal-kitty] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.terminal-kitty] enabled` | boolean | `true` | yes | Run the plugin. |
-| `[plugins.terminal-kitty] popup` | `"auto"`, `"panel"`, `"overlay"` | `"auto"` |  | How the chooser opens over a Kitty window. |
+| `[plugins.terminal-kitty] popup` | `"auto"`, `"panel"`, `"overlay"` | `"auto"` | yes | How the chooser opens over a Kitty window. |
 | `[plugins.terminal-kitty] sockets` | list of string | `[]` |  | Kitty sockets to use, each `unix:/path`. Empty finds running Kitties on Linux; macOS needs them named. |
 | `[plugins.terminal-kitty] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
-| `[plugins.terminal-kitty] tab_labels` | boolean | `false` |  | Title tabs after the agents running in them. |
-| `[plugins.terminal-kitty.keys]` | table |  |  | Vendetta's shortcuts in Kitty. |
-| `[plugins.terminal-kitty.keys] agents` | string | `""` |  | This project's Agents. |
-| `[plugins.terminal-kitty.keys] chooser` | string | `""` |  | The chooser. |
-| `[plugins.terminal-kitty.keys] history` | string | `""` |  | The chooser with its history in focus. |
-| `[plugins.terminal-kitty.keys] layout` | string | `""` |  | This project's Agents: the one in view alone, or all of them side by side. |
-| `[plugins.terminal-kitty.keys] master` | string | `""` |  | Open the Master agent. |
-| `[plugins.terminal-kitty.keys] overview` | string | `""` |  | The overview. |
-| `[plugins.terminal-kitty.keys] previous` | string | `""` |  | Open the previously focused agent. |
+| `[plugins.terminal-kitty] tab_labels` | boolean | `false` | yes | Title tabs after the agents running in them. |
+| `[plugins.terminal-kitty.keys]` | table |  | yes | Vendetta's shortcuts in Kitty. |
+| `[plugins.terminal-kitty.keys] agents` | string | `""` | yes | This project's Agents. |
+| `[plugins.terminal-kitty.keys] chooser` | string | `""` | yes | The chooser. |
+| `[plugins.terminal-kitty.keys] history` | string | `""` | yes | The chooser with its history in focus. |
+| `[plugins.terminal-kitty.keys] layout` | string | `""` | yes | This project's Agents: the one in view alone, or all of them side by side. |
+| `[plugins.terminal-kitty.keys] master` | string | `""` | yes | Open the Master agent. |
+| `[plugins.terminal-kitty.keys] overview` | string | `""` | yes | The overview. |
+| `[plugins.terminal-kitty.keys] previous` | string | `""` | yes | Open the previously focused agent. |
 | `[plugins.terminal-tmux]` | table |  | some | tmux as a terminal: the server Vendetta uses, window titles, and shortcuts. |
 | `[plugins.terminal-tmux] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.terminal-tmux] enabled` | boolean | `true` | yes | Run the plugin. |
-| `[plugins.terminal-tmux] program_status` | boolean | `true` |  | Read the status programs report with OSC 7501 from each pane's output. |
+| `[plugins.terminal-tmux] program_status` | boolean | `true` | yes | Read the status programs report with OSC 7501 from each pane's output. |
 | `[plugins.terminal-tmux] socket` | string |  |  | The tmux server's socket, an absolute path; tmux's default server when unset. |
 | `[plugins.terminal-tmux] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
-| `[plugins.terminal-tmux] tab_label_width` | integer | `42` |  | The longest title in a label, in columns. |
-| `[plugins.terminal-tmux] tab_labels` | boolean | `false` |  | Title windows after the agents in them. |
-| `[plugins.terminal-tmux.keys]` | table |  |  | Vendetta's shortcuts in tmux. |
-| `[plugins.terminal-tmux.keys] agents` | string | `""` |  | This project's Agents. |
-| `[plugins.terminal-tmux.keys] chooser` | string | `""` |  | The chooser. |
-| `[plugins.terminal-tmux.keys] history` | string | `""` |  | The chooser with its history in focus. |
-| `[plugins.terminal-tmux.keys] layout` | string | `""` |  | This project's Agents: the one in view alone, or all of them side by side. |
-| `[plugins.terminal-tmux.keys] master` | string | `""` |  | Open the Master agent. |
-| `[plugins.terminal-tmux.keys] overview` | string | `""` |  | The overview. |
-| `[plugins.terminal-tmux.keys] previous` | string | `""` |  | Open the previously focused agent. |
+| `[plugins.terminal-tmux] tab_label_width` | integer | `42` | yes | The longest title in a label, in columns. |
+| `[plugins.terminal-tmux] tab_labels` | boolean | `false` | yes | Title windows after the agents in them. |
+| `[plugins.terminal-tmux.keys]` | table |  | yes | Vendetta's shortcuts in tmux. |
+| `[plugins.terminal-tmux.keys] agents` | string | `""` | yes | This project's Agents. |
+| `[plugins.terminal-tmux.keys] chooser` | string | `""` | yes | The chooser. |
+| `[plugins.terminal-tmux.keys] history` | string | `""` | yes | The chooser with its history in focus. |
+| `[plugins.terminal-tmux.keys] layout` | string | `""` | yes | This project's Agents: the one in view alone, or all of them side by side. |
+| `[plugins.terminal-tmux.keys] master` | string | `""` | yes | Open the Master agent. |
+| `[plugins.terminal-tmux.keys] overview` | string | `""` | yes | The overview. |
+| `[plugins.terminal-tmux.keys] previous` | string | `""` | yes | Open the previously focused agent. |
 | `[plugins.tools]` | table |  | some | Shares the skills and MCP tools you pick with your sandboxes, people, and other workers, through one MCP gateway each. |
 | `[plugins.tools] agents_dir` | string | `"~/.agents"` |  | The folder whose `skills` are read besides Claude's. |
 | `[plugins.tools] claude_dir` | string | `"~/.claude"` |  | Your Claude's folder, whose skills, plugins, and settings are read. |
@@ -448,24 +448,24 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.tools.upstreams.NAME.token]` | table |  |  | The token an HTTP server takes: `{ secret = "pass://Vault/Item" }`, `{ env = "..." }`, or `{ command = [...] }`. |
 | `[plugins.voice-brain]` | table |  | some | A voice call's brain: the model that decides what the voice says, from the agent's work. |
 | `[plugins.voice-brain] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
-| `[plugins.voice-brain] effort` | string | `"low"` |  | How hard the model thinks; with a harness other than Claude, that harness's own default when unset. |
+| `[plugins.voice-brain] effort` | string | `"low"` | yes | How hard the model thinks; with a harness other than Claude, that harness's own default when unset. |
 | `[plugins.voice-brain] enabled` | boolean | `true` | yes | Run the plugin. |
-| `[plugins.voice-brain] model` | string | `"sonnet"` |  | The model; with a harness other than Claude, that harness's own default when unset. |
-| `[plugins.voice-brain] model_harness` | string | `"claude"` |  | The harness whose model holds the call: `claude`, or another that can, such as `omp`. |
-| `[plugins.voice-brain] progress_seconds` | integer | `45` |  | How often it tells you how the work goes, in seconds, 15 to 300. |
+| `[plugins.voice-brain] model` | string | `"sonnet"` | yes | The model; with a harness other than Claude, that harness's own default when unset. |
+| `[plugins.voice-brain] model_harness` | string | `"claude"` | yes | The harness whose model holds the call: `claude`, or another that can, such as `omp`. |
+| `[plugins.voice-brain] progress_seconds` | integer | `45` | yes | How often it tells you how the work goes, in seconds, 15 to 300. |
 | `[plugins.voice-brain] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
 | `[plugins.voice-elevenlabs]` | table |  | some | A voice call's audio: it hears you and speaks through ElevenLabs. |
 | `[plugins.voice-elevenlabs] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
-| `[plugins.voice-elevenlabs] eagerness` | `"patient"`, `"normal"`, `"eager"` | `"normal"` |  | How soon a pause ends your turn. |
+| `[plugins.voice-elevenlabs] eagerness` | `"patient"`, `"normal"`, `"eager"` | `"normal"` | yes | How soon a pause ends your turn. |
 | `[plugins.voice-elevenlabs] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.voice-elevenlabs] endpoint` | string |  |  | For tests only: a stand-in API at an `http://` loopback address. |
-| `[plugins.voice-elevenlabs] language` | string | `"en"` |  | The language you speak, as a code such as `en`. |
+| `[plugins.voice-elevenlabs] language` | string | `"en"` | yes | The language you speak, as a code such as `en`. |
 | `[plugins.voice-elevenlabs] listen` | string | `"127.0.0.1:8749"` |  | The loopback address ElevenLabs' calls arrive on, published with the Tailscale plugin or a proxy of your own. |
-| `[plugins.voice-elevenlabs] model` | string | `"eleven_v4_turbo"` |  | The ElevenLabs voice model. |
+| `[plugins.voice-elevenlabs] model` | string | `"eleven_v4_turbo"` | yes | The ElevenLabs voice model. |
 | `[plugins.voice-elevenlabs] public_url` | string |  |  | The `wss://` URL ElevenLabs calls, for a proxy of your own; without it, the exposing plugin's public address. |
 | `[plugins.voice-elevenlabs] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
-| `[plugins.voice-elevenlabs] transcription` | string | `"scribe_v3_live"` |  | The ElevenLabs model that hears you. |
-| `[plugins.voice-elevenlabs] voice` | string |  |  | The ElevenLabs voice ID. |
+| `[plugins.voice-elevenlabs] transcription` | string | `"scribe_v3_live"` | yes | The ElevenLabs model that hears you. |
+| `[plugins.voice-elevenlabs] voice` | string |  | yes | The ElevenLabs voice ID. |
 | `[plugins.voice-elevenlabs.token]` | table |  |  | An ElevenLabs API key. |
 | `[plugins.webhooks]` | table |  | some | URLs that run a schedule when a service calls them, such as a forge's webhook. |
 | `[plugins.webhooks] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |

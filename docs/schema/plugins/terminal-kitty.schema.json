@@ -42,7 +42,8 @@
           "type": "string"
         }
       },
-      "type": "object"
+      "type": "object",
+      "x-shared": true
     },
     "popup": {
       "default": "auto",
@@ -63,7 +64,8 @@
           "description": "An overlay window over the Kitty window.",
           "type": "string"
         }
-      ]
+      ],
+      "x-shared": true
     },
     "sockets": {
       "default": [],
@@ -76,7 +78,8 @@
     "tab_labels": {
       "default": false,
       "description": "Title tabs after the agents running in them.",
-      "type": "boolean"
+      "type": "boolean",
+      "x-shared": true
     }
   },
   "type": "object"

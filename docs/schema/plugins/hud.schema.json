@@ -16,13 +16,15 @@
           "description": "Cards show only their headers, a card's rows while the pointer is over it.",
           "type": "string"
         }
-      ]
+      ],
+      "x-shared": true
     },
     "font_size": {
       "default": 15.0,
       "description": "The rows' text size in pixels, 6 to 36; titles and notes follow it.",
       "format": "double",
-      "type": "number"
+      "type": "number",
+      "x-shared": true
     },
     "layer": {
       "default": "top",
@@ -38,7 +40,8 @@
           "description": "Above everything.",
           "type": "string"
         }
-      ]
+      ],
+      "x-shared": true
     },
     "monitor": {
       "default": null,
@@ -52,7 +55,8 @@
       "default": 0.75,
       "description": "How opaque the cards' background is, from 0 to 1; text stays solid.",
       "format": "double",
-      "type": "number"
+      "type": "number",
+      "x-shared": true
     },
     "platform": {
       "default": "auto",

@@ -47,6 +47,7 @@ struct Settings {
     #[schemars(skip)]
     _command: Option<Vec<String>>,
     /// The topic's full HTTPS URL, as `https://HOST/TOPIC`.
+    #[schemars(extend("x-shared" = true))]
     url: String,
     /// The bearer token for a protected topic: from the environment, a command, or
     /// the password manager.
@@ -54,6 +55,7 @@ struct Settings {
     token: Option<TokenSource>,
     /// Tapping an alert opens its chat in the Vendetta app.
     #[serde(default)]
+    #[schemars(extend("x-shared" = true))]
     app_links: bool,
 }
 

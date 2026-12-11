@@ -10,7 +10,8 @@ which writes docs/schema/plugins/NAME.schema.json from its settings type, then
 `cargo test -p vendetta --bin vendetta config_keys::tests::config_reference_is_current`,
 which writes docs/schema/config.schema.json (the worker's config.toml, each plugin's keys
 folded in under `[plugins.NAME]`) and docs/schema/coordinator.schema.json
-(coordinator.toml) from the config types; then it
+(coordinator.toml) from the config types, and crates/protocol/src/plugin_shared_keys.rs
+(each plugin's `x-shared` keys); then it
 writes docs/configuration-keys.md and every `<!-- generated: config-… -->` block in docs/
 from those schemas, and syncs the docs site (`bun scripts/sync.ts` in website/docs).
 
@@ -835,9 +836,9 @@ def check_plugin_files(problems):
         if folded is None:
             problems.append(f'{path.relative_to(ROOT)}: Vendetta ships no plugin {name}; remove the file')
             continue
-        # Less the Shared column's marks, which the config file adds.
+        # Less the Shared column's marks, which the config file words (a plugin's `x-shared: true`, `yes`).
         properties = {k: unshared(v) for k, v in folded['properties'].items() if k not in ('command', 'enabled', 'source')}
-        if properties != (own.get('properties') or {}) or folded.get('description') != own.get('description'):
+        if properties != unshared(own.get('properties') or {}) or folded.get('description') != own.get('description'):
             problems.append(f'docs/schema/config.schema.json is stale for {path.relative_to(ROOT)}')
     for name in sorted(set(named) - set(files)):
         problems.append(f'docs/schema/plugins/{name}.schema.json is missing')

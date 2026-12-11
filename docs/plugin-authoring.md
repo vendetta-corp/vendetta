@@ -388,6 +388,7 @@ harness = false
 services = []                       # services it serves
 slots = []                          # nav, chat_menu, settings, connections, new_project, people
 secrets = []                        # in words: "A Forgejo token with repo access"
+shared = []                         # keys a coordinator may share: "theme", "sync.every"
 
 [[commands]]                        # vendetta commands it adds
 name = "alert-log"
@@ -411,6 +412,13 @@ path = "target/release/alert-log"   # where it goes, as command names it
 A platform is `OS-ARCH`: `linux-x86_64`, `linux-aarch64`, `macos-aarch64`. A host
 with no download of its own runs the build; a plugin with neither, such as a script, runs
 as it is. Unknown keys are refused, as is a `config` key the core reads.
+
+`shared` names the keys of its table a coordinator may set for every worker
+([shared settings](coordinator.md#shared-settings)); a dotted key covers the keys below it.
+List preferences only. Never shareable, whatever it lists: `command` and the core's keys,
+any key whose name holds `path`, `file`, `dir`, `device`, `monitor`, or `socket`,
+`executable`, `binary`, and `vault`; such a manifest is refused. A credential is shared only
+as a `pass://` reference. A worker keeps the shared keys of a plugin installed there.
 
 [examples/plugins/alert-log](../examples/plugins/alert-log) is a small one: the plugin of
 [Write one](#write-one) with its manifest.
@@ -440,6 +448,10 @@ add an entry to
 - Have its config reject unknown keys while accepting `command` and `enabled` (and, for
   one Vendetta does not ship, its manifest keys), as
   [the tmux plugin's](../plugins/terminal-tmux/src/main.rs) does.
+- Mark each setting a coordinator may share `#[schemars(extend("x-shared" = true))]`:
+  preferences, never what names this host's programs, files, devices, or sockets (the
+  never-list above fails its `settings_schema_is_current`). `python3 tests/config_docs.py --write`
+  regenerates its schema and `crates/protocol/src/plugin_shared_keys.rs`.
 - Test it on owned state, and add it to this page and `config.example.toml`.
 
 ## Writing a harness

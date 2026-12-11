@@ -41,13 +41,16 @@ pub struct Settings {
     pub token: TokenSource,
     /// What agents' progress messages show.
     #[serde(default)]
+    #[schemars(extend("x-shared" = true))]
     pub progress: vendetta_protocol::ProgressContent,
     /// Accepted and checked, but Discord-bound agents never stop idle: only
     /// Telegram- and app-bound ones do.
     #[serde(default)]
+    #[schemars(extend("x-shared" = true))]
     pub idle_timeout: IdleTimeoutSettings,
     /// Your voice notes.
     #[serde(default)]
+    #[schemars(extend("x-shared" = true))]
     pub voice: VoiceSettings,
     /// Secret requests' approval cards show here; the apps' policy can turn
     /// them off too.

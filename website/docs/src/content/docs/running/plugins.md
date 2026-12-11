@@ -610,7 +610,9 @@ it serves, where it adds to the apps, the secrets it asks for, and the `vendetta
 it adds. Once you confirm, it builds the plugin (or downloads the prebuilt file for this
 host and checks its sha256) under `~/.local/share/vendetta/plugins/NAME/`, and adds
 `[plugins.NAME]` to your config, off. Turn it on with `vendetta plugin enable NAME`, or set
-`enabled = true` in its table, whose other keys are the plugin's settings.
+`enabled = true` in its table, whose other keys are the plugin's settings. The keys its
+manifest lists in `shared` are those a coordinator may set for every worker
+([shared settings](/running/coordinator/#shared-settings)).
 
 | Command | Does |
 |---|---|

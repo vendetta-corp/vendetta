@@ -43,6 +43,7 @@ pub struct WebPushSettings {
     pub enabled: bool,
     /// Include a short message preview; otherwise only the chat and what happened.
     #[serde(default = "yes")]
+    #[schemars(extend("x-shared" = true))]
     pub preview: bool,
     /// The contact push services may use, a `mailto:` or `https://` URL; the
     /// app's public address when unset.

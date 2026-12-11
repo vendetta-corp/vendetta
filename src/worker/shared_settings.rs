@@ -300,7 +300,7 @@ mod tests {
     /// installed here, a default harness it doesn't run. The rest applies,
     /// and one installed here is taken.
     #[test]
-    fn a_setting_unknown_here_is_left_out_alone() {
+    fn a_setting_unknown_here_is_left_out_alone_and_a_plugin_waits_to_install() {
         let temp = tempfile::tempdir().unwrap();
         let config = temp.path().join("config.toml");
         std::fs::write(&config, "[coordinator]\nurl = 'https://c.example'\n").unwrap();
@@ -312,7 +312,13 @@ mod tests {
         assert!(write(&config, "box", &shared, &[]).unwrap());
         let written =
             std::fs::read_to_string(vendetta_protocol::config::shared_path(&config)).unwrap();
-        assert!(!written.contains("not-installed-here"), "{written}");
+        // A plugin turned on and not installed here waits to be installed; a
+        // default harness this worker lacks is left out.
+        assert!(
+            written.contains("[plugins.not-installed-here]\nenabled = true"),
+            "{written}"
+        );
+        assert!(!written.contains("default"), "{written}");
         let loaded = vendetta_base::config::Config::load(Some(config.clone())).unwrap();
         assert_eq!(loaded.icons, vendetta_protocol::Icons::Nerd);
         // The worker's own table makes the plugin one it can take.
@@ -327,7 +333,7 @@ mod tests {
             ),
         )
         .unwrap();
-        assert!(write(&config, "box", &shared, &[]).unwrap());
+        write(&config, "box", &shared, &[]).unwrap();
         let written =
             std::fs::read_to_string(vendetta_protocol::config::shared_path(&config)).unwrap();
         assert!(
@@ -335,6 +341,85 @@ mod tests {
             "{written}"
         );
         assert!(!written.contains("default"), "{written}");
+    }
+
+    /// A plugin's own keys reach this worker as it declares them: a shipped
+    /// plugin's marked ones, an installed one's manifest `shared`; the rest of
+    /// its table, and the never-list, stay each worker's.
+    #[test]
+    fn a_plugins_declared_keys_are_kept() {
+        let temp = tempfile::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new("plugin-keys");
+        instance.set_var("XDG_DATA_HOME", temp.path().join("data"));
+        instance.run(|| {
+            let folder = vendetta_protocol::data_directory().join("plugins/notes");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("install.json"),
+                r#"{"name": "notes", "shared": ["theme"]}"#,
+            )
+            .unwrap();
+            let program = temp.path().join("notes");
+            std::fs::write(&program, "").unwrap();
+            let config = temp.path().join("config.toml");
+            std::fs::write(
+                &config,
+                format!(
+                    "[coordinator]\nurl = 'https://c.example'\n\
+                     [plugins.notes]\ncommand = [{:?}]\nenabled = false\n",
+                    program.display().to_string()
+                ),
+            )
+            .unwrap();
+            let shared = entries(
+                "[[shared]]\nsettings.plugins.notes.theme = 'dark'\n\
+                 settings.plugins.notes.width = 3\n\
+                 settings.plugins.notes.enabled = true\n\
+                 settings.plugins.terminal-tmux.tab_labels = true\n\
+                 settings.plugins.terminal-tmux.socket = '/tmp/s'\n",
+            );
+            assert!(write(&config, "box", &shared, &[]).unwrap());
+            let written =
+                std::fs::read_to_string(vendetta_protocol::config::shared_path(&config)).unwrap();
+            let layer: toml::Table = written.parse().unwrap();
+            assert_eq!(layer["plugins"]["notes"]["theme"].as_str(), Some("dark"));
+            assert_eq!(layer["plugins"]["notes"]["enabled"].as_bool(), Some(true));
+            assert!(
+                layer["plugins"]["notes"].get("width").is_none(),
+                "{written}"
+            );
+            assert_eq!(
+                layer["plugins"]["terminal-tmux"]["tab_labels"].as_bool(),
+                Some(true)
+            );
+            assert!(!written.contains("socket"), "{written}");
+            // Its own command and switch win; the declared key applies.
+            let layers = vendetta_base::settings::shared::Layers::read(&config).unwrap();
+            let effective = layers.effective();
+            assert_eq!(
+                effective["plugins"]["notes"]["theme"].as_str(),
+                Some("dark")
+            );
+            assert_eq!(
+                effective["plugins"]["notes"]["enabled"].as_bool(),
+                Some(false)
+            );
+            assert_eq!(
+                layers.source(&["plugins", "notes", "theme"]),
+                vendetta_base::settings::shared::Source::Coordinator
+            );
+            let shown = crate::worker::config_show::lines(&config, Some("plugins.notes")).unwrap();
+            assert!(
+                shown.contains(&"plugins.notes.theme = \"dark\"  # coordinator".to_owned()),
+                "{shown:?}"
+            );
+            // Uninstalled, a stale layer's key is dropped on load.
+            std::fs::remove_file(folder.join("install.json")).unwrap();
+            let effective = vendetta_base::settings::shared::Layers::read(&config)
+                .unwrap()
+                .effective();
+            assert!(effective["plugins"]["notes"].get("theme").is_none());
+        });
     }
 
     /// A layer that fails to apply is kept and applied by a later retry; the

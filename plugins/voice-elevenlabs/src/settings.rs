@@ -35,6 +35,7 @@ pub(crate) struct Settings {
     /// An ElevenLabs API key.
     pub token: TokenSource,
     /// The ElevenLabs voice ID.
+    #[schemars(extend("x-shared" = true))]
     pub voice: String,
     /// The loopback address ElevenLabs' calls arrive on, published with the
     /// Tailscale plugin or a proxy of your own.
@@ -45,15 +46,19 @@ pub(crate) struct Settings {
     pub public_url: Option<String>,
     /// The ElevenLabs voice model.
     #[serde(default = "default_model")]
+    #[schemars(extend("x-shared" = true))]
     pub model: String,
     /// The ElevenLabs model that hears you.
     #[serde(default = "default_transcription")]
+    #[schemars(extend("x-shared" = true))]
     pub transcription: String,
     /// The language you speak, as a code such as `en`.
     #[serde(default = "default_language")]
+    #[schemars(extend("x-shared" = true))]
     pub language: String,
     /// How soon a pause ends your turn.
     #[serde(default)]
+    #[schemars(extend("x-shared" = true))]
     pub eagerness: Eagerness,
     /// For tests only: a stand-in API at an `http://` loopback address.
     pub endpoint: Option<String>,

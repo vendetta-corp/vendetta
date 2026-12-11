@@ -104,7 +104,8 @@ fn check_shared(path: &Path) -> Result<()> {
             .parse()
             .with_context(|| format!("Parse {}", shared.display()))?;
         table.remove("placement");
-        vendetta_base::settings::shared::check(&table)
+        let worker = vendetta_base::settings::shared::Registry::worker();
+        vendetta_base::settings::shared::check_as(&worker, &table)
             .with_context(|| format!("{}", shared.display()))?;
         println!("{} is valid", shared.display());
     }
