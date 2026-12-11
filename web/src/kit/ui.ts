@@ -144,7 +144,7 @@ export function previewOf(node: unknown): PreviewNode | undefined {
 }
 
 /** The icons a contribution or button names, besides the providers' symbols; any other is drawn as `box`. */
-export const UI_SYMBOLS = ["code", "git", "cloud", "key", "mic", "sparkles", "server", "person", "crown", "box", "grid", "plus", "team", "list", "bell", "check", "image", "table", "form", "chart", "cards", "calendar", "columns", "utensils", "calculator"] as const;
+export const UI_SYMBOLS = ["code", "git", "cloud", "key", "mic", "sparkles", "server", "person", "crown", "box", "grid", "plus", "team", "list", "bell", "check", "image", "table", "form", "chart", "cards", "calendar", "columns", "utensils", "calculator", "pin", "undo"] as const;
 export type UiSymbol = (typeof UI_SYMBOLS)[number];
 
 export function uiSymbol(symbol: unknown): UiSymbol {
