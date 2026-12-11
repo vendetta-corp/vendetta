@@ -1,10 +1,11 @@
 //! One setting of a config file changed in place, every other byte and
 //! comment kept: a worker's `config.toml` (Override here, Reset to shared)
-//! and the untargeted `[[shared]]` of `coordinator.toml` (the coordinator's
-//! own Settings). Each edit is checked to change that one key alone.
+//! and the untargeted `[[shared]]` of `coordinator.toml` (a switch flipped in
+//! the coordinator's own Settings, through its relay: `expected_flip`,
+//! `apply_flip`). Each edit is checked to change that one key alone.
 
 use super::shared::{Layers, Source, lookup};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::path::Path;
 use toml_edit::{DocumentMut, Item, TableLike};
@@ -331,7 +332,7 @@ pub fn mark(row: &mut Value, layers: &Layers, key: &str) {
 
 /// What a worker answers the coordinator's own app for a settings flip,
 /// instead of applying it: `{shared_set: {key, value}}`, which the
-/// coordinator's relay applies to `[[shared]]` (`apply_shared_set`).
+/// coordinator's relay applies to `[[shared]]` when it matches what its app asked (`apply_flip`).
 pub const SHARED_SET: &str = "shared_set";
 
 /// The relayed plugin that is the coordinator's own app on a worker.
@@ -368,27 +369,58 @@ pub fn for_coordinator(page: &str, action: &str, args: &Value) -> Option<Result<
     Some(Ok(json!({SHARED_SET: {"key": key, "value": value}})))
 }
 
-/// Applies a worker's `{shared_set: {key, value}}` answer to the untargeted
-/// `[[shared]]` of the coordinator's config at `path`; `None` when `answer`
-/// is not one. The coordinator pushes the result on its next pass.
-pub fn apply_shared_set(path: &Path, answer: &Value) -> Option<Result<Value>> {
-    let set = answer.get(SHARED_SET)?;
-    Some((|| {
-        let key = set["key"].as_str().context("shared_set names no key")?;
-        let value = toml::Value::try_from(set["value"].clone())
-            .context("shared_set holds no TOML value")?;
-        write_shared(path, key, Some(&value))?;
-        Ok(json!({"notice": format!("{key} changed for every worker")}))
-    })())
+/// What the coordinator's own app asks for with a `ui_call`, read from the
+/// call alone: the switch key it flips (a plugin's or a workflow's row, never
+/// an action button), and its value when the call says it (the "Turn on"
+/// ask). `None` for any call that flips no setting. The request carries no
+/// new value for a plain switch: the relay worker's answer gives it, a
+/// boolean for this key alone.
+pub fn expected_flip(params: &Value) -> Option<(String, Option<bool>)> {
+    if params["plugin"] != "vendetta" || !params["item"].is_null() {
+        return None;
+    }
+    let section = match params["page"].as_str()? {
+        "plugins" => "plugins",
+        "workflows" => "workflows",
+        _ => return None,
+    };
+    let name = params["node"].as_str()?.strip_prefix("installed:")?;
+    if parts(name).ok()?.len() != 1 {
+        return None;
+    }
+    let value = params["choice"].as_u64().map(|_| true);
+    Some((format!("{section}.{name}.enabled"), value))
 }
 
-/// Fails unless `value` is a TOML value: what `vendetta coordinator share` takes.
-pub fn value(text: &str) -> Result<toml::Value> {
-    match toml::from_str::<toml::Table>(&format!("v = {text}")) {
-        Ok(mut table) => table.remove("v").context("No value"),
-        Err(_) if !text.is_empty() => Ok(toml::Value::String(text.to_owned())),
-        Err(error) => bail!("{text} is not a value: {error}"),
-    }
+/// Applies what the coordinator's app asked for (`expected`, from
+/// [`expected_flip`]) to the untargeted `[[shared]]` of the coordinator's
+/// config at `path`, once the relay worker's `answer` approves it: a
+/// `{shared_set: {key, value}}` for that same key, a boolean, and that value
+/// when the call named one. Anything else in a `shared_set` is refused;
+/// `None` when `answer` is no `shared_set`. The coordinator pushes the
+/// result on its next pass.
+pub fn apply_flip(
+    path: &Path,
+    expected: &(String, Option<bool>),
+    answer: &Value,
+) -> Option<Result<Value>> {
+    let set = answer.get(SHARED_SET)?;
+    Some((|| {
+        let (key, wanted) = expected;
+        ensure!(
+            set["key"].as_str() == Some(key.as_str()),
+            "shared_refused: the worker answered for another setting than {key}"
+        );
+        let value = set["value"]
+            .as_bool()
+            .with_context(|| format!("shared_refused: {key} takes true or false"))?;
+        ensure!(
+            wanted.is_none_or(|wanted| wanted == value),
+            "shared_refused: the worker answered {key} = {value}, not what was asked"
+        );
+        write_shared(path, key, Some(&toml::Value::Boolean(value)))?;
+        Ok(json!({"notice": format!("{key} changed for every worker")}))
+    })())
 }
 
 #[cfg(test)]
@@ -396,7 +428,7 @@ mod tests {
     use super::*;
 
     fn val(text: &str) -> toml::Value {
-        value(text).unwrap()
+        toml::from_str::<toml::Table>(&format!("v = {text}")).unwrap()["v"].clone()
     }
 
     #[test]
@@ -501,14 +533,46 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        apply_shared_set(&path, &flipped).unwrap().unwrap();
+        // The coordinator's app pressed notes' switch on the workflows page.
+        let asked = json!({"plugin": "vendetta", "page": "workflows", "node": "installed:notes"});
+        let expected = expected_flip(&asked).unwrap();
+        assert_eq!(expected, ("workflows.notes.enabled".to_owned(), None));
+        apply_flip(&path, &expected, &flipped).unwrap().unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
             text.starts_with("# mine\n")
                 && text.contains("settings.workflows.notes.enabled = false"),
             "{text}"
         );
-        assert!(apply_shared_set(&path, &json!({"notice": "x"})).is_none());
+        assert!(apply_flip(&path, &expected, &json!({"notice": "x"})).is_none());
+        // A worker answering for another key, or with another kind of value, is refused.
+        for forged in [
+            json!({"shared_set": {"key": "plugins.hub.executable", "value": "/tmp/x"}}),
+            json!({"shared_set": {"key": "workflows.other.enabled", "value": true}}),
+            json!({"shared_set": {"key": "workflows.notes.enabled", "value": "/tmp/x"}}),
+        ] {
+            assert!(
+                apply_flip(&path, &expected, &forged).unwrap().is_err(),
+                "{forged}"
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        // The "Turn on" ask fixes the value: off is refused.
+        let turn_on = expected_flip(&json!({"plugin": "vendetta", "page": "plugins",
+            "node": "installed:notes", "choice": 0}))
+        .unwrap();
+        assert_eq!(turn_on, ("plugins.notes.enabled".to_owned(), Some(true)));
+        let off = json!({"shared_set": {"key": "plugins.notes.enabled", "value": false}});
+        assert!(apply_flip(&path, &turn_on, &off).unwrap().is_err());
+        // An action button, another page, or a part row flips nothing.
+        for call in [
+            json!({"plugin": "vendetta", "page": "plugins", "node": "installed:notes", "item": 0}),
+            json!({"plugin": "vendetta", "page": "secrets", "node": "installed:notes"}),
+            json!({"plugin": "vendetta", "page": "workflows", "node": "installed:notes:main"}),
+            json!({"plugin": "telegram", "page": "plugins", "node": "installed:notes"}),
+        ] {
+            assert!(expected_flip(&call).is_none(), "{call}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

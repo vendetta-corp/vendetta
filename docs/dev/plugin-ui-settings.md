@@ -52,9 +52,10 @@ Flipping the switch on a worker writes that worker's config.toml whatever the so
 shared value becomes this worker's own (`here`). Workers never change the shared layer.
 On the coordinator's own Settings (an app paired with the coordinator, relayed as
 `coordinator-app`), a flip of a plugin's or workflow's switch writes coordinator.toml's
-untargeted `[[shared]]` entry and reaches every worker: the relay worker answers it
-`{shared_set: {key, value}}` without applying it, and the coordinator's relay applies
-that answer to its own app's `ui_call` alone (`settings::edit`). Override here and
+untargeted `[[shared]]` entry and reaches every worker: the coordinator's relay reads the
+switch's key from its app's own `ui_call` (`expected_flip`), the relay worker answers
+`{shared_set: {key, value}}` without applying it, and the relay applies the key it read,
+with a boolean, only when the answer is for that key (`apply_flip`). Override here and
 Reset to shared are refused there (`shared_only`). Its rows show the relay worker's
 values and sources.
 

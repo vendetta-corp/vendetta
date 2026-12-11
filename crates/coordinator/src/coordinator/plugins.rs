@@ -351,9 +351,11 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
     channel.set_read_timeout(None)?;
     // The plugin's own hello: the worker answers it.
     vendetta_protocol::write_frame(&mut to_worker, &Frame::Request { id, method, params })?;
-    // The app's own `ui_call`s: a worker answers a settings flip of theirs
-    // with `shared_set`, which only the coordinator applies (`settings::edit`).
-    let settings_calls: Arc<Mutex<std::collections::HashSet<u64>>> = Arc::default();
+    // The app's own `ui_call`s that flip a setting, with the key (and value,
+    // when the call says it) read from the call here: the worker's
+    // `shared_set` answer only approves them (`settings::edit::apply_flip`).
+    type Flip = (String, Option<bool>);
+    let settings_calls: Arc<Mutex<HashMap<u64, Flip>>> = Arc::default();
     let back = {
         let writer = writer.clone();
         let settings_calls = settings_calls.clone();
@@ -366,9 +368,10 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
                         result: Some(result),
                         ..
                     }) = serde_json::from_slice::<Frame>(&line)
-                        && settings_calls.lock().unwrap().remove(&id)
-                        && let Some(applied) = vendetta_base::settings::edit::apply_shared_set(
+                        && let Some(expected) = settings_calls.lock().unwrap().remove(&id)
+                        && let Some(applied) = vendetta_base::settings::edit::apply_flip(
                             &super::config_path(),
+                            &expected,
                             &result,
                         )
                     {
@@ -400,15 +403,21 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
             continue;
         }
         if plugin == "app"
-            && let Ok(Frame::Request { id, method, .. }) = serde_json::from_slice::<Frame>(&line)
-            && method == "ui_call"
+            && let Ok(Frame::Request { id, method, params }) =
+                serde_json::from_slice::<Frame>(&line)
         {
             let mut calls = settings_calls.lock().unwrap();
-            // A call the worker never answers is forgotten once many follow it.
-            if calls.len() >= 256 {
-                calls.clear();
+            // An id used again is the new call's alone.
+            calls.remove(&id);
+            if method == "ui_call"
+                && let Some(expected) = vendetta_base::settings::edit::expected_flip(&params)
+            {
+                // A call the worker never answers is forgotten once many follow it.
+                if calls.len() >= 256 {
+                    calls.clear();
+                }
+                calls.insert(id, expected);
             }
-            calls.insert(id);
         }
         if to_worker
             .write_all(&line)

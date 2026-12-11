@@ -76,10 +76,11 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
   The relay worker confirms and reads them as its own config's, for `coordinator-NAME`
   alone; the coordinator's other plugins' `secret_config` goes there over a
   `relay:NAME` channel that serves nothing else. The coordinator never reads a vault.
-- Shared settings: the relay worker answers the coordinator app's settings flip
-  `{shared_set: {key, value}}` and applies nothing; the relay applies it to
-  `coordinator.toml`'s untargeted `[[shared]]` only as the answer to one of its app's own
-  `ui_call`s (`settings::edit`). No worker call changes the shared layer.
+- Shared settings: the relay reads the switch key a `ui_call` of its app flips
+  (`settings::edit::expected_flip`; the value too for a "Turn on" ask). The relay worker
+  answers `{shared_set: {key, value}}` and applies nothing; the relay writes the key it
+  read, with the answer's boolean, to `coordinator.toml`'s untargeted `[[shared]]` only
+  when the answer is for that key (`apply_flip`). A worker approves; it never names the key.
 - No loops: a relayed channel sees the fleet; the coordinator's routing channels
   (`coordinator` in `serve_as`) see only the worker's own, and never relay.
 - Failover: when the relayed worker's link ends, the plugin's connection ends and it
