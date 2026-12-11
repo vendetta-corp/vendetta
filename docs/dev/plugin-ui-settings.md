@@ -49,7 +49,9 @@ On a joined worker its `actions` gain, beside the row's own:
   shared layer also has: removes this worker's own, so the shared value applies.
 
 `key` is the dotted config key (`plugins.ntfy.enabled`). They are ordinary row actions:
-an app draws them as it draws any.
+an app draws them as it draws any. Neither starts or stops a plugin: when moving a
+plugin's key makes or removes its table in config.toml, `enabled` is written with the state
+it had (`keeping_plugins`).
 
 Flipping the switch on a worker writes that worker's config.toml whatever the source: a
 shared value becomes this worker's own (`here`). Workers never change the shared layer.

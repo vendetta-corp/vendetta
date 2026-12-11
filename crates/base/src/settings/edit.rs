@@ -273,7 +273,9 @@ pub fn override_here(config: &Path, key: &str) -> Result<()> {
     let value = lookup(layers.shared.as_ref().context("Not joined")?, &path)
         .context("The coordinator does not set it")?
         .clone();
-    crate::install::config::edit(config, |text| set_key(text, &path, Some(&value)))
+    crate::install::config::edit(config, |text| {
+        keeping_plugins(&layers, &path, set_key(text, &path, Some(&value))?)
+    })
 }
 
 /// Drops this worker's own `key` from its config at `config`, so the shared value applies.
@@ -284,7 +286,43 @@ pub fn reset_to_shared(config: &Path, key: &str) -> Result<()> {
         layers.shared_has(&path),
         "The coordinator does not set {key}"
     );
-    crate::install::config::edit(config, |text| set_key(text, &path, None))
+    crate::install::config::edit(config, |text| {
+        keeping_plugins(&layers, &path, set_key(text, &path, None)?)
+    })
+}
+
+/// Whether plugin `name` is on in the effective `table`: its table's
+/// `enabled`, on by default; without a table, only a shipped harness.
+fn plugin_on(table: &toml::Table, name: &str) -> bool {
+    match table.get("plugins").and_then(|plugins| plugins.get(name)) {
+        Some(plugin) => plugin.get("enabled").and_then(toml::Value::as_bool) != Some(false),
+        None => name.starts_with("harness-"),
+    }
+}
+
+/// `after`, the worker's config edited at `key`, with the plugin `key` is
+/// under kept on or off as it was: a table the edit makes or removes never
+/// starts or stops it, so `enabled` is written with its state before.
+fn keeping_plugins(before: &Layers, key: &[&str], after: String) -> Result<String> {
+    let ["plugins", name, rest @ ..] = key else {
+        return Ok(after);
+    };
+    if rest.is_empty() || rest == ["enabled"] {
+        return Ok(after);
+    }
+    let was = plugin_on(&before.effective(), name);
+    let edited = Layers {
+        own: toml::from_str(&after).context("The file does not parse")?,
+        shared: before.shared.clone(),
+    };
+    if plugin_on(&edited.effective(), name) == was {
+        return Ok(after);
+    }
+    set_key(
+        &after,
+        &["plugins", name, "enabled"],
+        Some(&toml::Value::Boolean(was)),
+    )
 }
 
 /// Runs a settings row action every worker page shares; `None` for a page's own.
@@ -595,6 +633,72 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&config).unwrap().trim_end(),
             "# mine\n[coordinator]\nurl = 'x'"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A plugin key moved between the layers never starts or stops the
+    /// plugin: a table the edit makes, or removes, keeps `enabled` as it was.
+    #[test]
+    fn moving_a_plugin_key_keeps_the_plugin_as_it_was() {
+        let dir = std::env::temp_dir().join(format!("vendetta-edit-plugin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.toml");
+        let on = |config: &Path| plugin_on(&Layers::read(config).unwrap().effective(), "telegram");
+        std::fs::write(&config, "[coordinator]\nurl = 'x'\n").unwrap();
+        std::fs::write(
+            dir.join("shared.toml"),
+            "[plugins.telegram]\nsecret_approvals = false\n",
+        )
+        .unwrap();
+        // Off without a table of its own; overriding stays off.
+        assert!(!on(&config));
+        override_here(&config, "plugins.telegram.secret_approvals").unwrap();
+        let text = std::fs::read_to_string(&config).unwrap();
+        assert!(
+            text.contains("secret_approvals = false") && text.contains("enabled = false"),
+            "{text}"
+        );
+        assert!(!on(&config));
+        // On through the shared layer; overriding keeps it on.
+        std::fs::write(&config, "[coordinator]\nurl = 'x'\n").unwrap();
+        std::fs::write(
+            dir.join("shared.toml"),
+            "[plugins.telegram]\nenabled = true\nsecret_approvals = false\n",
+        )
+        .unwrap();
+        override_here(&config, "plugins.telegram.secret_approvals").unwrap();
+        assert!(on(&config), "{}", std::fs::read_to_string(&config).unwrap());
+        // Its own table, on by default: resetting its last key keeps it on.
+        std::fs::write(
+            &config,
+            "[coordinator]\nurl = 'x'\n[plugins.telegram]\nsecret_approvals = true\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("shared.toml"),
+            "[plugins.telegram]\nsecret_approvals = false\n",
+        )
+        .unwrap();
+        assert!(on(&config));
+        reset_to_shared(&config, "plugins.telegram.secret_approvals").unwrap();
+        let text = std::fs::read_to_string(&config).unwrap();
+        assert!(
+            text.contains("enabled = true") && !text.contains("secret_approvals"),
+            "{text}"
+        );
+        assert!(on(&config));
+        // A key whose edit changes nothing about it writes no `enabled`.
+        std::fs::write(
+            &config,
+            "[coordinator]\nurl = 'x'\n[plugins.telegram]\nowner_id = 1\n",
+        )
+        .unwrap();
+        override_here(&config, "plugins.telegram.secret_approvals").unwrap();
+        assert!(
+            !std::fs::read_to_string(&config)
+                .unwrap()
+                .contains("enabled")
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
