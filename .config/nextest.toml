@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 104 slow tests to Deploy, which runs every test.
+# leaves these 101 slow tests to Deploy, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
@@ -24,9 +24,6 @@ default-filter = """not (
   (binary_id(=vendetta-app) & test(=app_server::tests::handle::chat_pictures_are_set_shown_to_every_device_and_fetched)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::handle::videos_and_large_documents_upload_in_pieces_and_send_as_kept_files)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::jobs::jobs_and_the_people_overview_reach_devices_as_the_worker_changes_them)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::live_activity::a_device_that_turns_the_status_off_gets_it_ended_and_never_restarted)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::live_activity::a_question_updates_the_status_at_once_and_a_disowned_token_starts_it_again)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::live_activity::an_agents_activity_starts_with_its_chat_and_ends_with_its_dismissal)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::page_state::followers_hear_state_changes_but_never_their_own_save)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::page_state::followers_hear_state_changes_from_file_times)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::projections::photo_mentions_name_the_album_member_the_agent_gets)) |
