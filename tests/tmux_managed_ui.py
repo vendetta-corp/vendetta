@@ -93,6 +93,13 @@ def main():
                 key(*(['BSpace'] * len(old)))
             text(new)
 
+        def past_provider():
+            # The Login row follows the provider where it runs on any login.
+            key('Tab')
+            wait(lambda: re.search(r'▌\s*(Login|Project)', screen()), 'focus did not leave the provider')
+            if re.search(r'▌\s*Login', screen()):
+                key('Tab')
+
         def records():
             return [json.loads(line) for line in launches.read_text().splitlines()] if launches.exists() else []
 
@@ -148,10 +155,7 @@ def main():
                 key('Right')
                 time.sleep(.15)
             wait(lambda: re.search(r'Provider\s+‹ OMP ›', screen()), 'provider selection failed')
-            # The Login row follows the provider where it runs on any login.
-            key('Tab')
-            if re.search(r'▌\s*Login', screen()):
-                key('Tab')
+            past_provider()
             key('Tab')
             # A project with places asks for one before the folder.
             if re.search(r'▌\s*Place', screen()):
@@ -194,7 +198,9 @@ def main():
                 tmux('list-panes', '-a', '-F', '#{session_name} #{pane_id} #{pane_pid} #{pane_start_command}'))
             assert 'preview-only-input' not in tmux('capture-pane', '-p', '-t', ordinary_pane)
             key('F8')
-            key('n', 'Tab', 'C-u')
+            key('n')
+            past_provider()
+            key('C-u')
             text('beta')
             key('Enter')
             wait(lambda: 'Launch this agent?' in screen(), 'second project review missing')
@@ -218,7 +224,8 @@ def main():
                 key('n')
                 tmux('resize-window', '-t', chooser, '-x', str(width), '-y', str(height))
                 wait(lambda: 'New agent' in screen() and 'cancel' in screen(), 'compact launch dialog unusable')
-                key('Tab', 'Tab')
+                past_provider()
+                key('Tab')
                 if re.search(r'▌\s*Place', screen()):
                     key('Tab')
                 wait(lambda: re.search(r'▌\s*Folder', screen()), 'focused cwd is clipped')
