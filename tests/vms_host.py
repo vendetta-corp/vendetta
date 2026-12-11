@@ -36,7 +36,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import coordinator as base  # noqa: E402
 import owned_worker  # noqa: E402
-from fixtures import build, waiting  # noqa: E402
+from fixtures import build, vm_bases, waiting  # noqa: E402
 from sandboxes import RELAY, Owner, proxy_fixture, run, wait  # noqa: E402
 from vms_sandbox import (Vms, end_session, install, left_in, libvirt_session, preflight, runtime_folder,  # noqa: E402
                          systemctl_stand_in)
@@ -133,6 +133,7 @@ def main():
     scratch = Path(tempfile.mkdtemp(prefix='vt-vmh-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     binary = install(scratch)
     vms = Vms(kind, scratch / 'vms', binary)
+    vm_bases.seed(vms.dir, 'host')
     failed = None
     with contextlib.ExitStack() as stack:
         # Held for a micro VM too: host options asks libvirt whether a full VM could be made.
@@ -309,6 +310,7 @@ listen = "{relay_socket}"
             for image in images:
                 if prefix in image:
                     run(['podman', 'image', 'rm', '--force', image], check=False)
+    vm_bases.keep(vms.dir, 'host')
     if (scratch / 'parent.toml').exists():
         run([str(binary), '--config', str(scratch / 'parent.toml'), 'vm', 'prune'],
             env={**os.environ, 'XDG_STATE_HOME': str(short / 'parent-s')}, check=False, timeout=300)

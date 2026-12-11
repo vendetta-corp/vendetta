@@ -25,7 +25,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from fixtures import build  # noqa: E402
+from fixtures import build, vm_bases  # noqa: E402
 from sandboxes import BINARY, RELAY, Owner, proxy_fixture, run, sandbox_agents, wait  # noqa: E402
 import vms_image  # noqa: E402
 
@@ -164,6 +164,7 @@ def main():
     runtime_folder(runtime_dir)
     binary = install(scratch)
     vms = Vms(kind, scratch / 'vms', binary)
+    vm_bases.seed(vms.dir, 'guest')
     env = dict(os.environ)
     for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG'):
         env.pop(variable, None)
@@ -319,6 +320,7 @@ listen = "{relay_socket}"
         for image in images:
             if prefix in image:
                 run(['podman', 'image', 'rm', '--force', image], check=False)
+        vm_bases.keep(vms.dir, 'guest')
         if config.exists():
             run([*cli, 'vm', 'prune'], env=env, check=False, timeout=300)
         run(['tmux', '-S', str(tmux_socket), 'kill-server'], env=env, check=False)
