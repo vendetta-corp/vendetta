@@ -52,6 +52,7 @@ vendetta config reload   # apply it now and print what changed
 | `[people]` | Limits on each person's sandboxes, and whether they get a Master | | [People](people.md#what-add-makes) |
 | `[person]` | Written by the admin into a person's config; do not edit | | |
 | `[owner] agents_may` | Owner-only methods agents may call in your place, once you confirm them with `vendetta owner confirm` | `[]` | [below](#agents-in-your-place) |
+| `[[placement]]` | Which harness, with which logins, may start on which place | allow all | [below](#placement) |
 
 ## Agents in your place
 
@@ -97,6 +98,8 @@ hosts may run the same harness through different programs.
 | `[harnesses.ID] command` | The program, then leading arguments | the ID on `PATH` |
 | `[harnesses.ID] args`, `env` | Launch arguments and environment | none |
 | `[harnesses.ID] models` | Models the pickers offer | the harness's own list |
+| `[harnesses.ID] login` | The login a new agent starts on when its create names none: `claude`, `codex`, `google`, or `native` (the harness's own) | the first it runs on |
+| `[harnesses.ID] logins` | Where each login comes from, by provider: `own` or `coordinator` | the host's Claude source |
 | `[workflows.default.team] ID` | `{model, effort}` for agents a manager starts ([Workflows](workflows.md)) | none |
 
 ```toml
@@ -111,3 +114,46 @@ claude = { model = "opus", effort = "medium" }   # what a manager's agents run o
 ```
 
 What `args` and `env` do to approvals: [Launch arguments](agents.md#launch-arguments).
+
+## Placement
+
+`[[placement]]` rules say which harness, with which logins, may start on which place. Without
+rules every start is allowed. Rules are read in order, and the last one matching a start
+decides.
+
+```toml
+[[placement]]
+deny = "claude"                 # "claude", ["claude", "omp"], or "*"
+on = { os = "macos" }           # absent: every place
+reason = "Claude stays off the Mac"
+
+[[placement]]
+allow = "claude"                # an exception to the rule above
+on = { worker = "studio" }
+
+[[placement]]
+deny = "*"
+login = { claude = "own" }      # starts taking these logins
+on = { tag = "shared" }
+```
+
+| Key | Does |
+|---|---|
+| `deny`, `allow` | The harnesses it applies to; exactly one of them |
+| `on` | The places, every key given matching: `worker` (a worker's name: its host and its sandboxes), `os` (`linux` or `macos`; a sandbox is `linux`), `tag` (one of `[worker] tags` or a sandbox's tags), `kind` (`host` or `sandbox`) |
+| `login` | `{PROVIDER = SOURCE}`: matches a start taking that source for each provider listed, whether it starts on that login or its harness routes it there. A harness that uses none of them never matches |
+| `reason` | What a refusal says; else one naming the rule's config |
+
+A denied harness can't be picked on that place in the apps or the chooser, and a create
+naming it is refused `harness_denied`. A denied login is grayed out on the Login row. A
+create naming it is refused `login_denied`; a create naming no login takes the first allowed
+one there, and `vendetta agent create` prints it under `login`. Resumes and Retry are checked
+the same way. A schedule naming a place is checked when you create or change it; a run that
+is denied fails with the refusal. A [project file](project-file.md#placement)'s agents skip
+places where their harness is denied. The coordinator doesn't pick a worker that denies its
+Master's harness to run the Master. Running agents keep running when a rule changes.
+
+A worker joined to a [coordinator](coordinator.md#placement-rules) applies the coordinator's
+rules and ignores its own; `vendetta config check` and the log warn when it has some.
+`vendetta config check` reports a rule with both or neither of `deny`/`allow`, or an unknown
+harness, provider, source, `on` key, or OS.

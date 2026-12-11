@@ -409,6 +409,9 @@ The other workers start no Master, not even while the coordinator is down. Start
 the Master from any worker's apps or chooser starts it on its worker, and every worker's
 apps list it as the Master; a worker's command feed goes to it.
 
+A worker whose [placement rules](#placement-rules) deny its Master's harness on its host is
+skipped: the Master goes to the first enrolled worker that allows it.
+
 To move it, set `master_worker` to another worker's name; the coordinator rereads its
 config within seconds, and the new worker starts a Master when asked. A Master still
 running on the old worker is left alone, marked `master_moved` in its listing: stop it
@@ -509,7 +512,7 @@ hosts, put TLS in front of it, with the Tailscale plugin's `coordinator` target
 ([above](#set-up-a-coordinator)), `tailscale serve --https=443 http://127.0.0.1:8760`, or your own reverse proxy.
 Workers then join with the `https://` URL.
 
-`coordinator.toml` takes `[coordinator]`, `[plugins.app]`, `[plugins.ntfy]`,
+`coordinator.toml` takes `[coordinator]`, `[[placement]]` ([below](#placement-rules)), `[plugins.app]`, `[plugins.ntfy]`,
 `[plugins.claude-proxy]`, `[plugins.git-proxy]`, `[plugins.tools]`, and
 `[plugins.webhooks]` ([Webhooks](webhooks.md#on-a-coordinator)); any other section is
 refused.
@@ -530,3 +533,11 @@ you", `vendetta secret confirm` on it confirms it, and an agent there that runs
 
 State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
 name, public keys, and a digest of its token, never the token.
+
+## Placement rules
+
+While a worker is joined, its [placement rules](configuration.md#placement) are the
+coordinator's: `[[placement]]` in `coordinator.toml`, the same rules for every worker. A
+worker's own `[[placement]]` is ignored then, and `vendetta config check` warns. A worker
+keeps the coordinator's rules while the coordinator is down; one that has never received
+any applies none.

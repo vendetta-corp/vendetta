@@ -189,6 +189,11 @@ and starts a fresh conversation there; the old one runs on unmanaged. While no p
 matches, it waits for a place (`waiting_place` in `vendetta project status`, with what
 it asks), you are told once, and it starts once one matches.
 
+[Placement rules](configuration.md#placement) apply too: a place where the agent's harness
+is denied is not one of its matches. An agent whose place becomes denied is placed again, as
+for a changed `on`; while every place denies its harness it waits for a place, with the
+rule's reason.
+
 ## Sandbox projects
 
 A [sandbox project](sandboxes.md)'s file is its repository's, on this host, from its

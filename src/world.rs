@@ -23,6 +23,7 @@ mod held_restart;
 mod owner_agents;
 mod people;
 mod people_overview;
+mod placement;
 mod plain_terminal;
 mod project_file;
 mod project_file_idle;
@@ -399,6 +400,7 @@ impl World {
         vendetta_agents::agents::terminal::configure_plugins(&config.plugins);
         vendetta_agents::agents::relay::configure(&config.teams);
         vendetta_projects::workflows::configure(&config.workflows);
+        vendetta_base::placement::configure(&config);
     }
 
     /// The worker's own handle, as its background threads open one.
