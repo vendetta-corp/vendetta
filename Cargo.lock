@@ -4784,6 +4784,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-pictures"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "png",
+ "serde",
+ "serde_json",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
 name = "vendetta-plugins"
 version = "0.1.0"
 dependencies = [
