@@ -66,7 +66,9 @@ def pathed(target, *roots):
     for depinfo in target.glob('build/*/*/out/*.d'):
         try:
             with open(depinfo, errors='surrogateescape') as file:
-                values = [line.partition('=')[2].strip() for line in file if line.startswith('# env-dep:')]
+                # CARGO_MANIFEST_DIR, CARGO_BIN_EXE_*, CARGO_TARGET_TMPDIR; a dependency's OUT_DIR
+                # (its build script's output, read as it compiles) names the seed's target too.
+                values = [line.partition('=')[2].strip() for line in file if line.startswith('# env-dep:CARGO_')]
         except OSError:
             continue
         if any(value == root or f'{root}/' in value for value in values for root in roots):

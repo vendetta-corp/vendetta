@@ -40,11 +40,13 @@ def git(cwd, *args):
 def warm(checkout, marked=True):
     target = checkout / 'target/debug'
     # A unit that built its checkout's path in rebuilds in the copy; a dependency's own does not.
-    for unit, value in (('one', f'{checkout}/crates/ours'), ('two', '/registry/dep'), ('three', None)):
+    for unit, value in (('one', f'{checkout}/crates/ours'), ('two', '/registry/dep'), ('three', None),
+                        ('four', f'{checkout}/target/debug/build/dep/out')):
         (target / 'build/ours' / unit / 'fingerprint').mkdir(parents=True)
         (target / 'build/ours' / unit / 'out').mkdir()
         if value:
-            (target / 'build/ours' / unit / 'out/x.d').write_text(f'x: src/a.rs\n\n# env-dep:CARGO_MANIFEST_DIR={value}\n')
+            name = 'OUT_DIR' if unit == 'four' else 'CARGO_MANIFEST_DIR'
+            (target / 'build/ours' / unit / 'out/x.d').write_text(f'x: src/a.rs\n\n# env-dep:{name}={value}\n')
     (target / 'deps').mkdir()
     (target / '.cargo-build-lock').write_text('')
     if marked:
@@ -89,7 +91,7 @@ def main():
         git(main, 'worktree', 'add', '-q', '--detach', str(new))
         out = seed(new)
         assert f'from {near}' in out, out
-        assert sorted(path.name for path in (new / 'target/debug/build').glob('*/*')) == ['three', 'two']
+        assert sorted(path.name for path in (new / 'target/debug/build').glob('*/*')) == ['four', 'three', 'two']
         assert not (new / 'target/debug/deps').exists()
         assert (new / 'src/a.rs').stat().st_mtime_ns == OLD
         assert 'exists: not seeding' in seed(new)
