@@ -747,14 +747,21 @@ def check_plugin_files(problems):
 
 
 def sync_site(check):
+    """Starts the docs site's sync (its check, with `check`); `finish` waits for it:
+    None when it went well, 'stale', or what went wrong."""
     bun = shutil.which('bun')
     if not bun:
-        return f'bun not found: the docs site was not {"checked" if check else "synced"}'
+        return lambda: f'bun not found: the docs site was not {"checked" if check else "synced"}'
     command = [bun, 'scripts/sync.ts', *(['--check'] if check else [])]
-    result = subprocess.run(command, cwd=ROOT / 'website/docs', capture_output=True, text=True)
-    if result.returncode:
-        return 'stale' if check else result.stderr.strip()
-    return None
+    process = subprocess.Popen(command, cwd=ROOT / 'website/docs', stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True)
+
+    def finish():
+        _, stderr = process.communicate()
+        if process.returncode:
+            return 'stale' if check else stderr.strip()
+        return None
+    return finish
 
 
 def staged():
@@ -789,6 +796,7 @@ def main():
     write = '--write' in args
     if write and '--no-cargo' not in args:
         regenerate_schemas()
+    site = sync_site(check=True) if not write and '--no-site' not in args else None
     all_rows = {file: rows_of(file) for file in FILES}
     expected = {KEYS_PAGE: keys_page(all_rows)}
     for path in pages():
@@ -807,7 +815,9 @@ def main():
             print(f'wrote {path.relative_to(ROOT)}')
         else:
             problems.append(f'{path.relative_to(ROOT)} is stale')
-    site = sync_site(check=not write) if '--no-site' not in args else None
+    if write and '--no-site' not in args:
+        site = sync_site(check=False)
+    site = site() if site else None
     if site == 'stale':
         problems.append('the docs site\'s copies of docs/ are stale')
     elif site:
