@@ -49,7 +49,7 @@ Usage: tests/fleet_vm.py [--keep] [--no-shim] [--runtime docker|podman] [--relea
   --keep     keep everything running at the end until SCRATCH/done exists, and the folder;
              without it, a failed run keeps only the .log files in SCRATCH
   --no-shim  run with the VM's own GNU tools
-  --runtime  this host's runtime for the sandbox image (docker by default)
+  --runtime  this host's runtime for the sandbox image (podman by default; docker builds leave the tests slice)
 """
 import argparse
 import contextlib
@@ -676,7 +676,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--keep', action='store_true')
     parser.add_argument('--no-shim', action='store_true')
-    parser.add_argument('--runtime', choices=['docker', 'podman'], default='docker')
+    parser.add_argument('--runtime', choices=['docker', 'podman'], default='podman')
     parser.add_argument('--release', help='install GitHub release TAG in place of building main, and stop there')
     options = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)

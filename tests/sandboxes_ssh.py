@@ -5,7 +5,7 @@ The remote is this host's own user behind an owned sshd on 127.0.0.1: its own
 host key, its own client key and known_hosts in an ssh_config the remote's table
 names, and a ForceCommand that gives the remote's rootless Podman its own storage,
 so its containers, volumes, and images are never the owner's. An owned host
-worker (on `--runtime`, docker by default) makes the sandbox there with the
+worker (on `--runtime`, podman by default) makes the sandbox there with the
 `ssh` provisioner: the image copied over, the clone made inside, root's
 instructions, nothing of this host's mounted. It checks the link, an agent through
 the Claude proxy, the worker moving the sandbox onto a newer image by itself (only
@@ -126,7 +126,7 @@ ForceCommand {wrapper}
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--runtime', choices=['docker', 'podman'], default='docker')
+    parser.add_argument('--runtime', choices=['docker', 'podman'], default='podman')
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime

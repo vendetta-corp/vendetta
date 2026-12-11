@@ -194,7 +194,7 @@ def sandbox_agents(control):
 # and a reusing one.
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--runtime', choices=['docker', 'podman'], default='docker')
+    parser.add_argument('--runtime', choices=['docker', 'podman'], default='podman')
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     parser.add_argument('--people', action='store_true', help='two people\'s sandboxes (Podman)')
     options = parser.parse_args()
