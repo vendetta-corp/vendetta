@@ -234,6 +234,14 @@ pub(super) fn history_entries(entries: &Value) -> Vec<wire::HistoryEntry> {
                         wire::TopicState::TeamWorking
                     }
                     (_, Some("idle")) => wire::TopicState::Idle,
+                    (_, Some("input"))
+                        if !vendetta_protocol::history::asks(
+                            entry["question_pending"] == true,
+                            entry["detail"].as_str().unwrap_or_default(),
+                        ) =>
+                    {
+                        wire::TopicState::Idle
+                    }
                     (_, Some("input")) => wire::TopicState::Question,
                     (_, Some("approval")) => wire::TopicState::Approval,
                     _ if entry["starting"] == true => wire::TopicState::Starting,

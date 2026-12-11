@@ -55,6 +55,28 @@ fn a_live_manager_whose_team_works_lists_as_team_working_beside_running_agents()
 }
 
 #[test]
+fn a_turn_ended_in_input_lists_as_idle_and_a_question_as_one() {
+    let entries = history_entries(&json!([
+        {"id": "done", "title": "Done", "provider": "omp", "project": "p", "state": "input",
+         "detail": "Turn complete · ready for you", "exited": false, "updated_ms": 2,
+         "conversation_key": "c-done"},
+        {"id": "asks", "title": "Asks", "provider": "omp", "project": "p", "state": "input",
+         "detail": "Question", "exited": false, "updated_ms": 1, "conversation_key": "c-asks"},
+    ]));
+    let states: Vec<(&str, wire::TopicState)> = entries
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry.state))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ("done", wire::TopicState::Idle),
+            ("asks", wire::TopicState::Question)
+        ]
+    );
+}
+
+#[test]
 fn history_entries_carry_whether_the_agent_is_muted() {
     let entries = history_entries(&json!([
         {"id": "a", "title": "Lead", "provider": "claude", "project": "p", "state": "idle",
