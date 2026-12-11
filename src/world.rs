@@ -49,6 +49,13 @@ mod workflow_agents;
 mod workflow_delivery;
 mod workflows;
 
+/// This test binary, as this process runs it: its file may be gone, as a
+/// build in the same target folder replaces it while tests still run, and a
+/// fixture started from its path would then never start.
+pub(crate) fn own_program() -> PathBuf {
+    PathBuf::from(format!("/proc/{}/exe", std::process::id()))
+}
+
 /// Writes `dir/launch-fixture`, the fixture harness's program for the calling
 /// thread's instance's worker, and gives its path.
 pub(crate) fn fixture_launcher(dir: &Path) -> PathBuf {
@@ -58,7 +65,7 @@ pub(crate) fn fixture_launcher(dir: &Path) -> PathBuf {
     std::fs::create_dir_all(&agent).unwrap();
     let program = agent.join(vendetta_layers_testing::fixture::ID);
     let _ = std::fs::remove_file(&program);
-    std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &program).unwrap();
+    std::os::unix::fs::symlink(own_program(), &program).unwrap();
     let launcher = dir.join("launch-fixture");
     let state = PathBuf::from(vendetta_protocol::dirs::var_os("XDG_STATE_HOME").unwrap());
     let quote = |path: &Path| format!("'{}'", path.display());
