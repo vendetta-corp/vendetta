@@ -273,10 +273,13 @@ config names another:
 logins = { claude = "own", codex = "coordinator" }  # own or coordinator, by claude, codex, google
 ```
 
-A login a harness doesn't use is a config error. A new agent can take another: New Agent in
-the apps has a Logins row per login (This worker or Coordinator), and
-`vendetta agent create --login codex=coordinator` does the same. Coordinator is offered only
-while joined to a coordinator that runs the Claude proxy. A resume keeps the agent's logins.
+A login a harness doesn't use is a config error. A new agent starts on one login: New Agent in
+the apps has a Login row ("Claude · This worker", "ChatGPT · Coordinator", "omp's own
+login"), and `vendetta agent create --login codex=coordinator` does the same (`--login codex`
+takes Codex from its configured source). `[harnesses.ID] login = "codex"` sets the default,
+else the first the harness runs on; the harness's other logins stay routed as configured.
+Coordinator is offered only while joined to a coordinator that serves it. A resume keeps the
+agent's logins.
 The agent's details show them (`vendetta agent info`). Sandbox projects' agents take what
 Sharing grants their sandbox.
 

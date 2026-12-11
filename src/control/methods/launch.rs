@@ -389,7 +389,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         _ => chosen,
     };
     vendetta_agents::agents::harnesses::arguments(provider, &choice)?;
-    let logins = vendetta_agents::agents::logins::resolve(provider, &args.logins)?;
+    let logins = vendetta_agents::agents::logins::resolve(provider, args.login)?;
     if args.check_only {
         ensure!(
             args.placement == Placement::Terminal

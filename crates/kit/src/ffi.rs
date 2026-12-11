@@ -1046,3 +1046,38 @@ pub fn photo_edit_arrow_head(from: KitPoint, to: KitPoint, width: f64) -> Vec<Ki
         .map(|[x, y]| KitPoint { x, y })
         .collect()
 }
+
+/// A harness's Login row on a place (`logins::row`); `options` is
+/// `agents options`' JSON, `place` empty for the host. Empty when the
+/// options do not read.
+#[uniffi::export]
+pub fn logins_row(
+    options: String,
+    place: String,
+    provider: String,
+) -> Vec<crate::logins::KitLoginEntry> {
+    crate::logins::parse(&options)
+        .map(|options| crate::logins::row(&options, &place, &provider))
+        .unwrap_or_default()
+}
+
+/// What placement rules deny a harness on a place (`placement::verdict`);
+/// none when the options do not read.
+#[uniffi::export]
+pub fn placement_verdict(
+    options: String,
+    place: String,
+    provider: String,
+) -> Option<crate::placement::KitPlacementVerdict> {
+    let options = crate::logins::parse(&options)?;
+    Some(crate::placement::verdict(&options, &place, &provider))
+}
+
+/// The indexes of a harness's models offered on the picked login
+/// (`logins::models`).
+#[uniffi::export]
+pub fn logins_models(options: String, provider: String, login: String, source: String) -> Vec<u32> {
+    crate::logins::parse(&options)
+        .map(|options| crate::logins::models(&options, &provider, &login, &source))
+        .unwrap_or_default()
+}

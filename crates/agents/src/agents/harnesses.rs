@@ -251,6 +251,11 @@ pub(crate) fn configured_logins(provider: &str) -> vendetta_base::logins::Logins
         .unwrap_or_default()
 }
 
+/// `[harnesses.PROVIDER] login` as configured.
+pub(crate) fn configured_login(provider: &str) -> Option<vendetta_protocol::LoginProvider> {
+    settings().harnesses.get(provider)?.login
+}
+
 /// `choice` checked against `provider`'s declaration: a launchable harness,
 /// a model that is one word, an effort it declares. Asks the harness nothing.
 pub fn check(provider: &str, choice: &Choice) -> Result<()> {
@@ -433,6 +438,20 @@ pub fn launchable(name: Option<&str>) -> Result<vendetta_protocol::ProviderId> {
         .ok_or_else(|| anyhow::anyhow!("provider must be one of {}", launchable_ids()))
 }
 
+/// `models` with the login each runs on: what the harness said, else, for a
+/// harness running on one login, that one.
+fn tagged(
+    mut models: Vec<vendetta_protocol::relayed::OfferedModel>,
+    provider: &str,
+) -> Vec<vendetta_protocol::relayed::OfferedModel> {
+    if let [only] = crate::agents::logins::uses(provider).as_slice() {
+        for model in models.iter_mut().filter(|model| model.login.is_none()) {
+            model.login = Some(*only);
+        }
+    }
+    models
+}
+
 /// What a creating client offers: the default provider, and each launchable
 /// provider's suggested models and what its manager's agents use.
 pub fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices> {
@@ -452,11 +471,13 @@ pub fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices> {
             if !resolves(provider) {
                 return None;
             }
+            let (logins, default_login) = crate::agents::logins::offered(provider);
             Some(LaunchProvider {
                 provider: provider.to_string(),
-                models: offered(&harness, provider),
+                models: tagged(offered(&harness, provider), provider),
                 team: choice(&team, provider),
-                logins: crate::agents::logins::offered(provider),
+                logins,
+                default_login,
             })
         })
         .collect();

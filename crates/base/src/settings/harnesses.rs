@@ -22,6 +22,9 @@ pub struct Harness {
     /// Where its agents take each provider's login, when not where the
     /// host's agents take Claude's (`crate::logins`).
     pub logins: crate::logins::Logins,
+    /// The login a new agent starts on when the create names none; unset,
+    /// the first its harness runs on.
+    pub login: Option<vendetta_protocol::LoginProvider>,
 }
 
 #[derive(Default, Deserialize, schemars::JsonSchema)]
@@ -39,6 +42,10 @@ pub struct Overrides {
     /// by provider (`claude`, `codex`, `google`); one left out follows the
     /// host's Claude login.
     pub logins: Option<BTreeMap<String, String>>,
+    /// The login a new agent starts on when its create names none (`claude`,
+    /// `codex`, `google`, `native`); its source is `logins`'. Unset: the
+    /// first its harness runs on.
+    pub login: Option<String>,
     /// Gone: team defaults are a workflow's `[team]`; refused, naming that.
     #[schemars(skip)]
     pub team: Option<toml::Value>,
@@ -112,6 +119,7 @@ impl Settings {
             models: None,
             unattended: self.sandbox,
             logins: crate::logins::Logins::new(),
+            login: None,
         }
     }
 
@@ -197,6 +205,15 @@ impl<'de> Deserialize<'de> for Settings {
                     D::Error::custom(format!("harnesses.{provider}.logins: {error}"))
                 })?;
             }
+            if let Some(login) = overrides.login {
+                harness.login = Some(vendetta_protocol::LoginProvider::parse(&login).ok_or_else(
+                    || {
+                        D::Error::custom(format!(
+                            "harnesses.{provider}.login: {login:?} is no login: claude, codex, google, or native"
+                        ))
+                    },
+                )?);
+            }
             if overrides.team.is_some() {
                 return Err(D::Error::custom(format!(
                     "harnesses.{provider}.team moved: set it as [workflows.default.team] \
@@ -239,6 +256,14 @@ pub fn validate(settings: &Settings, plugins: &[String]) -> anyhow::Result<()> {
                 &harness.logins,
             )
             .map_err(|error| anyhow::anyhow!("harnesses.{provider}.logins: {error}"))?;
+            if let Some(login) = harness.login {
+                anyhow::ensure!(
+                    known.declaration.logins.contains(&login),
+                    "harnesses.{provider}.login: {provider} runs on no {} login{}",
+                    login.name(),
+                    crate::logins::used(&known.declaration.logins)
+                );
+            }
         }
     }
     Ok(())

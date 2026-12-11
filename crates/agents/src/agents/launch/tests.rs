@@ -26,6 +26,7 @@ fn a_restore_requires_matching_persisted_metadata() {
         launched_by: None,
         scheduled_by: None,
         logins: Vec::new(),
+        login: None,
         command: vec![
             "env".into(),
             "--".into(),
@@ -162,6 +163,7 @@ fn saved_profile_cannot_be_missing_or_substituted() {
         launched_by: None,
         scheduled_by: None,
         logins: Vec::new(),
+        login: None,
         command: vec![
             "env".into(),
             "--".into(),
@@ -201,6 +203,7 @@ fn a_resume_launch_names_its_conversation_for_that_process_alone() {
         launched_by: None,
         scheduled_by: None,
         logins: Vec::new(),
+        login: None,
         command: vec!["/bin/claude".into()],
     };
     let path = dir.path().join(process_launch_name("server", 7, "70"));
@@ -229,6 +232,7 @@ fn a_launch_remembers_the_conversation_or_schedule_that_launched_it() {
         launched_by: None,
         scheduled_by: None,
         logins: Vec::new(),
+        login: None,
         command: vec!["/bin/claude".into()],
     };
     save_launch_value(&path, &saved).unwrap();
@@ -264,6 +268,7 @@ fn saved_launch_rejects_corruption_symlinks_and_conversation_changes() {
         launched_by: None,
         scheduled_by: None,
         logins: Vec::new(),
+        login: None,
         command: vec![std::env::current_exe().unwrap().to_str().unwrap().into()],
     };
     save_launch_value(&path, &saved).unwrap();
