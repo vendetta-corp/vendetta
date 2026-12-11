@@ -5,7 +5,7 @@
 //! placement denies on each place, too. The chooser keeps the last it read.
 use std::collections::HashMap;
 use std::sync::RwLock;
-use vendetta_app_wire::{LaunchModel, LaunchOptions, LoginSource};
+use vendetta_app_wire::{LaunchModel, LaunchOptions, LoginProvider, LoginSource};
 use vendetta_protocol::rpc::launch::Choice;
 
 #[derive(Clone)]
@@ -169,13 +169,9 @@ pub(crate) fn window() -> bool {
     with(|options| options.window)
 }
 
-/// One login a new agent can run on: a login provider (`claude`, `codex`,
-/// `google`, `native`) and where it comes from. `create` takes the pick as `login`.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Pick {
-    pub provider: String,
-    pub source: LoginSource,
-}
+/// One login a new agent can run on: a login provider and where it comes
+/// from. `create` takes the pick as `login`.
+pub(crate) type Pick = vendetta_app_wire::AgentLogin;
 
 /// A login on the Login row: how it reads, and why it may not start on the
 /// place, when placement denies it.
@@ -219,7 +215,9 @@ struct StandInProvider {
 struct StandInModel {
     id: String,
     #[serde(default)]
-    login: Option<String>,
+    login: Option<LoginProvider>,
+    #[serde(default)]
+    source: Option<LoginSource>,
 }
 
 #[derive(Clone, Default, serde::Deserialize)]
@@ -234,7 +232,7 @@ struct StandInVerdict {
 
 #[derive(Clone, serde::Deserialize)]
 struct StandInDenied {
-    provider: String,
+    provider: LoginProvider,
     source: LoginSource,
     reason: String,
 }
@@ -254,12 +252,9 @@ fn login_label(harness: &str, pick: &Pick) -> String {
         LoginSource::Own => "This worker",
         LoginSource::Coordinator => "Coordinator",
     };
-    match pick.provider.as_str() {
-        "native" => format!("{}'s own login", crate::harnesses::name(harness)),
-        "claude" => format!("Claude · {source}"),
-        "codex" => format!("ChatGPT · {source}"),
-        "google" => format!("Google · {source}"),
-        other => format!("{other} · {source}"),
+    match pick.provider {
+        LoginProvider::Native => format!("{}'s own login", crate::harnesses::name(harness)),
+        provider => format!("{} · {source}", provider.label()),
     }
 }
 // END STAND-IN
@@ -293,7 +288,7 @@ pub(crate) fn login_row(place: &str, provider: &str) -> LoginRow {
                     .iter()
                     .find(|denied| denied.provider == pick.provider && denied.source == pick.source)
                     .map(|denied| denied.reason.clone()),
-                pick: pick.clone(),
+                pick: *pick,
             })
             .collect();
         let allowed = |pick: &Pick| {
@@ -303,36 +298,35 @@ pub(crate) fn login_row(place: &str, provider: &str) -> LoginRow {
         };
         let default = verdict
             .default_login
-            .clone()
-            .or_else(|| listed.default_login.clone())
+            .or(listed.default_login)
             .filter(allowed)
             .or_else(|| {
                 logins
                     .iter()
                     .find(|login| login.denied.is_none())
-                    .map(|login| login.pick.clone())
+                    .map(|login| login.pick)
             });
         LoginRow { logins, default }
     })
 }
 
-/// The login provider model `id` of `provider` runs on, when the worker tags it.
-fn model_login(options: &Options, provider: &str, id: &str) -> Option<String> {
-    options
+/// Whether model `id` of `provider` runs on `login`: tagged with its
+/// provider or none, and with its source when only one source has it.
+fn on_login(options: &Options, provider: &str, id: &str, login: Pick) -> bool {
+    let tagged = options
         .logins
         .providers
         .iter()
-        .find(|listed| listed.provider == provider)?
-        .models
-        .iter()
-        .find(|model| model.id == id)?
-        .login
-        .clone()
+        .find(|listed| listed.provider == provider)
+        .and_then(|listed| listed.models.iter().find(|model| model.id == id));
+    tagged.is_none_or(|model| {
+        model.login.is_none_or(|tag| tag == login.provider)
+            && model.source.is_none_or(|source| source == login.source)
+    })
 }
 
-/// The models suggested for `provider`'s new agents on `login`: those tagged
-/// with it or with none.
-pub(crate) fn models_on(provider: &str, login: Option<&str>) -> Vec<LaunchModel> {
+/// The models suggested for `provider`'s new agents on `login`.
+pub(crate) fn models_on(provider: &str, login: Option<Pick>) -> Vec<LaunchModel> {
     let models = models(provider);
     let Some(login) = login else {
         return models;
@@ -340,9 +334,7 @@ pub(crate) fn models_on(provider: &str, login: Option<&str>) -> Vec<LaunchModel>
     with(|options| {
         models
             .into_iter()
-            .filter(|model| {
-                model_login(options, provider, &model.id).is_none_or(|tagged| tagged == login)
-            })
+            .filter(|model| on_login(options, provider, &model.id, login))
             .collect()
     })
 }

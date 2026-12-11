@@ -138,7 +138,12 @@ fn denied_words(value: &str, reason: &str) -> String {
 /// The provider's suggested model on `login` after `current`, or before it;
 /// the provider's default, empty, is first. A typed model leaves the list
 /// where it starts.
-fn cycled_model(provider: &str, login: Option<&str>, current: &str, backwards: bool) -> String {
+fn cycled_model(
+    provider: &str,
+    login: Option<crate::launch_options::Pick>,
+    current: &str,
+    backwards: bool,
+) -> String {
     let models = crate::launch_options::models_on(provider, login);
     let mut choices = vec![""];
     choices.extend(models.iter().map(|model| model.id.as_str()));
@@ -780,13 +785,13 @@ impl Dialog {
     /// The login it runs on: as picked, else the place's default.
     fn login(&self) -> Option<crate::launch_options::LoginChoice> {
         let row = self.login_row();
-        let pick = self.login.clone().or(row.default)?;
+        let pick = self.login.or(row.default)?;
         row.logins.into_iter().find(|login| login.pick == pick)
     }
 
-    /// The login provider whose models the Model list offers.
-    fn model_login(&self) -> Option<String> {
-        self.login().map(|login| login.pick.provider)
+    /// The login whose models the Model list offers.
+    fn model_login(&self) -> Option<crate::launch_options::Pick> {
+        self.login().map(|login| login.pick)
     }
 
     /// Picks the next login on the row, or the one before; denied ones show,
@@ -801,15 +806,14 @@ impl Dialog {
             .and_then(|pick| row.logins.iter().position(|login| login.pick == pick))
             .unwrap_or(0);
         let next = cycled(index, row.logins.len(), backwards);
-        self.login = Some(row.logins[next].pick.clone());
+        self.login = Some(row.logins[next].pick);
         self.keep_models();
     }
 
     /// A suggested model not on the login now goes back to default.
     fn keep_models(&mut self) {
         let models = crate::launch_options::models(&self.provider);
-        let offered =
-            crate::launch_options::models_on(&self.provider, self.model_login().as_deref());
+        let offered = crate::launch_options::models_on(&self.provider, self.model_login());
         for model in [&mut self.model, &mut self.team_model] {
             let suggested = models.iter().any(|known| known.id == *model);
             if suggested && !offered.iter().any(|known| known.id == *model) {
@@ -1293,17 +1297,12 @@ impl Dialog {
                     Input::Login => self.cycle_login(backwards),
                     Input::Model => {
                         let login = self.model_login();
-                        self.model =
-                            cycled_model(&self.provider, login.as_deref(), &self.model, backwards);
+                        self.model = cycled_model(&self.provider, login, &self.model, backwards);
                     }
                     Input::TeamModel => {
                         let login = self.model_login();
-                        self.team_model = cycled_model(
-                            &self.provider,
-                            login.as_deref(),
-                            &self.team_model,
-                            backwards,
-                        );
+                        self.team_model =
+                            cycled_model(&self.provider, login, &self.team_model, backwards);
                     }
                     Input::Effort => {
                         self.effort = cycled(self.effort, self.efforts().len() + 1, backwards);
