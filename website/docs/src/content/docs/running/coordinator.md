@@ -468,7 +468,8 @@ deletes it when it leaves. Edits to `shared.toml` are overwritten.
 A worker's own `config.toml` wins over a shared value. Flipping a switch in a worker's
 Settings writes that worker's config, and the row says "Set here"; **Reset to shared**
 removes it again, and **Override here** copies a shared value into the worker's config.
-To change a value for every worker, edit `coordinator.toml`.
+To change a value for every worker, edit `coordinator.toml`, or flip its switch in the
+Settings of an app paired with the coordinator.
 
 Only keys the Shared column of [Configuration keys](/running/configuration-keys/) marks can be
 shared; paths, sockets, devices, and `[coordinator]` stay each worker's. A key that holds a

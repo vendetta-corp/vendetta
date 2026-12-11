@@ -1245,6 +1245,20 @@ fn serve_connection(
                             control.require_owner("ui_call")?;
                         }
                         let (page, action, args) = vendetta_plugins::ui::worker_action(&params)?;
+                        // The coordinator's own app changes the shared layer: a
+                        // flip goes back for its coordinator to apply, never here.
+                        if peer.plugin().as_deref()
+                            == Some(vendetta_base::settings::edit::COORDINATOR_APP)
+                            && let Some(answer) = vendetta_base::settings::edit::for_coordinator(
+                                &page, &action, &args,
+                            )
+                        {
+                            vendetta_people::people::admin::require_admin("ui_call")?;
+                            control.require_owner_decision("ui_call")?;
+                            return Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Passed(
+                                answer?,
+                            ))?);
+                        }
                         let answer = if page == vendetta_secrets::page::PAGE {
                             // As the caller the secret_* methods find, never the worker.
                             let who = secrets_caller(&mut control, &peer, reporter)

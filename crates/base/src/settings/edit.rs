@@ -329,6 +329,59 @@ pub fn mark(row: &mut Value, layers: &Layers, key: &str) {
     }
 }
 
+/// What a worker answers the coordinator's own app for a settings flip,
+/// instead of applying it: `{shared_set: {key, value}}`, which the
+/// coordinator's relay applies to `[[shared]]` (`apply_shared_set`).
+pub const SHARED_SET: &str = "shared_set";
+
+/// The relayed plugin that is the coordinator's own app on a worker.
+pub const COORDINATOR_APP: &str = "coordinator-app";
+
+/// The setting a switch on page `page` flips, as `(key, value)`: a plugin's
+/// or a workflow's `enabled`. `None` for any other action.
+pub fn flip(page: &str, action: &str, args: &Value) -> Option<(String, bool)> {
+    let section = match page {
+        "plugins" => "plugins",
+        "workflows" => "workflows",
+        _ => return None,
+    };
+    if action != "enable" {
+        return None;
+    }
+    let name = args["name"]
+        .as_str()
+        .filter(|name| parts(name).is_ok_and(|p| p.len() == 1))?;
+    Some((format!("{section}.{name}.enabled"), args["on"].as_bool()?))
+}
+
+/// What a worker does with the coordinator's own app's `action` on `page`:
+/// `Some` answer when the call is about the shared layer (a flip, which it
+/// hands back for the coordinator to apply, or a row action that only a
+/// worker's own Settings take), `None` to run it as any caller's.
+pub fn for_coordinator(page: &str, action: &str, args: &Value) -> Option<Result<Value>> {
+    if action == OVERRIDE_HERE || action == RESET_TO_SHARED {
+        return Some(Err(anyhow::anyhow!(
+            "shared_only: the coordinator's Settings change the shared value itself"
+        )));
+    }
+    let (key, value) = flip(page, action, args)?;
+    Some(Ok(json!({SHARED_SET: {"key": key, "value": value}})))
+}
+
+/// Applies a worker's `{shared_set: {key, value}}` answer to the untargeted
+/// `[[shared]]` of the coordinator's config at `path`; `None` when `answer`
+/// is not one. The coordinator pushes the result on its next pass.
+pub fn apply_shared_set(path: &Path, answer: &Value) -> Option<Result<Value>> {
+    let set = answer.get(SHARED_SET)?;
+    Some((|| {
+        let key = set["key"].as_str().context("shared_set names no key")?;
+        let value = toml::Value::try_from(set["value"].clone())
+            .context("shared_set holds no TOML value")?;
+        write_shared(path, key, Some(&value))?;
+        Ok(json!({"notice": format!("{key} changed for every worker")}))
+    })())
+}
+
 /// Fails unless `value` is a TOML value: what `vendetta coordinator share` takes.
 pub fn value(text: &str) -> Result<toml::Value> {
     match toml::from_str::<toml::Table>(&format!("v = {text}")) {
@@ -416,6 +469,47 @@ mod tests {
         let mut row = json!({"kind": "toggle_row"});
         mark(&mut row, &Layers::default(), "plugins.a.enabled");
         assert!(row.get("source").is_none());
+    }
+
+    #[test]
+    fn the_coordinators_app_hands_flips_back() {
+        let args = json!({"name": "notes", "on": true});
+        let answer = for_coordinator("plugins", "enable", &args)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            answer,
+            json!({"shared_set": {"key": "plugins.notes.enabled", "value": true}})
+        );
+        assert!(
+            for_coordinator("workflows", "enable", &json!({"name": "a.b", "on": true})).is_none()
+        );
+        assert!(for_coordinator("plugins", "remove", &args).is_none());
+        assert!(
+            for_coordinator("plugins", OVERRIDE_HERE, &json!({"key": "x"}))
+                .unwrap()
+                .is_err()
+        );
+        let dir = std::env::temp_dir().join(format!("vendetta-shared-set-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("coordinator.toml");
+        std::fs::write(&path, "# mine\n[coordinator]\nlisten = '127.0.0.1:1'\n").unwrap();
+        let flipped = for_coordinator(
+            "workflows",
+            "enable",
+            &json!({"name": "notes", "on": false}),
+        )
+        .unwrap()
+        .unwrap();
+        apply_shared_set(&path, &flipped).unwrap().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.starts_with("# mine\n")
+                && text.contains("settings.workflows.notes.enabled = false"),
+            "{text}"
+        );
+        assert!(apply_shared_set(&path, &json!({"notice": "x"})).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
