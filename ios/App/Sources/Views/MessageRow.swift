@@ -24,6 +24,11 @@ struct MessageRow: View, Equatable {
     var collapsed: Bool? = nil
     /// The chat's share, in another person's chat: approvals stay the sharer's.
     var shared: WireSharedFrom? = nil
+    /// Its chat is read-only, its worker out of reach: no answers to questions or approvals.
+    var readOnly = false
+
+    /// Whether its question's or approval's buttons show.
+    private var buttons: Bool { !readOnly && message.showsButtons(shared: shared) }
 
     /// The owner's own message; one sent in their place shows as its sender's card.
     var owner: Bool { message.isOwn }
@@ -34,7 +39,7 @@ struct MessageRow: View, Equatable {
         lhs.message == rhs.message && lhs.target == rhs.target && lhs.latest == rhs.latest
             && lhs.running == rhs.running && lhs.lastInRun == rhs.lastInRun
             && (lhs.toggle == nil) == (rhs.toggle == nil) && lhs.thread == rhs.thread && lhs.place == rhs.place
-            && lhs.collapsed == rhs.collapsed && lhs.shared == rhs.shared
+            && lhs.collapsed == rhs.collapsed && lhs.shared == rhs.shared && lhs.readOnly == rhs.readOnly
     }
 
     /// The card a message from someone else draws as, before any by its kind.
@@ -86,18 +91,18 @@ struct MessageRow: View, Equatable {
                 } else if let card = Approvals.card(message) {
                     ApprovalCardView(
                         card: card, message: message, place: place == .none ? .alone : place,
-                        buttons: message.showsButtons(shared: shared))
+                        buttons: buttons)
                 } else if !cardOnly {
                     bubble
                 }
                 if !message.buttons.isEmpty && message.approval == nil && message.secret == nil {
                     if let card = QuestionCard(message: message) {
-                        QuestionCardView(card: card, message: message, reply: reply, buttons: message.showsButtons(shared: shared))
-                    } else {
+                        QuestionCardView(card: card, message: message, reply: reply, buttons: buttons)
+                    } else if !readOnly {
                         ChoiceButtons(message: message)
                     }
                 }
-                if message.replyPrompt {
+                if message.replyPrompt && !readOnly {
                     Button {
                         reply(message)
                     } label: {

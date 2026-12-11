@@ -467,3 +467,183 @@ struct SandboxRuntimeSection: View {
         (cpus, memoryGB, diskGB) = defaults.steps
     }
 }
+
+// MARK: Workers
+
+/// The coordinator's workers, each with its OS, state, and icon; the admin picks an icon.
+struct WorkersView: View {
+    @Environment(AppModel.self) private var model
+    @State private var editing: WireWorkerAddress?
+
+    var body: some View {
+        List {
+            ForEach(model.workers, id: \.id) { worker in
+                let row = WorkerRow(worker: worker, icon: model.workerIcon(worker.id), here: worker.id == model.pairedWorker)
+                if model.listing.admin {
+                    Button { editing = worker } label: { row }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("worker-row-\(worker.name)")
+                        .quietSettingsRow()
+                } else {
+                    row.accessibilityIdentifier("worker-row-\(worker.name)").quietSettingsRow()
+                }
+            }
+            if model.listing.admin {
+                Text("Tap a worker to change its icon. Its chats show it on their rows and headers.")
+                    .peopleNote()
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Quiet.paper)
+        .navigationTitle("Workers")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $editing) { worker in
+            WorkerIconSheet(worker: worker).environment(model)
+        }
+    }
+}
+
+extension WireWorkerAddress: Identifiable {}
+
+/// One worker: its icon, name, OS, and whether the coordinator hears it.
+struct WorkerRow: View {
+    var worker: WireWorkerAddress
+    var icon: String
+    /// The worker this app is paired with.
+    var here = false
+
+    var body: some View {
+        HStack(spacing: Quiet.Metrics.markGap) {
+            RowMark(
+                state: nil, symbol: WorkerGlyph.symbol(icon),
+                picture: WorkerGlyph.symbol(icon) == nil ? .emoji(icon) : nil, size: Quiet.Metrics.markNested)
+            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                Text(worker.name).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(1)
+                Text(MetaLine(Self.os(worker.os), here ? "This app's worker" : nil).text)
+                    .font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.muted).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Text(worker.state == .linked ? "Linked" : "Unreachable")
+                .font(Quiet.Fonts.meta)
+                .foregroundStyle(worker.state == .linked ? Quiet.muted : Quiet.alarm)
+        }
+        .padding(.vertical, Quiet.Metrics.rowPad)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    /// An OS as people name it: `macos` is macOS.
+    static func os(_ os: String?) -> String? {
+        switch os {
+        case nil, "": nil
+        case "macos": "macOS"
+        case "linux": "Linux"
+        case "freebsd": "FreeBSD"
+        case "windows": "Windows"
+        case let os?: os.prefix(1).uppercased() + os.dropFirst()
+        }
+    }
+}
+
+/// Picks a worker's icon: a built-in one, any one emoji, or its OS's default.
+struct WorkerIconSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    var worker: WireWorkerAddress
+    @State private var emoji = ""
+    @State private var saving: String?
+    @State private var refused: String?
+
+    /// What the worker draws with no pick of its own.
+    private var fallback: String { VendettaKit.workerIcon(os: worker.os ?? "", icon: nil) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(VendettaKit.workerIcons(), id: \.self) { icon in
+                        choice(icon, title: WorkerGlyph.title(icon), glyph: icon)
+                    }
+                } footer: {
+                    if let refused {
+                        Text(refused).foregroundStyle(Quiet.alarm).accessibilityIdentifier("worker-icon-refused")
+                    }
+                }
+                Section {
+                    HStack {
+                        TextField("One emoji", text: $emoji)
+                            .accessibilityIdentifier("worker-icon-emoji")
+                        Button("Use") { save(emoji.trimmingCharacters(in: .whitespaces)) }
+                            .disabled(!emojiValid || saving != nil)
+                            .accessibilityIdentifier("worker-icon-emoji-use")
+                    }
+                } header: {
+                    Text("Emoji")
+                } footer: {
+                    if !emoji.isEmpty && !emojiValid {
+                        Text("Type a single emoji.").foregroundStyle(Quiet.alarm).accessibilityIdentifier("worker-icon-emoji-problem")
+                    }
+                }
+                if worker.icon != nil {
+                    Section {
+                        choice(nil, title: "Default for \(WorkerRow.os(worker.os) ?? "its OS")", glyph: fallback)
+                    }
+                }
+            }
+            .navigationTitle(worker.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+            .onChange(of: emoji) { refused = nil }
+        }
+    }
+
+    private var emojiValid: Bool {
+        let text = emoji.trimmingCharacters(in: .whitespaces)
+        // Built-in names go through their own rows.
+        return !text.isEmpty && WorkerGlyph.symbol(text) == nil && VendettaKit.workerIconValid(icon: text)
+    }
+
+    /// A row picking `icon`; nil, the default.
+    private func choice(_ icon: String?, title: String, glyph: String) -> some View {
+        let current = worker.icon == icon || (icon == nil && worker.icon == nil)
+        return Button {
+            save(icon)
+        } label: {
+            HStack(spacing: 12) {
+                WorkerGlyph(icon: glyph, size: 17).frame(width: 24).foregroundStyle(Quiet.ink2)
+                Text(title).foregroundStyle(Quiet.ink)
+                Spacer()
+                if saving == (icon ?? "") {
+                    ProgressView()
+                } else if current {
+                    Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(saving != nil)
+        .accessibilityIdentifier("worker-icon-\(icon ?? "default")")
+    }
+
+    private func save(_ icon: String?) {
+        guard saving == nil else { return }
+        if icon == worker.icon { return dismiss() }
+        saving = icon ?? ""
+        refused = nil
+        Task {
+            let problem = await model.setWorkerIcon(worker.id, icon: icon)
+            saving = nil
+            if let problem {
+                Haptics.error()
+                refused = problem
+            } else {
+                Haptics.select()
+                dismiss()
+            }
+        }
+    }
+}

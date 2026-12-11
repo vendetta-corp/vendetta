@@ -76,10 +76,20 @@ struct UITestScenario {
 ///   vendetta://mock-fleet/up     it answers again
 ///   vendetta://mock-fleet/vm-down  it no longer hears worker vm: a `workers` event says so
 ///   vendetta://mock-fleet/vm-up    it hears vm again
+///   MUX_FLEET_WORKER=1      the paired server is worker desk itself (`self_worker`): its list has
+///                           no endpoints, and vm's chats are read-only there
+///   MUX_FLEET_ICON_REFUSE=REASON  `workers set_icon` is refused (admin_only, coordinator_unreachable)
+/// `workers set_icon` sets a worker's icon, and a `workers` event says so.
 enum MockFleet {
-    static let worker: JSON = ["id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.mock.invalid/v1", "state": "linked"]
+    static let worker: JSON = ["id": "00112233aabbccdd", "name": "desk", "os": "linux", "url": "wss://desk.mock.invalid/v1", "state": "linked"]
 
-    nonisolated(unsafe) static var on = ProcessInfo.processInfo.environment["MUX_FLEET"] == "1"
+    /// The paired server is worker desk, not the coordinator.
+    nonisolated(unsafe) static var pairedWorker = ProcessInfo.processInfo.environment["MUX_FLEET_WORKER"] == "1"
+    nonisolated(unsafe) static var on = ProcessInfo.processInfo.environment["MUX_FLEET"] == "1" || pairedWorker
+    /// The owner's icons, by worker id.
+    nonisolated(unsafe) static var icons: [String: String] = [:]
+    /// Why `workers set_icon` is refused, if it is.
+    nonisolated(unsafe) static var iconRefusal = ProcessInfo.processInfo.environment["MUX_FLEET_ICON_REFUSE"]
     nonisolated(unsafe) static var down = false
     /// The coordinator's sockets, to close when it goes down. Sockets connect off the main
     /// thread while tests take the coordinator down on it: the list is only touched under `lock`
@@ -108,21 +118,62 @@ enum MockFleet {
     }
 
     /// The coordinator's other worker, which serves only once desk fails.
-    static let other: JSON = ["id": "8899aabbccddeeff", "name": "vm", "url": "wss://vm.mock.invalid/v1", "state": "linked"]
+    static let other: JSON = ["id": "8899aabbccddeeff", "name": "vm", "os": "macos", "url": "wss://vm.mock.invalid/v1", "state": "linked"]
     /// Whether the coordinator hears vm.
     nonisolated(unsafe) static var vmLinked = true
 
     /// Every worker, as the coordinator lists them.
     static var workers: JSON {
-        var vm = other
-        if case .object(var object) = vm { object["state"] = .string(vmLinked ? "linked" : "unreachable"); vm = .object(object) }
-        return [worker, vm]
+        .array([worker, other].compactMap { worker in
+            guard case .object(var object) = worker, let id = object["id"]?.string else { return nil }
+            if id == other["id"].string { object["state"] = .string(vmLinked ? "linked" : "unreachable") }
+            if let icon = icons[id] { object["icon"] = .string(icon) }
+            // A worker's list names no endpoints.
+            if pairedWorker { object["url"] = nil }
+            return .object(object)
+        })
     }
 
     /// The coordinator hears vm, or no longer does, and says so on its open sockets.
     static func setVmLinked(_ value: Bool) {
         vmLinked = value
+        toldWorkers()
+    }
+
+    /// The workers list again, on every open socket, as a `workers` event.
+    static func toldWorkers() {
         for socket in open { socket.push(["type": "workers", "workers": workers]) }
+    }
+
+    /// Answers `workers set_icon`; false for any other frame.
+    static func handle(_ frame: JSON, _ socket: MockSocket) -> Bool {
+        guard on, frame["type"] == "workers" else { return false }
+        var reply: [String: JSON] = ["type": "workers_result", "request": frame["request"]]
+        let args = frame["args"]
+        let id = args["id"].string ?? ""
+        let icon = args["icon"].string
+        if frame["action"] != "set_icon" {
+            reply["ok"] = false
+            reply["message"] = "Unsupported workers action"
+        } else if let reason = iconRefusal {
+            reply["ok"] = false
+            reply["reason"] = .string(reason)
+            reply["message"] = reason == "admin_only" ? "Only the admin's devices can do this." : "the coordinator's link is down"
+        } else if ![worker, other].contains(where: { $0["id"].string == id }) {
+            reply["ok"] = false
+            reply["message"] = "No such worker"
+        } else if let icon, !workerIconValid(icon: icon) {
+            reply["ok"] = false
+            reply["message"] = "An icon is one of the built-in icons or one emoji"
+        } else {
+            icons[id] = icon
+            reply["ok"] = true
+            socket.push(.object(reply))
+            toldWorkers()
+            return true
+        }
+        socket.push(.object(reply))
+        return true
     }
 
     /// The worker a chat's agent runs on, through the coordinator: desk's, but for a few on vm.
@@ -141,6 +192,7 @@ enum MockFleet {
         switch frame["type"].string {
         case "welcome", "snapshot":
             if !direct && ProcessInfo.processInfo.environment["MUX_FLEET_UNLISTED"] != "1" { fields["workers"] = workers }
+            if pairedWorker { fields["self_worker"] = worker["id"] }
             if let topics = fields["topics"]?.array { fields["topics"] = .array(topics.map { named($0, direct: direct) }) }
         case "topic":
             if let topic = fields["topic"] { fields["topic"] = named(topic, direct: direct) }
@@ -769,6 +821,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
 
     private func handle(_ frame: JSON) {
         if MockHosts.handle(frame, self) { return }
+        if MockFleet.handle(frame, self) { return }
         if MockSharing.shared.handle(frame, self) { return }
         if handleDiffUi(frame) { return }
         if handleForgesUi(frame) { return }

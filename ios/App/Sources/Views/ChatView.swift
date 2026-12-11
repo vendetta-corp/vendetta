@@ -230,7 +230,8 @@ struct ChatView: View {
                     } else if messages.isEmpty, let away, !model.hasOlder(topic) {
                         ContentUnavailableView(
                             "\(away.name) can't be reached", systemImage: "server.rack",
-                            description: Text(model.unreachableDirect ? "Its messages show once the coordinator is back." : "Its messages show once it links again."))
+                            description: model.pairedWorker != nil ? nil
+                                : Text(model.unreachableDirect ? "Its messages show once the coordinator is back." : "Its messages show once it links again."))
                             .padding(.top, 80)
                     } else if messages.isEmpty {
                         ContentUnavailableView(
@@ -407,7 +408,8 @@ struct ChatView: View {
                     if let info, info.state == .approval {
                         ChatApprovalBanner(
                             info: info,
-                            answerable: messages.contains { $0.approval != nil && $0.approval?.decision == nil && $0.showsButtons(shared: info.shared) })
+                            answerable: model.unreachableWorker(info) == nil
+                                && messages.contains { $0.approval != nil && $0.approval?.decision == nil && $0.showsButtons(shared: info.shared) })
                     }
                     if let topic, let pins = info?.pins, !pins.isEmpty {
                         PinnedPagesBar(
@@ -486,7 +488,7 @@ struct ChatView: View {
                         // Its conversation can't continue: said before anything is written.
                         EndedComposerNote(note: ended) { confirmDelete = true }
                     } else if let away {
-                        UnreachableComposerNote(note: workerUnreachableNote(name: away.name, direct: model.unreachableDirect))
+                        UnreachableComposerNote(note: model.unreachableNote(away.name))
                     } else if let note = info?.access.composerNote {
                         // A Viewer, or a sharer who cannot be reached: nothing to send.
                         SharedComposerNote(note: note)
@@ -667,7 +669,8 @@ struct ChatView: View {
             latest: latest, running: info?.state == .running,
             lastInRun: last, reply: { replyTo = $0 }, open: { reading = $0 },
             toggle: { toggleCollapsed(message.id, proxy) }, thread: thread, place: place,
-            collapsed: model.isCollapsed(message.id), shared: info?.shared
+            collapsed: model.isCollapsed(message.id), shared: info?.shared,
+            readOnly: model.unreachableWorker(info) != nil
         )
         .equatable()
         .padding(.top, first ? 8 : 0)
@@ -722,20 +725,22 @@ struct ChatMenu: View {
     var body: some View {
         Menu {
             let access = info?.access ?? ChatAccess(nil)
+            // Its worker out of reach: read-only, its menu keeps what reads it, and the owner's mute and read marker.
+            let away = model.unreachableWorker(info) != nil
             // Always first in an agent's chat, so it never moves; only a running turn can end.
-            if let topic, access.drives, !model.simple {
+            if let topic, access.drives, !model.simple, !away {
                 Button { Task { await model.interrupt(topic: topic) } } label: {
                     Label("Interrupt", systemImage: "hand.raised")
                 }
                 .disabled(!running || model.interrupting.contains(topic))
             }
-            if model.voiceModeOn && access.drives && !model.simple {
+            if model.voiceModeOn && access.drives && !model.simple && !away {
                 Button { model.startVoiceMode(topic: topic) } label: {
                     Label("Voice Mode", systemImage: "waveform")
                 }
             }
-            if !model.simple {
-                QuickActions(topic: model.unreachableWorker(info) == nil ? topic : nil, state: info?.state ?? .unknown)
+            if !model.simple && !away {
+                QuickActions(topic: topic, state: info?.state ?? .unknown)
             }
             Button { photos = true } label: { Label("Photos and Videos", systemImage: "photo.on.rectangle") }
             if !model.simple {
@@ -762,9 +767,18 @@ struct ChatMenu: View {
                 }
                 .disabled(model.muting.contains(topic))
                 .accessibilityIdentifier(muted ? "chat-unmute" : "chat-mute")
-                PluginMenuItems(topic: topic, live: (info?.state ?? .unknown) != .exited)
+                if away {
+                    if model.hasUnread(chats: [topic]) {
+                        Button { model.markRead(chats: [topic]) } label: {
+                            Label(ChatAction.read.title, systemImage: ChatAction.read.symbol)
+                        }
+                        .accessibilityIdentifier("chat-read")
+                    }
+                } else {
+                    PluginMenuItems(topic: topic, live: (info?.state ?? .unknown) != .exited)
+                }
             }
-            if let topic, access.manages {
+            if let topic, access.manages, !away {
                 // Auto-delete never removes the Master, so it is never kept.
                 if let info, !info.master, !model.simple {
                     Button { Task { await model.setKept(topic: topic, !info.kept) } } label: {
@@ -914,6 +928,8 @@ struct ChatTitle: View {
                     Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
                 }
                 if let info {
+                    // Its worker at a glance; a long press names it.
+                    if let worker = model.iconWorker(of: info) { WorkerIcon(worker: worker, size: 13) }
                     // A member's manager goes on the line below, where it has room.
                     if info.manager && (managerInline || typeSize.isAccessibilitySize) { ManagerLink(topic: info, part: .manager) }
                     if typeSize.isAccessibilitySize { ManagerLink(topic: info, part: .member) }
@@ -926,10 +942,12 @@ struct ChatTitle: View {
                     SandboxMark(sandbox: info.sandbox, name: false, state: typeSize.isAccessibilitySize)
                     // Accessibility sizes have no line below: the place goes here.
                     if typeSize.isAccessibilitySize, model.unreachableWorker(info) == nil, let place = model.place(of: info) {
-                        PlaceMark(place: place)
+                        PlaceMark(place: place, symbol: place.sandbox)
                     }
                     // Its state, Unreachable, shows on the line below.
-                    if let away = model.unreachableWorker(info) { WorkerMark(name: away.name, unreachable: true, state: typeSize.isAccessibilitySize) }
+                    if let away = model.unreachableWorker(info) {
+                        WorkerMark(name: away.name, unreachable: true, state: typeSize.isAccessibilitySize, symbol: false)
+                    }
                     // Beside the name only at accessibility sizes, which have no line below.
                     if typeSize.isAccessibilitySize { SharedMark(shared: info.shared) }
                 }

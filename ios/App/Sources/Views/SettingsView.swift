@@ -84,9 +84,24 @@ struct SettingsView: View {
             .quietSettingsRow()
             note("Pages and apps you put on the Home Screen, which the Vendetta widget opens.")
 
-            // The admin's fleet: hosts its workers make as VMs.
-            if model.listing.admin && !model.simple {
+            // The coordinator's workers, and the admin's hosts its workers make as VMs.
+            let hosts = model.listing.admin && !model.simple
+            if hosts || !model.workers.isEmpty {
                 SectionLabel(title: "Fleet").quietSettingsRow(separator: false)
+            }
+            if !model.workers.isEmpty {
+                NavigationLink(value: Route.workers) {
+                    HStack(spacing: 8) {
+                        SettingsLabel("Workers", symbol: "desktopcomputer", color: .teal)
+                        Spacer(minLength: 0)
+                        Text("\(model.workers.count)").font(Quiet.Fonts.figure).foregroundStyle(Quiet.muted)
+                    }
+                }
+                .accessibilityIdentifier("settings-workers")
+                .quietSettingsRow()
+                note(model.listing.admin ? "The computers your agents run on, and the icon each one's chats show." : "The computers your agents run on.")
+            }
+            if hosts {
                 NavigationLink(value: Route.hosts) {
                     HStack(spacing: 8) {
                         SettingsLabel("Hosts", symbol: "server.rack", color: .indigo)

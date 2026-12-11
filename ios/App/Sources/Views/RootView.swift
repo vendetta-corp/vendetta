@@ -250,6 +250,7 @@ struct RouteDestination: View {
         case .projectSharing(let owner, let name): ProjectSharingView(owner: owner, name: name)
         case .connections: ConnectionsView()
         case .hosts: HostsView()
+        case .workers: WorkersView()
         case .madeHost(let at, let name): MadeHostView(at: at, name: name)
         case .homePins: HomePinsView()
         case .providerItems(let plugin, let page, let node): ProviderItemsScreen(plugin: plugin, page: page, node: node)

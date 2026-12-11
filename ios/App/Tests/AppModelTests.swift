@@ -2695,6 +2695,87 @@ extension AppModelTests {
         XCTAssertEqual(Set(model.state.tree().sections.flatMap { model.workerNames($0.topics) }), ["desk", "vm"])
     }
 
+    /// Paired with worker desk (`self_worker`), the app never moves to another worker, even
+    /// while desk is down, and vm's chats stay listed but read-only: no send, no answer.
+    func testAWorkersPairingNeverFallsBackAndReadsOtherWorkersChatsReadOnly() async throws {
+        MockFleet.pairedWorker = true
+        addTeardownBlock { @MainActor in
+            MockFleet.pairedWorker = false
+            UserDefaults.standard.removeObject(forKey: AppModel.endpointsKey)
+            UserDefaults.standard.removeObject(forKey: AppModel.workersKey)
+        }
+        let model = await fleetModel()
+        let paired = await wait { model.pairedWorker == "00112233aabbccdd" }
+        XCTAssertTrue(paired)
+        let running = try XCTUnwrap(model.state.topics["t-running"])
+        XCTAssertEqual(model.unreachableWorker(running)?.name, "vm")
+        XCTAssertNil(model.unreachableWorker(model.state.topics["t-thinking"]), "desk's own chats take input")
+        XCTAssertEqual(model.unreachableNote("vm"), "vm can't be reached from here, so this chat is read-only.")
+        XCTAssertEqual(model.iconWorker(of: running)?.name, "vm")
+        XCTAssertEqual(model.workerIcon("8899aabbccddeeff"), "apple")
+        XCTAssertEqual(model.workerIcon("00112233aabbccdd"), "linux")
+
+        let before = model.state.messages["t-running"]?.count ?? 0
+        model.send(text: "Not from here", topic: "t-running")
+        XCTAssertEqual(model.state.messages["t-running"]?.count ?? 0, before)
+        XCTAssertEqual(model.toast?.text, "vm can't be reached from here, so this chat is read-only.")
+        model.toast = nil
+        let message = Message(id: "m-ask", topic: "t-running", from: .agent, ts: 1, kind: .text, text: "Which?")
+        model.press(Choice(text: "Yes", data: "y"), on: message)
+        XCTAssertEqual(model.toast?.isError, true, "an answer in a read-only chat is refused here")
+
+        // Desk goes down: the app waits for it, never moving to another worker.
+        MockFleet.setDown(true)
+        let offline = await wait { !model.isOnline }
+        XCTAssertTrue(offline)
+        try await Task.sleep(nanoseconds: 2_500_000_000)
+        XCTAssertNil(model.direct)
+        MockFleet.setDown(false)
+        let back = await wait { model.isOnline && model.direct == nil }
+        XCTAssertTrue(back)
+        XCTAssertEqual(model.pairedWorker, "00112233aabbccdd")
+    }
+
+    /// Each worker's icon is its OS's until the admin picks one; `workers set_icon` sets it,
+    /// a `workers` event shows it, and a refusal says why plainly.
+    func testAWorkersIconFollowsTheListAndTheAdminSetsIt() async throws {
+        addTeardownBlock { @MainActor in
+            MockFleet.icons = [:]
+            MockFleet.iconRefusal = nil
+            UserDefaults.standard.removeObject(forKey: AppModel.workersKey)
+        }
+        let model = await fleetModel()
+        let listed = await wait { model.workers.count == 2 }
+        XCTAssertTrue(listed)
+        XCTAssertEqual(model.workerIcon("00112233aabbccdd"), "linux")
+        XCTAssertEqual(model.workerIcon("8899aabbccddeeff"), "apple")
+        XCTAssertEqual(model.workerIcon("unknown"), "linux")
+
+        let crab = await model.setWorkerIcon("00112233aabbccdd", icon: "🦀")
+        XCTAssertNil(crab)
+        let shown = await wait { model.workerIcon("00112233aabbccdd") == "🦀" }
+        XCTAssertTrue(shown)
+        let cloud = await model.setWorkerIcon("8899aabbccddeeff", icon: "cloud")
+        XCTAssertNil(cloud)
+        let clouded = await wait { model.workerIcon("8899aabbccddeeff") == "cloud" }
+        XCTAssertTrue(clouded)
+        // Back to its OS's.
+        let reset = await model.setWorkerIcon("00112233aabbccdd", icon: nil)
+        XCTAssertNil(reset)
+        let linux = await wait { model.workerIcon("00112233aabbccdd") == "linux" }
+        XCTAssertTrue(linux)
+
+        let word = await model.setWorkerIcon("00112233aabbccdd", icon: "rocket")
+        XCTAssertEqual(word, "Pick one of the icons or a single emoji.")
+        MockFleet.iconRefusal = "coordinator_unreachable"
+        let down = await model.setWorkerIcon("00112233aabbccdd", icon: "server")
+        XCTAssertEqual(down, "The coordinator can't be reached, so icons can't change until it is back.")
+        MockFleet.iconRefusal = "admin_only"
+        let notAdmin = await model.setWorkerIcon("00112233aabbccdd", icon: "server")
+        XCTAssertEqual(notAdmin, "Only the admin's devices can do this.")
+        XCTAssertEqual(model.workerIcon("00112233aabbccdd"), "linux")
+    }
+
     /// With the coordinator up, a `workers` event that says it no longer hears vm puts vm's
     /// chats out of reach the same way, the note saying vm isn't linked; linked again, back.
     func testAWorkerTheCoordinatorNoLongerHearsIsOutOfReach() async throws {
