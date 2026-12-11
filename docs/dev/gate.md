@@ -42,6 +42,12 @@ promise). A sleep in a loop that checks a condition each step (a `while`, or one
 returns) is polling, and fine. A wait the test needs, such as a window in which nothing may happen,
 carries `sleep-ok: WHY` on its line or the line above.
 
+Each `run.py --run` is kept in `~/.local/state/vendetta-tests/runs.jsonl`
+(`tests/fixtures/trend.py`). After a Deploy round, run.py prints `slower:` lines for what is 20% or
+more over the median of the last five rounds, past a floor for noise: the deploy tier and its
+checks, the gate's Rust tests as the round's whole run timed them, and the members' gates since
+the last round by kind of check. `run.py --trend` prints the last round's again.
+
 Never in the gate: the `itest` build, python tests that start a worker, web e2e, website
 builds, iOS builds, Podman, VMs. They are `tier = "deploy"`, which Deploy runs once a round
 (`run.py --tier deploy`) with the gate's checks over the whole workspace.

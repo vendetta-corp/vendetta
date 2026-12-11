@@ -120,7 +120,7 @@ note = "No new fixed sleep in test code (`sleep-ok: WHY` allows one); reads the 
 
 [[test]]
 run = "python3 tests/gate_guards.py"
-paths = ["tests/gate_guards.py", "tests/sleeps.py", "tests/run.py", "tests/rust-tests", "tests/fixtures/gate_budget.py", "scripts/build-speed/gate_slow_tests.py", ".config/nextest.toml"]
+paths = ["tests/gate_guards.py", "tests/sleeps.py", "tests/run.py", "tests/rust-tests", "tests/fixtures/gate_budget.py", "tests/fixtures/trend.py", "scripts/build-speed/gate_slow_tests.py", ".config/nextest.toml"]
 note = "The gate's guards: test and check budgets, the sleep lint, Deploy's trend report. Builds nothing."
 
 [[test]]

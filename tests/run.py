@@ -9,6 +9,7 @@
     python3 tests/run.py --tier nightly     every mapped check (--all)
     python3 tests/run.py ... --run          run them through tests/slot, which shares build slots between checkouts
     python3 tests/run.py --check            the map covers every test and its globs match files
+    python3 tests/run.py --trend            the last Deploy round against the rounds before it
 
 Each map entry has a `tier`: `gate` (the default), `deploy`, or `nightly`. Paths select from the
 gate, or with `--tier deploy` from the gate and deploy tiers; `--tier nightly` adds every tier.
@@ -41,6 +42,11 @@ entry with `exclusive = true` alone), the longest expected first by the timings 
 cargo checks wait for every build. A test's output prints when it ends. It goes on past
 failures; then it runs each failed check once more, alone: one that passes is reported as a flake
 (add it to `[quarantine]` with its issue), one that fails again fails the run.
+
+The gate's budgets (docs/dev/gate.md): a light check over 20 s, or its entry's `budget`, runs again
+alone and fails the run if over there too; tests/rust-tests --gate fails on a Rust test of 2 s or
+more. Each run is kept for the trend (tests/fixtures/trend.py); a whole Deploy round ends with
+`slower:` lines for what grew 20% or more over the median of recent rounds.
 """
 
 import argparse
@@ -51,6 +57,7 @@ import os
 import re
 import shutil
 import shlex
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -61,7 +68,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fixtures import reaper
+from fixtures import gate_budget, reaper, trend
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP = ROOT / 'tests/map.toml'
@@ -569,9 +576,12 @@ def main():
                         help='checks run at once (1: one by one, output as it comes)')
     parser.add_argument('--record-impact', action='store_true',
                         help='the web e2e records what each spec ran into web/e2e/impact.jsonl')
+    parser.add_argument('--trend', action='store_true', help='the last Deploy round against the rounds before it')
     parser.add_argument('paths', nargs='*')
     args = parser.parse_args()
     config = load()
+    if args.trend:
+        return print_trend()
     if args.record_impact:
         # Recording rewrites a tracked file: only when asked.
         for entry in config['test']:
@@ -660,6 +670,7 @@ def main():
     failed = []
     over_budget = []
     timings = []
+    began = time.time()
     sweep()
     order_tests(selected, config)
     done = {}  # before name -> passed
@@ -774,6 +785,7 @@ def main():
         print(f'failed: {command}')
     if over:
         print(over_budget_message(over))
+    keep_run(tier, not paths, timings, failed, began)
     return 1 if failed else 0
 
 
@@ -800,6 +812,48 @@ def without_missing(selected):
         else:
             kept.append((entry, why))
     return kept
+
+
+def keep_run(tier, whole, timings, failed, began):
+    """Keeps this run for the trend (tests/fixtures/trend.py); after a whole Deploy round, prints
+    what grew 20% or more over the median of the rounds before."""
+    checks = {}
+    for timing in timings:
+        if timing['code'] == 0 and timing['command'] not in failed:
+            checks[timing['command']] = round(max(timing['seconds'], checks.get(timing['command'], 0.0)), 1)
+    current = {'when': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'checkout': ROOT.name,
+               'branch': git('rev-parse', '--abbrev-ref', 'HEAD')[0], 'commit': git('rev-parse', 'HEAD')[0],
+               'tier': tier, 'whole': whole, 'checks': checks,
+               'load': round(statistics.mean([timing['load'] for timing in timings]), 1) if timings else 0.0}
+    junit = gate_budget.junit('whole') if whole and 'tests/rust-tests' in checks else None
+    if junit and junit.exists() and junit.stat().st_mtime >= began:
+        slow = {f'{binary} {test}' for binary, test in trend.slow_list(ROOT / '.config/nextest.toml')}
+        try:
+            current['gate_tests'] = {name: round(seconds, 2) for name, seconds in trend.junit_times(junit).items()
+                                     if name not in slow}
+        except Exception as error:  # a damaged report leaves the round without test times
+            print(f'(the round\'s test times were not read: {error})', file=sys.stderr)
+    runs = trend.load()
+    if tier == 'deploy' and whole:
+        print('\nTrend:')
+        for line in trend.report(current, runs):
+            print(line)
+    try:
+        trend.record(current)
+    except OSError as error:
+        print(f'(run not kept for the trend: {error})', file=sys.stderr)
+
+
+def print_trend():
+    runs = trend.load()
+    last = max((i for i, run in enumerate(runs) if run.get('tier') == 'deploy' and run.get('whole')), default=None)
+    if last is None:
+        print(f'trend: no Deploy round recorded in {trend.runs_file()}')
+        return 0
+    print(f'Trend of the Deploy round of {runs[last]["when"]} ({runs[last]["commit"][:10]}):')
+    for line in trend.report(runs[last], runs[:last]):
+        print(line)
+    return 0
 
 
 def budget(entry):

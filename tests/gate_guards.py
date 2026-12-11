@@ -8,6 +8,7 @@ checks run in temporary repositories, with stand-in tests and timings.
 Run: python3 tests/gate_guards.py
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -20,6 +21,7 @@ sys.path.insert(0, str(ROOT / 'tests/fixtures'))
 
 import gate_budget  # noqa: E402
 import sleeps  # noqa: E402
+import trend  # noqa: E402
 
 FAILED = []
 
@@ -121,9 +123,79 @@ def budget_cases():
     check('the check budget failure says how to move it to Deploy', 'tier = "deploy"' in text and '31.0 s of 20 s' in text, text)
 
 
+def trend_cases():
+    def round_(when, checks, tests, load=20.0):
+        return {'when': when, 'tier': 'deploy', 'whole': True, 'checks': checks, 'gate_tests': tests, 'load': load,
+                'commit': 'c' * 40}
+
+    def gate(when, seconds):
+        return {'when': when, 'tier': 'gate', 'whole': False, 'checks': {
+            f'tests/rust-tests --gate -p p{when}': seconds, 'python3 tests/agents_docs.py': 0.6}}
+
+    runs = []
+    for day in range(1, 6):
+        runs.append(gate(f'2026-12-0{day}T01:00:00Z', 20.0))
+        runs.append(round_(f'2026-12-0{day}T02:00:00Z', {'python3 tests/a.py': 100.0, 'python3 tests/b.py': 10.0},
+                           {'vendetta-x t::fast': 0.2, 'vendetta-x t::grows': 1.0}))
+    runs.append(gate('2026-12-06T01:00:00Z', 30.0))
+    current = round_('2026-12-06T02:00:00Z', {'python3 tests/a.py': 130.0, 'python3 tests/b.py': 10.5},
+                     {'vendetta-x t::fast': 0.25, 'vendetta-x t::grows': 1.6, 'vendetta-x t::new': 3.0})
+    lines = trend.report(current, runs)
+    text = '\n'.join(lines)
+    check('the round names the deploy check that grew, not one within noise',
+          'slower: deploy check python3 tests/a.py 130 s vs 100 s (+30%)' in text and 'tests/b.py' not in text, text)
+    check('the deploy tier over the checks both ran', 'slower: the deploy tier, 2.3 min vs a median 1.8 min' in text, text)
+    check('the gate test that grew, not one within the floor',
+          'slower: gate test vendetta-x t::grows 1.6 s vs 1.0 s (+60%)' in text and 't::fast' not in text, text)
+    check("members' gates since the last round by kind of check",
+          'slower: gate check tests/rust-tests --gate 30.0 s vs 20.0 s' in text and 'agents_docs' not in text, text)
+    steady = round_('2026-12-06T02:00:00Z', {'python3 tests/a.py': 104.0}, {'vendetta-x t::grows': 1.1})
+    check('a steady round says so', trend.report(steady, runs[:-1])[0].startswith('trend: no check 20% slower'))
+    check('too few rounds say so', trend.report(current, runs[:4])[0].startswith('trend: 2 earlier Deploy rounds'))
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / 'runs.jsonl'
+        keep = trend.KEEP
+        trend.KEEP = 3
+        try:
+            for i in range(60):
+                trend.record({'when': str(i)}, path)
+        finally:
+            trend.KEEP = keep
+        kept = trend.load(path)
+        check('the runs file keeps the last runs', len(kept) <= 53 and kept[-1]['when'] == '59', len(kept))
+
+        # run.py keeps each run, and after a whole Deploy round prints the trend.
+        import contextlib
+        import io
+        import run
+        os.environ['VENDETTA_RUNS'] = str(path)
+        path.write_text(''.join(json.dumps(r) + '\n' for r in runs))
+        out = io.StringIO()
+        timings = [{'command': 'python3 tests/a.py', 'seconds': 130.0, 'code': 0, 'load': 20.0},
+                   {'command': 'python3 tests/b.py', 'seconds': 99.0, 'code': 1, 'load': 20.0}]
+        with contextlib.redirect_stdout(out):
+            run.keep_run('deploy', True, timings, ['python3 tests/b.py'], 0)
+        last = trend.load(path)[-1]
+        check('run.py prints the trend after a Deploy round', out.getvalue().startswith('\nTrend:\n') and 'slower: deploy check python3 tests/a.py' in out.getvalue(),
+              out.getvalue())
+        check('it keeps the round with its passing checks only',
+              last['tier'] == 'deploy' and last['whole'] and last['checks'] == {'python3 tests/a.py': 130.0}, last)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            run.keep_run('gate', False, timings[:1], [], 0)
+        check('a gate run is kept quietly', out.getvalue() == '' and trend.load(path)[-1]['tier'] == 'gate', out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            run.print_trend()
+        check('--trend prints the last round again', 'slower: deploy check python3 tests/a.py' in printed.getvalue(),
+              printed.getvalue())
+        del os.environ['VENDETTA_RUNS']
+
+
 def main():
     sleeps_cases()
     budget_cases()
+    trend_cases()
     print(f'\n{len(FAILED)} failed' if FAILED else '\ngate_guards: all passed')
     return 1 if FAILED else 0
 
