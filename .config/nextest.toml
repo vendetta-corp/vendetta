@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 79 slow tests to Deploy, which runs every test.
+# leaves these 81 slow tests to Deploy, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
@@ -24,6 +24,8 @@ default-filter = """not (
   (binary_id(=vendetta-app) & test(=media_store::tests::removes_the_oldest_and_reports_them_gone)) |
   (binary_id(=vendetta-app) & test(=narration::tests::pieces_are_read_while_the_rewrite_is_still_writing)) |
   (binary_id(=vendetta-app) & test(=narration::tests::until_the_rewrite_ends_it_is_expected_to_run_as_long_as_the_prose)) |
+  (binary_id(=vendetta-chat-router) & test(=router::tests::personal::personal_progress_is_not_capped_and_errors_replace_the_old_projection)) |
+  (binary_id(=vendetta-chat-router) & test(=router::tests::wizard::auto_session_voice_and_reply_media_wait_for_yes_and_exact_target)) |
   (binary_id(=vendetta-chat-router) & test(=router::tests::wizard::session_wizard_full_receipt_history_remains_usable_and_evicted_replies_fail_closed)) |
   (binary_id(=vendetta-claude-proxy) & test(=token::tests::a_refresh_that_left_the_token_runs_again)) |
   (binary_id(=vendetta-discord) & test(=discord::tests::channels::nonprivate_or_malformed_permissions_fail_closed_on_every_channel_boundary)) |
