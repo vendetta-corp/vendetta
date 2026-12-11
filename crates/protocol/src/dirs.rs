@@ -49,23 +49,39 @@ mod isolated {
         })
     }
 
-    /// This process's root: `$TMPDIR/vendetta-unit-UID/PID`, made private once.
+    /// This process's root: `$TMPDIR/vendetta-unit-UID/PID`, made private once
+    /// and removed as the process exits. One left by an earlier process of
+    /// this pid, as a killed one leaves it, is removed first: a test never
+    /// starts on another's state.
     fn root() -> &'static PathBuf {
         static ROOT: OnceLock<PathBuf> = OnceLock::new();
+        extern "C" fn remove() {
+            if let Some(root) = ROOT.get() {
+                let _ = std::fs::remove_dir_all(root);
+            }
+        }
         ROOT.get_or_init(|| {
             // SAFETY: getuid takes no arguments and cannot fail.
             let uid = unsafe { libc::getuid() };
             let root = std::env::temp_dir()
                 .join(format!("vendetta-unit-{uid}"))
                 .join(std::process::id().to_string());
-            for folder in ["home", "state", "config", "runtime", "data"] {
-                let _ = std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(root.join(folder));
-            }
+            prepare(&root);
+            // SAFETY: `remove` is a plain function that runs once at exit.
+            unsafe { libc::atexit(remove) };
             root
         })
+    }
+
+    /// Makes `root`'s folders afresh, empty and private.
+    pub(super) fn prepare(root: &std::path::Path) {
+        let _ = std::fs::remove_dir_all(root);
+        for folder in ["home", "state", "config", "runtime", "data"] {
+            let _ = std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(root.join(folder));
+        }
     }
 
     pub(super) fn var_os(name: &str) -> Option<OsString> {
@@ -86,6 +102,20 @@ mod isolated {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_test_process_starts_on_empty_folders_whatever_an_earlier_one_of_its_pid_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("4242");
+        let left = root.join("state/vendetta/history");
+        std::fs::create_dir_all(&left).unwrap();
+        std::fs::write(left.join("fixture.json"), "[]").unwrap();
+        isolated::prepare(&root);
+        assert!(!root.join("state/vendetta").exists());
+        for folder in ["home", "state", "config", "runtime", "data"] {
+            assert!(root.join(folder).is_dir(), "{folder}");
+        }
+    }
 
     #[test]
     fn a_test_never_reaches_the_users_folders() {
