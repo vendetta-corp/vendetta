@@ -145,12 +145,14 @@ fn bsd(pid: u32) -> Option<libc::proc_bsdinfo> {
 /// Microseconds after the epoch, as the kernel stamped the start: one
 /// integer, as Linux's clock ticks are.
 pub fn start(pid: u32) -> Option<String> {
-    let info = bsd(pid)?;
-    let micros = info
-        .pbi_start_tvsec
-        .checked_mul(1_000_000)?
-        .checked_add(info.pbi_start_tvusec)?;
+    let micros = start_micros(&bsd(pid)?)?;
     (micros > 0).then(|| micros.to_string())
+}
+
+fn start_micros(info: &libc::proc_bsdinfo) -> Option<u64> {
+    info.pbi_start_tvsec
+        .checked_mul(1_000_000)?
+        .checked_add(info.pbi_start_tvusec)
 }
 
 /// The start is already microseconds since the epoch.
@@ -166,10 +168,7 @@ pub fn running_start(pid: u32) -> Option<String> {
     if info.pbi_status == ZOMBIE {
         return Some(String::new());
     }
-    let micros = info
-        .pbi_start_tvsec
-        .checked_mul(1_000_000)?
-        .checked_add(info.pbi_start_tvusec)?;
+    let micros = start_micros(&info)?;
     Some(if micros > 0 {
         micros.to_string()
     } else {

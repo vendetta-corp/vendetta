@@ -611,12 +611,18 @@ pub fn notice(joined: &[Listed], left: &[Listed]) -> Result<String> {
 
 /// Whether a listed agent or live history entry works for its managers'
 /// `team_working`: live and running, asking, needing approval, or starting.
+/// A turn it ended in `input` asks nothing ([`vendetta_protocol::history::asks`]).
 pub fn works(value: &serde_json::Value) -> bool {
+    let asks = || {
+        vendetta_protocol::history::asks(
+            value["question_pending"] == true,
+            value["detail"].as_str().unwrap_or_default(),
+        )
+    };
     value["exited"] != true
-        && (matches!(
-            value["state"].as_str(),
-            Some("running" | "input" | "approval")
-        ) || value["question_pending"] == true
+        && (matches!(value["state"].as_str(), Some("running" | "approval"))
+            || (value["state"] == "input" && asks())
+            || value["question_pending"] == true
             || value["starting"] == true)
 }
 
@@ -632,7 +638,7 @@ pub fn mark_team_working(
         let key = value["conversation_key"].as_str().unwrap_or_default();
         let marked = value["exited"] != true
             && !works(value)
-            && value["state"] == "idle"
+            && matches!(value["state"].as_str(), Some("idle" | "input"))
             && teams.is_manager(key)
             && teams.tree_works(key, working);
         value["team_working"] = serde_json::json!(marked);
@@ -696,6 +702,11 @@ mod tests {
         assert_eq!(marked(&asking), ["lead"]);
         let question = nested(&[("worker", json!({"question_pending": true}))]);
         assert_eq!(marked(&question), ["lead", "sub"]);
+        // A turn omp ended in `input` asks nothing; such a manager is idle.
+        let done = json!({"state": "input", "detail": "Turn complete · ready for you"});
+        assert!(marked(&nested(&[("docs", done.clone())])).is_empty());
+        let done_lead = nested(&[("lead", done), ("worker", json!({"state": "running"}))]);
+        assert_eq!(marked(&done_lead), ["lead", "sub"]);
         let starting = nested(&[("docs", json!({"starting": true}))]);
         assert_eq!(marked(&starting), ["lead"]);
         assert!(marked(&nested(&[])).is_empty(), "all idle");

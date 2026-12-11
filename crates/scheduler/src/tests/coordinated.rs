@@ -323,3 +323,36 @@ fn an_older_word_arriving_after_a_commit_keeps_the_edit() {
     assert_eq!(state.records[0].schedule.prompt, "edited");
     assert_eq!(state.version, 8);
 }
+
+#[test]
+fn an_older_word_arriving_after_a_commit_keeps_an_add_and_a_delete() {
+    let (_root, paths) = setup();
+    let agents = Coordinated::new();
+    targeted(&paths, on("a", 1));
+    let mut state = paths.state().unwrap();
+    state.version = 7;
+    paths.save("state.json", &state).unwrap();
+    let old = state.records[0].clone();
+    // Delete the one schedule and add another, committed at 10.
+    let before = state.records.clone();
+    let mut added = old.clone();
+    added.schedule.id = "added".into();
+    state.records = vec![added];
+    super::super::store(&agents, &paths, &before, &mut state).unwrap();
+    // The coordinator's word at 8, from before either, comes after.
+    cache_at(&agents, &paths, 8, vec![old]).unwrap();
+    let state = paths.state().unwrap();
+    let ids: Vec<&str> = state
+        .records
+        .iter()
+        .map(|record| record.schedule.id.as_str())
+        .collect();
+    assert_eq!(ids, ["added"]);
+    // The word at 10 brings both; nothing is left heard.
+    let mut kept = state.records[0].clone();
+    kept.target = on("a", 1);
+    cache_at(&agents, &paths, 10, vec![kept]).unwrap();
+    let state = paths.state().unwrap();
+    assert_eq!(state.records.len(), 1);
+    assert!(state.heard.is_empty());
+}

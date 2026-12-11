@@ -347,6 +347,27 @@ mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
 
+    #[test]
+    fn a_running_start_is_the_start_until_it_ends_unreaped() {
+        let mut child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        assert!(!process_start(pid).is_empty());
+        assert_eq!(running_start(pid), Some(process_start(pid)));
+        assert!(!zombie(pid));
+        drop(child.stdin.take());
+        // Ended, not yet reaped: wait until its state says so.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !zombie(pid) {
+            assert!(std::time::Instant::now() < deadline, "cat never ended");
+            std::thread::yield_now();
+        }
+        assert_eq!(running_start(pid).as_deref(), Some(""));
+        child.wait().unwrap();
+    }
+
     /// What a copy of this test binary runs as the process whose program a
     /// test replaces.
     #[test]

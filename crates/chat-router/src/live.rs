@@ -21,6 +21,11 @@ const OVERVIEW_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// Usage changes slowly: read at most this often, unless the harnesses in
 /// use change.
 const USAGE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+/// One usage read waits at most this long for a worker (a linked one may
+/// be slow), and all of a reread at most [`USAGE_BUDGET`], well inside the
+/// router's watch; a target not read in time keeps its last reading.
+const USAGE_CALL: std::time::Duration = std::time::Duration::from_secs(10);
+const USAGE_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[derive(Default)]
 pub(super) struct Live {
@@ -105,10 +110,21 @@ impl Reading {
         self.limits.iter().filter_map(|limit| limit.as_of_ms).max()
     }
 
+    /// The latest moment one of its windows of all use resets.
+    fn resets(&self) -> Option<i64> {
+        self.limits
+            .iter()
+            .filter(|limit| limit.scope.is_none())
+            .filter_map(|limit| limit.resets_at_ms)
+            .max()
+    }
+
     /// Whether `other` reads the same account: the same vendor, and a window
     /// of all use that resets at the same moment, which the vendor sets per
-    /// account.
+    /// account, or whole windows apart (one reading predates a reset).
     fn same_account(&self, other: &Reading) -> bool {
+        /// Vendors may round a reset time this much.
+        const SLACK_MS: i64 = 60_000;
         let windows = |reading: &Reading| -> Vec<(u32, i64)> {
             reading
                 .limits
@@ -118,7 +134,18 @@ impl Reading {
                 .collect()
         };
         let theirs = windows(other);
-        self.vendor == other.vendor && windows(self).iter().any(|window| theirs.contains(window))
+        self.vendor == other.vendor
+            && windows(self).iter().any(|&(minutes, resets)| {
+                theirs.iter().any(|&(their_minutes, their_resets)| {
+                    let window = i64::from(minutes) * 60_000;
+                    let apart = (resets - their_resets).abs();
+                    let off = match window {
+                        0 => apart,
+                        window => (apart % window).min(window - apart % window),
+                    };
+                    minutes == their_minutes && off <= SLACK_MS
+                })
+            })
     }
 }
 
@@ -139,12 +166,13 @@ pub(crate) fn accounts(readings: &[Reading]) -> Vec<(String, Vec<vendetta_kit::l
     let freshest: Vec<&Reading> = groups
         .iter()
         .map(|group| {
-            // The first read wins a tie: the Master's.
+            // A reading past a reset the other predates wins, then the
+            // freshest; the first read wins a tie: the Master's.
             group
                 .iter()
                 .copied()
                 .reduce(|best, next| {
-                    if next.as_of() > best.as_of() {
+                    if (next.resets(), next.as_of()) > (best.resets(), best.as_of()) {
                         next
                     } else {
                         best
@@ -500,46 +528,74 @@ impl Router {
             return;
         }
         self.live.usage_read = Some(std::time::Instant::now());
-        let mut read = Vec::new();
-        for (target, conversation) in targets {
-            let reading = match self.call("agent_info", json!({"conversation_key": conversation})) {
-                Ok(info) => {
-                    let limits: Vec<vendetta_kit::live::Limit> = info["limits"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|limit| serde_json::from_value(limit.clone()).ok())
-                        .collect();
-                    // The vendor serving its model, else the harness's own name.
-                    let vendor = info["model"]["provider_name"]
-                        .as_str()
-                        .filter(|vendor| !vendor.trim().is_empty())
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| {
-                            let (provider, _) = target.split_once('@').unwrap_or((&target, ""));
-                            self.harnesses()
-                                .name(info["provider"].as_str().unwrap_or(provider))
-                        });
-                    Some(Reading {
-                        vendor,
-                        plan: info["plan"].as_str().map(str::to_owned),
-                        limits,
-                    })
-                }
-                Err(_) => self
-                    .live
-                    .usage
-                    .iter()
-                    .find(|(known, _)| *known == target)
-                    .map(|(_, reading)| reading.clone()),
-            };
-            if let Some(reading) = reading.filter(|reading| !reading.limits.is_empty()) {
-                read.push((target, reading));
-            }
-        }
+        let known = std::mem::take(&mut self.live.usage);
+        let last = |target: &str| {
+            known
+                .iter()
+                .find(|(known, _)| known == target)
+                .map(|(_, reading)| reading.clone())
+        };
+        let read = within(USAGE_BUDGET, targets, |target, conversation, left| {
+            let info = self
+                .read_within(
+                    "agent_info",
+                    json!({"conversation_key": conversation}),
+                    left.min(USAGE_CALL),
+                )
+                .ok()?;
+            let limits: Vec<vendetta_kit::live::Limit> = info["limits"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|limit| serde_json::from_value(limit.clone()).ok())
+                .collect();
+            // The vendor serving its model, else the harness's own name.
+            let vendor = info["model"]["provider_name"]
+                .as_str()
+                .filter(|vendor| !vendor.trim().is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    let (provider, _) = target.split_once('@').unwrap_or((target, ""));
+                    self.harnesses()
+                        .name(info["provider"].as_str().unwrap_or(provider))
+                });
+            Some(Reading {
+                vendor,
+                plan: info["plan"].as_str().map(str::to_owned),
+                limits,
+            })
+        })
+        .into_iter()
+        .filter_map(|(target, reading)| {
+            let reading = reading.or_else(|| last(&target))?;
+            (!reading.limits.is_empty()).then_some((target, reading))
+        })
+        .collect();
         self.live.usage = read;
         self.live.usage_providers = providers;
     }
+}
+
+/// Each target with what `read` gave of it, in order, while `budget` lasts;
+/// `read` gets the time left. Targets past the budget are not read.
+fn within<T>(
+    budget: std::time::Duration,
+    targets: Vec<(String, String)>,
+    mut read: impl FnMut(&str, &str, std::time::Duration) -> Option<T>,
+) -> Vec<(String, Option<T>)> {
+    let started = std::time::Instant::now();
+    targets
+        .into_iter()
+        .map(|(target, conversation)| {
+            let left = budget.saturating_sub(started.elapsed());
+            let reading = if left.is_zero() {
+                None
+            } else {
+                read(&target, &conversation, left)
+            };
+            (target, reading)
+        })
+        .collect()
 }
 
 /// The title the Overview shows: clean, else the provider's name.
@@ -591,6 +647,30 @@ mod tests {
                 ("vendetta".to_owned(), Some(6), 0, 2),
                 ("No project".to_owned(), None, 0, 1),
                 ("dot".to_owned(), None, 0, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_slow_usage_read_leaves_the_rest_unread_within_the_budget() {
+        let budget = std::time::Duration::from_millis(60);
+        let targets = ["a", "b", "c"]
+            .map(|target| (target.to_owned(), format!("{target}-key")))
+            .to_vec();
+        let mut asked = Vec::new();
+        let read = within(budget, targets, |target, _, left| {
+            assert!(left <= budget);
+            asked.push(target.to_owned());
+            std::thread::sleep(budget);
+            Some(target.to_owned())
+        });
+        assert_eq!(asked, ["a"]);
+        assert_eq!(
+            read,
+            [
+                ("a".to_owned(), Some("a".to_owned())),
+                ("b".to_owned(), None),
+                ("c".to_owned(), None),
             ]
         );
     }
@@ -679,14 +759,30 @@ mod tests {
             left(accounts(&[omp.clone(), claude.clone()])),
             [("Claude".into(), 76)]
         );
+        // Read before this week's reset, a week earlier: the same account,
+        // the reading past the reset.
+        let week_ms = 10_080 * 60_000;
+        let before = reading("Claude", None, vec![week(97.0, 900 - week_ms, 70)]);
+        assert_eq!(
+            left(accounts(&[before.clone(), claude.clone()])),
+            [("Claude".into(), 76)]
+        );
+        assert_eq!(
+            left(accounts(&[claude.clone(), before])),
+            [("Claude".into(), 76)]
+        );
         // Another account of that vendor resets at another moment: its own row,
         // the two told apart by plan, else by number.
-        let enterprise = reading("Claude", Some("enterprise"), vec![week(40.0, 700, 60)]);
+        let enterprise = reading(
+            "Claude",
+            Some("enterprise"),
+            vec![week(40.0, 3_600_900, 60)],
+        );
         assert_eq!(
             left(accounts(&[claude.clone(), enterprise.clone(), omp])),
             [("Claude max".into(), 76), ("Claude enterprise".into(), 60)]
         );
-        let unnamed = reading("Claude", None, vec![week(40.0, 700, 60)]);
+        let unnamed = reading("Claude", None, vec![week(40.0, 3_600_900, 60)]);
         let unplanned = reading("Claude", None, vec![week(24.0, 900, 50)]);
         assert_eq!(
             left(accounts(&[unplanned, unnamed])),
