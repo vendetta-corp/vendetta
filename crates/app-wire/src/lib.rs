@@ -2741,6 +2741,9 @@ pub struct Avatar {
     /// A blob ID `fetch` returns: a square JPEG, PNG, or WebP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// `image` is the picture Vendetta drew for the chat, not one the owner set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated: Option<bool>,
 }
 
 #[typeshare]

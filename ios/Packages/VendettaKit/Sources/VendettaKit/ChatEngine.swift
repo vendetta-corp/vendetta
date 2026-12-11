@@ -345,7 +345,7 @@ extension Topic {
         self.init(
             id: t.id, title: t.title, state: AgentState(rawValue: t.state) ?? .unknown, group: t.group, master: t.master,
             manager: t.manager, managers: t.managers, read: t.read, createdMs: t.createdMs,
-            picture: t.emoji.map(ChatPicture.emoji) ?? t.image.map(ChatPicture.image),
+            picture: t.emoji.map(ChatPicture.emoji) ?? t.image.map { t.generated ? .generated($0) : .image($0) },
             tools: t.tools.map { ToolCall(name: $0.name, detail: $0.detail, done: $0.done) },
             subagents: (decoded(t.subagents) as [WireSubagent]?)?.map(Subagent.init(wire:)) ?? [],
             pins: t.pins.map { PagePin(page: $0.page, title: $0.title, blob: $0.blob) }, muted: t.muted, kept: t.kept,

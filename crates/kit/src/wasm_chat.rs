@@ -293,6 +293,7 @@ fn topic(t: &Topic) -> Value {
         match &t.picture {
             Some(Picture::Emoji(e)) => json!({ "emoji": e }),
             Some(Picture::Image(i)) => json!({ "image": i }),
+            Some(Picture::Generated(i)) => json!({ "image": i, "generated": true }),
             None => Value::Null,
         },
     );
