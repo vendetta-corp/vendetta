@@ -846,7 +846,8 @@ fn a_turn_ending_with_background_work_is_told_after_the_hold_once_unless_the_nex
         "finisher",
         json!({"state": "idle", "detail": "Done", "background": [{"id": "b2", "kind": "shell"}]}),
     );
-    std::thread::sleep(SCANS);
+    // Its notifications see the turn end with work running before the next replaces it.
+    team.worker.seen_ended(team.agent("finisher"));
     team.worker.reply(team.agent("finisher"), "RELAY_REPLACES");
     team.set(
         "finisher",
