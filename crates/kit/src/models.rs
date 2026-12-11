@@ -230,7 +230,9 @@ impl Topic {
             .avatar
             .and_then(|avatar| match (avatar.emoji, avatar.image) {
                 (Some(emoji), _) => Some(Picture::Emoji(emoji)),
-                (None, Some(image)) if avatar.generated => Some(Picture::Generated(image)),
+                (None, Some(image)) if avatar.generated == Some(true) => {
+                    Some(Picture::Generated(image))
+                }
                 (None, Some(image)) => Some(Picture::Image(image)),
                 _ => None,
             });

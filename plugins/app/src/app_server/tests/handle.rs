@@ -157,7 +157,7 @@ fn chat_pictures_are_set_shown_to_every_device_and_fetched() {
         Some(wire::Avatar {
             emoji: None,
             image: Some(id.clone()),
-            generated: false,
+            generated: None,
         })
     );
 

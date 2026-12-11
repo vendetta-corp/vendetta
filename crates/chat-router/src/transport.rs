@@ -719,6 +719,9 @@ pub struct Chat {
     pub ephemeral: bool,
     /// When auto-delete will remove the conversation.
     pub deletes_ms: Option<i64>,
+    /// The picture drawn for the conversation, a `gen-` blob the worker's
+    /// `picture_read` gives.
+    pub picture: Option<String>,
     /// The project sandbox its agent runs in.
     pub sandbox: Option<crate::app_wire::AgentSandbox>,
     /// Another worker of the coordinator runs its agent.

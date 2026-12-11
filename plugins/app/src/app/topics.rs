@@ -47,7 +47,14 @@ impl State {
             managers: self.topic_managers(topic),
             read: topic.read.to_string(),
             created_ms: topic.created_ms,
-            avatar: topic.avatar.clone(),
+            // The owner's picture, else the one drawn for its conversation.
+            avatar: topic.avatar.clone().or_else(|| {
+                self.pictures.get(&topic.id).map(|id| wire::Avatar {
+                    emoji: None,
+                    image: Some(id.clone()),
+                    generated: Some(true),
+                })
+            }),
             tools: if state == TopicState::Running {
                 self.tools.get(&topic.id).cloned().unwrap_or_default()
             } else {
@@ -445,6 +452,7 @@ impl State {
         let mut turns = HashMap::new();
         let mut stopping = HashMap::new();
         let mut stale_builds = HashMap::new();
+        let mut pictures = HashMap::new();
         let mut ended = HashMap::new();
         let mut sandboxes = HashMap::new();
         let mut workers = HashMap::new();
@@ -529,6 +537,9 @@ impl State {
             }
             if let Some(stale) = chat.stale_build {
                 stale_builds.insert(chat.topic.clone(), stale);
+            }
+            if let Some(picture) = chat.picture.filter(|id| crate::app::is_picture(id)) {
+                pictures.insert(chat.topic.clone(), picture);
             }
             if let Some(why) = chat.ended {
                 ended.insert(chat.topic.clone(), why);
@@ -647,6 +658,14 @@ impl State {
                 .cloned(),
         );
         self.stale_builds = stale_builds;
+        changed.extend(
+            self.pictures
+                .keys()
+                .chain(pictures.keys())
+                .filter(|topic| self.pictures.get(*topic) != pictures.get(*topic))
+                .cloned(),
+        );
+        self.pictures = pictures;
         changed.extend(
             self.ended
                 .keys()

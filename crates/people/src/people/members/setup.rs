@@ -76,6 +76,7 @@ impl Person<'_> {
             "{}\n\
              [plugins.{}]\nlisten = \"127.0.0.1:{}\"\npublic_url = \"{}\"\n\n\
              [plugins.dashboard]\n\n\
+             [plugins.pictures]\n\n\
              [plugins.apps]\n\n\
              [plugins.terminal-tmux]\nenabled = false\nsocket = {:?}\n",
             // Their Master runs in their Chats sandbox project.

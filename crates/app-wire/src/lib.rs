@@ -2741,10 +2741,11 @@ pub struct Avatar {
     /// A blob ID `fetch` returns: a square JPEG, PNG, or WebP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
-    /// `image` is the picture Vendetta drew for the chat, shown while it has
-    /// no hand-set one.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub generated: bool,
+    /// The image is one Vendetta drew for the conversation (a `gen-` ID,
+    /// whose bytes never change), not one the owner set: the chat offers no
+    /// Remove for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated: Option<bool>,
 }
 
 #[typeshare]

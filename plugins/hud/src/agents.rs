@@ -230,6 +230,7 @@ mod tests {
             kept: false,
             ephemeral: false,
             annotations: Default::default(),
+            picture: None,
             deletes_ms: None,
             quiet: false,
             declared: None,

@@ -153,6 +153,9 @@ pub struct Manifest {
     pub shares_tools: bool,
     /// It lends the admin's git login to sandboxes (`git_targets`, `git_report`).
     pub proxies_git: bool,
+    /// It draws conversations' pictures (`picture_targets`, `picture_report`):
+    /// while none enabled does, the worker hands out none.
+    pub draws_pictures: bool,
     /// It serves the apps: a person's Vendetta sets its table's `listen` and
     /// `public_url`, and its command with `pair [--json]` prints a one-time
     /// pairing code, worker or not.
@@ -195,6 +198,7 @@ const NONE: Manifest = Manifest {
     proxies: false,
     shares_tools: false,
     proxies_git: false,
+    draws_pictures: false,
     serves_apps: false,
     approves_secrets: false,
     live_keys: false,
@@ -226,7 +230,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 34] = [
+const SHIPPED: [(&str, Manifest); 35] = [
     (
         APP,
         Manifest {
@@ -321,6 +325,13 @@ const SHIPPED: [(&str, Manifest); 34] = [
         },
     ),
     ("dashboard", NONE),
+    (
+        "pictures",
+        Manifest {
+            draws_pictures: true,
+            ..NONE
+        },
+    ),
     // A voice call's brain: it runs the owner's own model login.
     ("voice-brain", HOST_ONLY),
     // Resources: this host's figures, read where the worker runs.
@@ -433,6 +444,8 @@ pub struct Plugin {
     #[serde(default)]
     proxies_git: bool,
     #[serde(default)]
+    draws_pictures: bool,
+    #[serde(default)]
     serves_apps: bool,
     #[serde(default)]
     live_keys: bool,
@@ -475,6 +488,7 @@ impl Plugin {
             proxies: self.proxies,
             shares_tools: self.shares_tools,
             proxies_git: self.proxies_git,
+            draws_pictures: self.draws_pictures,
             serves_apps: self.serves_apps,
             approves_secrets: false,
             live_keys: self.live_keys,
@@ -736,6 +750,7 @@ fn implicit() -> Plugin {
         proxies: false,
         shares_tools: false,
         proxies_git: false,
+        draws_pictures: false,
         serves_apps: false,
         live_keys: false,
         harness: false,
@@ -917,9 +932,10 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
                     || plugin.proxies
                     || plugin.shares_tools
                     || plugin.proxies_git
+                    || plugin.draws_pictures
                     || plugin.serves_apps
                     || plugin.live_keys),
-            "plugins.{name}: host_only, delivers_alerts, exposes, proxies, shares_tools, proxies_git, serves_apps, and live_keys are Vendetta's own for the plugins it ships"
+            "plugins.{name}: host_only, delivers_alerts, exposes, proxies, shares_tools, proxies_git, draws_pictures, serves_apps, and live_keys are Vendetta's own for the plugins it ships"
         );
         // A person's Vendetta serves their apps and sandboxes only: nothing that
         // works on the host's terminals or desktop, nor the admin's own services.
@@ -940,6 +956,10 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
         ("proxies", holders(|manifest| manifest.proxies)),
         ("shares_tools", holders(|manifest| manifest.shares_tools)),
         ("proxies_git", holders(|manifest| manifest.proxies_git)),
+        (
+            "draws_pictures",
+            holders(|manifest| manifest.draws_pictures),
+        ),
         ("serves_apps", holders(|manifest| manifest.serves_apps)),
     ] {
         ensure!(

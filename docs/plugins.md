@@ -32,6 +32,7 @@ plugin can ask but never decide.
 | `github` | Your own GitHub account, connected from Settings → Connections (or `vendetta providers connect github`): your repositories for new projects, and github.com git for you and your sandboxes from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](plugin-authoring.md#providers) |
 | `personal-hub` | Your [Personal Hub](tasks.md) tasks for the chooser, apps, and HUD as the [`tasks` service](protocol.md#tasks), and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](tasks.md), [protocol](protocol.md#personal-hub) |
 | `dashboard` | The apps' Overview: lanes of agents by what they need, filters, notices, and what comes up, as a [plugin page](plugin-authoring.md#pages-in-the-apps) | `[plugins.dashboard]` | [Overview](overview.md#in-the-apps) |
+| `pictures` | A picture for each conversation, live or in the history, which the apps show in its row and chat where you set none; drawn once per conversation and kept by the worker | `[plugins.pictures]`, in the example config | [Roles](#roles) |
 | `resources` | The apps' Resources page: CPU, memory, disks, network, agents, and sandboxes of this host and every worker linked to your coordinator, with a live figure in the sidebar and a Hosts row and warnings on the Overview | `[plugins.resources]` | [Resources](#resources) |
 | `apps` | The marketplace: apps agents use instead of writing a page, their sources, and the Apps screen | `[plugins.apps]` | [Marketplace](marketplace.md) |
 | `diff` | Changes: each agent's committed work on its branches, by revision, with merged state, commit links, and the owner's line comments, as [plugin pages](plugin-authoring.md#pages-in-the-apps) | `[plugins.diff]` | [Changes](changes.md) |
@@ -472,6 +473,7 @@ proxies = true            # a role, below
 shares_tools = true       # a role, below
 proxies_git = true        # a role, below
 serves_apps = true        # a role, below
+draws_pictures = true     # a role, below
 live_keys = true          # it reads its [plugins.NAME.keys] again itself when they change:
                           # a change to them alone does not restart it
 harness = true            # it serves a harness (below, "Writing a harness")
@@ -521,6 +523,7 @@ holds each role, so turn Vendetta's off (`enabled = false`) when yours takes it.
 | `proxies` | `claude-proxy` | `proxy_targets`, `proxy_report`; it subscribes to `proxy` ([protocol](protocol.md#claude-proxy)) |
 | `shares_tools` | `tools` | `tools_targets`, `tools_report`, `share_items_report`, `share_clash_names`, `share_clashes_report`; it subscribes to `proxy` ([protocol](protocol.md#shared-skills-and-mcp-tools)) |
 | `proxies_git` | `git-proxy` | `git_targets`, `git_report`; it subscribes to `proxy` ([protocol](protocol.md#git-proxy)) |
+| `draws_pictures` | `pictures` | `picture_targets`, `picture_report`; it subscribes to `agents` and `history` ([protocol](protocol.md#pictures)). While no enabled plugin holds it, rows show their status dot alone |
 | `serves_apps` | `app` | Nothing new. A [person](people.md)'s Vendetta sets its table's `listen` and `public_url`, and pairs their devices by running its command with `--config FILE pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
 
 `approves_secrets` is Vendetta's alone, held by `app`, `telegram`, and `discord`: they may

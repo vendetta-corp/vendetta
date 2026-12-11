@@ -32,6 +32,9 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<GitLogin>(),
         typed::<GitReport>(),
         typed::<GitTargets>(),
+        typed::<PictureTargets>(),
+        typed::<PictureReport>(),
+        typed::<PictureRead>(),
         typed::<ToolsCaller>(),
         typed::<ToolsOffered>(),
         typed::<ToolsReport>(),
@@ -716,6 +719,66 @@ pub struct GitReport {
 }
 
 request!(GitReport = "git_report" => Done);
+
+/// The conversations with no picture at `style`. The plugin that draws
+/// pictures only (docs/protocol.md, "Pictures").
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PictureTargets {
+    /// 1 to 64 of `a-z`, `0-9`, `-`, `.`.
+    pub style: String,
+}
+
+request!(PictureTargets = "picture_targets" => PictureTargetList);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PictureTargetList {
+    pub targets: Vec<PictureTarget>,
+}
+
+/// A conversation to draw a picture for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PictureTarget {
+    pub conversation_key: String,
+    /// Its project's id, else its name; empty for none.
+    pub project: String,
+    /// Its place among its project's conversations: those drawn at this
+    /// style first, then the targets in key order.
+    pub index: u32,
+}
+
+/// A conversation's picture at `style`. The plugin that draws pictures only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PictureReport {
+    pub conversation_key: String,
+    pub style: String,
+    /// Base64: a square PNG of at most 64 KiB.
+    pub png: String,
+}
+
+request!(PictureReport = "picture_report" => PictureId);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PictureId {
+    /// `gen-` and the SHA-256 of its bytes in hex.
+    pub id: String,
+}
+
+/// A drawn picture's bytes. Supervised plugins.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PictureRead {
+    pub id: String,
+}
+
+request!(PictureRead = "picture_read" => PicturePng);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PicturePng {
+    /// Base64.
+    pub png: String,
+}
 
 /// The targets the git proxy serves. The plugin that proxies git only.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
