@@ -189,7 +189,8 @@ pub(crate) struct World {
     terminals: Arc<vendetta_agents::terminals::terminal::Terminals>,
     /// The owned tmux server's socket, or a path no server listens on.
     pub(crate) socket: PathBuf,
-    tmux: bool,
+    /// Ends the owned tmux server when the world drops or its test ends.
+    tmux: Option<vendetta_layers_testing::reaper::OnExit>,
     server: std::cell::OnceCell<crate::control::server::Server>,
     /// The plugins its socket's server trusts.
     supervision: vendetta_plugins::Supervision,
@@ -197,9 +198,8 @@ pub(crate) struct World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        if self.tmux {
-            let _ = self.tmux_command(&["kill-server"]);
-        }
+        // Before `dir`, its socket's folder, goes.
+        self.tmux.take();
     }
 }
 
@@ -230,8 +230,8 @@ impl World {
             owner: Default::default(),
             agents: Default::default(),
             terminals,
+            tmux: tmux.then(|| vendetta_layers_testing::reaper::OnExit::tmux(&socket).unwrap()),
             socket,
-            tmux,
             server: Default::default(),
             supervision: Default::default(),
         };
