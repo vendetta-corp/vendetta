@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 107 slow tests to Deploy, which runs every test.
+# leaves these 108 slow tests to Deploy, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
@@ -107,6 +107,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=world::team_relay::idle_members_are_listed_to_their_manager_once_but_one_it_acknowledged)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::team_relay::muted_members_reach_their_manager_in_one_notice_and_the_owner_only_their_approval)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::teams::a_manager_starts_with_its_team_is_briefed_once_and_members_move)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::teams::a_manager_with_no_request_is_named_from_its_first_prompt_and_an_exited_member_is_deleted)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::teams::a_managers_agents_join_its_team_muted_on_its_choices_and_it_deletes_only_its_own)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::teams::nested_teams_start_brief_refuse_cycles_and_delete_bottom_up)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::workflow_delivery::workflows_reach_each_role_once_and_a_project_file_gates_its_own))
