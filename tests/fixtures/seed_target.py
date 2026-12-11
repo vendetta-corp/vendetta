@@ -2,15 +2,14 @@
 """tests/fixtures/seed_target.py CHECKOUT [--from SEED]: gives CHECKOUT, whose target/debug is
 missing, a reflink copy of a warm checkout's, so its first build compiles only what differs.
 
-Builds through tests/slot run at one fixed path (tests/fixtures/fixed-root), so what one checkout
-built is right in another: its incremental caches, and the paths test binaries read fixtures from.
-Our crates' test units built elsewhere (before fixed-root, or bare) are left out of the copy and
-rebuild. The seed is a warm checkout of this repository that fixed-root has built in
-(target/debug/.fixed-root), whose files differ least from CHECKOUT's, and that built the most. Files equal in both take
-the seed's modification times, so cargo finds the units built from them fresh, as in the seed;
-every other file keeps its newer time and rebuilds. The copy holds the seed's cargo build lock, so
-it never catches a build half done; a seed a build holds is passed over for the next. Prints what
-it did; exits 0 when there is nothing to seed from."""
+The seed is the warm checkout of this repository whose crates compiled at the fixed path
+(tests/fixtures/rustc-wrapper, under tests/slot, leaves target/debug/.fixed-root) and whose files
+differ least from CHECKOUT's, then the one that built the most. Files equal in both take the seed's
+modification times, so cargo finds the units built from them fresh, as in the seed; every other
+file keeps its newer time and rebuilds, as does a unit that built in a path of the seed's checkout
+(cargo tracks CARGO_MANIFEST_DIR and the like), its incremental cache still valid at the fixed path.
+The copy holds the seed's cargo build lock, so it never catches a build half done; a seed a build
+holds is passed over for the next. Prints what it did; exits 0 when there is nothing to seed from."""
 import fcntl
 import os
 import shutil
@@ -52,30 +51,8 @@ def differing(seed, checkout):
     return between | dirty(seed) | dirty(checkout)
 
 
-FIXED = Path(os.environ.get('VENDETTA_FIXED_ROOT') or
-             Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'vendetta/checkout')
-
-
 def warm(path):
     return (path / 'target/debug/build').is_dir()
-
-
-def elsewhere(target):
-    """Test units of our crates in TARGET built at another path than the fixed one: their test code
-    reads fixtures at the CARGO_MANIFEST_DIR built in. The output path opening each unit's dep-info
-    names where it was built; only our crates' sources are relative there. Libraries and binaries
-    built elsewhere stay: outside tests nothing reads a path built in."""
-    for depinfo in target.glob('build/*/*/out/*.d'):
-        unit = depinfo.parent.parent
-        try:
-            with open(depinfo, errors='surrogateescape') as file:
-                built, _, sources = file.readline().partition(': ')
-            test = any(entry.name.startswith('test-') for entry in (unit / 'fingerprint').iterdir())
-        except OSError:
-            continue
-        ours = any(not source.startswith('/') for source in sources.split())
-        if test and ours and not built.startswith(f'{FIXED}/'):
-            yield unit
 
 
 def candidates(checkout):
@@ -145,9 +122,6 @@ def main():
     if target.exists():
         print(f'{target} exists: not seeding')
         return 0
-    if os.environ.get('VENDETTA_FIXED_ROOT') == '0' or not shutil.which('bwrap'):
-        print('builds run bare (VENDETTA_FIXED_ROOT=0 or no bwrap): not seeding')
-        return 0
     if seed:
         if not (seed / 'target/debug/build').is_dir():
             sys.exit(f'{seed}: no warm target/debug')
@@ -172,9 +146,6 @@ def main():
         partial.mkdir()
         entries = [str(entry) for entry in (seed / 'target/debug').iterdir() if entry.name not in STALE]
         subprocess.run(['cp', '-a', '--reflink=always', *entries, str(partial)], check=True)
-    dropped = set(elsewhere(partial))
-    for unit in dropped:
-        shutil.rmtree(unit)
     partial.rename(target)
     copied = time.monotonic() - started
     # Read after the copy: a file the seed changes since has a newer time, and only rebuilds.
@@ -191,7 +162,7 @@ def main():
     # git's index noted the old times: refresh it so `git status` stays quick.
     subprocess.run(['git', '-C', str(checkout), 'update-index', '-q', '--refresh'], capture_output=True)
     print(f'seeded {target} from {seed} in {copied:.1f} s; {same} files share its times, '
-          f'{len(names)} differ, {len(dropped)} test units built elsewhere left out')
+          f'{len(names)} differ')
     return 0
 
 

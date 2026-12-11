@@ -2,11 +2,10 @@
 """A new worktree's target/debug is a reflink copy of a warm checkout's, valid at one fixed path.
 
 tests/fixtures/seed_target.py copies the closest warm target into a checkout that has none,
-leaving out our crates' test units built at another path and cargo's old-layout folders; files
-equal in both take the seed's times, others keep theirs. A seed whose build lock is held is
-passed over. tests/fixtures/fixed-root runs cargo's dev builds with the checkout at the fixed path
-and installs, release-code profiles and `cargo run` bare; inside, tests/fixtures/rustc-wrapper
-hands sccache the checkout's real paths and runs incremental compiles itself. Builds nothing.
+leaving out cargo's old-layout folders; files equal in both take the seed's times, others keep
+theirs. A seed whose build lock is held is passed over. tests/fixtures/rustc-wrapper compiles our
+crates (incremental) with the checkout at the fixed path, the environment's real paths kept and the
+dep-info turned back to them, and hands everything else to sccache as it is. Builds nothing.
 
 Run: python3 tests/warm_worktrees.py
 """
@@ -20,28 +19,27 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ['tests/fixtures/fixed-root', 'tests/fixtures/rustc-wrapper', 'tests/fixtures/seed_target.py']
+SCRIPTS = ['tests/fixtures/rustc-wrapper', 'tests/fixtures/seed_target.py']
 OLD = 1_000_000_000_000_000_000
+# A stand-in compiler: where it ran, with what, and a dep-info naming its working folder.
+RUSTC = r'''#!/bin/sh
+out=
+prev=
+for a in "$@"; do [ "$prev" = --out-dir ] && out=$a; prev=$a; done
+printf '%s|%s|%s\n' "$PWD" "$*" "$CARGO_MANIFEST_DIR" > "$LOG"
+[ -n "$out" ] && printf '%s/x.d: %s/src/a.rs src/a.rs\n' "$out" "$PWD" > "$out/x.d"
+exit 3
+'''
 
 
 def git(cwd, *args):
     return subprocess.run(['git', '-C', str(cwd), *args], capture_output=True, text=True, check=True).stdout
 
 
-def unit(target, package, name, kind, built, sources):
-    folder = target / 'build' / package / name
-    (folder / 'fingerprint').mkdir(parents=True)
-    (folder / 'fingerprint' / f'{kind}-{package}').write_text('')
-    (folder / 'out').mkdir()
-    (folder / 'out' / f'{package}-{name}.d').write_text(f'{built}/{package}-{name}.d: {sources}\n')
-
-
-def warm(checkout, fixed, marked=True):
+def warm(checkout, marked=True):
     target = checkout / 'target/debug'
-    unit(target, 'ours', 'atfixed', 'test-lib', f'{fixed}/target/debug/build/ours/atfixed/out', 'src/a.rs')
-    unit(target, 'ours', 'testelsewhere', 'test-lib', f'{checkout}/target/debug/build/ours/x/out', 'src/a.rs')
-    unit(target, 'ours', 'libelsewhere', 'lib', f'{checkout}/target/debug/build/ours/y/out', 'src/a.rs')
-    unit(target, 'dep', 'registry', 'test-lib', f'{checkout}/target/debug/build/dep/z/out', '/r/dep/src/lib.rs')
+    for unit in ('one', 'two'):
+        (target / 'build/ours' / unit / 'fingerprint').mkdir(parents=True)
     (target / 'deps').mkdir()
     (target / '.cargo-build-lock').write_text('')
     if marked:
@@ -50,32 +48,21 @@ def warm(checkout, fixed, marked=True):
         os.utime(checkout / name, ns=(OLD, OLD))
 
 
-def seed(checkout, env, *extra):
+def seed(checkout, *extra):
     done = subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/seed_target.py'), str(checkout), *extra],
-                          capture_output=True, text=True, env=env)
+                          capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     return done.stdout
 
 
-def inside(checkout, env, command):
-    """`pwd` as tests/fixtures/fixed-root runs it for COMMAND (one word naming the command)."""
-    return subprocess.run([str(checkout / 'tests/fixtures/fixed-root'), 'sh', '-c', 'pwd', command], cwd=checkout / 'src',
-                          capture_output=True, text=True, env=env, check=True).stdout.strip()
-
-
 def main():
-    if not shutil.which('bwrap'):
-        print('warm_worktrees: no bwrap, builds run bare; skipped')
-        return 0
     with tempfile.TemporaryDirectory(prefix='warm-wt-') as temp:
         temp = Path(temp)
-        fixed = temp / 'fixed'
-        env = {**os.environ, 'VENDETTA_FIXED_ROOT': str(fixed)}
-        env.pop('VENDETTA_FIXED_REAL', None)
         main = temp / 'main'
         (main / 'src').mkdir(parents=True)
         (main / 'src/a.rs').write_text('a\n')
         (main / 'src/b.rs').write_text('b\n')
+        (main / 'Cargo.lock').write_text('')
         (main / '.gitignore').write_text('target/\n')
         for script in SCRIPTS:
             (main / script).parent.mkdir(parents=True, exist_ok=True)
@@ -89,55 +76,72 @@ def main():
         git(main, 'worktree', 'add', '-q', '-b', 'far', str(far))
         (far / 'src/b.rs').write_text('b2\n')
         git(far, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'two')
-        warm(near, fixed)
-        warm(far, fixed)
+        warm(near)
+        warm(far)
 
         # The closest warm checkout seeds a new one; its equal files take the seed's times.
         new = temp / 'new'
         git(main, 'worktree', 'add', '-q', '--detach', str(new))
-        out = seed(new, env)
+        out = seed(new)
         assert f'from {near}' in out, out
-        build = new / 'target/debug/build'
-        assert sorted(path.name for path in build.glob('*/*')) == ['atfixed', 'libelsewhere', 'registry'], \
-            sorted(path.name for path in build.glob('*/*'))
+        assert sorted(path.name for path in (new / 'target/debug/build').glob('*/*')) == ['one', 'two']
         assert not (new / 'target/debug/deps').exists()
         assert (new / 'src/a.rs').stat().st_mtime_ns == OLD
-        assert 'exists: not seeding' in seed(new, env)
+        assert 'exists: not seeding' in seed(new)
 
-        # With the closest one's target busy, the next one seeds; the file it differs in keeps its time.
+        # With the closest ones' targets busy (`new` is as close), the next one seeds; the file it
+        # differs in keeps its time.
         other = temp / 'other'
         git(main, 'worktree', 'add', '-q', '--detach', str(other))
-        # (`new`, seeded from it, is as close.)
         with open(near / 'target/debug/.cargo-build-lock', 'a') as one, \
                 open(new / 'target/debug/.cargo-build-lock', 'a') as two:
             fcntl.flock(one, fcntl.LOCK_EX)
             fcntl.flock(two, fcntl.LOCK_EX)
-            out = seed(other, env)
+            out = seed(other)
         assert f'from {far}' in out, out
         assert (other / 'src/a.rs').stat().st_mtime_ns == OLD
         assert (other / 'src/b.rs').stat().st_mtime_ns != OLD
 
-        # Cargo's dev builds run at the fixed path; installs, release code and `cargo run` bare.
-        real = str(new / 'src')
-        for command, expected in [('cargo check -p ours', f'{fixed}/src'), ('tests/rust-tests --gate', f'{fixed}/src'),
-                                  ('./install.sh', real), ('cargo build --profile itest', real),
-                                  ('cargo build --release', real), ('cargo run -p ours', real)]:
-            got = inside(new, env, command)
-            assert got == expected, (command, got)
-        assert inside(new, {**env, 'VENDETTA_FIXED_ROOT': '0'}, 'cargo check') == real
+        # The wrapper: our crates compile at the fixed path, everything else goes to sccache.
+        if not shutil.which('bwrap'):
+            print('warm_worktrees: no bwrap, the wrapper compiles in place; its checks skipped')
+            return 0
+        fixed = temp / 'fixed'
+        log = temp / 'log'
+        rustc = temp / 'rustc'
+        rustc.write_text(RUSTC)
+        rustc.chmod(0o755)
+        sccache = temp / 'sccache'
+        sccache.write_text('#!/bin/sh\necho "sccache $*" > "$LOG"\n')
+        sccache.chmod(0o755)
+        out_dir = new / 'target/debug/build/ours/one/out'
+        out_dir.mkdir(parents=True)
+        env = {**os.environ, 'VENDETTA_FIXED_ROOT': str(fixed), 'VENDETTA_SCCACHE': str(sccache), 'LOG': str(log),
+               'CARGO_MANIFEST_DIR': str(new)}
+        wrapper = str(new / 'tests/fixtures/rustc-wrapper')
+        sibling = f'{new}-wt/lib.rlib'
 
-        # Inside, sccache gets the real paths; incremental compiles skip it.
-        show = temp / 'show'
-        show.write_text('#!/bin/sh\necho "$PWD|$*|$OUT_DIR"\n')
-        show.chmod(0o755)
-        wrapper = 'cd .. && OUT_DIR=$VENDETTA_FIXED_ROOT/target/o $RUSTC_WRAPPER rustc --out-dir $VENDETTA_FIXED_ROOT/target/d'
-        got = subprocess.run([str(new / 'tests/fixtures/fixed-root'), 'sh', '-c', wrapper, 'cargo'], cwd=new / 'src',
-                             capture_output=True, text=True, env={**env, 'RUSTC_WRAPPER': str(show)}, check=True).stdout
-        assert got.strip() == f'{new}|rustc --out-dir {new}/target/d|{new}/target/o', got
-        got = subprocess.run([str(new / 'tests/fixtures/fixed-root'), 'sh', '-c', '$RUSTC_WRAPPER echo -C incremental=$PWD/i',
-                              'cargo'], cwd=new, capture_output=True, text=True,
-                             env={**env, 'RUSTC_WRAPPER': str(show)}, check=True).stdout
-        assert got.strip() == f'-C incremental={fixed}/i', got
+        def wrap(*args, cwd=new, **more):
+            return subprocess.run([wrapper, str(rustc), *args], cwd=cwd, env={**env, **more}, capture_output=True,
+                                  text=True)
+
+        done = wrap('src/a.rs', '-C', f'incremental={new}/target/debug/incremental', '--out-dir', str(out_dir),
+                    '--extern', f'dep={new}/target/debug/build/dep/x/out/libdep.rlib', '--extern', f'other={sibling}')
+        assert done.returncode == 3, done
+        pwd, args, manifest = log.read_text().strip().split('|')
+        assert pwd == str(fixed), pwd
+        assert args == (f'src/a.rs -C incremental={fixed}/target/debug/incremental --out-dir {fixed}/target/debug/build/'
+                        f'ours/one/out --extern dep={fixed}/target/debug/build/dep/x/out/libdep.rlib --extern '
+                        f'other={sibling}'), args
+        assert manifest == str(new), manifest
+        assert (out_dir / 'x.d').read_text() == f'{out_dir}/x.d: {new}/src/a.rs src/a.rs\n', (out_dir / 'x.d').read_text()
+
+        done = wrap('--crate-name', 'dep', '--out-dir', str(out_dir))
+        assert done.returncode == 0 and log.read_text() == f'sccache {rustc} --crate-name dep --out-dir {out_dir}\n'
+        # Outside a checkout, and with the fixed path off, our crates compile in place.
+        for cwd, more in [(temp, {}), (new, {'VENDETTA_FIXED_ROOT': '0'})]:
+            wrap('-C', 'incremental=i', cwd=cwd, **more)
+            assert log.read_text().split('|')[0] == str(cwd), (cwd, log.read_text())
     print('warm_worktrees: ok')
     return 0
 

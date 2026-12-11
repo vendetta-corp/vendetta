@@ -79,8 +79,8 @@ note = "tests/slot --integration: each check's own XDG folders, the desktop link
 
 [[test]]
 run = "python3 tests/warm_worktrees.py"
-paths = ["tests/slot", "tests/worktree", "tests/fixtures/fixed-root", "tests/fixtures/rustc-wrapper", "tests/fixtures/seed_target.py", "tests/warm_worktrees.py"]
-note = "A new worktree's target/debug seeded from a warm one, builds at one fixed path; builds nothing."
+paths = ["tests/slot", "tests/worktree", "tests/fixtures/rustc-wrapper", "tests/fixtures/seed_target.py", "tests/warm_worktrees.py"]
+note = "A new worktree's target/debug seeded from a warm one; our crates compile at one fixed path. Builds nothing."
 
 [[test]]
 run = "python3 tests/slice_podman.py"
