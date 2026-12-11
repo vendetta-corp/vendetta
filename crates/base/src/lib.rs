@@ -14,6 +14,7 @@ pub mod link;
 pub mod listing;
 pub mod logins;
 pub mod peer;
+pub mod placement;
 pub mod project_identity;
 pub mod proxies;
 pub mod settings;
