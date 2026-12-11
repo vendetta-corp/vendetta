@@ -68,6 +68,8 @@ const BY_ID: &[&str] = &[
     "read_agent_dialog",
     "answer_agent_dialog",
     "send_message",
+    "send_image",
+    "stage_agent_file",
     "interrupt_agent",
     "close_agent",
     "kill_agent",
@@ -78,6 +80,7 @@ const BY_ID: &[&str] = &[
     "read_agent_history",
     "resume_agent",
     "agent_info",
+    "read_agent_file_image",
     "agent_commands",
     "rename_agent",
     "screen",
@@ -85,6 +88,8 @@ const BY_ID: &[&str] = &[
 
 /// Of [`BY_ID`], those only the owner makes of another worker's agent.
 const OWNER_ONLY: &[&str] = &[
+    "read_agent_file_image",
+    "stage_agent_file",
     "answer_agent_approval",
     "answer_agent_dialog",
     "screen",
@@ -840,6 +845,23 @@ pub fn master_call(method: &str, params: Value) -> Result<Value> {
         &link,
         "fleet_master",
         json!({"method": method, "params": params}),
+        CALL_TIME,
+    )
+}
+
+/// A call about another worker's agent named by its wrapped `key`, on that
+/// worker, which runs it as its owner's: the caller's rights are this
+/// worker's to check first. Without the coordinator, refused.
+pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
+    let link = link().ok_or_else(|| {
+        anyhow::anyhow!(
+            "worker_unreachable: this agent runs on another worker, and the coordinator is down"
+        )
+    })?;
+    ask(
+        &link,
+        "fleet_call",
+        json!({"key": key, "history": false, "method": method, "params": params}),
         CALL_TIME,
     )
 }

@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`coordinator.toml`, read whole: `[coordinator]`, `[[shared]]`,\n`[[placement]]`, and `[plugins.*]` for [`PLUGINS`] only. Any other section\nis refused.",
+  "properties": {
+    "coordinator": {
+      "additionalProperties": false,
+      "description": "The coordinator itself: where it listens and how workers reach it.\n\nGuide: [The coordinator's config](coordinator.md#the-coordinators-config)",
+      "properties": {
+        "listen": {
+          "default": "127.0.0.1:8760",
+          "description": "Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy.",
+          "type": "string"
+        },
+        "master_worker": {
+          "default": null,
+          "description": "The worker that runs the Master, by name; the first enrolled when unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "public_url": {
+          "default": null,
+          "description": "The URL workers join with, as they reach it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updates": {
+          "default": "notify",
+          "description": "`auto` starts a rollout when a release arrives; `notify` waits for you.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "placement": {
+      "description": "The placement rules every joined worker takes instead of its own.\n\nGuide: [Shared settings](coordinator.md#shared-settings)",
+      "items": {
+        "additionalProperties": false,
+        "description": "One `[[placement]]` rule: exactly one of `deny` and `allow`.",
+        "properties": {
+          "allow": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "Harness ids, as written: one or a list; `\"*\"` is every harness."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The harnesses it allows, as an exception to an earlier `deny`."
+          },
+          "deny": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "Harness ids, as written: one or a list; `\"*\"` is every harness."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The harnesses it denies: an id, a list of ids, or `\"*\"` for all."
+          },
+          "login": {
+            "additionalProperties": {
+              "description": "Where a target's Claude login comes from: this worker's own proxy (or,\nfor its own agents, their own login), or the coordinator's.",
+              "enum": [
+                "own",
+                "coordinator"
+              ],
+              "type": "string"
+            },
+            "description": "The logins it applies to: `{PROVIDER = SOURCE}`, each provider's start\ntaking that source; a harness using none of them never matches.",
+            "type": "object"
+          },
+          "on": {
+            "additionalProperties": false,
+            "description": "The places it applies to, every key given matching; absent: every place.",
+            "properties": {
+              "kind": {
+                "description": "A host or a sandbox.",
+                "enum": [
+                  "host",
+                  "sandbox",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "os": {
+                "description": "The place's own OS (a sandbox is `linux`).",
+                "enum": [
+                  "linux",
+                  "macos",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tag": {
+                "description": "One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "worker": {
+                "description": "A worker's name: its host and its sandboxes.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "What a refused start says.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "plugins": {
+      "additionalProperties": {
+        "type": "object"
+      },
+      "description": "The plugins the coordinator runs, each `enabled` and its own keys.\n\nGuide: [Plugins](plugins.md)",
+      "propertyNames": {
+        "enum": [
+          "app",
+          "ntfy",
+          "claude-proxy",
+          "git-proxy",
+          "tools",
+          "webhooks"
+        ]
+      },
+      "type": "object"
+    },
+    "shared": {
+      "description": "Settings joined workers take under their own config: each entry's\n`settings` where its `on` selects, a later entry winning per key.\n\nGuide: [Shared settings](coordinator.md#shared-settings)",
+      "items": {
+        "additionalProperties": false,
+        "description": "One `[[shared]]` entry: whom it applies to, and its settings in\nconfig.toml's shape.",
+        "properties": {
+          "on": {
+            "additionalProperties": false,
+            "description": "Whom it applies to; absent, every joined worker.",
+            "properties": {
+              "os": {
+                "description": "Workers on this OS.",
+                "enum": [
+                  "linux",
+                  "macos",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tag": {
+                "description": "Workers with this tag.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "worker": {
+                "description": "A worker by name.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "settings": {
+            "default": {},
+            "description": "Settings in config.toml's shape.",
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "coordinator",
+    "plugins",
+    "placement",
+    "shared"
+  ],
+  "title": "Config",
+  "type": "object"
+}

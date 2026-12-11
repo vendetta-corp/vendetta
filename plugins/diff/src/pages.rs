@@ -395,7 +395,7 @@ pub fn change_notices(change: &Change, n: u32, latest: u32) -> Vec<(String, Valu
     let mut out: Vec<(String, Value)> = newer_notice(change, n, latest, View::Branch)
         .into_iter()
         .collect();
-    let commits = change.revision(n).map_or(0, |r| r.commits.len());
+    let commits = change.revision(n).map_or(0, |r| r.commit_count() as usize);
     if let Some(merged) = &change.merged {
         let text = match merged.how.as_str() {
             "ancestor" => format!("Merged into {}", change.base),
@@ -459,7 +459,7 @@ pub fn revision_picker(change: &Change, n: u32, view: View) -> Option<Value> {
                 label.push_str(" · latest");
             }
             let mut option = json!({"label": label,
-                "spans": [{"text": plural(r.commits.len(), "commit", "commits"), "faint": true},
+                "spans": [{"text": plural(r.commit_count() as usize, "commit", "commits"), "faint": true},
                     {"text": format!("+{} −{}", r.add, r.del), "mono": true},
                     {"time": r.seen_ms, "style": "age"}]});
             if r.n == n {

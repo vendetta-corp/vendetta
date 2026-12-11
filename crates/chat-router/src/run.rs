@@ -120,7 +120,7 @@ impl Runtime {
                             // Without its pump the router would never see a change.
                             let Ok(pump) = spawn_pump(client, inbox.clone(), shutdown.clone()) else {
                                 status.store(2, Ordering::Release);
-                                thread::park_timeout(Duration::from_secs(5));
+                                rest(&shutdown);
                                 continue;
                             };
                             router.set_inbox(inbox.clone());
@@ -180,13 +180,13 @@ impl Runtime {
                             if status.swap(2, Ordering::Release) != 2 {
                                 eprintln!("{name} messaging lost its control connection; preserving delivery checkpoints");
                             }
-                            thread::park_timeout(Duration::from_secs(5));
+                            rest(&shutdown);
                         }
                         Err(error) => {
                             if status.swap(2, Ordering::Release) != 2 {
                                 eprintln!("{name} messaging connection or state unavailable ({}); check credentials and private messaging state", diagnostic(&error));
                             }
-                            thread::park_timeout(Duration::from_secs(5));
+                            rest(&shutdown);
                         }
                     }
                 }
@@ -223,6 +223,14 @@ impl Drop for Runtime {
         for worker in self.workers.drain(..) {
             let _ = worker.thread.join();
         }
+    }
+}
+
+/// Waits before connecting again, unless the runtime is stopping: its drop
+/// unparks this thread, but a wait in between may have taken that wakeup.
+fn rest(shutdown: &AtomicBool) {
+    if !shutdown.load(Ordering::Acquire) {
+        thread::park_timeout(Duration::from_secs(5));
     }
 }
 

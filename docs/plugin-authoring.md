@@ -328,6 +328,7 @@ the rest of what a plugin's main loop needs. They are not on crates.io, so depen
 checkout:
 
 ```toml
+# Cargo.toml
 [dependencies]
 anyhow = "1"
 vendetta-protocol = { path = "../vendetta/crates/protocol" }
@@ -371,6 +372,7 @@ and `next_event`, and `uncertain(&error)` tells you when a request must not be r
 Put a `vendetta-plugin.toml` beside the plugin, at the repository's root or in a folder:
 
 ```toml
+# vendetta-plugin.toml
 name = "alert-log"                  # its [plugins.NAME]; lowercase letters, digits, hyphens
 version = "0.1.0"
 description = "Writes a line to a file for each alert"

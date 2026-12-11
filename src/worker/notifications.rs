@@ -405,6 +405,7 @@ pub(crate) fn run(
     {
         eprintln!("{error:#}");
     }
+    crate::plugins::install::first_party::warn_unusable_programs("the worker");
     // The file it watches: the one it loaded, else where one would be.
     let watched = match &config_path {
         Some(path) => path.clone(),

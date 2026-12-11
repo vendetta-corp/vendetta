@@ -112,6 +112,11 @@ pub struct Harness {
     /// Pages a sandbox serves by name, and image files by path inside it.
     pub sandbox_pages: HashMap<String, Vec<u8>>,
     pub sandbox_files: HashMap<String, Vec<u8>>,
+    /// Files the transport keeps, by document id.
+    pub kept_files: HashMap<String, PathBuf>,
+    /// Files written on the agent's worker (`stage_agent_file`), by upload:
+    /// their bytes so far, and their path once whole.
+    pub staged: HashMap<String, (Vec<u8>, Option<String>)>,
     /// The receipt `resume_agent` gives instead of a host terminal's.
     pub resume_receipt: Option<Value>,
     /// Listings `list_agents` gives first, one per call, before `agents`.
@@ -272,6 +277,8 @@ pub struct Harness {
     pub sent_images: Vec<(Destination, Vec<u8>, Option<String>)>,
     /// Linked documents attach, as on a chat service, up to 1 KiB each.
     pub takes_files: bool,
+    /// The router runs away from its worker, as the coordinator's app does.
+    pub away_from_worker: bool,
     pub linked_files: Option<crate::linked_files::LinkedFiles>,
     /// Documents sent: their name, bytes, and link's text.
     pub sent_files: Vec<(String, Vec<u8>, String)>,
@@ -457,6 +464,7 @@ impl Transport for FakeTransport {
             question_cards: state.question_cards,
             approval_buttons: state.approval_buttons,
             takes_files: state.takes_files,
+            away_from_worker: state.away_from_worker,
             ..Capabilities::default()
         }
     }
@@ -943,6 +951,14 @@ impl Transport for FakeTransport {
         }
         Ok(())
     }
+    fn kept_file(&mut self, document: &super::super::RemoteDocument) -> Result<PathBuf> {
+        self.0
+            .lock()
+            .kept_files
+            .get(&document.id)
+            .cloned()
+            .context("The file is no longer kept")
+    }
     fn download_document(&mut self, document: &super::super::RemoteDocument) -> Result<Vec<u8>> {
         let mut harness = self.0.lock();
         harness.document_downloads += 1;
@@ -1261,6 +1277,33 @@ pub fn open_with(
                     .get(page)
                     .context("sandbox_unsupported: No such page in the sandbox.")?;
                 Ok(json!({"id":args["id"],"page":page,"data":STANDARD.encode(data)}))
+            }
+            "stage_agent_file" => {
+                let piece = STANDARD.decode(args["data"].as_str().unwrap_or_default())?;
+                ensure!(piece.len() <= vendetta_protocol::rpc::people::MAX_STAGED_PIECE);
+                let upload = match args["upload"].as_str() {
+                    Some(upload) => upload.to_owned(),
+                    None => {
+                        ensure!(args["offset"] == 0);
+                        format!("upload-{}", harness.staged.len())
+                    }
+                };
+                let size = args["size"].as_u64().unwrap();
+                let extension = args["extension"].as_str().unwrap().to_owned();
+                let kind = if args["video"] == true {
+                    "video"
+                } else {
+                    "document"
+                };
+                let (bytes, path) = harness.staged.entry(upload.clone()).or_default();
+                ensure!(args["offset"].as_u64() == Some(bytes.len() as u64));
+                bytes.extend_from_slice(&piece);
+                if bytes.len() as u64 == size {
+                    *path = Some(format!(
+                        "/remote/worker-files.media/{kind}-{upload}.{extension}"
+                    ));
+                }
+                Ok(json!({"id": args["id"], "upload": upload, "path": path}))
             }
             "read_agent_file_image" => {
                 let path = args["path"].as_str().unwrap_or_default();

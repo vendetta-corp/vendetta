@@ -900,3 +900,26 @@ fn a_reply_file_is_kept_and_shown_as_a_document() {
     // Streamed through media, never fetch.
     assert!(app.blob(&blob.id).is_err());
 }
+
+#[test]
+fn a_voice_note_without_ffmpeg_names_the_host_that_lacks_it() {
+    let empty = tempfile::tempdir().unwrap();
+    // nextest runs each test in its own process: PATH is this test's alone.
+    unsafe { std::env::set_var("PATH", empty.path()) };
+    // Stereo: only 16-bit mono WAV is read without ffmpeg.
+    let mut wav = vendetta_transcription::wav_file(16_000, &[0; 3200]);
+    wav[22] = 2;
+    wav[28..32].copy_from_slice(&64_000u32.to_le_bytes());
+    wav[32] = 4;
+    let refused = crate::app::measure_voice(&wav, &AtomicBool::new(false))
+        .unwrap_err()
+        .to_string();
+    let host = vendetta_protocol::programs::host_name();
+    assert_eq!(
+        refused,
+        format!(
+            "ffmpeg is not installed on {host}, so voice recordings cannot be read there. \
+             Install it there: install ffmpeg with your package manager"
+        )
+    );
+}

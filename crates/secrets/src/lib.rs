@@ -83,6 +83,11 @@ pub enum Who {
 pub trait Providers: Send + Sync {
     /// Each scheme served, with its plugin.
     fn served(&self) -> Vec<(String, String)>;
+    /// Whether `scheme`'s provider runs on demand and is down now: a
+    /// background read keeps what it said last.
+    fn asleep(&self, _scheme: &str) -> bool {
+        false
+    }
     fn status(&self, scheme: &str, asker: &Asker, stop: &AtomicBool) -> Result<ProviderStatus>;
     fn search(
         &self,
@@ -2339,6 +2344,7 @@ impl Secrets {
                             ..Default::default()
                         },
                         project: None,
+                        quiet: false,
                     },
                     stop,
                 )?;

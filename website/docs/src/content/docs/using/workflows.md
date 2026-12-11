@@ -1,7 +1,7 @@
 ---
 title: "Workflows"
 description: "A workflow is a folder in a git repository holding instructions for your agents by role, and settings for teams."
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-11
 lead: false
 ---
 
@@ -71,6 +71,7 @@ project it applies in. They take the keys of a [project file's](/running/project
 `[agents]` and `[schedules]`:
 
 ```toml
+# vendetta-workflow.toml
 vendetta_workflow = 2
 name = "issue-flow"
 
@@ -186,6 +187,7 @@ A project's [`vendetta.toml`](/running/project-file/) can name workflows you ins
 travel with the repository:
 
 ```toml
+# vendetta.toml
 workflows = ["careful-teams", "release"]
 ```
 

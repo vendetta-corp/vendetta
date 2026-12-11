@@ -61,7 +61,7 @@ const PAGES: Record<string, string> = {
 };
 
 /** docs/schema/ files published under /schema/ (`vendetta api schema`). */
-const SCHEMAS = ["control.openrpc.json", "app.schema.json"];
+const SCHEMAS = ["control.openrpc.json", "app.schema.json", "config.schema.json", "coordinator.schema.json"];
 
 /**
  * One capture under a page's title, by media slug (CONTRACT.md), for pages that don't

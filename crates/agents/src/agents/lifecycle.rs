@@ -118,7 +118,7 @@ pub fn processes_exited(requests: &[Request]) -> Vec<bool> {
             let entry = &request.entry;
             *read
                 .entry((
-                    entry.sandbox().is_some(),
+                    entry.elsewhere(),
                     entry.boot.as_str(),
                     entry.pid,
                     entry.process_start.as_str(),
@@ -327,7 +327,9 @@ fn bound_from(entry: &Entry, source: Source) -> Result<Vec<(TopicRef, Place)>> {
 /// Exited entries for the processes chats are still bound to under
 /// `conversation`, which no live agent or history entry knows any more: each
 /// built from its process key, so the normal deletion path deletes its chats.
-/// A process still running, a sandbox's, or another worker's is left out.
+/// A process still running or a sandbox's is left out. Another worker's
+/// conversation (a `worker:` key) is that worker's to delete: once it did,
+/// its chats here go the same way, its process taken as exited.
 pub fn orphaned(conversation: &str) -> Result<Vec<Entry>> {
     orphaned_from(conversation, &|conversation| {
         ask_services_for(conversation, None)
@@ -338,15 +340,24 @@ fn orphaned_from(
     conversation: &str,
     source: &dyn Fn(&str) -> Result<Vec<BoundTopic>>,
 ) -> Result<Vec<Entry>> {
-    let session = match vendetta_protocol::conversation_identity(conversation) {
+    let (worker, own) = match vendetta_protocol::worker_identity(conversation) {
+        Some((worker, inner)) => (Some(worker), inner),
+        None => (None, conversation),
+    };
+    let session = match vendetta_protocol::conversation_identity(own) {
         Some((_, session)) => session,
         // A conversation without a session is its process.
-        None if vendetta_protocol::process_identity(conversation).is_some() => "",
+        None if vendetta_protocol::process_identity(own).is_some() => "",
         None => return Ok(Vec::new()),
     };
     let mut processes: Vec<String> = source(conversation)?
         .into_iter()
-        .map(|topic| topic.process_key)
+        .filter_map(|topic| match worker {
+            Some(worker) => vendetta_protocol::worker_identity(&topic.process_key)
+                .filter(|(id, _)| *id == worker)
+                .map(|(_, inner)| inner.to_owned()),
+            None => Some(topic.process_key),
+        })
         .collect();
     processes.sort();
     processes.dedup();
@@ -356,7 +367,9 @@ fn orphaned_from(
             let (boot, provider, pid, start) = vendetta_protocol::process_identity(process)?;
             let entry = Entry {
                 boot: boot.into(),
-                server: String::new(),
+                server: worker
+                    .map(|id| format!("{}{id}", vendetta_protocol::history::WORKER_SERVER))
+                    .unwrap_or_default(),
                 managed: false,
                 pane: String::new(),
                 tmux_session: String::new(),
@@ -646,6 +659,52 @@ mod tests {
         assert_eq!(super::process(&found[0]), process(&gone));
         // Not a conversation or process key: nothing is asked.
         assert!(orphaned_from("x", &|_| panic!("asked")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn chats_of_another_workers_conversation_become_its_exited_entries() {
+        // Its process runs there, even one whose pid runs here.
+        let mut theirs = entry();
+        theirs.pid = std::process::id();
+        theirs.process_start = vendetta_protocol::process::process_start(theirs.pid);
+        let wrap = |key: String| vendetta_protocol::worker_key("00112233aabbccdd", &key).unwrap();
+        let conversation = wrap(conversation(&theirs));
+        let bound = |process: String, thread: &str| BoundTopic {
+            process_key: process,
+            ..topic(thread, "app", "Owned")
+        };
+        let chats = vec![
+            bound(wrap(process(&theirs)), "a"),
+            // Another worker's process under the same name is not its.
+            bound(
+                vendetta_protocol::worker_key("99112233aabbccdd", &process(&theirs)).unwrap(),
+                "b",
+            ),
+        ];
+        let source = |asked: &str| {
+            assert_eq!(asked, conversation);
+            Ok(chats.clone())
+        };
+        let found = orphaned_from(&conversation, &source).unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].exited && found[0].process_exited());
+        assert_eq!(found[0].worker(), Some("00112233aabbccdd"));
+        assert_eq!(super::conversation(&found[0]), conversation);
+        assert_eq!(super::process(&found[0]), wrap(process(&theirs)));
+        // Its deletion request carries the wrapped keys the chat was bound by.
+        let root = vendetta_layers_testing::tempdir().unwrap();
+        let directory = root.path().join("notifications");
+        let keyed = |asked: &str, process: &str| {
+            Ok(source(asked)?
+                .into_iter()
+                .filter(|topic| topic.process_key == process)
+                .collect())
+        };
+        let confirmed = topics_from(&found[0], &keyed).unwrap();
+        assert_eq!(confirmed.len(), 1);
+        let requests = prepare_from(&directory, &[(found[0].clone(), confirmed)], &keyed).unwrap();
+        assert_eq!(requests[0].conversation_key, conversation);
+        assert!(processes_exited(&requests)[0]);
     }
 
     #[test]

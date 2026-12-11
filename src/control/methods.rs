@@ -1211,23 +1211,43 @@ impl Control {
     /// Each conversation as a manager's brief lists it, from the live agents
     /// and the history; refuses one Vendetta does not know.
     fn listed(&mut self, keys: &[String]) -> Result<Vec<vendetta_agents::agents::teams::Listed>> {
-        let live = self.listed_with_fleet("list_agents", json!({}))?;
-        let history = self.listed_with_fleet("list_history", json!({"limit": 2000}))?;
+        // The live agents and the history of one moment: one scan for both.
+        let (live, history) = self.one_moment(|control| -> Result<_> {
+            Ok((
+                control.listed_with_fleet("list_agents", json!({}))?,
+                control.listed_with_fleet("list_history", json!({"limit": 2000}))?,
+            ))
+        })?;
         if let Some(unknown) = unlisted(keys, &live, &history) {
             bail!("Unknown agent conversation {unknown}");
         }
         Ok(known(keys, &live, &history))
     }
 
+    /// [`Self::check_team_call`] then [`Self::listed`], on one scan.
+    fn checked_listed(
+        &mut self,
+        keys: &[String],
+    ) -> Result<Vec<vendetta_agents::agents::teams::Listed>> {
+        self.one_moment(|control| {
+            control.check_team_call(keys)?;
+            control.listed(keys)
+        })
+    }
+
     /// Each conversation as a manager's brief lists it; `unknown` when
     /// neither the live agents nor the history has it, or they cannot be read.
     fn known(&mut self, keys: &[String]) -> Vec<vendetta_agents::agents::teams::Listed> {
-        let live = self
-            .listed_with_fleet("list_agents", json!({}))
-            .unwrap_or_default();
-        let history = self
-            .listed_with_fleet("list_history", json!({"limit": 2000}))
-            .unwrap_or_default();
+        let (live, history) = self.one_moment(|control| {
+            (
+                control
+                    .listed_with_fleet("list_agents", json!({}))
+                    .unwrap_or_default(),
+                control
+                    .listed_with_fleet("list_history", json!({"limit": 2000}))
+                    .unwrap_or_default(),
+            )
+        });
         known(keys, &live, &history)
     }
 
@@ -1254,14 +1274,17 @@ impl Control {
             "At most {MAX_TEAM_CALL} agents at once"
         );
         let mut seen = HashSet::new();
-        for key in keys {
-            ensure!(seen.insert(key), "An agent is named twice");
-            ensure!(
-                !self.master_conversation(key)?,
-                "The Master leads every agent already; it neither manages a team nor joins one"
-            );
-        }
-        Ok(())
+        // Every key against one scan, not one each.
+        self.one_moment(|control| {
+            for key in keys {
+                ensure!(seen.insert(key), "An agent is named twice");
+                ensure!(
+                    !control.master_conversation(key)?,
+                    "The Master leads every agent already; it neither manages a team nor joins one"
+                );
+            }
+            Ok(())
+        })
     }
 
     /// Sends a manager `text` as a prompt through the usual guards. `None`
@@ -1323,11 +1346,14 @@ impl Control {
             placement != vendetta_protocol::rpc::launch::Placement::Terminal,
             "An agent of a team starts in its project's Agents tab, not a terminal window"
         );
-        self.check_team_call(&[manager.to_owned()])?;
-        if !self.is_coordinator_link() {
-            self.listed(&[manager.to_owned()])?;
+        let manager = [manager.to_owned()];
+        if self.is_coordinator_link() {
+            self.check_team_call(&manager)?;
+        } else {
+            self.checked_listed(&manager)?;
         }
-        Ok(manager.to_owned())
+        let [manager] = manager;
+        Ok(manager)
     }
 
     /// The manager a `create_agent`'s raw `args` starts its agent for: the
@@ -2140,8 +2166,7 @@ impl Control {
         );
         let mut everyone = vec![manager.to_owned()];
         everyone.extend(members.iter().cloned());
-        self.check_team_call(&everyone)?;
-        let listed = self.listed(&everyone)?;
+        let listed = self.checked_listed(&everyone)?;
         let change =
             vendetta_agents::agents::teams::update(|teams| teams.assign(manager, members))?;
         self.joined(manager, listed, &change, caller)
@@ -2390,8 +2415,7 @@ impl Control {
         );
         let mut everyone = vec![agent.to_owned()];
         everyone.extend(managers.iter().cloned());
-        self.check_team_call(&everyone)?;
-        let mut listed = self.listed(&everyone)?;
+        let mut listed = self.checked_listed(&everyone)?;
         let member = listed.remove(0);
         let agent = vec![agent.to_owned()];
         let (added, removed, changes) = vendetta_agents::agents::teams::update(|teams| {
@@ -2531,9 +2555,41 @@ impl Control {
                 Some(caller)
             }
         };
+        let teams = vendetta_agents::agents::teams::current();
+        // Another worker's agent: that worker deletes it, as it deletes its
+        // own, once this one checked a manager's rights on the shared teams.
+        if vendetta_protocol::worker_identity(key).is_some() {
+            if let Some(caller) = &caller {
+                if !teams.manages(caller, key) {
+                    return Ok(rejected("A manager deletes only members of its own team"));
+                }
+                if teams.managers_of(key).len() > 1 {
+                    return Ok(rejected(
+                        "Another manager leads it too; release it from your team instead",
+                    ));
+                }
+            }
+            let mut deleted: vendetta_protocol::rpc::teams::AgentDeleted = serde_json::from_value(
+                crate::worker::fleet::agent_call(key, "delete_agent", json!({"agent": key}))?,
+            )?;
+            // Its conversation as this worker names it.
+            if let Some((worker, _)) = vendetta_protocol::worker_identity(key)
+                && vendetta_protocol::worker_identity(&deleted.agent).is_none()
+                && let Some(wrapped) = vendetta_protocol::worker_key(worker, &deleted.agent)
+            {
+                deleted.agent = wrapped;
+            }
+            // Its chats on this worker's own plugins are this worker's to
+            // delete once that worker deleted it.
+            if deleted.deleted
+                && let Some(topics) = self.delete_orphaned_chats(&deleted.agent)?
+            {
+                deleted.topics = Some(deleted.topics.unwrap_or(0) + topics);
+            }
+            return Ok(deleted);
+        }
         let live = self.call("list_agents", json!({}))?;
         let history = self.call("list_history", json!({"limit": 2000}))?;
-        let teams = vendetta_agents::agents::teams::current();
         // A conversation that never took a prompt is in no listing once it
         // ended, only in its team; one whose history entry is gone, only in
         // its chats.
@@ -2677,20 +2733,7 @@ impl Control {
                     // Its history entry is gone, aged out or deleted, but
                     // chats are still bound to it: they go as an exited
                     // conversation's do.
-                    let orphaned = vendetta_agents::agents::lifecycle::orphaned(conversation)?;
-                    if !orphaned.is_empty() {
-                        let plan = vendetta_agents::agents::deletion::planned(
-                            &self.terminals.server_key()?,
-                            Vec::new(),
-                            &[],
-                            orphaned,
-                        )?;
-                        let topics = plan.entries.iter().map(|(_, bound)| bound.len()).sum();
-                        vendetta_agents::agents::deletion::carry_out(
-                            &plan,
-                            &self.terminals,
-                            self.caller(),
-                        )?;
+                    if let Some(topics) = self.delete_orphaned_chats(conversation)? {
                         return Ok(Ok(topics));
                     }
                     let processes: Vec<String> = running
@@ -2722,6 +2765,25 @@ impl Control {
         let topics = plan.entries[0].1.len();
         vendetta_agents::agents::deletion::carry_out(&plan, &self.terminals, self.caller())?;
         Ok(Ok(topics))
+    }
+
+    /// Deletes the chats still bound to `conversation`, which no live agent
+    /// or history entry here knows, as an exited conversation's: the number
+    /// of chats and topics, or `None` when none are.
+    fn delete_orphaned_chats(&mut self, conversation: &str) -> Result<Option<usize>> {
+        let orphaned = vendetta_agents::agents::lifecycle::orphaned(conversation)?;
+        if orphaned.is_empty() {
+            return Ok(None);
+        }
+        let plan = vendetta_agents::agents::deletion::planned(
+            &self.terminals.server_key()?,
+            Vec::new(),
+            &[],
+            orphaned,
+        )?;
+        let topics = plan.entries.iter().map(|(_, bound)| bound.len()).sum();
+        vendetta_agents::agents::deletion::carry_out(&plan, &self.terminals, self.caller())?;
+        Ok(Some(topics))
     }
 
     /// Keeps or stops keeping conversations named by conversation or process
@@ -4040,12 +4102,11 @@ impl Control {
         if agent.question_pending || text.len() > 64 * 1024 {
             return Ok(receipt(false)?);
         }
-        // In a sandbox, a provider with no native images gets them as files
-        // written here, as a local agent gets them: the host has no path in it.
-        if vendetta_base::settings::sandboxes::inside()
-            && !vendetta_agents::agents::harness::capabilities(agent.provider.as_str())
-                .native_images
-        {
+        // A provider with no native images gets them as files written here,
+        // as a messaging plugin on this machine writes them: whoever sent the
+        // bytes (a sandbox's host, another worker, the coordinator's app) has
+        // no path on this disk.
+        if !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).native_images {
             let prompt = vendetta_people::people::sandboxes::inside::photo_prompt(images, text)?;
             return self.call("send_message", json!({"id": id, "text": prompt}));
         }
@@ -4830,6 +4891,7 @@ mod resources;
 mod restart;
 mod schedules;
 mod teams;
+mod uploads;
 mod workflows;
 
 /// One worker method: its handler gets the method's name and arguments.
@@ -4852,6 +4914,7 @@ const METHODS: &[&[Method]] = &[
     resources::METHODS,
     schedules::METHODS,
     teams::METHODS,
+    uploads::METHODS,
     workflows::METHODS,
 ];
 

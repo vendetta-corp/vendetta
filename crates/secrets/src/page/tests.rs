@@ -556,6 +556,24 @@ fn a_hung_provider_shows_as_an_error_within_its_deadline() {
 }
 
 #[test]
+fn the_page_reads_an_on_demand_provider_quietly_and_keeps_its_status_while_it_is_down() {
+    let store = store_over(false);
+    let deadline = Duration::from_secs(5);
+    // Read first, it is asked, so it starts.
+    let first = read_status(&store.secrets, deadline).unwrap();
+    assert_eq!(store.status_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(store.quiet_calls.load(Ordering::SeqCst), 0);
+    cache().lock().unwrap().status = Some(first.clone());
+    // Read again while it runs: quietly, which keeps it running no longer.
+    read_status(&store.secrets, deadline).unwrap();
+    assert_eq!(store.quiet_calls.load(Ordering::SeqCst), 1);
+    // Down: what it said last stands, and it is not called.
+    store.asleep.store(true, Ordering::SeqCst);
+    assert_eq!(read_status(&store.secrets, deadline).unwrap(), first);
+    assert_eq!(store.status_calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
 fn reading_the_page_takes_the_audits_check() {
     let store = store();
     for who in [Who::Owner, app_plugin(), telegram()] {

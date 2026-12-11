@@ -9,7 +9,8 @@ under vendetta/ there goes with its folders. With --real-dirs it sees the real f
 lock it leaves in vendetta/control, named after its state folder, fails it; one another worker
 leaves meanwhile does not. A check whose process uses a state folder too long for native
 bridges' sockets fails. A check that adds its own providers' gitconfig to the user's global git
-config fails; one that leaves it alone passes.
+config fails; one that leaves it alone passes. All of it again on the paths for hosts without
+/proc and util-linux (macOS), forced (tests/portable_tools.py).
 
 Run: python3 tests/slot_folders.py
 """
@@ -25,6 +26,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests/fixtures'))
 from own_folders import MAX_STATE, state_hash  # noqa: E402
+sys.path.insert(0, str(ROOT / 'tests'))
+from portable_tools import stub_path  # noqa: E402
+
+# The environment of the run: the portable pass adds its own.
+EXTRA = {}
 
 CHECK = r'''
 import json, os, sys, time
@@ -49,7 +55,7 @@ print(json.dumps(seen))
 def slot(real, locks, state, *flags):
     env = {**os.environ, 'XDG_RUNTIME_DIR': str(real), 'XDG_STATE_HOME': str(state),
            'VENDETTA_SLOT_LOCKS': str(locks), 'VENDETTA_SLICE': '0', 'VENDETTA_MAX_CPU_PRESSURE': '101',
-           'VENDETTA_TEST_OWN_FOLDERS_MS': '50'}
+           'VENDETTA_TEST_OWN_FOLDERS_MS': '50', **EXTRA}
     env.pop('VENDETTA_SLOT', None)
     # The other worker's lock: no state folder of the check's is named so.
     return subprocess.run([str(ROOT / 'tests/slot'), '--integration', *flags, sys.executable, '-c', CHECK,
@@ -70,7 +76,7 @@ with tempfile.TemporaryDirectory() as directory:
 
 def state_of(real, locks, length):
     env = {**os.environ, 'XDG_RUNTIME_DIR': str(real), 'VENDETTA_SLOT_LOCKS': str(locks), 'VENDETTA_SLICE': '0',
-           'VENDETTA_MAX_CPU_PRESSURE': '101', 'VENDETTA_TEST_OWN_FOLDERS_MS': '50'}
+           'VENDETTA_MAX_CPU_PRESSURE': '101', 'VENDETTA_TEST_OWN_FOLDERS_MS': '50', **EXTRA}
     env.pop('VENDETTA_SLOT', None)
     return subprocess.run([str(ROOT / 'tests/slot'), '--integration', sys.executable, '-c', LONG, str(length)],
                           env=env, capture_output=True, text=True, timeout=120)
@@ -89,13 +95,22 @@ if sys.argv[1] != "keep":
 def git_config(real, locks, state, config, mode):
     env = {**os.environ, 'XDG_RUNTIME_DIR': str(real), 'XDG_STATE_HOME': str(state), 'GIT_CONFIG_GLOBAL': str(config),
            'VENDETTA_SLOT_LOCKS': str(locks), 'VENDETTA_SLICE': '0', 'VENDETTA_MAX_CPU_PRESSURE': '101',
-           'VENDETTA_TEST_OWN_FOLDERS_MS': '50'}
+           'VENDETTA_TEST_OWN_FOLDERS_MS': '50', **EXTRA}
     env.pop('VENDETTA_SLOT', None)
     return subprocess.run([str(ROOT / 'tests/slot'), '--integration', sys.executable, '-c', GIT, mode],
                           env=env, capture_output=True, text=True, timeout=120)
 
 
 def main():
+    checks()
+    if sys.platform == 'linux':
+        with tempfile.TemporaryDirectory(prefix='vt-path-') as directory:
+            EXTRA.update(PATH=stub_path(Path(directory) / 'bin'), VENDETTA_PORTABLE='1', VENDETTA_MAX_LOAD='100000')
+            print('-- without /proc, flock or systemd')
+            checks()
+
+
+def checks():
     with tempfile.TemporaryDirectory(prefix='vt-real-') as directory:
         real = Path(directory) / 'runtime'
         locks = Path(directory) / 'locks'
@@ -140,6 +155,16 @@ def main():
         assert done.returncode != 0 and 'changed the user\'s global git config' in done.stderr, done
         assert '/vendetta/providers/gitconfig' in done.stderr.split('global git config:', 1)[1], done.stderr
         print('PASS a check that adds its own providers\' gitconfig to the global git config fails')
+
+        # A build slot's command that runs tests/slot again (tests/config_docs.py --write's
+        # cargo test) runs in place: with the one slot held, waiting for another never ends.
+        env = {**os.environ, **EXTRA, 'XDG_RUNTIME_DIR': str(real), 'VENDETTA_SLOT_LOCKS': str(locks),
+               'VENDETTA_SLICE': '0', 'VENDETTA_SLOTS': '1'}
+        env.pop('VENDETTA_SLOT_HELD', None)
+        done = subprocess.run([str(ROOT / 'tests/slot'), str(ROOT / 'tests/slot'), 'sh', '-c', 'echo nested'],
+                              env=env, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0 and done.stdout.strip() == 'nested', done
+        print('PASS a command inside a build slot that asks for one again runs in place')
         desktop.close()
 
 

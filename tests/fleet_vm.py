@@ -88,7 +88,7 @@ CACHE = Path.home() / '.cache/vendetta-tests/fleet-vm-cache.qcow2'
 # What docs/sandboxes.md says a remote needs, for `admin`'s sandbox, among them.
 PACKAGES = ['git', 'tmux', 'build-essential', 'pkg-config', 'clang', 'libasound2-dev', 'libpipewire-0.3-dev',
             'curl', 'ca-certificates', 'python3', 'dbus-user-session', 'podman', 'uidmap', 'passt',
-            'fuse-overlayfs', 'catatonit']
+            'fuse-overlayfs', 'catatonit', 'ffmpeg']
 IMAGE_URL = 'https://cloud.debian.org/images/cloud/trixie/latest'
 IMAGE_NAME = 'debian-13-genericcloud-amd64.qcow2'
 PATH = 'PATH=$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin'

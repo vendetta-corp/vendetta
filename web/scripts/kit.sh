@@ -34,7 +34,7 @@ out="$web/src/kit/wasm"
 cargo rustc --quiet --manifest-path "$root/Cargo.toml" -p vendetta-kit --lib --crate-type cdylib \
   --features wasm --target wasm32-unknown-unknown --profile "$profile" --locked
 # Nothing changed since this build was generated: keep it, so watchers do not reload.
-stamp="$built $(stat -c %Y "$built")"
+stamp="$built $(stat -c %Y "$built" 2>/dev/null || stat -f %m "$built")"
 [ -e "$out/kit_bg.wasm" ] && [ "$(cat "$out/.built" 2>/dev/null)" = "$stamp" ] && exit 0
 "$bindgen" --target web --out-dir "$out" --out-name kit "$built"
 opt=${WASM_OPT:-wasm-opt}

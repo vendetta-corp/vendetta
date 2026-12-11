@@ -323,9 +323,10 @@ impl Router {
         write_page(directory, &name, &bytes)
     }
 
-    /// `/photo PATH` for a sandbox agent: the image at PATH inside its
-    /// sandbox, read and validated there and checked again here.
-    pub(super) fn sandbox_photo(&mut self, agent: &Agent, path: &Path) -> Result<Image> {
+    /// `/photo PATH` for an agent whose files this router cannot open: the
+    /// image at PATH inside its sandbox or on its worker, read and validated
+    /// there and checked again here.
+    pub(super) fn agent_photo(&mut self, agent: &Agent, path: &Path) -> Result<Image> {
         let path = path.to_str().context("Invalid photo path")?;
         let reply = self.call(
             "read_agent_file_image",

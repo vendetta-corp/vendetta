@@ -163,9 +163,12 @@ describe("the settings slot", () => {
     expect(entry("Discord").queryByRole("button", { name: "Override here" })).toBeNull();
     await user.click(entry("Telegram").getByRole("button", { name: "Override here" }));
     await waitFor(() => expect(entryEl("Telegram").querySelector(".entry__source")).toHaveTextContent(/^Set here$/), { timeout: 5000 });
+    await waitFor(() => expect(entry("Discord").getByRole("button", { name: "Reset to shared" })).toBeEnabled());
     await user.click(entry("Discord").getByRole("button", { name: "Reset to shared" }));
     await waitFor(() => expect(entryEl("Discord").querySelector(".entry__source")).toHaveTextContent(/^From coordinator$/), { timeout: 5000 });
     // A flip needs nothing new: the worker's own config takes it, and the row says so.
+    // Once Reset's call has ended: the row takes no flip while it runs.
+    await waitFor(() => expect(entry("Discord").getByRole("switch")).toBeEnabled());
     await user.click(entry("Discord").getByRole("switch"));
     await waitFor(() => expect(entryEl("Discord").querySelector(".entry__source")).toHaveTextContent(/^Set here$/), { timeout: 5000 });
     expect(await actions()).toEqual([

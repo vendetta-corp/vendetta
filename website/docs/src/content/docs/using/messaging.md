@@ -1,7 +1,7 @@
 ---
 title: "Telegram and Discord"
 description: "Messaging gives each conversation its own Telegram topic or Discord channel."
-lastUpdated: 2026-12-10
+lastUpdated: 2026-12-11
 lead: false
 ---
 
@@ -197,7 +197,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   Pressing such a card sends nothing and tells you why.
 - **Photos**: JPEG, PNG, and WebP images up to 8 MiB each:
   - omp and OpenCode receive them natively;
-  - other providers get a private file path.
+  - other providers get a private file path on the agent's own machine.
 
   An album or reply-to-image batch is at most 10 images and 16 MiB, submitted in
   order. If any image fails, none is sent.
@@ -205,7 +205,9 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   for a day: up to 20 MiB from Telegram, whose Bot API downloads no more (send
   uncompressed for originals, such as HEIC), and up to 256 MiB from the app, which
   uploads larger files and videos in resumable pieces. Videos from the app also play
-  in the chat.
+  in the chat. For an agent on another machine (another worker's, or any from the
+  coordinator's app), files and photos are written on its worker, and the images its
+  replies name are read there.
 - Discord takes one image per message and no other files.
 - **Images from agents**: final-answer images, tool screenshots, and local image
   links are sent to the topic.

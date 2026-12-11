@@ -404,13 +404,17 @@ def timings_file():
 SKIPPED = 77
 
 
+# Seconds since the epoch, to the nanosecond: BSD date (macOS) has no %N.
+STAMP = 'date +%s.%N' if sys.platform == 'linux' else 'python3 -c "import time; print(time.time())"'
+
+
 def run(command, integration, timings, exclusive=False, capture=False, real_dirs=False, light=None):
     """Runs `command` in a slot; returns its timing (`code`, `seconds`) and records it. The time
     counts from when the slot let it start, so waiting behind other checkouts is apart."""
     handle, name = tempfile.mkstemp(prefix='vendetta-run-')
     os.close(handle)
     started = Path(name)
-    marked = f'date +%s.%N > {shlex.quote(str(started))}; {command}'
+    marked = f'{STAMP} > {shlex.quote(str(started))}; {command}'
     flags = ['--light'] if light == 'light' else ['--gate'] if light == 'gate' else ['--integration', *([f'--exclusive={exclusive}' if isinstance(exclusive, str) else '--exclusive'] if exclusive else []),
              *(['--real-dirs'] if real_dirs else [])] if integration else []
     argv = [slot(), *flags, 'bash', '-c', marked]
