@@ -601,4 +601,5 @@ While a worker is joined, its [placement rules](/running/configuration/#placemen
 coordinator's: `[[placement]]` in `coordinator.toml`, the same rules for every worker. A
 worker's own `[[placement]]` is ignored then, and `vendetta config check` warns. A worker
 keeps the coordinator's rules while the coordinator is down; one that has never received
-any applies none.
+any applies none. A rule may name a harness only some workers run; it never matches on the
+others.

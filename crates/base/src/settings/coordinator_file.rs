@@ -113,10 +113,7 @@ impl Config {
             Some(value) => value.try_into().context("[[placement]]")?,
             None => Vec::new(),
         };
-        crate::settings::placement::validate(
-            &placement,
-            crate::settings::placement::known_anywhere,
-        )?;
+        crate::settings::placement::shape(&placement)?;
         let shared: Vec<crate::settings::shared::Entry> = match table.remove("shared") {
             Some(value) => value.try_into().context("[[shared]]")?,
             None => Vec::new(),
@@ -178,6 +175,10 @@ mod tests {
         .unwrap();
         assert_eq!(config.shared.len(), 2);
         assert_eq!(config.placement.len(), 1);
+        // A harness only some workers run (a plugin's) is named freely.
+        let plugin_harness = Config::parse("[[placement]]\nallow = ['harness-only-elsewhere']\n");
+        assert_eq!(plugin_harness.unwrap().placement.len(), 1);
+        assert!(Config::parse("[[placement]]\nreason = 'shape'\n").is_err());
         for bad in [
             "[[shared]]\nsettings.launch.window = ['x']\n",
             "[[shared]]\nsettings.coordinator.url = 'https://x'\n",

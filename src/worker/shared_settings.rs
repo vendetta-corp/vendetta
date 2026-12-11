@@ -3,10 +3,21 @@
 //! written whole to `shared.toml` beside its config, which the config
 //! reload then applies. Kept while the coordinator is down and across
 //! restarts; `coordinator leave` removes it. config.toml is never written.
+//! A layer that failed to apply is retried until it does or the next arrives.
 
 use anyhow::{Context, Result};
 use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use vendetta_base::settings::{placement::Rule, shared::Entry};
+
+/// What the coordinator last told, while it is not applied, and when it was
+/// last tried.
+type Told = (String, Vec<Entry>, Vec<Rule>);
+
+vendetta_instance::instance_local! {
+    static PENDING: Mutex<Option<(Told, Instant)>> = Mutex::new(None);
+}
 
 /// The first lines of `shared.toml`.
 pub(crate) const HEADER: &str = "# Generated from the coordinator's [[shared]] and [[placement]]; edits are overwritten.\n\
@@ -14,13 +25,44 @@ pub(crate) const HEADER: &str = "# Generated from the coordinator's [[shared]] a
 
 /// The coordinator's `shared_settings`, applied to this worker.
 pub(crate) fn told(name: &str, entries: &[Entry], placement: &[Rule]) {
+    let told = (name.to_owned(), entries.to_vec(), placement.to_vec());
+    let failed = !apply(&told);
+    *PENDING.lock().unwrap() = failed.then(|| (told, Instant::now()));
+}
+
+/// Retries a layer that failed to apply, at most every `SHARED_RETRY`; called
+/// from the link's loop.
+pub(crate) fn retry() {
+    let every = vendetta_protocol::timer("SHARED_RETRY", Duration::from_secs(30));
+    let mut pending = PENDING.lock().unwrap();
+    let Some((told, tried)) = pending.as_mut() else {
+        return;
+    };
+    if tried.elapsed() < every {
+        return;
+    }
+    if apply(told) {
+        *pending = None;
+    } else {
+        *tried = Instant::now();
+    }
+}
+
+/// Writes `told`; whether it is in place.
+fn apply((name, entries, placement): &Told) -> bool {
     let config = vendetta_base::config::running()
         .map(Path::to_owned)
         .unwrap_or_else(vendetta_base::config::default_path);
     match write(&config, name, entries, placement) {
-        Ok(true) => eprintln!("Coordinator: shared settings updated"),
-        Ok(false) => {}
-        Err(error) => eprintln!("Coordinator: shared settings not applied: {error:#}"),
+        Ok(true) => {
+            eprintln!("Coordinator: shared settings updated");
+            true
+        }
+        Ok(false) => true,
+        Err(error) => {
+            eprintln!("Coordinator: shared settings not applied: {error:#}");
+            false
+        }
     }
 }
 
@@ -46,13 +88,14 @@ pub(crate) fn text(
     for reason in ignored {
         eprintln!("Coordinator: a shared setting ignored: {reason}");
     }
+    // A layer this worker cannot read would stop its config applying at all.
+    vendetta_base::config::Config::parse(&toml::to_string(&kept)?, Path::new("shared.toml"))?;
+    // The rules by shape alone: a harness unknown here never matches.
+    vendetta_base::settings::placement::shape(placement)?;
     if !placement.is_empty() {
         kept.insert("placement".into(), toml::Value::try_from(placement)?);
     }
-    let body = toml::to_string(&kept)?;
-    // A layer this worker cannot read would stop its config applying at all.
-    vendetta_base::config::Config::parse(&body, Path::new("shared.toml"))?;
-    Ok(format!("{HEADER}{body}"))
+    Ok(format!("{HEADER}{}", toml::to_string(&kept)?))
 }
 
 /// Writes the shared layer beside `config` when it changed; whether it did.
@@ -77,9 +120,23 @@ pub(crate) fn write(
         std::fs::create_dir_all(parent)?;
     }
     let staged = path.with_file_name(format!(".shared.toml.{}", std::process::id()));
-    std::fs::write(&staged, &text).with_context(|| format!("Write {}", staged.display()))?;
-    std::fs::rename(&staged, &path).with_context(|| format!("Write {}", path.display()))?;
-    Ok(true)
+    let written = stage(&staged, &text).and_then(|()| {
+        std::fs::rename(&staged, &path).with_context(|| format!("Write {}", path.display()))
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    written.map(|()| true)
+}
+
+/// `text` in `staged`, on disk before it replaces the layer.
+fn stage(staged: &Path, text: &str) -> Result<()> {
+    use std::io::Write;
+    let mut file =
+        std::fs::File::create(staged).with_context(|| format!("Write {}", staged.display()))?;
+    file.write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .with_context(|| format!("Write {}", staged.display()))
 }
 
 /// Leaving the coordinator: its layer goes.
@@ -144,5 +201,78 @@ mod tests {
         forget(&config).unwrap();
         assert!(!path.exists());
         forget(&config).unwrap();
+    }
+
+    fn rules(text: &str) -> Vec<Rule> {
+        text.parse::<toml::Table>().unwrap()["placement"]
+            .clone()
+            .try_into()
+            .unwrap()
+    }
+
+    /// A rule naming a harness unknown here still applies, with the rest of
+    /// the layer; it never matches here.
+    #[test]
+    fn a_harness_unknown_here_never_blocks_the_layer() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("config.toml");
+        std::fs::write(&config, "[coordinator]\nurl = 'https://c.example'\n").unwrap();
+        let shared = entries("[[shared]]\nsettings.icons = 'nerd'\n");
+        let placement =
+            rules("[[placement]]\ndeny = 'not-installed-here'\n[[placement]]\ndeny = 'omp'\n");
+        assert!(write(&config, "box", &shared, &placement).unwrap());
+        let loaded = vendetta_base::config::Config::load(Some(config)).unwrap();
+        assert_eq!(loaded.icons, vendetta_protocol::Icons::Nerd);
+        assert_eq!(loaded.placement.len(), 2);
+        // A malformed rule still refuses the layer.
+        assert!(
+            text(
+                "box",
+                "linux",
+                &[],
+                &shared,
+                &rules("[[placement]]\nreason = 'x'\n")
+            )
+            .is_err()
+        );
+    }
+
+    /// A layer that fails to apply is kept and applied by a later retry; the
+    /// staged file never stays behind.
+    #[test]
+    fn a_failed_layer_is_retried() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("conf");
+        std::fs::create_dir_all(&folder).unwrap();
+        let config = folder.join("config.toml");
+        std::fs::write(&config, "[coordinator]\nurl = 'https://c.example'\n").unwrap();
+        vendetta_base::config::set_running(Some(config.clone()));
+        // shared.toml can't be replaced while a folder holds its name.
+        let path = vendetta_protocol::config::shared_path(&config);
+        std::fs::create_dir_all(path.join("blocked")).unwrap();
+        told(
+            "box",
+            &entries("[[shared]]\nsettings.icons = 'nerd'\n"),
+            &[],
+        );
+        assert!(PENDING.lock().unwrap().is_some());
+        let names = || {
+            std::fs::read_dir(&folder)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            names().iter().all(|name| !name.starts_with(".shared")),
+            "{:?}",
+            names()
+        );
+        std::fs::remove_dir_all(&path).unwrap();
+        PENDING.lock().unwrap().as_mut().unwrap().1 = Instant::now() - Duration::from_secs(3600);
+        retry();
+        assert!(PENDING.lock().unwrap().is_none());
+        let loaded = vendetta_base::config::Config::load(Some(config)).unwrap();
+        assert_eq!(loaded.icons, vendetta_protocol::Icons::Nerd);
+        vendetta_base::config::set_running(None);
     }
 }

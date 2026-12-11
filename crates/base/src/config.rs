@@ -288,11 +288,17 @@ impl Config {
         crate::settings::coordinator::validate(&config.coordinator)?;
         crate::settings::workflows::validate(&config.workflows)?;
         crate::settings::owner::validate(&config.owner)?;
-        let plugins = vendetta_plugins::harness_plugin_names(&config.plugins);
-        crate::settings::placement::validate(
-            &config.placement,
-            crate::settings::placement::known_here(&plugins),
-        )?;
+        // A joined worker's rules are its coordinator's: a harness unknown
+        // here never matches.
+        if config.coordinator.is_some() {
+            crate::settings::placement::shape(&config.placement)?;
+        } else {
+            let plugins = vendetta_plugins::harness_plugin_names(&config.plugins);
+            crate::settings::placement::validate(
+                &config.placement,
+                crate::settings::placement::known_here(&plugins),
+            )?;
+        }
         Ok(config)
     }
 }

@@ -513,6 +513,7 @@ fn linked(
                 lease_call(&link, call);
             }
             projects_sync(&link);
+            super::shared_settings::retry();
             if WANT_WORKERS.swap(false, std::sync::atomic::Ordering::AcqRel) {
                 ask_workers(&link, hooks);
             }
@@ -954,7 +955,9 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
     }
     forget_coordinator(&directory());
     // The coordinator's shared settings go with it.
-    super::shared_settings::forget(&path)?;
+    if let Err(error) = super::shared_settings::forget(&path) {
+        println!("Its shared settings stay in place ({error:#}): remove that file by hand.");
+    }
     // The schedules this worker ran are its own again; the others' go.
     if let Some(enrolled) = &enrolled
         && let Err(error) = vendetta_scheduler::left(&enrolled.worker_id)

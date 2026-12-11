@@ -185,10 +185,10 @@ pub fn known_here(plugins: &[String]) -> impl Fn(&str) -> bool + '_ {
     }
 }
 
-/// A harness the registry knows: what a coordinator, running no harness
-/// plugins, checks its rules against.
-pub fn known_anywhere(id: &str) -> bool {
-    crate::harnesses::get(id).is_some()
+/// The coordinator's rules, checked for shape only: they reach workers that
+/// know other harnesses, where an id unknown there simply never matches.
+pub fn shape(rules: &[Rule]) -> Result<()> {
+    validate(rules, |_| true)
 }
 
 /// What a joined worker says of rules in its own config, which it ignores:
