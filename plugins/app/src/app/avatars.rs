@@ -192,8 +192,6 @@ impl State {
         })
     }
 
-    /// A chat picture by its blob ID, from its file, while a chat shows it
-    /// and the file still holds the content its ID names.
     /// Sets each `history` entry's `avatar` as its chat would show it: the
     /// owner's picture for its chat (`topic`), else the one drawn for its
     /// conversation (`picture`). The drawn ones are served by `fetch` until
@@ -236,6 +234,8 @@ impl State {
             })
     }
 
+    /// A chat picture by its blob ID, from its file, while a chat shows it
+    /// and the file still holds the content its ID names.
     pub(crate) fn avatar(&self, id: &str) -> Option<Blob> {
         use sha2::Digest;
         let name = avatar_file(id)?;
