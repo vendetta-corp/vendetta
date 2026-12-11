@@ -67,10 +67,30 @@ mod isolated {
                 .join(format!("vendetta-unit-{uid}"))
                 .join(std::process::id().to_string());
             prepare(&root);
+            if let Some(parent) = root.parent() {
+                sweep(parent);
+            }
             // SAFETY: `remove` is a plain function that runs once at exit.
             unsafe { libc::atexit(remove) };
             root
         })
+    }
+
+    /// Removes the folders of processes that ended without removing theirs,
+    /// as a killed one does: one per pid, never reused.
+    pub(super) fn sweep(parent: &std::path::Path) {
+        let Ok(entries) = std::fs::read_dir(parent) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(pid) = name.to_str().and_then(|name| name.parse::<u32>().ok()) else {
+                continue;
+            };
+            if !crate::process::alive(pid) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
     }
 
     /// Makes `root`'s folders afresh, empty and private.
@@ -115,6 +135,14 @@ mod tests {
         for folder in ["home", "state", "config", "runtime", "data"] {
             assert!(root.join(folder).is_dir(), "{folder}");
         }
+        // Another process's, ended without removing them: swept; a running
+        // one's stays.
+        let ended = dir.path().join(u32::MAX.to_string());
+        let running = dir.path().join(std::process::id().to_string());
+        isolated::prepare(&ended);
+        isolated::prepare(&running);
+        isolated::sweep(dir.path());
+        assert!(!ended.exists() && running.is_dir());
     }
 
     #[test]
