@@ -21,6 +21,8 @@ pub struct Group {
     pub needs: Vec<String>,
     pub bins: Vec<Bin>,
     pub data: Vec<String>,
+    /// The programs it runs (`runs`), checked by `programs_unusable`.
+    pub runs: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +51,7 @@ fn parse(list: &str) -> Result<Vec<Group>> {
                 needs: Vec::new(),
                 bins: Vec::new(),
                 data: Vec::new(),
+                runs: Vec::new(),
             });
             continue;
         }
@@ -61,6 +64,7 @@ fn parse(list: &str) -> Result<Vec<Group>> {
         match kind {
             "needs" => group.needs.push((*entry).to_owned()),
             "data" => group.data.push((*entry).to_owned()),
+            "runs" => group.runs.push((*entry).to_owned()),
             "bin" => {
                 let mut bin = Bin {
                     name: (*entry).to_owned(),
@@ -76,7 +80,7 @@ fn parse(list: &str) -> Result<Vec<Group>> {
                 }
                 group.bins.push(bin);
             }
-            _ => bail!("plugins.txt: {line:?} is not group, needs, bin, or data"),
+            _ => bail!("plugins.txt: {line:?} is not group, needs, bin, data, or runs"),
         }
     }
     Ok(groups)
@@ -309,11 +313,76 @@ fn checkout(record: &InstallRecord, groups: &[Group]) -> Result<PathBuf> {
     Ok(source)
 }
 
-/// What an install would do, said before it runs.
+/// What the core and GROUPS run that is not usable here, each said with how to install
+/// it, once.
+pub fn programs_unusable(groups: &[Group]) -> Vec<String> {
+    let core = self::groups()
+        .into_iter()
+        .filter(|group| group.name == CORE);
+    let mut seen: Vec<String> = Vec::new();
+    let mut said = Vec::new();
+    for group in core.chain(groups.iter().cloned()) {
+        for program in group.runs {
+            if seen.contains(&program) {
+                continue;
+            }
+            if let Some(problem) = vendetta_protocol::programs::problem(&program) {
+                said.push(vendetta_protocol::programs::advice(&program, &problem));
+            }
+            seen.push(program);
+        }
+    }
+    said
+}
+
+/// What the core and the groups installed here run that is not usable, as
+/// `programs_unusable` says it.
+pub fn installed_programs_unusable() -> Vec<String> {
+    let installed: Vec<Group> = groups()
+        .into_iter()
+        .filter(|group| group.name != CORE && installed(group))
+        .collect();
+    programs_unusable(&installed)
+}
+
+/// Says once on stderr, from a thread of its own, each program the installed plugins run
+/// that is not usable here: the log of WHO (the worker, the coordinator).
+pub fn warn_unusable_programs(who: &'static str) {
+    let _ = std::thread::Builder::new()
+        .name("programs-check".into())
+        .spawn(move || {
+            for line in installed_programs_unusable() {
+                eprintln!(
+                    "warning: {who} on {}: {line}",
+                    vendetta_protocol::programs::host_name()
+                );
+            }
+        });
+}
+
+/// Fails naming each of UNUSABLE (`programs_unusable`'s) and this host.
+pub fn require_usable(unusable: Vec<String>) -> Result<()> {
+    if unusable.is_empty() {
+        return Ok(());
+    }
+    bail!(
+        "Install these on {} first, then try again:\n{}",
+        vendetta_protocol::programs::host_name(),
+        unusable
+            .iter()
+            .map(|line| format!("  - {line}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    )
+}
+
+/// What an install would do, said before it runs. Fails naming each program it would
+/// run that is missing here, and how to install it.
 pub fn plan(names: &[String]) -> Result<(Vec<Group>, Vec<String>, PathBuf)> {
     let (groups, added) = resolve(names)?;
     let record = read_record(&record_path())?;
     let source = checkout(&record, &groups)?;
+    require_usable(programs_unusable(&groups))?;
     Ok((groups, added, source))
 }
 
@@ -615,6 +684,47 @@ mod tests {
             .find(|b| b.name == "vendetta-master-autostart")
             .unwrap();
         assert_eq!(autostart.package, None);
+    }
+
+    #[test]
+    fn missing_programs_are_named_with_how_to_install_them() {
+        use std::os::unix::fs::PermissionsExt;
+        let app = group_of("app").unwrap();
+        assert!(app.runs.contains(&"ffmpeg".to_owned()));
+        assert_eq!(groups()[0].runs, ["git", "curl", "tar"]);
+        let folder = tempfile::tempdir().unwrap();
+        let stub = |name: &str, body: &str| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        for program in ["git", "curl", "tar", "dnf"] {
+            stub(program, "");
+        }
+        // nextest runs each test in its own process: PATH is this test's alone.
+        unsafe { std::env::set_var("PATH", folder.path()) };
+        assert_eq!(
+            programs_unusable(std::slice::from_ref(&app)),
+            ["ffmpeg is not installed: sudo dnf install -y ffmpeg-free"]
+        );
+        assert!(programs_unusable(&[]).is_empty());
+        stub(
+            "ffmpeg",
+            "printf 'Supported file protocols:\\nInput:\\n  file\\n  pipe\\nOutput:\\n  fd\\n'",
+        );
+        assert_eq!(
+            programs_unusable(std::slice::from_ref(&app)),
+            [
+                "ffmpeg lacks the fd protocol (ffmpeg 6.0 or newer has it): sudo dnf install -y ffmpeg-free"
+            ]
+        );
+        stub("ffmpeg", "printf 'Input:\\n  fd\\nOutput:\\n'");
+        assert!(programs_unusable(std::slice::from_ref(&app)).is_empty());
+        let refused = require_usable(vec!["git is not installed: x".into()]).unwrap_err();
+        assert!(
+            refused.to_string().contains("  - git is not installed: x"),
+            "{refused}"
+        );
     }
 
     #[test]

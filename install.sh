@@ -517,6 +517,82 @@ plugin_entries() {
     done < <(plugin_groups "$list")
 }
 
+# The programs the core and GROUPS (comma-separated) of LIST run, each once: `PROGRAM
+# [MANAGER=PACKAGE ...]`, as their `runs` lines say.
+runtime_programs() {
+    local list="$1" name default label kind entry rest
+    while read -r name default label; do
+        [[ "$default" == always || ",$2," == *",$name,"* ]] || continue
+        while read -r kind entry rest; do
+            [[ "$kind" == runs ]] && printf '%s %s\n' "$entry" "$rest"
+        done < <(group_lines "$list" "$name")
+    done < <(plugin_groups "$list") | awk '!seen[$1]++'
+}
+
+# What is wrong with PROGRAM here, if anything: missing, or ffmpeg without its fd protocol.
+program_problem() {
+    command -v "$1" >/dev/null 2>&1 || { printf 'is not installed\n'; return; }
+    if [[ "$1" == ffmpeg ]] && ! ffmpeg -hide_banner -protocols </dev/null 2>/dev/null \
+        | awk '/^Input:/ { i = 1; next } /^Output:/ { i = 0 } i && $1 == "fd" { f = 1 } END { exit !f }'; then
+        printf 'lacks the fd protocol (ffmpeg 6.0 or newer has it)\n'
+    fi
+}
+
+# The package manager here, as `runs` lines key packages: apt, pacman, dnf, or brew.
+package_manager() {
+    local program key
+    for program in apt-get:apt pacman:pacman dnf:dnf brew:brew; do
+        key="${program#*:}" program="${program%%:*}"
+        command -v "$program" >/dev/null 2>&1 && { printf '%s\n' "$key"; return; }
+    done
+}
+
+# The command that installs PACKAGES with MANAGER, as one line; with RUN set, the one
+# install.sh runs: as root without sudo, apt's index refreshed first, nothing asked.
+install_command() {
+    local manager="$1" sudo="sudo " run="${RUN:-}"; shift
+    [[ -n "$run" && "$(id -u)" == 0 ]] && sudo=""
+    case "$manager" in
+        apt) printf '%s%sapt-get install -y %s\n' "${run:+${sudo}apt-get update && }" "$sudo" "$*" ;;
+        pacman) printf '%spacman -S --needed%s %s\n' "$sudo" "${run:+ --noconfirm}" "$*" ;;
+        dnf) printf '%sdnf install -y %s\n' "$sudo" "$*" ;;
+        brew) printf 'brew install %s\n' "$*" ;;
+        *) printf 'install %s with your package manager\n' "$*" ;;
+    esac
+}
+
+# Puts in place the programs the core and GROUPS (comma-separated) of LIST run, through
+# the package manager when there is one; fails naming each still unusable and how to
+# install it.
+install_runtime() (
+    set -uo pipefail
+    local list="$1" manager program rest word package problem missing=() packages=() command
+    manager="$(package_manager)"
+    while read -r program rest; do
+        [[ -n "$(program_problem "$program")" ]] || continue
+        package="$program"
+        for word in $rest; do
+            [[ -n "$manager" && "$word" == "$manager="* ]] && package="${word#*=}"
+        done
+        missing+=("$program") packages+=("$package")
+    done < <(runtime_programs "$list" "$2")
+    [[ ${#missing[@]} -eq 0 ]] && return 0
+    if [[ -n "$manager" ]] && { [[ "$manager" == brew || "$(id -u)" == 0 ]] || command -v sudo >/dev/null 2>&1; }; then
+        command="$(RUN=1 install_command "$manager" "${packages[@]}")"
+        printf 'Installing what Vendetta runs: %s\n' "$command"
+        bash -c "$command" </dev/null || true
+    fi
+    local unusable=() index
+    for index in "${!missing[@]}"; do
+        problem="$(program_problem "${missing[index]}")"
+        [[ -n "$problem" ]] && unusable+=("  - ${missing[index]} $problem: $(install_command "$manager" "${packages[index]}")")
+    done
+    [[ ${#unusable[@]} -eq 0 ]] && return 0
+    printf 'Vendetta needs these on %s; install them, then run install.sh again:\n' "$(uname -n)" >&2
+    printf '%s\n' "${unusable[@]}" >&2
+    return 1
+)
+
 # Puts the binaries of cargo PACKAGES where install_binaries takes them, and prints that folder:
 # built here. A prebuilt release could be fetched here instead.
 # The Rust target this host runs, which names a release's archives; fails on a host
@@ -850,6 +926,7 @@ main() {
         chosen="$(resolve_plugins "$groups" "$chosen")"
     fi
     printf 'Installing Vendetta with: %s\n' "$(sed 's/,/, /g' <<<"${chosen:-the core alone}")"
+    install_runtime "$groups" "$chosen"
     # The commit this install is and its sandbox image's sources
     # (docs/sandboxes.md): only a clean checkout has them.
     local revision sources head
