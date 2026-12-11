@@ -37,4 +37,38 @@ if [ "$at" -ge 0 ]; then
   [ -n "$build" ] && parent=$slice:vendetta-build:$$-$RANDOM
   args=("${args[@]:0:at+1}" "--cgroup-parent=$parent" "${args[@]:at+1}")
 fi
-exec "$real" "${args[@]}"
+[ -n "$build" ] && [ "$at" -ge 0 ] && [ "${VENDETTA_TEST_KEEP_LAYERS:-1}" != 0 ] || exec "$real" "${args[@]}"
+# A build's layers outlive the check that made them. Each check removes the image it built, and
+# removing an image's last tag removes the cached layers under it, so the next check building
+# the same Dockerfile with the same binaries (the VM tests' guest and host images, the sandbox
+# image) built it all again: 1-2 minutes each. So each built image is also tagged
+# localhost/vendetta-test-layers:KEY, KEY naming its target and build arguments, and the image
+# that tag named before goes once nothing else names it: one image's layers kept per kind of build.
+"$real" "${args[@]}" || exit
+tag= target= keys=()
+for ((i = at + 1; i < ${#args[@]}; i++)); do
+  case ${args[i]} in
+    --tag | -t) tag=${tag:-${args[i + 1]:-}}; i=$((i + 1)) ;;
+    --tag=*) tag=${tag:-${args[i]#--tag=}} ;;
+    --target) target=${args[i + 1]:-}; i=$((i + 1)) ;;
+    --target=*) target=${args[i]#--target=} ;;
+    --build-arg) keys+=("${args[i + 1]:-}"); i=$((i + 1)) ;;
+    --build-arg=*) keys+=("${args[i]#--build-arg=}") ;;
+  esac
+done
+[ -n "$tag" ] || exit 0
+key=$(printf '%s\n' "$target" "${keys[@]}" | sort | sha256sum | cut -c1-16)
+keeper=localhost/vendetta-test-layers:$key
+(
+  flock 9
+  new=$("$real" image inspect --format '{{.Id}}' "$tag" 2>/dev/null) || exit 0
+  old=$("$real" image inspect --format '{{.Id}}' "$keeper" 2>/dev/null)
+  [ "$new" = "$old" ] && exit 0
+  "$real" tag "$tag" "$keeper" >/dev/null 2>&1 || exit 0
+  # The image it named before, unless another tag or a container still holds it, or an image
+  # built on it does (it goes with that one).
+  [ -n "$old" ] && [ "$("$real" image inspect --format '{{len .RepoTags}}' "$old" 2>/dev/null)" = 0 ] \
+    && "$real" image rm "$old" >/dev/null 2>&1
+  exit 0
+) 9>"${TMPDIR:-/tmp}/vendetta-test-layers.lock"
+exit 0
