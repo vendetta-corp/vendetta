@@ -14,6 +14,7 @@ scenario workers "${1:-}"
 
 has() { grep -q "id=$2\b" "$out/$1.txt"; }
 says() { grep -qF "$2" "$out/$1.txt"; }
+closed() { ! grep -q "id=worker-icon-emoji\b" "$1" && grep -qF 🦀 "$1"; }
 
 icons() {
   until_has worker-icon-vm
@@ -30,8 +31,9 @@ settings() {
   until_has worker-icon-emoji-problem
   look bad; to "key backspace; key backspace; key backspace; type 🦀"
   wait_for grep -q "id=worker-icon-emoji-use\b"
-  to "tapid worker-icon-emoji-use"
-  until_says 🦀
+  look typed; to "tapid worker-icon-emoji-use"
+  # Saved: the sheet closes and desk's row shows the emoji.
+  wait_for closed
   look picked; to "shot $out/picked.png"
 }
 readonly_chat() {
@@ -53,6 +55,7 @@ check has header worker-icon-vm
 check has workers worker-row-vm
 check says workers macOS
 check has bad worker-icon-emoji-problem
+check not has picked worker-icon-emoji
 check says picked 🦀
 check not has readonly composer
 check has readonly unreachable-composer-note
