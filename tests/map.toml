@@ -1618,6 +1618,12 @@ paths = ["plugins/personal-hub/**", "crates/scheduler/**", "crates/projects/src/
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/install_runtime.py"
+tier = "gate"
+paths = ["install.sh", "integrations/plugins.txt", "tests/install_runtime.py"]
+note = "install.sh's runtime programs on a stubbed PATH: installed through apt/dnf/pacman, or a stop naming each and its command."
+
+[[test]]
 run = "python3 tests/install_plugins.py"
 tier = "deploy"
 paths = ["install.sh", "integrations/plugins.txt", "integrations/binaries.txt", "tests/install_plugins.py", "scripts/release/**", "integrations/get.sh"]

@@ -36,7 +36,7 @@ def groups():
             continue
         if words[0] == "group":
             group = words[1]
-            found[group] = {"default": words[2], "bin": [], "data": [], "needs": []}
+            found[group] = {"default": words[2], "bin": [], "data": [], "needs": [], "runs": []}
         else:
             found[group][words[0]].append(words[1])
     return found
