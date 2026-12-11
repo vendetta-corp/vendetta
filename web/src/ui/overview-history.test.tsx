@@ -188,7 +188,8 @@ test("keeps an exited conversation when its deletion is cancelled or refused", a
   const { user } = await openApp();
   await showHistory(user);
   const entry = () => historyRow("Old pricing experiment");
-  await user.hover(await waitFor(() => entry()!));
+  await waitFor(() => expect(entry()).toBeTruthy());
+  await user.hover(entry()!);
   await user.click(within(entry()!).getByRole("button", { name: "Delete Old pricing experiment" }));
   const dialog = () => screen.getByRole("dialog");
   await waitFor(() => expect(within(dialog()).getByRole("heading")).toHaveTextContent(/^Delete Old pricing experiment\?$/));
