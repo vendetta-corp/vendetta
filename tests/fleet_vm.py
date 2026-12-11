@@ -35,8 +35,11 @@ the tools gateway; `agent restart`; the Mod removed with one `rm` and
 reinstalled; `install.sh --uninstall` leaving only the config and chats and the
 owner's own hooks, and `--purge` those too. Every macOS-shim refusal fails the run.
 
-The VM's packages and Rust toolchain live on a cache disk kept between runs
-(~/.cache/vendetta-tests/fleet-vm-cache.qcow2); Vendetta builds from nothing each run.
+The VM's packages are installed once into a provisioned copy of the cloud image
+(~/.cache/vendetta-tests/fleet-vm-provisioned-KEY.qcow2, KEY naming the image and the package list;
+its users, keys, and machine id are made fresh each run), and its Rust toolchain lives on a cache
+disk kept between runs (~/.cache/vendetta-tests/fleet-vm-cache.qcow2); Vendetta builds from nothing
+each run.
 Skipped without /dev/kvm, qemu, or xorriso.
 
 With --release TAG, the install part alone, from GitHub release TAG, as vendetta.sh/install.sh
@@ -50,6 +53,7 @@ Usage: tests/fleet_vm.py [--keep] [--no-shim] [--runtime docker|podman] [--relea
 """
 import argparse
 import contextlib
+import hashlib
 import http.server
 import json
 import os
@@ -203,6 +207,51 @@ def base_image():
     return image
 
 
+def provisioned_image():
+    """The cloud image with PACKAGES installed, made once by a boot that installs them and powers
+    off: each run's cloud-init then only updates the package lists. Its cloud-init instance is
+    another's and its machine id empty, so a run's VM makes its users, keys, and machine id anew."""
+    base = base_image()
+    key = hashlib.sha256(json.dumps([str(base), base.stat().st_size, int(base.stat().st_mtime), PACKAGES])
+                         .encode()).hexdigest()[:12]
+    image = Path.home() / f'.cache/vendetta-tests/fleet-vm-provisioned-{key}.qcow2'
+    if image.is_file():
+        return image
+    with tempfile.TemporaryDirectory(prefix='vfp-', dir=image.parent) as folder:
+        root = Path(folder)
+        disk = root / 'disk.qcow2'
+        run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', str(base), str(disk), '32G'])
+        seed = root / 'seed'
+        seed.mkdir()
+        (seed / 'user-data').write_text('\n'.join([
+            '#cloud-config',
+            'users: []',
+            'package_update: true',
+            f'packages: [{", ".join(PACKAGES)}]',
+            'runcmd:',
+            '  - apt-get clean',
+            '  - truncate -s 0 /etc/machine-id',
+            '  - rm -f /var/lib/dbus/machine-id',
+            'power_state: {mode: poweroff, condition: true}',
+            '',
+        ]))
+        (seed / 'meta-data').write_text('instance-id: vendetta-fleet-vm-provision\nlocal-hostname: vm\n')
+        run(['xorriso', '-as', 'mkisofs', '-quiet', '-o', str(root / 'seed.iso'), '-V', 'cidata', '-J', '-r',
+             str(seed / 'user-data'), str(seed / 'meta-data')])
+        run(['qemu-system-x86_64', '-name', 'vendetta-fleet-vm-provision', '-machine', 'q35,accel=kvm', '-cpu', 'host',
+             '-smp', CPUS, '-m', MEMORY, '-drive', f'file={disk},if=virtio,discard=unmap',
+             '-drive', f'file={root / "seed.iso"},if=virtio,media=cdrom,readonly=on',
+             '-netdev', 'user,id=n0', '-device', 'virtio-net-pci,netdev=n0',
+             '-display', 'none', '-serial', f'file:{root / "serial.log"}', '-no-reboot'], timeout=BOOT_S)
+        serial = (root / 'serial.log').read_text(errors='replace')
+        assert 'finished at' in serial and 'Failed to install packages' not in serial, \
+            f'provisioning the VM image did not finish:\n{serial[-4000:]}'
+        for old in image.parent.glob('fleet-vm-provisioned-*.qcow2'):
+            old.unlink()
+        disk.rename(image)
+    return image
+
+
 def run(command, check=True, timeout=120, **options):
     done = subprocess.run(command, capture_output=True, text=True, timeout=timeout,
                           stdin=options.pop('stdin', subprocess.DEVNULL), **options)
@@ -219,7 +268,7 @@ class Vm:
         self.port = free_port()
         for key in ('host_key', 'client_key'):
             run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(root / key)])
-        run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', str(base_image()),
+        run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', str(provisioned_image()),
              str(root / 'disk.qcow2'), '32G'])
         if not CACHE.exists():
             CACHE.parent.mkdir(parents=True, exist_ok=True)
