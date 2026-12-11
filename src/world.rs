@@ -21,6 +21,7 @@ mod create_photos;
 mod ephemeral;
 mod held_restart;
 mod owner_agents;
+mod people;
 mod people_overview;
 mod plain_terminal;
 mod project_file;
