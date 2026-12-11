@@ -219,8 +219,17 @@ fn pick(coordinator: &Coordinator) -> Option<(String, Arc<super::link::Link>)> {
 
 /// What the coordinator answers itself of a relayed plugin's calls: what is
 /// the coordinator's, not the worker's it is relayed to.
-fn answered(coordinator: &Coordinator, method: &str) -> Option<Result<Value>> {
+fn answered(coordinator: &Coordinator, method: &str, params: &Value) -> Option<Result<Value>> {
     match method {
+        // The app checked its device is the admin's.
+        "worker_set_icon" => Some(
+            serde_json::from_value::<vendetta_protocol::rpc::coordinator::WorkerSetIcon>(
+                params.clone(),
+            )
+            .map_err(Into::into)
+            .and_then(|set| coordinator.registry.set_icon(&set.id, set.icon))
+            .map(|()| json!({})),
+        ),
         "list_workers" => Some(
             serde_json::to_value(ListWorkersReply {
                 workers: coordinator.registry.list(),
@@ -349,8 +358,8 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
             })?
     };
     while let Ok(Some(line)) = vendetta_link::read_line(&mut reader) {
-        if let Ok(Frame::Request { id, method, .. }) = serde_json::from_slice::<Frame>(&line)
-            && let Some(result) = answered(coordinator, &method)
+        if let Ok(Frame::Request { id, method, params }) = serde_json::from_slice::<Frame>(&line)
+            && let Some(result) = answered(coordinator, &method, &params)
         {
             let frame = Frame::response(id, result, "The answer is too large");
             let _ = vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame);

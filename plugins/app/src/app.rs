@@ -102,6 +102,10 @@ pub(crate) struct TopicMeta {
     /// names it: a router whose state was reset binds that conversation here again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fleet_key: Option<String>,
+    /// The worker it last named, kept so a chat whose worker the listings
+    /// lack, or a restart while the coordinator is down, still names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<wire::TopicWorker>,
     /// Its messages past `read` the badge counts, by ID, oldest first: messages
     /// live in memory, so the push badge counts what the apps hold after a restart.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -311,7 +315,7 @@ pub(crate) struct State {
     /// (`watch_states`). Never persisted.
     live_states: HashMap<String, Live>,
     /// On a worker's own app, its id in its coordinator's fleet, while it has one.
-    worker_id: Option<String>,
+    pub(crate) worker_id: Option<String>,
     /// Each project record's name by id, as `list_projects` last gave it.
     project_names: HashMap<String, String>,
     /// The checkout of each chat whose agent works in one.

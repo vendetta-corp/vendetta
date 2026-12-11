@@ -252,6 +252,9 @@ fn a_prompt_for_another_workers_chat_is_refused_on_a_worker() {
     let failed = next_of(&mut socket, "send_failed");
     assert_eq!(failed["client_id"], "lost");
     assert_eq!(failed["message"], ELSEWHERE);
+    assert_eq!(failed["reason"], "worker_unreachable");
+    // The endpoint names itself: a client paired here never falls back from it.
+    assert_eq!(fixture.hub.lock().snapshot_json()["self_worker"], desk);
     assert!(
         fixture.hub.lock().snapshot_json()["messages"]
             .as_array()
@@ -260,6 +263,18 @@ fn a_prompt_for_another_workers_chat_is_refused_on_a_worker() {
             .all(|message| message["topic"] != json!(topic)),
         "nothing kept for the chat"
     );
+    // Nor a press, a queue edit, or a change to the chat: read-only here.
+    for frame in [
+        json!({"type":"press","topic":topic,"message":"1","data":"yes","request":"p1"}),
+        json!({"type":"queue","request":"q1","topic":topic,"action":"add","text":"later"}),
+        json!({"type":"agents","request":"a1","action":"rename","args":{"topic":topic,"name":"x"}}),
+        json!({"type":"agents","request":"a2","action":"stop","args":{"topic":topic}}),
+        json!({"type":"agents","request":"a3","action":"managers","args":{"topic":"other","managers":[topic]}}),
+    ] {
+        write(&mut socket, frame.clone());
+        let error = next_of(&mut socket, "error");
+        assert_eq!(error["message"], ELSEWHERE, "{frame}");
+    }
     // The worker's own chat takes it.
     fixture.hub.lock().set_worker_id(Some(vm.to_owned()));
     write(

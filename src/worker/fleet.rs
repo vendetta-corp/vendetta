@@ -883,6 +883,10 @@ pub fn delivered(hooks: &Hooks, event: Event) {
     if event == Event::Projects {
         vendetta_projects::projects::registry::want_sync();
     }
+    // The coordinator's workers changed: their list is asked again.
+    if event == Event::Workers {
+        super::coordinator::want_workers();
+    }
     if passed_on(&event) {
         (hooks.deliver)(&event);
     }

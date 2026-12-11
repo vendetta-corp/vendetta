@@ -508,6 +508,8 @@ mod tests {
         wire::WorkerAddress {
             id: "1".into(),
             name: "desk".into(),
+            os: "linux".into(),
+            icon: None,
             url: Some(url.into()),
             state: wire::WorkerState::Linked,
         }

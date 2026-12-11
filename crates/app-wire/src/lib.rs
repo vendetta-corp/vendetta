@@ -2361,6 +2361,12 @@ pub enum Refusal {
     /// Making a host on a worker joined to no coordinator.
     #[serde(rename = "host_needs_coordinator")]
     HostNeedsCoordinator,
+    /// Another worker's chat, on a worker's own app: read-only there.
+    #[serde(rename = "worker_unreachable")]
+    WorkerUnreachable,
+    /// What only the coordinator does, while this worker's link is down.
+    #[serde(rename = "coordinator_unreachable")]
+    CoordinatorUnreachable,
 }
 
 impl Refusal {
@@ -2391,6 +2397,8 @@ impl Refusal {
             "sharing_busy" => Self::SharingBusy,
             "host_busy" => Self::HostBusy,
             "host_needs_coordinator" => Self::HostNeedsCoordinator,
+            "worker_unreachable" => Self::WorkerUnreachable,
+            "coordinator_unreachable" => Self::CoordinatorUnreachable,
             _ => return None,
         };
         let sentence = sentence.trim();
@@ -2433,6 +2441,10 @@ impl Refusal {
             Self::SharingBusy => "Sharing is being changed right now. Try again.",
             Self::HostBusy => "This host is busy. Try again once it is done.",
             Self::HostNeedsCoordinator => "Only a worker joined to a coordinator makes hosts.",
+            Self::WorkerUnreachable => "This chat's worker can't be reached from here.",
+            Self::CoordinatorUnreachable => {
+                "The coordinator can't be reached right now. Try again once it's back."
+            }
         }
     }
 }
@@ -2971,6 +2983,12 @@ pub struct Snapshot {
     /// Empty from a worker with no coordinator.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workers: Vec<WorkerAddress>,
+    /// The id of the worker this endpoint is, while it has a coordinator:
+    /// a client paired with it never falls back from it, and reads another
+    /// worker's chats read-only. Absent on the coordinator's app and on a
+    /// worker with no coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_worker: Option<String>,
     /// The owner's Home Screen pins, as the `home` event carries them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub home: Vec<HomePin>,
@@ -2982,8 +3000,15 @@ pub struct Snapshot {
 pub struct WorkerAddress {
     pub id: String,
     pub name: String,
-    /// Its `wss://…/v1`; absent for a worker with no app endpoint, which
-    /// apps never fall back to.
+    /// Its OS, as `std::env::consts::OS` names it (`linux`, `macos`).
+    #[serde(default)]
+    pub os: String,
+    /// The owner's pick: a built-in icon's name or one emoji
+    /// (`vendetta_protocol::worker_icon`); absent, the default for `os`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Its `wss://…/v1`, on the coordinator's app only; absent for a worker
+    /// with no app endpoint, which apps never fall back to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// Whether the coordinator hears it now.
@@ -3060,6 +3085,9 @@ pub struct Welcome {
     /// As the snapshot's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workers: Vec<WorkerAddress>,
+    /// As the snapshot's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_worker: Option<String>,
 }
 
 /// A conversation from Vendetta's activity history.

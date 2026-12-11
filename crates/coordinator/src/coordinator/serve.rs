@@ -25,7 +25,7 @@ use vendetta_protocol::{
     Event, Frame, Subscribe, Topic, Welcome,
     rpc::coordinator::{
         CoordinatorInvite, CoordinatorRemove, ListReleases, ListReleasesReply, ListWorkers,
-        ListWorkersReply, RolloutStart, RolloutStatus, RolloutStatusReply,
+        ListWorkersReply, RolloutStart, RolloutStatus, RolloutStatusReply, WorkerSetIcon,
     },
 };
 
@@ -454,6 +454,12 @@ fn control_connection(
                         rollout: coordinator.rollouts.status(),
                     })?)
                 }
+                "worker_set_icon" => {
+                    owner(&gate, &method)?;
+                    let set: WorkerSetIcon = serde_json::from_value(params)?;
+                    coordinator.registry.set_icon(&set.id, set.icon)?;
+                    Ok(json!({}))
+                }
                 "coordinator_remove" => {
                     owner(&gate, &method)?;
                     let remove: CoordinatorRemove = serde_json::from_value(params)?;
@@ -463,7 +469,7 @@ fn control_connection(
                     )?)
                 }
                 _ => bail!(
-                    "Unknown method {method}: this is a coordinator, which serves list_workers, coordinator_invite, coordinator_remove, list_releases, rollout_start, and rollout_status"
+                    "Unknown method {method}: this is a coordinator, which serves list_workers, worker_set_icon, coordinator_invite, coordinator_remove, list_releases, rollout_start, and rollout_status"
                 ),
             }
         })();
@@ -864,6 +870,18 @@ fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value)
         // Asked once per link; a worker whose coordinator predates it hears
         // "Unknown method" and knows of no app.
         "coordinator_app" => return Ok(json!({ "app_url": coordinator.app_url })),
+        // What its app shows of the fleet, kept for while the link is down.
+        "list_workers" => {
+            return Ok(serde_json::to_value(ListWorkersReply {
+                workers: coordinator.registry.list(),
+            })?);
+        }
+        // The owner's, whom the asking worker checked.
+        "worker_set_icon" => {
+            let set: WorkerSetIcon = serde_json::from_value(params)?;
+            coordinator.registry.set_icon(&set.id, set.icon)?;
+            return Ok(json!({}));
+        }
         "schedules_commit" => {
             let fleet = coordinator.schedule_fleet();
             return Ok(serde_json::to_value(
@@ -1009,6 +1027,8 @@ fn session_loop(
     let mut shared_told: [Option<u64>; 2] = [None, None];
     let mut schedules_told = 0;
     let mut credentials_told = 0;
+    // Its own link changed the list: it asks once linked, not again for that.
+    let mut workers_told = coordinator.registry.version();
     coordinator.router.add(id, name, link.clone());
     super::proxies::linked(coordinator, id);
     let mut folders_told = super::proxies::Told::default();
@@ -1058,6 +1078,12 @@ fn session_loop(
         || {
             // What this worker is told on its link: the grants when they
             // change, its part in a rollout, and the Master's worker.
+            // The workers changed, as one linked or its icon: it asks again.
+            let workers = coordinator.registry.version();
+            if workers != workers_told {
+                workers_told = workers;
+                link.event(&Event::Workers);
+            }
             let leases = coordinator.leases.version();
             if leases != told {
                 told = leases;

@@ -47,6 +47,7 @@ pub(super) fn session(
                     features: features(),
                     harnesses: state.harnesses.clone(),
                     workers: state.workers.clone(),
+                    self_worker: state.worker_id.clone(),
                 };
                 let copies = state.copies(&events, true);
                 (

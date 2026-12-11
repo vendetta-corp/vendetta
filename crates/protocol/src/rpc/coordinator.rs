@@ -83,13 +83,17 @@ pub struct Worker {
     /// Its app endpoint, where apps go when the coordinator is down.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_url: Option<String>,
+    /// The owner's pick ([`worker_icon_valid`]); absent, the default for `os`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(default)]
     pub sandboxes: Vec<WorkerSandbox>,
     #[serde(default)]
     pub leases: Vec<Lease>,
 }
 
-/// Every enrolled worker. Any client, on the coordinator.
+/// Every enrolled worker. Any client: a worker answers what its coordinator
+/// last said.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListWorkers {}
@@ -129,6 +133,55 @@ pub struct CoordinatorRemove {
 }
 
 request!(CoordinatorRemove = "coordinator_remove" => super::control::Done);
+
+/// Sets a worker's icon, or with none its default. The owner only; a worker
+/// passes it to its coordinator over the link.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerSetIcon {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+request!(WorkerSetIcon = "worker_set_icon" => super::control::Done);
+
+/// The icons a worker may have besides one emoji, in the order Settings
+/// offers them.
+pub const WORKER_ICONS: [&str; 7] = [
+    "linux",
+    "apple",
+    "desktop",
+    "laptop",
+    "server",
+    "raspberry-pi",
+    "cloud",
+];
+
+/// Whether `icon` is a built-in icon or one emoji: a short run of non-ASCII
+/// symbols with no letters, digits, spaces, or controls (joined and
+/// modified emoji are several characters).
+pub fn worker_icon_valid(icon: &str) -> bool {
+    if WORKER_ICONS.contains(&icon) {
+        return true;
+    }
+    !icon.is_empty()
+        && icon.len() <= 32
+        && icon.chars().count() <= 10
+        && icon
+            .chars()
+            .all(|c| !c.is_ascii() && !c.is_alphanumeric() && !c.is_whitespace() && !c.is_control())
+}
+
+/// The icon a client draws for a worker: its own, else `apple` on macOS and
+/// `linux` on any other.
+pub fn worker_icon<'a>(os: &str, icon: Option<&'a str>) -> &'a str {
+    match icon.filter(|icon| worker_icon_valid(icon)) {
+        Some(icon) => icon,
+        None if os == "macos" => "apple",
+        None => "linux",
+    }
+}
 
 // A worker's side.
 
@@ -598,6 +651,20 @@ mod tests {
         assert_eq!(serde_json::from_str::<T>(&text).unwrap(), value, "{text}");
     }
 
+    #[test]
+    fn a_worker_icon_is_a_built_in_one_or_one_emoji() {
+        for good in ["raspberry-pi", "🦀", "👩🏽‍💻", "🇧🇬", "❤️"] {
+            assert!(worker_icon_valid(good), "{good}");
+        }
+        for bad in ["", "rocket", "a🦀", "🦀 🦀", "Ж", "\u{7}", &"🦀".repeat(11)] {
+            assert!(!worker_icon_valid(bad), "{bad}");
+        }
+        assert_eq!(worker_icon("macos", None), "apple");
+        assert_eq!(worker_icon("linux", None), "linux");
+        assert_eq!(worker_icon("freebsd", Some("nope")), "linux");
+        assert_eq!(worker_icon("linux", Some("cloud")), "cloud");
+    }
+
     fn build() -> BuildInfo {
         BuildInfo {
             version: "0.9.0".into(),
@@ -629,6 +696,7 @@ mod tests {
                 build: build(),
                 outdated: false,
                 app_url: Some("wss://arch.example.ts.net/v1".into()),
+                icon: Some("🦀".into()),
                 sandboxes: vec![WorkerSandbox {
                     name: "groceries".into(),
                     state: "running".into(),

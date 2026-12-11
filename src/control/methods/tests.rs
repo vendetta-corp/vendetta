@@ -806,8 +806,28 @@ fn a_worker_alone_reads_its_coordinator_off_and_refuses_a_coordinators_methods()
         (&json!("off"), &json!([]))
     );
     assert!(control.call("coordinator_status", json!({"x": 1})).is_err());
+    // No coordinator: no workers, and nowhere to keep an icon.
+    assert_eq!(
+        control.call("list_workers", json!({})).unwrap(),
+        json!({"workers": []})
+    );
+    let error = control
+        .call(
+            "worker_set_icon",
+            json!({"id": "00112233aabbccdd", "icon": "cloud"}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("coordinator_unreachable:"), "{error}");
+    let error = control
+        .call(
+            "worker_set_icon",
+            json!({"id": "00112233aabbccdd", "icon": "rocket"}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("invalid icon:"), "{error}");
     for (method, arguments) in [
-        ("list_workers", json!({})),
         ("coordinator_invite", json!({"name": "arch"})),
         ("coordinator_remove", json!({"id": "00112233aabbccdd"})),
         ("list_releases", json!({})),

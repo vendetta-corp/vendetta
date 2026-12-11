@@ -515,6 +515,8 @@ fn devices_hear_each_change_of_the_workers_and_nothing_when_none_changed() {
     let worker = |state: wire::WorkerState, url: Option<&str>| wire::WorkerAddress {
         id: "8899aabbccddeeff".into(),
         name: "vm".into(),
+        os: "linux".into(),
+        icon: None,
         url: url.map(str::to_owned),
         state,
     };
@@ -535,13 +537,13 @@ fn devices_hear_each_change_of_the_workers_and_nothing_when_none_changed() {
     assert_eq!(
         heard(&state, seq),
         vec![
-            json!([{"id": "8899aabbccddeeff", "name": "vm", "url": "wss://vm/v1", "state": "linked"}]),
-            json!([{"id": "8899aabbccddeeff", "name": "vm", "state": "unreachable"}]),
+            json!([{"id": "8899aabbccddeeff", "name": "vm", "os": "linux", "url": "wss://vm/v1", "state": "linked"}]),
+            json!([{"id": "8899aabbccddeeff", "name": "vm", "os": "linux", "state": "unreachable"}]),
         ]
     );
     assert_eq!(
         state.snapshot_json()["workers"],
-        json!([{"id": "8899aabbccddeeff", "name": "vm", "state": "unreachable"}])
+        json!([{"id": "8899aabbccddeeff", "name": "vm", "os": "linux", "state": "unreachable"}])
     );
 }
 

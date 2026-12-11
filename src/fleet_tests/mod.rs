@@ -15,6 +15,7 @@ mod hosts;
 mod leases;
 mod master;
 mod schedules;
+mod workers;
 
 use anyhow::{Result, bail};
 use serde_json::{Value, json};

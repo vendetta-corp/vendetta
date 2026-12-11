@@ -680,6 +680,7 @@ impl State {
         self.conversations = conversations;
         self.conversation_keys = conversation_keys;
         self.remember_fleet_keys();
+        self.remember_workers();
         self.sandboxes = sandboxes;
         self.declared = declared;
         self.shared = shared;
@@ -703,9 +704,24 @@ impl State {
 
     /// The coordinator's worker a chat's agent runs on: another worker's, else,
     /// for a bound chat this endpoint's worker lists as its own, that worker (on
-    /// the coordinator's own app, the one it is relayed through). One it does
-    /// not list names none, as does every chat off a coordinator.
+    /// the coordinator's own app, the one it is relayed through), else the one
+    /// it last named. Every chat off a coordinator names none.
     fn topic_worker(&self, topic: &str) -> Option<wire::TopicWorker> {
+        self.listed_worker(topic).or_else(|| {
+            self.in_fleet()
+                .then(|| self.persisted.topics.get(topic)?.worker.clone())
+                .flatten()
+        })
+    }
+
+    /// Whether this endpoint is of a coordinator's fleet: a worker that joined
+    /// one, or the coordinator's own app.
+    fn in_fleet(&self) -> bool {
+        self.worker_id.is_some() || self.own_worker.is_some() || !self.worker_ids.is_empty()
+    }
+
+    /// The worker the listings name for a chat, as [`Self::topic_worker`].
+    fn listed_worker(&self, topic: &str) -> Option<wire::TopicWorker> {
         if let Some(worker) = self.topic_workers.get(topic) {
             return Some(worker.clone());
         }
@@ -723,12 +739,52 @@ impl State {
             .flatten()
     }
 
-    /// On a worker's own app, a chat whose agent runs on another worker of
-    /// the fleet: only the coordinator reaches it, never this worker.
+    /// Each chat keeps the worker the listings name for it, saved once it
+    /// changes: a chat they lack later still names it.
+    fn remember_workers(&mut self) {
+        let topics: HashSet<&String> = self
+            .topic_workers
+            .keys()
+            .chain(self.key_workers.keys())
+            .chain(self.locals.iter())
+            .collect();
+        let named: Vec<(String, wire::TopicWorker)> = topics
+            .into_iter()
+            .filter_map(|topic| Some((topic.clone(), self.listed_worker(topic)?)))
+            .collect();
+        let mut changed = false;
+        for (topic, worker) in named {
+            if let Some(meta) = self.persisted.topics.get_mut(&topic)
+                && meta.worker.as_ref() != Some(&worker)
+            {
+                meta.worker = Some(worker);
+                changed = true;
+            }
+        }
+        if changed && let Err(error) = self.save() {
+            eprintln!("app: a chat's worker was not saved: {error:#}");
+        }
+    }
+
+    /// On a worker's own app with a coordinator, a chat whose agent runs on
+    /// another worker of the fleet: read-only here, since only the
+    /// coordinator reaches it (docs/app-protocol.md, "Workers").
     pub(crate) fn elsewhere(&self, topic: &str) -> bool {
-        self.key_workers
-            .get(topic)
-            .is_some_and(|id| self.worker_id.as_deref() != Some(id.as_str()))
+        let Some(own) = self.worker_id.as_deref() else {
+            return false;
+        };
+        let worker = self.key_workers.get(topic).cloned().or_else(|| {
+            self.topic_workers
+                .get(topic)
+                .or_else(|| {
+                    self.persisted
+                        .topics
+                        .get(topic)
+                        .and_then(|meta| meta.worker.as_ref())
+                })
+                .map(|worker| worker.id.clone())
+        });
+        worker.is_some_and(|id| id != own)
     }
 
     /// Worker `id`'s name, as `list_workers` last gave it.
@@ -754,6 +810,7 @@ impl State {
             .collect();
         self.worker_ids = ids;
         self.worker_names = names;
+        self.remember_workers();
         let mut changed: Vec<String> = before
             .into_iter()
             .filter(|(topic, name)| {
@@ -797,6 +854,7 @@ impl State {
         }
         self.own_worker = worker;
         self.remember_fleet_keys();
+        self.remember_workers();
         self.emit_locals();
     }
 
@@ -808,6 +866,7 @@ impl State {
             return;
         }
         self.self_worker = worker;
+        self.remember_workers();
         if self.own_worker.is_none() {
             self.emit_locals();
         }

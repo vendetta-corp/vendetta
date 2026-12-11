@@ -45,6 +45,9 @@ pub struct Record {
     pub build: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_url: Option<String>,
+    /// The owner's pick of its icon; none, its OS's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// The worker that made this one's host (`coordinator_invite_for`): it
     /// is never sealed a synced credential nor granted a lease.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -69,6 +72,8 @@ pub(crate) struct Former {
     pub identity_pub: String,
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// Former workers kept at most.
@@ -90,6 +95,8 @@ pub struct Registry {
     opened_ms: i64,
     build: BuildInfo,
     publish: Publish,
+    /// Counts changes: each link tells its worker once it moved.
+    version: AtomicU64,
 }
 
 impl Registry {
@@ -106,6 +113,7 @@ impl Registry {
             opened_ms: now_ms(),
             build,
             publish,
+            version: AtomicU64::new(0),
         })
     }
 
@@ -119,7 +127,13 @@ impl Registry {
 
     /// Tells `list_workers` subscribers: something they show changed.
     pub fn changed(&self) {
+        self.version.fetch_add(1, Ordering::Relaxed);
         (self.publish)(&Event::Workers);
+    }
+
+    /// Moves with every change `list_workers` shows.
+    pub fn version(&self) -> u64 {
+        self.version.load(Ordering::Relaxed)
     }
 
     pub fn build(&self) -> &BuildInfo {
@@ -170,6 +184,7 @@ impl Registry {
                 },
                 outdated: !record.build.is_empty() && record.build != self.build.build,
                 app_url: record.app_url.clone(),
+                icon: record.icon.clone(),
                 sandboxes: Vec::new(),
                 leases: Vec::new(),
             })
@@ -226,10 +241,15 @@ impl Registry {
             .cloned();
         if let Some(index) = known {
             let known = &records[index];
-            (record.id, record.name, record.enrolled_ms) =
-                (known.id.clone(), known.name.clone(), known.enrolled_ms);
+            (record.id, record.name, record.enrolled_ms, record.icon) = (
+                known.id.clone(),
+                known.name.clone(),
+                known.enrolled_ms,
+                known.icon.clone(),
+            );
         } else if let Some(former) = former {
             record.id = former.id;
+            record.icon = former.icon;
             // Its name, unless another worker took it meanwhile.
             if !records.iter().any(|other| other.name == former.name) {
                 record.name = former.name;
@@ -273,6 +293,29 @@ impl Registry {
         let given = digest(token);
         // Both are hex digests of one length: a plain comparison leaks nothing of the token.
         (records[index].token_sha256 == given).then_some(index)
+    }
+
+    /// Sets worker `id`'s icon, or with none its OS's default.
+    pub fn set_icon(&self, id: &str, icon: Option<String>) -> Result<()> {
+        if let Some(icon) = &icon {
+            ensure!(
+                vendetta_protocol::rpc::coordinator::worker_icon_valid(icon),
+                "invalid icon: {icon:?} is neither one of {} nor one emoji",
+                vendetta_protocol::rpc::coordinator::WORKER_ICONS.join(", ")
+            );
+        }
+        let mut records = self.records.lock().unwrap();
+        let Some(record) = records.iter_mut().find(|record| record.id == id) else {
+            bail!("No worker {id} is enrolled");
+        };
+        if record.icon == icon {
+            return Ok(());
+        }
+        record.icon = icon;
+        self.save(&records)?;
+        drop(records);
+        self.changed();
+        Ok(())
     }
 
     /// Worker `id`'s record, once its token checks.
@@ -414,6 +457,7 @@ impl Registry {
                 identity_pub: gone.identity_pub,
                 id: gone.id,
                 name: gone.name,
+                icon: gone.icon,
             });
             let excess = former.len().saturating_sub(MAX_FORMER);
             former.drain(..excess);
@@ -513,6 +557,31 @@ mod tests {
                 .unwrap(),
             "0000000000000003"
         );
+    }
+
+    #[test]
+    fn a_workers_icon_is_kept_through_a_restart_and_joining_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = registry(dir.path());
+        let a = "00112233aabbccdd";
+        registry.enroll(record(a, "a"), "token-a").unwrap();
+        let version = registry.version();
+        registry.set_icon(a, Some("🦀".into())).unwrap();
+        assert!(registry.version() > version, "every link hears it");
+        assert!(registry.set_icon(a, Some("rocket".into())).is_err());
+        assert!(registry.set_icon("ffeeddccbbaa9988", None).is_err());
+        let (registry, _) = self::registry(dir.path());
+        assert_eq!(registry.list()[0].icon.as_deref(), Some("🦀"));
+        // Joining again, enrolled or after leaving, it keeps its icon.
+        let mut again = record("0000000000000001", "a");
+        again.identity_pub = "id-a".into();
+        registry.enroll(again.clone(), "token-2").unwrap();
+        assert_eq!(registry.list()[0].icon.as_deref(), Some("🦀"));
+        registry.leave(a, "token-2").unwrap();
+        registry.enroll(again, "token-3").unwrap();
+        assert_eq!(registry.list()[0].icon.as_deref(), Some("🦀"));
+        registry.set_icon(a, None).unwrap();
+        assert_eq!(registry.list()[0].icon, None);
     }
 
     #[test]

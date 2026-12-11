@@ -1774,9 +1774,16 @@ export type WorkerState = "linked" | "unreachable";
 export interface WorkerAddress {
 	id: string;
 	name: string;
+	/** Its OS, as `std::env::consts::OS` names it (`linux`, `macos`). */
+	os?: string;
 	/**
-	 * Its `wss://…/v1`; absent for a worker with no app endpoint, which
-	 * apps never fall back to.
+	 * The owner's pick: a built-in icon's name or one emoji
+	 * (`vendetta_protocol::worker_icon`); absent, the default for `os`.
+	 */
+	icon?: string;
+	/**
+	 * Its `wss://…/v1`, on the coordinator's app only; absent for a worker
+	 * with no app endpoint, which apps never fall back to.
 	 */
 	url?: string;
 	/** Whether the coordinator hears it now. */
@@ -1810,6 +1817,13 @@ export interface Snapshot {
 	 * Empty from a worker with no coordinator.
 	 */
 	workers?: WorkerAddress[];
+	/**
+	 * The id of the worker this endpoint is, while it has a coordinator:
+	 * a client paired with it never falls back from it, and reads another
+	 * worker's chats read-only. Absent on the coordinator's app and on a
+	 * worker with no coordinator.
+	 */
+	self_worker?: string;
 	/** The owner's Home Screen pins, as the `home` event carries them. */
 	home?: HomePin[];
 }
@@ -1854,6 +1868,8 @@ export interface Welcome {
 	harnesses?: Harness[];
 	/** As the snapshot's. */
 	workers?: WorkerAddress[];
+	/** As the snapshot's. */
+	self_worker?: string;
 }
 
 /** A conversation from Vendetta's activity history. */
@@ -2192,5 +2208,5 @@ export interface ProjectColors {
  * anything reached it: `send_failed` and `*_result` carry it as `reason`
  * beside a `message` for people.
  */
-export type Refusal = "sandbox_stopped" | "sandbox_unreachable" | "sandbox_unavailable" | "sandbox_unsupported" | "sandbox_busy" | "sandbox_updating" | "share_none" | "sharer_only" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_sandbox" | "not_git" | "admin_only" | "starting" | "owner_only" | "sharing_not_here" | "sharing_chats" | "sharing_unknown" | "sharing_busy" | "host_busy" | "host_needs_coordinator";
+export type Refusal = "sandbox_stopped" | "sandbox_unreachable" | "sandbox_unavailable" | "sandbox_unsupported" | "sandbox_busy" | "sandbox_updating" | "share_none" | "sharer_only" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_sandbox" | "not_git" | "admin_only" | "starting" | "owner_only" | "sharing_not_here" | "sharing_chats" | "sharing_unknown" | "sharing_busy" | "host_busy" | "host_needs_coordinator" | "worker_unreachable" | "coordinator_unreachable";
 

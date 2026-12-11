@@ -23,7 +23,10 @@ use std::{
 use vendetta_protocol::write_private;
 use vendetta_protocol::{
     Event,
-    rpc::coordinator::{CoordinatorStatusReply, Join, Joined, LINK_PROTOCOL, LinkHello, LinkState},
+    rpc::coordinator::{
+        COORDINATOR_UNREACHABLE, CoordinatorStatusReply, Join, Joined, LINK_PROTOCOL, LinkHello,
+        LinkState, ListWorkersReply, WorkerSetIcon, WorkerState,
+    },
 };
 
 /// Keeps what the coordinator said of the Master's worker; a change is the
@@ -102,6 +105,100 @@ fn ask_app(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker::fle
         });
 }
 
+const WORKERS_FILE: &str = "workers.json";
+
+vendetta_instance::instance_local! {
+    /// The coordinator said its workers changed: asked again in the next pass.
+    static WANT_WORKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+}
+
+/// The coordinator's `workers` event: its list is asked again.
+pub(crate) fn want_workers() {
+    WANT_WORKERS.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// What the coordinator last said of its workers, kept in `directory`.
+fn told_workers(directory: &Path) -> Option<ListWorkersReply> {
+    std::fs::read(directory.join(WORKERS_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+}
+
+/// Keeps the coordinator's list of its workers in `directory`: whether it changed.
+fn remember_workers(directory: &Path, workers: &ListWorkersReply) -> Result<bool> {
+    if told_workers(directory).as_ref() == Some(workers) {
+        return Ok(false);
+    }
+    write_private(&directory.join(WORKERS_FILE), &serde_json::to_vec(workers)?)?;
+    Ok(true)
+}
+
+/// Asks the coordinator for its workers, on a thread and channel of its
+/// own; kept for `list_workers`, which apps show while the link is down too.
+fn ask_workers(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker::fleet::Hooks>) {
+    let (link, hooks) = (link.clone(), hooks.clone());
+    let _ = vendetta_instance::Builder::new()
+        .name("coordinator workers".into())
+        .spawn(move || {
+            let told = link
+                .lease()
+                .and_then(|mut lease| {
+                    lease.call(
+                        "list_workers",
+                        serde_json::json!({}),
+                        Duration::from_secs(20),
+                    )
+                })
+                .and_then(|answer| Ok(serde_json::from_value::<ListWorkersReply>(answer)?));
+            match told.and_then(|workers| remember_workers(&directory(), &workers)) {
+                Ok(true) => (hooks.deliver)(&Event::Workers),
+                Ok(false) => {}
+                Err(error) => eprintln!("Coordinator link: its workers: {error:#}"),
+            }
+        });
+}
+
+/// `list_workers` on a worker: the coordinator's list as it last said it,
+/// every other worker unreachable while this one's link is down; none with no
+/// coordinator.
+pub fn workers() -> ListWorkersReply {
+    let Some(enrolled) = enrollment() else {
+        return ListWorkersReply::default();
+    };
+    let mut told = told_workers(&directory()).unwrap_or_default();
+    let linked = status().state == LinkState::Linked;
+    for worker in &mut told.workers {
+        if worker.id == enrolled.worker_id {
+            worker.state = if linked {
+                WorkerState::Linked
+            } else {
+                WorkerState::Unreachable
+            };
+        } else if !linked {
+            worker.state = WorkerState::Unreachable;
+        }
+    }
+    told
+}
+
+/// `worker_set_icon` on a worker: passed to the coordinator, which keeps it.
+pub fn set_icon(set: &WorkerSetIcon) -> Result<()> {
+    if let Some(icon) = &set.icon {
+        ensure!(
+            vendetta_protocol::rpc::coordinator::worker_icon_valid(icon),
+            "invalid icon: {icon:?} is neither one of {} nor one emoji",
+            vendetta_protocol::rpc::coordinator::WORKER_ICONS.join(", ")
+        );
+    }
+    ensure!(
+        enrollment().is_some(),
+        "{COORDINATOR_UNREACHABLE}: this worker has no coordinator"
+    );
+    vendetta_base::link::coordinator_call("worker_set_icon", serde_json::to_value(set)?)?;
+    want_workers();
+    Ok(())
+}
+
 vendetta_instance::instance_local! {
     static STATUS: Mutex<Option<CoordinatorStatusReply>> = Mutex::new(None);
 }
@@ -146,6 +243,8 @@ fn set(publish: &Publish, state: LinkState, url: Option<&str>, worker_id: Option
     };
     if changed {
         publish(&Event::Coordinator);
+        // Other workers read unreachable while this one's link is down.
+        publish(&Event::Workers);
     }
 }
 
@@ -302,6 +401,8 @@ fn linked(
     crate::worker::fleet::changed(hooks);
     vendetta_projects::projects::registry::want_sync();
     ask_app(&link, hooks);
+    WANT_WORKERS.store(false, std::sync::atomic::Ordering::Release);
+    ask_workers(&link, hooks);
     up();
     let check = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
     let mut checked = Instant::now();
@@ -378,6 +479,9 @@ fn linked(
                 lease_call(&link, call);
             }
             projects_sync(&link);
+            if WANT_WORKERS.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                ask_workers(&link, hooks);
+            }
             if LEASE_ANSWERED.swap(false, std::sync::atomic::Ordering::AcqRel) {
                 publish(&Event::Coordinator);
             }

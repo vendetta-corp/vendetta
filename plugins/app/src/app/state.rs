@@ -328,6 +328,7 @@ impl State {
             progress: self.snapshot_progress(),
             older: self.snapshot_older(),
             workers: self.workers.clone(),
+            self_worker: self.worker_id.clone(),
             home: self.home_pins(),
         }
     }
@@ -360,6 +361,8 @@ impl State {
             older: Vec<String>,
             #[serde(skip_serializing_if = "<[_]>::is_empty")]
             workers: &'a [wire::WorkerAddress],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            self_worker: Option<&'a str>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             home: Vec<wire::HomePin>,
         }
@@ -394,6 +397,7 @@ impl State {
             progress: self.snapshot_progress(),
             older: self.snapshot_older(),
             workers: &self.workers,
+            self_worker: self.worker_id.as_deref(),
             home: self.home_pins(),
         };
         serde_json::to_string(&frame).expect("wire types serialize")

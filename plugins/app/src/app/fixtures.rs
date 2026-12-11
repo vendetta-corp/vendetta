@@ -117,6 +117,7 @@ fn snapshot(epoch: &str, seq: u64, topics: Vec<wire::Topic>, messages: Vec<Messa
             progress: Vec::new(),
             older: Vec::new(),
             workers: Vec::new(),
+            self_worker: None,
             home: Vec::new(),
         },
     )
@@ -1005,6 +1006,7 @@ fn catch_up() -> Value {
                 features: Features::default(),
                 harnesses: Vec::new(),
                 workers: Vec::new(),
+                self_worker: None,
             },
         ),
         batch(&missed, 17, &HashMap::new()),
@@ -1180,6 +1182,7 @@ fn progress_catch_up() -> Value {
                 features: Features::default(),
                 harnesses: Vec::new(),
                 workers: Vec::new(),
+                self_worker: None,
             },
         ),
         batch(&missed, 14, &copies),
