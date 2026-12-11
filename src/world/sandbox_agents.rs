@@ -4,7 +4,8 @@
 //!   and never as one of the host's own processes;
 //! - the sandbox reports its clone's checkout, which the host files on the
 //!   sandbox's place, so a launch by the record goes there;
-//! - the overview shows it in its project, and `screen` takes its id;
+//! - the overview shows it in its project, and `screen` takes its id, as
+//!   the dialog reads and answers do while it waits for input;
 //! - a schedule in the sandbox project runs a new agent inside, whose exit
 //!   reads in both listings at once;
 //! - the history names its entries with wrapped keys and their sandbox.
@@ -133,6 +134,40 @@ fn a_sandbox_agent_is_listed_filed_and_scheduled_as_the_hosts_view_of_it() {
     );
     let screen = as_owner("screen", json!({"id": agent["conversation_key"]}));
     assert!(screen["rows"].as_u64() > Some(0), "{screen}");
+
+    // Waiting for input, its dialog is read and answered inside by its id.
+    let inside = host.inside(NAME);
+    let pid = agent["sandbox"]["pid"].as_u64().unwrap() as u32;
+    let reporting = inside.agent_at(pid);
+    inside.status(&reporting, json!({"state": "input"}));
+    wait("the sandbox agent waiting for input", || {
+        host.agents(NAME).iter().any(|listed| {
+            listed["process_key"] == agent["process_key"] && listed["state"] == "input"
+        })
+    });
+    let read = as_owner(
+        "read_agent_dialog",
+        json!({"id": agent["conversation_key"]}),
+    );
+    assert!(
+        read["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("sandbox-")),
+        "{read}"
+    );
+    assert!(read["dialog"].is_null(), "{read}");
+    let answered = as_owner(
+        "answer_agent_dialog",
+        json!({"id": agent["conversation_key"], "dialog_id": "none", "option": 0}),
+    );
+    assert!(
+        answered["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("sandbox-")),
+        "{answered}"
+    );
+    assert_eq!(answered["answered"], false, "{answered}");
+    inside.status(&reporting, json!({"state": "idle"}));
 
     // A schedule in the sandbox project runs a new agent inside.
     as_owner(

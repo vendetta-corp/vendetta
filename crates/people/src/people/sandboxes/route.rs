@@ -172,7 +172,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             }
         }
         "delete_history" => return delete_history(control, &links, args),
-        "answer_agent_approval" => {
+        "answer_agent_approval" | "answer_agent_dialog" => {
             if needs_sandbox(control, args) {
                 control.require_owner(name)?;
             }
@@ -187,6 +187,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         | "read_agent_question"
         | "answer_agent_question"
         | "read_agent_approval"
+        | "read_agent_dialog"
         | "send_message"
         | "send_image"
         | "interrupt_agent"

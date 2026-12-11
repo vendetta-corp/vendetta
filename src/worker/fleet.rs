@@ -65,6 +65,8 @@ const BY_ID: &[&str] = &[
     "answer_agent_question",
     "read_agent_approval",
     "answer_agent_approval",
+    "read_agent_dialog",
+    "answer_agent_dialog",
     "send_message",
     "interrupt_agent",
     "close_agent",
@@ -82,7 +84,12 @@ const BY_ID: &[&str] = &[
 ];
 
 /// Of [`BY_ID`], those only the owner makes of another worker's agent.
-const OWNER_ONLY: &[&str] = &["answer_agent_approval", "screen", "resume_agent"];
+const OWNER_ONLY: &[&str] = &[
+    "answer_agent_approval",
+    "answer_agent_dialog",
+    "screen",
+    "resume_agent",
+];
 
 /// Routes one call, or `None` for this worker to answer alone.
 pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {

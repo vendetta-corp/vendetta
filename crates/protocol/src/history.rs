@@ -6,6 +6,13 @@ use serde::{Deserialize, Serialize};
 /// How a project sandbox's entries name their server: this, then the sandbox.
 pub const SANDBOX_SERVER: &str = "vendetta-sandbox:";
 
+/// Whether an agent in `input` asks the owner something: an open question,
+/// or input other than a finished turn. omp and Antigravity end each turn in
+/// `input`, ready for the owner and asking nothing.
+pub fn asks(question_pending: bool, detail: &str) -> bool {
+    question_pending || Activity::of(State::Input, detail) != Activity::Completed
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Activity {

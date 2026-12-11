@@ -167,9 +167,18 @@ fn shared(entry: &Value) -> OverviewAgent {
     }
 }
 
-/// A live agent as the overview shows it; a waiting `input` is a question.
+/// A live agent as the overview shows it; a waiting `input` is a question,
+/// and a turn it ended in `input` is ready.
 pub(super) fn agent(entry: &Value) -> OverviewAgent {
+    let asks = vendetta_protocol::history::asks(
+        entry["question_pending"] == true,
+        entry["detail"].as_str().unwrap_or_default(),
+    );
     let state = match entry["state"].as_str().unwrap_or_default() {
+        "input" if !asks => "idle",
+        state => state,
+    };
+    let state = match state {
         "running" => "running",
         "idle" if entry["team_working"] == true => "team_working",
         "idle" => "idle",
@@ -373,6 +382,9 @@ mod tests {
         working["detail"] = json!("codex-native-running");
         let mut loading = live("loading", "unknown", "alpha", 0);
         loading["starting"] = json!(true);
+        // A turn omp ended in `input` asks nothing.
+        let mut done = live("done", "input", "beta", 4);
+        done["detail"] = json!("Turn complete · ready for you");
         let mut lead = live("lead", "idle", "alpha", 1);
         lead["team_working"] = json!(true);
         let mut master = live("approval-early", "approval", "gamma", 2);
@@ -380,7 +392,7 @@ mod tests {
         let agents = json!({"agents":[
             live("ready-old","idle","beta",1), live("ready-new","idle","beta",5),
             live("ready-limited","limited","beta",6),
-            working, live("asked-late","input","alpha",9),
+            working, live("asked-late","input","alpha",9), done,
             master, loading, lead,
         ]});
         let ended = |id: &str, ago_ms: i64| {
@@ -408,7 +420,7 @@ mod tests {
         assert_eq!(overview.running[2].state, "starting");
         assert_eq!(
             ids(&overview.ready),
-            ["ready-old", "ready-limited", "ready-new"]
+            ["ready-old", "ready-limited", "ready-new", "done"]
         );
         assert_eq!(overview.ready[1].state, "limited");
         assert_eq!(overview.ready[0].updated_ms, 7);

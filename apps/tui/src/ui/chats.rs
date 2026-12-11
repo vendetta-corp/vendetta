@@ -214,8 +214,13 @@ impl App {
             .as_ref()
             .map(ChatView::unread_by_conversation)
             .unwrap_or_default();
-        let shown = |state: State| match state {
+        let shown = |agent: &vendetta_protocol::agent::Agent| match agent.state {
             State::Running => AgentState::Running,
+            State::Input
+                if !vendetta_protocol::history::asks(agent.question_pending, &agent.detail) =>
+            {
+                AgentState::Idle
+            }
             State::Input => AgentState::Question,
             State::Approval => AgentState::Approval,
             State::Limited => AgentState::Limited,
@@ -229,7 +234,7 @@ impl App {
                 });
             Waiting {
                 id,
-                state: shown(agent.state),
+                state: shown(agent),
                 unread: self.chat_unread(&unread, &key),
                 muted: self.teams.muted.contains(&key),
             }
