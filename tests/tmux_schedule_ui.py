@@ -15,6 +15,7 @@ import tempfile
 import time
 
 import owned_worker
+from fixtures import pane_input  # noqa: E402
 from fixtures import build  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
@@ -57,11 +58,11 @@ def main():
 
         def key(*values):
             tmux('send-keys', '-t', chooser, *values)
-            time.sleep(.15)
+            pane_input.read_by(tmux, chooser)
 
         def text(value):
             tmux('send-keys', '-t', chooser, '-l', '--', value)
-            time.sleep(.15)
+            pane_input.read_by(tmux, chooser)
 
         def replace(old, new):
             # The whole field: a new schedule's timing also names the local zone.
@@ -132,6 +133,7 @@ def main():
             # Cron rows cannot enter a preview, rename, or close an underlying pane.
             before = tmux('list-panes', '-a', '-F', '#{pane_id}')
             key('F8', 'x', 'R')
+            pane_input.quiet()
             assert tmux('list-panes', '-a', '-F', '#{pane_id}') == before
             key('Escape')
             # The chooser's own project stays selectable even without agents.
@@ -210,6 +212,9 @@ def main():
             assert record('created-ui')['schedule']['cron'] == '30 11 * * *'
             for height in (24, 12):
                 tmux('resize-window', '-t', chooser, '-x', '40', '-y', str(height))
+                # The chooser draws the list at the new size before the editor opens in it.
+                wait(lambda: any('e edit' in line and len(line) == 40 for line in screen().splitlines()),
+                     'the list did not draw at the new size')
                 key('e')
                 fields_to('Prompt')
                 assert 'back' in screen(), screen()
@@ -218,6 +223,7 @@ def main():
             key('d')
             wait(lambda: 'Delete this schedule?' in screen() and 'created-ui' in screen(), 'delete did not ask first')
             key('Escape')
+            pane_input.quiet()
             assert record('created-ui')
             key('d', 'Enter')
             wait(lambda: not record('created-ui'), 'delete failed')

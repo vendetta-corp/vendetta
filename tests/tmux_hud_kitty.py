@@ -314,7 +314,7 @@ while True:
         print('PASS repeated start from SSH preserves the running HUD without desktop prerequisites')
         stale = {**ENV, 'HYPRLAND_INSTANCE_SIGNATURE': 'old-compositor', 'WAYLAND_DISPLAY': 'old-display'}
         subprocess.check_call([*command, 'start'], env=stale)
-        time.sleep(0.4)
+        time.sleep(0.4)  # sleep-ok: a second start's window to open another panel, which it must not
         assert len(commands('panel')) == 1 and len(panels()) == 1
         assert len(tmux('list-panes', '-a', '-F', '#{pane_id}').splitlines()) == 4
         print('PASS running-first recency, rectangular geometry, singleton, preserved bar/panes/focus/typing')
@@ -451,7 +451,7 @@ while True:
         foreign = subprocess.Popen([sys.executable, '-c', FOREIGN_CHOOSER, 'remote-fixture', str(owned_worker.control_socket(ENV))], env=ENV,
                                    stdin=slave, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         popups.append(foreign)
-        time.sleep(1)
+        time.sleep(1)  # sleep-ok: the HUD's window to hide the panel for another client's chooser, which it must not
         assert foreign.poll() is None, 'the foreign chooser did not announce itself'
         assert panels(), 'a popup on another client hid the local panel'
         foreign.terminate()
@@ -482,7 +482,7 @@ while True:
             window['pid'] = os.getpid()
             set_window()
             wait_for(panels, 'rectangle did not return to terminal')
-            time.sleep(1.1)
+            time.sleep(1.1)  # sleep-ok: past the HUD's once-a-second panel relaunch and recheck, so the next round is the event's alone
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 23, 53, 0, 0))
         os.kill(client.pid, signal.SIGWINCH)
         wait_for(lambda: not panels(), 'rectangle did not hide on phone')

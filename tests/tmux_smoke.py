@@ -14,6 +14,7 @@ import termios
 import time
 
 import owned_worker
+from fixtures import pane_input  # noqa: E402
 from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,13 +59,33 @@ def screen():
 
 def key(*keys):
     tmux("send-keys", "-t", chooser, *keys)
-    time.sleep(0.16)  # Separate Escape from following characters (Alt encoding).
+    pane_input.read_by(tmux, chooser)
     drain()
 
 
 def text(value):
     tmux("send-keys", "-t", chooser, "-l", "--", value)
-    time.sleep(0.16)
+    pane_input.read_by(tmux, chooser)
+
+
+def popup_tty():
+    """The terminal of a chooser in a popup of this server, once it reads keys: no pane's."""
+    server = int(tmux("display-message", "-p", "#{pid}"))
+    panes = set(tmux("list-panes", "-a", "-F", "#{pane_tty}").split())
+    for process in Path("/proc").iterdir():
+        try:
+            if not process.name.isdigit() or (process / "comm").read_text().strip() != "vendetta-tui":
+                continue
+            tty = os.readlink(process / "fd/0")
+            pid = int(process.name)
+            while pid > 1 and pid != server:
+                pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError):
+            continue
+        if pid == server and tty.startswith("/dev/pts/") and tty not in panes:
+            if "-icanon" in subprocess.run(["stty", "-F", tty, "-a"], capture_output=True, text=True).stdout.split():
+                return tty
+    return None
 
 
 def current():
@@ -190,18 +211,18 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         key("?")
         key("Escape")
         key("v")
-        assert "Preview" not in screen()
+        wait_for(lambda: "Preview" not in screen(), "v did not hide the preview")
         key("v")
-        assert "Preview" in screen()
+        wait_for(lambda: "Preview" in screen(), "v did not show the preview")
         key("-")
-        assert " └ " not in screen().split("Preview")[0] and "▸ alpha" in screen()
+        wait_for(lambda: " └ " not in screen().split("Preview")[0] and "▸ alpha" in screen(), "- did not collapse")
         key("Home")
         key("Tab")
         selected_hint("1")
         key("BTab")
         selected_hint("0")
         key("+")
-        assert first in screen() and second in screen()
+        wait_for(lambda: first in screen() and second in screen(), "+ did not expand")
         find(second)
         key("End")
         key("Enter")
@@ -245,12 +266,12 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
 
             start(confirm_jumps=confirm_jumps)
             key("!")
-            assert "NEEDS YOU" in screen()
+            wait_for(lambda: "NEEDS YOU" in screen(), "! did not filter to waiting agents")
             key("!")
-            assert "NEEDS YOU" not in screen()
+            wait_for(lambda: "NEEDS YOU" not in screen(), "! did not leave the waiting filter")
             key("a")
-            assert "NEEDS YOU" not in screen()
             wait_for(lambda: "Type the hint" in screen() and "a█" in screen(), "a did not start a direct jump")
+            assert "NEEDS YOU" not in screen()
             key("a")
             finish_hint("aa", confirm_jumps)
             wait_for(lambda: current().startswith("chooser-home:home:"), "direct aa hint failed")
@@ -319,7 +340,7 @@ jump_digits = '1234567890'
         key("n")
         selected_hint("2")
         key("F1")
-        assert "Ctrl+y" in screen() and "F2" in screen()
+        wait_for(lambda: "Ctrl+y" in screen() and "F2" in screen(), "F1 did not show the remapped help")
         key("Escape")
         key("C-e")
         key("F2")
@@ -410,11 +431,12 @@ jump_digits = '1234567890'
         assert "Preview" not in screen() and "▸ alpha" in screen()
         assert " └ " not in screen()
         key("Right")
-        assert "editor" in screen()
+        wait_for(lambda: "editor" in screen(), "Right did not expand alpha")
         key("x")
         # The dialog shows once the worker's deletion plan comes back: wait for it, not a fixed delay.
         wait_for(lambda: "Enter close" in screen(), "x did not ask to close the tab")  # No conversation is deleted.
         key("Escape")
+        wait_for(lambda: "Enter close" not in screen(), "Escape did not cancel closing the tab")
         assert tmux("has-session", "-t", "alpha") == ""
         key("q")
         print("PASS TOML collapsed default, narrow layout, close confirmation cancellation")
@@ -436,14 +458,14 @@ jump_digits = '1234567890'
             import re
             print("OPEN OUTPUT:", re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", wire.decode(errors="replace"))[-3000:])
             raise
-        time.sleep(0.5)
-        os.write(master, b"/alpha")
-        time.sleep(0.3)
-        os.write(master, b"\r")
-        time.sleep(0.2)
-        os.write(master, b"\x1b[H")
-        time.sleep(0.2)
-        os.write(master, b"\r")
+        popup = wait_for(popup_tty, "the popup's chooser never read keys")
+        for typed in (b"/alpha", b"\r", b"\x1b[H", b"\r"):
+            os.write(master, typed)
+            # tmux reads the client's terminal, then writes the keys to the popup's.
+            pane_input.read(os.ttyname(slave))
+            tmux("display-message", "-p", "")
+            pane_input.read(popup)
+            drain()
         try:
             wait_for(lambda: current().startswith("alpha:"), "popup did not switch originating client")
         except AssertionError:

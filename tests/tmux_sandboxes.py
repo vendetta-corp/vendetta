@@ -31,6 +31,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fixtures.boxes import Boxes, host_binary, runtime_choice  # noqa: E402
 import owned_worker  # noqa: E402
+from fixtures import pane_input  # noqa: E402
 from sandboxes import BINARY, RELAY, Owner, sandbox_agents, proxy_fixture, run, wait  # noqa: E402
 
 
@@ -127,12 +128,12 @@ listen = "{relay_socket}"
 
     def key(*keys):
         tmux('send-keys', '-t', state['chooser'], *keys)
-        time.sleep(.16)
+        pane_input.read_by(tmux, state['chooser'])
         drain()
 
     def text(value):
         tmux('send-keys', '-t', state['chooser'], '-l', '--', value)
-        time.sleep(.16)
+        pane_input.read_by(tmux, state['chooser'])
 
     def current():
         return tmux('display-message', '-p', '-c', client_name, '#{pane_id}')
@@ -251,7 +252,7 @@ listen = "{relay_socket}"
                              if e.get('sandbox') and e['exited'] and e['conversation_key'] == agent['conversation_key'])
                 request = owner.send('resume_agent', {'id': entry['id']})
                 reply = owner.receive(request, timeout=240)
-                time.sleep(5)
+                time.sleep(5)  # sleep-ok: diagnostics after a failure only, for the resume to show in the panes
                 return f'entry: {json.dumps(entry)}\nowner resume: {json.dumps(reply)[:1500]}\n' + debug()
 
             def listed(key=None):
@@ -353,7 +354,7 @@ listen = "{relay_socket}"
                 def unfiltered():
                     key('Escape')
                     key('Escape')
-                    time.sleep(1)
+                    time.sleep(1)  # sleep-ok: diagnostics after a failure only
                     return (screen() + '\nFULL ' + json.dumps(owner.call('list_history')['entries'])
                             + '\nLIMITED ' + json.dumps(owner.call('list_history', {'limit': 200})['entries']))
                 state['debug'] = unfiltered

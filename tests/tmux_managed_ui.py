@@ -19,6 +19,7 @@ import time
 import termios
 
 import owned_worker
+from fixtures import pane_input  # noqa: E402
 from fixtures import build  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
@@ -81,11 +82,11 @@ def main():
 
         def key(*args):
             tmux('send-keys', '-t', chooser, *args)
-            time.sleep(.15)
+            pane_input.read_by(tmux, chooser)
 
         def text(value):
             tmux('send-keys', '-t', chooser, '-l', '--', value)
-            time.sleep(.15)
+            pane_input.read_by(tmux, chooser)
 
         def replace(old, new):
             if old:
@@ -136,6 +137,7 @@ def main():
             key('Home', 'n')
             wait(lambda: 'New agent' in screen() and re.search(r'Project\s+alpha', screen()), 'new agent did not seed project')
             key('Escape')
+            pane_input.quiet()
             assert not records(), 'cancel launched a provider'
             key('n')
             wait(lambda: re.search(r'Provider\s+‹ Claude ›', screen()), 'configured default provider not preselected')
@@ -177,7 +179,7 @@ def main():
             wait(lambda: 'MANAGED UI FIXTURE READY' in screen(), 'new exact target was not selected for preview')
             # The preview fits the agent's pane in its unseen Agents window;
             # typing into it changes nothing more.
-            time.sleep(1)
+            time.sleep(1)  # sleep-ok: the preview's fit of the pane has no event to wait on
             original_size = native(first, 'display-message', '-p', '-t', first['pane'], '#{pane_width}x#{pane_height}')
             key('F8')
             text('preview-only-input')
@@ -219,6 +221,7 @@ def main():
                 key('Enter')
                 wait(lambda: 'Launch this agent?' in screen() and 'cancel' in screen(), 'compact confirmation obscured')
                 key('Escape')
+                pane_input.quiet()
                 assert len(records()) == 2, 'compact cancel unexpectedly launched'
                 # Return to full dimensions before the main tree handles n.
                 tmux('resize-window', '-t', chooser, '-x', '120', '-y', '32')

@@ -33,6 +33,7 @@ import threading
 import time
 
 import owned_worker
+from fixtures import pane_input  # noqa: E402
 from fixtures import build  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
@@ -132,13 +133,21 @@ def wait_for(fn, description, timeout=20):
 
 def key(*keys):
     tmux('send-keys', '-t', chooser, *keys)
-    time.sleep(0.16)  # Separate Escape from following characters (Alt encoding).
+    pane_input.read_by(tmux, chooser)
     drain()
 
 
 def text(value):
     tmux('send-keys', '-t', chooser, '-l', '--', value)
-    time.sleep(0.16)
+    pane_input.read_by(tmux, chooser)
+
+
+def step(move):
+    """Press `move` and wait for the screen to show it moved: a page still loading can
+    take a moment, and the next look must see where this one landed."""
+    before = screen()
+    key(move)
+    wait_for(lambda: screen() != before, f'{move} changed nothing')
 
 
 def stat_start(pid):
@@ -261,7 +270,7 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         for _ in range(8):
             if any('▌[ ] beta' in line for line in screen().splitlines()):
                 break
-            key('Down')
+            step('Down')
         key('Enter')
         wait_for(lambda: '[x] beta' in screen(), 'Enter did not pick the option')
         key('Escape')
@@ -289,8 +298,9 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         wait_for(lambda: 'Pages first' in screen() and 'Sessions' in screen() or 'alpha' in screen(),
                  'the chooser did not start')
         key('w')
-        wait_for(lambda: 'Needs you 1' in screen(), 'w did not open the overview')
-        # The Apps page comes first among the nav pages; Notes after it.
+        # The Apps page comes first among the nav pages, once the apps plugin offers it; Notes after it.
+        wait_for(lambda: 'Needs you 1' in screen() and 'Apps' in screen().splitlines()[0],
+                 'w did not open the overview with the Apps page beside it')
         key('Tab')
         wait_for(lambda: 'in the marketplace' in screen(), 'Tab did not open the Apps page')
         key('Tab')
@@ -348,14 +358,14 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         for _ in range(4):
             if any('▌' in line and 'Meal log' in line for line in screen().splitlines()):
                 break
-            key('Down')
+            step('Down')
         key('Enter')
         wait_for(lambda: 'vendetta/meal-log' in screen() and '▸ Notes for the agent' in screen(),
                  'Enter did not open the app\'s page')
         for _ in range(8):
             if '▌▸ Notes for the agent' in screen():
                 break
-            key('Down')
+            step('Down')
         key('Space')
         wait_for(lambda: '▾ Notes for the agent' in screen() and '## The state' not in screen()
                  and 'vendetta apps use' in screen(), 'Space did not open the notes')
@@ -366,7 +376,7 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         for _ in range(8):
             if 'Enter press' in screen():
                 break
-            key('Up')
+            step('Up')
         key('Right')
         key('Right')
         key('Enter')
@@ -402,13 +412,13 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         for _ in range(4):
             if any('▌' in line and ' lee ' in line for line in screen().splitlines()):
                 break
-            key('Up')
+            step('Up')
         key('a')
         wait_for(lambda: 'Remove' in screen() and 'Refresh' in screen(), 'a did not open the source\'s actions')
         for _ in range(3):
             if any('▌' in line and 'Remove' in line for line in screen().splitlines()):
                 break
-            key('Down')
+            step('Down')
         key('Enter')
         wait_for(lambda: 'Remove lee?' in screen(), 'Remove did not ask first')
         key('1')
@@ -441,7 +451,7 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
             for _ in range(tries):
                 if any('▌' in line and words in line for line in screen().splitlines()):
                     return
-                key(move)
+                step(move)
             raise AssertionError(f'{words} was never selected\n{screen()}')
 
         def row_action(row, label):
@@ -479,7 +489,7 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         for _ in range(8):
             if 'Enter press' in screen():
                 break
-            key('Up')
+            step('Up')
         key('Enter')
         wait_for(lambda: 'Let agents use Tracker 0.1.0 from ana' in screen(), 'Allow did not ask first')
         key('Enter')
@@ -506,7 +516,7 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         for _ in range(8):
             if 'Enter press' in screen():
                 break
-            key('Up')
+            step('Up')
         key('Right')
         key('Right')
         key('Enter')
@@ -600,7 +610,7 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         for _ in range(4):
             if '▌⚑ [Manager] Pages beta' in screen():
                 break
-            key('Right')
+            step('Right')
         assert '▌⚑ [Manager] Pages beta' in screen(), screen()
         key('Space')
         wait_for(lambda: '▾ 1 member · 1 working' in screen() and 'Pages second' in screen(),
