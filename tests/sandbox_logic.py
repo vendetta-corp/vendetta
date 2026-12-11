@@ -55,30 +55,6 @@ def print(*args, **kwargs):  # noqa: A001
 
 
 
-# A host agent's probe: run as `claude` so the worker lists it as an agent.
-PROBE = r'''
-import json, socket, sys
-result, key, path = sys.argv[1:4]
-connection = socket.socket(socket.AF_UNIX); connection.connect(path)
-stream = connection.makefile()
-counter = [0]
-def call(method, params):
-    counter[0] += 1
-    connection.sendall((json.dumps({"type": "request", "id": counter[0], "method": method,
-                                    "params": params}) + "\n").encode())
-    while True:
-        frame = json.loads(stream.readline())
-        if frame.get("id") == counter[0]:
-            return frame.get("error") or frame.get("result")
-call("hello", {"plugin": "probe", "protocol": 1})
-handle = next(agent["id"] for agent in call("list_agents", {})["agents"] if agent["process_key"] == key)
-out = {"mute": call("mute_agents", {"agents": [key], "muted": True}),
-       "claimed": call("send_message", {"id": handle, "text": "claimed", "origin": {"kind": "owner"}}),
-       "sent": call("send_message", {"id": handle, "text": "from a host agent"})}
-open(result, "w").write(json.dumps(out))
-'''
-
-
 # A host manager's probe, run as `claude`: it creates an agent in the sandbox,
 # then releases it from its team once the test writes its conversation key to the release file.
 TEAM_PROBE = r'''
@@ -659,32 +635,6 @@ listen = "{relay_socket}"
             focus = owner.call('focus_sandbox_agent', {'process_key': agent['process_key']})
             assert focus['host_pane'].startswith('%') and focus['process_key'] == agent['process_key'], focus
             print('PASS focus_sandbox_agent names the attach pane')
-
-            # A host agent (a fake Claude in a host pane) is refused a sandbox's
-            # agents' mutes and any origin claim; its prompt is its own.
-            probe = scratch / 'probe.py'
-            result = scratch / 'probe.json'
-            probe.write_text(PROBE)
-            if not (scratch / 'claude').exists():
-                (scratch / 'claude').symlink_to(sys.executable)
-            run(['tmux', '-S', str(tmux_socket), 'new-window', '-d', '-t', name, '-n', 'probe',
-                 f'{scratch / "claude"} {probe} {result} {agent["process_key"]} {owned_worker.control_socket(env)}; sleep 60'],
-                env=env)
-            probed = json.loads(wait(lambda: result.exists() and result.read_text(), 'the host agent\'s probe', timeout=60))
-            assert 'sandbox_unsupported' in probed['mute'], probed
-            assert 'origin' in probed['claimed'], probed
-            assert probed['sent'].get('submitted') is not False, probed
-            try:
-                wait(lambda: any(p['origin']['kind'] == 'agent' and p['conversation_key'] == agent['conversation_key']
-                                 for p in owner.call('prompts')['prompts']),
-                     'the host agent\'s prompt recorded as its own', timeout=30)
-            except AssertionError:
-                raise AssertionError(json.dumps({'prompts': owner.call('prompts'), 'probe': probed,
-                                                 'agent': agent['conversation_key']})[:4000])
-            run(['tmux', '-S', str(tmux_socket), 'kill-window', '-t', f'{name}:probe'], env=env)
-            wait(lambda: any(a['process_key'] == agent['process_key'] and a['state'] == 'idle'
-                             for a in sandbox_agents(owner)), 'idle after the probe', timeout=120)
-            print('PASS a host agent cannot mute a sandbox\'s agents or claim an origin; its prompt is its own')
 
             # The reporter ends: the sandbox reads unreachable, then links again
             # (`world::sandbox_link` has its link's faults; here the Claude socket comes back).

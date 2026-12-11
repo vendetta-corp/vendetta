@@ -26,6 +26,7 @@ mod project_file;
 mod project_file_idle;
 pub(crate) mod sandbox;
 mod sandbox_agents;
+mod sandbox_host_agents;
 mod sandbox_link;
 mod sandbox_project_file;
 mod sandbox_recreate;
