@@ -842,6 +842,14 @@ fn join_answer(url: &str, join: &Join) -> Result<Own> {
     }
 }
 
+/// Removes what the coordinator told this worker, kept in `directory`: its Master, its app's
+/// address, its workers, and its proxies.
+fn forget_coordinator(directory: &Path) {
+    for file in [MASTER_FILE, APP_FILE, WORKERS_FILE, "proxies.json"] {
+        let _ = std::fs::remove_file(directory.join(file));
+    }
+}
+
 /// `vendetta coordinator leave`.
 pub fn leave(config: Option<PathBuf>) -> Result<()> {
     let path = config_file(config)?;
@@ -874,9 +882,7 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
         std::fs::write(&path, without_table(&raw))
             .with_context(|| format!("Write {}", path.display()))?;
     }
-    let _ = std::fs::remove_file(directory().join(MASTER_FILE));
-    let _ = std::fs::remove_file(directory().join(APP_FILE));
-    let _ = std::fs::remove_file(directory().join("proxies.json"));
+    forget_coordinator(&directory());
     // The schedules this worker ran are its own again; the others' go.
     if let Some(enrolled) = &enrolled
         && let Err(error) = vendetta_scheduler::left(&enrolled.worker_id)
@@ -1031,6 +1037,26 @@ mod tests {
         );
         assert!(remember_app(directory, None).unwrap());
         assert_eq!(told_app(directory), None);
+    }
+
+    #[test]
+    fn leaving_forgets_what_the_coordinator_told() {
+        let directory = tempfile::tempdir().unwrap();
+        let directory = directory.path();
+        assert!(remember_app(directory, Some("wss://fleet-app.example/v1")).unwrap());
+        assert!(remember_workers(directory, &ListWorkersReply::default()).unwrap());
+        std::fs::write(directory.join(MASTER_FILE), "{}").unwrap();
+        std::fs::write(directory.join("proxies.json"), "{}").unwrap();
+        std::fs::write(directory.join("enrollment.json"), "{}").unwrap();
+        forget_coordinator(directory);
+        assert_eq!(told_app(directory), None);
+        assert_eq!(told_workers(directory), None);
+        assert!(!directory.join(MASTER_FILE).exists());
+        assert!(!directory.join("proxies.json").exists());
+        assert!(
+            directory.join("enrollment.json").exists(),
+            "leave removes it itself, last"
+        );
     }
 
     #[test]
