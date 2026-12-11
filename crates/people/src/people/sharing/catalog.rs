@@ -329,8 +329,12 @@ pub fn vaults(scheme: &str) -> Option<Vaults> {
         .any(|(served, _)| served == scheme);
     let vaults = served
         .then(|| {
-            crate::secrets::providers::status(scheme, &std::sync::atomic::AtomicBool::new(false))
-                .ok()
+            crate::secrets::providers::status(
+                scheme,
+                true,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .ok()
         })
         .flatten()
         .filter(|status| status.state == vendetta_protocol::secrets::ProviderState::Ready)
@@ -415,6 +419,7 @@ pub(crate) fn item_by_name(scheme: &str, vault: &str, reference: &str) -> anyhow
             vaults: Some(vec![vault.to_owned()]),
             limit: vendetta_protocol::secrets::MAX_SEARCH,
         },
+        true,
         &std::sync::atomic::AtomicBool::new(false),
     )?;
     let named: Vec<_> = found

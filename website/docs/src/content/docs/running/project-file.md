@@ -1,7 +1,7 @@
 ---
 title: "Project file"
 description: "A vendetta.toml at a project's root declares agents that always run, or run on demand, and schedules for that project."
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-11
 lead: false
 ---
 
@@ -195,6 +195,11 @@ until that place is gone or a changed `on` no longer matches it. Then it is plac
 and starts a fresh conversation there; the old one runs on unmanaged. While no place
 matches, it waits for a place (`waiting_place` in `vendetta project status`, with what
 it asks), you are told once, and it starts once one matches.
+
+[Placement rules](/running/configuration/#placement) apply too: a place where the agent's harness
+is denied is not one of its matches. An agent whose place becomes denied is placed again, as
+for a changed `on`; while every place denies its harness it waits for a place, with the
+rule's reason.
 
 ## Sandbox projects
 

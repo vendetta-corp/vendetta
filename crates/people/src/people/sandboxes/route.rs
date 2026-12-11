@@ -145,8 +145,10 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
         "focus_sandbox_agent" => focus(control, &links, serde_json::from_value(args.clone())?),
         "read_agent_file_image" => {
             let read: wire::ReadAgentFileImage = serde_json::from_value(args.clone())?;
-            let target = id_target(control, args)?
-                .with_context(|| format!("{name} is for a sandbox agent"))?;
+            // The host's own agent's file is read here.
+            let Some(target) = id_target(control, args)? else {
+                return Ok(None);
+            };
             let image = forward(&links, &target, name, serde_json::to_value(read)?)?;
             Ok(serde_json::to_value(serde_json::from_value::<
                 wire::AgentFileImage,

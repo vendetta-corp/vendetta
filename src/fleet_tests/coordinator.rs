@@ -278,6 +278,84 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
                 .then_some(())
         },
     );
+    // A photo for B's agent goes through the coordinator as bytes: B's agent
+    // takes it natively here; one with no native images gets a file B writes.
+    let png = {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[0, 0, 0, 255]).unwrap();
+        writer.finish().unwrap();
+        bytes
+    };
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode(&png);
+    let sent = a.call(
+        "send_image",
+        json!({"id": seen["id"], "text": "photo from A",
+            "images": [{"mime_type": "image/png", "data": data}]}),
+    );
+    assert_eq!(sent["submitted"], true, "{sent}");
+    assert_eq!(sent["id"], seen["id"], "{sent}");
+    let photos = wait(
+        || "the photo reaches B's agent".into(),
+        || {
+            let photos = agent.photos();
+            (!photos.is_empty()).then_some(photos)
+        },
+    );
+    assert_eq!(photos[0]["data"], data.as_str(), "{photos:?}");
+    // An image file of B's agent, read on B for the owner on A (`/photo PATH`).
+    let shot = project.join("shot.png");
+    std::fs::write(&shot, &png).unwrap();
+    let path = shot.display().to_string();
+    // A caller that is not the owner reads nothing of B's disk.
+    let refused = a
+        .try_call(
+            "read_agent_file_image",
+            json!({"id": seen["id"], "path": path}),
+        )
+        .unwrap_err();
+    assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
+    let owned = a.owner("list_agents", json!({}));
+    let id = owned["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["worker"]["pid"] == agent.pid)
+        .map(|entry| entry["id"].clone())
+        .unwrap();
+    let read = a.owner("read_agent_file_image", json!({"id": id, "path": path}));
+    assert_eq!(read["id"], id, "{read}");
+    assert_eq!(read["image"]["data"], data.as_str(), "{read}");
+    // A document for B's agent, written on B in two pieces for the owner on A.
+    let first = a.owner(
+        "stage_agent_file",
+        json!({"id": id, "offset": 0, "size": 6, "data": base64::engine::general_purpose::STANDARD.encode(b"abc"), "extension": "pdf"}),
+    );
+    assert!(first["path"].is_null(), "{first}");
+    let last = a.owner(
+        "stage_agent_file",
+        json!({"id": id, "upload": first["upload"], "offset": 3, "size": 6,
+            "data": base64::engine::general_purpose::STANDARD.encode(b"def"), "extension": "pdf"}),
+    );
+    let staged = std::path::PathBuf::from(last["path"].as_str().unwrap());
+    assert!(
+        staged.starts_with(b.state()),
+        "{} not on B",
+        staged.display()
+    );
+    assert_eq!(std::fs::read(&staged).unwrap(), b"abcdef");
+    // Not for a caller that is not the owner.
+    let refused = a
+        .try_call(
+            "stage_agent_file",
+            json!({"id": seen["id"], "offset": 0, "size": 1, "data": "YQ==", "extension": "pdf"}),
+        )
+        .unwrap_err();
+    assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
     let renamed = a.call(
         "rename_agent",
         json!({"id": seen["id"], "name": "Named from A"}),
@@ -324,6 +402,70 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
     wait(
         || "the stop ends B's agent".into(),
         || (!second.alive()).then_some(()),
+    );
+
+    // Deleted from A, exited and managing an empty team: B deletes it, so
+    // neither lists it again and its team is gone everywhere.
+    let conversation = target["conversation_key"].as_str().unwrap().to_owned();
+    assert!(conversation.starts_with("vendetta:worker:"), "{target}");
+    let own_conversation = vendetta_protocol::worker_identity(&conversation)
+        .unwrap()
+        .1
+        .to_owned();
+    // B's own team, as B's agents make theirs: only B drops it.
+    let member = own["conversation_key"].as_str().unwrap().to_owned();
+    b.owner(
+        "assign_agents",
+        json!({"manager": own_conversation, "members": [member]}),
+    );
+    b.owner(
+        "release_agents",
+        json!({"manager": own_conversation, "agents": [member]}),
+    );
+    wait(
+        || "A hears of B's manager".into(),
+        || {
+            a.0.run(|| vendetta_agents::agents::teams::current().is_manager(&conversation))
+                .then_some(())
+        },
+    );
+    let history_has = |worker: &Worker, key: &str| {
+        worker.call("list_history", json!({}))["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["conversation_key"] == key)
+    };
+    wait(
+        || "A lists B's exited agent".into(),
+        || history_has(&a, &conversation).then_some(()),
+    );
+    let deleted = a.owner("delete_agent", json!({"agent": conversation}));
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+    assert_eq!(deleted["agent"], conversation.as_str(), "{deleted}");
+    assert!(!history_has(&b, &own_conversation), "B still lists it");
+    assert!(!history_has(&a, &conversation), "A still lists it");
+    // A live idle one: B stops it first.
+    let first = seen["conversation_key"].as_str().unwrap().to_owned();
+    let deleted = a.owner("delete_agent", json!({"agent": first}));
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+    assert!(!agent.alive(), "B's agent still runs");
+    wait(
+        || "A no longer lists B's first agent".into(),
+        || {
+            (!agents_of(&a, &ids["b"])
+                .iter()
+                .any(|listed| listed["conversation_key"] == first.as_str()))
+            .then_some(())
+        },
+    );
+    wait(
+        || "its team is gone on A".into(),
+        || {
+            (!a.0
+                .run(|| vendetta_agents::agents::teams::current().is_manager(&conversation)))
+            .then_some(())
+        },
     );
 
     // Started on B from A, by naming B's place.
@@ -399,7 +541,8 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
     };
     let before = wait(
         || "A lists B's agents".into(),
-        || Some(keys_of(&ids["b"])).filter(|keys| keys.len() == 2),
+        // The one started from A; the first was deleted from A.
+        || Some(keys_of(&ids["b"])).filter(|keys| keys.len() == 1),
     );
     leave(&b);
     wait(
@@ -470,4 +613,96 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         || (n.status()["state"] == "off").then_some(()),
     );
     assert!(!listed(&coordinator).contains_key("desk"));
+}
+
+/// A reply naming an image on its worker, read by a reader away from that
+/// disk (another worker, the coordinator's app) with `load_images`: the image
+/// comes loaded, as bytes, and no path; read without, it names the file.
+#[test]
+fn a_reply_read_with_load_images_brings_its_images_loaded_on_its_worker() {
+    let worker = Worker::start("solo", "");
+    let project = worker.0.dir.join("solo-project");
+    std::fs::create_dir_all(&project).unwrap();
+    let agent = worker.0.start_agent(&project, "reply-images");
+    // The fixture harness is served once per process, outside the worker's
+    // instance: it finds this worker's transcripts through the process's own.
+    // SAFETY: this test's process alone, set before any harness reads it.
+    unsafe {
+        std::env::set_var(
+            "FIXTURE_AGENT_DIR",
+            worker.0.agents_dir().join("fixture-home"),
+        )
+    };
+    let key = wait(
+        || "the worker lists its agent".into(),
+        || {
+            agents(&worker)
+                .into_iter()
+                .find(|listed| listed["pid"] == agent.pid)
+                .map(|listed| listed["conversation_key"].clone())
+        },
+    );
+    let png = {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[0, 0, 0, 255]).unwrap();
+        writer.finish().unwrap();
+        bytes
+    };
+    let shot = project.join("shot.png");
+    std::fs::write(&shot, &png).unwrap();
+    let baseline = wait(
+        || "a baseline in the agent's transcript".into(),
+        || {
+            let read = worker.owner("read_agent_messages", json!({"id": key}));
+            (!read["cursor"].as_str()?.is_empty() && read["supported"] == true)
+                .then(|| read["cursor"].clone())
+        },
+    );
+    worker
+        .0
+        .reply(&agent, &format!("Here: ![shot]({})", shot.display()));
+    let read = |load: bool| {
+        wait(
+            || "the reply is read".into(),
+            || {
+                let read = worker.owner(
+                    "read_agent_messages",
+                    json!({"id": key, "cursor": baseline, "load_images": load}),
+                );
+                read["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|message| {
+                        message["text"]
+                            .as_str()
+                            .is_some_and(|text| text.contains("Here:"))
+                    })
+                    .cloned()
+            },
+        )
+    };
+    use base64::Engine as _;
+    let loaded = read(true);
+    assert_eq!(
+        loaded["images"][0]["data"],
+        base64::engine::general_purpose::STANDARD.encode(&png),
+        "{loaded}"
+    );
+    assert!(
+        loaded
+            .get("image_refs")
+            .is_none_or(|refs| refs == &json!([])),
+        "{loaded}"
+    );
+    let named = read(false);
+    assert_eq!(
+        named["image_refs"],
+        json!([shot.display().to_string()]),
+        "{named}"
+    );
 }

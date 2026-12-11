@@ -24,6 +24,11 @@ use vendetta_kit::live::{self as kit, Content};
 /// The status activity's id among the worker's.
 pub(crate) const STATUS: &str = "status";
 /// The status activity's updates, at most one per this.
+/// How often the activities are planned and pushed.
+#[cfg(not(test))]
+const TICK: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const TICK: Duration = Duration::from_millis(50);
 const STATUS_GAP_MS: i64 = 20 * 1000;
 /// An agent's updates, at most one per this.
 const AGENT_GAP_MS: i64 = 5 * 1000;
@@ -469,7 +474,7 @@ fn run(
     // Until when a status change skips its gap, after a notice went out.
     let mut prompt_until = 0;
     while !stop.load(Ordering::Acquire) {
-        thread::sleep(Duration::from_secs(1));
+        thread::sleep(TICK);
         let now = crate::app_devices::now_ms();
         if std::mem::take(&mut hub.lock().notice_sent) {
             prompt_until = now + PROMPT_MS;

@@ -11,10 +11,12 @@
 
 pub mod calls;
 pub mod commands;
+mod demand;
 pub mod services;
 mod supervision;
 pub mod ui;
 
+pub use demand::{demand, on_demand, secrets_plugin, secrets_plugins};
 pub use supervision::{Elsewhere, HarnessHooks, LeaseGate, Supervised, Supervision};
 
 use anyhow::{Context, Result, ensure};
@@ -176,6 +178,9 @@ pub struct Manifest {
     /// The job it runs once for all of a coordinator's workers ([`LEASES`]):
     /// it runs only while its worker holds that job's lease.
     pub lease: Option<&'static str>,
+    /// It runs only while something asks for it ([`demand`]), and stops
+    /// once nothing has for a while: Vendetta's own, for plugins it ships.
+    pub on_demand: bool,
 }
 
 /// The kinds of `lease` a plugin may run under. `chat` is the job
@@ -198,6 +203,7 @@ const NONE: Manifest = Manifest {
     harness: false,
     commands: &[],
     lease: None,
+    on_demand: false,
 };
 const HOST_ONLY: Manifest = Manifest {
     host_only: true,
@@ -207,6 +213,12 @@ const HOST_ONLY: Manifest = Manifest {
 const HARNESS: Manifest = Manifest {
     harness: true,
     ..NONE
+};
+/// A harness plugin that runs while an agent of its harness lives or the
+/// worker calls it.
+const HARNESS_ON_DEMAND: Manifest = Manifest {
+    on_demand: true,
+    ..HARNESS
 };
 /// A host or desktop plugin that binds its `keys` table live.
 const KEYS: Manifest = Manifest {
@@ -301,7 +313,13 @@ const SHIPPED: [(&str, Manifest); 34] = [
     ),
     ("github", NONE),
     // The `pass` secrets provider (docs/dev/plans/secrets.md).
-    ("proton-pass", NONE),
+    (
+        "proton-pass",
+        Manifest {
+            on_demand: true,
+            ..NONE
+        },
+    ),
     ("dashboard", NONE),
     // A voice call's brain: it runs the owner's own model login.
     ("voice-brain", HOST_ONLY),
@@ -378,11 +396,11 @@ const SHIPPED: [(&str, Manifest); 34] = [
         },
     ),
     // The order harnesses list in, as they did built in.
-    ("harness-codex", HARNESS),
-    ("harness-omp", HARNESS),
+    ("harness-codex", HARNESS_ON_DEMAND),
+    ("harness-omp", HARNESS_ON_DEMAND),
     ("harness-claude", HARNESS),
-    ("harness-opencode", HARNESS),
-    ("harness-agy", HARNESS),
+    ("harness-opencode", HARNESS_ON_DEMAND),
+    ("harness-agy", HARNESS_ON_DEMAND),
 ];
 
 /// The manifest of a plugin Vendetta ships.
@@ -465,6 +483,7 @@ impl Plugin {
             harness: self.harness,
             commands: &[],
             lease: None,
+            on_demand: false,
         })
     }
 
@@ -942,6 +961,15 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
 /// The `[plugins]` tables, by plugin name.
 pub type Plugins = BTreeMap<String, Plugin>;
 
+/// Tells [`demand`] which enabled plugins run on demand.
+fn set_on_demand(plugins: &Plugins) {
+    demand::enabled(
+        enabled_plugins(plugins)
+            .filter(|(name, plugin)| plugin.manifest(name).on_demand)
+            .map(|(name, _)| name.clone()),
+    );
+}
+
 #[derive(Default)]
 struct Slot {
     spawned: bool,
@@ -1030,6 +1058,7 @@ impl Supervisor {
             plugins: Vec::new(),
             retiring: Vec::new(),
         };
+        set_on_demand(plugins);
         for (name, plugin) in enabled_plugins(plugins) {
             supervisor.add(name, plugin, table(raw, name, plugin.manifest(name)))?;
         }
@@ -1104,6 +1133,7 @@ impl Supervisor {
     ) -> (Changes, Vec<String>) {
         let mut changes = Changes::default();
         let mut errors = Vec::new();
+        set_on_demand(plugins);
         self.reap();
         crate::commands::report(plugins, &self.builtins);
         let mut index = 0;
@@ -1258,11 +1288,13 @@ fn supervise(run: &Run) {
                 .is_none_or(|job| supervision.leased(job))
                 && supervision.runs_here(&launch.name)
         };
-        // Another worker holds its job, or another process runs it for this
-        // worker: it waits, not started, until it runs here.
-        if !leased() {
+        let wanted = || !launch.manifest.on_demand || demand::wanted(&launch.name);
+        let runs = || leased() && wanted();
+        // Another worker holds its job, another process runs it for this
+        // worker, or nothing asks for it: it waits, not started, until it runs here.
+        if !runs() {
             run.slot.lock().unwrap().standby = true;
-            while !leased() && !run.stopping() && !run.restart.load(Ordering::Acquire) {
+            while !runs() && !run.stopping() && !run.restart.load(Ordering::Acquire) {
                 thread::sleep(POLL);
             }
             run.slot.lock().unwrap().standby = false;
@@ -1280,11 +1312,13 @@ fn supervise(run: &Run) {
                 let check = if launch.lease.is_some() || supervision.may_run_elsewhere(&launch.name)
                 {
                     POLL
+                } else if launch.manifest.on_demand {
+                    IDLE_CHECK.min(demand::idle() / 2)
                 } else {
                     IDLE_CHECK
                 };
                 let deliberate = wait(&mut child, stdin, &run.bell, check, || {
-                    run.stopping() || run.restart.load(Ordering::Acquire) || !leased()
+                    run.stopping() || run.restart.load(Ordering::Acquire) || !runs()
                 });
                 supervision.revoke(pid, &start);
                 supervision.forget_health(&launch.name);
@@ -1308,6 +1342,11 @@ fn supervise(run: &Run) {
             } else {
                 eprintln!("Plugin {}: runs elsewhere now; stopped", launch.name);
             }
+            delay = FIRST_RESTART;
+            continue;
+        }
+        if !wanted() {
+            eprintln!("Plugin {}: unused for a while; stopped", launch.name);
             delay = FIRST_RESTART;
             continue;
         }
@@ -1817,6 +1856,48 @@ mod tests {
         ] {
             assert!(load(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_on_demand_plugin_runs_from_an_ask_until_it_goes_unasked() {
+        // SAFETY: nextest runs each test in its own process.
+        unsafe { std::env::set_var("VENDETTA_TEST_PLUGIN_IDLE_MS", "400") };
+        let directory = tempfile::tempdir().unwrap();
+        let runs = directory.path().join("runs");
+        let config = load(&format!(
+            "[plugins.terminal-tmux]\nsocket = '{}'\n[plugins.harness-agy]\n\
+             command = ['/bin/sh', '-c', 'echo run >> {}; exec sleep 600']\n",
+            directory.path().join("tmux.sock").display(),
+            runs.display()
+        ))
+        .unwrap();
+        assert!(config["harness-agy"].manifest("harness-agy").on_demand);
+        let supervisor = Supervisor::start(
+            &config,
+            &toml::Table::new(),
+            &directory.path().join("control.sock"),
+            None,
+            &Supervision::default(),
+            Vec::new(),
+        )
+        .unwrap();
+        let count = || fs::read_to_string(&runs).map_or(0, |text| text.lines().count());
+        let state = || supervisor.states()["harness-agy"].clone();
+        wait_for("it started unasked", || state() == "standby");
+        assert_eq!(count(), 0);
+        demand("harness-agy");
+        wait_for("an ask did not start it", || count() == 1);
+        // Asked again while it runs, it keeps running.
+        for _ in 0..4 {
+            // sleep-ok: asks spread past the idle time must keep it running.
+            thread::sleep(Duration::from_millis(150));
+            demand("harness-agy");
+        }
+        assert_eq!(count(), 1);
+        assert_ne!(state(), "standby");
+        wait_for("it kept running unasked", || state() == "standby");
+        demand("harness-agy");
+        wait_for("a later ask did not start it again", || count() == 2);
     }
 
     #[test]

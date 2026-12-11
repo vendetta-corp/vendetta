@@ -107,7 +107,7 @@ vendetta config check
 
 | What | Do |
 | --- | --- |
-| Absolute paths in `config.toml` (commands, `[master.start] cwd`, a vault) | Edit them, or keep the same user name and layout |
+| Absolute paths in `config.toml` (plugin and harness commands, a vault) | Edit them, or keep the same user name and layout |
 | `[plugins.app] public_url` | Set it to the new host's address and publish the port again ([Publish](/running/publish/)) |
 | Schedules | Each names a folder (`--cwd`) and a project; put the projects at the same paths, or update them with `vendetta schedule update` |
 | Paired devices | Their tokens came across. A device connects to the address it paired at, so with a new address, pair it again. |

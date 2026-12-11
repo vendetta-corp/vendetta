@@ -746,8 +746,10 @@ impl Router {
                 );
                 current.cwd.join(path)
             };
-            let image = if current.sandbox.is_some() {
-                self.sandbox_photo(&current, &path)?
+            // Read where its agent runs: in its sandbox, or on its worker
+            // when this router's disk is not that worker's.
+            let image = if current.sandbox.is_some() || self.files_unreachable(&current) {
+                self.agent_photo(&current, &path)?
             } else {
                 Image::read(&path)?
             };
@@ -1035,15 +1037,27 @@ impl Router {
                 self.beat();
                 let source = self.transport.unrecorded().kept_file(document);
                 let source = self.input_preflight(update, source)?;
-                let path = self.media.put_file(
-                    &source,
-                    document.video,
-                    document
-                        .mime_type
-                        .as_deref()
-                        .unwrap_or("application/octet-stream"),
-                    document.file_name.as_deref(),
-                );
+                let mime = document
+                    .mime_type
+                    .as_deref()
+                    .unwrap_or("application/octet-stream");
+                // Written where its agent reads it: here, or on its worker.
+                let path = if self.files_unreachable(&current) {
+                    self.stage_kept(
+                        &current,
+                        &source,
+                        document.video,
+                        mime,
+                        document.file_name.as_deref(),
+                    )
+                } else {
+                    self.media.put_file(
+                        &source,
+                        document.video,
+                        mime,
+                        document.file_name.as_deref(),
+                    )
+                };
                 let path = self.input_preflight(update, path)?;
                 let validated =
                     self.validate_attachment_target(update, &current, root && initial.is_none());
@@ -1092,9 +1106,20 @@ impl Router {
             let validated =
                 self.validate_attachment_target(update, &current, root && initial.is_none());
             self.input_preflight(update, validated)?;
-            let path = self
-                .media
-                .put_document(&bytes, document.file_name.as_deref());
+            let path = if self.files_unreachable(&current) {
+                let extension =
+                    crate::photo_cache::document_extension(document.file_name.as_deref());
+                self.stage_file(
+                    &current,
+                    &mut bytes.as_slice(),
+                    bytes.len() as u64,
+                    false,
+                    extension,
+                )
+            } else {
+                self.media
+                    .put_document(&bytes, document.file_name.as_deref())
+            };
             let path = self.input_preflight(update, path)?;
             let validated =
                 self.validate_attachment_target(update, &current, root && initial.is_none());
@@ -1172,10 +1197,12 @@ impl Router {
             {
                 return self.rejected_input(update, Refusal::AgentChanged, "The agent changed or input became blocked while downloading photos. Nothing was submitted.");
             }
-            if current.sandbox.is_some() {
-                // A sandbox agent's photos go as bytes; its worker writes them
-                // inside the sandbox when its provider takes no native images.
-                // Nothing is written here for an agent that cannot read it.
+            let native = self.has(current.provider.as_str(), Capability::NativeImages);
+            if current.sandbox.is_some() || (!native && self.files_unreachable(&current)) {
+                // A sandbox agent's photos, or another machine's agent's, go as
+                // bytes; its worker writes them where it reads them when its
+                // provider takes no native images. Nothing is written here for
+                // an agent that cannot read it.
                 let inspection = self.question_state(&fresh);
                 let inspection = self.input_preflight(update, inspection)?;
                 if inspection.question.is_some() {
@@ -1186,7 +1213,7 @@ impl Router {
                     );
                 }
                 images.push(image);
-            } else if self.has(current.provider.as_str(), Capability::NativeImages) {
+            } else if native {
                 let inspection = self.question_state(&fresh);
                 let inspection = self.input_preflight(update, inspection)?;
                 if !inspection.images_supported || inspection.question.is_some() {
@@ -1441,6 +1468,13 @@ impl Router {
 }
 
 impl Router {
+    /// Whether a file this router writes cannot reach `agent`: another
+    /// worker of the coordinator runs it, or this router runs away from
+    /// the worker it calls (the coordinator's app).
+    pub(super) fn files_unreachable(&self, agent: &Agent) -> bool {
+        agent.worker.is_some() || self.transport.capabilities().away_from_worker
+    }
+
     pub(super) fn validate_attachment_target(
         &mut self,
         update: &Incoming,

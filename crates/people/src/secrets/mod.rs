@@ -123,6 +123,9 @@ impl Providers for Served {
         }
         served
     }
+    fn asleep(&self, scheme: &str) -> bool {
+        providers::asleep(scheme)
+    }
     fn status(&self, scheme: &str, asker: &Asker, stop: &AtomicBool) -> Result<ProviderStatus> {
         if scheme == synced::SCHEME && synced::served() {
             return Ok(synced::status());
@@ -130,7 +133,7 @@ impl Providers for Served {
         if self.admin_serves(scheme, asker.project.as_deref()) {
             return from_admin(scheme, STATUS, &serde_json::json!({}), asker, stop);
         }
-        providers::status(scheme, stop)
+        providers::status(scheme, !asker.quiet, stop)
     }
     fn search(
         &self,
@@ -145,7 +148,7 @@ impl Providers for Served {
         if self.admin_serves(scheme, asker.project.as_deref()) {
             return from_admin(scheme, SEARCH, args, asker, stop);
         }
-        providers::search(scheme, args, stop)
+        providers::search(scheme, args, !asker.quiet, stop)
     }
     fn describe(
         &self,

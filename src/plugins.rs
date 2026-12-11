@@ -47,8 +47,18 @@ pub(crate) fn install_harness(config: Option<PathBuf>, id: &str, uninstall: bool
 /// Keeps the declarations of the enabled harness plugins and forgets the
 /// rest. The worker calls it as it starts its plugins and on each reload.
 pub(crate) fn configure_harnesses(config: &Config) {
+    let plugins = vendetta_plugins::harness_plugins(&config.plugins);
+    let on_demand: Vec<String> = plugins
+        .iter()
+        .filter(|name| {
+            vendetta_plugins::configured(&config.plugins, name)
+                .is_some_and(|plugin| plugin.manifest(name).on_demand)
+        })
+        .cloned()
+        .collect();
     vendetta_agents::agents::harness_plugins::configure(
         &vendetta_protocol::state_directory().join("harnesses"),
-        &vendetta_plugins::harness_plugins(&config.plugins),
+        &plugins,
+        &on_demand,
     );
 }

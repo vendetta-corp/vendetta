@@ -47,6 +47,7 @@ coordinator's service there (a systemd user unit, or the launchd agent
   [Tailscale plugin](plugins.md#tailscale):
 
   ```toml
+  # ~/.config/vendetta/config.toml
   [plugins.tailscale]
   coordinator = "vendetta-coordinator"   # its Service name; "" serves it by port only
   ```
@@ -88,6 +89,7 @@ default). It makes the worker's keys in `~/.local/state/vendetta/coordinator/`, 
 its id and token in `enrollment.json` there, and adds this to its config:
 
 ```toml
+# ~/.config/vendetta/config.toml
 [coordinator]
 url = "https://coordinator.example.ts.net"
 ```
@@ -100,6 +102,7 @@ added. The running worker links within a few seconds; no restart is needed.
 Turn on the coordinator's own app in `coordinator.toml`, as on a worker:
 
 ```toml
+# ~/.config/vendetta/coordinator.toml
 [plugins.app]
 listen = "127.0.0.1:8743"
 public_url = "wss://coordinator.example.ts.net:8743/v1"
@@ -185,6 +188,7 @@ Add the proxies to `coordinator.toml` as on a worker
 coordinator (`systemctl --user restart vendetta-coordinator.service`):
 
 ```toml
+# ~/.config/vendetta/coordinator.toml
 [plugins.claude-proxy]              # your Claude login, ~/.claude/.credentials.json
 
 [plugins.git-proxy.hosts."git.example.dev"]
@@ -223,6 +227,7 @@ coordinator: the worker's own agents, each sandbox project, each person, and
 Everyone. The worker's default is `[claude] login` in its config:
 
 ```toml
+# ~/.config/vendetta/config.toml
 [claude]
 login = "auto"  # the coordinator's while joined to one that runs it, else this worker's
                 # "own": always this worker's; "coordinator": always the coordinator's
@@ -269,6 +274,7 @@ and omp Claude's and Codex's. Each follows the host's source unless its harness'
 config names another:
 
 ```toml
+# ~/.config/vendetta/config.toml
 [harnesses.omp]
 logins = { claude = "own", codex = "coordinator" }  # own or coordinator, by claude, codex, google
 ```
@@ -466,6 +472,7 @@ Each other worker installs only releases signed by a key it trusts: its own, and
 in its config. On each, add the publisher's key, from `vendetta release key` there:
 
 ```toml
+# ~/.config/vendetta/config.toml
 [updates]
 release_keys = ["KEY"]
 ```
@@ -512,10 +519,17 @@ hosts, put TLS in front of it, with the Tailscale plugin's `coordinator` target
 ([above](#set-up-a-coordinator)), `tailscale serve --https=443 http://127.0.0.1:8760`, or your own reverse proxy.
 Workers then join with the `https://` URL.
 
-`coordinator.toml` takes `[coordinator]`, `[[placement]]` ([below](#placement-rules)), `[plugins.app]`, `[plugins.ntfy]`,
-`[plugins.claude-proxy]`, `[plugins.git-proxy]`, `[plugins.tools]`, and
-`[plugins.webhooks]` ([Webhooks](webhooks.md#on-a-coordinator)); any other section is
-refused.
+`coordinator.toml` takes these, and refuses any other section
+([Webhooks](webhooks.md#on-a-coordinator) on a coordinator):
+
+<!-- generated: config-tables coordinator.toml -->
+| Key or table | What it sets | Guide |
+| --- | --- | --- |
+| `[coordinator]` | The coordinator itself: where it listens and how workers reach it. | [The coordinator's config](coordinator.md#the-coordinators-config) |
+| `[[placement]]` | The placement rules every joined worker takes instead of its own. | [Shared settings](coordinator.md#shared-settings) |
+| `[plugins.NAME]` | The plugins the coordinator runs, each `enabled` and its own keys. NAME is one of `app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `webhooks`. | [Plugins](plugins.md) |
+| `[[shared]]` | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. | [Shared settings](coordinator.md#shared-settings) |
+<!-- /generated -->
 
 A token in these tables can be a password manager reference,
 `token = { secret = "pass://Vendetta/ntfy" }`. The coordinator holds no vault: the
@@ -524,12 +538,15 @@ worker's Settings → Secrets lists it as `coordinator-NAME · PATH` under "Wait
 you", `vendetta secret confirm` on it confirms it, and an agent there that runs
 `vendetta secret confirm` shows it on a card in its chat.
 
-| Key | Default | |
-|---|---|---|
-| `listen` | `127.0.0.1:8760` | Where workers dial. |
-| `public_url` | none | The URL workers join with. |
-| `master_worker` | none | The worker that runs the [Master](#the-master); the first enrolled when unset. |
-| `updates` | `notify` | `auto` starts a [rollout](#update-every-host) when a release arrives; `notify` waits for you. |
+<!-- generated: config-keys coordinator.toml [coordinator] -->
+| Key | Type | Default | What it sets |
+| --- | --- | --- | --- |
+| `[coordinator]` | table |  | The coordinator itself: where it listens and how workers reach it. |
+| `[coordinator] listen` | string | `"127.0.0.1:8760"` | Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy. |
+| `[coordinator] master_worker` | string |  | The worker that runs the Master, by name; the first enrolled when unset. |
+| `[coordinator] public_url` | string |  | The URL workers join with, as they reach it. |
+| `[coordinator] updates` | string | `"notify"` | `auto` starts a rollout when a release arrives; `notify` waits for you. |
+<!-- /generated -->
 
 State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
 name, public keys, and a digest of its token, never the token.

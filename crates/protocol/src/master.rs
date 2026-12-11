@@ -3,8 +3,7 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
 /// How the Master starts: its harness's own launcher, given `arguments`, or a
-/// `command` of the owner's instead. It runs in Chats, in the Master's folder
-/// ([`crate::master_directory`]).
+/// `command` of the owner's instead. It runs in Chats, in the Master's folder.
 #[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MasterStart {

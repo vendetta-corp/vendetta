@@ -355,7 +355,7 @@ fn recognized_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn document_extension(file_name: Option<&str>) -> &str {
+pub(crate) fn document_extension(file_name: Option<&str>) -> &str {
     file_name
         .and_then(|name| name.rsplit_once('.').map(|(_, extension)| extension))
         .filter(|extension| safe_extension(extension))

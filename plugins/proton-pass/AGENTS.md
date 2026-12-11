@@ -26,6 +26,8 @@ owner's guide is docs/plugins.md, "Proton Pass".
   session and reads pass-cli, so Proton Pass logs it. Lists are memory only, five minutes.
 - Zero what held a secret: the token and its environment copy, the save payload, pass-cli's
   output (`Output` zeroes itself), and answered values.
+- It runs on demand (`crates/plugins/src/demand.rs` maps `pass` to it): the worker's
+  secret calls start it; the Secrets page's minute read is quiet and keeps no run alive.
 - Field names go to pass-cli as given. `describe` reads no value; the field is checked at
   `reveal`. `status` lists vaults from the kept list.
 

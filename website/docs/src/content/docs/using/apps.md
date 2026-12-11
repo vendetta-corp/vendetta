@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web client show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio…"
-lastUpdated: 2026-12-10
+lastUpdated: 2026-12-11
 lead: false
 ---
 
@@ -120,7 +120,11 @@ longer reach the session.
 with photos, files, videos, or a voice note. At the top, the project (Chats by default,
 or the project you came from), its place ([places](/using/projects/#starting-an-agent)), and
 the flame that makes the chat [ephemeral](/using/agents/#ephemeral-chats). The chips beside
-Send pick Agent or Manager, the provider, the model, and the effort. **To Master** sends
+Send pick Agent or Manager, the provider, the login it runs on ("Claude · This worker",
+"ChatGPT · Coordinator", "omp's own login"), the model (those of that login), and the
+effort. A provider or login the place's [placement rules](/running/configuration/#placement) refuse shows
+grayed, and a line under the place says why ("Codex can't start here: …"); picking another
+place moves off a refused one. **To Master** sends
 the text to the Master's chat instead. Choosing chats and then **New Manager** opens the
 manager's sheet with them as its team. **New Agent in Team** in a manager's chat menu opens
 it in the manager's project: the agent, or a manager under it, starts in that team, muted,

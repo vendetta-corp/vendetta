@@ -132,7 +132,7 @@ For a person's device, the code comes from their Vendetta: `vendetta people conn
 
 ### Voice mode is missing, or voice notes are refused
 
-Voice needs `[plugins.speech.transcription]`. Without it the apps hide voice mode and say "Voice is off: Vendetta has no transcription set up." On Linux, recordings that are not 16-bit mono WAV also need `ffmpeg`. See [Voice](/using/voice/).
+Voice needs `[plugins.speech.transcription]`. Without it the apps hide voice mode and say "Voice is off: Vendetta has no transcription set up." Recordings that are not 16-bit mono WAV also need `ffmpeg` 6.0 or newer on the host that receives them; a voice note refused with "ffmpeg is not installed on HOST" names that host, and the command that installs it. See [Voice](/using/voice/).
 
 ### Keyboard shortcuts do nothing in the web client
 

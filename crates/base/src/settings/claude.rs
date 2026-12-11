@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    /// `auto`: the coordinator's while joined to one that runs it, else this
+    /// worker's own; `own` or `coordinator` always.
     pub login: Default,
 }
 

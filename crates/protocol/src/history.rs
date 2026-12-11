@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 
 /// How a project sandbox's entries name their server: this, then the sandbox.
 pub const SANDBOX_SERVER: &str = "vendetta-sandbox:";
+/// The `server` of another worker's entry, followed by its id: only its
+/// chats here are this worker's to delete.
+pub const WORKER_SERVER: &str = "vendetta-worker:";
 
 /// Whether an agent in `input` asks the owner something: an open question,
 /// or input other than a finished turn. omp and Antigravity end each turn in
@@ -207,10 +210,24 @@ impl Entry {
         self.in_sandbox(key)
     }
 
+    /// The worker this conversation runs on, when it is another's.
+    pub fn worker(&self) -> Option<&str> {
+        self.server
+            .strip_prefix(WORKER_SERVER)
+            .filter(|id| crate::rpc::coordinator::valid_worker_id(id))
+    }
+
+    /// Whether it ran in a sandbox or on another worker: its process and
+    /// history are theirs.
+    pub fn elsewhere(&self) -> bool {
+        self.sandbox().is_some() || self.worker().is_some()
+    }
+
     fn in_sandbox(&self, key: String) -> String {
-        match self.sandbox() {
-            Some(name) => crate::sandbox_key(name, &key).unwrap_or(key),
-            None => key,
+        match (self.sandbox(), self.worker()) {
+            (Some(name), _) => crate::sandbox_key(name, &key).unwrap_or(key),
+            (None, Some(id)) => crate::worker_key(id, &key).unwrap_or(key),
+            (None, None) => key,
         }
     }
 }

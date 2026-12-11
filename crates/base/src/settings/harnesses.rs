@@ -27,12 +27,14 @@ pub struct Harness {
     pub login: Option<vendetta_protocol::LoginProvider>,
 }
 
+/// One harness, by id: the program, arguments, environment, models, and
+/// logins this host launches it with.
 #[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Overrides {
     /// The argv that starts the harness, in place of its own.
     pub command: Option<Vec<String>>,
-    /// Launch arguments, after the harness's own (docs/agents.md, "Launch arguments").
+    /// Launch arguments, after the harness's own ([Launch arguments](agents.md#launch-arguments)).
     pub args: Option<Vec<String>>,
     /// Environment for the launched process only.
     pub env: Option<BTreeMap<String, String>>,

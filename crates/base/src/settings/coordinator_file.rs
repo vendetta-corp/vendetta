@@ -28,16 +28,18 @@ const PLUGINS: &[&str] = &[
     "webhooks",
 ];
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+/// The coordinator itself: where it listens and how workers reach it.
+#[derive(Clone, Debug, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    /// Where workers dial, loopback only: TLS comes from `tailscale serve` or a reverse proxy.
+    /// Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy.
+    #[schemars(with = "String")]
     pub listen: SocketAddr,
     /// The URL workers join with, as they reach it.
     pub public_url: Option<String>,
-    /// The worker that runs the Master.
+    /// The worker that runs the Master, by name; the first enrolled when unset.
     pub master_worker: Option<String>,
-    /// `notify` or `auto`.
+    /// `auto` starts a rollout when a release arrives; `notify` waits for you.
     pub updates: String,
 }
 
@@ -55,14 +57,36 @@ impl Default for Settings {
 /// `coordinator.toml`, read whole: `[coordinator]`, `[[shared]]`,
 /// `[[placement]]`, and `[plugins.*]` for [`PLUGINS`] only. Any other section
 /// is refused.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
 pub struct Config {
+    /// The coordinator itself: where it listens and how workers reach it.
+    ///
+    /// Guide: [The coordinator's config](coordinator.md#the-coordinators-config)
     pub coordinator: Settings,
+    /// The plugins the coordinator runs, each `enabled` and its own keys.
+    ///
+    /// Guide: [Plugins](plugins.md)
+    #[schemars(schema_with = "plugin_tables")]
     pub plugins: toml::Table,
-    /// The placement rules every joined worker takes.
+    /// The placement rules every joined worker takes instead of its own.
+    ///
+    /// Guide: [Shared settings](coordinator.md#shared-settings)
     pub placement: Vec<crate::settings::placement::Rule>,
-    /// The settings joined workers take under their own config, in order.
+    /// Settings joined workers take under their own config: each entry's
+    /// `settings` where its `on` selects, a later entry winning per key.
+    ///
+    /// Guide: [Shared settings](coordinator.md#shared-settings)
     pub shared: Vec<crate::settings::shared::Entry>,
+}
+
+/// `[plugins.NAME]`, NAME one of [`PLUGINS`].
+fn plugin_tables(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "object",
+        "propertyNames": {"enum": PLUGINS},
+        "additionalProperties": {"type": "object"},
+    })
 }
 
 impl Config {
