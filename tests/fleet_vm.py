@@ -365,8 +365,7 @@ class Model:
         tools = [tool.get('name', '') for tool in request.get('tools') or []]
         # The newest of what the test asks wins: the request carries the whole conversation.
         asked = {match.start(): match.group(0) for match in
-                 re.finditer(r'VM-PING-[A-Za-z0-9-]+|USE-TOOL|STAND-RESULT-cping-[A-Z-]+|"tool_use_id": ?"toolu_search"',
-                             text)}
+                 re.finditer(r'VM-PING-[A-Za-z0-9-]+|USE-TOOL|STAND-RESULT-cping-[A-Z-]+', text)}
         newest = asked[max(asked)] if asked else ''
         with self.lock:
             self.requests.append({'last': newest, 'tools': tools, 'text': text})
@@ -380,13 +379,10 @@ class Model:
             return 'Fleet test'
         if newest.startswith('STAND-RESULT-'):
             return 'TOOL-SAW ' + newest
-        if newest == 'USE-TOOL' or newest.startswith('"tool_use_id'):
+        if newest == 'USE-TOOL':
             name = next((tool for tool in tools if tool.endswith('__cping')), None)
             if name:
                 return model.tool('toolu_cping', name, {})
-            # Claude defers MCP tools: a model finds them through ToolSearch, which loads them.
-            if newest == 'USE-TOOL' and 'ToolSearch' in tools:
-                return model.tool('toolu_search', 'ToolSearch', {'query': 'cping'})
             return 'NO-CPING-TOOL among ' + ' '.join(tools)
         if newest.startswith('VM-PING-'):
             return 'VM-PONG-' + newest.removeprefix('VM-PING-')
@@ -927,6 +923,8 @@ path = pathlib.Path.home() / '.claude/settings.json'
 settings = json.loads(path.read_text()) if path.exists() else {}
 settings.setdefault('permissions', {}).setdefault('allow', []).append('mcp__plugin_shared_vendetta')
 settings['permissions']['defaultMode'] = 'default'
+# MCP tools in every request, as the stand-in model needs them: no tool search to defer them.
+settings.setdefault('env', {})['ENABLE_TOOL_SEARCH'] = 'false'
 path.write_text(json.dumps(settings))
 # Claude asks once whether auto mode should be the default instead: answered no.
 state = pathlib.Path.home() / '.claude.json'
