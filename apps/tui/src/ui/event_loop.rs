@@ -474,6 +474,7 @@ pub fn run(
             }
             if let Some(dialog) = &mut app.launch_dialog {
                 dialog.adopt_default_provider();
+                dialog.settle();
             }
             if let Some(dialog) = &mut app.launch_dialog
                 && let Some(Ok(target)) = dialog.outcome()

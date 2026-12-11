@@ -1160,6 +1160,53 @@ fn the_login_row_offers_each_login_and_placement_grays_what_a_place_denies() {
 }
 
 #[test]
+fn a_denied_pick_moves_to_the_allowed_default_on_open_project_change_and_refresh() {
+    let mut projects = placed_logins();
+    let mut on_mac = projects[0].clone();
+    on_mac.record.id = "git:mac".into();
+    on_mac.record.name = "mac-repo".into();
+    on_mac.record.default_place = "mac".into();
+    projects.push(on_mac);
+    // Opened on a project the Mac runs: Claude is denied there.
+    let mut dialog =
+        Dialog::new("mac-repo".into(), "/tmp".into(), vec![]).with_projects(projects.clone());
+    dialog.seed_provider("claude");
+    assert_eq!(dialog.placement_place(), "mac");
+    assert_eq!(dialog.provider, "omp");
+    assert_eq!(
+        dialog.arguments().unwrap()["login"],
+        serde_json::json!({"provider": "codex", "source": "own"})
+    );
+    // The project changes to one on this host, then back: omp's own Claude,
+    // allowed here, is denied on the Mac and moves to its default there.
+    dialog.project = "repo".into();
+    dialog.settle();
+    dialog.login = Some(crate::launch_options::Pick {
+        provider: vendetta_app_wire::LoginProvider::Claude,
+        source: vendetta_app_wire::LoginSource::Own,
+    });
+    dialog.project = "mac-repo".into();
+    dialog.settle();
+    assert_eq!(
+        dialog.arguments().unwrap()["login"],
+        serde_json::json!({"provider": "codex", "source": "own"})
+    );
+    // Stepping onto a denied harness leaves it, grayed, until something changes.
+    dialog.provider = "claude".into();
+    dialog.settle();
+    assert_eq!(dialog.provider, "claude");
+    // The options read again: the pick is judged anew, moving to the first
+    // harness allowed there now that the default is not.
+    crate::launch_options::tests::placed(serde_json::json!({
+        "providers": [{"provider": "omp",
+             "logins": [{"provider": "codex", "source": "own", "label": "ChatGPT · This worker"}]}],
+        "placement": {"mac": {"claude": {"reason": "Claude stays off the Mac"}}}
+    }));
+    dialog.settle();
+    assert_eq!(dialog.provider, "codex");
+}
+
+#[test]
 fn a_refused_start_says_the_servers_message_without_its_code() {
     for (error, said) in [
         (
@@ -1169,6 +1216,10 @@ fn a_refused_start_says_the_servers_message_without_its_code() {
         (
             "login_denied: claude's own login may not be used on mac: kept home",
             "claude's own login may not be used on mac: kept home".to_owned(),
+        ),
+        (
+            "login_sandbox: a sandbox's agents take the logins its Sharing grants",
+            "a sandbox's agents take the logins its Sharing grants".to_owned(),
         ),
         (
             "Control request create_agent timed out",

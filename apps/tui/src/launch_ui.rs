@@ -141,10 +141,11 @@ fn login_denied_words(label: &str, reason: &str) -> String {
 }
 
 /// The codes a start's refusal begins with: the place's and placement's.
-const REFUSALS: [&str; 8] = [
-    "harness_denied",
-    "login_denied",
+const REFUSALS: [&str; 9] = [
+    refusals::HARNESS_DENIED,
+    refusals::LOGIN_DENIED,
     "login_unavailable",
+    "login_sandbox",
     refusals::UNKNOWN,
     refusals::NO_CHECKOUT,
     refusals::UNREACHABLE,
@@ -315,6 +316,8 @@ pub struct Dialog {
     /// The sandbox projects, as `list_sandboxes` lists them: a project
     /// named here starts in its sandbox.
     sandboxes: Vec<crate::sandboxes_ui::Project>,
+    /// The place and options read the picks were last settled on.
+    settled: Option<(String, u64)>,
 }
 
 /// What a place offers a launch, in words: its os and tags, then its
@@ -412,6 +415,7 @@ impl Dialog {
             folder_edited: false,
             provisional: true,
             sandboxes: Vec::new(),
+            settled: None,
         }
     }
 
@@ -775,6 +779,20 @@ impl Dialog {
         self.team_model.clear();
         self.team_effort = 0;
         self.login = None;
+        self.settle_place();
+    }
+
+    /// Opened, its project changed, or the options read again: a pick
+    /// denied on the place now moves to the allowed default. Stepping onto
+    /// a denied pick leaves it, grayed, to refuse at review.
+    pub fn settle(&mut self) {
+        if self.confirming || self.dispatched {
+            return;
+        }
+        let key = (self.placement_place(), crate::launch_options::generation());
+        if self.settled.as_ref() != Some(&key) {
+            self.settle_place();
+        }
     }
 
     fn efforts(&self) -> Vec<String> {
@@ -870,8 +888,17 @@ impl Dialog {
         }
         if self.login().is_some_and(|login| login.denied.is_some()) {
             self.login = None;
+            let row = self.login_row();
+            if self.login().is_some_and(|login| login.denied.is_some()) {
+                self.login = row
+                    .logins
+                    .iter()
+                    .find(|login| login.denied.is_none())
+                    .map(|login| login.pick);
+            }
         }
         self.keep_models();
+        self.settled = Some((self.placement_place(), crate::launch_options::generation()));
     }
 
     /// Switches provider, keeping the efforts when the new one has them too.
