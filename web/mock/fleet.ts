@@ -13,16 +13,22 @@
 //                      the hello's `known` does, and holds one older than each chat's oldest, from its own
 //                      transcript, numbered by the worker below them, which the coordinator never sent
 //   /fleet?vm=STATE    worker vm, with no app endpoint, reads `linked` or `unreachable`: a `workers` event says so
+//   /fleet?paired      the paired server is worker desk itself (`self_worker`): its list has no endpoints,
+//                      and vm's chats are read-only there
+//   /fleet?icon-refuse=REASON  `workers set_icon` is refused (admin_only, coordinator_unreachable)
 //   /fleet             how many sockets each endpoint has open
+// A worker names every chat's worker, its own and another's, as a worker with a coordinator does.
 import { emit } from "./engine";
 
 type Socket = { data: Record<string, unknown>; close(): void };
 
-const fleet = { on: false, url: "", down: false, renumber: false, late: false, early: false, vm: "linked" };
+const fleet = { on: false, url: "", down: false, renumber: false, late: false, early: false, vm: "linked", paired: false, iconRefuse: "", icons: {} as Record<string, string> };
 
 export const WORKER = { id: "00112233aabbccdd", name: "desk" };
 /** A worker with no app endpoint, never fallen back to: `/on-workers` runs a chat there. */
 export const VM = { id: "8899aabbccddeeff", name: "vm" };
+/** Each worker's OS. */
+const OS: Record<string, string> = { [WORKER.id]: "linux", [VM.id]: "macos" };
 
 /** The coordinator's topics a late snapshot left without `fleet_key`. */
 let unnamed: object[] = [];
@@ -36,15 +42,15 @@ export function resetFleet() {
   fleet.late = false;
   fleet.early = false;
   fleet.vm = "linked";
+  fleet.paired = false;
+  fleet.iconRefuse = "";
+  fleet.icons = {};
 }
 
 type Snapshot = { topics?: { id: string; managers?: string[] }[]; messages?: { id?: string; topic?: string | null; ts?: number }[]; queues?: { topic: string }[]; progress?: { topic: string }[] };
 
-/** A snapshot as endpoint `ws` names its chats: a worker names no worker for another's chats, since
- *  only the coordinator knows worker names; with `/fleet?renumber`, its own ids too. */
+/** A snapshot as endpoint `ws` names its chats: with `/fleet?renumber`, a worker by its own ids. */
 export function renumbered<T extends Snapshot>(ws: Socket, snapshot: T): T {
-  if (ws.data.worker)
-    snapshot = { ...snapshot, topics: snapshot.topics?.map((topic) => ((topic as { worker?: { id: string } }).worker?.id === WORKER.id || !(topic as { worker?: unknown }).worker ? topic : (({ worker: _, ...rest }) => rest)(topic as { worker?: unknown }))) };
   // Each chat bound to a conversation names it alike on every endpoint.
   if (!fleet.renumber) return fleet.on ? { ...snapshot, topics: snapshot.topics?.map((topic) => ({ ...topic, fleet_key: `fleet-${topic.id}` })) } : snapshot;
   const id = (topic: string) => (ws.data.worker ? `w${topic}` : topic);
@@ -63,10 +69,15 @@ export function renumbered<T extends Snapshot>(ws: Socket, snapshot: T): T {
   };
 }
 
-const workers = () => [
-  { ...WORKER, url: fleet.url, state: "linked" },
-  { ...VM, state: fleet.vm },
-];
+/** The coordinator's workers; `own`: as a worker's app names them, without endpoints. */
+const workers = (own = false) =>
+  [
+    { ...WORKER, url: fleet.url, state: "linked" },
+    { ...VM, state: fleet.vm },
+  ].map(({ url, ...worker }) => ({ ...worker, os: OS[worker.id], ...(fleet.icons[worker.id] ? { icon: fleet.icons[worker.id] } : {}), ...(url && !own ? { url } : {}) }));
+
+/** Whether the endpoint socket `ws` is on is worker desk's own app. */
+const onWorker = (ws: Socket) => !!ws.data.worker || fleet.paired;
 
 /** The worker a connection's URL names, if any. */
 export function workerOf(url: URL): string | undefined {
@@ -80,8 +91,28 @@ export function coordinatorDown(url: URL): boolean {
 
 /** What a coordinator's `welcome` and `snapshot` add for socket `ws`. */
 export function fleetFields(ws: Socket): Record<string, unknown> {
-  if (!fleet.on || ws.data.worker) return {};
-  return { workers: workers() };
+  if (!fleet.on && !fleet.paired) return {};
+  return onWorker(ws) ? { workers: workers(true), self_worker: WORKER.id } : { workers: workers() };
+}
+
+/** Answers `workers {action: "set_icon"}`: the coordinator keeps the icon, and every app hears the list again. */
+export function handleWorkers(frame: Record<string, unknown>, reply: (value: object) => void, admin: boolean) {
+  const request = frame.request;
+  const args = (frame.args ?? {}) as { id?: string; icon?: string | null };
+  const refuse = (message: string, reason?: string) => reply({ type: "workers_result", request, ok: false, message, ...(reason ? { reason } : {}) });
+  if (frame.action !== "set_icon") return refuse("Unsupported workers action");
+  if (!admin) return refuse("Only the admin's devices can do this.", "admin_only");
+  if (fleet.iconRefuse) return refuse(fleet.iconRefuse === "admin_only" ? "Only the admin's devices can do this." : "the coordinator's link is down", fleet.iconRefuse);
+  if (!workers().some((worker) => worker.id === args.id)) return refuse("No such worker");
+  if (args.icon) fleet.icons[args.id!] = args.icon;
+  else delete fleet.icons[args.id!];
+  reply({ type: "workers_result", request, ok: true });
+  emitWorkers();
+}
+
+/** The workers list again, as a `workers` event; each socket's app reads it as its own endpoint names it. */
+function emitWorkers() {
+  emit({ type: "workers", workers: workers(fleet.paired) });
 }
 
 /** Answers `/fleet`; undefined for any other path. */
@@ -105,10 +136,12 @@ export function fleetRequest(url: URL, sockets: Set<Socket>): Response | undefin
     unnamed = [];
   }
   if (has("early")) fleet.early = true;
+  if (has("paired")) fleet.paired = true;
+  if (has("icon-refuse")) fleet.iconRefuse = url.searchParams.get("icon-refuse") ?? "";
   const vm = url.searchParams.get("vm");
   if (vm && vm !== fleet.vm) {
     fleet.vm = vm;
-    emit({ type: "workers", workers: workers() });
+    emitWorkers();
   }
   const open = [...sockets];
   return Response.json({

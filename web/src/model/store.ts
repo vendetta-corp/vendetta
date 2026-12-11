@@ -35,6 +35,7 @@ import { MarkStore } from "./marks";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, type NetworkPath, type SendDelivery, Session, pathReconnects } from "./session";
 import { carryOver, type CarryTopic, Endpoints, type WorkerAddress } from "../kit/connect";
+import { workerIcon, workerIconValid } from "../kit/workers";
 import { Speaker, VoiceMode } from "./speech";
 import { type TransportModule, VoiceCall } from "./voice/call";
 import { elevenLabs } from "./voice/elevenlabs";
@@ -358,6 +359,8 @@ export class AppStore {
   endpoints?: Endpoints;
   /** Whether the paired server is a coordinator: it named workers to fall back to. */
   coordinator = false;
+  /** The worker the app is paired with (`self_worker`): it never falls back, and other workers' chats are read-only. */
+  pairedWorker?: string;
   server?: string;
   hasCredentials = false;
   loaded = false;
@@ -551,8 +554,9 @@ export class AppStore {
   sandboxesError?: string;
   /** What a new sandbox project can run on here, as last read. */
   runtimes?: SandboxRuntimes;
-  /** The coordinator's workers, as its last `workers` named them; none without one. */
-  workerList: readonly WorkerAddress[] = [];
+  /** The coordinator's workers with their OS and icon, as its last `workers` named them, kept between
+   *  runs so icons draw before the first snapshot; none without one. */
+  workerList: readonly WorkerAddress[] = readLocal<WorkerAddress[]>("workerList", []);
   /** Each worker's options and made hosts, the relayed-through one first. */
   hostWorkers: readonly WorkerHosts[] = [];
   hostsLoading = false;
@@ -906,31 +910,20 @@ export class AppStore {
     this.changed();
   }
 
-  /** Each chat's worker as the coordinator named it, by `fleet_key`: direct, a worker names none for another's chats. */
-  private fleetWorkers: Record<string, Wire.TopicWorker> = (() => {
-    const saved = readLocal<unknown>("fleetWorkers", {});
-    return saved && typeof saved === "object" ? (saved as Record<string, Wire.TopicWorker>) : {};
-  })();
-
-  /** The worker the coordinator named for chat `topic`, while direct to another that names none for it. */
-  savedWorker(topic: { worker?: Wire.TopicWorker; fleetKey?: string } | undefined): Wire.TopicWorker | undefined {
-    if (!this.direct || !topic || topic.worker || !topic.fleetKey) return undefined;
-    const worker = this.fleetWorkers[topic.fleetKey];
-    return worker && worker.id !== this.direct.id ? worker : undefined;
+  /** The icon worker `id` is drawn with: the owner's pick, else its OS's. */
+  workerIconOf(id: string): string {
+    return workerIcon(this.workerList.find((worker) => worker.id === id));
   }
 
-  /** On the coordinator, keeps each chat's worker by `fleet_key` for when the app is direct. */
-  private saveFleetWorkers(before: chat.ChatState["topics"]) {
-    if (this.direct || this.state.topics === before) return;
-    const next = { ...this.fleetWorkers };
-    for (const topic of Object.values(this.state.topics)) {
-      if (!topic.fleetKey) continue;
-      if (topic.worker) next[topic.fleetKey] = topic.worker;
-      else delete next[topic.fleetKey];
-    }
-    if (JSON.stringify(next) === JSON.stringify(this.fleetWorkers)) return;
-    this.fleetWorkers = next;
-    writeLocal("fleetWorkers", next);
+  /** Gives worker `id` the owner's icon, a built-in one or one emoji, or its OS's default with null:
+   *  undefined once the coordinator took it, else what to show. */
+  async setWorkerIcon(id: string, icon: string | null): Promise<string | undefined> {
+    if (icon !== null && !workerIconValid(icon)) return "Pick one of the icons or a single emoji.";
+    const outcome = await this.call("workers", "set_icon", { id, icon });
+    if (outcome.kind === "done") return undefined;
+    if (outcome.kind === "failed" && outcome.reason === "coordinator_unreachable") return "The coordinator can't be reached, so icons can't change until it's back.";
+    if (outcome.kind === "failed" && outcome.reason === "admin_only") return "Only the admin's devices can change a worker's icon.";
+    return outcome.message;
   }
 
   /** The chats of the endpoint switched away from, until the new one's snapshot is in. */
@@ -1034,13 +1027,15 @@ export class AppStore {
     if (saved) endpoints.load(saved);
     this.direct = null;
     this.coordinator = endpoints.hasWorkers();
+    this.pairedWorker = endpoints.pairedWorker();
     const session = new Session({
       url,
       endpoints,
       onEndpoint: (direct) => {
         writeLocal("endpoints", endpoints.save());
         const coordinator = endpoints.hasWorkers();
-        if (direct?.id === this.direct?.id && coordinator === this.coordinator) return;
+        const paired = endpoints.pairedWorker();
+        if (direct?.id === this.direct?.id && coordinator === this.coordinator && paired === this.pairedWorker) return;
         // Another endpoint: its snapshot names the same chats by other ids.
         if (direct?.id !== this.direct?.id) {
           this.carryFrom = this.carryTopics();
@@ -1048,11 +1043,15 @@ export class AppStore {
         }
         this.direct = direct;
         this.coordinator = coordinator;
+        this.pairedWorker = paired;
         this.changed();
       },
       // A worker linked or dropped off: its chats' rows and screens read it.
       onWorkers: (workers) => {
+        // An empty list keeps the workers known, as the endpoints do.
+        if (!workers.length || JSON.stringify(workers) === JSON.stringify(this.workerList)) return;
         this.workerList = workers;
+        writeLocal("workerList", workers);
         this.changed();
       },
       credentials: creds,
@@ -1314,7 +1313,6 @@ export class AppStore {
       }
       this.carry(this.carryFrom);
     }
-    this.saveFleetWorkers(topicsBefore);
     if (this.state.topics !== topicsBefore) this.openPendingPush();
     if (this.history && historyMoved(topicsBefore, this.state.topics)) this.historySoon();
     // Sandbox projects are reread as a job to make, remove, or recreate one starts and ends, so home shows it building, then ready.

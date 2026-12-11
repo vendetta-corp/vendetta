@@ -17,7 +17,7 @@ import { handlePush, pushFrames, pushRoute } from "./push";
 import { mediaResult, resetMedia, serveMedia } from "./media";
 import { deaf, hear, linkRequest, refused, resetLink, silent } from "./link";
 import { lostRequest, repeated, resetLedger, tellLost } from "./ledger";
-import { VM, WORKER, coordinatorDown, fleetFields, fleetRequest, renumbered, resetFleet, workerOf } from "./fleet";
+import { VM, WORKER, coordinatorDown, fleetFields, fleetRequest, handleWorkers, renumbered, resetFleet, workerOf } from "./fleet";
 import { type J, newId, sockets } from "./base";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setSubagents, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
@@ -180,6 +180,8 @@ function handle(ws: any, frame: J) {
       return handleAgents(ws, frame);
     case "command":
       return handleCommand(ws, frame);
+    case "workers":
+      return handleWorkers(frame, (value) => out(ws, JSON.stringify(value)), !!features.admin);
     default:
       return out(ws, JSON.stringify({ type: "error", code: "request", request: frame.type, id: frame.request ?? null, message: "Unsupported request" }));
   }
@@ -240,6 +242,8 @@ const served = Bun.serve({
       topics.t4.worker = { ...VM };
       groups.push({ id: "g-shop-vm", name: "acme-art.shop" });
       topics.t4.group = "g-shop-vm";
+      // `vm=t2,t3`: these chats run on vm too, in their own projects.
+      for (const id of (url.searchParams.get("vm") ?? "").split(",").filter(Boolean)) topics[id].worker = { ...VM };
       return new Response("on-workers");
     }
     if (url.pathname === "/chats-places") {
