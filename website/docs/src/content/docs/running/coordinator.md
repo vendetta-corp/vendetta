@@ -476,7 +476,8 @@ To change a value for every worker, edit `coordinator.toml`, or flip its switch 
 Settings of an app paired with the coordinator.
 
 Only keys the Shared column of [Configuration keys](/running/configuration-keys/) marks can be
-shared; paths, sockets, devices, and `[coordinator]` stay each worker's. A key that holds a
+shared; paths, sockets, devices, and `[coordinator]` stay each worker's. Of a plugin's
+table only `enabled` and `secret_approvals` can be shared, never its program or files. A key that holds a
 credential takes a `pass://` reference, never its value. `vendetta config check` on the
 coordinator refuses any other; a worker ignores one and logs it.
 

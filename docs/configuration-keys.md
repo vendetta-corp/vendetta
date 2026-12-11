@@ -85,7 +85,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[[placement]] on.tag` | string |  |  | One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`). |
 | `[[placement]] on.worker` | string |  |  | A worker's name: its host and its sandboxes. |
 | `[[placement]] reason` | string |  |  | What a refused start says. |
-| `[plugins.NAME]` | table |  | yes | Turn a plugin on and set it: `enabled`, `command`, and the plugin's own keys. |
+| `[plugins.NAME]` | table |  | some | Turn a plugin on and set it: `enabled`, `command`, and the plugin's own keys. |
 | `[sandboxes]` | table |  |  | Sandbox projects' runtime, image, and limits. |
 | `[sandboxes] checkouts` | string | `"~/projects"` |  | Where new and cloned sandbox projects are made. |
 | `[sandboxes] claude_proxy` | `"socket"`, `"token"` | `"socket"` |  | How sandboxes' Claude reaches the admin's Claude proxy. |

@@ -32,37 +32,14 @@ pub const SHARED: &[&str] = &[
     "launch.terminal",
     "claude.login",
     "workflows",
-    "plugins",
+    // A plugin's: by name only, never its program, files, or anything else
+    // it reads (`executable`, `vault`, ...); each other key stays each worker's.
+    "plugins.*.enabled",
+    "plugins.*.secret_approvals",
 ];
 
-/// Keys under [`SHARED`] that stay host-only: a host name, a local folder,
-/// and a plugin's program, sockets, addresses, devices, and files.
-pub const HOST_ONLY: &[&str] = &[
-    "notifications.label",
-    "workflows.*.path",
-    "plugins.*.command",
-    "plugins.*.commands",
-    "plugins.*.args",
-    "plugins.*.env",
-    "plugins.*.socket",
-    "plugins.*.listen",
-    "plugins.*.public_url",
-    "plugins.*.path",
-    "plugins.*.dir",
-    "plugins.*.directory",
-    "plugins.*.file",
-    "plugins.*.device",
-    "plugins.*.input",
-    "plugins.*.output",
-    "plugins.*.monitor",
-    "plugins.*.monitors",
-];
-
-/// A plugin key named like a local resource (`*_path`, `*_dir`, `*_file`,
-/// `*_socket`, `*_device`, `*_command`, `*_program`) is host-only too.
-const LOCAL_SUFFIXES: &[&str] = &[
-    "_path", "_dir", "_file", "_socket", "_device", "_command", "_program",
-];
+/// Keys under [`SHARED`] that stay host-only: a host name and a local folder.
+pub const HOST_ONLY: &[&str] = &["notifications.label", "workflows.*.path"];
 
 /// Names of keys that hold a credential: in the shared layer they take only
 /// a `pass://` reference.
@@ -86,14 +63,6 @@ pub fn sharing(path: &[&str]) -> Sharing {
         return Sharing::Enforced;
     }
     if HOST_ONLY.iter().any(|pattern| matches(pattern, path)) {
-        return Sharing::HostOnly;
-    }
-    if path.first() == Some(&"plugins")
-        && path.len() > 2
-        && path[2..]
-            .iter()
-            .any(|part| LOCAL_SUFFIXES.iter().any(|suffix| part.ends_with(suffix)))
-    {
         return Sharing::HostOnly;
     }
     if SHARED.iter().any(|pattern| matches(pattern, path)) {
@@ -294,6 +263,7 @@ mod tests {
             "harnesses.claude.login",
             "harnesses.omp.logins.claude",
             "plugins.telegram.enabled",
+            "plugins.telegram.secret_approvals",
             "launch.terminal",
             "workflows.default.enabled",
             "tui.layout",
@@ -311,6 +281,10 @@ mod tests {
             "plugins.terminal-tmux.socket",
             "plugins.hud.monitor",
             "plugins.dictation.input_device",
+            "plugins.personal-hub.executable",
+            "plugins.personal-hub.vault",
+            "plugins.ntfy.topic",
+            "plugins.app.binary",
             "workflows.mine.path",
             "vms.dir",
         ] {
@@ -319,18 +293,28 @@ mod tests {
         }
         assert_eq!(sharing(&["placement"]), Sharing::Enforced);
         assert!(partly_shared(&["harnesses", "*"]));
+        assert!(partly_shared(&["plugins", "*"]));
         assert!(!partly_shared(&["sandboxes"]));
     }
 
     #[test]
     fn shared_settings_take_shareable_keys_and_credential_references_only() {
         check(&table(
-            "[auto_delete]\nenabled = true\n[plugins.ntfy]\ntoken = 'pass://v/i'\n",
+            "[auto_delete]\nenabled = true\n[plugins.ntfy]\nenabled = true\n",
         ))
         .unwrap();
+        assert!(secret(&["plugins", "ntfy", "token"]) && secret(&["x", "api_key"]));
+        assert!(
+            refusal(
+                &["plugins".into(), "ntfy".into(), "token".into()],
+                &"pass://v/i".into()
+            )
+            .is_some()
+        );
         for bad in [
             "[launch]\nwindow = ['kitty']\n",
             "[plugins.ntfy]\ntoken = 'abc'\n",
+            "[plugins.personal-hub]\nexecutable = '/tmp/x'\n",
             "[auto_delete]\nafter = 'soon'\n",
             "placement = []\n",
         ] {

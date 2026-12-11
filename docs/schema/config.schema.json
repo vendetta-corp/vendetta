@@ -644,11 +644,11 @@
       "additionalProperties": {
         "additionalProperties": true,
         "type": "object",
-        "x-shared": "yes"
+        "x-shared": "some"
       },
       "description": "Turn a plugin on and set it: `enabled`, `command`, and the plugin's own keys.\n\nGuide: [Plugins](plugins.md)",
       "type": "object",
-      "x-shared": "yes"
+      "x-shared": "some"
     },
     "sandboxes": {
       "additionalProperties": false,
