@@ -462,8 +462,8 @@ and reads, older messages load, its photos and videos play, and the owner may pi
 it, and mark it read. Clients take no input there: no composer (the kit's `unreachable_note`
 in its place), no answers to questions or approvals, and none of the menu's changing actions
 (the kit's `chat_menu`). A worker refuses each of them for another worker's chat before
-anything runs, with the message "This chat's worker can't be reached from here.": `send`
-with `send_failed` and `reason: "worker_unreachable"`, and `press`, a changing `queue`
+anything runs, with the message "This chat's worker can't be reached from here." and
+`reason: "worker_unreachable"`: `send` with `send_failed`, and `press`, a changing `queue`
 edit, and every changing `agents` request naming the chat (rename, delete, stop,
 interrupt, restart, keep, ephemeral, picture, model, managers, team changes, …) with an
 `error`. `mute` and `read` stay the owner's own and run.
@@ -1120,7 +1120,8 @@ declared states update without asking; a batch keeps only the last one.
 `ok: true` with `value`, or `ok: false` with `message` and `uncertain`. An
 uncertain result means the request reached the core but its outcome is unknown;
 neither the server nor the app resends it.
-A request refused before it runs replies `error` with `code: "request"` and its `id`.
+A request refused before it runs replies `error` with `code: "request"` and its `id`, and
+`reason` when the refusal has one (as `send_failed` does), `message` then its sentence alone.
 Requests run a few at a time across every device, the rest waiting their turn in order;
 only when too many already wait (128 in all, 32 from one connection) is one refused with
 `code: "busy"`, having run nothing: clients ask a read again after a pause, and leave a

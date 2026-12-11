@@ -106,6 +106,9 @@ pub struct ErrorFrame {
     /// The refused request's own `request` ID as sent, `null` when it had none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<Value>,
+    /// Why, when the refusal has a code (`worker_unreachable`, …); `message` its sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<crate::Refusal>,
     pub message: String,
 }
 

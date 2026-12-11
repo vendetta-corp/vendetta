@@ -108,6 +108,7 @@ fn refusal(kind: &str, error: &anyhow::Error) -> Value {
             code: wire::ErrorCode::Request,
             request: Some(kind.to_owned()),
             id: None,
+            reason: None,
             message: format!("{error:#}"),
         },
     )

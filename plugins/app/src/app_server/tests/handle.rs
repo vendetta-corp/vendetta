@@ -274,6 +274,7 @@ fn a_prompt_for_another_workers_chat_is_refused_on_a_worker() {
         write(&mut socket, frame.clone());
         let error = next_of(&mut socket, "error");
         assert_eq!(error["message"], ELSEWHERE, "{frame}");
+        assert_eq!(error["reason"], "worker_unreachable", "{frame}");
     }
     // The worker's own chat takes it.
     fixture.hub.lock().set_worker_id(Some(vm.to_owned()));
