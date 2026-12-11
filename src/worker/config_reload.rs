@@ -53,6 +53,10 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
                 Some(path) => path,
                 None => vendetta_base::config::default_path(),
             };
+            // A coordinator alone: its coordinator.toml is what there is to check.
+            if !path.exists() && vendetta_base::settings::coordinator_file::config_path().exists() {
+                return check_shared(&path);
+            }
             let loaded = Loaded::read(&path)?;
             vendetta_plugins::commands::report(&loaded.config.plugins, &crate::builtin_commands());
             check_tui(&loaded, &path)?;
