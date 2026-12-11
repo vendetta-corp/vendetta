@@ -262,11 +262,14 @@ fn a_failed_start_shows_why_and_retry_starts_it_again_in_the_same_chat() {
 fn deleting_a_starting_chat_stops_its_start_and_deletes_what_it_began() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
+    // The first message's delivery runs until the chat is deleted.
+    let delivery = Gate::default();
+    let delivering = delivery.clone();
     let calls = fake_control(socket_path.clone(), move |method, params| match method {
         "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
         "create_agent" => Some(Ok(json!({"process_key":"proc-3","provider":"omp"}))),
         "deliver_first" => {
-            thread::sleep(Duration::from_millis(50));
+            delivering.pass();
             Some(Ok(json!({"outcome":"waiting"})))
         }
         "delete_agent" => Some(Ok(json!({"deleted":true,"agent":params["agent"]}))),
@@ -298,6 +301,7 @@ fn deleting_a_starting_chat_stops_its_start_and_deletes_what_it_began() {
         next_of(&mut socket, "topic_deleted")["topic"],
         topic.as_str()
     );
+    delivery.open();
     wait_until("the agent's deletion", || {
         methods(&calls).iter().any(|m| m == "delete_agent")
     });
@@ -418,12 +422,9 @@ fn a_starting_chat_reads_its_terminal_and_refuses_input() {
             Some(Ok(json!({"process_key":"proc-r","provider":"claude",
                 "server_key":"server","pane":"%4"})))
         }
-        "deliver_first" => {
-            thread::sleep(Duration::from_millis(50));
-            Some(Ok(
-                json!({"outcome":"needs_you","reason":"A dialog in its terminal waits for you."}),
-            ))
-        }
+        "deliver_first" => Some(Ok(
+            json!({"outcome":"needs_you","reason":"A dialog in its terminal waits for you."}),
+        )),
         "list_agents" => Some(Ok(json!({"agents":[{"id":"live-r","process_key":"proc-r",
             "conversation_key":"proc-r","server_key":"server","pane":"%4"}]}))),
         "read_agent" => Some(Ok(json!({"id":params["id"],"untrusted":true,

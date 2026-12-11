@@ -1,6 +1,20 @@
 //! Pages replies link, their state, and pins.
 use super::*;
 
+/// Runs `write` on `path`, then dates the file a second past its old time,
+/// so the change shows whatever the file system's clock resolution.
+fn rewritten<T>(path: &Path, write: impl FnOnce() -> T) -> T {
+    let before = fs::metadata(path).unwrap().modified().unwrap();
+    let written = write();
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(before + Duration::from_secs(1))
+        .unwrap();
+    written
+}
+
 #[test]
 fn replies_carry_linked_pages_from_the_pages_folder_only() {
     let (directory, hub, app) = hub();
@@ -151,8 +165,9 @@ fn pinned_pages_persist_follow_their_files_and_stop_at_ten() {
 
     // A rewritten page gets a new blob, which fetches its current content;
     // any of its blob IDs still names the page.
-    std::thread::sleep(Duration::from_millis(10));
-    let second = write_page(&pages, "2026-10-29-arms", "<title>Arms, logged</title>");
+    let second = rewritten(&pages.join("2026-10-29-arms.html"), || {
+        write_page(&pages, "2026-10-29-arms", "<title>Arms, logged</title>")
+    });
     assert_ne!(first, second);
     let seq = hub.lock().seq;
     app.poll(None, &[], &[]).unwrap();
@@ -581,12 +596,10 @@ fn home_pins_persist_carry_app_icon_glance_and_chat_and_follow_their_files() {
     let seq = hub.lock().seq;
     app.poll(None, &[], &[]).unwrap();
     assert_eq!(hub.lock().seq, seq, "nothing changed");
-    std::thread::sleep(Duration::from_millis(10));
-    fs::write(
-        pages.join("gym-log-1a2b3c.state.json"),
-        format!(r#"{{"glance": "{}"}}"#, "x".repeat(200)),
-    )
-    .unwrap();
+    let state = pages.join("gym-log-1a2b3c.state.json");
+    rewritten(&state, || {
+        fs::write(&state, format!(r#"{{"glance": "{}"}}"#, "x".repeat(200))).unwrap()
+    });
     app.poll(None, &[], &[]).unwrap();
     assert_eq!(hub.lock().seq, seq + 1);
     let glance = last_home(&hub)[0]["glance"].as_str().unwrap().to_owned();

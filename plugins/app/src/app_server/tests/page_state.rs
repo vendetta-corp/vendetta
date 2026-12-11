@@ -105,6 +105,7 @@ fn followers_hear(polled: bool) {
 
     // A file that is not JSON sends nothing; the next valid one does.
     agent_writes(&pages, "log", "{not json");
+    // sleep-ok: the watcher settles (200 ms) on the bad file alone, which sends nothing to wait on
     std::thread::sleep(Duration::from_millis(400));
     agent_writes(&pages, "log", "{\"n\": 3}");
     assert_eq!(next_of(&mut a, "page_state")["data"], json!({"n": 3}));

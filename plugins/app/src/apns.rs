@@ -669,6 +669,7 @@ mod tests {
         // Kept: a new token later signs without loading again.
         signer.lock().unwrap().forget();
         assert!(signer.lock().unwrap().token(&settings).is_ok());
+        // sleep-ok: a window in which no further load may run (3x the first retry's wait)
         thread::sleep(Duration::from_millis(300));
         assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 2);
         stop.store(true, Ordering::Release);
