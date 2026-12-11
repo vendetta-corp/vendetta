@@ -397,7 +397,7 @@ impl Plugin {
             notices.push(("revisions".into(), picker));
         }
         notices.extend(pages::change_notices(change, revision.n, latest));
-        let segmented = self.segmented(change, n, View::Branch, revision.commits.len());
+        let segmented = self.segmented(change, n, View::Branch, revision.commit_count() as usize);
         let tree: Vec<(String, &'static str, u32, u32)> = view_files
             .iter()
             .map(|f| (f.path.clone(), f.status, f.add, f.del))
@@ -502,18 +502,25 @@ impl Plugin {
 
     /// One commit's own diff, against its first parent.
     fn commit_page(&mut self, page: &str, change: &Change, short: &str) -> Result<Value> {
-        let sha = change
-            .revisions
-            .iter()
-            .rev()
-            .flat_map(|r| r.commits.iter())
-            .map(|c| c.sha.clone())
-            .find(|sha| sha.starts_with(short))
-            .context("That commit is in none of the change's revisions")?;
         let latest = change.latest().map_or(0, |r| r.n);
         let revision = change.latest().context("No revision")?.clone();
         self.mirror(&change.repo.common)?;
         let mirror = &self.mirrors[&change.repo.common];
+        // Past the commits a revision keeps, its commits are read again.
+        let mut sha = None;
+        for r in change.revisions.iter().rev() {
+            let listed = if r.whole() {
+                r.commits.iter().map(|c| c.sha.clone()).collect()
+            } else {
+                let read = self.cache.commits(mirror, &r.merge_base, &r.tip)?;
+                read.iter().map(|c| c.sha.clone()).collect::<Vec<_>>()
+            };
+            sha = listed.into_iter().find(|s| s.starts_with(short));
+            if sha.is_some() {
+                break;
+            }
+        }
+        let sha = sha.context("That commit is in none of the change's revisions")?;
         let parent = mirror.parent(&sha);
         let stat = self
             .cache
@@ -656,7 +663,7 @@ impl Plugin {
         let latest = change.latest().map_or(0, |r| r.n);
         let header = json!({"kind": "header", "title": Self::header_title(change),
             "subtitle": format!("{} · uncommitted in {}", self.context.title_of(change), change.repo.top.display())});
-        let commits = change.latest().map_or(0, |r| r.commits.len());
+        let commits = change.latest().map_or(0, |r| r.commit_count() as usize);
         let segmented = self.segmented(change, None, View::Uncommitted, commits);
         let Some(snapshot) = snapshot else {
             let notice = json!({"kind": "notice", "kicker": "Not on this host", "tone": "muted",

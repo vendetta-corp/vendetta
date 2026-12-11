@@ -16,6 +16,7 @@ pub struct Configured {
     /// The repository, as `vendetta workflow install` took it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// The tag, branch, or commit of `source` it follows.
     #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
     pub git_ref: Option<String>,
     /// A local folder, read live.
@@ -27,16 +28,18 @@ pub struct Configured {
     /// Lower first among workflows of its scope, then by name.
     #[serde(skip_serializing_if = "is_zero")]
     pub order: i64,
-    /// `None`: every project.
+    /// The projects it applies in; every project when left out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projects: Option<Vec<String>>,
+    /// Projects it never applies in.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub skip_projects: Vec<String>,
-    /// `None`: every role it has text for.
+    /// The roles its text reaches; every role it has text for when left out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub roles: Option<Vec<Role>>,
     /// The owner's text after the workflow's, by part.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(with = "AddedText")]
     pub add: BTreeMap<Part, String>,
     /// Over the workflow's `[team]`, key by key.
     #[serde(skip_serializing_if = "Team::is_empty")]
@@ -46,6 +49,23 @@ pub struct Configured {
     /// The owner's values for the workflow's params.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, Param>,
+}
+
+/// `[workflows.NAME.add]` as the schema shows it: the owner's text per part.
+#[derive(schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct AddedText {
+    /// After the workflow's text for every role.
+    all: Option<String>,
+    /// After its text for the Master.
+    master: Option<String>,
+    /// After its text for managers.
+    manager: Option<String>,
+    /// After its text for team members.
+    member: Option<String>,
+    /// After its text for agents outside a team.
+    agent: Option<String>,
 }
 
 fn is_zero(value: &i64) -> bool {

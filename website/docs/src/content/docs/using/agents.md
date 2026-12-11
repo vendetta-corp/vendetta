@@ -1,7 +1,7 @@
 ---
 title: "Managed agents"
 description: "Agents Vendetta starts run in native panes inside one pinned Agents tab (window 0) per project, on your tmux server."
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-11
 lead: false
 ---
 
@@ -32,7 +32,7 @@ From a shell, `vendetta agent create` does the same:
 vendetta agent create --project api --provider claude --model opus --effort high \
   --prompt "Fix the failing login test"
 vendetta agent create --name "Trip to Athens" --prompt "Find trains on Friday"  # a chat in Chats
-vendetta agent options   # each provider's models and efforts, and the places
+vendetta agent options   # each provider's models, efforts, and logins, the places, and what placement rules deny (`denied`)
 ```
 
 A `--prompt` is sent once the agent takes input; `create` waits for that up to 30

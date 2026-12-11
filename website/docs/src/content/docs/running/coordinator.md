@@ -54,6 +54,7 @@ coordinator's service there (a systemd user unit, or the launchd agent
   [Tailscale plugin](/running/plugins/#tailscale):
 
   ```toml
+  # ~/.config/vendetta/config.toml
   [plugins.tailscale]
   coordinator = "vendetta-coordinator"   # its Service name; "" serves it by port only
   ```
@@ -95,6 +96,7 @@ default). It makes the worker's keys in `~/.local/state/vendetta/coordinator/`, 
 its id and token in `enrollment.json` there, and adds this to its config:
 
 ```toml
+# ~/.config/vendetta/config.toml
 [coordinator]
 url = "https://coordinator.example.ts.net"
 ```
@@ -107,6 +109,7 @@ added. The running worker links within a few seconds; no restart is needed.
 Turn on the coordinator's own app in `coordinator.toml`, as on a worker:
 
 ```toml
+# ~/.config/vendetta/coordinator.toml
 [plugins.app]
 listen = "127.0.0.1:8743"
 public_url = "wss://coordinator.example.ts.net:8743/v1"
@@ -192,6 +195,7 @@ Add the proxies to `coordinator.toml` as on a worker
 coordinator (`systemctl --user restart vendetta-coordinator.service`):
 
 ```toml
+# ~/.config/vendetta/coordinator.toml
 [plugins.claude-proxy]              # your Claude login, ~/.claude/.credentials.json
 
 [plugins.git-proxy.hosts."git.example.dev"]
@@ -230,6 +234,7 @@ coordinator: the worker's own agents, each sandbox project, each person, and
 Everyone. The worker's default is `[claude] login` in its config:
 
 ```toml
+# ~/.config/vendetta/config.toml
 [claude]
 login = "auto"  # the coordinator's while joined to one that runs it, else this worker's
                 # "own": always this worker's; "coordinator": always the coordinator's
@@ -247,7 +252,7 @@ login, and nothing is copied into sandboxes: they reach a login only through a p
 
 omp agents on the host take the host's source too. On the coordinator's login, omp's
 Anthropic models go through the same proxy, whatever omp's own `/login` holds, and its
-usage meter shows that login's usage, never using or refreshing omp's own, and its Anthropic model list is that login's, so newer models show. On the coordinator's Codex login, omp's Codex (`openai-codex`) models, usage, and model list go through the coordinator's Codex proxy the same way; its other providers are untouched. On this worker's own login, omp uses its own `/login`, as
+usage meter shows that login's usage, never using or refreshing omp's own, and its Anthropic model list is that login's, so newer models show. On the coordinator's Codex login, omp's Codex (`openai-codex`) models, usage, and model list go through the coordinator's Codex proxy the same way, and on its Google login, its Antigravity (`google-antigravity`) models, usage, and model list go through the coordinator's Antigravity proxy; its other providers are untouched. On this worker's own login, omp uses its own `/login`, as
 before. This needs Vendetta's omp extension (`vendetta install omp`).
 
 Codex agents on the host follow the host's source as well. On the coordinator's login, the
@@ -276,14 +281,18 @@ and omp Claude's and Codex's. Each follows the host's source unless its harness'
 config names another:
 
 ```toml
+# ~/.config/vendetta/config.toml
 [harnesses.omp]
 logins = { claude = "own", codex = "coordinator" }  # own or coordinator, by claude, codex, google
 ```
 
-A login a harness doesn't use is a config error. A new agent can take another: New Agent in
-the apps has a Logins row per login (This worker or Coordinator), and
-`vendetta agent create --login codex=coordinator` does the same. Coordinator is offered only
-while joined to a coordinator that runs the Claude proxy. A resume keeps the agent's logins.
+A login a harness doesn't use is a config error. A new agent starts on one login: New Agent in
+the apps has a Login row ("Claude · This worker", "ChatGPT · Coordinator", "omp's own
+login"), and `vendetta agent create --login codex=coordinator` does the same (`--login codex`
+takes Codex from its configured source). `[harnesses.ID] login = "codex"` sets the default,
+else the first the harness runs on; the harness's other logins stay routed as configured.
+Coordinator is offered only while joined to a coordinator that serves it. A resume keeps the
+agent's logins.
 The agent's details show them (`vendetta agent info`). Sandbox projects' agents take what
 Sharing grants their sandbox.
 
@@ -413,6 +422,10 @@ The other workers start no Master, not even while the coordinator is down. Start
 the Master from any worker's apps or chooser starts it on its worker, and every worker's
 apps list it as the Master; a worker's command feed goes to it.
 
+A worker whose [placement rules](#placement-rules) deny its Master's harness on its host,
+with the logins that harness takes there, is skipped: the Master goes to the first enrolled
+worker that allows it.
+
 To move it, set `master_worker` to another worker's name; the coordinator rereads its
 config within seconds, and the new worker starts a Master when asked. A Master still
 running on the old worker is left alone, marked `master_moved` in its listing: stop it
@@ -467,6 +480,7 @@ Each other worker installs only releases signed by a key it trusts: its own, and
 in its config. On each, add the publisher's key, from `vendetta release key` there:
 
 ```toml
+# ~/.config/vendetta/config.toml
 [updates]
 release_keys = ["KEY"]
 ```
@@ -513,10 +527,17 @@ hosts, put TLS in front of it, with the Tailscale plugin's `coordinator` target
 ([above](#set-up-a-coordinator)), `tailscale serve --https=443 http://127.0.0.1:8760`, or your own reverse proxy.
 Workers then join with the `https://` URL.
 
-`coordinator.toml` takes `[coordinator]`, `[plugins.app]`, `[plugins.ntfy]`,
-`[plugins.claude-proxy]`, `[plugins.git-proxy]`, `[plugins.tools]`, and
-`[plugins.webhooks]` ([Webhooks](/using/webhooks/#on-a-coordinator)); any other section is
-refused.
+`coordinator.toml` takes these, and refuses any other section
+([Webhooks](/using/webhooks/#on-a-coordinator) on a coordinator):
+
+<!-- generated: config-tables coordinator.toml -->
+| Key or table | What it sets | Guide |
+| --- | --- | --- |
+| `[coordinator]` | The coordinator itself: where it listens and how workers reach it. | [The coordinator's config](/running/coordinator/#the-coordinators-config) |
+| `[[placement]]` | The placement rules every joined worker takes instead of its own. | [Placement rules](/running/coordinator/#placement-rules) |
+| `[plugins.NAME]` | The plugins the coordinator runs, each `enabled` and its own keys. NAME is one of `app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `webhooks`. | [Plugins](/running/plugins/) |
+| `[[shared]]` | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. | [Shared settings](/running/coordinator/#shared-settings) |
+<!-- /generated -->
 
 A token in these tables can be a password manager reference,
 `token = { secret = "pass://Vendetta/ntfy" }`. The coordinator holds no vault: the
@@ -525,12 +546,23 @@ worker's Settings → Secrets lists it as `coordinator-NAME · PATH` under "Wait
 you", `vendetta secret confirm` on it confirms it, and an agent there that runs
 `vendetta secret confirm` shows it on a card in its chat.
 
-| Key | Default | |
-|---|---|---|
-| `listen` | `127.0.0.1:8760` | Where workers dial. |
-| `public_url` | none | The URL workers join with. |
-| `master_worker` | none | The worker that runs the [Master](#the-master); the first enrolled when unset. |
-| `updates` | `notify` | `auto` starts a [rollout](#update-every-host) when a release arrives; `notify` waits for you. |
+<!-- generated: config-keys coordinator.toml [coordinator] -->
+| Key | Type | Default | What it sets |
+| --- | --- | --- | --- |
+| `[coordinator]` | table |  | The coordinator itself: where it listens and how workers reach it. |
+| `[coordinator] listen` | string | `"127.0.0.1:8760"` | Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy. |
+| `[coordinator] master_worker` | string |  | The worker that runs the Master, by name; the first enrolled when unset. |
+| `[coordinator] public_url` | string |  | The URL workers join with, as they reach it. |
+| `[coordinator] updates` | string | `"notify"` | `auto` starts a rollout when a release arrives; `notify` waits for you. |
+<!-- /generated -->
 
 State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
 name, public keys, and a digest of its token, never the token.
+
+## Placement rules
+
+While a worker is joined, its [placement rules](/running/configuration/#placement) are the
+coordinator's: `[[placement]]` in `coordinator.toml`, the same rules for every worker. A
+worker's own `[[placement]]` is ignored then, and `vendetta config check` warns. A worker
+keeps the coordinator's rules while the coordinator is down; one that has never received
+any applies none.

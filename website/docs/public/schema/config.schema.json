@@ -1,0 +1,1213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "auto_delete": {
+      "additionalProperties": false,
+      "description": "Deleting stopped conversations from Vendetta after a while.\n\nGuide: [Auto-delete](agents.md#auto-delete)",
+      "properties": {
+        "after": {
+          "default": "72h",
+          "description": "How long a conversation stays after it stopped, as `72h`, `3d`, or `1d12h`.",
+          "type": "string",
+          "x-shared": "yes"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Delete stopped conversations once `after` has passed.",
+          "type": "boolean",
+          "x-shared": "yes"
+        },
+        "ephemeral_after": {
+          "default": "30m",
+          "description": "How long an ephemeral conversation stays idle before it goes, enabled\nor not.",
+          "type": "string",
+          "x-shared": "yes"
+        },
+        "projects": {
+          "default": [],
+          "description": "Regexes over project names; empty means every project.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-shared": "yes"
+        },
+        "skip_projects": {
+          "default": [],
+          "description": "Regexes over project names; a match is never auto-deleted.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-shared": "yes"
+        }
+      },
+      "type": "object",
+      "x-shared": "yes"
+    },
+    "claude": {
+      "additionalProperties": false,
+      "description": "Where targets' Claude login comes from by default.\n\nGuide: [Coordinator](coordinator.md#where-each-claude-login-comes-from)",
+      "properties": {
+        "login": {
+          "default": "auto",
+          "description": "`auto`: the coordinator's while joined to one that runs it, else this\nworker's own; `own` or `coordinator` always.",
+          "oneOf": [
+            {
+              "enum": [
+                "own",
+                "coordinator"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "auto",
+              "description": "The coordinator's proxy while joined to one that runs it, else this worker's.",
+              "type": "string"
+            }
+          ],
+          "x-shared": "yes"
+        }
+      },
+      "type": "object",
+      "x-shared": "some"
+    },
+    "coordinator": {
+      "additionalProperties": false,
+      "description": "The coordinator this worker joined; `vendetta coordinator join` writes it.\nWithout it, the worker works alone.\n\nGuide: [Coordinator](coordinator.md)",
+      "properties": {
+        "url": {
+          "description": "The coordinator's address, as `vendetta coordinator join` wrote it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "harnesses": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "One harness, by id: the program, arguments, environment, models, and\nlogins this host launches it with.",
+        "properties": {
+          "args": {
+            "default": null,
+            "description": "Launch arguments, after the harness's own ([Launch arguments](agents.md#launch-arguments)).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "command": {
+            "default": null,
+            "description": "The argv that starts the harness, in place of its own.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": null,
+            "description": "Environment for the launched process only.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "login": {
+            "default": null,
+            "description": "The login a new agent starts on when its create names none (`claude`,\n`codex`, `google`, `native`); its source is `logins`'. Unset: the\nfirst its harness runs on.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-shared": "yes"
+          },
+          "logins": {
+            "additionalProperties": {
+              "type": "string",
+              "x-shared": "yes"
+            },
+            "default": null,
+            "description": "Where its agents take each provider's login: `own` or `coordinator`,\nby provider (`claude`, `codex`, `google`); one left out follows the\nhost's Claude login.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "x-shared": "yes"
+          },
+          "models": {
+            "default": null,
+            "description": "Models the pickers offer; any other may be typed.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ],
+            "x-shared": "yes"
+          }
+        },
+        "type": "object",
+        "x-shared": "some"
+      },
+      "description": "How this host launches each harness (`[harnesses.NAME]`).\n\nGuide: [Harnesses](configuration.md#harnesses)",
+      "properties": {
+        "default": {
+          "default": null,
+          "description": "The harness preselected for new agents; the first that launches without.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-shared": "yes"
+        },
+        "restart_stale_when_idle": {
+          "default": false,
+          "description": "Restart an agent idle for 10 minutes on an older build of its harness on the\none installed now, resuming its conversation.",
+          "type": "boolean",
+          "x-shared": "yes"
+        },
+        "resume_after_limit": {
+          "default": false,
+          "description": "Prompt an agent whose turn ended on its usage limit to continue a minute after\nthe limit resets, once, if it still waits there.",
+          "type": "boolean",
+          "x-shared": "yes"
+        }
+      },
+      "type": "object",
+      "x-shared": "some"
+    },
+    "hosts": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "A host: another host whose Docker or Podman runs sandboxes, made by\nthe `ssh` provisioner, which is given this table as it is; or, with\n`vendetta`, one whose own Vendetta runs them, attached to and never made.",
+        "properties": {
+          "runtime": {
+            "default": "podman",
+            "description": "`docker` or `podman` there.",
+            "type": "string"
+          },
+          "runtime_path": {
+            "description": "The runtime's program there, else found on its `PATH`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ssh": {
+            "description": "The SSH destination: `user@host`, or a host in `ssh_config`.",
+            "type": "string"
+          },
+          "ssh_config": {
+            "description": "An SSH config file read in place of `~/.ssh/config`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "description": "The owner's tags for its sandboxes, which agents select by: the\ncore's, never the provisioner's.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "writeOnly": true
+          },
+          "vendetta": {
+            "description": "The host runs its own Vendetta: its sandboxes are attached to\n(`vendetta sandbox attach`), linked only, never made or removed here.",
+            "type": "boolean"
+          },
+          "vendetta_path": {
+            "description": "Its `vendetta` there, else found on its `PATH`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "ssh"
+        ],
+        "type": "object"
+      },
+      "default": {},
+      "description": "SSH hosts that run sandboxes.\n\nGuide: [Sandboxes](sandboxes.md#on-another-host)",
+      "type": "object"
+    },
+    "icons": {
+      "default": "auto",
+      "description": "Glyphs for the chooser and HUD: `auto` checks the installed fonts per\nglyph, `nerd` or `text` force one. Use `nerd` or `text` when the\nterminal runs on another host.",
+      "enum": [
+        "auto",
+        "nerd",
+        "text"
+      ],
+      "type": "string",
+      "x-shared": "yes"
+    },
+    "instances": {
+      "additionalProperties": false,
+      "description": "What people you add see you called.\n\nGuide: [People](people.md)",
+      "properties": {
+        "display_name": {
+          "default": null,
+          "description": "What other people see this person called; the login name when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "launch": {
+      "additionalProperties": false,
+      "description": "Where launches go: the terminal, and the window for agents outside one.\n\nGuide: [Terminals](terminals.md)",
+      "properties": {
+        "terminal": {
+          "default": "",
+          "description": "The terminal a launch goes to when nothing says where: `tmux`, or `kitty`;\nempty for tmux.",
+          "type": "string",
+          "x-shared": "yes"
+        },
+        "window": {
+          "default": [],
+          "description": "The argv that opens a terminal window; the agent command is appended and\n`{cwd}` is replaced.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object",
+      "x-shared": "some"
+    },
+    "master": {
+      "additionalProperties": false,
+      "description": "The Master: how it starts, and session profiles. No Master without `[master.start]`.\n\nGuide: [Master](master.md)",
+      "properties": {
+        "sessions": {
+          "additionalProperties": false,
+          "description": "Session profiles for the Master's launches.",
+          "properties": {
+            "profiles": {
+              "default": [],
+              "description": "The session capability profiles launches may name (`[[master.sessions.profiles]]`).",
+              "items": {
+                "additionalProperties": false,
+                "description": "A session capability profile: what an agent of harness `provider` may\nuse. The worker checks it against the harness's declaration.",
+                "properties": {
+                  "description": {
+                    "default": "",
+                    "description": "What it is for, shown where it is picked.",
+                    "type": "string"
+                  },
+                  "model": {
+                    "default": null,
+                    "description": "The model its agents run; the harness's default when left out.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "name": {
+                    "default": "",
+                    "description": "What a launch names it by; unique among the profiles.",
+                    "type": "string"
+                  },
+                  "provider": {
+                    "description": "The harness its agents run on.",
+                    "pattern": "^[a-z0-9-]{1,32}$",
+                    "type": "string"
+                  },
+                  "skills": {
+                    "default": null,
+                    "description": "The skills its agents may use; the harness's own set when left out.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "tools": {
+                    "default": null,
+                    "description": "The tools its agents may use; the harness's own set when left out.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "provider"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "start": {
+          "additionalProperties": false,
+          "description": "How the Master starts: its harness's own launcher, given `arguments`, or a\n`command` of the owner's instead. It runs in Chats, in the Master's folder.",
+          "properties": {
+            "arguments": {
+              "default": [],
+              "description": "Passed to the harness's launcher, such as `--model`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "command": {
+              "default": [],
+              "description": "An argv of the owner's own that starts it instead of a harness's.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "harness": {
+              "default": null,
+              "description": "The harness whose launcher starts it, by id; the default harness\nwithout, unless `command` is set.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "notifications": {
+      "additionalProperties": false,
+      "description": "What desktop and ntfy alerts show.\n\nGuide: [Notifications](notifications.md)",
+      "properties": {
+        "include_reply": {
+          "default": false,
+          "description": "Finished-turn alerts show the start of the agent's final reply.",
+          "type": "boolean",
+          "x-shared": "yes"
+        },
+        "include_title": {
+          "default": false,
+          "description": "Alerts name the agent by its title, which may hold private text.",
+          "type": "boolean",
+          "x-shared": "yes"
+        },
+        "label": {
+          "default": "",
+          "description": "A host name shown in each alert; empty for none.",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-shared": "yes"
+    },
+    "owner": {
+      "additionalProperties": false,
+      "description": "What agents may do in the owner's place (`[owner]`).",
+      "properties": {
+        "agents_may": {
+          "default": [],
+          "description": "Owner-only methods agents may call in the owner's place, once the\nowner confirms them (`vendetta owner confirm`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "people": {
+      "additionalProperties": false,
+      "description": "Limits on each person's sandboxes, and whether they get a Master.\n\nGuide: [People](people.md#what-add-makes)",
+      "properties": {
+        "cpus": {
+          "default": 2.0,
+          "description": "Each sandbox's CPUs.",
+          "format": "double",
+          "type": "number"
+        },
+        "master": {
+          "default": true,
+          "description": "Make each person's Master: an agent in their `master` sandbox project.",
+          "type": "boolean"
+        },
+        "memory": {
+          "default": "2g",
+          "description": "Each sandbox's memory, as `podman run --memory` takes it.",
+          "type": "string"
+        },
+        "pids": {
+          "default": 1024,
+          "description": "Each sandbox's processes.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sandboxes": {
+          "default": 5,
+          "description": "Sandboxes per person.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "person": {
+      "additionalProperties": false,
+      "default": null,
+      "description": "Written by the admin into a person's config; do not edit.\n\nGuide: [People](people.md)",
+      "properties": {
+        "admin": {
+          "description": "The admin's name, whose worker they link to.",
+          "type": "string"
+        },
+        "links": {
+          "description": "Where every worker's link sockets are.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Their name: the admin's registry's.",
+          "type": "string"
+        },
+        "root": {
+          "description": "Their folder, `<admin state>/people/NAME`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "admin",
+        "root",
+        "links"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "placement": {
+      "default": [],
+      "description": "Which harness, with which logins, may start on which place\n(`[[placement]]`); a joined worker takes its coordinator's instead.\n\nGuide: [Placement](configuration.md#placement)",
+      "items": {
+        "additionalProperties": false,
+        "description": "One `[[placement]]` rule: exactly one of `deny` and `allow`.",
+        "properties": {
+          "allow": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "Harness ids, as written: one or a list; `\"*\"` is every harness."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The harnesses it allows, as an exception to an earlier `deny`.",
+            "x-shared": "enforced"
+          },
+          "deny": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "Harness ids, as written: one or a list; `\"*\"` is every harness."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The harnesses it denies: an id, a list of ids, or `\"*\"` for all.",
+            "x-shared": "enforced"
+          },
+          "login": {
+            "additionalProperties": {
+              "description": "Where a target's Claude login comes from: this worker's own proxy (or,\nfor its own agents, their own login), or the coordinator's.",
+              "enum": [
+                "own",
+                "coordinator"
+              ],
+              "type": "string",
+              "x-shared": "enforced"
+            },
+            "description": "The logins it applies to: `{PROVIDER = SOURCE}`, each provider's start\ntaking that source; a harness using none of them never matches.",
+            "type": "object",
+            "x-shared": "enforced"
+          },
+          "on": {
+            "additionalProperties": false,
+            "description": "The places it applies to, every key given matching; absent: every place.",
+            "properties": {
+              "kind": {
+                "description": "A host or a sandbox.",
+                "enum": [
+                  "host",
+                  "sandbox",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-shared": "enforced"
+              },
+              "os": {
+                "description": "The place's own OS (a sandbox is `linux`).",
+                "enum": [
+                  "linux",
+                  "macos",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-shared": "enforced"
+              },
+              "tag": {
+                "description": "One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`).",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-shared": "enforced"
+              },
+              "worker": {
+                "description": "A worker's name: its host and its sandboxes.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-shared": "enforced"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ],
+            "x-shared": "enforced"
+          },
+          "reason": {
+            "description": "What a refused start says.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-shared": "enforced"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array",
+      "x-shared": "enforced"
+    },
+    "plugins": {
+      "additionalProperties": {
+        "additionalProperties": true,
+        "type": "object",
+        "x-shared": "yes"
+      },
+      "description": "Turn a plugin on and set it: `enabled`, `command`, and the plugin's own keys.\n\nGuide: [Plugins](plugins.md)",
+      "type": "object",
+      "x-shared": "yes"
+    },
+    "sandboxes": {
+      "additionalProperties": false,
+      "description": "Sandbox projects' runtime, image, and limits.\n\nGuide: [Sandboxes](sandboxes.md#configuration)",
+      "properties": {
+        "checkouts": {
+          "default": "~/projects",
+          "description": "Where new and cloned sandbox projects are made.",
+          "type": "string"
+        },
+        "claude_proxy": {
+          "default": "socket",
+          "description": "How sandboxes' Claude reaches the admin's Claude proxy.",
+          "enum": [
+            "socket",
+            "token"
+          ],
+          "type": "string"
+        },
+        "cpus": {
+          "default": null,
+          "description": "Each sandbox's CPUs, when limited.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "image": {
+          "default": "vendetta-sandbox",
+          "description": "The sandbox image's name.",
+          "type": "string"
+        },
+        "instructions": {
+          "default": "",
+          "description": "What every agent in these sandboxes reads first, as Claude's managed\n`CLAUDE.md` (`/etc/claude-code`); empty for none.",
+          "type": "string"
+        },
+        "max_projects": {
+          "default": null,
+          "description": "The most sandbox projects, when limited.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "memory": {
+          "default": "2g",
+          "description": "Each sandbox's memory, as `podman run --memory` takes it.",
+          "type": "string"
+        },
+        "pids": {
+          "default": null,
+          "description": "Each sandbox's processes, when limited.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "prefix": {
+          "default": "vendetta-",
+          "description": "What each sandbox container's name starts with.",
+          "type": "string"
+        },
+        "registry": {
+          "default": "ghcr.io/vendetta-corp/vendetta-sandbox",
+          "description": "Where CI publishes the image (`:latest`); empty to build locally.",
+          "type": "string"
+        },
+        "runtime": {
+          "default": "docker",
+          "description": "The provisioner, `vendetta-provision-NAME`: `docker` or `podman`\nship with Vendetta.",
+          "type": "string"
+        },
+        "runtime_path": {
+          "default": null,
+          "description": "The runtime's own program, passed to the provisioner.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "schedules": {
+      "additionalProperties": false,
+      "description": "How many finished one-time schedules the scheduler keeps.\n\nGuide: [Schedules](scheduling.md)",
+      "properties": {
+        "keep_finished": {
+          "default": 20,
+          "description": "Completed one-time schedules kept for browsing; older ones are removed.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer",
+          "x-shared": "yes"
+        }
+      },
+      "type": "object",
+      "x-shared": "some"
+    },
+    "secrets": {
+      "additionalProperties": false,
+      "default": {
+        "yolo": false
+      },
+      "description": "What agents see of your password manager, and what they read without\nasking. It applies as far as you confirmed it (`vendetta secret confirm`).\n\nGuide: [Secrets](secrets.md#in-your-config)",
+      "properties": {
+        "agent_vaults": {
+          "description": "Vaults agents see, search, and may ask for: `SCHEME://VAULT` or\n`SCHEME://*`. None by default.",
+          "items": {
+            "description": "`SCHEME://VAULT`, or `SCHEME://*` for every vault of the provider.",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "allow": {
+          "description": "Items agents read without asking.",
+          "items": {
+            "additionalProperties": false,
+            "description": "An item agents read without asking: every field, or the one its reference\nnames; in every project, or those listed.",
+            "properties": {
+              "item": {
+                "description": "A password manager item's field: SCHEME://VAULT/ITEM[/FIELD].",
+                "type": "string"
+              },
+              "projects": {
+                "description": "The projects whose agents read it without asking; every project when left out.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "item"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "approvals": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "description": "Approval cards by messaging platform (`telegram`, `discord`): `false`\nturns that platform's off. Off in config's or the apps' part, or in the\nplatform's own `secret_approvals`, wins.",
+          "type": "object"
+        },
+        "fillers": {
+          "description": "systemd user units whose processes may call `secret_fill`, such as\n`brave-mcp.service`; on macOS, launchd job labels.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "save_vaults": {
+          "description": "Of those, vaults agents save new items into without asking.",
+          "items": {
+            "description": "`SCHEME://VAULT`, or `SCHEME://*` for every vault of the provider.",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "yolo": {
+          "default": false,
+          "description": "Every request granted without asking; still audited, still never shown.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "teams": {
+      "additionalProperties": false,
+      "description": "What a manager hears of its team: reminders, held turns, idle members.\n\nGuide: [Managers](master.md#managers)",
+      "properties": {
+        "hold_background": {
+          "default": "30m",
+          "description": "How long a member's turn that ended with background work still\nrunning waits for its next event, which replaces it, before its\nmanagers hear of it; `off` or `0` tells them at once.",
+          "type": "string",
+          "x-shared": "yes"
+        },
+        "idle_after": {
+          "default": "2h",
+          "description": "How long a member idle with nothing to do may stay so before its\nmanagers are told, once, and the Overview marks it; `off` or `0` never.",
+          "type": "string",
+          "x-shared": "yes"
+        },
+        "remind_after": {
+          "default": "15m",
+          "description": "How long after a team update a manager that has not acted on a member's\nfinished turn, question, or error is reminded of it, once: `15m`, `1h`,\n`30s`; `off` or `0` never.",
+          "type": "string",
+          "x-shared": "yes"
+        }
+      },
+      "type": "object",
+      "x-shared": "yes"
+    },
+    "tui": {
+      "additionalProperties": true,
+      "default": {},
+      "description": "The chooser: start view, layout, preview, profiles, keys. `vendetta tui`\nreads it, the worker does not.\n\nGuide: [Chooser settings](chooser.md#settings)",
+      "type": "object",
+      "x-shared": "yes"
+    },
+    "updates": {
+      "additionalProperties": false,
+      "description": "Release keys this worker trusts besides its own.\n\nGuide: [Coordinator](coordinator.md#update-every-host)",
+      "properties": {
+        "release_keys": {
+          "default": [],
+          "description": "The Ed25519 keys (base64) whose releases this worker installs, beside\nits own (`vendetta release key` on the host that publishes them).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "vms": {
+      "additionalProperties": false,
+      "default": {
+        "budget": "40G",
+        "cpus": 2,
+        "dir": "~/.local/share/vendetta/vms",
+        "disk": "20G",
+        "images": "podman",
+        "libvirt": "qemu:///session",
+        "memory": "2g",
+        "min_free": "30G"
+      },
+      "description": "The VM folder, its budget, and VMs' default sizes, for VM sandboxes and hosts.\n\nGuide: [Hosts](hosts.md#the-vm-folder)",
+      "properties": {
+        "budget": {
+          "default": "40G",
+          "description": "The most the folder may hold, allocated.",
+          "type": "string"
+        },
+        "ch_remote": {
+          "description": "`ch-remote`, when not found on `PATH`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cloud_hypervisor": {
+          "description": "Programs a micro VM runs, when not found on `PATH`: their paths, `~`\nthe home folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cpus": {
+          "default": 2,
+          "description": "Each VM's CPUs.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dir": {
+          "default": "~/.local/share/vendetta/vms",
+          "description": "The VM folder; `~` is the home folder.",
+          "type": "string"
+        },
+        "disk": {
+          "default": "20G",
+          "description": "Each VM's OS disk's most, thin.",
+          "type": "string"
+        },
+        "images": {
+          "default": "podman",
+          "description": "The container runtime that builds and pulls the images.",
+          "type": "string"
+        },
+        "libvirt": {
+          "default": "qemu:///session",
+          "description": "The libvirt connection VMs run under.",
+          "type": "string"
+        },
+        "memory": {
+          "default": "2g",
+          "description": "Each VM's memory, as `2g`.",
+          "type": "string"
+        },
+        "min_free": {
+          "default": "30G",
+          "description": "The least its filesystem keeps free.",
+          "type": "string"
+        },
+        "passt": {
+          "description": "`passt`, when not found on `PATH`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "worker": {
+      "additionalProperties": false,
+      "description": "This host as a place agents run: its tags.\n\nGuide: [Places](projects.md#places)",
+      "properties": {
+        "tags": {
+          "default": [],
+          "description": "What a project's agents select this worker by, beside its OS.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "workflows": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "`[workflows.NAME]`: where a workflow comes from and the owner's settings.",
+        "properties": {
+          "add": {
+            "additionalProperties": false,
+            "description": "The owner's text after the workflow's, by part.",
+            "properties": {
+              "agent": {
+                "description": "After its text for agents outside a team.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-shared": "yes"
+              },
+              "all": {
+                "description": "After the workflow's text for every role.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-shared": "yes"
+              },
+              "manager": {
+                "description": "After its text for managers.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-shared": "yes"
+              },
+              "master": {
+                "description": "After its text for the Master.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-shared": "yes"
+              },
+              "member": {
+                "description": "After its text for team members.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-shared": "yes"
+              }
+            },
+            "type": "object",
+            "x-shared": "yes"
+          },
+          "enabled": {
+            "description": "Off keeps it installed, applying nowhere.",
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "x-shared": "yes"
+          },
+          "manager": {
+            "additionalProperties": false,
+            "description": "How managers run their teams: only what the worker enforces.",
+            "properties": {
+              "max_members": {
+                "description": "The most members a manager's team takes from its own creates.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "x-shared": "yes"
+              },
+              "remind_after": {
+                "description": "A member's news unanswered this long reminds its manager (`[teams]\nremind_after`'s form: `15m`, `2h`, `off`).",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-shared": "yes"
+              },
+              "sub_managers": {
+                "description": "Whether a manager may start sub-managers.",
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "x-shared": "yes"
+              }
+            },
+            "type": "object",
+            "x-shared": "yes"
+          },
+          "order": {
+            "description": "Lower first among workflows of its scope, then by name.",
+            "format": "int64",
+            "type": "integer",
+            "x-shared": "yes"
+          },
+          "params": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "A value a workflow's text reads as `{{NAME}}`, which the owner may set.",
+              "x-shared": "yes"
+            },
+            "description": "The owner's values for the workflow's params.",
+            "type": "object",
+            "x-shared": "yes"
+          },
+          "path": {
+            "description": "A local folder, read live.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "projects": {
+            "description": "The projects it applies in; every project when left out.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ],
+            "x-shared": "yes"
+          },
+          "ref": {
+            "description": "The tag, branch, or commit of `source` it follows.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-shared": "yes"
+          },
+          "roles": {
+            "description": "The roles its text reaches; every role it has text for when left out.",
+            "items": {
+              "description": "Who an agent is to Vendetta, which picks the instructions it gets.",
+              "enum": [
+                "master",
+                "manager",
+                "member",
+                "agent"
+              ],
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ],
+            "x-shared": "yes"
+          },
+          "skip_projects": {
+            "description": "Projects it never applies in.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-shared": "yes"
+          },
+          "source": {
+            "description": "The repository, as `vendetta workflow install` took it.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-shared": "yes"
+          },
+          "team": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "description": "A launch's model and effort; one left out takes the harness's own default.",
+              "properties": {
+                "effort": {
+                  "description": "The reasoning effort, as the harness names it (`medium`).",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "x-shared": "yes"
+                },
+                "model": {
+                  "description": "The model, as the harness names it (`opus`).",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "x-shared": "yes"
+                }
+              },
+              "type": "object",
+              "x-shared": "yes"
+            },
+            "description": "Over the workflow's `[team]`, key by key.",
+            "properties": {
+              "harness": {
+                "description": "The harness a manager's new agents run on, by id.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-shared": "yes"
+              }
+            },
+            "type": "object",
+            "x-shared": "yes"
+          }
+        },
+        "type": "object",
+        "x-shared": "yes"
+      },
+      "default": {},
+      "description": "Installed workflows: where each comes from, where it applies, your text and team settings.\n\nGuide: [Workflows](workflows.md)",
+      "type": "object",
+      "x-shared": "yes"
+    }
+  },
+  "title": "Config",
+  "type": "object"
+}

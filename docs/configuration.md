@@ -1,12 +1,27 @@
 # Configuration
 
-All settings live in `~/.config/vendetta/config.toml`. A missing key takes its default, and
-an unknown key is an error. [Configuration keys](configuration-keys.md) lists every key with its
-default, generated from the code. [config.example.toml](../config.example.toml) shows every key
-with a comment. `--config PATH`, before any subcommand, reads another file;
+Vendetta reads two config files:
+
+- **`~/.config/vendetta/config.toml`**: every worker's own. Agents, harnesses, plugins,
+  sandboxes, and everything else this host runs.
+- **`~/.config/vendetta/coordinator.toml`**: the [coordinator](coordinator.md)'s, read only
+  by `vendetta coordinator run`. Workers never read it.
+
+Each file takes only its own keys, and a table of the same name means different things
+in each: `[coordinator]` in `config.toml` names the coordinator this worker joined, in
+`coordinator.toml` it sets up the coordinator itself.
+
+A missing key takes its default, and an unknown key is an error.
+[Configuration keys](configuration-keys.md) lists every key of both files with its default,
+generated from the code. [config.example.toml](../config.example.toml) shows the worker's
+keys with a comment. Editors that read JSON Schema check each file against
+[config.schema.json](https://docs.vendetta.sh/schema/config.schema.json) and
+[coordinator.schema.json](https://docs.vendetta.sh/schema/coordinator.schema.json). `--config PATH`, before any subcommand, reads another file;
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME` move the config and state folders.
 
-## Applying changes
+## The worker: config.toml
+
+### Applying changes
 
 The worker applies the file about a second after you save it:
 
@@ -24,37 +39,41 @@ vendetta config check    # parse and validate the file, [tui] and its profiles i
 vendetta config reload   # apply it now and print what changed
 ```
 
-## Tables
+### Tables
 
-| Table | What it sets | Default | Where |
-|---|---|---|---|
-| `icons` | Glyphs for the chooser and HUD: `auto` checks the installed fonts per glyph, `nerd` or `text` force one. Use `nerd` or `text` when the terminal runs on another host. | `"auto"` | |
-| `[tui]` | The chooser: start view, layout, preview, profiles, keys | | [Chooser settings](chooser.md#settings), [keys](chooser.md#keys) |
-| `[notifications]` | `label`, `include_title`, `include_reply` for desktop and ntfy alerts | off | [Notifications](notifications.md) |
-| `[master]` | The Master: `[master.start]`, session profiles | no Master | [Master](master.md) |
-| `[schedules] keep_finished` | Completed one-time schedules kept, 0 to 1000 | `20` | [Schedules](scheduling.md) |
-| `[auto_delete]` | Delete stopped conversations after a while: `enabled`, `after`, `projects`, `skip_projects`, `ephemeral_after` | off, `"72h"`, ephemeral `"30m"` | [Auto-delete](agents.md#auto-delete) |
-| `[teams] remind_after` | Remind a manager, once, of a member's finished turn, question, or error it has not acted on: `"15m"`, `"1h"`, `"30s"`; `"off"` or `"0"` never | `"15m"` | [Managers](master.md#managers) |
-| `[teams] hold_background` | Hold a member's turn that ended with background work still running until its next event replaces it, or this long, before its managers hear of it; `"off"` tells them at once | `"30m"` | [Managers](master.md#what-reaches-you) |
-| `[teams] idle_after` | List members idle with nothing to do this long to their managers, once per idle stretch, and mark them on the Overview; `"off"` never | `"2h"` | [Managers](master.md#what-reaches-you) |
-| `[harnesses]` | How this host launches each harness | | [below](#harnesses) |
-| `[launch]` | `terminal`: where launches with no place to follow go (`tmux` or `kitty`). `window`: the argv that opens a terminal window for agents outside tmux and Kitty, `{cwd}` replaced | `"tmux"`, none | [Terminals](terminals.md) |
-| `[plugins.NAME]` | Turn a plugin on and set it | | [Plugins](plugins.md) |
-| `[secrets]` | What agents see of your password manager, and what they read without asking | nothing | [Secrets](secrets.md#in-your-config) |
-| `[sandboxes]` | Sandbox projects' runtime, image, and limits | `"docker"`, `"2g"` | [Sandboxes](sandboxes.md#configuration) |
-| `[hosts.NAME]` | SSH hosts that run sandboxes | none | [Sandboxes](sandboxes.md#on-another-host) |
-| `[vms]` | The VM folder, its budget, and VMs' default sizes | | [Hosts](hosts.md#the-vm-folder) |
-| `[worker] tags` | This host's tags as a place agents run | `[]` | [Places](projects.md#places) |
-| `[coordinator] url` | The coordinator this worker joined; `vendetta coordinator join` writes it | none | [Coordinator](coordinator.md) |
-| `[updates] release_keys` | Release keys this worker trusts besides its own | `[]` | [Coordinator](coordinator.md#update-every-host) |
-| `[claude] login` | Where targets' Claude login comes from: `auto`, `own`, or `coordinator` | `"auto"` | [Coordinator](coordinator.md#where-each-claude-login-comes-from) |
-| `[instances] display_name` | What people you add see you called | your login name | [People](people.md) |
-| `[people]` | Limits on each person's sandboxes, and whether they get a Master | | [People](people.md#what-add-makes) |
-| `[person]` | Written by the admin into a person's config; do not edit | | |
-| `[owner] agents_may` | Owner-only methods agents may call in your place, once you confirm them with `vendetta owner confirm` | `[]` | [below](#agents-in-your-place) |
-| `[[placement]]` | Which harness, with which logins, may start on which place | allow all | [below](#placement) |
+Every top-level key and table of `config.toml`. Their keys and defaults:
+[Configuration keys](configuration-keys.md#the-worker-configtoml).
 
-## Agents in your place
+<!-- generated: config-tables config.toml -->
+| Key or table | What it sets | Guide |
+| --- | --- | --- |
+| `[auto_delete]` | Deleting stopped conversations from Vendetta after a while. | [Auto-delete](agents.md#auto-delete) |
+| `[claude]` | Where targets' Claude login comes from by default. | [Coordinator](coordinator.md#where-each-claude-login-comes-from) |
+| `[coordinator]` | The coordinator this worker joined; `vendetta coordinator join` writes it. Without it, the worker works alone. | [Coordinator](coordinator.md) |
+| `[harnesses]` | How this host launches each harness (`[harnesses.NAME]`). | [Harnesses](configuration.md#harnesses) |
+| `[hosts.NAME]` | SSH hosts that run sandboxes. | [Sandboxes](sandboxes.md#on-another-host) |
+| `icons` | Glyphs for the chooser and HUD: `auto` checks the installed fonts per glyph, `nerd` or `text` force one. Use `nerd` or `text` when the terminal runs on another host. |  |
+| `[instances]` | What people you add see you called. | [People](people.md) |
+| `[launch]` | Where launches go: the terminal, and the window for agents outside one. | [Terminals](terminals.md) |
+| `[master]` | The Master: how it starts, and session profiles. No Master without `[master.start]`. | [Master](master.md) |
+| `[notifications]` | What desktop and ntfy alerts show. | [Notifications](notifications.md) |
+| `[owner]` | What agents may do in the owner's place (`[owner]`). |  |
+| `[people]` | Limits on each person's sandboxes, and whether they get a Master. | [People](people.md#what-add-makes) |
+| `[person]` | Written by the admin into a person's config; do not edit. | [People](people.md) |
+| `[[placement]]` | Which harness, with which logins, may start on which place (`[[placement]]`); a joined worker takes its coordinator's instead. | [Placement](configuration.md#placement) |
+| `[plugins.NAME]` | Turn a plugin on and set it: `enabled`, `command`, and the plugin's own keys. | [Plugins](plugins.md) |
+| `[sandboxes]` | Sandbox projects' runtime, image, and limits. | [Sandboxes](sandboxes.md#configuration) |
+| `[schedules]` | How many finished one-time schedules the scheduler keeps. | [Schedules](scheduling.md) |
+| `[secrets]` | What agents see of your password manager, and what they read without asking. It applies as far as you confirmed it (`vendetta secret confirm`). | [Secrets](secrets.md#in-your-config) |
+| `[teams]` | What a manager hears of its team: reminders, held turns, idle members. | [Managers](master.md#managers) |
+| `[tui]` | The chooser: start view, layout, preview, profiles, keys. `vendetta tui` reads it, the worker does not. | [Chooser settings](chooser.md#settings) |
+| `[updates]` | Release keys this worker trusts besides its own. | [Coordinator](coordinator.md#update-every-host) |
+| `[vms]` | The VM folder, its budget, and VMs' default sizes, for VM sandboxes and hosts. | [Hosts](hosts.md#the-vm-folder) |
+| `[worker]` | This host as a place agents run: its tags. | [Places](projects.md#places) |
+| `[workflows.NAME]` | Installed workflows: where each comes from, where it applies, your text and team settings. | [Workflows](workflows.md) |
+<!-- /generated -->
+
+### Agents in your place
 
 Some calls are yours alone: an agent asking for them is refused `owner_only:`. Name those
 your agents may make for you:
@@ -85,22 +104,28 @@ Each call an agent makes this way is a line in the worker's log and a note in th
 chat. The config file is yours: agents run as you and can write it, which is why nothing in
 `[owner]` applies before you confirm it.
 
-## Harnesses
+### Harnesses
 
 `[harnesses]` and one `[harnesses.ID]` table per harness. Each worker reads its own, so two
 hosts may run the same harness through different programs.
 
-| Key | Does | Default |
-|---|---|---|
-| `default` | The provider preselected for new agents | the first that launches |
-| `resume_after_limit` | An agent whose turn ended on its usage limit is prompted to continue a minute after the limit resets, once, if it still waits there | `false` |
-| `restart_stale_when_idle` | An agent idle for 10 minutes on an older build of its harness is restarted on the one installed now, resuming its conversation | `false` |
-| `[harnesses.ID] command` | The program, then leading arguments | the ID on `PATH` |
-| `[harnesses.ID] args`, `env` | Launch arguments and environment | none |
-| `[harnesses.ID] models` | Models the pickers offer | the harness's own list |
-| `[harnesses.ID] login` | The login a new agent starts on when its create names none: `claude`, `codex`, `google`, or `native` (the harness's own) | the first it runs on |
-| `[harnesses.ID] logins` | Where each login comes from, by provider: `own` or `coordinator` | the host's Claude source |
-| `[workflows.default.team] ID` | `{model, effort}` for agents a manager starts ([Workflows](workflows.md)) | none |
+<!-- generated: config-keys config.toml [harnesses] -->
+| Key | Type | Default | What it sets |
+| --- | --- | --- | --- |
+| `[harnesses]` | table |  | How this host launches each harness (`[harnesses.NAME]`). |
+| `[harnesses] default` | string |  | The harness preselected for new agents; the first that launches without. |
+| `[harnesses] restart_stale_when_idle` | boolean | `false` | Restart an agent idle for 10 minutes on an older build of its harness on the one installed now, resuming its conversation. |
+| `[harnesses] resume_after_limit` | boolean | `false` | Prompt an agent whose turn ended on its usage limit to continue a minute after the limit resets, once, if it still waits there. |
+| `[harnesses.NAME]` | table |  | One harness, by id: the program, arguments, environment, models, and logins this host launches it with. |
+| `[harnesses.NAME] args` | list of string |  | Launch arguments, after the harness's own ([Launch arguments](agents.md#launch-arguments)). |
+| `[harnesses.NAME] command` | list of string |  | The argv that starts the harness, in place of its own. |
+| `[harnesses.NAME] login` | string |  | The login a new agent starts on when its create names none (`claude`, `codex`, `google`, `native`); its source is `logins`'. Unset: the first its harness runs on. |
+| `[harnesses.NAME] models` | list of string |  | Models the pickers offer; any other may be typed. |
+| `[harnesses.NAME.env.NAME]` | string |  | Environment for the launched process only. |
+| `[harnesses.NAME.logins.NAME]` | string |  | Where its agents take each provider's login: `own` or `coordinator`, by provider (`claude`, `codex`, `google`); one left out follows the host's Claude login. |
+<!-- /generated -->
+
+An example, with what a manager's new agents run on, a workflow's `[team]` ([Workflows](workflows.md)):
 
 ```toml
 [harnesses]
@@ -115,7 +140,7 @@ claude = { model = "opus", effort = "medium" }   # what a manager's agents run o
 
 What `args` and `env` do to approvals: [Launch arguments](agents.md#launch-arguments).
 
-## Placement
+### Placement
 
 `[[placement]]` rules say which harness, with which logins, may start on which place. Without
 rules every start is allowed. Rules are read in order, and the last one matching a start
@@ -157,3 +182,45 @@ A worker joined to a [coordinator](coordinator.md#placement-rules) applies the c
 rules and ignores its own; `vendetta config check` and the log warn when it has some.
 `vendetta config check` reports a rule with both or neither of `deny`/`allow`, or an unknown
 harness, provider, source, `on` key, or OS.
+
+## The coordinator: coordinator.toml
+
+`vendetta coordinator setup` writes it; [The coordinator's config](coordinator.md#the-coordinators-config)
+says how to run and reach it. It takes these keys, and refuses any other section:
+
+<!-- generated: config-keys coordinator.toml -->
+| Key | Type | Default | What it sets |
+| --- | --- | --- | --- |
+| `[coordinator]` | table |  | The coordinator itself: where it listens and how workers reach it. |
+| `[coordinator] listen` | string | `"127.0.0.1:8760"` | Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy. |
+| `[coordinator] master_worker` | string |  | The worker that runs the Master, by name; the first enrolled when unset. |
+| `[coordinator] public_url` | string |  | The URL workers join with, as they reach it. |
+| `[coordinator] updates` | string | `"notify"` | `auto` starts a rollout when a release arrives; `notify` waits for you. |
+| `[[placement]]` | list of table |  | The placement rules every joined worker takes instead of its own. |
+| `[[placement]] allow` | string or list of string |  | The harnesses it allows, as an exception to an earlier `deny`. |
+| `[[placement]] deny` | string or list of string |  | The harnesses it denies: an id, a list of ids, or `"*"` for all. |
+| `[[placement]] login.NAME` | `"own"`, `"coordinator"` |  | The logins it applies to: `{PROVIDER = SOURCE}`, each provider's start taking that source; a harness using none of them never matches. |
+| `[[placement]] on` | table |  | The places it applies to, every key given matching; absent: every place. |
+| `[[placement]] on.kind` | `"host"`, `"sandbox"`, `null` |  | A host or a sandbox. |
+| `[[placement]] on.os` | `"linux"`, `"macos"`, `null` |  | The place's own OS (a sandbox is `linux`). |
+| `[[placement]] on.tag` | string |  | One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`). |
+| `[[placement]] on.worker` | string |  | A worker's name: its host and its sandboxes. |
+| `[[placement]] reason` | string |  | What a refused start says. |
+| `[plugins.NAME]` | table |  | The plugins the coordinator runs, each `enabled` and its own keys. NAME is one of `app`, `ntfy`, `claude-proxy`, `git-proxy`, `tools`, `webhooks`. |
+| `[[shared]]` | list of table |  | Settings joined workers take under their own config: each entry's `settings` where its `on` selects, a later entry winning per key. |
+| `[[shared]] on` | table |  | The workers it applies to, every key given matching; absent, every worker. |
+| `[[shared]] on.os` | `"linux"`, `"macos"`, `null` |  | `linux` or `macos`. |
+| `[[shared]] on.tag` | string |  | One of a worker's `[worker] tags`. |
+| `[[shared]] on.worker` | string |  | A worker by name. |
+| `[[shared]] settings` | table |  | Settings in `config.toml`'s shape, the shared keys only. |
+<!-- /generated -->
+
+```toml
+# ~/.config/vendetta/coordinator.toml
+[coordinator]
+listen = "127.0.0.1:8760"
+public_url = "https://coordinator.example.ts.net"
+
+[plugins.app]
+listen = "127.0.0.1:8743"
+```

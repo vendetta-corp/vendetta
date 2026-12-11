@@ -20,6 +20,8 @@ environment as its title (`ssh: PATH [mux]`), so it carries no token: a test tha
 worker reach a host over SSH ends its masters itself (`end_ssh_masters`).
 
     python3 tests/fixtures/reaper.py sweep   lists and stops those servers and masters
+
+Processes are read from /proc; without it (macOS) from `ps` (tests/fixtures/procs.py).
 """
 
 import os
@@ -29,6 +31,15 @@ import subprocess
 import sys
 import time
 import uuid
+
+try:
+    from fixtures import procs
+except ImportError:
+    # Run as the reaper (`python3 -I`), this folder is not on sys.path.
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location('procs', Path(__file__).with_name('procs.py'))
+    procs = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(procs)
 
 OWNER = 'VENDETTA_TEST_OWNER'
 RUN = 'VENDETTA_TEST_RUN'
@@ -58,6 +69,9 @@ def start():
 
 
 def _marked(name, token):
+    if not procs.PROCFS:
+        word = f'{name}={token}'
+        return [pid for pid, words in procs.listed(environ=True) if word in words[1:]]
     marker = f'{name}={token}'.encode()
     me = os.getpid()
     uid = os.getuid()
@@ -83,7 +97,14 @@ def kill_marked(name, token, grace=3.0):
     signalled = {}
     deadline = time.monotonic() + grace
     while True:
-        pids = _marked(name, token)
+        if procs.PROCFS:
+            pids = _marked(name, token)
+        else:
+            found = {pid: procs.comm(words) for pid, words in procs.listed(environ=True)
+                     if f'{name}={token}' in words[1:]}
+            pids = list(found)
+            for pid, comm in found.items():
+                signalled.setdefault(pid, comm)
         if not pids:
             return signalled
         number = signal.SIGTERM if time.monotonic() < deadline else signal.SIGKILL
@@ -125,8 +146,11 @@ def _ssh_master_socket(title):
 
 
 def _sockets():
-    """(pid, socket) of this user's tmux servers, by their -S socket, and SSH masters, by their
-    control socket."""
+    """(pid, socket, name) of this user's tmux servers, by their -S socket, and SSH masters, by their
+    control socket; name `tmux: server` or `ssh`."""
+    if not procs.PROCFS:
+        yield from _ps_sockets()
+        return
     uid = os.getuid()
     for entry in os.scandir('/proc'):
         if not entry.name.isdigit():
@@ -147,21 +171,25 @@ def _sockets():
         else:
             socket = _tmux_socket(argv[:-1])
         if socket and socket.startswith('/'):
-            yield int(entry.name), socket
+            yield int(entry.name), socket, comm
+
+
+def _ps_sockets():
+    """`_sockets` from ps: a tmux server is any tmux of ours naming a socket (its client
+    there too, as orphaned as it); an SSH master's title is its arguments."""
+    for pid, words in procs.listed():
+        socket, comm = _ssh_master_socket(' '.join(words)), 'ssh'
+        if socket is None and procs.comm(words) == 'tmux':
+            socket, comm = _tmux_socket(words), 'tmux: server'
+        if socket and socket.startswith('/'):
+            yield pid, socket, comm
 
 
 def ssh_masters(folder):
     """(pid, socket) of this user's SSH masters whose control socket is under `folder`."""
     folder = os.path.normpath(folder) + '/'
-    return [(pid, socket) for pid, socket in _sockets()
-            if _comm_is(pid, 'ssh') and os.path.normpath(socket).startswith(folder)]
-
-
-def _comm_is(pid, name):
-    try:
-        return Path(f'/proc/{pid}/comm').read_text().strip() == name
-    except OSError:
-        return False
+    return [(pid, socket) for pid, socket, comm in _sockets()
+            if comm == 'ssh' and os.path.normpath(socket).startswith(folder)]
 
 
 def _stop(pids, grace=3.0):
@@ -172,7 +200,7 @@ def _stop(pids, grace=3.0):
         except OSError:
             pass
     deadline = time.monotonic() + grace
-    while time.monotonic() < deadline and any(Path(f'/proc/{pid}').exists() for pid in pids):
+    while time.monotonic() < deadline and any(procs.alive(pid) for pid in pids):
         time.sleep(0.1)
     for pid in pids:
         try:
@@ -198,26 +226,26 @@ def end_ssh_masters(folder, grace=5.0):
 
 
 def orphaned_servers():
-    """(pid, socket) of this user's tmux servers whose -S socket, and SSH masters whose control
+    """(pid, socket, name) of this user's tmux servers whose -S socket, and SSH masters whose control
     socket, is under a /tmp/vendetta-* or /tmp/vt-* folder that no longer exists."""
     found = []
-    for pid, socket in _sockets():
+    for pid, socket, comm in _sockets():
         parts = Path(os.path.normpath(socket)).parts
         if len(parts) < 4 or parts[1] != 'tmp' or not parts[2].startswith(('vendetta-', 'vt-')):
             continue
         if not os.path.lexists(os.path.join('/', parts[1], parts[2])):
-            found.append((pid, socket))
+            found.append((pid, socket, comm))
     return found
 
 
 def sweep(verbose=False):
-    """Stops the tmux servers and SSH masters `orphaned_servers` lists. Returns them."""
+    """Stops the tmux servers and SSH masters `orphaned_servers` lists. Returns (pid, socket) of each."""
     found = orphaned_servers()
     if verbose:
-        for pid, socket in found:
-            print(f'stopping {Path(f"/proc/{pid}/comm").read_text().strip()} {pid} ({socket})')
-    _stop([pid for pid, _ in found])
-    return found
+        for pid, socket, comm in found:
+            print(f'stopping {comm} {pid} ({socket})')
+    _stop([pid for pid, _, _ in found])
+    return [(pid, socket) for pid, socket, _ in found]
 
 
 def _reap(name, token):

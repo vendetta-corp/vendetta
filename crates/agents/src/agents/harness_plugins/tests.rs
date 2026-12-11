@@ -41,6 +41,7 @@ fn registry(entries: Vec<(&str, Declaration, State)>) -> Registry {
             })
             .collect(),
         directory: None,
+        ..Registry::default()
     }
 }
 
@@ -267,4 +268,37 @@ fn a_down_or_starting_plugins_harness_still_identifies_its_agents() {
         assert_eq!(identified, ["echo"]);
         assert!(!held.entries["echo"].running());
     }
+}
+
+#[test]
+fn a_never_declared_harness_is_starting_only_while_its_on_demand_plugin_runs() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path().join("config.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[plugins.terminal-tmux]\nsocket = '{}'\n[plugins.harness-agy]\n[plugins.harness-claude]\n",
+            directory.path().join("tmux.sock").display()
+        ),
+    )
+    .unwrap();
+    vendetta_base::config::set_running(Some(config));
+    let plugins = ["harness-claude".to_owned(), "harness-agy".to_owned()];
+    configure(
+        &directory.path().join("harnesses"),
+        &plugins,
+        &["harness-agy".to_owned()],
+    );
+    // One that always runs is starting until it declares; one that runs
+    // while asked for, only while it runs.
+    assert!(starting("claude"));
+    assert!(!starting("agy"));
+    spawned("harness-agy");
+    assert!(starting("agy"));
+    exited("harness-agy");
+    assert!(!starting("agy"));
+    // A call wakes only the one that runs while asked for.
+    assert!(wake("agy"));
+    assert!(!wake("claude"));
+    assert!(!running("agy"));
 }

@@ -40,7 +40,7 @@ fn a_stopped_sandboxs_conversations_read_exited_and_resume_inside() {
         "host",
         &[NAME],
         "",
-        &[("VENDETTA_TEST_LINK_REFRESH_MS", "300")],
+        &[("VENDETTA_TEST_LINK_REFRESH_MS", "200")],
     );
     host.create(NAME);
     let typed = |pid: &Value| {
@@ -178,8 +178,8 @@ fn a_stopped_sandboxs_conversations_read_exited_and_resume_inside() {
         .as_agent(&owner, "delete_history", json!({"plan": plan["plan"]}))
         .unwrap();
     // A running sandbox's history is its own: deleted there, it never comes
-    // back in the link's rereads.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    // back in the link's rereads, three of them at least.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(700);
     while std::time::Instant::now() < deadline {
         assert!(
             entry(&host, &conversation).is_none(),

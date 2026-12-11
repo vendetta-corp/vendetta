@@ -635,6 +635,69 @@ fn a_turn_ending_with_commits_on_a_branch_in_no_change_opens_one() {
     assert_eq!(solos[0]["revision"], 2);
 }
 
+#[test]
+fn a_long_branch_keeps_its_newest_commits_and_still_counts_and_opens_the_rest() {
+    let mut rig = rig(tempfile::tempdir().unwrap());
+    let (project, _) = project(&rig.root);
+    git(&project, &["checkout", "-q", "main"]);
+    git(&project, &["checkout", "-q", "-b", "long"]);
+    let process = AgentProcess(
+        Command::new("sleep")
+            .arg("60")
+            .current_dir(&project)
+            .spawn()
+            .unwrap(),
+    );
+    let pid = process.0.id();
+    rig.set_agent(agent(pid, "idle"));
+    rig.plugin.read_context().unwrap();
+    rig.set_agent(agent(pid, "running"));
+    rig.plugin.read_context().unwrap();
+    let total = store::KEPT + 2;
+    for i in 0..total {
+        commit(&project, "long.rs", &format!("{i}\n"), &format!("Step {i}"));
+    }
+    rig.set_agent(agent(pid, "idle"));
+    rig.plugin.read_context().unwrap();
+    rig.plugin.publish().unwrap();
+    // A later turn on it moves it on, and reads the branch against it.
+    rig.set_agent(agent(pid, "running"));
+    rig.plugin.read_context().unwrap();
+    commit(&project, "long.rs", "last\n", "Step last");
+    rig.set_agent(agent(pid, "idle"));
+    rig.plugin.read_context().unwrap();
+    rig.plugin.publish().unwrap();
+    let total = total + 1;
+
+    let me = caller(&project);
+    let listed = rig.plugin.command("list", &json!({}), &me).unwrap();
+    let long = listed["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["branch"] == "long")
+        .unwrap()
+        .clone();
+    assert_eq!(long["commits"], total);
+    let id = long["id"].as_str().unwrap().to_owned();
+    let kept = rig.plugin.store.changes[&id].latest().unwrap();
+    assert_eq!(kept.n, 2);
+    assert_eq!(kept.commits.len(), store::KEPT);
+    assert_eq!(kept.commits[0].subject, "Step 3", "the newest are kept");
+    // The commits it no longer records are its own: no work is left uncovered.
+    let mine = rig.open(&format!("agent-{}", pages::short(KEY)));
+    assert!(mine["nodes"].get("uncovered").is_none(), "{mine}");
+    // The list shows all, and the oldest opens.
+    let commits = rig.open(&format!("commits-{id}"));
+    let list = kind(&commits, "list")[0].1;
+    let keys = list["children"].as_array().unwrap();
+    assert_eq!(keys.len(), total);
+    let oldest = &commits["nodes"][keys[total - 1].as_str().unwrap()];
+    assert_eq!(oldest["title"], "Step 0");
+    let page = rig.open(oldest["on"]["page"].as_str().unwrap());
+    assert!(page.to_string().contains("long.rs"), "{page}");
+}
+
 /// A change as the plugin keeps it: merged by agent `n`, its branch and base gone.
 fn merged_change(n: usize, project: &Path, tip: &str) -> Value {
     json!({

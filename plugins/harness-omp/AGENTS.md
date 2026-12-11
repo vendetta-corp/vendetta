@@ -81,6 +81,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   input from inside an agent's own terminal, and extensions get no restart call.
 - A model or effort change goes natively (`choice`: `ctx.models.resolve`, `setModel`,
   `setThinkingLevel`), even mid-turn and outside tmux; refused while a question or approval is open.
+- omp writes an empty title slot at its transcript's head and rewrites it in place once it
+  names the conversation, after the worker first asked. The worker asks again whenever a
+  transcript it asked of changes, at most every 5 s (`agents::discovery::live`): an agent
+  outside tmux has no pane title to fall back on and would keep its folder's name.
 - A name given at launch is `--vendetta-name=NAME`, one token, which the extension registers
   and gives the new root session with `setSessionName` once, unless it has a name.
 - The model picker offers what omp's root sessions could run (`ctx.models.list()` at each

@@ -751,7 +751,7 @@ impl Hub {
         state.push_message(message);
         state.incoming.extend(updates);
         drop(state);
-        self.changed.notify_all();
+        self.input_queued();
         Ok(message_id)
     }
 
@@ -854,7 +854,7 @@ impl Hub {
         });
         state.incoming.push_back(update);
         drop(state);
-        self.changed.notify_all();
+        self.input_queued();
         Ok(())
     }
 }
@@ -872,8 +872,24 @@ pub(crate) fn measure_voice(bytes: &[u8], stop: &AtomicBool) -> Result<u32> {
     let audio = vendetta_transcription::Audio::from_bytes(bytes.to_vec())?;
     let seconds = audio
         .seconds(stop, Instant::now() + Duration::from_secs(60))
-        .context("The voice recording could not be measured")?;
+        .map_err(
+            |error| match error.downcast::<vendetta_transcription::FfmpegUnusable>() {
+                // The fix is on a host, not in the recording: say which.
+                Ok(unusable) => anyhow::anyhow!(unusable.on(&this_host())),
+                Err(error) => error.context("The voice recording could not be measured"),
+            },
+        )?;
     Ok((seconds.ceil() as u32).max(1))
+}
+
+/// This host as the owner knows it: the coordinator, or the worker, by name.
+fn this_host() -> String {
+    let name = vendetta_protocol::programs::host_name();
+    if crate::app_server::coordinator::own_app() {
+        format!("the coordinator ({name})")
+    } else {
+        name
+    }
 }
 
 pub(crate) fn validate_upload(kind: AttachmentKind, mime: &str, bytes: &[u8]) -> Result<()> {

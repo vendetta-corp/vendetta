@@ -278,6 +278,35 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
                 .then_some(())
         },
     );
+    // A photo for B's agent goes through the coordinator as bytes: B's agent
+    // takes it natively here; one with no native images gets a file B writes.
+    let png = {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[0, 0, 0, 255]).unwrap();
+        writer.finish().unwrap();
+        bytes
+    };
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode(&png);
+    let sent = a.call(
+        "send_image",
+        json!({"id": seen["id"], "text": "photo from A",
+            "images": [{"mime_type": "image/png", "data": data}]}),
+    );
+    assert_eq!(sent["submitted"], true, "{sent}");
+    assert_eq!(sent["id"], seen["id"], "{sent}");
+    let photos = wait(
+        || "the photo reaches B's agent".into(),
+        || {
+            let photos = agent.photos();
+            (!photos.is_empty()).then_some(photos)
+        },
+    );
+    assert_eq!(photos[0]["data"], data.as_str(), "{photos:?}");
     let renamed = a.call(
         "rename_agent",
         json!({"id": seen["id"], "name": "Named from A"}),

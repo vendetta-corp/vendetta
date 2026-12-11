@@ -9,7 +9,12 @@ modification times, so cargo finds the units built from them fresh, as in the se
 file keeps its newer time and rebuilds, as does a unit that built in a path of the seed's checkout
 (CARGO_MANIFEST_DIR), its incremental cache still valid at the fixed path.
 The copy holds the seed's cargo build lock, so it never catches a build half done; a seed a build
-holds is passed over for the next. Prints what it did; exits 0 when there is nothing to seed from."""
+holds is passed over for the next. Prints what it did; exits 0 when there is nothing to seed from.
+
+Only where our crates compile at the fixed path (bwrap on PATH, VENDETTA_FIXED_ROOT not 0): elsewhere
+(macOS) a copy's incremental caches would not carry over, and the first build starts cold. The copy
+is a clone (`cp --reflink=always`; macOS `cp -c`): on a filesystem without (ext4), the first build
+starts cold, unless VENDETTA_SEED_COPY=1 asks for a plain copy, the target's whole size written."""
 import fcntl
 import os
 import shutil
@@ -53,6 +58,25 @@ def differing(seed, checkout):
 
 FIXED = os.environ.get('VENDETTA_FIXED_ROOT') or \
     str(Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'vendetta/checkout')
+
+
+def fixed_here():
+    """Whether tests/fixtures/rustc-wrapper compiles our crates at the fixed path here."""
+    return FIXED != '0' and shutil.which('bwrap') is not None
+
+
+def copy(entries, into):
+    """Clones ENTRIES into INTO; a plain copy with VENDETTA_SEED_COPY=1. False when it cannot."""
+    if os.environ.get('VENDETTA_SEED_COPY') == '1':
+        argv = ['cp', '-a']
+    elif sys.platform == 'darwin':
+        argv = ['cp', '-a', '-c']
+    else:
+        argv = ['cp', '-a', '--reflink=always']
+    done = subprocess.run([*argv, *entries, str(into)], capture_output=True, text=True)
+    if done.returncode != 0:
+        print(f'{" ".join(argv)} failed: {done.stderr.strip().splitlines()[-1] if done.stderr.strip() else done.returncode}')
+    return done.returncode == 0
 
 
 def warm(path):
@@ -142,6 +166,10 @@ def main():
     if target.exists():
         print(f'{target} exists: not seeding')
         return 0
+    if not fixed_here():
+        print('no bwrap (or VENDETTA_FIXED_ROOT=0): our crates compile in place, so a copy would not carry '
+              'over; the first build starts cold')
+        return 0
     if seed:
         if not (seed / 'target/debug/build').is_dir():
             sys.exit(f'{seed}: no warm target/debug')
@@ -165,7 +193,10 @@ def main():
         shutil.rmtree(partial, ignore_errors=True)
         partial.mkdir()
         entries = [str(entry) for entry in (seed / 'target/debug').iterdir() if entry.name not in STALE]
-        subprocess.run(['cp', '-a', '--reflink=always', *entries, str(partial)], check=True)
+        if not copy(entries, partial):
+            shutil.rmtree(partial, ignore_errors=True)
+            print(f'{seed}: no clone of its target here (VENDETTA_SEED_COPY=1 copies it); the first build starts cold')
+            return 0
     # They rebuild; rustc's incremental cache, valid at the fixed path, keeps that quick.
     dropped = set(pathed(partial, str(seed), FIXED))
     for unit in dropped:

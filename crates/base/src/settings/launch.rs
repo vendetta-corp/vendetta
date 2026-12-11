@@ -9,7 +9,8 @@ pub struct Settings {
     /// The argv that opens a terminal window; the agent command is appended and
     /// `{cwd}` is replaced.
     pub window: Vec<String>,
-    /// The terminal a launch goes to when nothing says where: `tmux`, `kitty`, ...
+    /// The terminal a launch goes to when nothing says where: `tmux`, or `kitty`;
+    /// empty for tmux.
     pub terminal: String,
 }
 

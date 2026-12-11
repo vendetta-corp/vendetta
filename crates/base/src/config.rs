@@ -32,60 +32,108 @@ impl<T> Live<T> {
 #[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    /// Glyphs for the chooser and HUD: `auto` checks the installed fonts per
+    /// glyph, `nerd` or `text` force one. Use `nerd` or `text` when the
+    /// terminal runs on another host.
     pub icons: Icons,
-    /// The TUI's settings, which `vendetta tui` reads (docs/chooser.md, "Settings").
+    /// The chooser: start view, layout, preview, profiles, keys. `vendetta tui`
+    /// reads it, the worker does not.
+    ///
+    /// Guide: [Chooser settings](chooser.md#settings)
     #[schemars(with = "serde_json::Map<String, serde_json::Value>")]
     pub tui: toml::Table,
-    /// Desktop and phone alerts: what they show (docs/notifications.md).
+    /// What desktop and ntfy alerts show.
+    ///
+    /// Guide: [Notifications](notifications.md)
     pub notifications: crate::settings::notifications::Settings,
+    /// The Master: how it starts, and session profiles. No Master without `[master.start]`.
+    ///
+    /// Guide: [Master](master.md)
     pub master: vendetta_protocol::Master,
-    /// Each plugin's table, `enabled` and its own keys (docs/plugins.md).
+    /// Turn a plugin on and set it: `enabled`, `command`, and the plugin's own keys.
+    ///
+    /// Guide: [Plugins](plugins.md)
     #[schemars(
         with = "std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>"
     )]
     pub plugins: std::collections::BTreeMap<String, vendetta_plugins::Plugin>,
-    /// Schedules the scheduler runs (docs/scheduling.md).
+    /// How many finished one-time schedules the scheduler keeps.
+    ///
+    /// Guide: [Schedules](scheduling.md)
     pub schedules: Schedules,
     /// Deleting stopped conversations from Vendetta after a while.
+    ///
+    /// Guide: [Auto-delete](agents.md#auto-delete)
     pub auto_delete: crate::settings::auto_delete::Settings,
-    /// Following up the team updates the worker sends managers.
+    /// What a manager hears of its team: reminders, held turns, idle members.
+    ///
+    /// Guide: [Managers](master.md#managers)
     pub teams: crate::settings::teams::Settings,
     /// How this host launches each harness (`[harnesses.NAME]`).
+    ///
+    /// Guide: [Harnesses](configuration.md#harnesses)
     #[schemars(with = "crate::settings::harnesses::Configuration")]
     pub harnesses: crate::settings::harnesses::Settings,
     /// Where launches go: the terminal, and the window for agents outside one.
+    ///
+    /// Guide: [Terminals](terminals.md)
     pub launch: crate::settings::launch::Settings,
-    /// Sandbox projects: projects whose agents run in their sandbox.
+    /// Sandbox projects' runtime, image, and limits.
+    ///
+    /// Guide: [Sandboxes](sandboxes.md#configuration)
     pub sandboxes: crate::settings::sandboxes::Settings,
-    /// SSH hosts sandboxes run on (`[hosts.NAME]`), given to `sandboxes`
-    /// once parsed.
+    /// SSH hosts that run sandboxes.
+    ///
+    /// Guide: [Sandboxes](sandboxes.md#on-another-host)
     pub hosts: std::collections::BTreeMap<String, crate::settings::sandboxes::HostSettings>,
-    /// Both VM kinds, sandboxes and hosts (`[vms]`): given to `sandboxes`
-    /// once parsed, and to each VM provisioner call as its settings.
+    /// The VM folder, its budget, and VMs' default sizes, for VM sandboxes and hosts.
+    ///
+    /// Guide: [Hosts](hosts.md#the-vm-folder)
     pub vms: vendetta_provision::vm_settings::VmSettings,
-    /// The people on this host: the admin's own display name.
+    /// What people you add see you called.
+    ///
+    /// Guide: [People](people.md)
     pub instances: Instances,
-    /// This worker's person, when it is a person's: written by the admin.
+    /// Written by the admin into a person's config; do not edit.
+    ///
+    /// Guide: [People](people.md)
     pub person: Option<crate::settings::person::Settings>,
-    /// What each person's sandboxes may use (the admin's).
+    /// Limits on each person's sandboxes, and whether they get a Master.
+    ///
+    /// Guide: [People](people.md#what-add-makes)
     pub people: crate::settings::person::Limits,
-    /// Secrets: what agents see and may read without asking. It applies as
-    /// far as the owner confirmed it (`vendetta secret confirm`).
+    /// What agents see of your password manager, and what they read without
+    /// asking. It applies as far as you confirmed it (`vendetta secret confirm`).
+    ///
+    /// Guide: [Secrets](secrets.md#in-your-config)
     pub secrets: vendetta_protocol::secrets::Policy,
-    /// This worker as a place agents run (#40): its owner's tags.
+    /// This host as a place agents run: its tags.
+    ///
+    /// Guide: [Places](projects.md#places)
     pub worker: Worker,
-    /// The coordinator this worker joined (`vendetta coordinator join`); none: it works alone.
+    /// The coordinator this worker joined; `vendetta coordinator join` writes it.
+    /// Without it, the worker works alone.
+    ///
+    /// Guide: [Coordinator](coordinator.md)
     pub coordinator: Option<crate::settings::coordinator::Settings>,
-    /// The releases `vendetta update apply` installs.
+    /// Release keys this worker trusts besides its own.
+    ///
+    /// Guide: [Coordinator](coordinator.md#update-every-host)
     pub updates: Updates,
-    /// Where targets' Claude login comes from by default (`[claude] login`).
+    /// Where targets' Claude login comes from by default.
+    ///
+    /// Guide: [Coordinator](coordinator.md#where-each-claude-login-comes-from)
     pub claude: crate::settings::claude::Settings,
-    /// Workflows (`[workflows.NAME]`): instructions and team settings.
+    /// Installed workflows: where each comes from, where it applies, your text and team settings.
+    ///
+    /// Guide: [Workflows](workflows.md)
     pub workflows: std::collections::BTreeMap<String, crate::settings::workflows::Configured>,
     /// What agents may do in the owner's place (`[owner]`).
     pub owner: crate::settings::owner::Settings,
     /// Which harness, with which logins, may start on which place
     /// (`[[placement]]`); a joined worker takes its coordinator's instead.
+    ///
+    /// Guide: [Placement](configuration.md#placement)
     pub placement: Vec<crate::settings::placement::Rule>,
 }
 

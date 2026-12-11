@@ -261,8 +261,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 .is_none_or(|task| task.len() <= MAX_TASK && vendetta_protocol::plain(task)),
             "A manager's request is at most {MAX_TASK} bytes of text"
         );
-        control.check_team_call(&args.members)?;
-        control.listed(&args.members)?;
+        control.checked_listed(&args.members)?;
         // Refuses the members a team cannot take before anything
         // starts: an agent's new manager joins its team.
         let mut trial = vendetta_agents::agents::teams::current().as_ref().clone();

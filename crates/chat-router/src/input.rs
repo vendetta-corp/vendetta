@@ -1010,6 +1010,17 @@ impl Router {
                         )
                 })
         {
+            if self.files_unreachable(&current) {
+                return self.rejected_input(
+                    update,
+                    Refusal::ElsewhereDocuments,
+                    if document.video {
+                        "Videos cannot reach an agent on another machine yet. Nothing was submitted."
+                    } else {
+                        "Documents cannot reach an agent on another machine yet. Nothing was submitted."
+                    },
+                );
+            }
             if current.sandbox.is_some() {
                 return self.rejected_input(
                     update,
@@ -1172,10 +1183,12 @@ impl Router {
             {
                 return self.rejected_input(update, Refusal::AgentChanged, "The agent changed or input became blocked while downloading photos. Nothing was submitted.");
             }
-            if current.sandbox.is_some() {
-                // A sandbox agent's photos go as bytes; its worker writes them
-                // inside the sandbox when its provider takes no native images.
-                // Nothing is written here for an agent that cannot read it.
+            let native = self.has(current.provider.as_str(), Capability::NativeImages);
+            if current.sandbox.is_some() || (!native && self.files_unreachable(&current)) {
+                // A sandbox agent's photos, or another machine's agent's, go as
+                // bytes; its worker writes them where it reads them when its
+                // provider takes no native images. Nothing is written here for
+                // an agent that cannot read it.
                 let inspection = self.question_state(&fresh);
                 let inspection = self.input_preflight(update, inspection)?;
                 if inspection.question.is_some() {
@@ -1186,7 +1199,7 @@ impl Router {
                     );
                 }
                 images.push(image);
-            } else if self.has(current.provider.as_str(), Capability::NativeImages) {
+            } else if native {
                 let inspection = self.question_state(&fresh);
                 let inspection = self.input_preflight(update, inspection)?;
                 if !inspection.images_supported || inspection.question.is_some() {
@@ -1441,6 +1454,13 @@ impl Router {
 }
 
 impl Router {
+    /// Whether a file this router writes cannot reach `agent`: another
+    /// worker of the coordinator runs it, or this router runs away from
+    /// the worker it calls (the coordinator's app).
+    pub(super) fn files_unreachable(&self, agent: &Agent) -> bool {
+        agent.worker.is_some() || self.transport.capabilities().away_from_worker
+    }
+
     pub(super) fn validate_attachment_target(
         &mut self,
         update: &Incoming,

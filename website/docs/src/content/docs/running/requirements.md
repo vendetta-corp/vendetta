@@ -25,7 +25,7 @@ Then follow [Install](/start/install/).
 | Reaching the apps away from the host | A private address for the app port: a tailnet or your own reverse proxy. See [Publish the apps privately](/running/publish/). |
 | A QR code when pairing | `qrencode`. Without it, pairing prints a link and a code. |
 | iPhone push and Live Activities | An app build signed by your own team, its APNs key in `[plugins.app.apns]`, and `curl` with HTTP/2. See [The iPhone app](/running/iphone-app/#push-notifications). |
-| Voice notes and dictation | A transcription provider in `[plugins.speech.transcription]`: a local command or a service. On Linux, `ffmpeg` converts recordings that are not 16-bit mono WAV; elsewhere those are refused. See [Voice](/using/voice/). |
+| Voice notes and dictation | A transcription provider in `[plugins.speech.transcription]`: a local command or a service. `ffmpeg` 6.0 or newer converts recordings that are not 16-bit mono WAV; `install.sh` installs it. Without it, those are refused, naming the host that lacks it. See [Voice](/using/voice/). |
 | Voice calls with agents | An ElevenLabs API key, a Claude login for the call's brain, and an internet-facing path back to the host: Tailscale Funnel through `[plugins.tailscale] public`, or your own proxy. See [Voice calls](/using/voice/#voice-calls). |
 | Replies read in a voice of your choice | `[plugins.speech.narration]`. Without it, the apps read with the device's own voice. |
 | The desktop HUD | Hyprland with GTK 4.20 and gtk4-layer-shell 1.3 or newer (from a release, also glibc 2.42), or macOS with the Vendetta app. |
