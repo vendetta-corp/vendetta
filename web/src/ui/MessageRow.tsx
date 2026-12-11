@@ -589,7 +589,10 @@ export const MessageRow = memo(function MessageRow({
   const collapsed = useApp((s) => s.collapsed.includes(message.id));
   // A note is between people: nothing in it answers the agent.
   const note = message.note;
-  const onReply = note ? undefined : replyTo;
+  // Another worker's chat out of reach is read-only: its questions and approvals take no answer here,
+  // and nothing in it is replied to.
+  const readOnly = useApp((s) => !!message.topic && !!unreachableWorker(s.state.topics[message.topic], s.endpoints));
+  const onReply = note || readOnly ? undefined : replyTo;
   const speaking = useApp((s) => s.speaker.current?.id === message.id);
   const loading = useApp((s) => s.speaker.current?.id === message.id && s.speaker.loading);
   const paused = useApp((s) => s.speaker.paused);
@@ -603,8 +606,6 @@ export const MessageRow = memo(function MessageRow({
   const owner = !!message.isOwn;
   const card = message.format === "question" ? questionCard(message) : undefined;
   const approval = owner ? undefined : cardOf(message.approval);
-  // Another worker's chat out of reach is read-only: its questions and approvals take no answer here.
-  const readOnly = useApp((s) => !!message.topic && !!unreachableWorker(s.state.topics[message.topic], s.endpoints));
   const buttons = showsButtons(message, shared) && !readOnly;
   const imagesOnly = (message.kind === "image" || message.kind === "video" || message.kind === "album") && !message.text && message.blobs.every(isVisual);
   const canListen = !!message.mayBeSpoken;
@@ -722,7 +723,7 @@ export const MessageRow = memo(function MessageRow({
           </span>
         )}
         {bubble}
-        {message.buttons.length > 0 && !approval && !message.secret && (card ? <QuestionCard card={card} message={message} buttons={buttons} onReply={readOnly ? undefined : onReply} /> : !readOnly && <ChoiceButtons message={message} />)}
+        {message.buttons.length > 0 && !approval && !message.secret && (card ? <QuestionCard card={card} message={message} buttons={buttons} onReply={onReply} /> : !readOnly && <ChoiceButtons message={message} />)}
         {message.replyPrompt && onReply && (
           <button type="button" className="btn btn--secondary btn--sm reply-prompt" onClick={() => onReply(message)}>
             <CornerUpLeft size={14} aria-hidden /> Reply

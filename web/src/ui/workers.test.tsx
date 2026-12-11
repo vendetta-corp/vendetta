@@ -62,6 +62,7 @@ test("on a worker's pairing another worker's chat is listed and reads, but takes
   expect(screen.getByText("vm can't be reached from here, so this chat is read-only.")).toBeInTheDocument();
   expect(document.querySelector(".chat__column .composer")).toBeNull();
   expect(screen.queryByRole("button", { name: "View terminal" })).toBeNull();
+  expect(column().queryAllByRole("button", { name: "Reply" })).toHaveLength(0);
   // A question on vm shows its options, which take no answer here.
   await user.click(row("Fix the HUD resize").querySelector<HTMLElement>(".row__link")!);
   const question = await waitFor(() => document.querySelector<HTMLElement>(".question")!);
