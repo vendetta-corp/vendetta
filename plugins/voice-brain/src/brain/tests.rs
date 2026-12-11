@@ -38,6 +38,7 @@ impl Link for Stand {
         Ok(self.agents.lock().unwrap().clone())
     }
     fn read(&self, agent: &Agent) -> Result<View> {
+        self.record("read", json!({"conversation_key": agent.conversation_key}));
         let mut view = self
             .views
             .lock()
@@ -367,8 +368,12 @@ fn a_newer_turn_drops_the_last_ones_words_and_the_digest_tells_only_changes() {
     // The agent finished meanwhile: the next turn starts with what changed.
     test.stand.agents.lock().unwrap()[0].state = "idle".into();
     test.brain.changed(Some("p-k1"), false);
-    std::thread::sleep(READ_EVERY);
-    test.brain.tick();
+    // Read again once READ_EVERY has passed since the last read.
+    let reads = test.stand.called("read").len();
+    wait(|| {
+        test.brain.tick();
+        test.stand.called("read").len() > reads
+    });
     test.owner(3, "And now?");
     assert_eq!(test.last_turn().1, "[update] state: idle\n[owner] And now?");
 }
@@ -473,6 +478,7 @@ fn near_the_providers_bound_a_turn_ends_at_a_sentence_and_its_rest_continues() {
             .any(|say| say["text"] == "One, half")
     });
     // Near it, only whole sentences, and the turn ends at the last.
+    // sleep-ok: into the turn's last stretch (1-1.5 s into its 2 s), which nothing signals
     std::thread::sleep(Duration::from_millis(1100));
     test.line(Line::Text(id, " done. Two".into()));
     let (text, _) = test.said(1);
@@ -612,6 +618,7 @@ fn a_focus_tag_moves_the_hub_then_tells_the_model_once_it_stops_speaking() {
         json!({"call": CALL, "conversation_key": "k2"})
     );
     // The model's words go on; the new context waits for their end.
+    // sleep-ok: a window in which no new turn may start
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(test.last_turn().0, id);
     test.answer(id, &[" now."]);
@@ -628,6 +635,7 @@ fn a_focus_tag_moves_the_hub_then_tells_the_model_once_it_stops_speaking() {
         "app",
     )
     .unwrap();
+    // sleep-ok: a window in which no new turn may start
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(test.turns.lock().unwrap().len(), 3);
     // It says one short line about the switch on the next floor.

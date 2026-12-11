@@ -451,6 +451,7 @@ mod tests {
         let begun = Instant::now();
         std::thread::scope(|scope| {
             scope.spawn(|| {
+                // sleep-ok: lets the transcription's command start before the stop
                 std::thread::sleep(Duration::from_millis(300));
                 stop.store(true, Ordering::Release);
             });

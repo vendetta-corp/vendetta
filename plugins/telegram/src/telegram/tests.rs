@@ -251,6 +251,7 @@ fn core_events_cut_a_long_poll_short_and_its_reply_is_used_once() {
     let pusher = {
         let inbox = inbox.clone();
         thread::spawn(move || {
+            // sleep-ok: lets the long poll get under way first; the stand-in server cannot signal it here
             thread::sleep(Duration::from_millis(50));
             inbox.push(vendetta_protocol::Event::Agents);
         })
