@@ -64,6 +64,7 @@ test("noise alone sends nothing", async ({ page }) => {
   await page.getByRole("button", { name: "Talk to Master" }).click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { micEndedAt?: number }).micEndedAt), { timeout: 30_000 }).toBeGreaterThan(0);
   // A turn would have ended by now, had the noise started one.
+  // sleep-ok: a turn's end timer, in which noise must start no turn.
   await page.waitForTimeout(Number(process.env.VENDETTA_TEST_VOICE_END_MS) || 1500);
   expect(sends.voice()).toEqual([]);
   await expect(page.locator(".voice-panel")).toContainText("Speak now");

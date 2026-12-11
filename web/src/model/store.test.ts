@@ -632,7 +632,7 @@ describe("kept voice notes", () => {
     const connection = connected();
     connection.receive({ type: "snapshot", epoch: "e", seq: 1, device: "d", features, groups: [], topics: [{ id: "t1", title: "Coach", state: "idle", group: "g1", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false }], messages: [], root_read: "0", queues: [] });
     // Kept notes load from storage first.
-    await new Promise((resolve) => setTimeout(resolve));
+    await new Promise((resolve) => setTimeout(resolve)); // sleep-ok: no delay, one turn of the event loop.
     return connection;
   }
   const owner = (clientId: string, fields: Record<string, unknown> = {}) => ({ id: "500", topic: "t1", from: "owner", ts: Date.now(), kind: "voice", text: "", format: "plain", client_id: clientId, blobs: [{ id: "b500", mime: "audio/wav", size: 4, duration: 2 }], ...fields });
@@ -708,6 +708,7 @@ describe("the owner's sends", () => {
     (store as unknown as { handle: (f: Record<string, unknown>) => void }).handle(snapshot);
     return { store, checked };
   }
+  // sleep-ok: no delay, one turn of the event loop for pending promise chains.
   const settled = () => new Promise((resolve) => setTimeout(resolve));
   const mine = (store: AppStore, clientId: string) => store.state.messages.t1.find((m) => m.clientId === clientId)!;
 

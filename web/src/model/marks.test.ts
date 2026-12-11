@@ -49,7 +49,7 @@ const photo = { id: "m-photo", mime: "image/png", size: 10, width: 4, height: 3 
 
 async function ready(h: ReturnType<typeof host>) {
   const marks = new MarkStore(h);
-  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 0)); // sleep-ok: no delay, one turn of the event loop.
   return marks;
 }
 

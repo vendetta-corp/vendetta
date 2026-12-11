@@ -24,6 +24,7 @@ const downloads = () => stores.get("vendetta-blobs") ?? new Map();
 const outbox = () => stores.get("vendetta-outbox") ?? new Map();
 const index = () => stores.get("vendetta-blob-index") ?? new Map();
 const bytes = (n: number) => new Blob([new Uint8Array(n)]);
+// sleep-ok: no delay, one turn of the event loop for pending promise chains.
 const settle = () => new Promise((resolve) => setTimeout(resolve));
 
 beforeEach(() => {
