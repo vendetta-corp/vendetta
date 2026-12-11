@@ -570,6 +570,18 @@ fn main() -> Result<()> {
             vendetta_coordinator::coordinator::Command::Leave => {
                 worker::coordinator::leave(cli.config)
             }
+            vendetta_coordinator::coordinator::Command::Run => {
+                plugins::install::first_party::warn_unusable_programs("the coordinator");
+                vendetta_coordinator::coordinator::command(
+                    vendetta_coordinator::coordinator::Command::Run,
+                )
+            }
+            command @ vendetta_coordinator::coordinator::Command::Setup { .. } => {
+                plugins::install::first_party::require_usable(
+                    plugins::install::first_party::installed_programs_unusable(),
+                )?;
+                vendetta_coordinator::coordinator::command(command)
+            }
             command => vendetta_coordinator::coordinator::command(command),
         };
     }

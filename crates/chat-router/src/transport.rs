@@ -880,6 +880,10 @@ pub struct Capabilities {
     /// (`writes.rs`). Never
     /// for a platform that keeps messages, whose sends must not repeat.
     pub shows_from_memory: bool,
+    /// Whether this router runs away from the worker it calls, as the
+    /// coordinator's app does: a file it writes reaches no agent, so photos
+    /// go to the worker as bytes, which writes them where its agent reads.
+    pub away_from_worker: bool,
 }
 
 impl Default for Capabilities {
@@ -906,6 +910,7 @@ impl Default for Capabilities {
             progress_follows_input: false,
             wants_history: false,
             shows_from_memory: false,
+            away_from_worker: false,
         }
     }
 }

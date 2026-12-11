@@ -1,7 +1,7 @@
 ---
 title: "Install"
 description: "Vendetta runs on Linux (x8664 and arm64) and on macOS 13 or newer (Apple silicon)."
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-11
 lead: false
 ---
 
@@ -21,6 +21,23 @@ rest depends on how you install and the plugins you pick:
 | The web client, from source | [Bun](https://bun.sh), Rust's `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml` pins, at install time; binaryen's `wasm-opt` makes it smaller. A release has it built |
 | The Hyprland HUD and dictation frontend | GTK 4.20+ and gtk4-layer-shell 1.3+: their libraries for a release, which also needs glibc 2.42+ (Fedora 43, Ubuntu 26.04, workstation); their development files from source |
 | Icons | A Nerd Font, optional; every glyph has a text fallback |
+
+### Programs Vendetta runs
+
+| Program | Needed by |
+| --- | --- |
+| git, curl, tar | The core: projects and worktrees, plugin and release downloads, updates |
+| ffmpeg 6.0 or newer, with its `fd` protocol | The app, speech, Telegram, and Discord plugins: voice notes and recordings other than 16-bit mono WAV, and video replies |
+| curl with HTTP/2 | iPhone push, from the app plugin |
+| tmux | The tmux plugin |
+| qrencode | A QR code when pairing; optional |
+
+`install.sh` installs the missing ones for the plugins you pick through apt, pacman, dnf
+(`ffmpeg-free`), or Homebrew, with `sudo` on Linux. Where it cannot, it stops and names
+each one with the command that installs it. `vendetta plugin install` and
+`vendetta coordinator setup` refuse in the same way. A worker or coordinator whose
+plugins need a program that is missing logs a warning once at startup, as on a host
+built with `cargo` alone.
 
 ## Install
 
@@ -81,7 +98,8 @@ at the commit Vendetta was built from.
 
 ### What it does
 
-`install.sh` builds the core and the plugins you chose, then:
+`install.sh` installs the [programs](#programs-vendetta-runs) the core and the plugins you
+chose run, builds them, then:
 
 - puts their binaries into `~/.local/bin`, with `vt` as a short name for `vendetta`;
   `vendetta-hud` only on macOS and on Linux with GTK layer shell, and

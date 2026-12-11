@@ -24,6 +24,8 @@ It fails, too, when it adds to the user's global git config (`GIT_CONFIG_GLOBAL`
 `~/.gitconfig` and `$XDG_CONFIG_HOME/git/config`) a line naming its own folders, a state
 folder of its processes, or a providers' `gitconfig` other than the real worker's: git config
 is per `HOME`, which checks share with the user.
+
+Processes are sampled from /proc; without it (macOS) from `ps` (procs.py).
 """
 
 import os
@@ -35,6 +37,8 @@ import tempfile
 import uuid
 from pathlib import Path
 
+import procs
+
 FOLDERS = ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME')
 MARK = 'VENDETTA_OWN_FOLDERS'
 # Where the core names files after a worker's state folder: `HASH.sock`, `HASH-tmux.sock`...
@@ -45,8 +49,16 @@ MAX_STATE = 107 - len('/vendetta/interactive/') - 50
 SAMPLE_SECONDS = float(os.environ.get('VENDETTA_TEST_OWN_FOLDERS_MS', '300')) / 1000
 
 
+def default_runtime(env):
+    """The runtime folder of a process with no XDG_RUNTIME_DIR, as the core picks it
+    (crates/protocol/src/state.rs): on macOS the state root."""
+    if sys.platform == 'darwin':
+        return env.get('XDG_STATE_HOME') or os.path.join(env.get('HOME', ''), '.local/state')
+    return f'/run/user/{os.getuid()}'
+
+
 def real_runtime():
-    return Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
+    return Path(os.environ.get('XDG_RUNTIME_DIR') or default_runtime(os.environ))
 
 
 def state_hash(state_home):
@@ -72,6 +84,12 @@ def sample(token, real, states, used):
     """Adds the state folder of each marked process that uses the real runtime folder to
     `states`, and of each marked `vendetta` (the core, whose workers run native bridges) to
     `used`."""
+    if not procs.PROCFS:
+        word = f'{MARK}={token}'
+        for _, words in procs.listed(environ=True):
+            if word in words[1:]:
+                note(procs.environment(words), procs.comm(words) == 'vendetta', real, states, used)
+        return
     marker = f'{MARK}={token}'.encode()
     for pid in os.listdir('/proc'):
         if not pid.isdigit():
@@ -83,16 +101,20 @@ def sample(token, real, states, used):
         if marker not in entries:
             continue
         env = dict(entry.decode(errors='replace').split('=', 1) for entry in entries if b'=' in entry)
-        runtime = env.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
-        state = env.get('XDG_STATE_HOME') or os.path.join(env.get('HOME', ''), '.local/state')
         try:
             core = os.path.basename(os.readlink(f'/proc/{pid}/exe')) == 'vendetta'
         except OSError:
             core = False
-        if core:
-            used.add(state)
-        if os.path.realpath(runtime) == os.path.realpath(real):
-            states.add(state)
+        note(env, core, real, states, used)
+
+
+def note(env, core, real, states, used):
+    runtime = env.get('XDG_RUNTIME_DIR') or default_runtime(env)
+    state = env.get('XDG_STATE_HOME') or os.path.join(env.get('HOME', ''), '.local/state')
+    if core:
+        used.add(state)
+    if os.path.realpath(runtime) == os.path.realpath(real):
+        states.add(state)
 
 
 def own(real):
@@ -111,8 +133,8 @@ def own(real):
             if not entry.startswith('vendetta'):
                 (runtime / entry).symlink_to(real / entry)
     env['XDG_RUNTIME_DIR'] = str(runtime)
-    # The slot locks stay shared with every other checkout.
-    env.setdefault('VENDETTA_SLOT_LOCKS', str(real / 'vendetta-slots'))
+    # The slot locks stay shared with every other checkout, where tests/slot keeps them.
+    env.setdefault('VENDETTA_SLOT_LOCKS', os.path.join(os.environ.get('XDG_RUNTIME_DIR') or '/tmp', 'vendetta-slots'))
     return root, env
 
 

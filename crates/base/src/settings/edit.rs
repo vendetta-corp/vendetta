@@ -315,10 +315,12 @@ pub fn mark(row: &mut Value, layers: &Layers, key: &str) {
     let source = layers.source(&path);
     row["source"] = json!(source.wire());
     let action = match source {
-        Source::Coordinator => json!({"label": "Override here",
+        Source::Coordinator => json!({"label": "Override here", "icon": {"symbol": "pin"},
             "on": {"action": OVERRIDE_HERE, "args": {"key": key}}}),
-        Source::Here if layers.shared_has(&path) => json!({"label": "Reset to shared",
-            "on": {"action": RESET_TO_SHARED, "args": {"key": key}}}),
+        Source::Here if layers.shared_has(&path) => {
+            json!({"label": "Reset to shared", "icon": {"symbol": "undo"},
+            "on": {"action": RESET_TO_SHARED, "args": {"key": key}}})
+        }
         _ => return,
     };
     match row["actions"].as_array_mut() {
@@ -402,6 +404,7 @@ mod tests {
         mark(&mut row, &layers, "plugins.a.enabled");
         assert_eq!(row["source"], "here");
         assert_eq!(row["actions"][1]["on"]["action"], RESET_TO_SHARED);
+        assert_eq!(row["actions"][1]["icon"]["symbol"], "undo");
         let mut row = json!({"kind": "toggle_row"});
         mark(&mut row, &layers, "plugins.b.enabled");
         assert_eq!(row["source"], "coordinator");

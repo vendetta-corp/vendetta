@@ -74,17 +74,22 @@ pub fn file_image(path: &str) -> Result<MessageImage> {
     Ok(encoded(&vendetta_media::Image::read(path)?))
 }
 
-/// How long a photo file inside a sandbox is kept.
+/// How long a photo file the worker wrote is kept.
 const PHOTO_LIFETIME: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
-/// The most photo files a sandbox keeps at once.
+/// The most photo files the worker keeps at once.
 const MAX_PHOTOS: usize = 256;
 
 /// A prompt delivering images to a provider with no native image input, as
-/// a local agent gets them: each image a private file in this
-/// sandbox, kept 24 hours, named in the prompt.
+/// a messaging plugin on this machine would: each image a private file on
+/// this worker (a sandbox's, or one a plugin elsewhere sent them to, such as
+/// the coordinator's app), kept 24 hours, named in the prompt. The folder is
+/// a media folder of the notifications directory, which marks the files as
+/// the owner's uploads.
 pub fn photo_prompt(images: &[vendetta_media::Image], text: &str) -> Result<String> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    let directory = vendetta_protocol::state_directory().join("sandbox-photos");
+    let directory = vendetta_protocol::media_folder(
+        &vendetta_protocol::notifications_directory().join("worker-photos.json"),
+    );
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -106,7 +111,7 @@ pub fn photo_prompt(images: &[vendetta_media::Image], text: &str) -> Result<Stri
     }
     ensure!(
         kept + images.len() <= MAX_PHOTOS,
-        "This sandbox keeps too many photos; older ones expire after 24 hours"
+        "This worker keeps too many photos; older ones expire after 24 hours"
     );
     let mut prompt = text.to_owned();
     for image in images {
@@ -247,6 +252,15 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), png());
+        // A media folder of the notifications directory: the owner's upload.
+        let folder = std::path::Path::new(&path).parent().unwrap();
+        assert_eq!(
+            folder.parent().unwrap(),
+            vendetta_protocol::notifications_directory()
+        );
+        assert!(vendetta_protocol::is_media_folder(
+            folder.file_name().unwrap().to_str().unwrap()
+        ));
         let mode = std::os::unix::fs::PermissionsExt::mode(
             &std::fs::metadata(&path).unwrap().permissions(),
         );

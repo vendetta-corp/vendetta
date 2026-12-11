@@ -5,7 +5,7 @@ Rules for the coordinator (Forgejo #39) and a worker's side of it:
 `crates/protocol/src/keys.rs`, and `src/control/methods/coordinator.rs` (what a worker
 answers). The contract is docs/protocol.md, "Coordinator". Read with `worker.md`,
 `agents.md`, `projects.md`, and, for sandboxes and people, `people.md`. Five more files
-hold the rest: `coordinator-state.md` (projects, schedules, teams, mutes),
+hold the rest: `coordinator-state.md` (projects, schedules, teams, mutes, shared settings),
 `coordinator-apps.md` (its app and ntfy, their relay, devices, pushes, the apps'
 fallback), `coordinator-updates.md` (releases, updates, rollouts),
 `coordinator-credentials.md` (synced credentials, sealed per worker), and

@@ -1,4 +1,4 @@
-# Coordinator: projects, schedules, teams, and mutes
+# Coordinator: projects, schedules, teams, mutes, and shared settings
 
 What the coordinator holds for every worker, and how a joined worker keeps its copy: the
 project records and their bindings, the schedules and their targets, and the one copy of
@@ -56,6 +56,15 @@ These rules are the owner's (2026-11-28): change them only when asked.
   `local:` records no worker has a checkout of (`registry::unused`) that no trust, binding,
   or schedule names, and a record a sandbox of its own took over (`registry::taken_over`)
   unless trust, a schedule, or a declared agent the sandbox's project lacks names it.
+
+- Shared settings (`docs/coordinator.md`, "Shared settings"): `coordinator::settings`
+  holds `[[shared]]` and `[[placement]]` with a version, reread each main-loop pass
+  (an invalid file keeps the last); links get `shared_settings` on each version.
+  `worker::shared_settings` resolves `on` and writes `shared.toml` whole, only when it
+  changed; leaving deletes it. The sync never writes `config.toml`. Layers and the
+  registry of shareable keys: `vendetta_protocol::config` (merge) and
+  `settings::shared`; `settings::edit` changes one key in place (worker rows' Override
+  here / Reset to shared, `[[shared]]`).
 
 ## Follow-ups
 

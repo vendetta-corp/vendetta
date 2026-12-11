@@ -45,3 +45,7 @@ example plugin installed from a local repository's subfolder, run by an owned wo
 updated and removed from the Plugins page.
 
 Each plugin folder's `PLUGIN.md` describes it for vendetta.sh/plugins; `website/AGENTS.md` lists its keys.
+
+## Programs Vendetta runs
+
+Each group's `runs` lines in `integrations/plugins.txt`, checked by `vendetta_protocol::programs` (ffmpeg needs its fd protocol). `install.sh` installs them (`python3 tests/install_runtime.py`); `vendetta plugin install` and `coordinator setup` refuse without them, and the worker and coordinator warn once at startup (`first_party::warn_unusable_programs`).

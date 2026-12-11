@@ -25,7 +25,7 @@ A contribution: `{id, slot, label, icon?, badge?, status?, key?, home?, modes?, 
 
 - `icon` `{symbol}` from the providers' list plus `grid`, `plus`, `team`, `list`, `bell`,
   `check`, `image`, `table`, `form`, `chart`, `cards`, `calendar`, `columns`,
-  `utensils`, `calculator`;
+  `utensils`, `calculator`, `pin`, `undo`;
   draw any other as `box`. `badge` a count the plugin keeps current.
 - `home: true` (`nav`): the desktop's main area shows this page when no chat is open.
   The first such wins; without one (the dashboard plugin off), home is the chat list.

@@ -3,6 +3,16 @@
 # or whose staged Rust files rustfmt would change, checking what is staged, not the
 # working copy. install.sh enables these hooks (core.hooksPath); never skip them.
 python3 "$(dirname "$0")/../scripts/scrub/check.py" staged || exit 1
+# The configuration pages, when staged files touch them, their schemas, the example config,
+# or the docs site: tests/config_docs.py on the staged copies, reading files only (no cargo;
+# CI and the gate check the schemas against the config types).
+if git diff --cached --name-only --diff-filter=ACMRD | grep -qE '^(docs/[^/]+\.md|docs/schema/(config|coordinator)\.schema\.json|config\.example\.toml|website/docs/(src/content/docs/|scripts/sync\.ts)|tests/config_docs\.py)'; then
+  if ! python3 "$(dirname "$0")/../tests/config_docs.py" --staged; then
+    echo "pre-commit: the configuration pages are stale, or name a key or default the config types do not have." >&2
+    echo "Run \`python3 tests/config_docs.py --write\`, fix what it still lists, stage the result, and commit again." >&2
+    exit 1
+  fi
+fi
 command -v rustfmt >/dev/null 2>&1 || exit 0
 files=$(git diff --cached --name-only --diff-filter=ACMR -- '*.rs' ':!third_party/**') || exit 0
 [ -n "$files" ] || exit 0

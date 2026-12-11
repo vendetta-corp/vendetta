@@ -998,16 +998,38 @@ fn with_deadline<T>(limit: Duration, work: impl FnOnce(&AtomicBool) -> T) -> T {
     })
 }
 
+/// A background read: it keeps no provider that runs on demand running.
+fn quiet() -> super::Asker {
+    super::Asker {
+        quiet: true,
+        ..super::Asker::default()
+    }
+}
+
 /// The providers' status as the owner sees it, as `secret_status` reads it,
-/// each provider given `deadline`: one that runs out shows as Error.
+/// each provider given `deadline`: one that runs out shows as Error. One that
+/// runs on demand and is down keeps what it said last; read first, it starts.
 pub(crate) fn read_status(secrets: &Secrets, deadline: Duration) -> Result<StatusAnswer> {
     let effective = secrets.policy_view()?.effective;
     let mut providers = Vec::new();
+    let last = cached_status();
     for (scheme, plugin) in secrets.trusted_providers() {
+        let kept = last
+            .as_ref()
+            .and_then(|last| last.providers.iter().find(|p| p.scheme == scheme));
+        if let Some(kept) = kept
+            && secrets.providers.asleep(&scheme)
+        {
+            providers.push(kept.clone());
+            continue;
+        }
+        let asker = if kept.is_some() {
+            quiet()
+        } else {
+            super::Asker::default()
+        };
         let status = with_deadline(deadline, |stop| {
-            secrets
-                .providers
-                .status(&scheme, &super::Asker::default(), stop)
+            secrets.providers.status(&scheme, &asker, stop)
         })
         .unwrap_or_else(|error| {
             vendetta_protocol::secrets::ProviderStatus::failed(plugin.clone(), &error)
@@ -1046,6 +1068,14 @@ pub(crate) fn read_status(secrets: &Secrets, deadline: Duration) -> Result<Statu
 fn read_items(secrets: &Secrets, status: &StatusAnswer, deadline: Duration) -> Vec<(String, Item)> {
     let mut items = Vec::new();
     for provider in &status.providers {
+        if secrets.providers.asleep(&provider.scheme) {
+            let kept = cache().lock().unwrap().items.clone();
+            items.extend(
+                kept.into_iter()
+                    .filter(|(scheme, _)| *scheme == provider.scheme),
+            );
+            continue;
+        }
         if provider.status.state != ProviderState::Ready || provider.agent_vaults.is_empty() {
             continue;
         }
@@ -1057,7 +1087,7 @@ fn read_items(secrets: &Secrets, status: &StatusAnswer, deadline: Duration) -> V
         let found = with_deadline(deadline, |stop| {
             secrets
                 .providers
-                .search(&provider.scheme, &args, &super::Asker::default(), stop)
+                .search(&provider.scheme, &args, &quiet(), stop)
         });
         if let Ok(found) = found {
             let mut found = found.items;

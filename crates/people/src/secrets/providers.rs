@@ -17,6 +17,8 @@ use vendetta_secrets::coded;
 
 /// How often a call waiting for its provider looks again.
 const LOOK: Duration = Duration::from_millis(200);
+/// How long a call waits for a provider that runs on demand to start.
+const STARTING: Duration = Duration::from_secs(10);
 /// A provider's answer at most, beyond its own `deadline_ms`.
 const DEADLINE: Duration = Duration::from_secs(60);
 
@@ -32,20 +34,42 @@ pub fn served() -> Vec<(String, String)> {
             Some((scheme.to_owned(), service["plugin"].as_str()?.to_owned()))
         })
         .collect();
+    // A password manager that runs on demand is one while it is down.
+    for (scheme, plugin) in vendetta_plugins::secrets_plugins() {
+        if !found.iter().any(|(served, _)| served == scheme) {
+            found.push((scheme.to_owned(), plugin.to_owned()));
+        }
+    }
     found.sort();
     found
 }
 
+/// Whether `scheme`'s provider runs on demand and is down now: what it said
+/// last stands until something asks it.
+pub fn asleep(scheme: &str) -> bool {
+    vendetta_plugins::secrets_plugin(scheme)
+        .is_some_and(|_| !vendetta_plugins::services::declares(&service_for(scheme), STATUS))
+}
+
 /// Calls `method` of `scheme`'s provider, waiting up to `wait` for one to
-/// declare it.
+/// declare it. One that runs on demand is asked for, unless the call is a
+/// background read (not `ask`), and is waited for while it starts.
 fn call<A: Serialize, R: DeserializeOwned>(
     scheme: &str,
     method: &str,
     args: &A,
     wait: Duration,
+    ask: bool,
     stop: &AtomicBool,
 ) -> Result<R> {
     let service = service_for(scheme);
+    let wait = match vendetta_plugins::secrets_plugin(scheme) {
+        Some(plugin) if ask => {
+            vendetta_plugins::demand(plugin);
+            wait.max(STARTING)
+        }
+        _ => wait,
+    };
     let until = Instant::now() + wait;
     while !vendetta_plugins::services::declares(&service, method) {
         if stop.load(Ordering::Acquire) {
@@ -96,21 +120,27 @@ pub(crate) fn provider_call(
     wait: Duration,
     stop: &AtomicBool,
 ) -> Result<Value> {
-    call(scheme, method, &args, wait, stop)
+    call(scheme, method, &args, wait, true, stop)
 }
 
-pub fn status(scheme: &str, stop: &AtomicBool) -> Result<ProviderStatus> {
+pub fn status(scheme: &str, ask: bool, stop: &AtomicBool) -> Result<ProviderStatus> {
     call(
         scheme,
         STATUS,
         &Value::Object(Default::default()),
         Duration::ZERO,
+        ask,
         stop,
     )
 }
 
-pub fn search(scheme: &str, args: &SearchArgs, stop: &AtomicBool) -> Result<SearchResult> {
-    call(scheme, SEARCH, args, Duration::ZERO, stop)
+pub fn search(
+    scheme: &str,
+    args: &SearchArgs,
+    ask: bool,
+    stop: &AtomicBool,
+) -> Result<SearchResult> {
+    call(scheme, SEARCH, args, Duration::ZERO, ask, stop)
 }
 
 pub fn describe(reference: &SecretRef, wait: Duration, stop: &AtomicBool) -> Result<Described> {
@@ -121,6 +151,7 @@ pub fn describe(reference: &SecretRef, wait: Duration, stop: &AtomicBool) -> Res
             reference: reference.clone(),
         },
         wait,
+        true,
         stop,
     )
 }
@@ -135,6 +166,7 @@ pub fn save(
         vendetta_protocol::secrets::SAVE,
         args,
         Duration::ZERO,
+        true,
         stop,
     )
 }
@@ -149,13 +181,14 @@ pub fn urls(
         vendetta_protocol::secrets::URLS,
         args,
         Duration::ZERO,
+        true,
         stop,
     )?;
     Ok(found.urls)
 }
 
 pub fn reveal(scheme: &str, args: &RevealArgs, stop: &AtomicBool) -> Result<Revealed> {
-    let revealed: Revealed = call(scheme, REVEAL, args, Duration::ZERO, stop)?;
+    let revealed: Revealed = call(scheme, REVEAL, args, Duration::ZERO, true, stop)?;
     if revealed.value.expose().len() > vendetta_protocol::secrets::MAX_VALUE {
         return Err(coded(ErrorCode::TooLarge, ""));
     }

@@ -64,6 +64,7 @@ project it applies in. They take the keys of a [project file's](project-file.md)
 `[agents]` and `[schedules]`:
 
 ```toml
+# vendetta-workflow.toml
 vendetta_workflow = 2
 name = "issue-flow"
 
@@ -179,6 +180,7 @@ A project's [`vendetta.toml`](project-file.md) can name workflows you installed,
 travel with the repository:
 
 ```toml
+# vendetta.toml
 workflows = ["careful-teams", "release"]
 ```
 

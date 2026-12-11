@@ -14,15 +14,21 @@ pub struct SessionSettings {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
+    /// What a launch names it by; unique among the profiles.
     #[serde(default)]
     pub name: String,
+    /// What it is for, shown where it is picked.
     #[serde(default)]
     pub description: String,
+    /// The harness its agents run on.
     pub provider: crate::ProviderId,
+    /// The skills its agents may use; the harness's own set when left out.
     #[serde(default)]
     pub skills: Option<Vec<String>>,
+    /// The tools its agents may use; the harness's own set when left out.
     #[serde(default)]
     pub tools: Option<Vec<String>>,
+    /// The model its agents run; the harness's default when left out.
     #[serde(default)]
     pub model: Option<String>,
 }

@@ -75,12 +75,17 @@ paths = ["**"]
 
 [[test]]
 run = "python3 tests/slot_folders.py"
-paths = ["tests/slot", "tests/fixtures/own_folders.py", "tests/run.py", "tests/slot_folders.py"]
-note = "tests/slot --integration: each check's own XDG folders, the desktop linked, a file left in the real runtime folder fails it."
+paths = ["tests/slot", "tests/fixtures/own_folders.py", "tests/fixtures/procs.py", "tests/fixtures/portable/**", "tests/run.py", "tests/slot_folders.py", "tests/portable_tools.py"]
+note = "tests/slot --integration: each check's own XDG folders, the desktop linked, a file left in the real runtime folder fails it; again without /proc and util-linux."
+
+[[test]]
+run = "python3 tests/portable_tools.py"
+paths = ["tests/slot", "tests/fixtures/reaper.py", "tests/fixtures/procs.py", "tests/fixtures/portable/**", "tests/portable_tools.py"]
+note = "macOS's paths forced on Linux: the flock stand-in, tests/slot without nproc/flock/systemd, the reaper through ps."
 
 [[test]]
 run = "python3 tests/warm_worktrees.py"
-paths = ["tests/slot", "tests/worktree", "tests/fixtures/rustc-wrapper", "tests/fixtures/seed_target.py", "tests/warm_worktrees.py"]
+paths = ["tests/slot", "tests/worktree", "tests/fixtures/rustc-wrapper", "tests/fixtures/seed_target.py", "tests/warm_worktrees.py", "tests/portable_tools.py"]
 note = "A new worktree's target/debug seeded from a warm one; our crates compile at one fixed path. Builds nothing."
 
 [[test]]
@@ -1613,6 +1618,12 @@ paths = ["plugins/personal-hub/**", "crates/scheduler/**", "crates/projects/src/
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/install_runtime.py"
+tier = "gate"
+paths = ["install.sh", "integrations/plugins.txt", "tests/install_runtime.py"]
+note = "install.sh's runtime programs on a stubbed PATH: installed through apt/dnf/pacman, or a stop naming each and its command."
+
+[[test]]
 run = "python3 tests/install_plugins.py"
 tier = "deploy"
 paths = ["install.sh", "integrations/plugins.txt", "integrations/binaries.txt", "tests/install_plugins.py", "scripts/release/**", "integrations/get.sh"]
@@ -1861,10 +1872,15 @@ paths = ["integrations/skills/**", "tests/references.py", "docs/configuration-ke
 note = "Fails when a generated reference or a skill's generated block is stale, or a skill names a command, flag, config key, or field that no longer exists: run python3 tests/references.py --write after regenerating commands.md."
 
 [[test]]
-run = "cargo test --locked -p vendetta --bin vendetta config_reference_is_current"
+run = "cargo test --locked -p vendetta --bin vendetta config_keys::"
 within = "tests/rust-tests"
-paths = ["crates/base/src/config.rs", "src/config_keys.rs", "src/**/*.rs", "crates/{base,agents,people,projects,coordinator}/src/**/*.rs", "crates/protocol/src/**/*.rs", "crates/provision/src/vm_settings.rs", "docs/configuration-keys.md", "crates/base/src/settings/mod.rs", "crates/base/src/lib.rs"]
-note = "Fails when docs/configuration-keys.md differs from the config types: UPDATE_SCHEMA=1 cargo test -p vendetta config_reference."
+paths = ["crates/base/src/config.rs", "crates/base/src/settings/**", "src/config_keys.rs", "src/**/*.rs", "crates/{base,agents,people,projects,coordinator}/src/**/*.rs", "crates/protocol/src/**/*.rs", "crates/plugins/src/**/*.rs", "crates/provision/src/vm_settings.rs", "docs/schema/config.schema.json", "docs/schema/coordinator.schema.json", "docs/*.md", "config.example.toml", "website/docs/src/content/docs/**"]
+note = "Fails when docs/schema/{config,coordinator}.schema.json differ from the config types, or a config example in docs/, the docs site, or config.example.toml is not read as the worker or coordinator reads it: python3 tests/config_docs.py --write, then fix the example."
+
+[[test]]
+run = "python3 tests/config_docs.py"
+paths = ["tests/config_docs.py", "docs/*.md", "docs/schema/config.schema.json", "docs/schema/coordinator.schema.json", "config.example.toml", "website/docs/src/content/docs/**", "website/docs/scripts/sync.ts", ".githooks/pre-commit"]
+note = "Fails when the configuration pages differ from the config schemas, or a page or config.example.toml names a key, default, or example the config types do not take: python3 tests/config_docs.py --write, then fix what it lists."
 
 [[test]]
 run = "python3 tests/perf/nightly.py --self-test"
@@ -2549,3 +2565,10 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 "web/e2e/shortcuts.spec.ts" = "#364"
 "python3 tests/agent_cli.py" = "#394"
 "python3 tests/sandboxes.py" = "#364"
+
+[[test]]
+run = "python3 tests/coordinator_shared_settings.py"
+tier = "deploy"
+paths = ["crates/base/src/settings/shared.rs", "crates/base/src/settings/edit.rs", "crates/base/src/settings/coordinator_file.rs", "crates/protocol/src/config.rs", "crates/coordinator/src/coordinator/settings.rs", "crates/coordinator/src/coordinator/serve.rs", "src/worker/shared_settings.rs", "src/worker/coordinator.rs", "src/worker/config_reload.rs", "src/worker/config_show.rs", "crates/base/src/link/wire.rs", "tests/coordinator_shared_settings.py"]
+before = ["itest"]
+note = "An owned coordinator and two owned workers: the untargeted [[shared]] reaches both workers' shared.toml and config show marks it coordinator; an os entry for Linux applies and one for macOS does not, a worker entry B alone; A's config.toml overrides a shared value; a key removed from coordinator.toml leaves both; with the coordinator down each keeps shared.toml; leaving deletes it."

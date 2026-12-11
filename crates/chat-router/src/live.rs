@@ -16,6 +16,11 @@ use serde_json::json;
 
 /// The soonest the overview is read again after agents change.
 const OVERVIEW_GAP: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// [`OVERVIEW_GAP`]; `VENDETTA_TEST_OVERVIEW_GAP_MS` in a test.
+fn overview_gap() -> std::time::Duration {
+    crate::timer("OVERVIEW_GAP", OVERVIEW_GAP)
+}
 /// The overview is read at least this often, changes or not.
 const OVERVIEW_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// Usage changes slowly: read at most this often, unless the harnesses in
@@ -427,7 +432,7 @@ impl Router {
         let due = match elapsed {
             None => true,
             Some(elapsed) => {
-                (self.live.overview_due && elapsed >= OVERVIEW_GAP) || elapsed >= OVERVIEW_EVERY
+                (self.live.overview_due && elapsed >= overview_gap()) || elapsed >= OVERVIEW_EVERY
             }
         };
         if !due {
@@ -459,7 +464,7 @@ impl Router {
                 && self
                     .live
                     .colors_read
-                    .is_some_and(|at| at.elapsed() >= OVERVIEW_GAP)
+                    .is_some_and(|at| at.elapsed() >= overview_gap())
         {
             self.live.colors_read = Some(std::time::Instant::now());
             if let Ok(listed) = self.call("project_colors", json!({})) {

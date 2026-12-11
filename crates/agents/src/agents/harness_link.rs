@@ -240,10 +240,15 @@ pub fn link(id: &str) -> Result<HarnessLink> {
         );
         return Ok(HarnessLink::Relayed(Through(Relay(id.to_owned()))));
     }
-    match super::harness_plugins::remote(id) {
+    let remote = || match super::harness_plugins::remote(id) {
         Some(remote) => Ok(HarnessLink::Remote(remote?)),
         None => bail!("Unknown harness: {id}"),
+    };
+    // A plugin that runs only while asked for starts now, if it was not running.
+    if super::harness_plugins::wake(id) {
+        return hold(STARTING, remote, || super::harness_plugins::starting(id));
     }
+    remote()
 }
 
 /// The harnesses a test process serves itself

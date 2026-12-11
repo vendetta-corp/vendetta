@@ -62,6 +62,7 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `unreadable_photo` | A photo that could not be read as an image. |
 | `no_images` | The agent takes no native photos. |
 | `sandbox_documents` | Documents for an agent in a project sandbox. |
+| `elsewhere_documents` | Documents for an agent whose worker's disk this router cannot write. |
 | `empty_quote` | A reply whose message has no text to quote. |
 | `sandbox_refused` | The worker refused it for a project sandbox. |
 | `preflight` | Reading what the input needs failed before anything was sent. |

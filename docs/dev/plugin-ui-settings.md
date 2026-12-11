@@ -40,9 +40,9 @@ here"; `default` shows nothing. An app that does not know a value shows nothing.
 
 On a joined worker its `actions` gain, beside the row's own:
 
-- **Override here**, `{action: "override_here", args: {key}}`, on a `coordinator` value:
+- **Override here**, icon `pin`, `{action: "override_here", args: {key}}`, on a `coordinator` value:
   copies it into config.toml, so this worker keeps it whatever the coordinator shares.
-- **Reset to shared**, `{action: "reset_to_shared", args: {key}}`, on a `here` value the
+- **Reset to shared**, icon `undo`, `{action: "reset_to_shared", args: {key}}`, on a `here` value the
   shared layer also has: removes this worker's own, so the shared value applies.
 
 `key` is the dotted config key (`plugins.ntfy.enabled`). They are ordinary row actions:

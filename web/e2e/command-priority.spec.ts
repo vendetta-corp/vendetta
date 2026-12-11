@@ -54,11 +54,12 @@ async function owner(page: Page, timers: Record<string, number> = {}, onDevice =
       destination = context.createMediaStreamDestination();
       return destination.stream;
     };
-    const w = window as unknown as { say: (text: string) => Promise<void>; heard: string[] };
+    const w = window as unknown as { say: (text: string) => Promise<void>; heard: string[]; hearing: () => boolean };
     w.heard = [];
+    // The line shows Listening before its recognizer starts; words said before that reach no one.
+    w.hearing = () => !!destination && !!buffer && (!onDevice || live.length > 0);
     w.say = async (text: string) => {
-      for (let i = 0; i < 50 && (!destination || !buffer || (onDevice && !live.length)); i++) await new Promise((resolve) => setTimeout(resolve, 50));
-      if (!destination || !buffer) throw new Error("no microphone yet");
+      if (!w.hearing()) throw new Error("nothing is listening yet");
       w.heard.push(text);
       const context = destination.context;
       const source = context.createBufferSource();
@@ -81,7 +82,10 @@ async function owner(page: Page, timers: Record<string, number> = {}, onDevice =
   }, { timers, onDevice });
 }
 
-const say = (page: Page, text: string) => page.evaluate((t) => (window as unknown as { say: (t: string) => Promise<void> }).say(t), text);
+async function say(page: Page, text: string) {
+  await expect.poll(() => page.evaluate(() => (window as unknown as { hearing: () => boolean }).hearing()), { timeout: 20_000 }).toBe(true);
+  await page.evaluate((t) => (window as unknown as { say: (t: string) => Promise<void> }).say(t), text);
+}
 const line = (page: Page) => page.getByRole("region", { name: "Command line" });
 const status = (page: Page) => line(page).getByRole("status");
 const card = (page: Page, title: string) => page.getByTestId("priority-card").filter({ hasText: title });

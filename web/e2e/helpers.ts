@@ -1,5 +1,5 @@
 // What the end-to-end specs split from app.spec.ts share: the mock's address, opening the app on fresh fixtures, and common locators.
-import { type Page, expect } from "@playwright/test";
+import { type Locator, type Page, expect } from "@playwright/test";
 
 // Every spec takes `test` from here: with E2E_IMPACT=1 it records what each test ran (e2e/impact.ts).
 import { test } from "./impact";
@@ -48,6 +48,16 @@ export async function settled(page: Page) {
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     await Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished));
   });
+}
+
+/**
+ * A page in `within` is shown and takes clicks. Until the page says how tall it is, its
+ * frame is see-through and lets clicks fall through to what is behind it, though the
+ * button inside looks clickable from the page's own document.
+ */
+export async function pageShown(within: Locator) {
+  await expect(within.locator("iframe")).toHaveCount(1);
+  await expect(within.locator(".page-frame__loading")).toHaveCount(0);
 }
 
 /** `count` of the page's animation frames go by: a finger's moves land one a frame, as a hand's do. */

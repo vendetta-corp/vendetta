@@ -601,11 +601,12 @@ fn decode(
         });
     }
     child::exit_with_parent(&mut command);
-    let mut child = OwnedChild(
-        command
-            .spawn()
-            .map_err(|_| anyhow!("Could not start bounded ffmpeg audio decoder"))?,
-    );
+    let mut child = OwnedChild(command.spawn().map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => {
+            FfmpegUnusable(vendetta_protocol::programs::Problem::Missing).into()
+        }
+        _ => anyhow!("Could not start bounded ffmpeg audio decoder"),
+    })?);
     let mut stdout = child
         .0
         .stdout
@@ -643,9 +644,40 @@ fn decode(
             decoded += chunk.len();
             Ok(ControlFlow::Continue(()))
         },
-    )?;
+    )
+    .map_err(|error| {
+        // One without the fd protocol refuses every input: say that, not that the audio is bad.
+        match vendetta_protocol::programs::problem("ffmpeg") {
+            Some(problem) => FfmpegUnusable(problem).into(),
+            None => error,
+        }
+    })?;
     finish_pcm(samples, decoded, keep, cut.is_some())
 }
+
+/// ffmpeg is missing here, or too old to read audio from memory: what every format
+/// but 16-bit mono WAV needs. Says which host, as `on` does with another name for it.
+#[derive(Debug)]
+pub struct FfmpegUnusable(pub vendetta_protocol::programs::Problem);
+
+impl FfmpegUnusable {
+    /// What a person reads, naming the host as HOST.
+    pub fn on(&self, host: &str) -> String {
+        format!(
+            "ffmpeg {} on {host}, so voice recordings cannot be read there. Install it there: {}",
+            self.0.says(),
+            vendetta_protocol::programs::install_hint("ffmpeg")
+        )
+    }
+}
+
+impl std::fmt::Display for FfmpegUnusable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.on(&vendetta_protocol::programs::host_name()))
+    }
+}
+
+impl std::error::Error for FfmpegUnusable {}
 
 /// What a decode kept (nothing when measuring), how many sample bytes it
 /// decoded, and whether it stopped short of the end.

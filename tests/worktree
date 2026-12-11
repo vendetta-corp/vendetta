@@ -19,5 +19,6 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 main=$(dirname "$(cd "$here" && git rev-parse --path-format=absolute --git-common-dir)")
 dest=${VENDETTA_WORKTREES:-$(dirname "$main")/vendetta-wt}/$name
 git -C "$main" worktree add -q -b "$name" "$dest" "$base"
-python3 "$here/tests/fixtures/seed_target.py" "$dest" "${from[@]}"
+# ${from[@]+...}: macOS's bash 3.2 calls an empty array unbound under set -u.
+python3 "$here/tests/fixtures/seed_target.py" "$dest" ${from[@]+"${from[@]}"}
 echo "$dest"

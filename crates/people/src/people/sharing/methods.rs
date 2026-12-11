@@ -364,6 +364,7 @@ pub(super) fn search(control: &dyn Handle, args: &Value) -> Result<Value> {
                 vaults: None,
                 limit,
             },
+            true,
             &std::sync::atomic::AtomicBool::new(false),
         );
         for item in found.map(|found| found.items).unwrap_or_default() {

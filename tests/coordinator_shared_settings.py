@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Shared settings, on owned processes only: an owned coordinator and two owned workers,
+A and B, each with its own folders and tmux server. The coordinator's untargeted
+[[shared]] reaches both workers' shared.toml and `config show` marks it `coordinator`;
+an `os` selector matching Linux applies and one naming macOS does not, as does a
+`worker` selector; A's own config.toml wins over a shared value; a key removed from
+coordinator.toml leaves both workers; with the coordinator down each keeps its
+shared.toml; leaving deletes it."""
+import contextlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+import coordinator as coordinated
+import owned_worker
+from fixtures import build, waiting
+
+BINARY = build.BIN / 'vendetta'
+
+SHARED = '''
+# The fleet's settings.
+[[shared]]
+settings.auto_delete.after = "3d"
+settings.notifications.include_title = true
+
+[[shared]]
+on = { os = "linux" }
+settings.schedules.keep_finished = 7
+
+[[shared]]
+on = { os = "macos" }
+settings.icons = "text"
+
+[[shared]]
+on = { worker = "b" }
+settings.harnesses.resume_after_limit = true
+'''
+
+
+def main():
+    assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
+    with tempfile.TemporaryDirectory(prefix='vt-ss-') as temporary, contextlib.ExitStack() as stack:
+        temp = Path(temporary)
+        base = {key: value for key, value in os.environ.items()
+                if not key.startswith(('TMUX', 'VENDETTA', 'ANTHROPIC', 'CLAUDE', 'OPENAI'))}
+
+        def environment(name):
+            env = {**base, 'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(temp / name / 's'),
+                   'XDG_CONFIG_HOME': str(temp / name / 'c'), 'XDG_DATA_HOME': str(temp / name / 'd'),
+                   'CLAUDE_CONFIG_DIR': str(temp / name / 'claude'),
+                   'PI_CODING_AGENT_DIR': str(temp / name / 'omp'),
+                   'VENDETTA_TEST_COORDINATOR_POLL_MS': '200'}
+            (temp / name / 'c/vendetta').mkdir(parents=True)
+            return env
+
+        coordinator_env = environment('coordinator')
+        port = waiting.free_port()
+        coordinator_config = temp / 'coordinator/c/vendetta/coordinator.toml'
+        coordinator_config.write_text(f'[coordinator]\nlisten = "127.0.0.1:{port}"\n' + SHARED)
+        checked = subprocess.run([str(BINARY), 'config', 'check'], env={**coordinator_env,
+                                 'VENDETTA_CONFIG': str(temp / 'coordinator/c/vendetta/config.toml')},
+                                 capture_output=True, text=True, timeout=60)
+        assert checked.returncode == 0, checked
+
+        log = open(temp / 'coordinator.log', 'ab')
+        coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=coordinator_env,
+                                       stdout=log, stderr=log)
+        stack.callback(lambda: coordinator.poll() is None and (coordinator.terminate(), coordinator.wait(timeout=30)))
+
+        def answers():
+            try:
+                coordinated.Coordinator(coordinator_env, 'shared-test').call('list_workers')
+                return True
+            except OSError:
+                return False
+        waiting.wait(answers, 'The coordinator did not start', 30)
+        url = f'http://127.0.0.1:{port}'
+
+        workers = {}
+        for name in ('a', 'b'):
+            env = environment(name)
+            (temp / name / 's/vendetta').mkdir(parents=True)
+            (temp / name / 's/vendetta').chmod(0o700)
+            socket = str(temp / name / 'tmux.sock')
+            config = temp / name / 'worker.toml'
+            config.write_text(owned_worker.tmux_table(socket))
+            env['VENDETTA_CONFIG'] = str(config)
+            tmux = ['tmux', '-S', socket]
+            subprocess.run([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'Work', 'sleep 900'],
+                           env=env, check=True)
+            stack.callback(lambda tmux=tmux, env=env: subprocess.run([*tmux, 'kill-server'], env=env,
+                                                                    capture_output=True))
+            stack.enter_context(owned_worker.worker(BINARY, socket, config, env, temp / f'{name}.log'))
+            workers[name] = dict(env=env, config=config, shared=temp / name / 'shared.toml',
+                                 control=owned_worker.Control(env, f'shared-{name}'))
+        for name in ('a', 'b'):
+            invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
+                                     capture_output=True, text=True, timeout=30)
+            joined = coordinated.cli(workers[name]['env'], workers[name]['config'], 'coordinator', 'join',
+                                     url, invited.stdout.strip(), '--name', name)
+            assert joined.returncode == 0, joined
+        a, b = workers['a'], workers['b']
+
+        def shared(worker):
+            try:
+                return worker['shared'].read_text()
+            except OSError:
+                return ''
+
+        def show(worker, key):
+            shown = subprocess.run([str(BINARY), '--config', str(worker['config']), 'config', 'show', key],
+                                   env=worker['env'], capture_output=True, text=True, timeout=30)
+            assert shown.returncode == 0, shown
+            return shown.stdout.strip()
+
+        for name in ('a', 'b'):
+            waiting.wait(lambda: 'after = "3d"' in shared(workers[name]),
+                         lambda: f'{name} has no shared.toml: {shared(workers[name])!r}', 30)
+        for worker in (a, b):
+            text = shared(worker)
+            assert text.startswith('#') and 'keep_finished = 7' in text and 'icons' not in text, text
+            assert show(worker, 'auto_delete.after') == 'auto_delete.after = "3d"  # coordinator', \
+                show(worker, 'auto_delete.after')
+            assert 'resume_after_limit' not in text or worker is b, text
+        assert 'resume_after_limit = true' in shared(b) and 'resume_after_limit' not in shared(a), \
+            (shared(a), shared(b))
+        assert '"auto"' in show(a, 'icons') and '# default' in show(a, 'icons'), show(a, 'icons')
+        print('PASS the untargeted entry reaches both workers, the Linux entry applies, the macOS one does not, '
+              'and a worker selector picks B alone')
+
+        # A's own value wins over the shared one, which stays in shared.toml.
+        a['config'].write_text(a['config'].read_text() + '\n[auto_delete]\nafter = "1h"\n')
+        waiting.wait(lambda: show(a, 'auto_delete.after') == 'auto_delete.after = "1h"  # this worker',
+                     lambda: show(a, 'auto_delete.after'), 30)
+        assert 'after = "3d"' in shared(a), shared(a)
+        assert show(b, 'auto_delete.after').endswith('# coordinator'), show(b, 'auto_delete.after')
+        print('PASS a worker\'s own config.toml overrides a shared value')
+
+        # A key removed from coordinator.toml leaves both workers.
+        before = coordinator_config.read_text()
+        coordinator_config.write_text(before.replace('settings.notifications.include_title = true\n', ''))
+        for name in ('a', 'b'):
+            waiting.wait(lambda: 'include_title' not in shared(workers[name]),
+                         lambda: f'{name} kept a removed key: {shared(workers[name])!r}', 30)
+            assert show(workers[name], 'notifications.include_title').endswith('# default'), \
+                show(workers[name], 'notifications.include_title')
+        print('PASS a key removed from coordinator.toml leaves both workers')
+
+        # The coordinator down: each worker keeps its shared.toml and its values.
+        kept = {name: shared(worker) for name, worker in workers.items()}
+        coordinator.terminate()
+        coordinator.wait(timeout=30)
+        waiting.wait(lambda: not answers(), 'The coordinator still answers', 30)
+        for name, worker in workers.items():
+            waiting.wait(lambda: worker['control'].call('coordinator_status').get('state') == 'unreachable',
+                         lambda: f'{name} did not notice the coordinator went', 30)
+            assert shared(worker) == kept[name], (name, shared(worker))
+            assert show(worker, 'schedules.keep_finished') == 'schedules.keep_finished = 7  # coordinator', \
+                show(worker, 'schedules.keep_finished')
+        print('PASS with the coordinator down each worker keeps its shared.toml')
+
+        # Leaving deletes it.
+        left = coordinated.cli(b['env'], b['config'], 'coordinator', 'leave')
+        assert left.returncode == 0, left
+        waiting.wait(lambda: not b['shared'].exists(), 'B kept shared.toml after leaving', 30)
+        assert show(b, 'schedules.keep_finished').endswith('# default'), show(b, 'schedules.keep_finished')
+        print('PASS leaving the coordinator deletes shared.toml')
+
+
+if __name__ == '__main__':
+    main()

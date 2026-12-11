@@ -37,10 +37,17 @@ fn offered(harness: &Harness, provider: &str) -> Vec<vendetta_harness::wire::Off
             .collect();
     }
     let key = (provider.to_owned(), harness.environment.clone());
+    // A plugin that runs only while asked for is asked for, not waited on:
+    // what it offered last, if anything, until it runs.
+    let waiting = !crate::agents::harness_plugins::running(provider)
+        && crate::agents::harness_plugins::wake(provider);
     if let Some((asked, models)) = OFFERED.lock().unwrap().get(&key)
-        && asked.elapsed() < MODELS_KEPT
+        && (waiting || asked.elapsed() < MODELS_KEPT)
     {
         return models.clone();
+    }
+    if waiting {
+        return Vec::new();
     }
     let Ok(models) =
         harness_link::link(provider).and_then(|link| link.get().models(&harness.environment))

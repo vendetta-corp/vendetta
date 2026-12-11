@@ -39,9 +39,17 @@ set -u
 # run uncapped); micro VMs' units take VENDETTA_TEST_SLICE; units a check starts with systemd-run
 # name --slice; a libvirt session daemon a check starts stays in its scope, its VMs with it, and
 # `virsh` there moves a VM that one already running elsewhere starts into the slice.
+#
+# Elsewhere (macOS: no systemd, /proc, cgroups or util-linux) it runs bare: flock is
+# tests/fixtures/portable/flock, and a new integration test waits on the load average instead of
+# the slice's CPU pressure. VENDETTA_PORTABLE=1 takes those paths on Linux too, to test them.
+portable=${VENDETTA_PORTABLE:-0}
+[ -d /proc/self ] || portable=1
 # The host's cores, counted outside the slice, where nproc already reads its quota.
-export VENDETTA_CORES=${VENDETTA_CORES:-$(nproc)}
-if [ -z "${VENDETTA_IN_SLICE:-}" ] && [ "${VENDETTA_SLICE:-1}" != 0 ] && command -v systemd-run >/dev/null \
+[ -n "${VENDETTA_CORES:-}" ] || VENDETTA_CORES=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null \
+  || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+export VENDETTA_CORES
+if [ -z "${VENDETTA_IN_SLICE:-}" ] && [ "${VENDETTA_SLICE:-1}" != 0 ] && [ "$portable" != 1 ] && command -v systemd-run >/dev/null \
   && systemctl --user show-environment >/dev/null 2>&1; then
   unit=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/vendetta_tests.slice
   want="[Slice]
@@ -68,6 +76,7 @@ fi
 export VENDETTA_IN_SLICE=1 VENDETTA_TEST_SLICE=vendetta_tests.slice
 shim=$(cd "$(dirname "$0")" && pwd)/fixtures/slice
 case ":$PATH:" in *":$shim:"*) ;; *) export PATH=$shim:$PATH ;; esac
+command -v flock >/dev/null || export PATH=$(cd "$(dirname "$0")" && pwd)/fixtures/portable:$PATH
 # A build takes a quarter of the cores and a Rust test run half, so two builds fit the slice's
 # half of the host without a queue of runnable threads.
 quarter=$(( VENDETTA_CORES / 4 > 0 ? VENDETTA_CORES / 4 : 1 ))
@@ -97,7 +106,7 @@ ExecStart=$sc
 ExecStartPost=/bin/bash -c 'for i in {1..100}; do (: </dev/tcp/127.0.0.1/4226) 2>/dev/null && exit 0; sleep 0.1; done; exit 1'
 Restart=on-failure
 RestartSec=10"
-  if [ -n "$sc" ] && [ "${VENDETTA_SLICE:-1}" != 0 ] && [ -z "${SCCACHE_SERVER_PORT:-}" ] \
+  if [ -n "$sc" ] && [ "${VENDETTA_SLICE:-1}" != 0 ] && [ "$portable" != 1 ] && [ -z "${SCCACHE_SERVER_PORT:-}" ] \
     && systemctl --user show-environment >/dev/null 2>&1; then
     if [ "$(cat "$sunit" 2>/dev/null)" != "$swant" ]; then
       mkdir -p "${sunit%/*}" && printf '%s\n' "$swant" > "$sunit" && systemctl --user daemon-reload
@@ -171,16 +180,17 @@ if [ "${1:-}" = "--integration" ]; then
     # One iOS check at a time per checkout: its build, device data, and results share the
     # checkout's target/ios-linux (or LINUX_CHECK_OUT).
     top=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
-    exec 7>"$dir/ios-checkout-$(printf %s "${LINUX_CHECK_OUT:-$top}" | md5sum | cut -c1-16)"
+    key=$(printf %s "${LINUX_CHECK_OUT:-$top}" | { md5sum 2>/dev/null || md5 -q; } | cut -c1-16)
+    exec 7>"$dir/ios-checkout-$key"
     flock 7
     # Every holder takes `ios` shared, so a tests/slot from before slots (exclusive on `ios`)
     # never runs beside one; while one of those waits for it, new checks let it go first.
     ios=$dir/ios
     : >>"$ios"
-    ino=$(stat -c %i "$ios")
+    ino=$(stat -c %i "$ios" 2>/dev/null || stat -f %i "$ios")
     exec 6<"$ios"
     # By inode alone: on btrfs /proc/locks names another device than stat does.
-    while grep -Eq -- "-> FLOCK +ADVISORY +WRITE +[0-9]+ [0-9a-f]+:[0-9a-f]+:$ino " /proc/locks \
+    while { [ -r /proc/locks ] && grep -Eq -- "-> FLOCK +ADVISORY +WRITE +[0-9]+ [0-9a-f]+:[0-9a-f]+:$ino " /proc/locks; } \
       || ! flock -n -s 6; do sleep 3; done
     n=${VENDETTA_IOS_SLOTS:-3}
     while :; do
@@ -209,15 +219,27 @@ if [ "${1:-}" = "--integration" ]; then
   # slice's CPU pressure (share of the last 10 s some task in it waited for a CPU) is above
   # VENDETTA_MAX_CPU_PRESSURE percent. Not the load average: the slice's throttled threads
   # count toward it, so it reads high while tests run fine under the slice's quota.
-  cg=$(sed -n 's/^0:://p' /proc/self/cgroup)
-  pressure=/sys/fs/cgroup${cg%/*}/cpu.pressure
-  [ -r "$pressure" ] || pressure=/proc/pressure/cpu
-  max=${VENDETTA_MAX_CPU_PRESSURE:-30}
-  for _ in $(seq 60); do
-    some=$(sed -n 's/^some avg10=\([0-9]*\).*/\1/p' "$pressure")
-    [ "${some:-0}" -lt "$max" ] && break
-    sleep 2
-  done
+  # Without the slice (macOS), it waits while the 1-minute load average is over
+  # VENDETTA_MAX_LOAD (the core count).
+  if [ "$portable" != 1 ]; then
+    cg=$(sed -n 's/^0:://p' /proc/self/cgroup)
+    pressure=/sys/fs/cgroup${cg%/*}/cpu.pressure
+    [ -r "$pressure" ] || pressure=/proc/pressure/cpu
+    max=${VENDETTA_MAX_CPU_PRESSURE:-30}
+    for _ in $(seq 60); do
+      some=$(sed -n 's/^some avg10=\([0-9]*\).*/\1/p' "$pressure")
+      [ "${some:-0}" -lt "$max" ] && break
+      sleep 2
+    done
+  else
+    max=${VENDETTA_MAX_LOAD:-$VENDETTA_CORES}
+    for _ in $(seq 60); do
+      load=$({ cut -d' ' -f1 /proc/loadavg || sysctl -n vm.loadavg | tr -d '{' | awk '{print $1}'; } 2>/dev/null)
+      [ "${load%%.*}" -lt "$max" ] 2>/dev/null && break
+      [ -n "$load" ] || break
+      sleep 2
+    done
+  fi
   exec 9>"$dir/integration"
   flock -s 9
   while :; do
@@ -241,8 +263,15 @@ top=$(git rev-parse --show-toplevel 2>/dev/null) || top=
 if [ -n "$top" ] && [ ! -e "$top/target/debug" ] && [ -f "$top/tests/fixtures/seed_target.py" ]; then
   python3 "$top/tests/fixtures/seed_target.py" "$top" >&2
 fi
-[ -n "$top" ] && [ -d "$top/target/debug" ] && [ -x "$top/tests/fixtures/rustc-wrapper" ] \
-  && : > "$top/target/debug/.fixed-root"
+# The mark that its crates compiled at the fixed path, as the wrapper does with bwrap only: without,
+# they compile in place and a copy's incremental caches would not carry over.
+if [ -n "$top" ] && [ -d "$top/target/debug" ]; then
+  if [ -x "$top/tests/fixtures/rustc-wrapper" ] && [ "$VENDETTA_FIXED_ROOT" != 0 ] && command -v bwrap >/dev/null; then
+    : > "$top/target/debug/.fixed-root"
+  else
+    rm -f "$top/target/debug/.fixed-root"
+  fi
+fi
 while :; do
   for i in $(seq 1 "$n"); do
     flock -n -E 200 "$dir/$pool$i" "$@"; rc=$?
