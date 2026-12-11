@@ -1723,6 +1723,20 @@ fn create(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<
             unwrap_key(&name, member.as_str().unwrap_or_default())?;
         }
     }
+    // Placement rules, also for a check: with the harness it names, else
+    // the one a running sandbox would take; a stopped one's is known once
+    // it starts, checked again below.
+    let login: Option<vendetta_protocol::rpc::launch::LoginPick> =
+        serde_json::from_value(args["login"].clone()).ok();
+    let known = match args["provider"].as_str() {
+        Some(provider) => Some(provider.to_owned()),
+        None => vendetta_agents::agents::harnesses::default_provider()
+            .ok()
+            .and_then(|default| link.sandbox_provider(&default.to_string())),
+    };
+    if let Some(provider) = &known {
+        crate::people::above::above().check_start(&name, provider, login.clone())?;
+    }
     if args["check_only"] == true {
         return Ok(Some(json!({"checked": true, "sandbox": name})));
     }
@@ -1742,9 +1756,9 @@ fn create(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<
         link.providers().iter().any(|known| known == provider),
         "sandbox_unsupported: the sandbox's image has no {provider}"
     );
-    // Placement rules, before anything starts there.
-    let login = serde_json::from_value(args["login"].clone()).ok();
-    crate::people::above::above().check_start(&name, provider, login)?;
+    if known.is_none() {
+        crate::people::above::above().check_start(&name, provider, login)?;
+    }
     let mut forwarded = args.clone();
     // A host agent's agent joins its team here, muted, with its team's model
     // and effort, as one it starts on the host does: the host relays its turns.

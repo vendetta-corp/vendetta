@@ -30,10 +30,15 @@ fn os(name: &str) -> Os {
 /// The facts of place `name` (`host` or empty, a sandbox of this worker's,
 /// `WORKER`, `WORKER/SANDBOX`); none for one this worker cannot tell.
 pub fn place(name: &str) -> Option<Place> {
+    locate(name).map(|(place, _)| place)
+}
+
+/// [`place`], and the sandbox's name when it is one of this worker's.
+fn locate(name: &str) -> Option<(Place, Option<String>)> {
     let name = if name.is_empty() { HOST } else { name };
     let me = own_worker();
     if name == HOST {
-        return Some(Place {
+        let place = Place {
             name: me.clone(),
             worker: me,
             os: os(std::env::consts::OS),
@@ -41,7 +46,8 @@ pub fn place(name: &str) -> Option<Place> {
                 .map(|config| config.worker.tags)
                 .unwrap_or_default(),
             kind: Kind::Host,
-        });
+        };
+        return Some((place, None));
     }
     let fleet = crate::projects::registry::fleet_places();
     let (head, rest) = crate::places::split(name);
@@ -53,21 +59,22 @@ pub fn place(name: &str) -> Option<Place> {
         // `NAME` or this worker's own `ME/NAME`: one of its sandboxes.
         let sandbox = if head == me { rest } else { name };
         if sandbox == HOST {
-            return place(HOST);
+            return locate(HOST);
         }
         let found = vendetta_people::people::sandboxes::project_file::places()
             .into_iter()
             .find(|place| place.name == sandbox);
-        return Some(Place {
+        let place = Place {
             name: crate::places::join(&me, sandbox),
             worker: me,
             os: found.as_ref().map_or(Os::Linux, |found| os(&found.os)),
             tags: found.map(|found| found.tags).unwrap_or_default(),
             kind: Kind::Sandbox,
-        });
+        };
+        return Some((place, Some(sandbox.to_owned())));
     }
     let known = fleet.iter().find(|place| place.place == name);
-    Some(Place {
+    let place = Place {
         name: name.to_owned(),
         worker: head.to_owned(),
         os: known.map_or(Os::Linux, |known| os(&known.os)),
@@ -77,7 +84,8 @@ pub fn place(name: &str) -> Option<Place> {
         } else {
             Kind::Sandbox
         },
-    })
+    };
+    Some((place, None))
 }
 
 /// What `provider` can start with here: its defaults and every login a
@@ -101,18 +109,61 @@ pub fn choices(provider: &str) -> Choices {
     }
 }
 
+/// What `provider` starts with in this worker's sandbox `sandbox`: each
+/// login it uses from the source Sharing grants that sandbox (its Claude
+/// login's source while it gets the admin's, Codex's and Google's the
+/// coordinator's where granted), none of them choosable; it starts on the
+/// first it uses.
+fn sandbox_choices(sandbox: &str, provider: &str) -> Choices {
+    use vendetta_protocol::LoginProvider;
+    let target = vendetta_people::claude_proxy::current_targets()
+        .ok()
+        .into_iter()
+        .flatten()
+        .find(|target| target.instance.is_none() && target.sandbox.as_deref() == Some(sandbox));
+    let granted = |yes: bool| if yes { Login::Coordinator } else { Login::Own };
+    let source = |login: LoginProvider| match (&target, login) {
+        (Some(target), LoginProvider::Claude) if target.claude => target.login,
+        (Some(target), LoginProvider::Codex) => granted(target.codex),
+        (Some(target), LoginProvider::Google) => granted(target.agy),
+        _ => Login::Own,
+    };
+    let uses = logins::uses(provider);
+    let chosen: vendetta_base::logins::Logins =
+        uses.iter().map(|login| (*login, source(*login))).collect();
+    Choices {
+        offered: chosen
+            .iter()
+            .map(|(login, source)| (*login, *source))
+            .collect(),
+        defaults: Start {
+            logins: chosen,
+            pick: uses.first().copied(),
+        },
+    }
+}
+
+/// What `provider` can start with on a place: a sandbox of this worker's
+/// takes what its Sharing grants, every other place this worker's logins.
+fn choices_at(sandbox: Option<&str>, provider: &str) -> Choices {
+    match sandbox {
+        Some(sandbox) => sandbox_choices(sandbox, provider),
+        None => choices(provider),
+    }
+}
+
 /// What rules say of `provider` on place `name`; none without rules.
 pub fn verdict(name: &str, provider: &str) -> Option<Verdict> {
     let active = rules::active();
     if active.rules.is_empty() {
         return None;
     }
-    let place = place(name)?;
+    let (place, sandbox) = locate(name)?;
     Some(rules::verdict(
         active.rules(),
         &place,
         provider,
-        &choices(provider),
+        &choices_at(sandbox.as_deref(), provider),
     ))
 }
 
@@ -132,16 +183,40 @@ fn taken(start: Start) -> Taken {
 /// names, checked and never swapped; else its default, or where rules deny
 /// that, the first allowed. Refused `harness_denied`/`login_denied`.
 pub fn resolve(name: &str, provider: &str, requested: Option<LoginPick>) -> anyhow::Result<Taken> {
-    let resolved = logins::resolve(provider, requested)?;
+    let Some((place, sandbox)) = locate(name) else {
+        return logins::resolve(provider, requested);
+    };
+    let choices = choices_at(sandbox.as_deref(), provider);
+    // On this worker: its logins, as a create takes them. In one of its
+    // sandboxes: what Sharing grants it, the pick's provider named.
+    let resolved = match &sandbox {
+        None => logins::resolve(provider, requested)?,
+        Some(_) => {
+            let mut start = choices.defaults.clone();
+            if let Some(asked) = requested {
+                let uses = logins::uses(provider);
+                anyhow::ensure!(
+                    uses.contains(&asked.provider),
+                    "{provider} runs on no {} login{}",
+                    asked.provider.name(),
+                    vendetta_base::logins::used(&uses)
+                );
+                start.pick = Some(asked.provider);
+                if let Some(source) = asked.source.map(logins::from_wire) {
+                    anyhow::ensure!(
+                        start.logins.get(&asked.provider) == Some(&source),
+                        "login_sandbox: a sandbox's agents take the logins its Sharing grants"
+                    );
+                }
+            }
+            taken(start)
+        }
+    };
     let active = rules::active();
     if active.rules.is_empty() {
         return Ok(resolved);
     }
-    let Some(place) = place(name) else {
-        return Ok(resolved);
-    };
-    let choices = choices(provider);
-    if requested.is_some() {
+    if requested.is_some() || sandbox.is_some() {
         let start = Start {
             logins: resolved.logins.clone(),
             pick: resolved.login,
@@ -161,14 +236,19 @@ pub fn check(name: &str, provider: &str, taken: &Taken) -> anyhow::Result<()> {
     if active.rules.is_empty() {
         return Ok(());
     }
-    let Some(place) = place(name) else {
+    let Some((place, sandbox)) = locate(name) else {
         return Ok(());
     };
-    let start = Start {
-        logins: taken.logins.clone(),
-        pick: taken.login,
+    let choices = choices_at(sandbox.as_deref(), provider);
+    // A sandbox's resume takes what Sharing grants it now.
+    let start = match sandbox {
+        Some(_) => choices.defaults.clone(),
+        None => Start {
+            logins: taken.logins.clone(),
+            pick: taken.login,
+        },
     };
-    rules::check(active.rules(), &place, provider, &choices(provider), &start).map_err(refusal)
+    rules::check(active.rules(), &place, provider, &choices, &start).map_err(refusal)
 }
 
 fn refusal(refusal: Refusal) -> anyhow::Error {
@@ -194,12 +274,12 @@ pub fn options<'a>(
         return out;
     }
     for name in places {
-        let Some(place) = place(name) else {
+        let Some((place, sandbox)) = locate(name) else {
             continue;
         };
         let mut there = BTreeMap::new();
         for provider in providers.clone() {
-            let choices = choices(provider);
+            let choices = choices_at(sandbox.as_deref(), provider);
             let found = rules::verdict(active.rules(), &place, provider, &choices);
             if !found.restricts() {
                 continue;
