@@ -431,6 +431,14 @@ impl Registry {
         }
         // The core's keys [`SHARED`] admits for every plugin take a fixed kind;
         // the install still checks a commit's 40 hex digits.
+        // Shared as a table (`secret_approvals.x = …`) is no value of its kind either.
+        if let ["plugins", _, core, _, ..] = parts.as_slice()
+            && matches!(*core, "enabled" | "secret_approvals" | "source" | "commit")
+        {
+            return Some(format!(
+                "{key}: plugins' {core} takes one value, not a table"
+            ));
+        }
         if let ["plugins", _, core] = parts.as_slice()
             && let Some(kind) = match *core {
                 "enabled" | "secret_approvals" => Some(Kind::Bool),
@@ -831,6 +839,14 @@ mod tests {
                             .refusal(&path(&key(leaf)), &value)
                             .is_some_and(|why| why.contains("takes")),
                         "{leaf} = {value}"
+                    );
+                }
+                for leaf in ["enabled.x", "secret_approvals.x", "source.a.b", "commit.x"] {
+                    assert!(
+                        registry
+                            .refusal(&path(&key(leaf)), &true.into())
+                            .is_some_and(|why| why.contains("not a table")),
+                        "{leaf}"
                     );
                 }
             }
