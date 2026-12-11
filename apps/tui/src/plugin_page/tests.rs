@@ -1837,3 +1837,57 @@ fn a_settings_row_says_where_its_value_comes_from_and_offers_its_actions() {
         Some(Act::Follow(On::Action, "own".into(), Some(0)))
     );
 }
+
+/// Settings → Plugins on a joined worker, as the worker builds it (the apps'
+/// fixture, `src/plugins/install/page.rs`): the fleet's installs with each
+/// worker's state and their Install ask, this worker's Waiting for you and
+/// Failed with Retry, and installed plugins' sources.
+#[test]
+fn the_plugins_page_draws_fleet_installs_waits_and_sources() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../web/mock/fixtures/plugins-page.json"
+    ))
+    .unwrap();
+    let page = Page {
+        rev: 1,
+        title: fixture["title"].as_str().unwrap().into(),
+        root: fixture["root"].as_str().unwrap().into(),
+        nodes: serde_json::from_value(fixture["nodes"].clone()).unwrap(),
+    };
+    let mut view = View::new(page, Filter::default());
+    let shown = screen(&view, 120, 80);
+    let line = |text: &str| -> String {
+        shown
+            .lines()
+            .filter(|line| line.contains(text))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert!(shown.contains("For all your workers"), "{shown}");
+    assert!(
+        shown.contains("a: installs it · b: installs it · mac: can't: no macOS build"),
+        "{shown}"
+    );
+    assert!(shown.contains("a: installed · b: installing"), "{shown}");
+    assert!(shown.contains("mac: no macOS build"), "{shown}");
+    assert!(line("[Retry]").contains("Failed"), "{shown}");
+    assert!(
+        line("notes").contains("From coordinator") && shown.contains("[Override here]"),
+        "{shown}"
+    );
+    assert!(
+        line("pager").contains("Set here") && shown.contains("[Reset to shared]"),
+        "{shown}"
+    );
+    // The fleet's Install asks for every worker before it confirms.
+    let Some(Act::Ask(key, Some(0), ask)) = view.action_act("fleet:4", 0) else {
+        panic!("Install asks first");
+    };
+    assert_eq!(key, "fleet:4");
+    assert_eq!(ask.title, "Install alert-log on a, b, and mac?");
+    // Retry runs at once.
+    assert_eq!(
+        view.action_act("want:radio", 0),
+        Some(Act::Follow(On::Action, "want:radio".into(), Some(0)))
+    );
+}

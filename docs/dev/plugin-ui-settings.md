@@ -49,7 +49,9 @@ On a joined worker its `actions` gain, beside the row's own:
   shared layer also has: removes this worker's own, so the shared value applies.
 
 `key` is the dotted config key (`plugins.ntfy.enabled`). They are ordinary row actions:
-an app draws them as it draws any.
+an app draws them as it draws any. Neither starts or stops a plugin: when moving a
+plugin's key makes or removes its table in config.toml, `enabled` is written with the state
+it had (`keeping_plugins`).
 
 Flipping the switch on a worker writes that worker's config.toml whatever the source: a
 shared value becomes this worker's own (`here`). Workers never change the shared layer.
@@ -89,7 +91,11 @@ on that this worker lacks (`want:NAME`): fetching, Waiting for you with Install,
 or failed with Retry. On a joined worker, "For all your workers" (`fleet:ID`): each fleet
 install not yet everywhere, its targets and what each will do, and while unconfirmed its
 Install for every worker, which only the coordinator's own app records; its status, and the
-refusal anywhere else, is "Confirm it in the app paired with your coordinator."
+refusal anywhere else, is "Confirm it in the app paired with your coordinator." The apps' mocks serve the page the
+Rust builds (`web/mock/fixtures/plugins-page.json` and iOS's `MockPluginsPage.swift`,
+`UPDATE_FIXTURES=1`): `web/src/ui/plugins-settings.test.tsx`, VendettaTests'
+`testThePluginsPageDrawsFleetInstallsWaitsAndSources`, `ios/scripts/isim-plugins.sh`, and the
+chooser's `the_plugins_page_draws_fleet_installs_waits_and_sources`.
 
 Workflows (`workflows`, advanced mode, `workflows::page`): what waits for the owner
 first, a section per review with its whole text (or an update's changes) in `mono` text
