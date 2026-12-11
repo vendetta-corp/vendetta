@@ -6,8 +6,10 @@
 // E2E_IMPACT=1 records what each test ran and folds it into e2e/impact.jsonl (scripts/impact.ts).
 // The run stops, failing, after VENDETTA_TEST_E2E_MS (90 minutes). Each failed test's folder
 // (error context, trace) is copied to test-results-failed/TIME/, so a rerun keeps it.
+// `--failed` runs once, unsharded, only the tests that failed in the last run (each shard's
+// .last-run.json), or the whole suite when it names none: Deploy's rerun of a failed round.
 import { spawn, type ChildProcess } from "node:child_process";
-import { cpSync, existsSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -43,8 +45,31 @@ setTimeout(() => {
   stop(1);
 }, limit).unref();
 
-const args = process.argv.slice(2);
-const shards = args.some((arg) => arg.startsWith("--shard")) ? 1 : Math.max(1, Number(process.env.E2E_SHARDS) || 4);
+const args = process.argv.slice(2).filter((arg) => arg !== "--failed");
+// The last run's failed tests, from the results folders it wrote (each shard's, or the unsharded
+// one; those written within an hour of the newest), into the unsharded one's .last-run.json,
+// which Playwright's --last-failed reads.
+const lastFailed = (): string[] => {
+  const folders = ["test-results", ...(existsSync("test-results") ? readdirSync("test-results").filter((name) => name.startsWith("shard-")).map((name) => join("test-results", name)) : [])];
+  const runs = folders.flatMap((dir) => {
+    try {
+      const file = join(dir, ".last-run.json");
+      return [{ at: statSync(file).mtimeMs, failed: (JSON.parse(readFileSync(file, "utf8")).failedTests ?? []) as string[] }];
+    } catch {
+      return [];
+    }
+  });
+  const newest = Math.max(0, ...runs.map((run) => run.at));
+  return [...new Set(runs.filter((run) => run.at > newest - 3_600_000).flatMap((run) => run.failed))];
+};
+const failedOnly = process.argv.includes("--failed") ? lastFailed() : [];
+if (failedOnly.length) {
+  mkdirSync("test-results", { recursive: true });
+  writeFileSync(join("test-results", ".last-run.json"), JSON.stringify({ status: "failed", failedTests: failedOnly }));
+  args.push("--last-failed");
+  console.log(`e2e: running the ${failedOnly.length} test(s) that failed last time`);
+}
+const shards = failedOnly.length || args.some((arg) => arg.startsWith("--shard")) ? 1 : Math.max(1, Number(process.env.E2E_SHARDS) || 4);
 const port = (name: string, fallback: number) => Number(process.env[name]) || fallback;
 const ports = { E2E_MOCK_PORT: port("E2E_MOCK_PORT", 8798), E2E_WEB_PORT: port("E2E_WEB_PORT", 5181), E2E_WEBKIT_PORT: port("E2E_WEBKIT_PORT", 8796) };
 

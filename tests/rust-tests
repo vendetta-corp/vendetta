@@ -23,6 +23,14 @@ if [ "${1:-}" = --gate ]; then
   gate=1
   export NEXTEST_PROFILE=gate
 fi
+# --failed: only the tests that failed in the last whole run (Deploy's rerun of a failed round);
+# the whole run again when its report names none (a build error).
+if [ "${1:-}" = --failed ]; then
+  shift
+  if filter=$(python3 "$(dirname "$0")/fixtures/gate_budget.py" --failed whole); then
+    exec cargo nextest run --workspace --locked --no-fail-fast --profile default -E "$filter" "$@"
+  fi
+fi
 scope=--workspace
 for arg in "$@"; do
   case $arg in -p|--package|-p*|--package=*) scope= ;; esac

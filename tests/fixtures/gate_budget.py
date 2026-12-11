@@ -54,6 +54,12 @@ def times(path):
     return found
 
 
+def failed(path):
+    """{(binary id, test)} of the tests that failed in a nextest JUnit report."""
+    return {(case.get('classname'), case.get('name')) for case in ElementTree.parse(path).getroot().iter('testcase')
+            if case.find('failure') is not None or case.find('error') is not None}
+
+
 def term(binary, test):
     """The test's line in .config/nextest.toml's gate filter."""
     return f'(binary_id(={binary}) & test(={test}))'
@@ -118,7 +124,17 @@ def main():
     parser.add_argument('--report', help='the gate run\'s JUnit report (default: the gate profile\'s)')
     parser.add_argument('--since', type=float, default=0, help='when the gate run started: an older report is not its')
     parser.add_argument('--code', type=int, default=0, help='the gate run\'s nextest exit code')
+    parser.add_argument('--failed', metavar='PROFILE',
+                        help='print the filter of the tests that failed in PROFILE\'s last report; exit 1 if none')
     args = parser.parse_args()
+    if args.failed:
+        try:
+            tests = failed(junit(args.failed))
+        except (OSError, ElementTree.ParseError):
+            tests = set()
+        if tests:
+            print(' | '.join(term(binary, test) for binary, test in sorted(tests)))
+        return 0 if tests else 1
     report = Path(args.report) if args.report else junit('gate')
     try:
         if report.stat().st_mtime < args.since:

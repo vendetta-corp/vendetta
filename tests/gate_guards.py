@@ -126,6 +126,7 @@ def budget_cases():
                           '<testcase name="broke" classname="bin-a" time="9"><failure/></testcase>'
                           '</testsuite></testsuites>')
         check('the JUnit report gives passing tests their times', gate_budget.times(report) == {a: 3.1})
+        check('and the failed ones, for a rerun of those alone', gate_budget.failed(report) == {('bin-a', 'broke')})
         script = [sys.executable, str(ROOT / 'tests/fixtures/gate_budget.py'), '--report']
         later = ['--since', str(report.stat().st_mtime + 5)]
         done = subprocess.run([*script, str(report), *later, '--code', '100'], capture_output=True, text=True)

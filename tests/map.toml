@@ -7,7 +7,8 @@
 # names [before] commands it needs first; `needs` is what the host must have; `note`
 # is how to run it; `within = "RUN"` skips it when the entry RUN, which checks all it does, is
 # selected too; `exclusive = true` runs it alone, `exclusive = "NAME"` one at a time among checks naming NAME (tests/slot says why); `timeout = SECONDS`
-# stops it as failed past that (by default three times its usual time, at least 30 minutes); `dirs = "real"`
+# stops it as failed past that (by default three times its usual time, at least 30 minutes); `rerun` is
+# what Deploy runs again alone when it fails: its failed tests, not the whole suite; `dirs = "real"`
 # keeps the real XDG folders, for a check that runs rootless Podman (every other gets its own). A test with no
 # paths is run by hand. `test_code = true` also takes Rust test-only files. Each Validation paragraph in the area files says the same in prose.
 # `tier` is when it runs: "gate" (the default) for every change that needs it, light checks only
@@ -106,6 +107,7 @@ paths = ["**/*.rs"]
 [[test]]
 run = "tests/rust-tests"
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock", "fixtures/**", ".config/nextest.toml"]
+rerun = "tests/rust-tests --failed"
 note = "In the gate, only the packages holding a changed file and their direct dependents (run.py's narrow_rust); a fixture folder, the packages naming it; Cargo.lock or the workspace manifest, none (clippy checks the workspace). Deploy runs the whole workspace."
 
 [[test]]
@@ -737,6 +739,7 @@ budget = 120  # grows with the changed files; ~12 s an app-rendering test
 [[test]]
 run = "cd web && bun run e2e"
 tier = "deploy"
+rerun = "cd web && bun run e2e --failed"
 paths = ["web/**", "crates/kit/**", "crates/app-wire/**"]
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 before = ["web"]
@@ -756,8 +759,8 @@ needs = "Chrome, and Podman or Docker for WebKit"
 note = "The web e2e's core specs, on Chrome and WebKit."
 
 [[test]]
-run = "cd web && bun test scripts/impact.test.ts"
-paths = ["web/scripts/impact*.ts"]
+run = "cd web && bun test scripts/impact.test.ts scripts/e2e.test.ts"
+paths = ["web/scripts/impact*.ts", "web/scripts/e2e*.ts"]
 before = ["web"]
 
 [[test]]

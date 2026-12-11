@@ -44,7 +44,8 @@ entry with `exclusive = true` alone; one whose `exclusive = "NAME"` another of i
 waits for it here, leaving its place to one that can run), the longest expected first by the timings file; the
 cargo checks wait for every build. A test's output prints when it ends. It goes on past
 failures, and stops a check running past its time limit (its entry's `timeout = SECONDS`, else three
-times its usual time and at least 30 minutes), which fails; then it runs each failed check once more, alone: one that passes is reported as a flake
+times its usual time and at least 30 minutes), which fails; then it runs each failed check once more, alone (outside the gate, its entry's
+`rerun` command instead when it has one: the tests that failed, not the whole suite again): one that passes is reported as a flake
 (add it to `[quarantine]` with its issue), one that fails again fails the run.
 
 The gate's budgets (docs/dev/gate.md): a light check over 20 s, or its entry's `budget`, runs again
@@ -573,6 +574,8 @@ def check(config):
                 problems.append(f'{entry["run"]}: no [before] {name}')
         if entry.get('within') and entry['within'] not in {other['run'] for other in config['test']}:
             problems.append(f'{entry["run"]}: within names no entry')
+        if 'rerun' in entry and not entry['rerun'].startswith(entry['run'].split(' && ')[0]):
+            problems.append(f'{entry["run"]}: rerun runs the same check, its failures alone')
         if 'timeout' in entry and (not isinstance(entry['timeout'], (int, float)) or entry['timeout'] <= 0):
             problems.append(f'{entry["run"]}: timeout is seconds')
         if 'budget' in entry and (entry.get('tier', 'gate') != 'gate' or not isinstance(entry['budget'], (int, float))
@@ -817,7 +820,9 @@ def main():
         print(f'\nRunning the {len(retry)} failed check{"s" * (len(retry) > 1)} again, alone:', flush=True)
     for command in retry:
         entry = entries[command]
-        again = run(command, not builds_rust_tests(entry), timings, exclusive=entry.get('exclusive') or True,
+        # A whole run's failures alone (its entry's `rerun`), not the whole of it again.
+        again = run(entry['rerun'] if tier != 'gate' and entry.get('rerun') else command, not builds_rust_tests(entry),
+                    timings, exclusive=entry.get('exclusive') or True,
                     real_dirs=entry.get('dirs') == 'real', light=light(entry), timeout=time_limit(entry, usual))
         again['rerun'] = True
         if again['code'] == 0:
