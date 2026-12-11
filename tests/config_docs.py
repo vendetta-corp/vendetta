@@ -41,6 +41,7 @@ WHERE = {
     'config.toml': 'the worker\'s `~/.config/vendetta/config.toml`',
     'coordinator.toml': 'the coordinator\'s `~/.config/vendetta/coordinator.toml`',
 }
+PLUGINS = ROOT / 'docs/schema/plugins'
 KEYS_PAGE = ROOT / 'docs/configuration-keys.md'
 EXAMPLE = ROOT / 'config.example.toml'
 SITE = ROOT / 'website/docs/src/content/docs'
@@ -558,12 +559,45 @@ def check_pages(schemas, problems):
 
 # ---------------------------------------------------------------------------
 
+def plugin_packages():
+    """The packages whose `settings_schema_is_current` writes a plugin's schema."""
+    found = []
+    for manifest in sorted(ROOT.glob('plugins/*/Cargo.toml')):
+        sources = manifest.parent / 'src'
+        if any('check_settings_schema' in path.read_text() for path in sources.rglob('*.rs')):
+            found.append(tomllib.loads(manifest.read_text())['package']['name'])
+    return found
+
+
 def regenerate_schemas():
+    """Each plugin's schema, then the config files', which fold the plugins' in."""
     slot = ROOT / 'tests/slot'
-    command = ['cargo', 'test', '--locked', '-p', 'vendetta', '--bin', 'vendetta', 'config_keys::tests::config_reference_is_current']
-    if slot.exists() and shutil.which('systemd-run'):
-        command = [str(slot), *command]
-    subprocess.run(command, cwd=ROOT, check=True, env={**os.environ, 'UPDATE_SCHEMA': '1'})
+    packages = [arg for name in plugin_packages() for arg in ('-p', name)]
+    commands = [
+        ['cargo', 'test', '--locked', *packages, 'settings_schema_is_current'],
+        ['cargo', 'test', '--locked', '-p', 'vendetta', '--bin', 'vendetta', 'config_keys::tests::config_reference_is_current'],
+    ]
+    for command in commands:
+        if slot.exists() and shutil.which('systemd-run'):
+            command = [str(slot), *command]
+        subprocess.run(command, cwd=ROOT, check=True, env={**os.environ, 'UPDATE_SCHEMA': '1'})
+
+
+def check_plugin_files(problems):
+    """config.schema.json holds each docs/schema/plugins/NAME.schema.json as written."""
+    named = load('config.toml')['properties']['plugins'].get('properties') or {}
+    files = {path.name[:-len('.schema.json')]: path for path in PLUGINS.glob('*.schema.json')}
+    for name, path in sorted(files.items()):
+        own = json.loads(path.read_text())
+        folded = named.get(name)
+        if folded is None:
+            problems.append(f'{path.relative_to(ROOT)}: Vendetta ships no plugin {name}; remove the file')
+            continue
+        properties = {k: v for k, v in folded['properties'].items() if k not in ('command', 'enabled')}
+        if properties != (own.get('properties') or {}) or folded.get('description') != own.get('description'):
+            problems.append(f'docs/schema/config.schema.json is stale for {path.relative_to(ROOT)}')
+    for name in sorted(set(named) - set(files)):
+        problems.append(f'docs/schema/plugins/{name}.schema.json is missing')
 
 
 def sync_site(check):
@@ -640,6 +674,7 @@ def main():
                 problems.append(f'{file}: {row.name} has no description: give its field a doc comment')
             elif re.search(r'crate::|\[`', row.words):
                 problems.append(f'{file}: {row.name}: its doc comment names code; say what it sets')
+    check_plugin_files(problems)
     schemas = {file: Schema(file) for file in FILES}
     check_example(schemas, problems)
     check_pages(schemas, problems)

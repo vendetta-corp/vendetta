@@ -6,6 +6,7 @@
 //! as the worker and the coordinator do.
 
 use serde_json::Value;
+use std::path::Path;
 
 /// A schema file, and how to make its schema.
 type SchemaFile = (&'static str, fn() -> Value);
@@ -13,7 +14,7 @@ type SchemaFile = (&'static str, fn() -> Value);
 /// The worker's and the coordinator's config files, with their schema files.
 const FILES: [SchemaFile; 2] = [
     ("docs/schema/config.schema.json", || {
-        schema::<vendetta_base::config::Config>()
+        with_plugins(schema::<vendetta_base::config::Config>())
     }),
     ("docs/schema/coordinator.schema.json", || {
         schema::<vendetta_base::settings::coordinator_file::Config>()
@@ -30,10 +31,60 @@ fn schema<T: schemars::JsonSchema>() -> Value {
         .to_value()
 }
 
+/// `[plugins.NAME]` of each plugin Vendetta ships, from its
+/// `docs/schema/plugins/NAME.schema.json` (each plugin's `settings_schema_is_current`
+/// writes it): the worker's `command` and `enabled`, then the plugin's own keys, and no
+/// other. A plugin Vendetta does not ship takes the manifest keys and its own.
+fn with_plugins(mut config: Value) -> Value {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/schema/plugins");
+    let plugins = &mut config["properties"]["plugins"];
+    let any = plugins["additionalProperties"].clone();
+    let mut named = serde_json::Map::new();
+    let mut missing = Vec::new();
+    for name in vendetta_plugins::shipped_with_settings() {
+        let Ok(text) = std::fs::read_to_string(dir.join(format!("{name}.schema.json"))) else {
+            missing.push(name);
+            continue;
+        };
+        let own: Value = serde_json::from_str(&text).unwrap();
+        assert!(
+            own.get("$defs").is_none(),
+            "{name}: a plugin's settings schema holds no $defs"
+        );
+        let mut properties = serde_json::Map::new();
+        for key in ["command", "enabled"] {
+            properties.insert(key.into(), any["properties"][key].clone());
+        }
+        for (key, value) in own["properties"].as_object().into_iter().flatten() {
+            assert!(
+                !properties.contains_key(key),
+                "{name}: `{key}` is the worker's; skip it in the plugin's schema"
+            );
+            properties.insert(key.clone(), value.clone());
+        }
+        named.insert(
+            name.into(),
+            serde_json::json!({
+                "type": "object",
+                "description": own["description"],
+                "properties": properties,
+                "additionalProperties": false,
+            }),
+        );
+    }
+    assert!(
+        missing.is_empty(),
+        "no docs/schema/plugins/NAME.schema.json for {missing:?}: give each plugin's settings \
+         type a settings_schema_is_current test (docs/dev/worker.md)"
+    );
+    plugins["properties"] = Value::Object(named);
+    config
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     fn root() -> &'static Path {
         Path::new(env!("CARGO_MANIFEST_DIR"))

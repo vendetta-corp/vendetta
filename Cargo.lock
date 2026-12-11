@@ -4789,6 +4789,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -5103,6 +5104,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -5132,6 +5134,7 @@ dependencies = [
  "anyhow",
  "clap",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",

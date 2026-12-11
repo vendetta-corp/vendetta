@@ -385,6 +385,15 @@ const SHIPPED: [(&str, Manifest); 34] = [
     ("harness-agy", HARNESS),
 ];
 
+/// The plugins Vendetta ships that take a `[plugins.NAME]` table of settings: each has
+/// `docs/schema/plugins/NAME.schema.json`.
+pub fn shipped_with_settings() -> impl Iterator<Item = &'static str> {
+    SHIPPED
+        .iter()
+        .filter(|(_, manifest)| !manifest.commands_only)
+        .map(|(name, _)| *name)
+}
+
 /// The manifest of a plugin Vendetta ships.
 pub fn shipped_manifest(name: &str) -> Option<Manifest> {
     SHIPPED
@@ -393,40 +402,56 @@ pub fn shipped_manifest(name: &str) -> Option<Manifest> {
         .map(|(_, manifest)| *manifest)
 }
 
-#[derive(Clone, Deserialize)]
+/// A `[plugins.NAME]` table: what the worker reads of it, and the manifest of a
+/// plugin Vendetta does not ship. The plugin's own keys are its settings.
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 pub struct Plugin {
-    /// Argv that starts the plugin; defaults to the sibling executable of a
-    /// built-in plugin.
+    /// The argv that starts the plugin; Vendetta's own plugins default to their
+    /// program beside `vendetta`.
     #[serde(default)]
     pub command: Option<Vec<String>>,
+    /// Run the plugin.
     #[serde(default = "enabled")]
     pub enabled: bool,
-    /// The manifest of a plugin Vendetta does not ship.
+    /// Manifest, for a plugin Vendetta does not ship: it works on this host's
+    /// terminals or desktop, or serves you alone; a person's Vendetta refuses it.
     #[serde(default)]
     host_only: bool,
+    /// Manifest: it delivers alerts, so `vendetta notify test` fails while it is
+    /// enabled and not running.
     #[serde(default)]
     delivers_alerts: bool,
+    /// Manifest: it exposes the worker's services on a network (a role).
     #[serde(default)]
     exposes: bool,
+    /// Manifest: it proxies Claude for sandboxes and instances (a role).
     #[serde(default)]
     proxies: bool,
+    /// Manifest: it shares skills and MCP tools (a role).
     #[serde(default)]
     shares_tools: bool,
+    /// Manifest: it proxies git for sandboxes and instances (a role).
     #[serde(default)]
     proxies_git: bool,
+    /// Manifest: it serves the apps (a role).
     #[serde(default)]
     serves_apps: bool,
+    /// Manifest: it reads its `keys` table again itself when it changes, so a change
+    /// to them alone does not restart it.
     #[serde(default)]
     live_keys: bool,
+    /// Manifest: it serves a harness.
     #[serde(default)]
     harness: bool,
-    /// The `vendetta` commands it registers.
+    /// Manifest: the `vendetta` commands it registers.
     #[serde(default)]
     commands: Vec<crate::commands::Declared>,
-    /// Its kind of lease, one of [`LEASES`].
+    /// Manifest: its kind of lease, one of `chat`, `personal-hub`, `forges`; it runs
+    /// only on the worker that holds it.
     #[serde(default)]
     lease: Option<String>,
     #[serde(flatten)]
+    #[schemars(skip)]
     settings: toml::Table,
 }
 
