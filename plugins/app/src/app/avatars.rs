@@ -194,17 +194,46 @@ impl State {
 
     /// A chat picture by its blob ID, from its file, while a chat shows it
     /// and the file still holds the content its ID names.
-    /// Whether a chat shows drawn picture `id`, which `fetch` then reads
-    /// from the worker.
+    /// Sets each `history` entry's `avatar` as its chat would show it: the
+    /// owner's picture for its chat (`topic`), else the one drawn for its
+    /// conversation (`picture`). The drawn ones are served by `fetch` until
+    /// the next listing.
+    pub(crate) fn history_avatars(&mut self, entries: &mut Value) {
+        let mut drawn = HashSet::new();
+        for entry in entries.as_array_mut().into_iter().flatten() {
+            let own = entry["topic"]
+                .as_str()
+                .and_then(|topic| self.persisted.topics.get(topic))
+                .filter(|meta| !meta.deleted)
+                .and_then(|meta| meta.avatar.clone());
+            let avatar = own.or_else(|| {
+                let id = entry["picture"].as_str().filter(|id| is_picture(id))?;
+                drawn.insert(id.to_owned());
+                Some(wire::Avatar {
+                    emoji: None,
+                    image: Some(id.to_owned()),
+                    generated: Some(true),
+                })
+            });
+            if let (Some(avatar), Some(object)) = (avatar, entry.as_object_mut()) {
+                object.insert("avatar".into(), json!(avatar));
+            }
+        }
+        self.history_pictures = drawn;
+    }
+
+    /// Whether a chat or the latest `history` shows drawn picture `id`,
+    /// which `fetch` then reads from the worker.
     pub(crate) fn picture_shown(&self, id: &str) -> bool {
-        self.pictures.iter().any(|(topic, shown)| {
-            shown == id
-                && self
-                    .persisted
-                    .topics
-                    .get(topic)
-                    .is_some_and(|meta| !meta.deleted && meta.avatar.is_none())
-        })
+        self.history_pictures.contains(id)
+            || self.pictures.iter().any(|(topic, shown)| {
+                shown == id
+                    && self
+                        .persisted
+                        .topics
+                        .get(topic)
+                        .is_some_and(|meta| !meta.deleted && meta.avatar.is_none())
+            })
     }
 
     pub(crate) fn avatar(&self, id: &str) -> Option<Blob> {

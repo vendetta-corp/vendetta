@@ -1306,6 +1306,7 @@ pub(super) fn spawn_call(
                     &mut value["entries"],
                     |entry| &entry["conversation_key"],
                 );
+                worker.hub.lock().history_avatars(&mut value["entries"]);
                 value = json!({"entries": history_entries(&value["entries"])});
             } else if method == "list_projects" {
                 let mut projects = projects(&value);

@@ -181,3 +181,38 @@ fn chat_pictures_drawn_for_a_conversation_show_until_the_owner_sets_one() {
     assert!(last_topic(&hub).get("avatar").is_none());
     assert!(!hub.lock().picture_shown(&drawn));
 }
+
+#[test]
+fn chat_pictures_reach_history_entries_as_their_chats_would_show_them() {
+    let (_directory, hub, mut app) = hub();
+    let topic = topic(&mut app).thread.unwrap();
+    hub.lock()
+        .set_avatar(&topic, Some(Picture::Emoji("🦀".into())))
+        .unwrap();
+    let drawn = format!("gen-{}", "b2".repeat(32));
+    let other = format!("gen-{}", "c3".repeat(32));
+    let mut entries = json!([
+        {"conversation_key": "a", "topic": topic, "picture": other},
+        {"conversation_key": "b", "picture": drawn},
+        {"conversation_key": "c", "picture": "gen-../../secret"},
+        {"conversation_key": "d"},
+    ]);
+    hub.lock().history_avatars(&mut entries);
+    // The owner's picture for its chat wins over the drawn one.
+    assert_eq!(entries[0]["avatar"], json!({"emoji": "🦀"}));
+    assert_eq!(
+        entries[1]["avatar"],
+        json!({"image": drawn, "generated": true})
+    );
+    assert!(entries[2].get("avatar").is_none());
+    assert!(entries[3].get("avatar").is_none());
+    assert!(hub.lock().picture_shown(&drawn));
+    assert!(
+        !hub.lock().picture_shown(&other),
+        "its chat shows the owner's"
+    );
+
+    // The next listing replaces what fetch serves.
+    hub.lock().history_avatars(&mut json!([]));
+    assert!(!hub.lock().picture_shown(&drawn));
+}

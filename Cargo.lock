@@ -4789,10 +4789,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "png",
  "serde",
  "serde_json",
- "sha2",
- "tiny-skia",
  "vendetta-protocol",
  "vendetta-ui-common",
 ]
