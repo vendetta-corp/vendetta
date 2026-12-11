@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`coordinator.toml`, read whole: `[coordinator]`, and `[plugins.*]` for\n[`PLUGINS`] only. Any other section is refused.",
+  "properties": {
+    "coordinator": {
+      "additionalProperties": false,
+      "description": "The coordinator itself: where it listens and how workers reach it.\n\nGuide: [The coordinator's config](coordinator.md#the-coordinators-config)",
+      "properties": {
+        "listen": {
+          "default": "127.0.0.1:8760",
+          "description": "Where workers dial, a loopback address: TLS comes from `tailscale serve` or a reverse proxy.",
+          "type": "string"
+        },
+        "master_worker": {
+          "default": null,
+          "description": "The worker that runs the Master, by name; the first enrolled when unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "public_url": {
+          "default": null,
+          "description": "The URL workers join with, as they reach it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updates": {
+          "default": "notify",
+          "description": "`auto` starts a rollout when a release arrives; `notify` waits for you.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "plugins": {
+      "additionalProperties": {
+        "type": "object"
+      },
+      "description": "The plugins the coordinator runs, each `enabled` and its own keys.\n\nGuide: [Plugins](plugins.md)",
+      "propertyNames": {
+        "enum": [
+          "app",
+          "ntfy",
+          "claude-proxy",
+          "git-proxy",
+          "tools",
+          "webhooks"
+        ]
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "coordinator",
+    "plugins"
+  ],
+  "title": "Config",
+  "type": "object"
+}

@@ -1,11 +1,12 @@
 # References generated from the code, and the skills that name them (#311): the control
 # socket's and app protocol's schemas, the configuration keys, the command reference
 # (from the binaries' --help, with what each `vendetta agent` command prints), the
-# delivery log's codes, and the skills' generated blocks. Fails when a committed copy
+# delivery log's codes, the skills' generated blocks, and the configuration pages
+# (tests/config_docs.py). Fails when a committed copy
 # differs from what the code generates, or when a skill names a command, flag, config
 # key, or field that no longer exists. Regenerate: UPDATE_SCHEMA=1 cargo test -p
-# vendetta-protocol -p vendetta-app-wire schema_file_is_current; UPDATE_SCHEMA=1 cargo
-# test -p vendetta config_reference_is_current; in website/docs, VENDETTA_BIN=../../target/debug/vendetta
+# vendetta-protocol -p vendetta-app-wire schema_file_is_current; python3
+# tests/config_docs.py --write; in website/docs, VENDETTA_BIN=../../target/debug/vendetta
 # bun scripts/commands.ts; then python3 tests/references.py --write.
 name: references
 on:
@@ -36,7 +37,7 @@ jobs:
       - name: Protocol schemas and configuration keys
         run: |
           cargo test --locked -p vendetta-protocol -p vendetta-app-wire schema_file_is_current
-          cargo test --locked -p vendetta --bin vendetta config_reference_is_current
+          cargo test --locked -p vendetta --bin vendetta config_keys::
       - name: Command reference
         run: |
           cargo build --locked -p vendetta -p vendetta-app -p vendetta-apps -p vendetta-claude-proxy \
@@ -45,5 +46,7 @@ jobs:
           cd website/docs
           bun install --frozen-lockfile
           VENDETTA_BIN=../../target/debug/vendetta bun scripts/commands.ts --check
+      - name: Configuration pages, their keys, defaults, and examples
+        run: python3 tests/config_docs.py
       - name: Delivery log, skills' generated blocks, and the names skills use
         run: python3 tests/references.py

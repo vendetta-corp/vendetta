@@ -122,6 +122,7 @@ A schedule with no `cron` or `at` runs only on demand: by **Run now**, or by a
 [webhook](/using/webhooks/). Add one for support triage and point a hook at it:
 
 ```toml
+# vendetta.toml
 [schedules.triage]
 agent = "support"
 prompt = "New support mail arrived. Triage it and report what needs me."

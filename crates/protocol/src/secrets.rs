@@ -986,6 +986,7 @@ pub struct Policy {
 #[serde(deny_unknown_fields)]
 pub struct AllowEntry {
     pub item: SecretRef,
+    /// The projects whose agents read it without asking; every project when left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projects: Vec<String>,
 }

@@ -12,7 +12,7 @@ skill in integrations/skills: under Codex's 32 KiB, every `vendetta …` command
 and flag it names in the command reference (website/docs/.../running/commands.md,
 which `bun scripts/commands.ts` writes from the binary), every `[table] key` in
 the configuration reference (docs/configuration-keys.md, which
-`UPDATE_SCHEMA=1 cargo test -p vendetta config_reference` writes), and every
+`python3 tests/config_docs.py --write` writes), and every
 snake_case field it names in the protocol's schemas or those references.
 Reads files only: no binary, no worker. CI runs it (.github/workflows/references.yml)."""
 import json
@@ -226,9 +226,9 @@ def schema_fields():
 def config_keys():
     """`[table] key` pairs from the configuration reference, `NAME` for any name."""
     keys = set()
-    for table, key in re.findall(r'^\| `\[([^\]]+)\] ([a-z_]+)`', CONFIG.read_text(), flags=re.M):
+    for table, key in re.findall(r'^\| `\[\[?([^\]]+)\]\]? ([a-z_]+)`', CONFIG.read_text(), flags=re.M):
         keys.add((table, key))
-    for table in re.findall(r'^\| `\[([^\]]+)\]`', CONFIG.read_text(), flags=re.M):
+    for table in re.findall(r'^\| `\[\[?([^\]]+)\]\]?`', CONFIG.read_text(), flags=re.M):
         keys.add((table, ''))
     return keys
 

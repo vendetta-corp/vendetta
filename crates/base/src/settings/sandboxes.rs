@@ -26,7 +26,7 @@ pub struct Settings {
     pub registry: String,
     /// Each sandbox's memory, as `podman run --memory` takes it.
     pub memory: String,
-    /// Each sandbox's CPUs and processes, when limited.
+    /// Each sandbox's CPUs, when limited.
     pub cpus: Option<f64>,
     /// Each sandbox's processes, when limited.
     pub pids: Option<u32>,
