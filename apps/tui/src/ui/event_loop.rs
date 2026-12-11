@@ -32,6 +32,9 @@ pub fn run(
     let mut initial_project: Option<Option<Origin>> = None;
     let mut origin_asked = false;
     let mut origin_pending: Option<(String, Instant)> = None;
+    // A key pressed before the origin is placed: the owner has moved, and the
+    // late placement keeps their selection.
+    let mut keyed_before_origin = false;
     let refresh = Duration::from_millis(config.refresh_ms);
     let preview_interval = Duration::from_secs_f64(1.0 / f64::from(config.preview.fps));
     let (sender, receiver) = mpsc::sync_channel(1);
@@ -591,11 +594,13 @@ pub fn run(
                                         .iter()
                                         .position(|p| p.session == *session && p.id == *id)
                                 });
-                                if let Some(index) = origin {
+                                if let Some(index) = origin.filter(|_| !keyed_before_origin) {
                                     app.visit_origin(index);
                                     app.reveal(index);
                                 }
-                                if let Some(index) = pane
+                                if keyed_before_origin {
+                                    // Placed already by the owner's own keys.
+                                } else if let Some(index) = pane
                                     .and_then(|(session, pane)| app.origin_row(&session, &pane))
                                     .or_else(|| {
                                         app.rows.iter().position(|row| {
@@ -776,6 +781,11 @@ pub fn run(
                 pending = second;
                 event
             };
+            if matches!(&event, Event::Key(key) if key.kind != KeyEventKind::Release)
+                && initial_project.as_ref().is_none_or(Option::is_some)
+            {
+                keyed_before_origin = true;
+            }
             let abort = aborts(&app, &event);
             if let Event::Key(key) = &event
                 && key.kind != KeyEventKind::Release
