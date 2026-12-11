@@ -1328,7 +1328,11 @@ export interface Avatar {
 	emoji?: string;
 	/** A blob ID `fetch` returns: a square JPEG, PNG, or WebP. */
 	image?: string;
-	/** `image` is the picture Vendetta drew for the chat, not one the owner set. */
+	/**
+	 * The image is one Vendetta drew for the conversation (a `gen-` ID,
+	 * whose bytes never change), not one the owner set: the chat offers no
+	 * Remove for it.
+	 */
 	generated?: boolean;
 }
 

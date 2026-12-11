@@ -308,7 +308,7 @@ pub fn carry_out(confirmed: &Deletion, terminals: &Terminals, chooser: u32) -> R
 }
 
 /// Forgets what Vendetta holds of deleted conversations `gone`, run by
-/// `processes`: their teams, mutes, notes, grants, keeps, and declarations.
+/// `processes`: their teams, mutes, notes, grants, keeps, declarations, and pictures.
 pub fn forget(gone: &[String], processes: &[String]) {
     // A deleted conversation leaves its team; a deleted manager's members are free.
     let changed = crate::agents::teams::update(|teams| {
@@ -335,6 +335,8 @@ pub fn forget(gone: &[String], processes: &[String]) {
     // starts fresh when they start it again.
     let deleted: Vec<String> = gone.iter().chain(processes).cloned().collect();
     let _ = crate::agents::bindings::forget_conversations(&deleted);
+    // Their drawn pictures.
+    crate::agents::pictures::forget(&deleted);
     // Notes, grants, and workflow roles, above agents.
     crate::agents::above::above().forget(gone, processes);
 }

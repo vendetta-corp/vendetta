@@ -271,6 +271,10 @@ pub struct AgentInfo {
     /// When auto-delete will remove its stopped conversation.
     #[serde(default)]
     pub deletes_ms: Option<i64>,
+    /// The picture the `draws_pictures` plugin drew for its conversation, a
+    /// `gen-` ID; none while no enabled plugin draws them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     /// Its turn, running or the one that ended last, is quiet: its final
     /// reply and progress notify no one.
     #[serde(default)]

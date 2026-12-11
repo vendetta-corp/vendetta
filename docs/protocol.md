@@ -302,6 +302,9 @@ session ID. `vendetta-protocol` exposes the presentation subset as `AgentInfo`.
 supervised plugin's [annotations](#annotations-and-notes) name their conversation; absent
 when none do.
 
+They carry `picture: "gen-…"`, the [picture](#pictures) drawn for their conversation,
+while an enabled plugin draws them; absent otherwise.
+
 `state` is `running`, `input`, `approval`, `limited`, `idle`, or `unknown`. `limited` is an
 agent whose turn ended on its provider's usage limit (Claude's `rate_limit`, Codex's
 `usage_limit_exceeded`, an omp provider error naming a usage limit): its `detail` reads
@@ -1963,6 +1966,22 @@ carry names, states, and counts, never a token.
 login. Each target: `{id, kind, instance, sandbox, state, last_used_ms, requests, refused,
 error}`, `state` as the Claude proxy's. The plugin rereads its targets on `proxy`,
 `sandboxes`, and `people` events, and every 10 seconds.
+
+## Pictures
+
+The plugin that draws pictures (its manifest's `draws_pictures`, [plugins](plugins.md#roles);
+Vendetta ships `pictures`) draws one for each conversation, which the apps show where the
+owner set none. While no enabled plugin holds the role, the worker hands out none; a config
+change that turns its holder on or off sends `agents` and `history`, so clients list again.
+
+| Method | Callers | Result |
+|---|---|---|
+| `picture_targets {style}` | the plugin that draws pictures | `{targets: [{conversation_key, project, index}]}`: each conversation, live or in the history, with no picture at `style` (1 to 64 of `a-z`, `0-9`, `-`, `.`); never the Master's, another worker's, or another person's. `project` is its project's id, else its name, empty for none; `index` its place among the project's conversations, those drawn at `style` first, then these targets in key order, so colours can spread within a project. |
+| `picture_report {conversation_key, style, png}` | the plugin that draws pictures | Keeps `png` (base64, a square PNG of at most 64 KiB) as the conversation's picture at `style`, replacing any other, and publishes `agents`. `{id}`, `gen-` and the SHA-256 of its bytes in hex. Refused for a conversation the last `picture_targets` did not list. |
+| `picture_read {id}` | supervised plugins | `{png}`, base64, or refused `not_found`. |
+
+A picture goes when its conversation is deleted. The plugin asks for targets when it starts
+and on `agents` and `history` events, and draws only what they list.
 
 ## Shared skills and MCP tools
 

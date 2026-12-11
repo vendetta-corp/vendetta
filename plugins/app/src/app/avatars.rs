@@ -1,4 +1,5 @@
-//! Chat pictures: an emoji or a small image kept in its own private file.
+//! Chat pictures: an emoji or a small image kept in its own private file, or
+//! the one the worker drew for the chat's conversation (`gen-`), read from it.
 use super::*;
 
 /// Chat pictures, one private file per image named by its SHA-256.
@@ -16,6 +17,16 @@ pub(super) const MAX_EMOJI_BYTES: usize = 32;
 pub(crate) enum Picture {
     Emoji(String),
     Image(vendetta_media::Image),
+}
+
+/// Whether `id` names a picture the worker drew: `gen-` and 64 hex digits.
+pub(crate) fn is_picture(id: &str) -> bool {
+    id.strip_prefix("gen-").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
 }
 
 /// An emoji for a chat's picture: trimmed, 1 to 32 bytes, without whitespace
@@ -183,6 +194,19 @@ impl State {
 
     /// A chat picture by its blob ID, from its file, while a chat shows it
     /// and the file still holds the content its ID names.
+    /// Whether a chat shows drawn picture `id`, which `fetch` then reads
+    /// from the worker.
+    pub(crate) fn picture_shown(&self, id: &str) -> bool {
+        self.pictures.iter().any(|(topic, shown)| {
+            shown == id
+                && self
+                    .persisted
+                    .topics
+                    .get(topic)
+                    .is_some_and(|meta| !meta.deleted && meta.avatar.is_none())
+        })
+    }
+
     pub(crate) fn avatar(&self, id: &str) -> Option<Blob> {
         use sha2::Digest;
         let name = avatar_file(id)?;

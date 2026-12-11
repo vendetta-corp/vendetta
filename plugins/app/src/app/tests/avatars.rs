@@ -130,3 +130,54 @@ fn chat_pictures_reach_devices_persist_and_their_files_follow_the_chats() {
         assert!(app.hub.lock().avatar(bad).is_none());
     }
 }
+
+#[test]
+fn chat_pictures_drawn_for_a_conversation_show_until_the_owner_sets_one() {
+    let (_directory, hub, mut app) = hub();
+    let topic = topic(&mut app).thread.unwrap();
+    let drawn = format!("gen-{}", "a1".repeat(32));
+    let last_topic = |hub: &Hub| -> Value {
+        let state = hub.lock();
+        let (_, event) = state.recorded().pop().unwrap();
+        let event: Value = serde_json::from_str(&event).unwrap();
+        assert_eq!(event["type"], "topic", "{event}");
+        event["topic"].clone()
+    };
+    let bind = |picture: Option<&str>| {
+        hub.lock().set_chats(vec![BoundChat {
+            topic: topic.clone(),
+            conversation_key: "conv-a".into(),
+            picture: picture.map(str::to_owned),
+            ..Default::default()
+        }]);
+    };
+
+    // The drawn picture arrives: every device gets the chat's topic.
+    bind(Some(&drawn));
+    assert_eq!(
+        last_topic(&hub)["avatar"],
+        json!({"image": drawn, "generated": true})
+    );
+    assert!(hub.lock().picture_shown(&drawn));
+    // An ID that is not a drawn one is never shown or served.
+    bind(Some("gen-../../secret"));
+    assert!(last_topic(&hub).get("avatar").is_none());
+    bind(Some(&drawn));
+
+    // The owner's picture wins; removing it shows the drawn one again.
+    hub.lock()
+        .set_avatar(&topic, Some(Picture::Emoji("🦀".into())))
+        .unwrap();
+    assert_eq!(last_topic(&hub)["avatar"], json!({"emoji": "🦀"}));
+    assert!(
+        !hub.lock().picture_shown(&drawn),
+        "the chat shows the owner's"
+    );
+    hub.lock().set_avatar(&topic, None).unwrap();
+    assert_eq!(last_topic(&hub)["avatar"]["generated"], true);
+
+    // It goes: the chat shows none.
+    bind(None);
+    assert!(last_topic(&hub).get("avatar").is_none());
+    assert!(!hub.lock().picture_shown(&drawn));
+}

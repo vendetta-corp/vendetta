@@ -365,6 +365,27 @@ pub(super) fn handle(
                         &blob(mime.to_string(), bytes.as_slice()),
                     )));
                 }
+                // A picture the worker drew for a chat it shows: its bytes never change.
+                if crate::app::is_picture(id) {
+                    ensure!(
+                        shared.hub.lock().picture_shown(id),
+                        "The attachment is no longer available"
+                    );
+                    let png = agents::client(shared)?
+                        .request_timeout(
+                            &vendetta_protocol::rpc::ui::PictureRead { id: id.to_owned() },
+                            std::time::Duration::from_secs(10),
+                        )
+                        .context("The attachment is no longer available")?
+                        .png;
+                    let bytes = STANDARD
+                        .decode(png)
+                        .context("The attachment is no longer available")?;
+                    return Ok(Some(wire::tagged(
+                        "blob",
+                        &blob("image/png".to_owned(), &bytes),
+                    )));
+                }
                 let held = if id.starts_with("avatar-") {
                     shared.hub.lock().avatar(id)
                 } else {

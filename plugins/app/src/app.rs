@@ -284,6 +284,8 @@ pub(crate) struct State {
     stopping: HashMap<String, i64>,
     /// Each chat's agent on an older build of its harness.
     stale_builds: HashMap<String, vendetta_protocol::StaleBuild>,
+    /// The picture drawn for each chat's conversation, a `gen-` blob.
+    pictures: HashMap<String, String>,
     /// Why each chat whose exited conversation can't continue can't.
     ended: HashMap<String, String>,
     /// The chats whose history could not be read, or is read again at Retry.
@@ -370,6 +372,8 @@ pub(crate) struct BoundChat {
     pub kept: bool,
     pub ephemeral: bool,
     pub deletes_ms: Option<i64>,
+    /// The picture drawn for its conversation, a `gen-` blob.
+    pub picture: Option<String>,
     pub sandbox: Option<wire::AgentSandbox>,
     pub worker: Option<wire::TopicWorker>,
     /// The worker the app is relayed through lists it as its own.
@@ -512,6 +516,7 @@ impl Hub {
                 turns: HashMap::new(),
                 stopping: HashMap::new(),
                 stale_builds: HashMap::new(),
+                pictures: HashMap::new(),
                 ended: HashMap::new(),
                 history: HashMap::new(),
                 history_retries: Vec::new(),

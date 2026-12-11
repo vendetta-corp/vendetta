@@ -1779,6 +1779,61 @@ fn serve_connection(
                     git_reported = as_proxy.is_none();
                     Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
+                "picture_targets" => (|| -> Result<Value> {
+                    pictures_role(&peer, "picture_targets")?;
+                    let args: vendetta_protocol::rpc::ui::PictureTargets =
+                        serde_json::from_value(params).context("picture_targets takes {style}")?;
+                    let agents = control.call_local("list_agents", json!({}))?;
+                    let history = control.call_local("list_history", json!({}))?;
+                    let listed: Vec<&Value> = [&agents["agents"], &history["entries"]]
+                        .into_iter()
+                        .filter_map(Value::as_array)
+                        .flatten()
+                        .collect();
+                    Ok(serde_json::to_value(
+                        vendetta_protocol::rpc::ui::PictureTargetList {
+                            targets: vendetta_agents::agents::pictures::targets(
+                                &args.style,
+                                &listed,
+                            )?,
+                        },
+                    )?)
+                })(),
+                "picture_report" => (|| -> Result<Value> {
+                    pictures_role(&peer, "picture_report")?;
+                    let args: vendetta_protocol::rpc::ui::PictureReport =
+                        serde_json::from_value(params)
+                            .context("picture_report takes {conversation_key, style, png}")?;
+                    use base64::Engine as _;
+                    let png = base64::engine::general_purpose::STANDARD
+                        .decode(&args.png)
+                        .context("png is base64")?;
+                    let (id, changed) = vendetta_agents::agents::pictures::report(
+                        &args.conversation_key,
+                        &args.style,
+                        &png,
+                    )?;
+                    if changed && vendetta_agents::agents::pictures::drawing() {
+                        let mut hub = hub.lock().unwrap();
+                        hub.publish(&Event::Agents);
+                        hub.publish(&Event::History);
+                    }
+                    Ok(serde_json::to_value(
+                        vendetta_protocol::rpc::ui::PictureId { id },
+                    )?)
+                })(),
+                "picture_read" => (|| -> Result<Value> {
+                    supervised("picture_read")?;
+                    let args: vendetta_protocol::rpc::ui::PictureRead =
+                        serde_json::from_value(params).context("picture_read takes {id}")?;
+                    use base64::Engine as _;
+                    let png = vendetta_agents::agents::pictures::read(&args.id)?;
+                    Ok(serde_json::to_value(
+                        vendetta_protocol::rpc::ui::PicturePng {
+                            png: base64::engine::general_purpose::STANDARD.encode(png),
+                        },
+                    )?)
+                })(),
                 // Terminals, states, and counts only; never a token.
                 "git_login" => (|| -> Result<Value> {
                     let _: vendetta_protocol::rpc::ui::GitLogin = serde_json::from_value(params)?;
@@ -2410,6 +2465,12 @@ fn proxy_role(peer: &Peer, as_proxy: Option<&str>, method: &str) -> Result<()> {
 /// reports.
 fn tools_role(peer: &Peer, method: &str) -> Result<()> {
     peer.role(method, "shares_tools", |manifest| manifest.shares_tools)
+}
+
+/// Only the plugin that draws pictures (`draws_pictures`) reads its targets
+/// and reports.
+fn pictures_role(peer: &Peer, method: &str) -> Result<()> {
+    peer.role(method, "draws_pictures", |manifest| manifest.draws_pictures)
 }
 
 /// Only the plugin that proxies git (`proxies_git`) reads its targets and

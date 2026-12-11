@@ -234,6 +234,7 @@ impl App {
                     kept: chat.kept,
                     ephemeral: chat.ephemeral,
                     deletes_ms: chat.deletes_ms,
+                    picture: chat.picture.clone(),
                     sandbox: chat.sandbox.clone(),
                     worker: chat.worker.clone(),
                     local: chat.local,
