@@ -79,6 +79,7 @@ const BY_ID: &[&str] = &[
     "read_agent_history",
     "resume_agent",
     "agent_info",
+    "read_agent_file_image",
     "agent_commands",
     "rename_agent",
     "screen",
@@ -86,6 +87,7 @@ const BY_ID: &[&str] = &[
 
 /// Of [`BY_ID`], those only the owner makes of another worker's agent.
 const OWNER_ONLY: &[&str] = &[
+    "read_agent_file_image",
     "answer_agent_approval",
     "answer_agent_dialog",
     "screen",

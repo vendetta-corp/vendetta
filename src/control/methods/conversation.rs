@@ -174,11 +174,15 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
 
 fn read_agent_file(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     use vendetta_protocol::rpc::people as wire;
-    ensure!(
-        vendetta_base::settings::sandboxes::inside(),
-        "{name} is for a sandbox agent"
-    );
+    let inside = vendetta_base::settings::sandboxes::inside();
     if name == "read_agent_file_image" {
+        // A host agent's file, for a reader away from this disk: messaging on
+        // another worker or the coordinator's app (`/photo PATH`). The owner
+        // and the plugins this worker supervises, or another worker over the
+        // coordinator's link, which checked its own caller.
+        if !inside && !control.is_coordinator_link() {
+            control.require_owner(name)?;
+        }
         let args: wire::ReadAgentFileImage = serde_json::from_value(arguments)?;
         control.resolve_recent(&args.id)?;
         control.still(&args.id)?;
@@ -188,6 +192,7 @@ fn read_agent_file(control: &mut Control, name: &str, arguments: Value) -> Resul
             image,
         })?)
     } else {
+        ensure!(inside, "{name} is for a sandbox agent");
         let args: wire::ReadAgentPage = serde_json::from_value(arguments)?;
         control.resolve_recent(&args.id)?;
         control.still(&args.id)?;

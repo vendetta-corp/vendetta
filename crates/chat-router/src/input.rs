@@ -746,8 +746,10 @@ impl Router {
                 );
                 current.cwd.join(path)
             };
-            let image = if current.sandbox.is_some() {
-                self.sandbox_photo(&current, &path)?
+            // Read where its agent runs: in its sandbox, or on its worker
+            // when this router's disk is not that worker's.
+            let image = if current.sandbox.is_some() || self.files_unreachable(&current) {
+                self.agent_photo(&current, &path)?
             } else {
                 Image::read(&path)?
             };

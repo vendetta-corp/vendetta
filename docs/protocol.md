@@ -1011,7 +1011,7 @@ its own agents' do, read from the sandbox's activity feed.
 
 | Method | Notes |
 |---|---|
-| `read_agent_file_image {id, path}` | For a sandbox agent: the image at `path`, an absolute path inside the sandbox, as `{id, image: {mime_type, data}}`, base64, validated as an image, at most 8 MiB. Messaging's `/photo PATH` uses it for sandbox agents; for a host agent it is refused, as messaging reads host files itself. Never retried. |
+| `read_agent_file_image {id, path}` | The image at `path`, an absolute path where the agent runs (inside its sandbox, or on its worker, reached through the coordinator), as `{id, image: {mime_type, data}}`, base64, validated as an image, at most 8 MiB. Messaging's `/photo PATH` uses it for a sandbox's agent, another worker's, and from the coordinator's app; it reads its own host's files itself. A host agent's file is the owner's and supervised plugins' to read (`owner_only`), or another worker's over the coordinator's link. Never retried. |
 | `read_agent_page {id, page}` | For a sandbox agent: the page `page` (its file name without `.html`, the name a `?page=` link or `file://` link to the sandbox's pages folder gives) as `{id, page, data}`, base64 HTML, at most the pages size limit, from the sandbox's own pages folder only. Messaging writes it to the host's pages folder as `NAME--<page>.html` and links that. |
 
 ### Navigation

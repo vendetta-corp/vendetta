@@ -103,3 +103,34 @@ fn a_document_for_an_agent_on_another_machine_is_refused_with_why() {
         );
     }
 }
+
+#[test]
+fn photo_reads_an_agent_on_another_machines_file_on_its_worker() {
+    for place in ["worker", "coordinator"] {
+        let (directory, harness, mut router) = claude_fixture(place);
+        // A file here at the same path is never opened.
+        let path = directory.path().join("shot.png");
+        std::fs::write(&path, b"not an image").unwrap();
+        harness
+            .lock()
+            .sandbox_files
+            .insert(path.display().to_string(), image_bytes());
+        update(
+            &mut router,
+            &harness,
+            1,
+            &format!("/photo {}", path.display()),
+            false,
+        );
+        router.tick().unwrap();
+        let h = harness.lock();
+        assert_eq!(h.sent_images[0].1, image_bytes(), "{place}");
+        assert!(
+            h.calls
+                .iter()
+                .any(|(name, args)| name == "read_agent_file_image"
+                    && args["path"] == path.display().to_string()),
+            "{place}"
+        );
+    }
+}

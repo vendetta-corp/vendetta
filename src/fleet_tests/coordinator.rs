@@ -307,6 +307,29 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         },
     );
     assert_eq!(photos[0]["data"], data.as_str(), "{photos:?}");
+    // An image file of B's agent, read on B for the owner on A (`/photo PATH`).
+    let shot = project.join("shot.png");
+    std::fs::write(&shot, &png).unwrap();
+    let path = shot.display().to_string();
+    // A caller that is not the owner reads nothing of B's disk.
+    let refused = a
+        .try_call(
+            "read_agent_file_image",
+            json!({"id": seen["id"], "path": path}),
+        )
+        .unwrap_err();
+    assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
+    let owned = a.owner("list_agents", json!({}));
+    let id = owned["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["worker"]["pid"] == agent.pid)
+        .map(|entry| entry["id"].clone())
+        .unwrap();
+    let read = a.owner("read_agent_file_image", json!({"id": id, "path": path}));
+    assert_eq!(read["id"], id, "{read}");
+    assert_eq!(read["image"]["data"], data.as_str(), "{read}");
     let renamed = a.call(
         "rename_agent",
         json!({"id": seen["id"], "name": "Named from A"}),
