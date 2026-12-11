@@ -334,14 +334,8 @@ impl Boxes {
         for reporter in running.reporters.drain(..) {
             reporter.end();
         }
-        running.scheduler.run(|| {
-            vendetta_scheduler::command(
-                &vendetta_projects::scheduling::Worker,
-                Some(running.tmux.clone()),
-                vendetta_scheduler::Command::Stop,
-            )
-        })?;
         if let Some(scheduling) = running.scheduling.take() {
+            stop_scheduler(name, &running, &scheduling)?;
             scheduling
                 .join()
                 .map_err(|_| anyhow::anyhow!("{name}'s scheduler panicked"))??;
@@ -960,6 +954,41 @@ fn tmux_command() -> std::process::Command {
         });
     }
     command
+}
+
+/// Has container `name`'s scheduler stop, as `schedule stop` does, until its
+/// thread ends. A scheduler still starting has not taken its lock, so a stop
+/// then finds none running and it would run on, its join waiting forever
+/// (#498); one that has taken its lock but not yet named itself is sent the
+/// last one's name, as this process's pid and start time read it alive. It
+/// is asked again until its thread ends, within a deadline.
+fn stop_scheduler(
+    name: &str,
+    running: &Running,
+    scheduling: &std::thread::JoinHandle<Result<()>>,
+) -> Result<()> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let stopped = running.scheduler.run(|| {
+            vendetta_scheduler::request(
+                &vendetta_projects::scheduling::Worker,
+                &running.tmux,
+                vendetta_scheduler::Command::Stop,
+            )
+        });
+        let asked = std::time::Instant::now();
+        while asked.elapsed() < std::time::Duration::from_millis(500) {
+            if scheduling.is_finished() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "{name}'s scheduler did not stop: {stopped:?}"
+        );
+        eprintln!("world: {name}'s scheduler runs on after a stop ({stopped:?}); asked again");
+    }
 }
 
 /// A container's tmux server, killed when dropped: a container never
