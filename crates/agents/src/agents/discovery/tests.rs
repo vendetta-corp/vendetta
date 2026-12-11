@@ -185,6 +185,33 @@ fn agents_are_discovered_before_any_pane_places_them() {
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
+    // Another worker's agent is never this one's, on its first read or once known.
+    let elsewhere = vendetta_layers_testing::tempdir().unwrap();
+    let mut other = idler(elsewhere.path(), Some("fixture"))
+        .env("XDG_STATE_HOME", elsewhere.path())
+        .spawn()
+        .unwrap();
+    while vendetta_protocol::process::info(other.id()).is_none_or(|(_, name)| name != "fixture") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the other agent never ran"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let mut monitor = Monitor::default();
+    for _ in 0..2 {
+        let listed: Vec<u32> = monitor
+            .all_agents()
+            .iter()
+            .map(|found| found.agent.pid)
+            .collect();
+        assert!(
+            listed.contains(&pid) && !listed.contains(&other.id()),
+            "{listed:?}"
+        );
+    }
+    let _ = other.kill();
+    let _ = other.wait();
     child.kill().unwrap();
     child.wait().unwrap();
     let found = found.expect("discovered without a pane");
@@ -198,13 +225,6 @@ fn agents_are_discovered_before_any_pane_places_them() {
     assert!(place(vec![found.clone()], &mut panes).is_empty());
     assert!(panes.iter().all(|pane| pane.agents.is_empty()));
     panes[1].pid = std::process::id();
-    // Another worker's agent stays out of this worker's pane too.
-    let in_pane_elsewhere = Discovered {
-        elsewhere: true,
-        ..found.clone()
-    };
-    assert!(place(vec![in_pane_elsewhere], &mut panes).is_empty());
-    assert!(panes.iter().all(|pane| pane.agents.is_empty()));
     assert!(place(vec![found.clone()], &mut panes).is_empty());
     assert_eq!(panes[1].agents[0].pid, pid);
     assert_eq!(panes[1].agents[0].title, "Terminal title");
@@ -219,11 +239,6 @@ fn agents_are_discovered_before_any_pane_places_them() {
         unplaced[0].agent.title,
         dir.path().file_name().unwrap().to_str().unwrap()
     );
-    let other_worker = Discovered {
-        elsewhere: true,
-        ..terminal.clone()
-    };
-    assert!(place(vec![other_worker], &mut panes).is_empty());
     let other_server = Discovered {
         multiplexed: true,
         ..terminal
