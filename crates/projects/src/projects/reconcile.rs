@@ -1333,6 +1333,18 @@ impl Reconciler {
             }
         };
         let run = self.runs.entry(key).or_default();
+        // The owner paused it while it started: their stop wins, and what
+        // the start found or failed at is moot. Only its fence clears.
+        let claim = (folder.clone(), id.clone(), claimed);
+        if result.is_err() && stopped_while_starting(&claim) {
+            bindings::update(|store| {
+                if let Some(agent) = claimed_binding(store, &folder, &id, claimed) {
+                    agent.starting = None;
+                }
+                Ok(())
+            })?;
+            return Ok(());
+        }
         match result {
             Ok(Started {
                 process_key,
@@ -1431,7 +1443,7 @@ impl Reconciler {
         // One bounded wait: for its process, or with a brief to send, for it
         // to take input. Each step below beats the heartbeat.
         let briefing = (!spec.manager).then_some(spec.brief.as_ref()).flatten();
-        let found = await_agent(control, &receipt, &spec.provider, false, heartbeat)
+        let found = await_agent(control, &receipt, &spec.provider, false, claim, heartbeat)
             .map_err(|error| never_showed(false, error))?;
         // Its keys, as soon as they are known: one that exits before its
         // session is named is then never taken for one never started.
@@ -1455,7 +1467,7 @@ impl Reconciler {
             }
         } else if let Some(brief) = briefing {
             // Its first prompt, once it takes input.
-            match await_agent(control, &receipt, &spec.provider, true, heartbeat) {
+            match await_agent(control, &receipt, &spec.provider, true, claim, heartbeat) {
                 Ok(ready) => {
                     heartbeat.beat();
                     note = brief_note(control.send_as_worker(&ready.id, brief, "Project brief"));
@@ -1498,8 +1510,15 @@ impl Reconciler {
         let (_, pane) = rest.split_once('.').unwrap_or_default();
         let receipt = json!({"pane": pane, "server_key": receipt.server_key});
         heartbeat.beat();
-        let mut found = await_agent(control, &receipt, &spec.provider, false, heartbeat)
-            .map_err(|error| never_showed(true, error))?;
+        let mut found = await_agent(
+            control,
+            &receipt,
+            &spec.provider,
+            false,
+            &claim_of(declared),
+            heartbeat,
+        )
+        .map_err(|error| never_showed(true, error))?;
         found.session_id = found.session_id.or_else(|| Some(session.to_owned()));
         Ok(found.started(None))
     }
@@ -1534,8 +1553,16 @@ impl Reconciler {
                 && agent["sandbox"]["pane"] == pane.as_str()
                 && agent["provider"] == provider.as_str()
         };
-        let found = await_listed(control, &ours, false, false, SANDBOX_STARTUP, heartbeat)
-            .map_err(|error| never_showed(false, error))?;
+        let found = await_listed(
+            control,
+            &ours,
+            false,
+            false,
+            SANDBOX_STARTUP,
+            claim,
+            heartbeat,
+        )
+        .map_err(|error| never_showed(false, error))?;
         let _ = record_found(
             claim,
             &found.process_key,
@@ -1549,7 +1576,15 @@ impl Reconciler {
                 note = receipt["brief_error"].as_str().map(str::to_owned);
             }
         } else if let Some(brief) = &spec.brief {
-            match await_listed(control, &ours, true, false, SANDBOX_STARTUP, heartbeat) {
+            match await_listed(
+                control,
+                &ours,
+                true,
+                false,
+                SANDBOX_STARTUP,
+                claim,
+                heartbeat,
+            ) {
                 Ok(ready) => {
                     heartbeat.beat();
                     note = brief_note(control.send_as_worker(&ready.id, brief, "Project brief"));
@@ -1599,8 +1634,16 @@ impl Reconciler {
                     || agent["sandbox"]["pane"] == pane.as_str())
                 && agent["provider"] == provider.as_str()
         };
-        let found = await_listed(control, &ours, false, false, SANDBOX_STARTUP, heartbeat)
-            .map_err(|error| never_showed(false, error))?;
+        let found = await_listed(
+            control,
+            &ours,
+            false,
+            false,
+            SANDBOX_STARTUP,
+            claim,
+            heartbeat,
+        )
+        .map_err(|error| never_showed(false, error))?;
         let _ = record_found(
             claim,
             &found.process_key,
@@ -1610,7 +1653,15 @@ impl Reconciler {
         );
         let mut note = None;
         if let Some(brief) = spec.brief.as_ref().filter(|_| !spec.manager) {
-            match await_listed(control, &ours, true, false, SANDBOX_STARTUP, heartbeat) {
+            match await_listed(
+                control,
+                &ours,
+                true,
+                false,
+                SANDBOX_STARTUP,
+                claim,
+                heartbeat,
+            ) {
                 Ok(ready) => {
                     heartbeat.beat();
                     note = brief_note(control.send_as_worker(&ready.id, brief, "Project brief"));
@@ -1676,6 +1727,7 @@ impl Reconciler {
             false,
             false,
             SANDBOX_STARTUP,
+            &claim_of(declared),
             heartbeat,
         )
         .map_err(|error| never_showed(true, error))?;
@@ -1736,6 +1788,7 @@ impl Reconciler {
             false,
             false,
             SANDBOX_STARTUP,
+            &claim_of(declared),
             heartbeat,
         )
         .map_err(|error| never_showed(true, error))?;
@@ -2544,6 +2597,7 @@ fn await_agent(
     receipt: &Value,
     provider: &str,
     ready: bool,
+    claim: &(String, String, i64),
     heartbeat: &vendetta_protocol::Heartbeat,
 ) -> Result<Found> {
     let pane = receipt["pane"].as_str().unwrap_or_default().to_owned();
@@ -2562,6 +2616,7 @@ fn await_agent(
         ready,
         true,
         vendetta_protocol::deadline("PROJECT_STARTUP", STARTUP),
+        claim,
         heartbeat,
     )
 }
@@ -2575,12 +2630,18 @@ fn await_listed(
     ready: bool,
     here: bool,
     within: Duration,
+    claim: &(String, String, i64),
     heartbeat: &vendetta_protocol::Heartbeat,
 ) -> Result<Found> {
     let mut seen: Option<String> = None;
     let deadline = Instant::now() + within;
     loop {
         heartbeat.beat();
+        // The owner stopped it meanwhile, perhaps before it ever showed.
+        anyhow::ensure!(
+            !stopped_while_starting(claim),
+            "The owner stopped it while it started"
+        );
         let agent = listed(control).into_iter().find(|agent| matches(agent));
         if here && agent.is_none() && seen.as_deref().is_some_and(|key| !process_alive(Some(key))) {
             anyhow::bail!(
@@ -2777,6 +2838,29 @@ fn claimed_binding<'a>(
     claimed: i64,
 ) -> Option<&'a mut Declared> {
     find(store, folder, id).filter(|agent| agent.starting == Some(claimed))
+}
+
+/// The claim launch set on `declared`, its claimed binding.
+fn claim_of(declared: &Declared) -> (String, String, i64) {
+    (
+        declared.folder.clone(),
+        declared.id.clone(),
+        declared.starting.unwrap_or_default(),
+    )
+}
+
+/// Whether the owner paused the binding `claim` is starting, or its claim
+/// is gone: whatever the start does next is not wanted.
+fn stopped_while_starting(claim: &(String, String, i64)) -> bool {
+    bindings::store().is_ok_and(|store| stopped_in(&store, claim))
+}
+
+fn stopped_in(store: &bindings::Store, claim: &(String, String, i64)) -> bool {
+    let binding = store
+        .agents
+        .iter()
+        .find(|agent| agent.folder == claim.0 && agent.id == claim.1 && !agent.superseded);
+    binding.is_none_or(|agent| agent.paused || agent.starting != Some(claim.2))
 }
 
 /// Records a started agent's keys while its claim holds; `done` ends the
@@ -3351,6 +3435,27 @@ mod tests {
                 Some("s2")
             ));
             assert_eq!(store.agents[0], now);
+        }
+    }
+
+    #[test]
+    fn a_start_is_given_up_once_the_owner_pauses_it_or_its_claim_ends() {
+        let mut claimed = bound("/r/shop", Some("s1"));
+        claimed.starting = Some(9);
+        let claim = claim_of(&claimed);
+        let store = |agent: &Declared| bindings::Store {
+            agents: vec![agent.clone()],
+        };
+        assert!(!stopped_in(&store(&claimed), &claim));
+        for change in [
+            |agent: &mut Declared| agent.paused = true,
+            |agent: &mut Declared| agent.starting = None,
+            |agent: &mut Declared| agent.starting = Some(10),
+            |agent: &mut Declared| agent.superseded = true,
+        ] {
+            let mut agent = claimed.clone();
+            change(&mut agent);
+            assert!(stopped_in(&store(&agent), &claim), "{agent:?}");
         }
     }
 
