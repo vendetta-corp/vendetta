@@ -21,8 +21,14 @@ const SETTLE: Duration = Duration::from_millis(300);
 /// The longest: ages, runs, and tasks move on by the clock.
 const RECHECK: Duration = Duration::from_secs(60);
 const CALL_TIME: Duration = Duration::from_secs(30);
-/// How often the Resources card's figures are read, while that plugin runs.
-const RESOURCES: Duration = Duration::from_secs(10);
+/// How often the Resources card's figures are read, while that plugin runs. An
+/// owned test worker shortens it with `VENDETTA_TEST_DASHBOARD_RESOURCES_MS`.
+fn resources_every() -> Duration {
+    std::env::var("VENDETTA_TEST_DASHBOARD_RESOURCES_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(Duration::from_secs(10), Duration::from_millis)
+}
 
 /// The apps' Overview: your agents in lanes by what they need, with filters and notices.
 #[derive(Default, Deserialize, schemars::JsonSchema)]
@@ -103,12 +109,13 @@ fn run() -> Result<()> {
     let heartbeat = Heartbeat::new("dashboard", Duration::from_secs(120));
     let mut read = Instant::now();
     let mut dirty = false;
+    let every = resources_every();
     while heartbeat.running(&client)? {
         if client.next_event(Duration::from_millis(250))?.is_some() {
             client.drain_events()?;
             dirty = true;
         }
-        if summary_read.elapsed() >= RESOURCES {
+        if summary_read.elapsed() >= every {
             summary_read = Instant::now();
             let fresh = resources_summary(&client);
             dirty |= fresh != summary;

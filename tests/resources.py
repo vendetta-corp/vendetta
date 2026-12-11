@@ -57,7 +57,7 @@ def main():
         def environment(name):
             env = {**base, 'XDG_STATE_HOME': str(temp / name / 'state'),
                    'XDG_CONFIG_HOME': str(temp / name / 'config'), 'TERM': 'xterm-256color',
-                   'VENDETTA_TEST_RESOURCES_SLOW_MS': '500', 'VENDETTA_TEST_COORDINATOR_POLL_MS': '200'}
+                   'VENDETTA_TEST_RESOURCES_SLOW_MS': '500', 'VENDETTA_TEST_DASHBOARD_RESOURCES_MS': '500', 'VENDETTA_TEST_COORDINATOR_POLL_MS': '200'}
             (temp / name / 'config/vendetta').mkdir(parents=True)
             return env
 
