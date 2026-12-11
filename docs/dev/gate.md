@@ -2,7 +2,7 @@
 
 What `python3 tests/run.py --changed main --run` runs, why, and what it costs. Owner's rule
 (2026-12-10): a member's check before merging takes at most about a minute and stays light;
-only Deploy does heavy work.
+only Deploy does heavy work. Setting up a machine to run it: [machine-setup.md](machine-setup.md).
 
 ## What it runs
 
