@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 66 slow tests to Deploy, which runs every test.
+# leaves these 105 slow tests to Deploy, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
@@ -23,6 +23,10 @@ default-filter = """not (
   (binary_id(=vendetta-app) & test(=app_server::tests::agents::changes_sent_again_after_a_dropped_link_run_once_and_reads_run_again)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::handle::chat_pictures_are_set_shown_to_every_device_and_fetched)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::handle::videos_and_large_documents_upload_in_pieces_and_send_as_kept_files)) |
+  (binary_id(=vendetta-app) & test(=app_server::tests::jobs::jobs_and_the_people_overview_reach_devices_as_the_worker_changes_them)) |
+  (binary_id(=vendetta-app) & test(=app_server::tests::live_activity::a_device_that_turns_the_status_off_gets_it_ended_and_never_restarted)) |
+  (binary_id(=vendetta-app) & test(=app_server::tests::live_activity::a_question_updates_the_status_at_once_and_a_disowned_token_starts_it_again)) |
+  (binary_id(=vendetta-app) & test(=app_server::tests::live_activity::an_agents_activity_starts_with_its_chat_and_ends_with_its_dismissal)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::page_state::followers_hear_state_changes_but_never_their_own_save)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::page_state::followers_hear_state_changes_from_file_times)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::projections::photo_mentions_name_the_album_member_the_agent_gets)) |
@@ -36,6 +40,8 @@ default-filter = """not (
   (binary_id(=vendetta-app) & test(=app_server::tests::serve::other_paths_are_refused_before_any_message)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::serve::repeated_failures_throttle_new_attempts)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::starting::a_chat_whose_agent_exits_before_the_router_binds_it_reads_exited)) |
+  (binary_id(=vendetta-app) & test(=app_server::tests::transport::a_device_pairs_resumes_and_catches_up_through_the_router)) |
+  (binary_id(=vendetta-app) & test(=app_server::tests::voice_call::a_voice_call_relays_between_the_device_the_provider_and_the_brain)) |
   (binary_id(=vendetta-app) & test(=media_store::tests::removes_the_oldest_and_reports_them_gone)) |
   (binary_id(=vendetta-app) & test(=narration::tests::pieces_are_read_while_the_rewrite_is_still_writing)) |
   (binary_id(=vendetta-app) & test(=narration::tests::until_the_rewrite_ends_it_is_expected_to_run_as_long_as_the_prose)) |
@@ -43,6 +49,10 @@ default-filter = """not (
   (binary_id(=vendetta-chat-router) & test(=router::tests::personal::personal_progress_is_not_capped_and_errors_replace_the_old_projection)) |
   (binary_id(=vendetta-chat-router) & test(=router::tests::wizard::session_wizard_full_receipt_history_remains_usable_and_evicted_replies_fail_closed)) |
   (binary_id(=vendetta-claude-proxy) & test(=token::tests::a_refresh_that_left_the_token_runs_again)) |
+  (binary_id(=vendetta-credentials) & test(=tests::a_timed_out_helper_takes_the_programs_it_started_with_it)) |
+  (binary_id(=vendetta-credentials) & test(=tests::caller_deadline_rejects_buffered_token_and_reaps_helper)) |
+  (binary_id(=vendetta-credentials) & test(=tests::callers_of_one_command_share_its_single_load)) |
+  (binary_id(=vendetta-credentials) & test(=tests::cancellation_and_deadline_kill_and_reap_owned_helpers)) |
   (binary_id(=vendetta-discord) & test(=discord::tests::channels::nonprivate_or_malformed_permissions_fail_closed_on_every_channel_boundary)) |
   (binary_id(=vendetta-git-proxy) & test(=listen::tests::connections_close_once_served)) |
   (binary_id(=vendetta-harness) & test(=rpc::tests::a_call_past_its_deadline_is_unavailable)) |
@@ -54,21 +64,50 @@ default-filter = """not (
   (binary_id(=vendetta-tools) & test(=share::oauth::tests::a_save_writes_only_that_sign_in)) |
   (binary_id(=vendetta-transcription) & test(=command::tests::failures_timeouts_and_floods_are_errors)) |
   (binary_id(=vendetta-voice) & test(=command::tests::it_is_bounded_in_time_size_and_by_a_stop)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=control::server::services_tests::a_plugins_services_are_listed_called_bounded_cancelled_and_end_with_it)) |
   (binary_id(=vendetta::bin/vendetta) & test(=control::server::tests::alerts_are_listed_as_they_are_set_fire_and_are_cancelled)) |
   (binary_id(=vendetta::bin/vendetta) & test(=control::server::tests::an_oversized_reply_becomes_an_error_instead_of_closing_the_connection)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::coordinator::a_coordinator_links_its_workers_and_reaches_one_from_another)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::credentials::a_synced_credential_reaches_each_worker_sealed_and_the_coordinator_never_reads_it)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::dialogs::another_workers_agent_in_input_has_its_dialog_read_and_answered_only_by_the_owner)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::fleet_places::every_worker_is_a_place_that_clones_first_and_one_gone_is_refused)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::fleet_projects::a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::hosts::a_workers_host_is_its_own_and_contained)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::leases::a_leased_plugin_runs_on_its_holder_alone_and_a_strict_one_stops_with_the_coordinator)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::master::the_master_runs_on_one_worker_and_moves_where_the_coordinator_names)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::proxies::a_joined_workers_login_sockets_wait_for_the_coordinators_word)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::schedules::schedules_fire_once_on_their_target_and_a_claim_waits_out_the_coordinator)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::workers::a_worker_lists_the_fleets_workers_with_their_icons_while_its_link_is_down_too)) |
   (binary_id(=vendetta::bin/vendetta) & test(=worker::config_reload::tests::a_burst_of_writes_is_one_change_and_an_untouched_file_none)) |
   (binary_id(=vendetta::bin/vendetta) & test(=worker::link_tests::both_ends_sending_more_than_the_socket_holds_keep_the_link)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::command_feed::the_master_hears_the_owners_agents_only_while_a_device_is_in_command_mode)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::project_file::a_declared_agent_is_resumed_in_its_conversation_whatever_the_file)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::project_file::closing_pauses_a_declared_agent_and_deleting_its_conversation_starts_it_fresh)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::project_file::crash_loops_and_uncertain_starts_fail_and_an_unmatched_place_waits)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::project_file::what_a_trusted_file_adds_waits_for_the_owner_and_main_alone_is_read)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::project_file_idle::a_manager_waits_while_its_team_works_and_stops_once_it_is_idle)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::project_file_idle::an_idle_agent_its_file_lets_stop_stops_and_its_schedule_or_an_agent_starts_it_again)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_agents::a_sandbox_agent_is_listed_filed_and_scheduled_as_the_hosts_view_of_it)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_link::a_frozen_paused_or_ended_reporter_never_stalls_the_host_and_its_link_comes_back)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_project_file::a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_recreate::recreate_stop_resumes_exactly_the_conversations_that_were_running)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_schedules::a_sandboxs_schedules_reach_its_agent_and_a_missed_one_runs_once_it_is_back)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_stopped::a_stopped_sandboxs_conversations_read_exited_and_resume_inside)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::secrets::agents_read_secrets_as_their_grants_say)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::secrets_people::the_admin_shares_vaults_and_items_and_each_person_reaches_only_theirs)) |
-  (binary_id(=vendetta::bin/vendetta) & test(=world::sharing_store::the_sharing_store_takes_changes_and_the_resolver_gives_each_target_its_own))
+  (binary_id(=vendetta::bin/vendetta) & test(=world::sharing_store::the_sharing_store_takes_changes_and_the_resolver_gives_each_target_its_own)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::team_create::agents_created_in_a_team_list_in_it_muted_from_their_start)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::team_relay::a_manager_is_reminded_once_of_a_turn_it_did_not_act_on_and_told_who_still_waits)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::team_relay::a_member_of_two_managers_reaches_each_and_the_owner_only_when_neither_takes_it)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::team_relay::a_notices_turn_is_quiet_unless_flagged_a_read_reply_is_not_relayed_and_a_refused_one_goes_to_the_owner)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::team_relay::a_sub_managers_member_reaches_it_alone_and_its_flagged_turn_the_manager_above)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::team_relay::a_turn_ending_with_background_work_is_told_after_the_hold_once_unless_the_next_replaces_it)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::team_relay::idle_members_are_listed_to_their_manager_once_but_one_it_acknowledged)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::team_relay::muted_members_reach_their_manager_in_one_notice_and_the_owner_only_their_approval)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::teams::a_manager_starts_with_its_team_is_briefed_once_and_members_move)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::teams::a_managers_agents_join_its_team_muted_on_its_choices_and_it_deletes_only_its_own)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::teams::nested_teams_start_brief_refuse_cycles_and_delete_bottom_up)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::workflow_delivery::workflows_reach_each_role_once_and_a_project_file_gates_its_own))
 )"""
 
 # tests/fixtures/gate_budget.py reads the gate's times, and reruns those over budget alone under
