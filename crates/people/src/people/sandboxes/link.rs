@@ -1881,7 +1881,8 @@ for line in sys.stdin:
         // The worker's first look comes while a call waits: the call meets it.
         let (reader, writer) = (link.clone(), link.clone());
         let looked = vendetta_instance::spawn(move || {
-            thread::sleep(Duration::from_millis(200));
+            // sleep-ok: lets the reader start waiting first; it meets the look either way.
+            thread::sleep(Duration::from_millis(50));
             writer.set(
                 &links,
                 Known {
@@ -1954,11 +1955,19 @@ for line in sys.stdin:
             started.elapsed() < Duration::from_secs(10),
             "a write blocked its caller"
         );
-        thread::sleep(Duration::from_millis(300));
-        assert!(
+        // The blocked write reads stalled once it has taken longer than asked.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let writing = || {
             conn.writer
                 .stalled(Duration::from_millis(100), Duration::from_secs(60))
-        );
+        };
+        while !writing() {
+            assert!(
+                Instant::now() < deadline,
+                "a blocked write never read stalled"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
         assert!(
             conn.writer
                 .stalled(Duration::from_secs(60), Duration::from_millis(100))

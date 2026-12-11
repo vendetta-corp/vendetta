@@ -165,7 +165,11 @@ mod tests {
         let dir = vendetta_layers_testing::tempdir().unwrap();
         let json = |path: &Path| path.extension().is_some_and(|ext| ext == "json");
         fs::write(dir.path().join("a.json"), b"{}").unwrap();
-        std::thread::sleep(QUIET * 2);
+        // Quiet for a while: changed longer than QUIET ago.
+        fs::File::open(dir.path())
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - QUIET * 2)
+            .unwrap();
         let first = list_reusing(dir.path(), "test", json).unwrap();
         assert_eq!(first.len(), 1);
         // Read from the last listing: the file's own change, which a writer

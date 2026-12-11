@@ -131,6 +131,7 @@ fn session(
     for (after, control) in controls {
         let messages = messages.clone();
         vendetta_instance::spawn(move || {
+            // sleep-ok: the scripted control comes that long into the session; the time is the scenario.
             std::thread::sleep(after);
             let _ = messages.send(Message::Control(control));
         });
@@ -161,6 +162,7 @@ fn session(
         {
             let messages = frontend.messages.clone();
             vendetta_instance::spawn(move || {
+                // sleep-ok: the scripted control comes that long after its message; the time is the scenario.
                 std::thread::sleep(after);
                 let _ = messages.send(Message::Control(control));
             });

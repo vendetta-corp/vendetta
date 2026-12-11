@@ -690,14 +690,20 @@ mod tests {
                 .as_deref(),
             Some("sh")
         );
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        assert_eq!(
-            read_table(&mut table, &[])
+        // Read again once it has exec'd: its new name shows.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let named = |table: &mut super::super::Table| {
+            read_table(table, &[])
                 .get(&shell.id())
                 .map(|(_, n)| n.clone())
-                .as_deref(),
-            Some("sleep")
-        );
+        };
+        while named(&mut table).as_deref() != Some("sleep") {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the exec'd shell never read as sleep"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         shell.kill().unwrap();
         shell.wait().unwrap();
     }
@@ -788,6 +794,7 @@ mod tests {
         if vendetta_instance::var_os("VENDETTA_TEST_NON_DUMPABLE").is_some() {
             // SAFETY: PR_SET_DUMPABLE takes integer arguments and reads no memory.
             unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+            // sleep-ok: a stand-in process that idles until the test kills it.
             std::thread::sleep(Duration::from_secs(30));
         }
     }

@@ -38,7 +38,7 @@ fn an_observation_without_a_start_time_never_stands_for_its_conversation() {
     // journal newer.
     let mut startless = exact.clone();
     startless.process_start.clear();
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    age_journals(dir.path());
     append(dir.path(), "observed", &startless).unwrap();
     let listed = refresh_from(dir.path(), &[], &[], 10, exact.updated_ms);
     assert_eq!(listed.len(), 1);
@@ -1155,7 +1155,7 @@ fn a_resumed_agent_seen_before_it_titles_its_pane_keeps_the_conversations_title(
     let mut resumed = live_entries(&[pane], &[]).remove(0);
     assert_eq!(resumed.title, "");
     resumed.pid = u32::MAX - 1;
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    age_journals(dir.path());
     append(dir.path(), "observed", &resumed).unwrap();
     let entries = refresh_from(dir.path(), &[], &[], 10, resumed.updated_ms);
     assert_eq!(entries.len(), 1, "{entries:?}");
@@ -1279,4 +1279,24 @@ fn a_process_that_ended_unreaped_has_exited() {
     }
     assert!(process_exited(pid, &start));
     child.wait().unwrap();
+}
+
+/// Makes every journal in `dir` older than the next one written: two written
+/// a moment apart can share one coarse file time.
+fn age_journals(dir: &std::path::Path) {
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(1);
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        {
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(then)
+                .unwrap();
+        }
+    }
 }

@@ -466,6 +466,7 @@ mod tests {
             while (open_files() > wanted || listener.open.load(Ordering::Acquire) > 0)
                 && std::time::Instant::now() < deadline
             {
+                // sleep-ok: a step of the poll above, until descriptors settle.
                 thread::sleep(Duration::from_millis(10));
             }
             open_files()

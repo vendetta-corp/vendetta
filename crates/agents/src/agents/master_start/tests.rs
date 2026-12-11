@@ -438,7 +438,7 @@ fn a_start_waits_for_the_lock_and_still_never_replays() {
     let held = Guard::at(dir.clone()).unwrap();
     // Held: refused at once, and after the wait.
     assert!(Guard::at(dir.clone()).is_err());
-    let error = Guard::wait_at(dir.clone(), std::time::Duration::from_millis(200))
+    let error = Guard::wait_at(dir.clone(), std::time::Duration::from_millis(100))
         .err()
         .unwrap();
     assert!(
@@ -453,7 +453,8 @@ fn a_start_waits_for_the_lock_and_still_never_replays() {
         let dir = dir.clone();
         vendetta_instance::spawn(move || Guard::wait_at(dir, std::time::Duration::from_secs(10)))
     };
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    // sleep-ok: lets the waiter start waiting; it takes the lock either way.
+    std::thread::sleep(std::time::Duration::from_millis(50));
     drop(held);
     let taken = waiter.join().unwrap().unwrap();
     // The first holder's intent still fences a second launch.
