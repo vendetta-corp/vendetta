@@ -1,7 +1,7 @@
 // A chat's picture: an emoji or an uploaded image shown in place of its initials, in every app.
 import { ImagePlus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { EMOJI_SECTIONS, PICTURE_BYTES, base64Payload, lastEmoji, squareCrop } from "../kit/avatar";
+import { EMOJI_SECTIONS, PICTURE_BYTES, base64Payload, handSet, lastEmoji, squareCrop } from "../kit/avatar";
 import { displayName } from "../kit/chatState";
 import { store, useApp } from "../model/store";
 import { Avatar, Button, Dialog, cx } from "./common";
@@ -157,7 +157,7 @@ export function ChatPictureDialog({ topic, onClose }: { topic: string; onClose: 
         <Button icon={<ImagePlus size={16} />} busy={busy?.kind === "image"} disabled={!!busy} onClick={() => file.current?.click()}>
           Upload image…
         </Button>
-        {current && (
+        {handSet(current) && (
           <Button variant="ghost" icon={<Trash2 size={16} />} busy={busy?.kind === "remove"} disabled={!!busy} onClick={() => void save({ kind: "remove" }, null)}>
             Remove picture
           </Button>

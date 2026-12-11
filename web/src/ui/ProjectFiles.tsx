@@ -1,6 +1,7 @@
 // A project's vendetta.toml on its page: whether its project is trusted, why it
 // is invalid, what a trusted file added waiting for approval, and every agent it
 // declares, nested in its declared team, with Start where it is paused or failed.
+import { isManager } from "../kit/teams";
 import { CalendarClock, Check, ChevronDown, FileCode2, Play, ShieldCheck } from "lucide-react";
 import { useRef, useState } from "react";
 import { shortPath } from "../kit/launch";
@@ -295,7 +296,7 @@ export function DeclaredRow({ file, agent, depth, onConfirm }: { file: ProjectFi
   const state = rowState(agent, topic);
   const body = (
     <>
-      <ChatMark state={state} avatar={topic?.avatar} dim={!topic || topic.state === "exited"} />
+      <ChatMark state={state} avatar={topic?.avatar} team={isManager(topic)} dim={!topic || topic.state === "exited"} />
       <span className="row__body">
         <span className="row__top">
           <span className="row__title">{name}</span>

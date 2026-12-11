@@ -1,5 +1,6 @@
 // The agent beside its chat on wide screens: status, terminal, Progress, queue,
 // and photos. Narrow screens show status and terminal in a dialog.
+import { isManager } from "../kit/teams";
 import { AudioLines, Eye, ListOrdered, OctagonX, RefreshCw, RotateCw, SquareTerminal, StopCircle, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
@@ -129,7 +130,7 @@ export function Inspector({ topic }: { topic?: string }) {
   return (
     <aside className="inspector" aria-label={`About ${name}`}>
       <div className="inspector__card">
-        <ChatMark master={info.master} state={info.state} avatar={info.avatar} dim={sandboxDown(info.sandbox)} />
+        <ChatMark master={info.master} state={info.state} avatar={info.avatar} team={isManager(info)} dim={sandboxDown(info.sandbox)} />
         <div className="inspector__who">
           <h2>
             {name}
