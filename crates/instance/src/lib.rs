@@ -54,6 +54,9 @@ pub struct Instance {
     /// Its time scale's bits (`f64`): what its timers are multiplied by.
     #[cfg(feature = "test-hooks")]
     time_scale: std::sync::atomic::AtomicU64,
+    /// Ended by its test: its threads stop at their next beat.
+    #[cfg(feature = "test-hooks")]
+    ended: AtomicBool,
 }
 
 impl Instance {
@@ -66,7 +69,16 @@ impl Instance {
             slots: (0..SLOTS).map(|_| OnceLock::new()).collect(),
             #[cfg(feature = "test-hooks")]
             time_scale: std::sync::atomic::AtomicU64::new(1f64.to_bits()),
+            #[cfg(feature = "test-hooks")]
+            ended: AtomicBool::new(false),
         })
+    }
+
+    /// Ends this instance, as its process ending would: [`ended`] reads
+    /// true on its threads, whose watched loops stop at their next beat.
+    #[cfg(feature = "test-hooks")]
+    pub fn end(&self) {
+        self.ended.store(true, Ordering::Release);
     }
 
     /// Multiplies this instance's timers by `scale` (below 1 in a test, so
@@ -174,6 +186,24 @@ pub fn time_scale() -> f64 {
             None => PROCESS_TIME_SCALE.load(Ordering::Relaxed),
         })
     })
+}
+
+/// Whether the calling thread's instance was ended ([`Instance::end`]).
+#[cfg(feature = "test-hooks")]
+pub fn ended() -> bool {
+    CURRENT.with(|current| {
+        current
+            .borrow()
+            .as_ref()
+            .is_some_and(|instance| instance.ended.load(Ordering::Acquire))
+    })
+}
+
+/// Whether the calling thread's instance was ended: never without feature
+/// `test-hooks`.
+#[cfg(not(feature = "test-hooks"))]
+pub const fn ended() -> bool {
+    false
 }
 
 /// The time scale of threads of no instance.

@@ -1158,7 +1158,8 @@ fn mismatch(name: &str, speaks: &str) -> String {
 /// Keeps a linked sandbox's snapshot current: what its events said changed,
 /// and everything every few seconds, at most once per [`REFRESH_GAP`].
 fn refresh_loop(link: &Link, links: &Links, conn: &Arc<Conn>) {
-    let mut last = Instant::now() - REFRESH_GAP;
+    let gap = vendetta_protocol::scaled(REFRESH_GAP);
+    let mut last = Instant::now() - gap;
     let mut tried = false;
     while !conn.closed.load(Ordering::Acquire) {
         let dirty = {
@@ -1184,7 +1185,7 @@ fn refresh_loop(link: &Link, links: &Links, conn: &Arc<Conn>) {
             }
             taken
         };
-        thread::sleep(REFRESH_GAP.saturating_sub(last.elapsed()));
+        thread::sleep(gap.saturating_sub(last.elapsed()));
         last = Instant::now();
         if conn.closed.load(Ordering::Acquire) {
             break;

@@ -274,16 +274,18 @@ pub fn known(name: &str) -> bool {
 /// Every configured workflow, local folders read again once stale.
 pub fn loaded() -> Arc<Vec<Loaded>> {
     let current = with(|state| state.loaded.clone());
-    if !current
-        .iter()
-        .any(|loaded| loaded.configured.path.is_some() && loaded.read_at.elapsed() > LIVE_FOR)
-    {
+    if !current.iter().any(|loaded| {
+        loaded.configured.path.is_some()
+            && loaded.read_at.elapsed() > vendetta_protocol::scaled(LIVE_FOR)
+    }) {
         return current;
     }
     let fresh: Vec<Loaded> = current
         .iter()
         .map(|loaded| {
-            if loaded.configured.path.is_some() && loaded.read_at.elapsed() > LIVE_FOR {
+            if loaded.configured.path.is_some()
+                && loaded.read_at.elapsed() > vendetta_protocol::scaled(LIVE_FOR)
+            {
                 Loaded::read(&loaded.name, &loaded.configured)
             } else {
                 loaded.clone()

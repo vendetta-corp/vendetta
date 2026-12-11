@@ -312,6 +312,20 @@ impl Drop for Worker {
         if let Err(error) = self.stop_now() {
             eprintln!("Stopping worker {}: {error:#}", self.instance.name());
         }
+        end(&self.instance);
+    }
+}
+
+/// Ends `instance` once its test is done with it, as its process ending
+/// would: its watched loops stop at their next beat, and what any thread of
+/// it still does finds folders that cannot be made, never its removed ones.
+pub(crate) fn end(instance: &Instance) {
+    instance.end();
+    for (variable, folder) in FOLDERS {
+        instance.set_var(
+            variable,
+            std::path::Path::new("/proc/vendetta-ended").join(folder),
+        );
     }
 }
 

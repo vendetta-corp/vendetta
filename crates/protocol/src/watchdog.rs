@@ -51,6 +51,14 @@ impl Heartbeat {
     }
 
     pub fn beat(&self) {
+        // A test ended this loop's instance: the loop goes no further, as
+        // its process would have ended, and is never taken for hung.
+        if vendetta_instance::ended() {
+            self.0.last.store(u64::MAX, Ordering::Release);
+            loop {
+                thread::park();
+            }
+        }
         self.0.last.store(now(), Ordering::Release);
     }
 }

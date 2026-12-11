@@ -89,6 +89,9 @@ impl Made {
     }
 }
 
+/// The containers' and volumes' folder, removed as the process exits.
+static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 impl Boxes {
     /// Makes runtime [`RUNTIME`] this process's, once; each call gives the same.
     pub(crate) fn install() -> Arc<Self> {
@@ -100,6 +103,15 @@ impl Boxes {
                     state: Mutex::default(),
                 });
                 vendetta_provision::install(RUNTIME, boxes.clone());
+                // A static never drops: its folder goes as the process exits.
+                ROOT.set(boxes.root.path().to_path_buf()).unwrap();
+                extern "C" fn remove_root() {
+                    if let Some(root) = ROOT.get() {
+                        let _ = std::fs::remove_dir_all(root);
+                    }
+                }
+                // SAFETY: registers a function that only removes a folder.
+                unsafe { libc::atexit(remove_root) };
                 boxes
             })
             .clone()
@@ -335,6 +347,8 @@ impl Boxes {
                 .map_err(|_| anyhow::anyhow!("{name}'s scheduler panicked"))??;
         }
         running.worker.stop_now()?;
+        super::worker::end(&running.worker.instance);
+        super::worker::end(&running.scheduler);
         // Everything else in it ends with it: its tmux server and agents
         // (also when a step above failed, as `running` drops).
         drop(running);

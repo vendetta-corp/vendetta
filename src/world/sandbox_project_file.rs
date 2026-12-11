@@ -176,10 +176,10 @@ fn a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside() {
         // A harness the sandbox lacks: an agent naming none takes the sandbox's.
         "[harnesses]\ndefault = \"opencode\"\n",
         &[
-            ("VENDETTA_TEST_PROJECT_READ_MS", "200"),
+            ("VENDETTA_TEST_PROJECT_READ_MS", "100"),
             ("VENDETTA_TEST_FAST_RESTARTS", "1"),
-            ("VENDETTA_TEST_AGENT_SCAN_MS", "200"),
-            ("VENDETTA_TEST_LINK_REFRESH_MS", "300"),
+            ("VENDETTA_TEST_AGENT_SCAN_MS", "100"),
+            ("VENDETTA_TEST_LINK_REFRESH_MS", "100"),
             ("VENDETTA_TEST_SANDBOX_GONE_MS", "300"),
         ],
     );
