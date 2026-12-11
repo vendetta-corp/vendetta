@@ -1,5 +1,5 @@
 // Pairing links, reconnect timing, and the agents tools' results.
-import { type AgentSandbox, type AgentState, parseSandbox } from "./models";
+import { type AgentSandbox, type AgentState, type Avatar, parseSandbox } from "./models";
 import * as kit from "./rust";
 import type * as Wire from "./wire";
 import { type SharedFrom, groupTitle, parseShared } from "./sharing";
@@ -138,6 +138,15 @@ export interface HistoryEntry {
   sandbox?: AgentSandbox;
   /** Another person shares this conversation. */
   shared?: SharedFrom;
+  /** Its picture, as its chat's would be: the owner's, else the one drawn for it. */
+  avatar?: Avatar;
+}
+
+/** A wire picture as the apps hold it: an emoji, or an image, drawn or set; nothing for neither. */
+export function parseAvatar(avatar: Wire.Avatar | undefined): Avatar | undefined {
+  if (avatar?.emoji) return { emoji: avatar.emoji };
+  if (avatar?.image) return avatar.generated ? { image: avatar.image, generated: true } : { image: avatar.image };
+  return undefined;
 }
 
 /**
@@ -154,6 +163,7 @@ export function parseHistory(value: unknown): HistoryEntry[] {
   return ((value as { entries?: Wire.HistoryEntry[] }).entries ?? []).map((entry) => {
     const sandbox = parseSandbox(entry.sandbox);
     const shared = parseShared(entry.shared);
+    const avatar = parseAvatar(entry.avatar);
     return {
       id: entry.id,
       provider: entry.provider,
@@ -170,6 +180,7 @@ export function parseHistory(value: unknown): HistoryEntry[] {
       ...((entry.ephemeral === true || (entry.state === "exited" && !entry.kept)) && typeof entry.deletes_ms === "number" ? { deletesMs: entry.deletes_ms } : {}),
       ...(sandbox ? { sandbox } : {}),
       ...(shared ? { shared } : {}),
+      ...(avatar ? { avatar } : {}),
     };
   });
 }

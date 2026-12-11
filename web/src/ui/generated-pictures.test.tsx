@@ -1,7 +1,7 @@
 // Pictures the pictures plugin drew: a row shows one with its state at the corner, a
 // manager keeps its team mark, a hand-set picture wins, and only a hand-set one is removed.
 import { expect, test } from "vitest";
-import { agentsSent, go, openApp, row, screen, waitFor, within } from "../test/app";
+import { agentsSent, all, go, openApp, row, screen, waitFor, within } from "../test/app";
 
 const mark = (title: string) => row(title).querySelector<HTMLElement>(".q-mark")!;
 
@@ -52,4 +52,22 @@ test("in Simple, which has no teams, a manager shows its drawn picture in its ro
   await openApp("#/topic/t2", { prefs: { simple: "true" } });
   await waitFor(() => expect(mark("Fix the HUD resize").querySelector("img.avatar__image")).not.toBeNull());
   await waitFor(() => expect(document.querySelector(".chat__head .chat-mark img.avatar__image")).not.toBeNull());
+});
+
+test("history rows show their pictures as chat rows do: the drawn one of a chat-less conversation, a manager's team mark", async () => {
+  const { user } = await openApp("#/");
+  await user.click(await screen.findByRole("radio", { name: "History" }));
+  const history = (title: string) => all(".sidebar .row--history").find((el) => el.querySelector(".row__title")?.textContent === title)?.querySelector<HTMLElement>(".q-mark");
+  // Exited, without a chat: the picture history gives, the state at its corner.
+  await waitFor(() => expect(history("Personal coach")).toBeDefined());
+  await waitFor(() => expect(history("Personal coach")?.querySelector("img.avatar__image")).not.toBeNull());
+  expect(history("Personal coach")).toHaveClass("chat-mark", "has-picture");
+  expect(history("Personal coach")?.querySelector(".q-mark__state .state-dot")).not.toBeNull();
+  // A live member: its chat's drawn picture.
+  await waitFor(() => expect(history("Web client parity")?.querySelector("img.avatar__image")).not.toBeNull());
+  // A live manager keeps its team mark over its drawn picture.
+  expect(history("Fix the HUD resize")).toHaveClass("manager-mark");
+  expect(history("Fix the HUD resize")?.querySelector("img")).toBeNull();
+  // None at all: the state alone.
+  expect(history("Old pricing experiment")).toHaveClass("is-plain");
 });

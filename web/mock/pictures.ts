@@ -70,14 +70,19 @@ export function drawPicture(key: string, project: string): Buffer {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
 }
 
+/** A drawn picture for the conversation `key`, kept in `blobs`, as an `avatar`. */
+export function drawn(key: string, project: string, blobs: Record<string, { mime: string; data: string }>): J {
+  const png = drawPicture(key, project);
+  const blob = "gen-" + createHash("sha256").update(png).digest("hex");
+  blobs[blob] = { mime: "image/png", data: png.toString("base64") };
+  return { image: blob, generated: true };
+}
+
 /** Gives each of `ids` a generated picture, kept in `blobs` under its `gen-` id, as the app plugin fills `avatar`. */
 export function drawPictures(topics: Record<string, J>, blobs: Record<string, { mime: string; data: string }>, ids: string[]) {
   for (const id of ids) {
     const topic = topics[id];
     if (!topic) continue;
-    const png = drawPicture(id + topic.title, topic.group ?? "");
-    const blob = "gen-" + createHash("sha256").update(png).digest("hex");
-    blobs[blob] = { mime: "image/png", data: png.toString("base64") };
-    topic.avatar = { image: blob, generated: true };
+    topic.avatar = drawn(id + topic.title, topic.group ?? "", blobs);
   }
 }

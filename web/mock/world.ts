@@ -12,7 +12,7 @@ import { createProviders } from "./providers";
 import { type J, minute, newId, now, sockets } from "./base";
 import { emit, later, out } from "./engine";
 import { ask, type Draft } from "./questions";
-import { drawPictures } from "./pictures";
+import { drawPictures, drawn } from "./pictures";
 
 export const groups = [
   // Chats: the Master's, and every chat started without a project.
@@ -788,6 +788,8 @@ export function setEmpty(on: boolean) {
 // Tests start each case from the same fixtures: GET /reset restores them and drops connections.
 // Pictures the pictures plugin drew: members and a lone agent show them; Fix the HUD resize, a manager, keeps its team mark.
 drawPictures(topics, blobs, ["t1", "t2", "t5", "t9", "t12", "t14"]);
+/** Pictures drawn for history entries without a chat, by conversation key. */
+export const historyPictures: Record<string, J> = { "k-coach": drawn("k-coach", "peak-coach", blobs), "k-triage": drawn("k-triage", "vendetta", blobs) };
 
 export const initial = structuredClone({ groups, topics, messages, blobs, tasks, schedules, drafts, sandboxes });
 
