@@ -795,6 +795,7 @@ fn serve_as(
         pid: peer_pid,
         relayed: None,
         supervision: supervision.clone(),
+        #[cfg(test)]
         reporter: false,
     };
     serve_connection(writer, reader, tmux_socket, hub, peer, stop, coordinator)
@@ -809,6 +810,7 @@ struct Peer {
     relayed: Option<vendetta_plugins::Supervised>,
     supervision: Supervision,
     /// The sandbox's reporter, in this worker's process: only a test runs one here.
+    #[cfg(test)]
     reporter: bool,
 }
 
@@ -911,6 +913,7 @@ fn serve_connection(
             pid: std::process::id(),
             relayed: Some((name.clone(), manifest)),
             supervision: supervision.clone(),
+            #[cfg(test)]
             reporter: false,
         };
         let served = serve_connection(writer, reader, tmux_socket, hub, relayed, stop, false);
@@ -921,7 +924,11 @@ fn serve_connection(
     // worker's own registrations.
     // Inside a sandbox, the host's link acts for the owner, whose own rights
     // the host checked before forwarding.
-    let reporter = peer.reporter
+    #[cfg(test)]
+    let in_process = peer.reporter;
+    #[cfg(not(test))]
+    let in_process = false;
+    let reporter = in_process
         || (peer.relayed.is_none()
             && vendetta_people::people::sandboxes::report::is_reporter(peer.pid));
     let (prompts, scans) = {
