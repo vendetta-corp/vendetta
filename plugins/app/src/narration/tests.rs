@@ -36,23 +36,36 @@ impl Reading for Echo {
     }
 }
 
-/// Echo, taking a second over the first piece, as a voice service takes a while.
-struct Slow;
+/// Echo, reading the first piece until the rewrite has written the rest and
+/// closed its output (it then creates `done`), as a voice service takes a while.
+struct Slow {
+    done: std::path::PathBuf,
+}
 
 impl Voice for Slow {
     fn start(&self, _: &AtomicBool) -> Result<Box<dyn Reading + '_>> {
-        Ok(Box::new(SlowReading { first: true }))
+        Ok(Box::new(SlowReading {
+            first: true,
+            done: &self.done,
+        }))
     }
 }
 
-struct SlowReading {
+struct SlowReading<'a> {
     first: bool,
+    done: &'a std::path::Path,
 }
 
-impl Reading for SlowReading {
+impl Reading for SlowReading<'_> {
     fn read(&mut self, piece: &str, stop: &AtomicBool) -> Result<Audio> {
         if std::mem::take(&mut self.first) {
-            std::thread::sleep(Duration::from_secs(1));
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !self.done.exists() {
+                assert!(Instant::now() < deadline, "the rewrite never ended");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // sleep-ok: the rewrite's reader thread passes on its end, which nothing here can see
+            std::thread::sleep(Duration::from_millis(100));
         }
         Echo.read(piece, stop)
     }
@@ -209,11 +222,16 @@ fn what_the_rewrite_wrote_while_a_piece_was_read_counts_toward_its_estimate() {
         .map(|n| format!("Sentence {n} {}.", "x".repeat(88)))
         .collect();
     let (head, rest) = (sentences[0].clone(), sentences[1..].join(" "));
+    let marks = tempfile::tempdir().unwrap();
+    let done = marks.path().join("done");
     let (_directory, mut narrator) = rewriter(
-        &format!("cat >/dev/null; echo '{head}'; sleep 0.1; echo '{rest}'"),
+        &format!(
+            "cat >/dev/null; echo '{head}'; sleep 0.1; echo '{rest}'; exec >&-; : > '{}'",
+            done.display()
+        ),
         10,
     );
-    narrator.voice = Box::new(Slow);
+    narrator.voice = Box::new(Slow { done });
     *narrator.pace.lock().unwrap() = ECHO_PACE;
     // Far shorter than the rewrite, so an estimate from it would be wrong.
     let (parts, result) = lengths(&narrator, "Reply.");

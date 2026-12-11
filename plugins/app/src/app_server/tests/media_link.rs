@@ -197,7 +197,8 @@ fn a_large_photo_streams_whole_over_pauses_cuts_seeks_and_bursts() {
         format!("bytes 0-{}/{size}", size - 1)
     );
     // Long past the time the server's writes fill the socket buffers.
-    thread::sleep(Duration::from_millis(300));
+    // sleep-ok: the paused reader reads nothing for a while (10x a write's wait)
+    thread::sleep(Duration::from_millis(100));
     let mut rest = vec![0; size - first.len()];
     paused.read_exact(&mut rest).unwrap();
     assert!(first == photo[..first.len()] && rest == photo[first.len()..]);

@@ -534,8 +534,9 @@ mod tests {
             ),
         );
         let mut login = Login::new(path.clone(), claude, None);
-        login.retry = Duration::from_secs(2);
+        login.retry = Duration::from_millis(800);
         let login = Arc::new(login);
+        let first = Instant::now();
         assert_eq!(login.for_request().unwrap().access, "old");
         assert_eq!(login.status().1, Some(Refresh::Failed));
         login.refresh_ahead();
@@ -544,8 +545,12 @@ mod tests {
             "old",
             "tried again too soon"
         );
-        thread::sleep(Duration::from_millis(2100));
-        assert_eq!(login.for_request().unwrap().access, "new");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while login.for_request().unwrap().access != "new" {
+            assert!(Instant::now() < deadline, "never tried again");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(first.elapsed() >= login.retry, "tried again too soon");
         assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 2);
     }
 

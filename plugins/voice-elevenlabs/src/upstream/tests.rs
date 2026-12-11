@@ -208,8 +208,7 @@ fn the_server_pings_and_a_quiet_call_ends() {
             .any(|(_, m, _)| m == "ended"),
         "a call that answers pings stays"
     );
-    // Silent now: no pongs go back.
-    thread::sleep(Duration::from_millis(900));
+    // Silent now: no pongs go back, and the call ends once idle.
     let ended = wait_for(&fake, "ended");
     assert_eq!(ended["reason"], "upstream");
     assert!(

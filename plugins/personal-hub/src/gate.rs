@@ -191,10 +191,17 @@ mod tests {
         std::fs::write(folder.join("ledger.json"), "{\"a\":1}").unwrap();
         std::fs::write(folder.join("lock"), "").unwrap();
         let first = contents(&folder);
-        std::thread::sleep(Duration::from_millis(10));
-        // Rewritten the same, as the hub does on every call.
+        // Rewritten the same, as the hub does on every call, and dated later.
         std::fs::write(folder.join("ledger.json"), "{\"a\":1}").unwrap();
         std::fs::write(folder.join("lock"), "x").unwrap();
+        for name in ["ledger.json", "lock"] {
+            let file = std::fs::File::options()
+                .write(true)
+                .open(folder.join(name))
+                .unwrap();
+            let written = file.metadata().unwrap().modified().unwrap();
+            file.set_modified(written + Duration::from_secs(1)).unwrap();
+        }
         assert_eq!(contents(&folder), first);
         std::fs::write(folder.join("ledger.json"), "{\"a\":2}").unwrap();
         assert_ne!(contents(&folder), first);

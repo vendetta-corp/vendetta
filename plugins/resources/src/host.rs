@@ -436,7 +436,22 @@ mod tests {
         let mut host = Host::new("here".into());
         host.sample();
         host.slow(Some(&[]));
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        // Until the CPU's clock ticks on, so the next sample has time between.
+        let total = || {
+            sample::cpu_ticks(&std::fs::read_to_string("/proc/stat").unwrap())
+                .0
+                .unwrap()
+                .total
+        };
+        let first = total();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while total() == first {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the CPU ticks stood still"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
         host.sample();
         host.slow(Some(&[]));
         let s = &host.snapshot;
