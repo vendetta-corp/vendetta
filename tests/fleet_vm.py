@@ -348,6 +348,7 @@ class Model:
         self.log = log
         self.requests = []
         self.lock = threading.Lock()
+        self.waits = 0
         self.server = model.serve(self.answer)
 
     @staticmethod
@@ -384,6 +385,11 @@ class Model:
             name = next((tool for tool in tools if tool.endswith('__cping')), None)
             if name:
                 return model.tool('toolu_cping', name, {})
+            # The gateway still connecting: Claude offers its wait for MCP servers, as a model
+            # would call it before giving up on a tool that is on its way.
+            if 'WaitForMcpServers' in tools and self.waits < 3:
+                self.waits += 1
+                return model.tool(f'toolu_wait{self.waits}', 'WaitForMcpServers', {})
             return 'NO-CPING-TOOL among ' + ' '.join(tools)
         if newest.startswith('VM-PING-'):
             return 'VM-PONG-' + newest.removeprefix('VM-PING-')
