@@ -1,5 +1,6 @@
-//! `coordinator.toml`: a coordinator's own config, `[coordinator]` and the
-//! plugins it runs.
+//! `coordinator.toml`: a coordinator's own config, `[coordinator]`, the
+//! plugins it runs, and what it gives every joined worker: `[[shared]]`
+//! settings and `[[placement]]` rules.
 
 use crate::settings::coordinator::endpoint;
 use anyhow::{Context, Result, bail, ensure};
@@ -13,6 +14,9 @@ use std::{
 pub fn config_path() -> PathBuf {
     crate::config::default_path().with_file_name("coordinator.toml")
 }
+
+/// The most `[[shared]]` entries.
+pub const MAX_SHARED: usize = 64;
 
 /// The plugins a coordinator may run.
 const PLUGINS: &[&str] = &[
@@ -48,14 +52,17 @@ impl Default for Settings {
     }
 }
 
-/// `coordinator.toml`, read whole: `[coordinator]`, `[[placement]]`, and
-/// `[plugins.*]` for [`PLUGINS`] only. Any other section is refused.
+/// `coordinator.toml`, read whole: `[coordinator]`, `[[shared]]`,
+/// `[[placement]]`, and `[plugins.*]` for [`PLUGINS`] only. Any other section
+/// is refused.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Config {
     pub coordinator: Settings,
     pub plugins: toml::Table,
     /// The placement rules every joined worker takes.
     pub placement: Vec<crate::settings::placement::Rule>,
+    /// The settings joined workers take under their own config, in order.
+    pub shared: Vec<crate::settings::shared::Entry>,
 }
 
 impl Config {
@@ -86,9 +93,24 @@ impl Config {
             &placement,
             crate::settings::placement::known_anywhere,
         )?;
+        let shared: Vec<crate::settings::shared::Entry> = match table.remove("shared") {
+            Some(value) => value.try_into().context("[[shared]]")?,
+            None => Vec::new(),
+        };
+        ensure!(
+            shared.len() <= MAX_SHARED,
+            "[[shared]] holds at most {MAX_SHARED} entries"
+        );
+        for (index, entry) in shared.iter().enumerate() {
+            if let Some(on) = &entry.on {
+                on.validate().with_context(|| format!("shared[{index}]"))?;
+            }
+            crate::settings::shared::check(&entry.settings)
+                .with_context(|| format!("shared[{index}].settings"))?;
+        }
         if let Some(other) = table.keys().next() {
             bail!(
-                "A coordinator's config takes [coordinator], [[placement]], and [plugins] only, not {other}"
+                "A coordinator's config takes [coordinator], [[shared]], [[placement]], and [plugins] only, not {other}"
             );
         }
         for name in plugins.keys() {
@@ -113,6 +135,35 @@ impl Config {
             coordinator,
             plugins,
             placement,
+            shared,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_entries_take_shareable_settings_for_selected_workers() {
+        let config = Config::parse(
+            "[[shared]]\nsettings.auto_delete.ephemeral_after = '30m'\n\
+             [[shared]]\non = { os = 'macos' }\nsettings.launch.terminal = 'kitty'\n\
+             [[placement]]\ndeny = '*'\non = { os = 'macos' }\n",
+        )
+        .unwrap();
+        assert_eq!(config.shared.len(), 2);
+        assert_eq!(config.placement.len(), 1);
+        for bad in [
+            "[[shared]]\nsettings.launch.window = ['x']\n",
+            "[[shared]]\nsettings.coordinator.url = 'https://x'\n",
+            "[[shared]]\nsettings.plugins.ntfy.token = 'plain'\n",
+            "[[shared]]\non = { kind = 'host' }\nsettings.icons = 'nerd'\n",
+            "[[shared]]\non = { os = 'windows' }\nsettings.icons = 'nerd'\n",
+            "[[shared]]\nsettings.auto_delete.after = 'soon'\n",
+            "[[shared]]\nicons = 'nerd'\n",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
     }
 }
