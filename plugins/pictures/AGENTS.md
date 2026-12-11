@@ -11,11 +11,13 @@ The `vendetta-pictures` plugin (`draws_pictures`) and the worker's store of what
   that generator's values for sample keys, so change both together.
   `examples/samples.rs` draws keys into a folder to compare by eye and times a draw.
 - `src/main.rs`: asks `picture_targets` (with `since`, its last `generation`) at start and
-  after `agents`/`history` events, at most every 3 s; draws at most 32 a pass, within 60 s,
+  after `agents`/`history` events, at most every 3 s, and after an `unchanged` answer once
+  more without `since`; draws at most 32 a pass, within 60 s,
   and reports them in one `picture_report`, which sends one `agents`/`history` pair.
 - `agents::pictures` (crates/agents): the worker's side: PNGs by content in
   `$STATE/pictures/`, `pictures.json` (conversation → id and style), `targets`, `report`,
-  `read`, and `forget`, which `deletion::forget` calls. `mark` records the conversations
+  `read`, and `forget`, which `deletion::forget` calls; `prune_workers` forgets another
+  worker's conversations its whole history no longer lists (`worker::fleet::listing`). `mark` records the conversations
   listings show and moves `generation` on a new one; `targets` reads those and the index,
   listing nothing (once, before any listing). `Control::call_inner` marks
   `list_agents` and `list_history` entries with `picture` while the role's holder is enabled;

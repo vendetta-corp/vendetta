@@ -44,26 +44,35 @@ fn main() {
 }
 
 /// What the plugin knows between passes: the worker's generation of the
-/// last answer it drew from, and whether that answer had more than a pass drew.
+/// last answer it drew from, whether that answer had more than a pass drew,
+/// and whether an `unchanged` answer since the last event was asked again.
 #[derive(Default)]
 struct Asked {
     generation: Option<u64>,
     more: bool,
+    rechecked: bool,
 }
 
-/// Draws and reports up to [`BATCH`] pictures, within [`PASS`]; whether any
-/// are left.
+/// Draws and reports up to [`BATCH`] pictures, within [`PASS`]; whether to
+/// ask again: some are left, or the answer was `unchanged`, which is asked
+/// once more, for every target, in case a conversation was listed just after
+/// the event or a report was refused.
 fn pass(client: &Client, asked: &mut Asked) -> Result<bool> {
     let started = Instant::now();
     let answer = client.request_timeout(
         &PictureTargets {
             style: style::STYLE.to_owned(),
-            since: if asked.more { None } else { asked.generation },
+            since: if asked.more || asked.rechecked {
+                None
+            } else {
+                asked.generation
+            },
         },
         CALL_TIME,
     )?;
     if answer.unchanged {
-        return Ok(false);
+        asked.rechecked = true;
+        return Ok(true);
     }
     asked.generation = Some(answer.generation);
     let mut pictures = Vec::new();
@@ -124,6 +133,7 @@ fn run() -> Result<()> {
         if client.next_event(Duration::from_millis(500))?.is_some() {
             client.drain_events()?;
             dirty = true;
+            asked.rechecked = false;
         }
         if dirty && last.elapsed() >= SETTLE {
             last = Instant::now();

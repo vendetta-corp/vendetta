@@ -1987,9 +1987,11 @@ change that turns its holder on or off sends `agents` and `history`, so clients 
 | `picture_report {style, pictures: [{conversation_key, png}]}` | the plugin that draws pictures | Keeps each `png` (base64, a square PNG of at most 64 KiB), at most 64 a call, as its conversation's picture at `style`, replacing any other, and publishes `agents` and `history` once when any changed. `{pictures: [{conversation_key, id?, error?}]}` in order: `id` is `gen-` and the SHA-256 of its bytes in hex; `error` says why one was refused, as for a conversation the last `picture_targets` did not list. |
 | `picture_read {id}` | supervised plugins | `{png}`, base64, or refused `not_found`. |
 
-A picture goes when its conversation is deleted. The plugin asks for targets when it starts
-and on `agents` and `history` events, at most every 3 s and with `since`, draws only what they
-list, and reports a pass's pictures in one call.
+A picture goes when its conversation is deleted; another worker's, when a whole history
+(`list_history` with no `limit` or chosen keys) from that worker no longer lists it. The plugin
+asks for targets when it starts and on `agents` and `history` events, at most every 3 s and with
+`since`, and after an `unchanged` answer once more without it; it draws only what they list, and
+reports a pass's pictures in one call.
 
 ## Shared skills and MCP tools
 
