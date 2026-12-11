@@ -52,7 +52,9 @@ until the owner starts it. A resumed agent that never shows goes back on the bac
 its next try runs through the resume journal, which refuses while anything runs that
 conversation or the last launch's pane root has not exited. The start fence is set under the store's lock only while
 the binding is as the pass saw it, so a pause, deletion, or failure since wins, and a
-resume takes the conversation recorded now. While its file is invalid or missing, a
+resume takes the conversation recorded now. A start stops waiting for its agent once the
+owner pauses it or its fence is gone, and then only clears its fence: an agent stopped
+before it was listed never holds the reconciler for the start's whole wait. While its file is invalid or missing, a
 binding resumes from what it recorded (project, name, model, effort, team); a fresh
 start needs a valid file for its brief. Its folder is checked again at every launch.
 
