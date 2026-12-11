@@ -53,9 +53,14 @@ pub fn parse(written: &BTreeMap<String, String>) -> Result<Logins> {
         .iter()
         .map(|(provider, source)| {
             let Some(provider) = LoginProvider::parse(provider) else {
-                bail!("{provider:?} is no login: claude, codex, or google");
+                bail!("{provider:?} is no login: claude, codex, google, or native");
             };
-            Ok((provider, source_named(source)?))
+            let source = source_named(source)?;
+            ensure!(
+                provider != LoginProvider::Native || source == Login::Own,
+                "native is always own: it is the harness's own login"
+            );
+            Ok((provider, source))
         })
         .collect()
 }

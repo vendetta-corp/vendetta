@@ -1798,10 +1798,14 @@ public enum WireLoginProvider: String, Codable, Equatable, Sendable {
 	case codex
 	/// The Google login Antigravity uses.
 	case google
+	/// The harness's own login or provider config (its `/login`): its
+	/// source is always `own`.
+	case native
 }
 
-/// Where an agent takes one provider's login: `agents create`'s `logins`,
-/// and a running agent's in `agents info`.
+/// A login: a provider and where it comes from. `agents create`'s
+/// `login` (the one a new agent starts on), a running agent's `login` and
+/// `logins` in `agents info`.
 public struct WireAgentLogin: Codable, Equatable, Sendable {
 	public let provider: WireLoginProvider
 	public let source: WireLoginSource
@@ -1812,18 +1816,47 @@ public struct WireAgentLogin: Codable, Equatable, Sendable {
 	}
 }
 
-/// A login a new agent of a harness runs on: where it comes from unless the
-/// create names another, and whether it may (`choose`: only while the
-/// coordinator serves that login).
+/// A login a new agent of a harness can start on here, as the Login row
+/// names it ("Claude · This worker").
 public struct WireLaunchLogin: Codable, Equatable, Sendable {
 	public let provider: WireLoginProvider
-	public let `default`: WireLoginSource
-	public let choose: Bool
+	public let source: WireLoginSource
+	public let label: String
 
-	public init(provider: WireLoginProvider, default: WireLoginSource, choose: Bool) {
+	public init(provider: WireLoginProvider, source: WireLoginSource, label: String) {
 		self.provider = provider
-		self.default = `default`
-		self.choose = choose
+		self.source = source
+		self.label = label
+	}
+}
+
+/// A login a placement rule denies, and why.
+public struct WireDeniedLogin: Codable, Equatable, Sendable {
+	public let provider: WireLoginProvider
+	public let source: WireLoginSource
+	public let reason: String
+
+	public init(provider: WireLoginProvider, source: WireLoginSource, reason: String) {
+		self.provider = provider
+		self.source = source
+		self.reason = reason
+	}
+}
+
+/// What placement rules deny one harness on one place (`options.placement`).
+public struct WirePlacementVerdict: Codable, Equatable, Sendable {
+	/// Set: the harness may not start there, saying why.
+	public let reason: String?
+	/// The logins it may not start on there.
+	public let logins: [WireDeniedLogin]?
+	/// What a start there takes when it differs from the harness's
+	/// `default_login`.
+	public let default_login: WireAgentLogin?
+
+	public init(reason: String?, logins: [WireDeniedLogin]?, default_login: WireAgentLogin?) {
+		self.reason = reason
+		self.logins = logins
+		self.default_login = default_login
 	}
 }
 
@@ -3186,10 +3219,17 @@ public struct WireLaunchChoice: Codable, Equatable, Sendable {
 public struct WireLaunchModel: Codable, Equatable, Sendable {
 	public let id: String
 	public let name: String
+	/// The login it runs on; the Login row's pick shows only its models.
+	/// Absent: offered on every login.
+	public let login: WireLoginProvider?
+	/// Set when only that source of its login has it.
+	public let source: WireLoginSource?
 
-	public init(id: String, name: String) {
+	public init(id: String, name: String, login: WireLoginProvider?, source: WireLoginSource?) {
 		self.id = id
 		self.name = name
+		self.login = login
+		self.source = source
 	}
 }
 
@@ -3201,14 +3241,18 @@ public struct WireLaunchProvider: Codable, Equatable, Sendable {
 	public let provider: String
 	public let models: [WireLaunchModel]
 	public let team: WireLaunchChoice
-	/// The logins its agents run on, one per provider its harness uses.
+	/// Every login a new agent of it can start on here: coordinator ones
+	/// only while joined and served; a sandbox's, what its Sharing grants.
 	public let logins: [WireLaunchLogin]?
+	/// The login a start naming none takes, placement aside.
+	public let default_login: WireAgentLogin?
 
-	public init(provider: String, models: [WireLaunchModel], team: WireLaunchChoice, logins: [WireLaunchLogin]?) {
+	public init(provider: String, models: [WireLaunchModel], team: WireLaunchChoice, logins: [WireLaunchLogin]?, default_login: WireAgentLogin?) {
 		self.provider = provider
 		self.models = models
 		self.team = team
 		self.logins = logins
+		self.default_login = default_login
 	}
 }
 
@@ -3367,12 +3411,17 @@ public struct WireLaunchOptions: Codable, Equatable, Sendable {
 	/// Per project, the providers whose team model and effort there differ
 	/// from their `team`, as that project's workflows set them.
 	public let project_teams: [String: [String: WireLaunchChoice]]?
+	/// Per place (`host`, a sandbox, `WORKER`, `WORKER/SANDBOX`), per
+	/// harness, what placement rules deny there: only places and harnesses
+	/// with something denied.
+	public let placement: [String: [String: WirePlacementVerdict]]?
 
-	public init(default_provider: String, ephemeral_after_ms: Int64, providers: [WireLaunchProvider], project_teams: [String: [String: WireLaunchChoice]]?) {
+	public init(default_provider: String, ephemeral_after_ms: Int64, providers: [WireLaunchProvider], project_teams: [String: [String: WireLaunchChoice]]?, placement: [String: [String: WirePlacementVerdict]]?) {
 		self.default_provider = default_provider
 		self.ephemeral_after_ms = ephemeral_after_ms
 		self.providers = providers
 		self.project_teams = project_teams
+		self.placement = placement
 	}
 }
 

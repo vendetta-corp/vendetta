@@ -21,6 +21,7 @@ Every key `~/.config/vendetta/config.toml` takes, with its default. [Configurati
 | `[harnesses.NAME] args` | list of string |  | Launch arguments, after the harness's own (docs/agents.md, "Launch arguments"). |
 | `[harnesses.NAME] command` | list of string |  | The argv that starts the harness, in place of its own. |
 | `[harnesses.NAME.env.NAME]` | string | | Environment for the launched process only. |
+| `[harnesses.NAME] login` | string |  | The login a new agent starts on when its create names none (`claude`, `codex`, `google`, `native`); its source is `logins`'. Unset: the first its harness runs on. |
 | `[harnesses.NAME.logins.NAME]` | string | | Where its agents take each provider's login: `own` or `coordinator`, by provider (`claude`, `codex`, `google`); one left out follows the host's Claude login. |
 | `[harnesses.NAME] models` | list of string |  | Models the pickers offer; any other may be typed. |
 | `[harnesses] default` | string |  | The harness preselected for new agents; the first that launches without. |

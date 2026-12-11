@@ -303,3 +303,47 @@ fn keymap_is_the_table_and_grammar_every_client_reads() {
         );
     }
 }
+
+#[test]
+fn the_login_row_and_placement_read_as_every_app_shows_them() {
+    use vendetta_kit::{logins, placement};
+    let cases = fixture("logins");
+    let options: vendetta_app_wire::LaunchOptions =
+        serde_json::from_value(cases["options"].clone()).unwrap();
+    for case in cases["rows"].as_array().unwrap() {
+        let (place, provider) = (str_of(&case["place"]), str_of(&case["provider"]));
+        let verdict = placement::verdict(&options, place, provider);
+        assert_eq!(verdict.denied, case["denied"] == true, "{case}");
+        assert_eq!(verdict.reason.as_deref(), case["reason"].as_str(), "{case}");
+        assert_eq!(verdict.logins, logins::row(&options, place, provider));
+        let key = |entry: &logins::KitLoginEntry| format!("{}/{}", entry.provider, entry.source);
+        let selected: Vec<_> = verdict
+            .logins
+            .iter()
+            .filter(|e| e.selected)
+            .map(key)
+            .collect();
+        assert_eq!(
+            selected.first().map(String::as_str),
+            case["selected"].as_str(),
+            "{case}"
+        );
+        assert!(selected.len() <= 1);
+        for entry in &verdict.logins {
+            let denied = case["denials"][key(entry)].as_str();
+            assert_eq!(entry.reason.as_deref(), denied, "{case} {}", key(entry));
+            assert_eq!(entry.allowed, denied.is_none());
+            assert!(!entry.label.is_empty());
+        }
+    }
+    for case in cases["models"].as_array().unwrap() {
+        let shown = logins::models(
+            &options,
+            str_of(&case["provider"]),
+            str_of(&case["login"]),
+            str_of(&case["source"]),
+        );
+        let expected: Vec<u32> = serde_json::from_value(case["models"].clone()).unwrap();
+        assert_eq!(shown, expected, "{case}");
+    }
+}

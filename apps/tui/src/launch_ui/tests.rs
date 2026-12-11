@@ -1019,16 +1019,17 @@ fn placed_logins() -> Vec<ListedProject> {
     crate::launch_options::tests::placed(serde_json::json!({
         "providers": [
             {"provider": "claude",
-             "logins": [{"provider": "claude", "source": "own"},
-                        {"provider": "claude", "source": "coordinator"}],
+             "logins": [{"provider": "claude", "source": "own", "label": "Claude · This worker"},
+                        {"provider": "claude", "source": "coordinator",
+                         "label": "Claude · Coordinator"}],
              "default_login": {"provider": "claude", "source": "coordinator"}},
             {"provider": "omp",
-             "logins": [{"provider": "claude", "source": "own"},
-                        {"provider": "codex", "source": "own"},
-                        {"provider": "native", "source": "own"}],
+             "logins": [{"provider": "claude", "source": "own", "label": "Claude · This worker"},
+                        {"provider": "codex", "source": "own", "label": "ChatGPT · This worker"},
+                        {"provider": "native", "source": "own", "label": "omp's own login"}],
              "default_login": {"provider": "claude", "source": "own"},
-             "models": [{"id": "anthropic/opus", "login": "claude"},
-                        {"id": "openai-codex/gpt", "login": "codex"}]}
+             "models": [{"id": "anthropic/opus", "name": "anthropic/opus", "login": "claude"},
+                        {"id": "openai-codex/gpt", "name": "openai-codex/gpt", "login": "codex"}]}
         ],
         "placement": {"mac": {
             "claude": {"reason": "Claude stays off the Mac"},
@@ -1095,7 +1096,7 @@ fn the_login_row_offers_each_login_and_placement_grays_what_a_place_denies() {
     dialog.field = at(&dialog, Input::Login);
     press(&mut dialog, KeyCode::Right);
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
-    assert!(text.contains("OMP's own login"), "{text}");
+    assert!(text.contains("omp's own login"), "{text}");
     assert_eq!(dialog.model, "");
     press(&mut dialog, KeyCode::Right);
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));

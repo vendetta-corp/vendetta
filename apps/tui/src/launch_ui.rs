@@ -1381,11 +1381,12 @@ impl Dialog {
         );
         let login_row = self.login_row();
         let login = self.login();
+        // A denied harness's reason is said once, on the Provider.
         let login_value = login
             .as_ref()
             .map_or_else(String::new, |login| match &login.denied {
-                Some(reason) => denied_words(&login.label, reason),
-                None => login.label.clone(),
+                Some(reason) if harness_denied.is_none() => denied_words(&login.label, reason),
+                _ => login.label.clone(),
             });
         let editing = !self.confirming && !self.dispatched;
         let inputs = self.inputs();

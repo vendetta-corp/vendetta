@@ -1,0 +1,100 @@
+{
+  "options": {
+    "default_provider": "omp",
+    "ephemeral_after_ms": 3600000,
+    "providers": [
+      {
+        "provider": "omp",
+        "models": [
+          {"id": "anthropic/claude-opus-5-5", "name": "Opus 5.5", "login": "claude"},
+          {"id": "openai-codex/gpt-6", "name": "GPT-6", "login": "codex"},
+          {"id": "openai-codex/gpt-6-mini", "name": "GPT-6 mini", "login": "codex", "source": "coordinator"},
+          {"id": "local/llama", "name": "Llama", "login": "native"},
+          {"id": "any", "name": "Any"}
+        ],
+        "team": {},
+        "logins": [
+          {"provider": "claude", "source": "own", "label": "Claude · This worker"},
+          {"provider": "claude", "source": "coordinator", "label": "Claude · Coordinator"},
+          {"provider": "codex", "source": "own", "label": "ChatGPT · This worker"},
+          {"provider": "codex", "source": "coordinator", "label": "ChatGPT · Coordinator"},
+          {"provider": "native", "source": "own", "label": "omp's own login"}
+        ],
+        "default_login": {"provider": "claude", "source": "own"}
+      },
+      {
+        "provider": "claude",
+        "models": [{"id": "opus", "name": "Opus", "login": "claude"}],
+        "team": {},
+        "logins": [
+          {"provider": "claude", "source": "own", "label": "Claude · This worker"},
+          {"provider": "claude", "source": "coordinator", "label": "Claude · Coordinator"}
+        ],
+        "default_login": {"provider": "claude", "source": "own"}
+      },
+      {"provider": "opencode", "models": [], "team": {}}
+    ],
+    "placement": {
+      "mac": {
+        "claude": {"reason": "Claude stays off the Mac"},
+        "omp": {
+          "logins": [{"provider": "claude", "source": "own", "reason": "Own Claude stays off the Mac"}],
+          "default_login": {"provider": "claude", "source": "coordinator"}
+        }
+      },
+      "studio/box": {
+        "omp": {
+          "logins": [
+            {"provider": "claude", "source": "own", "reason": "shared box"},
+            {"provider": "claude", "source": "coordinator", "reason": "shared box"}
+          ]
+        }
+      }
+    }
+  },
+  "rows": [
+    {
+      "place": "", "provider": "omp",
+      "denied": false, "reason": null,
+      "selected": "claude/own",
+      "denials": {}
+    },
+    {
+      "place": "mac", "provider": "omp",
+      "denied": false, "reason": null,
+      "selected": "claude/coordinator",
+      "denials": {"claude/own": "Own Claude stays off the Mac"}
+    },
+    {
+      "place": "mac", "provider": "claude",
+      "denied": true, "reason": "Claude stays off the Mac",
+      "selected": null,
+      "denials": {"claude/own": "Claude stays off the Mac", "claude/coordinator": "Claude stays off the Mac"}
+    },
+    {
+      "place": "studio/box", "provider": "omp",
+      "denied": false, "reason": null,
+      "selected": "codex/own",
+      "denials": {"claude/own": "shared box", "claude/coordinator": "shared box"}
+    },
+    {
+      "place": "host", "provider": "opencode",
+      "denied": false, "reason": null,
+      "selected": null,
+      "denials": {}
+    },
+    {
+      "place": "host", "provider": "unknown",
+      "denied": false, "reason": null,
+      "selected": null,
+      "denials": {}
+    }
+  ],
+  "models": [
+    {"provider": "omp", "login": "claude", "source": "own", "models": [0, 4]},
+    {"provider": "omp", "login": "codex", "source": "own", "models": [1, 4]},
+    {"provider": "omp", "login": "codex", "source": "coordinator", "models": [1, 2, 4]},
+    {"provider": "omp", "login": "native", "source": "own", "models": [3, 4]},
+    {"provider": "claude", "login": "claude", "source": "coordinator", "models": [0]}
+  ]
+}
