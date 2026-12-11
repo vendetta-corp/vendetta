@@ -63,3 +63,46 @@ pub(super) fn wait_for_pid(world: &World, created: &Value) -> u32 {
     });
     pid.unwrap() as u32
 }
+
+/// A fixture still starts once a build has replaced this binary's file, as
+/// one in the same target folder does while tests run: a test run from a
+/// copy whose file is then replaced launches its agent.
+#[test]
+fn a_fixture_starts_after_a_build_replaced_this_binary() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    // Named as cargo names it: a test executable.
+    let own = std::env::current_exe().unwrap();
+    let copy = dir.path().join(own.file_name().unwrap());
+    let fresh = dir.path().join("new");
+    std::fs::copy(&own, &copy).unwrap();
+    std::fs::copy(&copy, &fresh).unwrap();
+    let output = std::fs::File::create(dir.path().join("output")).unwrap();
+    let mut child = std::process::Command::new(&copy)
+        .args([
+            "--exact",
+            "world::tests::the_worker_launches_fixture_agents_in_its_tmux_server",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(output.try_clone().unwrap())
+        .stderr(output)
+        .spawn()
+        .unwrap();
+    // The build's new file in its place: the running one's is gone.
+    std::fs::rename(&fresh, &copy).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            break child.wait().unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert!(
+        status.success(),
+        "{}",
+        std::fs::read_to_string(dir.path().join("output")).unwrap_or_default()
+    );
+}

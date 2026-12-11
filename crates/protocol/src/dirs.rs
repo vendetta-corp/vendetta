@@ -33,20 +33,27 @@ pub fn var_os(name: &str) -> Option<OsString> {
 mod isolated {
     use std::{ffi::OsString, os::unix::fs::DirBuilderExt, path::PathBuf, sync::OnceLock};
 
-    /// Whether this process is a test executable: cargo names each
-    /// `NAME-HASH`, sixteen hex digits, and no binary target so.
+    /// Whether this process is a test executable.
     pub(super) fn here() -> bool {
         static HERE: OnceLock<bool> = OnceLock::new();
         *HERE.get_or_init(|| {
             std::env::current_exe().ok().is_some_and(|exe| {
                 exe.file_name()
                     .and_then(|name| name.to_str())
-                    .and_then(|name| name.rsplit_once('-'))
-                    .is_some_and(|(_, hash)| {
-                        hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-                    })
+                    .is_some_and(test_executable)
             })
         })
+    }
+
+    /// Whether `name` is a test executable's: cargo names each `NAME-HASH`,
+    /// sixteen hex digits, and no binary target so. One a build replaced
+    /// while it runs is still one, though the kernel names it `… (deleted)`.
+    pub(super) fn test_executable(name: &str) -> bool {
+        name.trim_end_matches(" (deleted)")
+            .rsplit_once('-')
+            .is_some_and(|(_, hash)| {
+                hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
     }
 
     /// This process's root: `$TMPDIR/vendetta-unit-UID/PID`, made private once
@@ -143,6 +150,24 @@ mod tests {
         isolated::prepare(&running);
         isolated::sweep(dir.path());
         assert!(!ended.exists() && running.is_dir());
+    }
+
+    #[test]
+    fn a_test_executable_a_build_replaced_is_still_one() {
+        for name in [
+            "vendetta-0528602243055eb7",
+            "vendetta-0528602243055eb7 (deleted)",
+        ] {
+            assert!(isolated::test_executable(name), "{name}");
+        }
+        for name in [
+            "vendetta",
+            "vendetta-tui",
+            "vendetta (deleted)",
+            "vendetta-05286022",
+        ] {
+            assert!(!isolated::test_executable(name), "{name}");
+        }
     }
 
     #[test]
