@@ -126,6 +126,7 @@ fn scan_at(at: std::time::Instant, server: &str) -> Arc<Scan> {
         unplaced: Vec::new(),
         processes: Arc::new(HashMap::new()),
         generation: scan_generation(),
+        launches: launch_generation(),
     })
 }
 
@@ -175,6 +176,60 @@ fn reads_reuse_the_workers_newest_scan_while_it_is_recent() {
     assert_eq!(fresh.recent_scan(recent_read()).unwrap().server, "before");
     invalidate_scans();
     assert!(fresh.recent_scan(recent_read()).is_none());
+}
+
+#[test]
+fn the_coordinators_reads_list_on_a_scan_up_to_a_second_old_unless_a_launch_came_since() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let host =
+        || vendetta_agents::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let shared = SharedScan::default();
+    let mut watcher = Control::new(host()).publishing_scans(shared.clone());
+    let mut relayed = Control::new(host())
+        .coordinator_link(true)
+        .sharing_scans(shared.clone());
+    let mut app = Control::new(host()).sharing_scans(shared.clone());
+    // What the coordinator asks of an agent of this worker's: the listing
+    // that names its handle, then the read.
+    let read = |control: &mut Control| {
+        let before = vendetta_protocol::process::opens();
+        control
+            .read(|control| control.call("list_agents", json!({})))
+            .unwrap();
+        vendetta_protocol::process::opens() - before
+    };
+    let first = read(&mut watcher);
+    // A status record changed since the watcher's scan.
+    invalidate_scans();
+    let again = read(&mut app);
+    let reused = read(&mut relayed);
+    // What a read of an agent's progress, todos, or question added when it
+    // found no current scan: the whole process table, for its pane's ancestry.
+    let before = vendetta_protocol::process::opens();
+    discovery::processes();
+    let ancestry = vendetta_protocol::process::opens() - before;
+    eprintln!(
+        "/proc opens: first scan {first}, another connection's after a status change {again}, \
+         an agent read's process table {ancestry}; relayed {reused}"
+    );
+    assert!(first > 0 && again > 0 && ancestry > 0);
+    assert_eq!(reused, 0);
+    // A launch through the worker: the relayed read lists it.
+    agents_launched();
+    assert!(read(&mut relayed) > 0);
+    // Older than a second: not reused once anything changed.
+    let old = |age: u64| {
+        let mut control = Control::new(host())
+            .coordinator_link(true)
+            .sharing_scans(SharedScan::default());
+        let at = std::time::Instant::now() - std::time::Duration::from_millis(age);
+        control.shared.as_ref().unwrap().offer(&scan_at(at, "scan"));
+        invalidate_scans();
+        control.recent_scan(recent_read()).is_some()
+    };
+    assert!(old(500));
+    assert!(!old(RELAYED_READ.as_millis() as u64 + 10));
 }
 
 fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {

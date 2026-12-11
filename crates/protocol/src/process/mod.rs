@@ -38,6 +38,31 @@ pub fn started_ms(start: &str) -> Option<i64> {
     imp::started_ms(start)
 }
 
+/// Its [`process_start`] while it runs, empty once it has ended and waits for
+/// its parent to reap it; `None` when the kernel's data on it cannot be read.
+pub fn running_start(pid: u32) -> Option<String> {
+    imp::running_start(pid)
+}
+
+#[cfg(feature = "test-hooks")]
+std::thread_local! {
+    static OPENS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one open of a process's kernel data on this thread.
+#[allow(dead_code)]
+fn opened() {
+    #[cfg(feature = "test-hooks")]
+    OPENS.with(|opens| opens.set(opens.get() + 1));
+}
+
+/// The opens of processes' `/proc` files this thread has made: what tests
+/// and benches hold a read's cost to.
+#[cfg(feature = "test-hooks")]
+pub fn opens() -> u64 {
+    OPENS.with(std::cell::Cell::get)
+}
+
 /// Whether a process has ended and waits for its parent to reap it.
 pub fn zombie(pid: u32) -> bool {
     imp::zombie(pid)

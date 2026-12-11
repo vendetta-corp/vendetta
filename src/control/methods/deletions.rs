@@ -1,7 +1,6 @@
 //! Deletions: the owner's confirmed deletions, the core's journal, and the auto-delete plan.
 
 use super::*;
-use vendetta_agents::agents::history::Recorded as _;
 use vendetta_protocol::rpc::control::Done;
 use vendetta_protocol::rpc::deletions::{
     AutoDeletePlan, DeleteHistory, DeleteSelection, Deletions, DeletionsList,
@@ -23,19 +22,22 @@ pub(super) const METHODS: &[Method] = &[
 fn deletions_list(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_supervised(name)?;
     let _: DeletionsList = serde_json::from_value(arguments)?;
-    let requests =
-        vendetta_agents::agents::lifecycle::list(&vendetta_agents::agents::lifecycle::directory())?
-            .into_iter()
-            .map(|request| vendetta_protocol::Deletion {
-                process_exited: request.entry.process_exited(),
-                provider: request.entry.provider,
-                id: request.id,
-                conversation_key: request.conversation_key,
-                process_key: request.process_key,
-                topics: request.topics,
-                state: request.state,
-            })
-            .collect();
+    let listed =
+        vendetta_agents::agents::lifecycle::list(&vendetta_agents::agents::lifecycle::directory())?;
+    let exited = vendetta_agents::agents::lifecycle::processes_exited(&listed);
+    let requests = listed
+        .into_iter()
+        .zip(exited)
+        .map(|(request, process_exited)| vendetta_protocol::Deletion {
+            process_exited,
+            provider: request.entry.provider,
+            id: request.id,
+            conversation_key: request.conversation_key,
+            process_key: request.process_key,
+            topics: request.topics,
+            state: request.state,
+        })
+        .collect();
     Ok(serde_json::to_value(Deletions { requests })?)
 }
 

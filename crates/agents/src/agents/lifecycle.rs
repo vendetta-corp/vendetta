@@ -108,6 +108,26 @@ fn folder_stamp(path: &Path) -> Option<FolderStamp> {
 /// was, so a listing that young is read again next time.
 const SETTLED: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// Whether each request's process has exited, each process read once: many
+/// requests can name one process, whose every conversation was deleted.
+pub fn processes_exited(requests: &[Request]) -> Vec<bool> {
+    let mut read = std::collections::HashMap::new();
+    requests
+        .iter()
+        .map(|request| {
+            let entry = &request.entry;
+            *read
+                .entry((
+                    entry.sandbox().is_some(),
+                    entry.boot.as_str(),
+                    entry.pid,
+                    entry.process_start.as_str(),
+                ))
+                .or_insert_with(|| entry.process_exited())
+        })
+        .collect()
+}
+
 /// The requests, read again only after the folder changes: listings, the
 /// overview, and auto-delete ask several times a second, and a worker can
 /// hold a thousand requests.
@@ -567,6 +587,33 @@ mod tests {
             name: name.into(),
             process_key: String::new(),
         }
+    }
+
+    #[test]
+    fn requests_of_one_process_read_it_once() {
+        let request = |entry: Entry, n: usize| Request {
+            id: format!("{}-{n}", entry.pid),
+            conversation_key: format!("conversation-{n}"),
+            process_key: process(&entry),
+            entry,
+            topics: Vec::new(),
+            state: State::Deleted,
+        };
+        let mut running = entry();
+        running.pid = std::process::id();
+        running.process_start = vendetta_protocol::process::process_start(running.pid);
+        // Its every earlier conversation deleted while it still runs, and one
+        // of a process long gone.
+        let mut requests: Vec<_> = (0..200).map(|n| request(running.clone(), n)).collect();
+        requests.push(request(entry(), 200));
+        let before = vendetta_protocol::process::opens();
+        let exited = processes_exited(&requests);
+        let opens = vendetta_protocol::process::opens() - before;
+        assert!(exited[..200].iter().all(|exited| !exited));
+        assert!(exited[200]);
+        // Before, each request read its process's `stat` twice: 400 opens.
+        eprintln!("201 requests of 2 processes: {opens} /proc opens");
+        assert!(opens <= 2, "{opens} opens");
     }
 
     #[test]

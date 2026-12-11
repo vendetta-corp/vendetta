@@ -138,6 +138,8 @@ struct Scan {
     processes: std::sync::Arc<HashMap<u32, (u32, String)>>,
     /// The [`SCANS`] generation it was taken in.
     generation: u64,
+    /// The [`LAUNCHES`] generation it was taken in.
+    launches: u64,
 }
 
 /// How old a scan a read reuses may be: the worker's watcher scans each
@@ -157,14 +159,39 @@ vendetta_instance::instance_local! {
     static SCANS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 }
 
+vendetta_instance::instance_local! {
+    /// Each launch, resume, create, or stop through the worker starts a new
+    /// generation: a relayed read ([`RELAYED_READ`]) never reuses a scan from
+    /// before one, so an agent the worker just started is listed.
+    static LAUNCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+}
+
 fn scan_generation() -> u64 {
     SCANS.load(std::sync::atomic::Ordering::Acquire)
+}
+
+fn launch_generation() -> u64 {
+    LAUNCHES.load(std::sync::atomic::Ordering::Acquire)
 }
 
 /// Makes every scan taken so far stale for reads.
 pub(crate) fn invalidate_scans() {
     SCANS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
+
+/// [`invalidate_scans`], for a launch or stop through the worker: stale for
+/// relayed reads too.
+pub(crate) fn agents_launched() {
+    LAUNCHES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    invalidate_scans();
+}
+
+/// How old a scan the coordinator's link reads on may be, whatever status,
+/// name, or team changed since: other workers' apps read this one's agents
+/// through it as each of their transcripts changes, and while agents work
+/// some status changes nearly every scan. The agent read is checked freshly
+/// as it is read; only a launch or stop through the worker makes it stale.
+const RELAYED_READ: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The methods that start, resume, or end agents: each makes the scans
 /// before it stale once it returns.
@@ -1091,7 +1118,7 @@ impl Control {
             return Ok((scan.server.clone(), scan.panes.clone()));
         }
         // Of the generation it starts in: a change while it runs makes it stale.
-        let generation = scan_generation();
+        let (generation, launches) = (scan_generation(), launch_generation());
         let server = self.terminals.server_key()?;
         let mut panes = self.terminals.panes()?;
         self.unplaced = self.monitor.refresh(&mut panes);
@@ -1113,6 +1140,7 @@ impl Control {
             unplaced: self.unplaced.clone(),
             processes: self.monitor.processes(),
             generation,
+            launches,
         });
         if let Some(shared) = &self.shared {
             shared.offer(&scan);
@@ -3236,6 +3264,8 @@ impl Control {
     /// The newest scan no older than `age` a read may reuse: this
     /// connection's, or the worker's when newer. Within a read's scope it
     /// stays the scope's, so every listing it composes is of one moment.
+    /// On the coordinator's link, one younger than [`RELAYED_READ`] serves
+    /// whatever but a launch changed since.
     fn recent_scan(&mut self, age: std::time::Duration) -> Option<Arc<Scan>> {
         if self.adopts
             && self.scope.is_none()
@@ -3245,9 +3275,14 @@ impl Control {
         {
             self.recent = Some(scan);
         }
-        self.recent
-            .clone()
-            .filter(|scan| scan.at.elapsed() < age && scan.generation == scan_generation())
+        let relayed = self.coordinator_link;
+        self.recent.clone().filter(|scan| {
+            let age_of = scan.at.elapsed();
+            (age_of < age && scan.generation == scan_generation())
+                || (relayed
+                    && age_of < age.min(RELAYED_READ)
+                    && scan.launches == launch_generation())
+        })
     }
 
     /// That the processes a read reached are still the agent's: its own and
@@ -4407,7 +4442,7 @@ impl Control {
         };
         self.depth -= 1;
         if CHANGES_AGENTS.contains(&name) {
-            invalidate_scans();
+            agents_launched();
         }
         result
     }

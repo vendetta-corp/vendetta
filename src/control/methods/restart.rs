@@ -199,7 +199,7 @@ impl Control {
                 "It stopped, but its conversation did not resume: resume it from its chat or history",
             )
         })?;
-        invalidate_scans();
+        agents_launched();
         let resent = resend.len();
         if !resend.is_empty() {
             vendetta_agents::agents::restarts::resend(

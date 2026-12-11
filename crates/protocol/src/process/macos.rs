@@ -161,6 +161,22 @@ pub fn started_ms(start: &str) -> Option<i64> {
 /// `SZOMB` from `<sys/proc.h>`.
 const ZOMBIE: u32 = 5;
 
+pub fn running_start(pid: u32) -> Option<String> {
+    let info = bsd(pid)?;
+    if info.pbi_status == ZOMBIE {
+        return Some(String::new());
+    }
+    let micros = info
+        .pbi_start_tvsec
+        .checked_mul(1_000_000)?
+        .checked_add(info.pbi_start_tvusec)?;
+    Some(if micros > 0 {
+        micros.to_string()
+    } else {
+        String::new()
+    })
+}
+
 pub fn zombie(pid: u32) -> bool {
     bsd(pid).is_some_and(|info| info.pbi_status == ZOMBIE)
 }

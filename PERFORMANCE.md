@@ -66,10 +66,16 @@ walk. One scan serves every reader: `Control::read` and the recent scan (`src/co
   and limit-resume checks moved onto shared scans: 0.32 → 0.03% of a core.
 - `agent_info` took four snapshots per call; machines' routes read `/proc` once more per
   running machine. Each now takes one.
-- A recent scan goes stale on any launch, stop, or status change, so under load a relayed
-  `read_agent_messages` still reads the whole table, ~2,300 `/proc/N/stat` opens per call,
-  and `deletions_list` ~550 (#348). A new reader must not add a scan of its own; one that can
+- A recent scan goes stale on any launch, stop, or status change, so under load every read
+  the coordinator relays (the listing that names an agent, then its read) scanned again:
+  ~300–2,400 opens, plus the whole table (~2,400) for a progress, todos, or question read.
+  The coordinator's link now reads on a scan up to a second old whatever changed but a launch
+  (`RELAYED_READ`): 0 opens (#348). A new reader must not add a scan of its own; one that can
   live with a scan a second old says so explicitly.
+- `deletions_list` read each request's process, twice; many requests name one process. Each
+  process is read once per call: 201 requests of 2 processes, 400 → 2 opens.
+- `vendetta_protocol::process::opens()` (feature `test-hooks`) counts this thread's `/proc`
+  opens: tests hold a read to its cost with it.
 
 ## Memoize per pass, or for a few seconds
 
