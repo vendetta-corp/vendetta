@@ -90,8 +90,32 @@ pub fn layered(mut own: toml::Table, shared: Option<toml::Table>) -> toml::Table
         own.remove(*key);
     }
     let mut shared = shared.map(shareable).unwrap_or_default();
+    off_unless_enabled(&mut shared, &own);
     merge(&mut shared, own);
     shared
+}
+
+/// A plugin's table only the shared layer gives, without its `enabled`, is
+/// off: a shared preference never starts a plugin this worker does not run.
+/// A shipped harness, on without a table, is left as it is.
+fn off_unless_enabled(shared: &mut toml::Table, own: &toml::Table) {
+    let Some(plugins) = shared
+        .get_mut("plugins")
+        .and_then(toml::Value::as_table_mut)
+    else {
+        return;
+    };
+    let own = own.get("plugins").and_then(toml::Value::as_table);
+    for (name, table) in plugins.iter_mut() {
+        if name.starts_with("harness-") || own.is_some_and(|own| own.contains_key(name)) {
+            continue;
+        }
+        if let Some(table) = table.as_table_mut() {
+            table
+                .entry("enabled")
+                .or_insert(toml::Value::Boolean(false));
+        }
+    }
 }
 
 /// `raw`, the config file at `path`, with the shared layer beside it, as
@@ -155,6 +179,27 @@ mod layer_tests {
         let mut without_rules = own.clone();
         without_rules.remove("placement");
         assert_eq!(layered(own.clone(), None), without_rules);
+    }
+
+    #[test]
+    fn a_shared_plugin_preference_never_starts_a_plugin() {
+        let own = table("[coordinator]\nurl = 'https://c'\n[plugins.hud]\nmonitor = 'DP-1'\n");
+        let shared = table(
+            "[plugins.hud]\nfont_size = 12.0\n[plugins.terminal-tmux]\ntab_labels = true\n\
+             [plugins.ntfy]\nenabled = true\napp_links = false\n",
+        );
+        let merged = layered(own, Some(shared));
+        // Its own table: the plugin runs as its own says.
+        assert_eq!(
+            merged["plugins"]["hud"],
+            toml::Value::Table(table("monitor = 'DP-1'\nfont_size = 12.0\n"))
+        );
+        // The shared layer's alone: off, unless it turns the plugin on.
+        assert_eq!(
+            merged["plugins"]["terminal-tmux"],
+            toml::Value::Table(table("tab_labels = true\nenabled = false\n"))
+        );
+        assert_eq!(merged["plugins"]["ntfy"]["enabled"].as_bool(), Some(true));
     }
 
     #[test]

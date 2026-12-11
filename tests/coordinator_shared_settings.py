@@ -5,7 +5,9 @@ A and B, each with its own folders and tmux server. The coordinator's untargeted
 an `os` selector matching Linux applies and one naming macOS does not, as does a
 `worker` selector; A's own config.toml wins over a shared value; a key removed from
 coordinator.toml leaves both workers; with the coordinator down each keeps its
-shared.toml; leaving deletes it."""
+shared.toml; leaving deletes it. Plugin keys: a shipped plugin's declared key reaches
+both; a plugin the coordinator does not ship reaches A, which installed it, with only the
+keys its manifest declares, and B not at all; the coordinator refuses a never-list key."""
 import contextlib
 import os
 from pathlib import Path
@@ -35,6 +37,11 @@ settings.icons = "text"
 [[shared]]
 on = { worker = "b" }
 settings.harnesses.resume_after_limit = true
+
+[[shared]]
+settings.plugins.terminal-tmux.tab_label_width = 30
+settings.plugins.notes.theme = "dark"
+settings.plugins.notes.width = 3
 '''
 
 
@@ -62,6 +69,15 @@ def main():
                                  'VENDETTA_CONFIG': str(temp / 'coordinator/c/vendetta/config.toml')},
                                  capture_output=True, text=True, timeout=60)
         assert checked.returncode == 0, checked
+        # A never-list key is refused whatever the plugin; a shipped plugin's undeclared one too.
+        for bad in ('settings.plugins.notes.sound_file = "/tmp/x"', 'settings.plugins.terminal-tmux.socket = "/tmp/x"'):
+            refused_env = environment(f'refused-{len(bad)}')
+            refused_dir = Path(refused_env['XDG_CONFIG_HOME']) / 'vendetta'
+            (refused_dir / 'coordinator.toml').write_text(f'[coordinator]\nlisten = "127.0.0.1:1"\n[[shared]]\n{bad}\n')
+            refused = subprocess.run([str(BINARY), 'config', 'check'], env={**refused_env,
+                                     'VENDETTA_CONFIG': str(refused_dir / 'config.toml')},
+                                     capture_output=True, text=True, timeout=60)
+            assert refused.returncode != 0 and 'never shared' in refused.stderr, (bad, refused)
 
         log = open(temp / 'coordinator.log', 'ab')
         coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=coordinator_env,
@@ -85,6 +101,12 @@ def main():
             socket = str(temp / name / 'tmux.sock')
             config = temp / name / 'worker.toml'
             config.write_text(owned_worker.tmux_table(socket))
+            if name == 'a':
+                # A has the `notes` plugin installed, its manifest sharing `theme`.
+                record = temp / name / 'd/vendetta/plugins/notes'
+                record.mkdir(parents=True)
+                (record / 'install.json').write_text('{"name": "notes", "shared": ["theme"]}')
+                config.write_text(config.read_text() + '\n[plugins.notes]\ncommand = ["/bin/true"]\nenabled = false\n')
             env['VENDETTA_CONFIG'] = str(config)
             tmux = ['tmux', '-S', socket]
             subprocess.run([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'Work', 'sleep 900'],
@@ -128,6 +150,17 @@ def main():
         assert '"auto"' in show(a, 'icons') and '# default' in show(a, 'icons'), show(a, 'icons')
         print('PASS the untargeted entry reaches both workers, the Linux entry applies, the macOS one does not, '
               'and a worker selector picks B alone')
+
+        for worker in (a, b):
+            assert show(worker, 'plugins.terminal-tmux.tab_label_width') == \
+                'plugins.terminal-tmux.tab_label_width = 30  # coordinator', \
+                show(worker, 'plugins.terminal-tmux.tab_label_width')
+        assert 'theme = "dark"' in shared(a) and '\nwidth = 3' not in shared(a), shared(a)
+        assert show(a, 'plugins.notes.theme') == 'plugins.notes.theme = "dark"  # coordinator', \
+            show(a, 'plugins.notes.theme')
+        assert 'notes' not in shared(b), shared(b)
+        print('PASS a shipped plugin\'s declared key reaches both workers; an installed plugin\'s, '
+              'only where it is installed and only as its manifest declares')
 
         # A's own value wins over the shared one, which stays in shared.toml.
         a['config'].write_text(a['config'].read_text() + '\n[auto_delete]\nafter = "1h"\n')
