@@ -5,15 +5,21 @@
   python3 tests/config_docs.py           check only: reads committed files, no cargo
   python3 tests/config_docs.py --staged  check what is staged (.githooks/pre-commit)
 
-`--write` runs `UPDATE_SCHEMA=1 cargo test -p vendetta --bin vendetta config_keys::tests::config_reference_is_current`,
-which writes docs/schema/config.schema.json (the worker's config.toml) and
-docs/schema/coordinator.schema.json (coordinator.toml) from the config types; then it
+`--write` runs, with `UPDATE_SCHEMA=1`, each shipped plugin's `settings_schema_is_current`,
+which writes docs/schema/plugins/NAME.schema.json from its settings type, then
+`cargo test -p vendetta --bin vendetta config_keys::tests::config_reference_is_current`,
+which writes docs/schema/config.schema.json (the worker's config.toml, each plugin's keys
+folded in under `[plugins.NAME]`) and docs/schema/coordinator.schema.json
+(coordinator.toml) from the config types; then it
 writes docs/configuration-keys.md and every `<!-- generated: config-… -->` block in docs/
 from those schemas, and syncs the docs site (`bun scripts/sync.ts` in website/docs).
 
 The check fails when a generated page or block differs from the schemas, when a page in
 docs/ or the docs site, or config.example.toml, names a `[table] key` neither file takes,
-when a key table states a default the schema does not have, when an active value in
+when a key table or a sentence states a default the schema does not have (a sentence's
+claim: ``default `V` ``, ``defaults to `V` ``, or `` `V` by default `` after a code span naming
+the key, `[table] key`, or `key` of the last `[table]` its section names), when
+config.schema.json does not hold a plugin's schema file as written, when an active value in
 config.example.toml is not its key's default, or when a TOML example does not validate
 against its file's schema. A ```toml block is config.toml's unless its first line is a
 comment naming another file (`# coordinator.toml`, `# vendetta.toml`). The cargo test
@@ -493,6 +499,126 @@ def check_tables(path, text, schemas, problems):
                 break
 
 
+# A default stated in a sentence: `default `V``, `default: V`, `defaults to `V``,
+# `default is `V``, `(default `V`)`, or `` `V` by default ``; V a code span, or a
+# number (with a unit of time for a key in seconds, minutes, or milliseconds), true, or false.
+BARE = r'-?\d+(?:\.\d+)?(?: (?:ms|milliseconds?|seconds?|s|minutes?|min|hours?|h|days?))?\b|true\b|false\b'
+CLAIM = re.compile(rf'\bdefaults?(?: is| to)?:? (`[^`\n]+`|{BARE})'
+                   rf'|(`[^`\n]+`|{BARE}),? (?:\(?the default\)?|by default)')
+UNITS = {'ms': 0.001, 'millisecond': 0.001, 's': 1, 'second': 1, 'min': 60, 'minute': 60,
+         'h': 3600, 'hour': 3600, 'day': 86400}
+
+
+def in_key_unit(stated, key):
+    """A number with a unit of time, in the unit `key` names (`_ms`, `_seconds`,
+    `_minutes`); None when either has none."""
+    found = re.fullmatch(r'(-?\d+(?:\.\d+)?) (\w+?)s?', stated)
+    if not found:
+        return stated
+    unit = re.search(r'_(ms|secs?|seconds|minutes|mins|hours)$', key)
+    if not unit or found.group(2) not in UNITS:
+        return None
+    per = {'ms': 0.001, 'sec': 1, 'secs': 1, 'seconds': 1, 'minutes': 60, 'mins': 60, 'hours': 3600}[unit.group(1)]
+    value = float(found.group(1)) * UNITS[found.group(2)] / per
+    return str(int(value)) if value == int(value) else str(value)
+
+
+KEY_SPAN = re.compile(r'`(?:\[([A-Za-z0-9_.-]+)\] )?([a-z_][a-z0-9_]*)`')
+TABLE_SPAN = re.compile(r'`\[\[?([A-Za-z0-9_.-]+)\]\]?(?: [a-z_][a-z0-9_]*)?`')
+
+
+def clauses(text):
+    """Each prose clause of a page with its first line, `(line, None)` at a heading:
+    paragraphs and list items joined, then split at a sentence's end or a semicolon
+    outside code spans. Code blocks and tables are left out."""
+    lines = re.sub(r'^\s*```.*?^\s*```', lambda m: '\n' * m.group(0).count('\n'), text,
+                   flags=re.S | re.M).split('\n')
+    item, start = [], 0
+
+    def split():
+        pieces, current = [], ''
+        for part in re.split(r'(`[^`]*`)', ' '.join(item)):
+            if part.startswith('`'):
+                current += part
+                continue
+            bits = re.split(r'(?<=\.)\s+(?=[A-Z])|;\s+', part)
+            current += bits[0]
+            for bit in bits[1:]:
+                pieces.append(current)
+                current = bit
+        pieces.append(current)
+        return [(start, piece) for piece in pieces if piece.strip()]
+
+    for number, line in enumerate(lines, 1):
+        stripped = line.strip()
+        boundary = not stripped or stripped.startswith(('|', '#', '<!--'))
+        if (boundary or re.match(r'\s*(?:[-*+]|\d+\.)\s', line)) and item:
+            yield from split()
+            item = []
+        if stripped.startswith('#'):
+            yield number, None
+        if stripped.startswith('|'):
+            for cell in stripped.strip('|').split('|'):
+                if cell.strip() and not set(cell.strip()) <= set('-: '):
+                    yield number, cell.strip()
+        if boundary:
+            continue
+        if not item:
+            start = number
+        item.append(stripped)
+    if item:
+        yield from split()
+
+
+def claims(text):
+    """Each default a sentence states: its line, `[table]` (None when no table was
+    named in its section), the key, and the value. The key is the nearest code span
+    before the value naming one: `[table] key`, or `key` of the table last named in
+    the section."""
+    table = None
+    for number, clause in clauses(text):
+        if clause is None:
+            table = None
+            continue
+        for found in CLAIM.finditer(clause):
+            value = found.group(1) or found.group(2)
+            before = clause[:found.start() if found.group(1) else found.start(2)]
+            if not value.startswith('`') and before.rstrip().endswith('('):
+                before = before.rstrip()[:-1]
+            spans = list(KEY_SPAN.finditer(before))
+            if not spans or value.startswith('`['):
+                continue
+            context = table
+            for named in TABLE_SPAN.finditer(before[:spans[-1].start()]):
+                context = named.group(1)
+            yield number, spans[-1].group(1) or context, spans[-1].group(2), value.strip('`')
+        for named in TABLE_SPAN.finditer(clause):
+            table = named.group(1)
+
+
+def check_sentences(path, text, schemas, problems):
+    where = path.relative_to(ROOT)
+    for number, table, key, stated in claims(text):
+        parts = [*table.split('.'), key] if table else [key]
+        for schema in schemas.values():
+            field = schema.at(parts)
+            if not field or is_table(field) or (not table and schema.file != page_file(path)):
+                continue
+            value = in_key_unit(stated, key)
+            if value is None:
+                break
+            actual = default_of(field)
+            if actual is None or not same_default(value, actual):
+                name = f'`[{table}] {key}`' if table else f'`{key}`'
+                problems.append(f'{where}:{number}: {name} defaults to {actual or "nothing"}, not {stated}')
+            break
+
+
+def page_file(path):
+    """The config file whose top-level keys a page's bare keys are."""
+    return 'coordinator.toml' if path.stem == 'coordinator' else 'config.toml'
+
+
 def check_example(schemas, problems):
     """config.example.toml: valid, every key it names (commented out too) taken,
     and each active value its key's default where the key has one."""
@@ -546,6 +672,7 @@ def check_pages(schemas, problems):
                 if not known(schemas, table, key):
                     problems.append(f'{where}:{number}: no config key `{span}` in config.toml or coordinator.toml')
         check_tables(path, text, schemas, problems)
+        check_sentences(path, text, schemas, problems)
         for line, file, body in toml_blocks(text):
             if file not in schemas:
                 continue

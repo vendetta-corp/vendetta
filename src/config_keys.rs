@@ -75,7 +75,7 @@ fn with_plugins(mut config: Value) -> Value {
     assert!(
         missing.is_empty(),
         "no docs/schema/plugins/NAME.schema.json for {missing:?}: give each plugin's settings \
-         type a settings_schema_is_current test (docs/dev/worker.md)"
+         type a settings_schema_is_current test (website/AGENTS.md)"
     );
     plugins["properties"] = Value::Object(named);
     config
