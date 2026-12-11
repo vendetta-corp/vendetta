@@ -43,7 +43,8 @@ With --release TAG, the install part alone, from GitHub release TAG, as vendetta
 does (integrations/get.sh, at a terminal), with no Rust in the VM: plugins are downloaded.
 
 Usage: tests/fleet_vm.py [--keep] [--no-shim] [--runtime docker|podman] [--release TAG]
-  --keep     keep everything running at the end until SCRATCH/done exists, and the folder
+  --keep     keep everything running at the end until SCRATCH/done exists, and the folder;
+             without it, a failed run keeps only the .log files in SCRATCH
   --no-shim  run with the VM's own GNU tools
   --runtime  this host's runtime for the sandbox image (docker by default)
 """
@@ -1007,6 +1008,20 @@ EOF''')
             shutil.rmtree(runtime, ignore_errors=True)
             if not failed:
                 shutil.rmtree(scratch, ignore_errors=True)
+            else:
+                # A failed run keeps its logs alone (the VM's serial.log too): its disk and the
+                # homes are ~10 GB a run.
+                for folder, folders, files in os.walk(scratch, topdown=False):
+                    for name in files:
+                        path = Path(folder, name)
+                        if path.suffix != '.log' or path.is_symlink():
+                            with contextlib.suppress(OSError):
+                                path.unlink()
+                    for name in folders:
+                        path = Path(folder, name)
+                        with contextlib.suppress(OSError):
+                            path.unlink() if path.is_symlink() else path.rmdir()
+                print(f'kept the logs in {scratch}', file=sys.stderr)
 
 
 if __name__ == '__main__':

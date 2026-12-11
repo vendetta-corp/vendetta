@@ -20,6 +20,11 @@ TERM = re.compile(r'\(binary_id\(=(\S+?)\) & test\(=(\S+?)\)\)')
 # Profiles beside the gate's: the budget's reruns and the whole run each keep a JUnit report
 # (target/nextest/PROFILE/junit.xml) that tests/fixtures/gate_budget.py and trend.py read.
 PROFILES = '''
+# Every profile: a test still running after 60 s is reported slow, and ended after 5 periods,
+# so one hung test fails in 5 minutes instead of holding a run for hours (#498).
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }
+
 # tests/fixtures/gate_budget.py reads the gate's times, and reruns those over budget alone under
 # the `budget` profile.
 [profile.gate.junit]
