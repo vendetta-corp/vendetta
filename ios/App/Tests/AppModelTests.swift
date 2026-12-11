@@ -17,6 +17,9 @@ final class AppModelTests: XCTestCase {
 
     override func setUp() {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        // Xcode runs every test in one process (isim one each): the mock's projects are
+        // made from this test's settings, never kept from an earlier test's.
+        MockSocket.resetRecords()
     }
 
     override func tearDown() {
@@ -2694,7 +2697,9 @@ extension AppModelTests {
         MockFleet.setDown(false)
         let back = await wait { model.direct == nil && model.isOnline && model.unreachableWorker(model.state.topics["t-running"]) == nil }
         XCTAssertTrue(back, "back on the coordinator")
-        XCTAssertEqual(Set(model.state.tree().sections.flatMap { model.workerNames($0.topics) }), ["desk", "vm"])
+        // Desk's own snapshot named no fleet, so its workers went; the coordinator's names them again.
+        let marked = await wait { Set(model.state.tree().sections.flatMap { model.workerNames($0.topics) }) == ["desk", "vm"] }
+        XCTAssertTrue(marked, "both workers marked again")
     }
 
     /// Paired with worker desk (`self_worker`), the app never moves to another worker, even

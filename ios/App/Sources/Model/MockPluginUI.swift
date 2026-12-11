@@ -140,7 +140,8 @@ extension MockSocket {
             Self.uiSent[key] = nil
             return true
         case "ui_action":
-            claimUi()
+            // Only the model in use acts: a newer socket is a finished test's model reconnecting.
+            Self.uiOwner = self
             action(frame)
             return true
         default:
