@@ -402,10 +402,9 @@ pub enum Command {
         /// each provider's (default: as --model).
         #[arg(long)]
         effort: Option<String>,
-        /// The login it starts on: PROVIDER (claude, codex, google, native),
-        /// then =own or =coordinator for its source (default: as configured).
-        /// `vendetta agent options` lists each harness's (default: its
-        /// `[harnesses.ID] login`).
+        /// The login it starts on: a PROVIDER `vendetta agent options` lists for
+        /// the harness, then =own or =coordinator for its source (default: as
+        /// configured; no --login, its `[harnesses.ID] login`).
         #[arg(long = "login", value_name = "PROVIDER[=SOURCE]", value_parser = login_argument, conflicts_with = "person")]
         login: Option<Value>,
         /// An immutable session profile, as JSON, for a harness that takes

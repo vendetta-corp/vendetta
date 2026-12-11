@@ -2336,7 +2336,7 @@ impl Reconciler {
                     Some(binding)
                         if binding.place.is_none()
                             && let Some(why) =
-                                denied_everywhere(&folder, declared.provider.as_str()) =>
+                                denied_everywhere(folder, declared.provider.as_str()) =>
                     {
                         ("waiting_place", Some(why))
                     }

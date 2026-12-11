@@ -1734,10 +1734,10 @@ fn create(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<
         Some(provider) => Some(provider.to_owned()),
         None => vendetta_agents::agents::harnesses::default_provider()
             .ok()
-            .and_then(|default| link.sandbox_provider(&default.to_string())),
+            .and_then(|default| link.sandbox_provider(default.as_ref())),
     };
     if let Some(provider) = &known {
-        crate::people::above::above().check_start(&name, provider, login.clone())?;
+        crate::people::above::above().check_start(&name, provider, login)?;
     }
     if args["check_only"] == true {
         return Ok(Some(json!({"checked": true, "sandbox": name})));
