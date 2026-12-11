@@ -84,11 +84,11 @@ class StandIn:
             connection, _ = self.server.accept()
             threading.Thread(target=self.serve, args=(connection,), daemon=True).start()
 
-    def emit(self, kind):
+    def emit(self, kind, **fields):
         with self.lock:
             for connection, counter in self.subscribers:
                 counter[0] += 1
-                frame = {'type': 'event', 'seq': counter[0], 'event': {'kind': kind}}
+                frame = {'type': 'event', 'seq': counter[0], 'event': {'kind': kind, **fields}}
                 try:
                     connection.sendall(json.dumps(frame).encode() + b'\n')
                 except OSError:
