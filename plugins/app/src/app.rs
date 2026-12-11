@@ -286,8 +286,6 @@ pub(crate) struct State {
     stale_builds: HashMap<String, vendetta_protocol::StaleBuild>,
     /// The picture drawn for each chat's conversation, a `gen-` blob.
     pictures: HashMap<String, String>,
-    /// The drawn pictures the latest `history` reply named, which `fetch` serves.
-    history_pictures: HashSet<String>,
     /// Why each chat whose exited conversation can't continue can't.
     ended: HashMap<String, String>,
     /// The chats whose history could not be read, or is read again at Retry.
@@ -519,7 +517,6 @@ impl Hub {
                 stopping: HashMap::new(),
                 stale_builds: HashMap::new(),
                 pictures: HashMap::new(),
-                history_pictures: HashSet::new(),
                 ended: HashMap::new(),
                 history: HashMap::new(),
                 history_retries: Vec::new(),

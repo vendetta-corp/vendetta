@@ -365,12 +365,9 @@ pub(super) fn handle(
                         &blob(mime.to_string(), bytes.as_slice()),
                     )));
                 }
-                // A picture the worker drew for a chat it shows: its bytes never change.
+                // A picture the worker drew, named by the SHA-256 of its bytes: any it
+                // holds, as every device's rows name them; its bytes never change.
                 if crate::app::is_picture(id) {
-                    ensure!(
-                        shared.hub.lock().picture_shown(id),
-                        "The attachment is no longer available"
-                    );
                     let png = agents::client(shared)?
                         .request_timeout(
                             &vendetta_protocol::rpc::ui::PictureRead { id: id.to_owned() },

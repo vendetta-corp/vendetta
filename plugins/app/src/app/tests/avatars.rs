@@ -158,8 +158,7 @@ fn chat_pictures_drawn_for_a_conversation_show_until_the_owner_sets_one() {
         last_topic(&hub)["avatar"],
         json!({"image": drawn, "generated": true})
     );
-    assert!(hub.lock().picture_shown(&drawn));
-    // An ID that is not a drawn one is never shown or served.
+    // An ID that is not a drawn one is never shown.
     bind(Some("gen-../../secret"));
     assert!(last_topic(&hub).get("avatar").is_none());
     bind(Some(&drawn));
@@ -169,17 +168,12 @@ fn chat_pictures_drawn_for_a_conversation_show_until_the_owner_sets_one() {
         .set_avatar(&topic, Some(Picture::Emoji("🦀".into())))
         .unwrap();
     assert_eq!(last_topic(&hub)["avatar"], json!({"emoji": "🦀"}));
-    assert!(
-        !hub.lock().picture_shown(&drawn),
-        "the chat shows the owner's"
-    );
     hub.lock().set_avatar(&topic, None).unwrap();
     assert_eq!(last_topic(&hub)["avatar"]["generated"], true);
 
     // It goes: the chat shows none.
     bind(None);
     assert!(last_topic(&hub).get("avatar").is_none());
-    assert!(!hub.lock().picture_shown(&drawn));
 }
 
 #[test]
@@ -206,13 +200,4 @@ fn chat_pictures_reach_history_entries_as_their_chats_would_show_them() {
     );
     assert!(entries[2].get("avatar").is_none());
     assert!(entries[3].get("avatar").is_none());
-    assert!(hub.lock().picture_shown(&drawn));
-    assert!(
-        !hub.lock().picture_shown(&other),
-        "its chat shows the owner's"
-    );
-
-    // The next listing replaces what fetch serves.
-    hub.lock().history_avatars(&mut json!([]));
-    assert!(!hub.lock().picture_shown(&drawn));
 }
