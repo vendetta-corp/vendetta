@@ -92,7 +92,7 @@ pub fn sandbox_granted(login: LoginProvider) -> bool {
     let socket = match login {
         LoginProvider::Codex => CODEX_SOCKET,
         LoginProvider::Google => AGY_SOCKET,
-        LoginProvider::Claude => return false,
+        LoginProvider::Claude | LoginProvider::Native => return false,
     };
     granted(&Path::new(LINK).join(socket))
 }

@@ -548,6 +548,102 @@ export function sharedCodexLogin(pi: Pick<ExtensionAPI, "registerProvider">, env
   });
 }
 
+// The shared Google login for omp's Antigravity models, as Codex's: the
+// worker names the socket agy's bridge reaches (`VENDETTA_GOOGLE_UNIX_SOCKET`,
+// people::proxies `omp_google_environment`), whose proxy forwards Cloud
+// Code's `v1internal` methods with the coordinator's Google token. omp's
+// `google-antigravity` provider goes to `googleOrigin`, which resolves
+// nowhere, with a placeholder token and the account's Cloud Code project,
+// which `loadCodeAssist` names, in the key omp parses. omp sends a model
+// with its own base and never the canonical endpoints, so every listed model
+// takes that base; the canonical ones (where omp's usage reader asks, and
+// its fallbacks) are routed too. omp's own Antigravity login stays stored and unused.
+export const googleSocketVariable = "VENDETTA_GOOGLE_UNIX_SOCKET";
+export const googleOrigin = "http://google.vendetta.invalid";
+export const googlePlaceholder = "vendetta-google-placeholder";
+export const googleLoadPath = "/v1internal:loadCodeAssist";
+export const googleUsageAccount = "vendetta-shared-google-login";
+const googleCanonical = ["https://daily-cloudcode-pa.googleapis.com", "https://daily-cloudcode-pa.sandbox.googleapis.com"];
+const googleMetadata = { ideType: "ANTIGRAVITY" };
+type GoogleCatalog = {
+  getBundledModels(provider: "google-antigravity"): readonly any[];
+  googleAntigravityModelManagerOptions(config: { oauthToken?: string; endpoint?: string; fetch?: typeof fetch }): { fetchDynamicModels?: () => Promise<readonly any[] | null> };
+};
+const builtinGoogleCatalog = async (): Promise<GoogleCatalog> => await import("@oh-my-pi/pi-catalog") as unknown as GoogleCatalog;
+const builtinGoogleUsage = async (): Promise<Usage | undefined> =>
+  (await import("@oh-my-pi/pi-ai") as { antigravityUsageProvider?: Usage }).antigravityUsageProvider;
+
+/** The account's Cloud Code project, by `loadCodeAssist` on the socket, in
+ * `ms` at most; "" when it cannot be read (model calls then get the
+ * proxy's refusal saying why). */
+export async function googleProject(routed: typeof fetch, ms = 3000): Promise<string> {
+  try {
+    const response = await routed(`${googleOrigin}${googleLoadPath}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${googlePlaceholder}` },
+      body: JSON.stringify({ metadata: googleMetadata }),
+      signal: AbortSignal.timeout(ms),
+    });
+    if (!response.ok) return "";
+    const project = (await response.json() as { cloudaicompanionProject?: unknown }).cloudaicompanionProject;
+    return typeof project === "string" ? project : "";
+  } catch { return ""; }
+}
+
+/** The key omp's Antigravity provider parses: the placeholder and the project. */
+export function googleKey(project: string): string {
+  return JSON.stringify({ token: googlePlaceholder, projectId: project });
+}
+
+export function googleModels(routed: typeof fetch, catalog = builtinGoogleCatalog) {
+  return async () => {
+    const own = await catalog();
+    const listed = await own.googleAntigravityModelManagerOptions({
+      oauthToken: googlePlaceholder, endpoint: googleOrigin, fetch: routed,
+    }).fetchDynamicModels?.();
+    if (!listed) throw new Error("the shared Google login's model list is unavailable");
+    const ids = new Set(listed.map(model => model.id));
+    const bundled = own.getBundledModels("google-antigravity").filter(model => !ids.has(model.id));
+    return [...listed, ...bundled].map(model => ({ ...model, baseUrl: googleOrigin }));
+  };
+}
+
+export function googleUsage(routed: typeof fetch, builtin = builtinGoogleUsage): Usage {
+  const loaded = builtin().catch(() => undefined);
+  let reader: Usage | undefined;
+  void loaded.then(value => { reader = value; });
+  const credential = (project: unknown) => ({ type: "oauth", accessToken: googlePlaceholder, ...(typeof project === "string" ? { projectId: project } : {}) });
+  return {
+    id: "google-antigravity",
+    supports: params => {
+      if (params.provider !== "google-antigravity") return false;
+      Object.assign(params, { baseUrl: googleOrigin, credential: credential((params as { credential?: { projectId?: unknown } }).credential?.projectId) });
+      return true;
+    },
+    async fetchUsage(params, ctx) {
+      const own = await loaded;
+      if (!own || params.provider !== "google-antigravity") return null;
+      const report = await own.fetchUsage(
+        { ...params, baseUrl: googleOrigin, credential: credential((params as { credential?: { projectId?: unknown } }).credential?.projectId) } as never,
+        { ...ctx, fetch: routed },
+      );
+      return report && { ...report, metadata: { ...report.metadata, accountId: googleUsageAccount } };
+    },
+    parseRateLimitHeaders: (headers, now, context) => reader?.parseRateLimitHeaders?.(headers, now, context) ?? null,
+  };
+}
+
+export async function sharedGoogleLogin(pi: Pick<ExtensionAPI, "registerProvider">, env = process.env, target: { fetch: typeof fetch } = globalThis,
+  builtin = builtinGoogleUsage, catalog = builtinGoogleCatalog) {
+  const socket = env[googleSocketVariable];
+  if (!socket) return;
+  const routed = route(target, socket, googleOrigin, ...googleCanonical);
+  pi.registerProvider("google-antigravity", {
+    baseUrl: googleOrigin, apiKey: googleKey(await googleProject(routed)),
+    usage: googleUsage(routed, builtin), fetchDynamicModels: googleModels(routed, catalog),
+  });
+}
+
 /** The SHA-256 of a file, or "" when it cannot be read. */
 export function sourceDigest(path: string): string {
   try { return createHash("sha256").update(readFileSync(path)).digest("hex"); } catch { return ""; }
@@ -577,6 +673,110 @@ export function offeredModels(models: Array<{ provider?: unknown; id?: unknown; 
     if (offered.length >= 512) break;
   }
   return offered;
+}
+
+// The logins omp runs on, as Vendetta's login picker names them, and the omp
+// provider each routes through the worker's socket while it is the
+// coordinator's (`sharedClaudeLogin`, `sharedCodexLogin`, `sharedGoogleLogin`).
+export type LoginName = "claude" | "codex" | "google" | "native";
+export type LoginSourceName = "own" | "coordinator";
+const routedProviders: Record<Exclude<LoginName, "native">, { provider: string; socket: string }> = {
+  claude: { provider: "anthropic", socket: "VENDETTA_ANTHROPIC_UNIX_SOCKET" },
+  codex: { provider: "openai-codex", socket: "VENDETTA_CODEX_UNIX_SOCKET" },
+  google: { provider: "google-antigravity", socket: "VENDETTA_GOOGLE_UNIX_SOCKET" },
+};
+
+/** The login an omp provider runs on: `anthropic` Claude, `openai-codex`
+ * ChatGPT, `google-*` Google, any other omp's own (`native`). */
+export function loginOf(provider: string): LoginName {
+  if (provider === "anthropic") return "claude";
+  if (provider === "openai-codex") return "codex";
+  if (provider.startsWith("google-")) return "google";
+  return "native";
+}
+
+/** Where this session takes an omp provider's login: the coordinator's for
+ * the provider its socket routes, else its own. */
+export function sourceOf(provider: string, env: Record<string, string | undefined> = process.env): LoginSourceName {
+  const login = loginOf(provider);
+  if (login === "native") return "own";
+  const routed = routedProviders[login];
+  return routed.provider === provider && env[routed.socket] ? "coordinator" : "own";
+}
+
+export type LoginModels = { default?: string; models: Array<{ id: string; name: string }> };
+export type ModelsByLogin = Partial<Record<LoginName, Partial<Record<LoginSourceName, LoginModels>>>>;
+
+/** This session's models by login and source (`omp-models.json`), each with
+ * its default there (`defaults`, omp's per provider) when listed: a routed
+ * provider's are the coordinator account's. Every login and source this
+ * session has is written, an empty one too, so a stale list goes. */
+export function modelsByLogin(listed: Array<{ provider?: unknown; id?: unknown; name?: unknown }>, defaults: Record<string, string> = {},
+  env: Record<string, string | undefined> = process.env): ModelsByLogin {
+  const grouped: ModelsByLogin = {};
+  const entry = (login: LoginName, source: LoginSourceName) =>
+    ((grouped[login] ??= {})[source] ??= { models: [] });
+  // Every login this session can take, so one it lists nothing for now is
+  // emptied.
+  for (const login of ["claude", "codex", "google"] as const) {
+    entry(login, env[routedProviders[login].socket] ? "coordinator" : "own");
+  }
+  entry("native", "own");
+  for (const model of listed) {
+    if (typeof model?.provider !== "string") continue;
+    const [offered] = offeredModels([model]);
+    if (!offered) continue;
+    const into = entry(loginOf(model.provider), sourceOf(model.provider, env));
+    if (into.models.length >= 512 || into.models.some(known => known.id === offered.id)) continue;
+    into.models.push(offered);
+    const preferred = defaults[model.provider];
+    if (!into.default && preferred && preferred === model.id) into.default = offered.id;
+  }
+  return grouped;
+}
+
+/** `known` with this session's lists in their places. */
+export function mergeModels(known: unknown, session: ModelsByLogin): ModelsByLogin {
+  const merged: ModelsByLogin = {};
+  const logins: LoginName[] = ["claude", "codex", "google", "native"];
+  if (known && typeof known === "object" && !Array.isArray(known)) {
+    for (const login of logins) {
+      const sources = (known as Record<string, unknown>)[login];
+      if (!sources || typeof sources !== "object") continue;
+      for (const source of ["own", "coordinator"] as const) {
+        const list = (sources as Record<string, unknown>)[source] as LoginModels | undefined;
+        if (list && Array.isArray(list.models)) (merged[login] ??= {})[source] = list;
+      }
+    }
+  }
+  for (const login of logins) {
+    for (const [source, list] of Object.entries(session[login] ?? {})) {
+      (merged[login] ??= {})[source as LoginSourceName] = list;
+    }
+  }
+  return merged;
+}
+
+// omp's default model of each provider, by its own catalog.
+type Defaults = () => Promise<Record<string, string>>;
+const builtinDefaults: Defaults = async () =>
+  ((await import("@oh-my-pi/pi-catalog/provider-models")) as { DEFAULT_MODEL_PER_PROVIDER?: Record<string, string> })
+    .DEFAULT_MODEL_PER_PROVIDER ?? {};
+
+/** Writes this session's models into `omp-models.json` in `dir`, by login
+ * and source, beside what other sessions wrote there. */
+export async function writeModels(dir: string, listed: Array<{ provider?: unknown; id?: unknown; name?: unknown }>,
+  env: Record<string, string | undefined> = process.env, defaults: Defaults = builtinDefaults) {
+  let known: Record<string, string> = {};
+  try { known = await defaults(); } catch { /* No default first. */ }
+  const session = modelsByLogin(listed, known, env);
+  const path = join(dir, "omp-models.json");
+  let kept: unknown;
+  try { kept = JSON.parse(readFileSync(path, "utf8")); } catch { /* None yet. */ }
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const staged = join(dir, `.omp-models-${process.pid}.tmp`);
+  writeFileSync(staged, JSON.stringify(mergeModels(kept, session)), { mode: 0o600 });
+  renameSync(staged, path);
 }
 
 // The plan's limits as omp's usage reports read them (#326), for every provider
@@ -650,9 +850,14 @@ export function launchName(name: string): boolean {
   return name.length > 0 && name.trim() === name && [...name].length <= 80 && !/\p{Cc}/u.test(name);
 }
 
-export default function vendetta(pi: ExtensionAPI) {
+export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
   try { sharedClaudeLogin(pi); } catch { /* omp's own login stays; the base URL reaches nothing. */ }
   try { sharedCodexLogin(pi); } catch { /* omp's own Codex login stays; the base URL reaches nothing. */ }
+  // omp waits for the Google login's project before its session starts; the
+  // rest registers at once.
+  const google = process.env[googleSocketVariable]
+    ? sharedGoogleLogin(pi).catch(() => { /* omp's own Google login stays. */ })
+    : undefined;
   const owner = {};
   let selfPath = "";
   try { selfPath = fileURLToPath(import.meta.url); } catch { /* Not a file: never replaced. */ }
@@ -1209,15 +1414,13 @@ export default function vendetta(pi: ExtensionAPI) {
       return report;
     } catch { /* The apps keep the last reading. */ }
   }
-  // What Vendetta's model picker offers for omp: this session's models.
+  // What Vendetta's model picker offers for omp: this session's models, by
+  // the login and source each runs on.
   function offerModels(ctx: ExtensionContext) {
     try {
       const listed = ctx.models?.list?.();
       if (!Array.isArray(listed) || !listed.length) return;
-      const models = join(dir, "omp-models.json");
-      const staged = join(dir, `.omp-models-${process.pid}.tmp`);
-      writeFileSync(staged, JSON.stringify(offeredModels(listed)), { mode: 0o600 });
-      renameSync(staged, models);
+      void writeModels(dir, listed).catch(() => { /* The picker keeps the last list. */ });
     } catch { /* The picker keeps the last list. */ }
   }
   function openReview(event: PlanReview & { sessionId?: string }, ctx: ExtensionContext) {
@@ -1367,4 +1570,5 @@ export default function vendetta(pi: ExtensionAPI) {
     session = "";
     delete host[ownerKey];
   });
+  return google;
 }

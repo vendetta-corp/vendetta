@@ -249,10 +249,11 @@ use vendetta_base::proxies::{
 };
 
 /// What an agent this worker starts on its host runs with: each provider's
-/// login `logins` takes from the coordinator's proxy (`agents::logins`),
-/// and git to its hosts through the coordinator's, by an include of this
-/// worker's `gitconfig`. Sandboxes take theirs from the image, but for
-/// omp's login (`sandbox_login_environment`).
+/// login `logins` takes from the coordinator's proxy (`agents::logins`): the
+/// pick's and the rest its harness uses, all routed at once, so omp's
+/// `/switch` reaches each; and git to its hosts through the coordinator's,
+/// by an include of this worker's `gitconfig`. Sandboxes take theirs from
+/// the image, but for omp's logins (`sandbox_login_environment`).
 pub fn launch_environment(provider: &str, logins: &vendetta_base::logins::Logins) -> Vec<String> {
     use vendetta_protocol::LoginProvider;
     let mut environment: Vec<String> = vendetta_agents::agents::logins::marker(logins)
@@ -280,6 +281,11 @@ pub fn launch_environment(provider: &str, logins: &vendetta_base::logins::Logins
     // socket its extension routes them to.
     if provider == "omp" && coordinator(LoginProvider::Codex) {
         environment.extend(omp_codex_environment(&dir.join(CODEX_SOCKET)));
+    }
+    // omp's Antigravity models on the coordinator's Google login, on the
+    // socket agy's bridge reaches.
+    if provider == "omp" && coordinator(LoginProvider::Google) {
+        environment.extend(omp_google_environment(&dir.join(AGY_SOCKET)));
     }
     // Codex's and agy's own CLIs through the worker's loopback bridge
     // (#298, #299).
@@ -347,6 +353,16 @@ pub(crate) fn omp_codex_environment(socket: &Path) -> Vec<String> {
     ]
 }
 
+/// The variable naming the socket omp's extension sends its Antigravity
+/// (`google-antigravity`) requests to (`plugins/harness-omp/integrations/omp.ts`).
+pub(crate) const OMP_GOOGLE_SOCKET: &str = "VENDETTA_GOOGLE_UNIX_SOCKET";
+
+/// The variable that gives omp's Antigravity models the Google login behind
+/// `socket`; it holds no credential.
+pub(crate) fn omp_google_environment(socket: &Path) -> Vec<String> {
+    vec![format!("{OMP_GOOGLE_SOCKET}={}", socket.display())]
+}
+
 /// What `provider` starts with in a sandbox: Claude takes the admin's login
 /// from the image's variables, omp from these, the sandbox's own `claude.sock`
 /// that its link serves (`/run/vendetta-link/claude`), in token mode as well.
@@ -367,6 +383,10 @@ fn sandbox_login_environment(provider: &str, proxy: &str) -> Vec<String> {
             // Its Codex models on the admin's Codex login while granted (#370).
             if granted(&link.join(CODEX_SOCKET)) {
                 environment.extend(omp_codex_environment(&link.join(CODEX_SOCKET)));
+            }
+            // Its Antigravity models on the admin's Google login while granted.
+            if granted(&link.join(AGY_SOCKET)) {
+                environment.extend(omp_google_environment(&link.join(AGY_SOCKET)));
             }
             environment
         }

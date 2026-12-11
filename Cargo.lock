@@ -4576,6 +4576,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "libc",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",

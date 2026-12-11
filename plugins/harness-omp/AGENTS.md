@@ -83,8 +83,25 @@ These rules are the owner's: change them only when asked, and add new ones here,
   `setThinkingLevel`), even mid-turn and outside tmux; refused while a question or approval is open.
 - A name given at launch is `--vendetta-name=NAME`, one token, which the extension registers
   and gives the new root session with `setSessionName` once, unless it has a name.
-- The model picker offers what the last root session started could run (`ctx.models.list()`,
-  written to `omp-models.json` in the state directory, 512 at most); the plugin reads it.
+- The model picker offers what omp's root sessions could run (`ctx.models.list()` at each
+  start), kept per login and source in `omp-models.json` in the state directory (512 at most
+  each): `anthropic` is Claude, `openai-codex` ChatGPT, `google-*` Google, the rest omp's own
+  (`native`); a provider's source is the coordinator's while its socket routes it, so a routed
+  list is the coordinator account's. A session replaces only its own logins' lists, an empty
+  one too. Each list names omp's default there (`DEFAULT_MODEL_PER_PROVIDER`). The plugin
+  offers them merged, each tagged with its login, with its source when only one source has
+  it, each login's defaults first: a start on a login with no model chosen runs that one
+  (`agents::harnesses::login_model`); `native` keeps omp's own default.
+- omp on the coordinator's Google login (owner, 2026-12-11): the worker gives it
+  `VENDETTA_GOOGLE_UNIX_SOCKET` (`agy.sock`, the Antigravity proxy agy's bridge reaches;
+  `people::proxies` `omp_google_environment`), never a token. The extension
+  (`sharedGoogleLogin`) registers `google-antigravity` at `http://google.vendetta.invalid`,
+  routed to the socket with the canonical Cloud Code endpoints, with a key holding a
+  placeholder token and the project `loadCodeAssist` names on the socket (3 s, else empty:
+  model calls then get the proxy's refusal); omp waits for it before its session starts. Its
+  model list and usage are omp's own Antigravity discovery and reader on the socket. The
+  proxy forwards only its allow-listed `v1internal` methods. omp's Gemini CLI and API-key
+  Google providers keep their own logins.
 - omp starts with `--plugin-dir` on the worker's shared tools plugin when it exists
   (`people::proxies::launch_arguments`): the shared skills and MCP servers, taken at start.
 

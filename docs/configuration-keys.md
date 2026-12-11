@@ -64,6 +64,7 @@ Every key `~/.config/vendetta/config.toml` takes, with its default. [Configurati
 | `[person] links` | string |  | Where every worker's link sockets are. |
 | `[person] name` | string |  | Their name: the admin's registry's. |
 | `[person] root` | string |  | Their folder, `<admin state>/people/NAME`. |
+| `placement` | list of table | `[]` | Which harness, with which logins, may start on which place (`[[placement]]`); a joined worker takes its coordinator's instead. |
 | `[plugins.NAME]` | table | | Each plugin's table, `enabled` and its own keys (docs/plugins.md). |
 | `[sandboxes]` | table | | Sandbox projects: projects whose agents run in their sandbox. |
 | `[sandboxes] checkouts` | string | `"~/projects"` | Where new and cloned sandbox projects are made. |

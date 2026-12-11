@@ -294,6 +294,8 @@ mod tests {
             vec![crate::wire::OfferedModel {
                 id: format!("model-{}", environment.len()),
                 name: format!("Model {}", environment.len()),
+                login: None,
+                source: None,
             }]
         }
         fn prepare(&self, cwd: &Path) -> Result<()> {
@@ -484,7 +486,9 @@ mod tests {
                 harness.models(&["A=1".into(), "B=2".into()]).unwrap(),
                 [crate::wire::OfferedModel {
                     id: "model-2".into(),
-                    name: "Model 2".into()
+                    name: "Model 2".into(),
+                    login: None,
+                    source: None,
                 }]
             );
             let request = |reported: Option<Vec<Reported>>| CommandsRequest {

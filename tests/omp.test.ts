@@ -6,7 +6,7 @@ import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { createInteractiveBridge, kernel, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
-import extension, { accountReport, limitResets, planLimits, integrationReplaced, launchName, offeredModels, sourceDigest, claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, codexBase, codexModelsPath, codexOrigin, codexPlaceholder, codexUsageAccount, codexUsagePath, sharedClaudeLogin, sharedCodexLogin, workflowReader } from "../plugins/harness-omp/integrations/omp";
+import extension, { accountReport, limitResets, planLimits, integrationReplaced, launchName, offeredModels, sourceDigest, claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, codexBase, codexModelsPath, codexOrigin, codexPlaceholder, codexUsageAccount, codexUsagePath, sharedClaudeLogin, sharedCodexLogin, workflowReader, googleKey, googleLoadPath, googleOrigin, googlePlaceholder, googleUsageAccount, loginOf, mergeModels, modelsByLogin, sharedGoogleLogin, sourceOf, writeModels } from "../plugins/harness-omp/integrations/omp";
 import { createServer } from "node:net";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
@@ -1437,6 +1437,107 @@ test("omp's Codex models take the shared Codex login only through the socket the
   }
 });
 
+test("omp's Antigravity models take the shared Google login only through the socket the worker names", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-google-"));
+  const socket = join(dir, "agy.sock");
+  const heads: string[] = [];
+  const bodies: string[] = [];
+  const server = createServer(connection => {
+    let data = "";
+    connection.on("data", chunk => {
+      data += chunk;
+      const end = data.indexOf("\r\n\r\n");
+      if (end < 0) return;
+      const length = Number(/content-length: (\d+)/i.exec(data.slice(0, end))?.[1] ?? 0);
+      if (data.length < end + 4 + length) return;
+      heads.push(data.slice(0, end));
+      bodies.push(data.slice(end + 4));
+      const body = data.startsWith(`POST ${googleLoadPath}`) ? JSON.stringify({ cloudaicompanionProject: "proj-1" }) : "{}";
+      connection.end(`HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`);
+    });
+  });
+  await new Promise<void>(resolve => server.listen(socket, resolve));
+  try {
+    const registered: Array<[string, any]> = [];
+    const pi = { registerProvider: (name: string, config: unknown) => registered.push([name, config]) };
+    // Without the worker's word, omp keeps its own Google login.
+    await sharedGoogleLogin(pi as never, {}, { fetch });
+    expect(registered).toEqual([]);
+
+    const routed: string[] = [];
+    const target = { fetch: ((input: string | URL | Request, init?: RequestInit & { unix?: string }) => {
+      if (init?.unix) return globalThis.fetch(input, init);
+      routed.push(String(input));
+      return Promise.resolve(new Response("direct"));
+    }) as typeof fetch };
+    const asked: any[] = [];
+    const builtin = async () => ({
+      id: "google-antigravity",
+      async fetchUsage(params: any, ctx: { fetch: typeof fetch }) {
+        asked.push({ params, status: (await ctx.fetch(`${params.baseUrl}/v1internal:retrieveUserQuotaSummary`, { method: "POST", body: "{}" })).status });
+        return { provider: "google-antigravity", fetchedAt: 1, limits: [], metadata: {} };
+      },
+    });
+    const catalog = async () => ({
+      getBundledModels: (provider: string) => provider === "google-antigravity"
+        ? [{ id: "gemini-new", baseUrl: "https://daily-cloudcode-pa.googleapis.com" }, { id: "gemini-bundled", baseUrl: "https://daily-cloudcode-pa.googleapis.com" }]
+        : [],
+      googleAntigravityModelManagerOptions: (config: any) => ({
+        async fetchDynamicModels() {
+          asked.push({ token: config.oauthToken, endpoint: config.endpoint });
+          await config.fetch(`${config.endpoint}/v1internal:fetchAvailableModels`, { method: "POST", body: "{}" });
+          return [{ id: "gemini-new" }];
+        },
+      }),
+    });
+    await sharedGoogleLogin(pi as never, { VENDETTA_GOOGLE_UNIX_SOCKET: socket }, target, builtin as never, catalog as never);
+    const [[name, config]] = registered;
+    expect(name).toBe("google-antigravity");
+    expect(config.baseUrl).toBe(googleOrigin);
+    // The key omp parses: the placeholder and the project loadCodeAssist named.
+    expect(config.apiKey).toBe(googleKey("proj-1"));
+    expect(JSON.parse(config.apiKey)).toEqual({ token: googlePlaceholder, projectId: "proj-1" });
+    expect(heads[0]).toStartWith(`POST ${googleLoadPath} HTTP/1.1`);
+    expect(JSON.parse(bodies[0])).toEqual({ metadata: { ideType: "ANTIGRAVITY" } });
+    // A model call at the proxy's origin reaches the socket, as does one at
+    // the canonical endpoint; anything else goes as before.
+    expect((await target.fetch(`${googleOrigin}/v1internal:streamGenerateContent?alt=sse`, { method: "POST", body: "{}" })).status).toBe(200);
+    expect(heads[1]).toStartWith("POST /v1internal:streamGenerateContent?alt=sse HTTP/1.1");
+    expect((await target.fetch("https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent", { method: "POST", body: "{}" })).status).toBe(200);
+    expect(heads[2]).toStartWith("POST /v1internal:generateContent HTTP/1.1");
+    await target.fetch("https://cloudcode-pa.googleapis.com/v1internal:generateContent");
+    expect(routed).toEqual(["https://cloudcode-pa.googleapis.com/v1internal:generateContent"]);
+
+    // The account's models, and omp's bundled ones it does not list, at the proxy's origin.
+    const models = await config.fetchDynamicModels();
+    expect(asked[0]).toEqual({ token: googlePlaceholder, endpoint: googleOrigin });
+    expect(models).toEqual([{ id: "gemini-new", baseUrl: googleOrigin }, { id: "gemini-bundled", baseUrl: googleOrigin }]);
+    expect(heads[3]).toStartWith("POST /v1internal:fetchAvailableModels HTTP/1.1");
+
+    // The usage meter reads the shared login with the placeholder, on the socket.
+    const stored = { provider: "google-antigravity", credential: { type: "oauth", accessToken: "own", refreshToken: "r", projectId: "own-proj" } };
+    expect(config.usage.supports(stored)).toBe(true);
+    expect(stored.credential).toEqual({ type: "oauth", accessToken: googlePlaceholder, projectId: "own-proj" } as never);
+    const report = await config.usage.fetchUsage({ provider: "google-antigravity", credential: { type: "oauth", accessToken: "own" } }, { fetch });
+    expect(report.metadata.accountId).toBe(googleUsageAccount);
+    expect(asked[1].params.credential.accessToken).toBe(googlePlaceholder);
+    expect(asked[1].status).toBe(200);
+    expect(heads[4]).toStartWith("POST /v1internal:retrieveUserQuotaSummary HTTP/1.1");
+    expect(heads.join("\n")).not.toContain("own");
+    expect(routed).toHaveLength(1);
+
+    // A socket that answers nothing leaves the project empty, so model calls
+    // get the proxy's refusal, and omp still starts.
+    const none: Array<[string, any]> = [];
+    await sharedGoogleLogin({ registerProvider: (n: string, c: unknown) => none.push([n, c]) } as never,
+      { VENDETTA_GOOGLE_UNIX_SOCKET: join(dir, "missing.sock") }, { fetch }, builtin as never, catalog as never);
+    expect(JSON.parse(none[0][1].apiKey)).toEqual({ token: googlePlaceholder, projectId: "" });
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // A fake omp approval dialog: open until the owner answers in the terminal
 // (`answer`) or its signal closes it, which omp reads as a denial.
 function approvalDialog() {
@@ -1648,6 +1749,44 @@ test("omp names its new session from --vendetta-name once", async () => {
   } finally { await f.close(); global[ownerKey] = owner; }
 });
 
+test("omp's models are kept by the login and source they run on", async () => {
+  expect(["anthropic", "openai-codex", "google-antigravity", "google-gemini-cli", "openai", "ollama"].map(loginOf))
+    .toEqual(["claude", "codex", "google", "google", "native", "native"]);
+  const routed = { VENDETTA_ANTHROPIC_UNIX_SOCKET: "/s/claude.sock", VENDETTA_GOOGLE_UNIX_SOCKET: "/s/agy.sock" };
+  expect(["anthropic", "openai-codex", "google-antigravity", "google-gemini-cli", "openai"].map(provider => sourceOf(provider, routed)))
+    .toEqual(["coordinator", "own", "coordinator", "own", "own"]);
+  const listed = [
+    { provider: "anthropic", id: "sonnet", name: "Sonnet" },
+    { provider: "anthropic", id: "opus", name: "Opus" },
+    { provider: "openai-codex", id: "gpt", name: "GPT" },
+    { provider: "google-gemini-cli", id: "gemini", name: "Gemini" },
+    { provider: "openai", id: "api", name: "API" },
+  ];
+  const session = modelsByLogin(listed, { anthropic: "opus", "openai-codex": "gpt" }, routed);
+  expect(session).toEqual({
+    claude: { coordinator: { default: "anthropic/opus", models: [{ id: "anthropic/sonnet", name: "Sonnet" }, { id: "anthropic/opus", name: "Opus" }] } },
+    codex: { own: { default: "openai-codex/gpt", models: [{ id: "openai-codex/gpt", name: "GPT" }] } },
+    google: { coordinator: { models: [] }, own: { models: [{ id: "google-gemini-cli/gemini", name: "Gemini" }] } },
+    native: { own: { models: [{ id: "openai/api", name: "API" }] } },
+  });
+  // Another session's lists stay beside this one's; this one's replace its own.
+  const kept = { claude: { own: { models: [{ id: "anthropic/haiku", name: "Haiku" }] }, coordinator: { models: [] } }, stray: {}, codex: "x" };
+  const merged = mergeModels(kept, session);
+  expect(merged.claude).toEqual({ own: { models: [{ id: "anthropic/haiku", name: "Haiku" }] }, coordinator: session.claude!.coordinator });
+  expect(Object.keys(merged).sort()).toEqual(["claude", "codex", "google", "native"]);
+  expect(mergeModels([{ id: "old/list", name: "Old" }], {})).toEqual({});
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-bylogin-"));
+  try {
+    await writeModels(dir, listed, {}, async () => ({ anthropic: "opus" }));
+    const written = JSON.parse(readFileSync(join(dir, "omp-models.json"), "utf8"));
+    expect(written.claude.own.default).toBe("anthropic/opus");
+    await writeModels(dir, [{ provider: "anthropic", id: "x", name: "X" }], routed, async () => { throw new Error("no catalog"); });
+    const again = JSON.parse(readFileSync(join(dir, "omp-models.json"), "utf8"));
+    expect(again.claude.own.default).toBe("anthropic/opus");
+    expect(again.claude.coordinator).toEqual({ models: [{ id: "anthropic/x", name: "X" }] });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("omp offers its session's models to Vendetta's picker", async () => {
   expect(offeredModels([
     { provider: "anthropic", id: "claude-x", name: "Claude X" },
@@ -1665,8 +1804,10 @@ test("omp offers its session's models to Vendetta's picker", async () => {
   try {
     (f.ctx as Record<string, unknown>).models = { list: () => [{ provider: "openai", id: "fixture", name: "Fixture" }] };
     await f.switchSession("listed");
-    expect(JSON.parse(readFileSync(join(f.dir, "vendetta", "omp-models.json"), "utf8")))
-      .toEqual([{ id: "openai/fixture", name: "Fixture" }]);
+    const path = join(f.dir, "vendetta", "omp-models.json");
+    for (let i = 0; i < 200 && !existsSync(path); i++) await delay(10);
+    expect(JSON.parse(readFileSync(path, "utf8")).native)
+      .toEqual({ own: { models: [{ id: "openai/fixture", name: "Fixture" }] } });
   } finally { await f.close(); global[ownerKey] = owner; }
 });
 
