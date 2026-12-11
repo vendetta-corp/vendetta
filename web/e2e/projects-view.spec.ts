@@ -62,6 +62,7 @@ test("an audio file that cannot play asks for its URL once more, then says so", 
   const row = page.getByRole("main", { name: "Checkout copy" }).getByRole("group", { name: "Audio broken.wav" });
   await row.getByRole("button", { name: "Play" }).click();
   await expect(row).toContainText("This audio cannot be played");
+  // sleep-ok: a window in which no third URL request may follow.
   await page.waitForTimeout(1500);
   expect(frames.filter((f) => f.type === "media").length).toBe(2);
 });
@@ -80,6 +81,7 @@ test("a clock ahead of the server's asks for an audio URL again no sooner than a
   const soft = page.getByRole("main", { name: "Checkout copy" }).getByRole("group", { name: "Audio chime-1.wav" });
   await soft.getByRole("button", { name: "Play" }).click();
   await expect(soft.locator("audio")).toBeVisible();
+  // sleep-ok: a window in which the URL must not be asked for again.
   await page.waitForTimeout(2000);
   expect(frames.filter((f) => f.type === "media").length).toBe(1);
 });

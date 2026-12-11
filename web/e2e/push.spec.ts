@@ -103,6 +103,7 @@ test("the service worker shows a push and its click opens the chat", async ({ pa
     const sw = self as unknown as ServiceWorkerGlobalScope;
     const data = JSON.stringify({ title: "Build", body: "Done.", topic: "t1", message: "100", question: false, alert: null, badge: 2 });
     sw.dispatchEvent(new PushEvent("push", { data }));
+    // sleep-ok: a window in which no notification may be shown.
     await new Promise((resolve) => setTimeout(resolve, 500));
     return (await sw.registration.getNotifications()).length;
   });

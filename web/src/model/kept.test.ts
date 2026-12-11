@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { KeptCopy } from "../kit/media";
 import { KEPT_TRIES, type KeptBackend, KeptMedia, type Piece, backoff, rangeAnswer } from "./kept";
 
@@ -132,8 +132,10 @@ describe("KeptMedia", () => {
       },
     });
     const keeping = kept.keep(blob("a", 10), "u");
-    await new Promise((r) => setTimeout(r, 5));
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
     kept.hold("a", true);
+    await vi.waitFor(() => expect(signals[0].aborted).toBe(true));
+    // sleep-ok: a window in which a held download must not start again.
     await new Promise((r) => setTimeout(r, 40));
     expect(signals.length).toBe(1);
     expect(signals[0].aborted).toBe(true);
