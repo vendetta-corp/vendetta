@@ -161,6 +161,26 @@ pub fn var_os(name: impl AsRef<OsStr>) -> Option<OsString> {
     }
 }
 
+/// Every variable the calling thread's instance sees, as UTF-8: the
+/// process's, overlaid with what the instance set or unset.
+pub fn vars() -> Vec<(String, String)> {
+    #[allow(clippy::disallowed_methods)]
+    let mut all: BTreeMap<String, String> = std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .collect();
+    CURRENT.with(|current| {
+        if let Some(instance) = current.borrow().as_ref() {
+            for (name, value) in instance.env.read().unwrap().iter() {
+                match value.as_ref().and_then(|value| value.to_str()) {
+                    Some(value) => all.insert(name.clone(), value.to_owned()),
+                    None => all.remove(name),
+                };
+            }
+        }
+    });
+    all.into_iter().collect()
+}
+
 /// `name` as the calling thread's instance sees it, as UTF-8.
 pub fn var(name: impl AsRef<OsStr>) -> Result<String, std::env::VarError> {
     var_os(name)

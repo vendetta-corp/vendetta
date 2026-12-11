@@ -788,7 +788,7 @@ pub fn spec(sandbox: &Sandbox, image: &str, instance: &str) -> Spec {
         ("VENDETTA_PROJECT_DIR".to_owned(), clone.clone()),
         (super::INSIDE_ENV.to_owned(), sandbox.name.clone()),
     ];
-    env.extend(test_timers(std::env::vars()));
+    env.extend(test_timers(vendetta_instance::vars().into_iter()));
     match &sandbox.claude_dir {
         Some(_) if !sandbox.own_claude => {}
         _ => {

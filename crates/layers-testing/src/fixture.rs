@@ -80,6 +80,7 @@ impl Plugin for Fixture {
                 ReadsSinceStart,
                 RewritesTranscripts,
                 ConversationTitles,
+                Sandboxes,
             ],
             detect: Detect {
                 names: owned(&[ID]),

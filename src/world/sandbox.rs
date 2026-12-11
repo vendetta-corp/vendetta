@@ -66,6 +66,8 @@ struct Running {
     scheduling: Option<std::thread::JoinHandle<Result<()>>>,
     /// Its tmux server's socket.
     tmux: PathBuf,
+    /// Its tmux server, which ends when this does.
+    _server: TmuxServer,
     /// Its reporters' ends, which end with it as their processes would.
     reporters: Vec<UnixStream>,
 }
@@ -100,12 +102,20 @@ impl Boxes {
             .clone()
     }
 
+    /// Its state, also after a test's panic held it: a drop still stops
+    /// its containers.
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn volume(&self, name: &str) -> PathBuf {
-        self.root.path().join("volumes").join(name)
+        self.root.path().join("v").join(name)
     }
 
     fn folder(&self, container: &str) -> PathBuf {
-        self.root.path().join("containers").join(container)
+        self.root.path().join("c").join(container)
     }
 
     /// Container `name`'s worker, while it runs.
@@ -130,7 +140,7 @@ impl Boxes {
         let image = self
             .image(&spec.image)
             .with_context(|| format!("{}: no such image", spec.image))?;
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state();
         ensure!(
             !state.containers.contains_key(&spec.name),
             "the container name {} is already in use",
@@ -176,6 +186,12 @@ impl Boxes {
         for name in ["TMUX", "TMUX_PANE", "VENDETTA_CONFIG"] {
             env.push((name.into(), None));
         }
+        // The host's test settings, as the fake provisioner passes them on.
+        for (name, value) in vendetta_instance::vars() {
+            if name.starts_with("VENDETTA_TEST_") && !env.iter().any(|(set, _)| *set == name) {
+                env.push((name, Some(value.into())));
+            }
+        }
         state.containers.insert(
             spec.name.clone(),
             Made {
@@ -199,7 +215,7 @@ impl Boxes {
 
     fn start(&self, name: &str) -> Result<()> {
         let (instance, scheduler) = {
-            let state = self.state.lock().unwrap();
+            let state = self.state();
             let made = state
                 .containers
                 .get(name)
@@ -232,7 +248,7 @@ impl Boxes {
             super::private(&vendetta_agents::agents::interactive::directory()?);
             anyhow::Ok(super::fixture_launcher(&agents))
         })?;
-        let mut tmux = instance.run(|| vendetta_instance::command("tmux"));
+        let mut tmux = instance.run(tmux_command);
         tmux.args(["-L", TMUX, "-f", "/dev/null", "new-session", "-d", "-s"])
             .arg(&sandbox)
             .args(["-x", "160", "-y", "44", "-c"])
@@ -244,11 +260,19 @@ impl Boxes {
             .join("tmux")
             .join(format!("tmux-{}", vendetta_protocol::process::uid()))
             .join(TMUX);
+        // From here on, a start that fails ends its tmux server.
+        let server = TmuxServer::of(&socket)?;
         // Its config, where its own commands read it too.
         let config = home.join(".config/vendetta/config.toml");
         let _ = std::fs::remove_file(&config);
         std::os::unix::fs::symlink(self.folder(name).join("config.toml"), &config)?;
-        let toml = format!("[harnesses.fixture]\ncommand = [{launcher:?}]\n");
+        // Its agents live as long as it runs.
+        if !agents.join("lifetime").exists() {
+            std::fs::write(agents.join("lifetime"), "600")?;
+        }
+        let toml = format!(
+            "[harnesses]\ndefault = \"fixture\"\n[harnesses.fixture]\ncommand = [{launcher:?}]\n"
+        );
         let worker = Worker::start_in(instance, &self.folder(name), None, &toml, Some(&socket))
             .with_context(|| format!("starting {name}'s worker"))?;
         let scheduling = {
@@ -266,12 +290,13 @@ impl Boxes {
                     })
             })?
         };
-        if let Some(made) = self.state.lock().unwrap().containers.get_mut(name) {
+        if let Some(made) = self.state().containers.get_mut(name) {
             made.running = Some(Running {
                 worker: Arc::new(worker),
                 scheduler,
                 scheduling: Some(scheduling),
                 tmux: socket,
+                _server: server,
                 reporters: Vec::new(),
             });
         }
@@ -280,7 +305,7 @@ impl Boxes {
 
     fn stop(&self, name: &str) -> Result<()> {
         let running = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state();
             let made = state
                 .containers
                 .get_mut(name)
@@ -306,16 +331,15 @@ impl Boxes {
                 .map_err(|_| anyhow::anyhow!("{name}'s scheduler panicked"))??;
         }
         running.worker.stop_now()?;
-        // Everything else in it ends with it: its tmux server and agents.
-        let mut tmux = running.worker.run(|| vendetta_instance::command("tmux"));
-        tmux.args(["-L", TMUX, "kill-server"]);
-        let _ = vendetta_provision::bounded(tmux, std::time::Duration::from_secs(10));
+        // Everything else in it ends with it: its tmux server and agents
+        // (also when a step above failed, as `running` drops).
+        drop(running);
         Ok(())
     }
 
     fn remove(&self, name: &str, force: bool) -> Result<()> {
         let running = {
-            let state = self.state.lock().unwrap();
+            let state = self.state();
             let made = state
                 .containers
                 .get(name)
@@ -324,7 +348,7 @@ impl Boxes {
         };
         ensure!(!running || force, "{name} runs: stop it first");
         self.stop(name)?;
-        let made = self.state.lock().unwrap().containers.remove(name);
+        let made = self.state().containers.remove(name);
         // Its volumes go back where they are kept.
         for volume in made.iter().flat_map(|made| &made.spec.volumes) {
             let at = self.inside(name, Path::new(&volume.path));
@@ -335,7 +359,7 @@ impl Boxes {
     }
 
     fn status(&self, name: &str) -> Option<Container> {
-        let state = self.state.lock().unwrap();
+        let state = self.state();
         let made = state.containers.get(name)?;
         Some(Container {
             status: if made.running.is_some() {
@@ -378,7 +402,7 @@ impl Boxes {
 
     /// A new process in running container `name`.
     fn process(&self, name: &str, program: &str) -> Result<Arc<Instance>> {
-        let state = self.state.lock().unwrap();
+        let state = self.state();
         let made = state
             .containers
             .get(name)
@@ -437,9 +461,7 @@ impl Boxes {
         let (near, far) = UnixStream::pair()?;
         let output = far.try_clone()?;
         if let Some(running) = self
-            .state
-            .lock()
-            .unwrap()
+            .state()
             .containers
             .get_mut(name)
             .and_then(|made| made.running.as_mut())
@@ -508,14 +530,14 @@ impl Boxes {
                     .insert(name, labels.into_iter().collect());
                 null
             }
-            Request::Volume { name } => json!(self.state.lock().unwrap().volumes.get(&name).map(
-                |labels| VolumeInfo {
+            Request::Volume { name } => {
+                json!(self.state().volumes.get(&name).map(|labels| VolumeInfo {
                     labels: labels.clone()
-                }
-            )),
+                }))
+            }
             Request::VolumeRemove { name } => {
                 ensure!(
-                    self.state.lock().unwrap().volumes.remove(&name).is_some(),
+                    self.state().volumes.remove(&name).is_some(),
                     "no such volume: {name}"
                 );
                 let _ = std::fs::remove_dir_all(self.volume(&name));
@@ -529,11 +551,11 @@ impl Boxes {
                 let id = self
                     .image(&source)
                     .with_context(|| format!("{source}: no such image"))?;
-                self.state.lock().unwrap().images.insert(target, id);
+                self.state().images.insert(target, id);
                 null
             }
             Request::ImageRemove { reference } => {
-                let mut state = self.state.lock().unwrap();
+                let mut state = self.state();
                 ensure!(
                     state.images.remove(&reference).is_some(),
                     "{reference}: no such image"
@@ -541,7 +563,7 @@ impl Boxes {
                 null
             }
             Request::Images => {
-                let state = self.state.lock().unwrap();
+                let state = self.state();
                 let mut by_id: BTreeMap<String, Vec<String>> = BTreeMap::new();
                 for (tag, id) in &state.images {
                     by_id.entry(id.clone()).or_default().push(tag.clone());
@@ -590,14 +612,14 @@ impl Boxes {
 
     /// Records image `tag`, as a build does.
     pub(crate) fn record(&self, tag: &str) -> String {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state();
         let id = format!("sha256:{:064x}", state.images.len() + 1);
         state.images.insert(tag.to_owned(), id.clone());
         id
     }
 
     fn image(&self, reference: &str) -> Option<String> {
-        let state = self.state.lock().unwrap();
+        let state = self.state();
         state
             .images
             .get(reference)
@@ -641,8 +663,22 @@ pub(crate) const PREFIX: &str = "world-";
 impl Host {
     /// Starts host `name` with `toml` added to its config.
     pub(crate) fn start(name: &str, projects: &[&str], toml: &str) -> Self {
+        Self::start_with(name, projects, toml, &[])
+    }
+
+    /// [`Self::start`], with `vars` set for the host (its sandboxes are
+    /// given its `VENDETTA_TEST_*` ones, as the fake provisioner gives them).
+    pub(crate) fn start_with(
+        name: &str,
+        projects: &[&str],
+        toml: &str,
+        vars: &[(&str, &str)],
+    ) -> Self {
         let boxes = Boxes::install();
         let (temp, instance) = super::worker::folders(name);
+        for (variable, value) in vars {
+            instance.set_var(variable, value);
+        }
         let dir = temp.path().to_path_buf();
         let mut repos = BTreeMap::new();
         for project in projects {
@@ -777,15 +813,7 @@ fn private_file(path: &Path, value: &Value) {
 impl Drop for Host {
     /// Its sandboxes' containers stop with it: their processes end.
     fn drop(&mut self) {
-        let names: Vec<String> = self
-            .boxes
-            .state
-            .lock()
-            .unwrap()
-            .containers
-            .keys()
-            .cloned()
-            .collect();
+        let names: Vec<String> = self.boxes.state().containers.keys().cloned().collect();
         for name in names {
             let _ = self.boxes.stop(&name);
         }
@@ -823,5 +851,62 @@ mod tests {
         .unwrap();
         host.wait_state("box", "running");
         assert!(!Arc::ptr_eq(&inside, &host.inside("box")));
+    }
+}
+
+/// `tmux` with only stdio: a server it starts holds none of this process's
+/// other descriptors, such as the build slot's lock `tests/slot` passes on.
+fn tmux_command() -> std::process::Command {
+    let mut command = vendetta_instance::command("tmux");
+    // SAFETY: close_range is async-signal-safe and touches no memory.
+    unsafe {
+        std::os::unix::process::CommandExt::pre_exec(&mut command, || {
+            libc::close_range(3, libc::c_uint::MAX, 0);
+            Ok(())
+        });
+    }
+    command
+}
+
+/// A container's tmux server, killed when dropped: a container never
+/// outlives its test, however the test ends.
+struct TmuxServer {
+    socket: PathBuf,
+    pid: libc::pid_t,
+}
+
+impl TmuxServer {
+    fn of(socket: &Path) -> Result<Self> {
+        let mut server = Self {
+            socket: socket.to_path_buf(),
+            pid: 0,
+        };
+        let mut asked = tmux_command();
+        asked
+            .arg("-S")
+            .arg(socket)
+            .args(["display-message", "-p", "#{pid}"]);
+        let ran = vendetta_provision::bounded(asked, std::time::Duration::from_secs(10))?;
+        server.pid = ran
+            .stdout
+            .trim()
+            .parse()
+            .with_context(|| format!("tmux's server pid: {}", ran.stderr.trim()))?;
+        Ok(server)
+    }
+}
+
+impl Drop for TmuxServer {
+    fn drop(&mut self) {
+        let mut kill = tmux_command();
+        kill.arg("-S").arg(&self.socket).arg("kill-server");
+        let _ = vendetta_provision::bounded(kill, std::time::Duration::from_secs(10));
+        // Still there (its client could not reach it): killed outright, if
+        // that pid is still a tmux server.
+        let comm = std::fs::read_to_string(format!("/proc/{}/comm", self.pid)).unwrap_or_default();
+        if self.pid > 0 && comm.starts_with("tmux") {
+            // SAFETY: kill reads no memory; the pid is this test's tmux server.
+            unsafe { libc::kill(self.pid, libc::SIGKILL) };
+        }
     }
 }
