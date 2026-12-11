@@ -8,6 +8,8 @@
 
 mod coordinator;
 mod credentials;
+mod fleet_places;
+mod fleet_projects;
 mod hosts;
 mod leases;
 mod schedules;
@@ -178,18 +180,117 @@ impl Relay {
     }
 }
 
-/// A worker of the test's ([`crate::world::worker::Worker`]) that joins.
+/// A worker of the test's ([`crate::world::worker::Worker`]) that joins,
+/// and the tmux server it has, if any.
 pub(crate) struct Worker(
     pub crate::world::worker::Worker,
     std::sync::OnceLock<crate::world::Agent>,
+    Option<Tmux>,
 );
+
+/// A tmux server a test owns, its socket in a folder of its own (its
+/// worker's goes first), ended when dropped.
+pub(crate) struct Tmux(PathBuf, #[allow(dead_code)] tempfile::TempDir);
+
+impl Tmux {
+    fn command(&self, args: &[&str]) -> std::process::Output {
+        std::process::Command::new("tmux")
+            .arg("-S")
+            .arg(&self.0)
+            .args(args)
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .output()
+            .unwrap()
+    }
+}
+
+impl Drop for Tmux {
+    fn drop(&mut self) {
+        self.command(&["kill-server"]);
+    }
+}
 
 impl Worker {
     pub(crate) fn start(name: &str, config: &str) -> Self {
         Self(
             crate::world::worker::Worker::start(name, config),
             std::sync::OnceLock::new(),
+            None,
         )
+    }
+
+    /// Worker `name` on a tmux server of its own (session `Work`), where it
+    /// launches its fixture harness's agents, with git reaching `forge`,
+    /// and its config what `toml` gives for its folder.
+    pub(crate) fn with_tmux(
+        name: &str,
+        forge: Option<&Forge>,
+        toml: impl FnOnce(&std::path::Path) -> String,
+    ) -> Self {
+        let (dir, instance) = crate::world::worker::folders(name);
+        let path = dir.path().to_path_buf();
+        if let Some(forge) = forge {
+            instance.set_var("GIT_CONFIG_GLOBAL", &forge.gitconfig);
+            instance.set_var("GIT_CONFIG_NOSYSTEM", "1");
+        }
+        let folder = vendetta_layers_testing::tempdir().unwrap();
+        let tmux = Tmux(folder.path().join("tmux.sock"), folder);
+        let started = std::process::Command::new("tmux")
+            .arg("-S")
+            .arg(&tmux.0)
+            .args([
+                "-f",
+                "/dev/null",
+                "new-session",
+                "-d",
+                "-s",
+                "Work",
+                "sleep 900",
+            ])
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .envs(FOLDERS.map(|variable| (variable, instance.var_os(variable).unwrap())))
+            .status()
+            .unwrap();
+        assert!(started.success(), "{name}'s tmux server");
+        // Made once it runs, named now.
+        let launcher = path.join("agents/launch-fixture");
+        let config = format!(
+            "{}\n[harnesses.fixture]\ncommand = [{launcher:?}]\n",
+            toml(&path)
+        );
+        let worker = crate::world::worker::Worker::start_in(
+            instance,
+            &path,
+            Some(dir),
+            &config,
+            Some(&tmux.0),
+        )
+        .unwrap();
+        worker.launcher(false);
+        Self(worker, std::sync::OnceLock::new(), Some(tmux))
+    }
+
+    /// Restarted as a process is ([`crate::world::worker::Worker::restart`]),
+    /// on its tmux server still, git reaching its forge still.
+    pub(crate) fn restart(self) -> Self {
+        let Self(worker, owner, tmux) = self;
+        let worker = worker
+            .restart(&["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"])
+            .unwrap();
+        Self(worker, owner, tmux)
+    }
+
+    /// Runs tmux on its server: what it prints.
+    pub(crate) fn tmux(&self, args: &[&str]) -> String {
+        let done = self.2.as_ref().expect("a tmux server").command(args);
+        assert!(
+            done.status.success(),
+            "tmux {args:?}: {}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+        String::from_utf8_lossy(&done.stdout).into_owned()
     }
 
     pub(crate) fn call(&self, method: &str, params: Value) -> Value {
@@ -231,6 +332,95 @@ impl Worker {
         self.call("coordinator_status", json!({}))
     }
 }
+
+/// A forge at `https://git.example.dev/`: bare repositories in a folder of
+/// the test's, which a gitconfig of its own reaches for that URL.
+pub(crate) struct Forge {
+    dir: tempfile::TempDir,
+    pub gitconfig: PathBuf,
+}
+
+impl Forge {
+    pub(crate) fn new() -> Self {
+        let dir = vendetta_layers_testing::tempdir().unwrap();
+        let gitconfig = dir.path().join("gitconfig");
+        std::fs::write(
+            &gitconfig,
+            format!(
+                "[url \"file://{}/forge/\"]\n\tinsteadOf = https://git.example.dev/\n\
+                 [protocol \"file\"]\n\tallow = always\n[user]\n\tname = t\n\temail = t@t\n\
+                 [init]\n\tdefaultBranch = main\n",
+                dir.path().display()
+            ),
+        )
+        .unwrap();
+        Self { dir, gitconfig }
+    }
+
+    /// Runs git in `cwd` with the forge's gitconfig alone.
+    pub(crate) fn git(&self, cwd: &std::path::Path, args: &[&str]) {
+        let mut git = std::process::Command::new("git");
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                git.env_remove(name);
+            }
+        }
+        let done = git
+            .args(args)
+            .current_dir(cwd)
+            .env("GIT_CONFIG_GLOBAL", &self.gitconfig)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(
+            done.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+    }
+
+    /// `https://git.example.dev/{path}.git`, made with `files` in one commit.
+    pub(crate) fn repo(&self, path: &str, files: &[(&str, &str)]) -> String {
+        let seed = self.dir.path().join("seed").join(path);
+        std::fs::create_dir_all(&seed).unwrap();
+        self.git(&seed, &["init", "-q"]);
+        for (name, text) in files {
+            std::fs::write(seed.join(name), text).unwrap();
+            self.git(&seed, &["add", name]);
+        }
+        self.git(&seed, &["commit", "-q", "-m", path]);
+        let bare = self.dir.path().join("forge").join(format!("{path}.git"));
+        std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
+        self.git(
+            self.dir.path(),
+            &[
+                "clone",
+                "-q",
+                "--bare",
+                seed.to_str().unwrap(),
+                bare.to_str().unwrap(),
+            ],
+        );
+        format!("https://git.example.dev/{path}.git")
+    }
+
+    /// A clone of `url` at `into`.
+    pub(crate) fn clone(&self, url: &str, into: &std::path::Path) {
+        self.git(
+            self.dir.path(),
+            &["clone", "-q", url, into.to_str().unwrap()],
+        );
+    }
+}
+
+/// The variables a worker's instance names its folders by.
+const FOLDERS: [&str; 5] = [
+    "HOME",
+    "XDG_STATE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_RUNTIME_DIR",
+    "XDG_DATA_HOME",
+];
 
 /// What a stand-in worker answers on a channel the coordinator opens.
 pub(crate) type Answer = Arc<dyn Fn(&str, Value) -> Result<Value> + Send + Sync>;
