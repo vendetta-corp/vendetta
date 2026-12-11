@@ -1211,23 +1211,43 @@ impl Control {
     /// Each conversation as a manager's brief lists it, from the live agents
     /// and the history; refuses one Vendetta does not know.
     fn listed(&mut self, keys: &[String]) -> Result<Vec<vendetta_agents::agents::teams::Listed>> {
-        let live = self.listed_with_fleet("list_agents", json!({}))?;
-        let history = self.listed_with_fleet("list_history", json!({"limit": 2000}))?;
+        // The live agents and the history of one moment: one scan for both.
+        let (live, history) = self.one_moment(|control| -> Result<_> {
+            Ok((
+                control.listed_with_fleet("list_agents", json!({}))?,
+                control.listed_with_fleet("list_history", json!({"limit": 2000}))?,
+            ))
+        })?;
         if let Some(unknown) = unlisted(keys, &live, &history) {
             bail!("Unknown agent conversation {unknown}");
         }
         Ok(known(keys, &live, &history))
     }
 
+    /// [`Self::check_team_call`] then [`Self::listed`], on one scan.
+    fn checked_listed(
+        &mut self,
+        keys: &[String],
+    ) -> Result<Vec<vendetta_agents::agents::teams::Listed>> {
+        self.one_moment(|control| {
+            control.check_team_call(keys)?;
+            control.listed(keys)
+        })
+    }
+
     /// Each conversation as a manager's brief lists it; `unknown` when
     /// neither the live agents nor the history has it, or they cannot be read.
     fn known(&mut self, keys: &[String]) -> Vec<vendetta_agents::agents::teams::Listed> {
-        let live = self
-            .listed_with_fleet("list_agents", json!({}))
-            .unwrap_or_default();
-        let history = self
-            .listed_with_fleet("list_history", json!({"limit": 2000}))
-            .unwrap_or_default();
+        let (live, history) = self.one_moment(|control| {
+            (
+                control
+                    .listed_with_fleet("list_agents", json!({}))
+                    .unwrap_or_default(),
+                control
+                    .listed_with_fleet("list_history", json!({"limit": 2000}))
+                    .unwrap_or_default(),
+            )
+        });
         known(keys, &live, &history)
     }
 
@@ -1254,14 +1274,17 @@ impl Control {
             "At most {MAX_TEAM_CALL} agents at once"
         );
         let mut seen = HashSet::new();
-        for key in keys {
-            ensure!(seen.insert(key), "An agent is named twice");
-            ensure!(
-                !self.master_conversation(key)?,
-                "The Master leads every agent already; it neither manages a team nor joins one"
-            );
-        }
-        Ok(())
+        // Every key against one scan, not one each.
+        self.one_moment(|control| {
+            for key in keys {
+                ensure!(seen.insert(key), "An agent is named twice");
+                ensure!(
+                    !control.master_conversation(key)?,
+                    "The Master leads every agent already; it neither manages a team nor joins one"
+                );
+            }
+            Ok(())
+        })
     }
 
     /// Sends a manager `text` as a prompt through the usual guards. `None`
@@ -1323,11 +1346,14 @@ impl Control {
             placement != vendetta_protocol::rpc::launch::Placement::Terminal,
             "An agent of a team starts in its project's Agents tab, not a terminal window"
         );
-        self.check_team_call(&[manager.to_owned()])?;
-        if !self.is_coordinator_link() {
-            self.listed(&[manager.to_owned()])?;
+        let manager = [manager.to_owned()];
+        if self.is_coordinator_link() {
+            self.check_team_call(&manager)?;
+        } else {
+            self.checked_listed(&manager)?;
         }
-        Ok(manager.to_owned())
+        let [manager] = manager;
+        Ok(manager)
     }
 
     /// The manager a `create_agent`'s raw `args` starts its agent for: the
@@ -2140,8 +2166,7 @@ impl Control {
         );
         let mut everyone = vec![manager.to_owned()];
         everyone.extend(members.iter().cloned());
-        self.check_team_call(&everyone)?;
-        let listed = self.listed(&everyone)?;
+        let listed = self.checked_listed(&everyone)?;
         let change =
             vendetta_agents::agents::teams::update(|teams| teams.assign(manager, members))?;
         self.joined(manager, listed, &change, caller)
@@ -2390,8 +2415,7 @@ impl Control {
         );
         let mut everyone = vec![agent.to_owned()];
         everyone.extend(managers.iter().cloned());
-        self.check_team_call(&everyone)?;
-        let mut listed = self.listed(&everyone)?;
+        let mut listed = self.checked_listed(&everyone)?;
         let member = listed.remove(0);
         let agent = vec![agent.to_owned()];
         let (added, removed, changes) = vendetta_agents::agents::teams::update(|teams| {
