@@ -131,6 +131,7 @@ struct NewChatScreen: View {
                     .accessibilityIdentifier("new-chat-in-team")
             }
             placeLine
+            placementLines
             if ephemeral {
                 Text("Deletes after \(model.ephemeralAfter) idle")
                     .font(.footnote)
@@ -191,6 +192,11 @@ struct NewChatScreen: View {
         .animation(.quietMotion, value: uploading == nil)
         .onChange(of: provider) { old, new in
             let options = model.launchOptions
+            // A harness the place refuses takes no pick, wherever a menu lets it through.
+            if options?.harnessDenied(new, place: placeName) != nil, options?.harnessDenied(old, place: placeName) == nil {
+                provider = old
+                return
+            }
             pick = pick.kept(from: options?.choices(for: old), to: options?.choices(for: new))
             // Another harness starts on its own default login.
             login = nil
@@ -344,6 +350,26 @@ struct NewChatScreen: View {
         .accessibilityLabel("Project")
         .accessibilityValue(session?.name ?? "None")
         .accessibilityIdentifier("new-chat-project")
+    }
+
+    /// What the place refuses, one muted line each: harnesses, then the chosen one's logins.
+    @ViewBuilder
+    private var placementLines: some View {
+        if let options = model.launchOptions, session.map(inSandbox) != true {
+            let notes = options.placementNotes(provider, place: placeName, name: model.harnessName)
+            if !notes.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(notes, id: \.self) { Text($0) }
+                }
+                .font(.footnote)
+                .foregroundStyle(Quiet.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 4)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("new-chat-placement")
+            }
+        }
     }
 
     /// Where the agent starts, under the project: its place, which opens the

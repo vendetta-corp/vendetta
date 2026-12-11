@@ -118,7 +118,8 @@ the flame that makes the chat [ephemeral](agents.md#ephemeral-chats). The chips 
 Send pick Agent or Manager, the provider, the login it runs on ("Claude · This worker",
 "ChatGPT · Coordinator", "omp's own login"), the model (those of that login), and the
 effort. A provider or login the place's [placement rules](configuration.md) refuse shows
-grayed with the reason; picking another place moves off a refused one. **To Master** sends
+grayed, and a line under the place says why ("Codex can't start here: …"); picking another
+place moves off a refused one. **To Master** sends
 the text to the Master's chat instead. Choosing chats and then **New Manager** opens the
 manager's sheet with them as its team. **New Agent in Team** in a manager's chat menu opens
 it in the manager's project: the agent, or a manager under it, starts in that team, muted,

@@ -69,6 +69,16 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(options.allowedProvider("claude", place: "host"), "claude")
     }
 
+    /// Under the choices, one line per refusal: harnesses, then the chosen one's logins.
+    func testPlacementNotesSayWhatThePlaceRefuses() throws {
+        let options = try XCTUnwrap(LaunchOptions(Self.placed))
+        XCTAssertEqual(
+            options.placementNotes("omp", place: "gpu-box") { $0 },
+            ["claude can't start here: Claude stays off the GPU box",
+             "Claude · This worker can't be used here: Own Claude stays home"])
+        XCTAssertEqual(options.placementNotes("omp", place: "host") { $0 }, [])
+    }
+
     /// The models shown are the picked login's.
     func testModelsFollowTheLogin() throws {
         let options = try XCTUnwrap(LaunchOptions(Self.placed))

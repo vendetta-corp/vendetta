@@ -613,6 +613,11 @@ struct NewAgentSheet: View {
             }
             .onChange(of: provider) { old, new in
                 let options = model.launchOptions
+                // A harness the place refuses takes no pick, wherever a menu lets it through.
+                if options?.harnessDenied(new, place: placeName) != nil, options?.harnessDenied(old, place: placeName) == nil {
+                    provider = old
+                    return
+                }
                 pick = pick.kept(from: options?.choices(for: old), to: options?.choices(for: new))
                 teamPick = teamPick.kept(from: options?.choices(for: old), to: options?.choices(for: new))
                 // Another harness starts on its own default login.
@@ -826,6 +831,20 @@ struct NewAgentSheet: View {
                 LoginChoice(row: loginRow, picked: $login) { value, items in
                     LaunchChoice(title: "Login", value: value, id: "new-agent-login") { items }
                 }
+            }
+        }
+        if let options, !inSandbox, chosenSession.map({ inSandbox($0) }) != true {
+            let notes = options.placementNotes(provider, place: placeName, name: model.harnessName)
+            if !notes.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(notes, id: \.self) { Text($0) }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 4)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("new-agent-placement")
             }
         }
         if let choices = options?.choices(for: provider, on: pickedLogin) {
@@ -1126,9 +1145,9 @@ struct LoginChoice<Menu: View>: View {
     var body: some View {
         let current = row.login(picked)
         menu(current?.label ?? "None allowed here", AnyView(
-            Picker("Login", selection: Binding(get: { current?.id }, set: { picked = $0 })) {
+            Picker("Login", selection: Binding(get: { current?.id ?? "" }, set: { picked = $0 })) {
                 ForEach(row.logins) { login in
-                    MenuItemText(title: login.label, detail: login.reason).tag(Optional(login.id)).disabled(login.denied)
+                    MenuItemText(title: login.label, detail: login.reason).tag(login.id).disabled(login.denied)
                 }
             }))
     }

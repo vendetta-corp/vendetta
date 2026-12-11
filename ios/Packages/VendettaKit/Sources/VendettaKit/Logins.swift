@@ -89,6 +89,21 @@ extension LaunchOptions {
         return LoginRow(logins: logins, preselected: selected)
     }
 
+    /// What the place refuses, one line each, shown under the new agent's
+    /// choices: "Codex can't start here: Codex stays off the GPU box", then
+    /// for harness `provider`, "Claude · This worker can't be used here: …".
+    /// `name` names a harness.
+    public func placementNotes(_ provider: String, place: String?, name: (String) -> String) -> [String] {
+        let harnesses = providers.compactMap { choices in
+            harnessDenied(choices.provider, place: place).map { "\(name(choices.provider)) can't start here: \($0)" }
+        }
+        guard harnessDenied(provider, place: place) == nil else { return harnesses }
+        let logins = loginRow(provider, place: place).logins.compactMap { login in
+            login.reason.map { "\(login.label) can't be used here: \($0)" }
+        }
+        return harnesses + logins
+    }
+
     /// Harness `provider`'s choices with only the models `login` runs; all
     /// of them with none.
     public func choices(for provider: String, on login: LaunchLogin?) -> LaunchChoices? {
