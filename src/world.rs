@@ -29,6 +29,7 @@ mod sandbox_agents;
 mod sandbox_project_file;
 mod sandbox_recreate;
 mod sandbox_schedules;
+mod sandbox_stopped;
 mod secrets;
 mod team_create;
 mod team_relay;
@@ -994,6 +995,24 @@ fn answer_calls(dir: &Path, pid: u32) {
                                 .find(|agent| agent["conversation_key"] == key.as_str())
                         {
                             params["id"] = found["id"].clone();
+                        } else if let Some(key) = params["id"]
+                            .as_str()
+                            .filter(|id| id.starts_with("vendetta:"))
+                            .map(str::to_owned)
+                            && asked["method"]
+                                .as_str()
+                                .is_some_and(|method| method.contains("history"))
+                        {
+                            // A history method's: its exited entry, as listed here.
+                            let history = client.call("list_history", json!({}))?;
+                            if let Some(found) = history["entries"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .find(|entry| entry["conversation_key"] == key.as_str())
+                            {
+                                params["id"] = found["id"].clone();
+                            }
                         }
                         client.call(asked["method"].as_str().unwrap(), params)
                     });
