@@ -53,6 +53,9 @@ pub(crate) struct Ledger {
     path: Option<PathBuf>,
     requests: Mutex<Vec<Request>>,
     ended: Condvar,
+    /// How many asks wait on a running one: a test waits for one to.
+    #[cfg(test)]
+    waiting: std::sync::atomic::AtomicUsize,
 }
 
 /// What a command asked under a request ID does now.
@@ -156,6 +159,8 @@ impl Ledger {
             path,
             requests: Mutex::new(requests),
             ended: Condvar::new(),
+            #[cfg(test)]
+            waiting: Default::default(),
         };
         ledger.save(&ledger.lock(), true)?;
         Ok(ledger)
@@ -207,6 +212,9 @@ impl Ledger {
                             "{method} under request_id {id} is still running; ask again under the same ID for its result"
                         ))));
                     }
+                    #[cfg(test)]
+                    self.waiting
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     requests = self
                         .ended
                         .wait_timeout(requests, left)
@@ -356,7 +364,12 @@ mod tests {
             let ledger = ledger.clone();
             vendetta_instance::spawn(move || answer(&ledger, "a").unwrap())
         };
-        std::thread::sleep(Duration::from_millis(100));
+        // Once the ask waits, the finish below ends its wait.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while ledger.waiting.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            assert!(std::time::Instant::now() < deadline, "the ask never waited");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         ticket.finish(&Ok(json!({"interrupt_sent":true})));
         assert_eq!(waiter.join().unwrap(), json!({"interrupt_sent":true}));
     }

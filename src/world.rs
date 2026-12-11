@@ -826,6 +826,7 @@ pub(crate) fn agent_main() {
     // The owner at a terminal of their own: it only calls, never reports.
     if vendetta_instance::var_os(AGENT_OWNER).is_some() {
         answer_calls(&dir, pid);
+        // sleep-ok: a stand-in process that stays alive until its test ends it.
         std::thread::sleep(std::time::Duration::from_secs(600));
         std::process::exit(0);
     }
@@ -898,6 +899,7 @@ pub(crate) fn agent_main() {
         while std::time::Instant::now() < deadline
             && !std::fs::read_to_string(&store).is_ok_and(|text| text.contains(&mine))
         {
+            // sleep-ok: polls the store each step (the loop's condition spans lines).
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         std::process::exit(1);
@@ -909,6 +911,7 @@ pub(crate) fn agent_main() {
         .and_then(|text| text.trim().parse().ok())
         .unwrap_or(60);
     vendetta_instance::spawn(move || {
+        // sleep-ok: a stand-in agent's lifetime, what the test names.
         std::thread::sleep(std::time::Duration::from_secs(lifetime));
         std::process::exit(0);
     });

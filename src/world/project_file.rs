@@ -222,6 +222,7 @@ impl Shop {
     /// both begin that long after now: past the restart pacing.
     pub(super) fn passes(&self, backoff: Option<std::time::Duration>) {
         if let Some(backoff) = backoff {
+            // sleep-ok: past the restart pacing, so a restart a pass makes is not held back.
             std::thread::sleep(backoff);
         }
         use sha2::Digest;
