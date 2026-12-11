@@ -296,6 +296,11 @@ impl Boxes {
                 vendetta_instance::Builder::new()
                     .name(format!("scheduler {name}"))
                     .spawn(move || {
+                        // A scheduler slow to start, as one starved under load is.
+                        std::thread::sleep(vendetta_protocol::deadline(
+                            "WORLD_SCHEDULER_START",
+                            std::time::Duration::ZERO,
+                        ));
                         crate::configure(None)?;
                         vendetta_scheduler::serve(
                             &vendetta_projects::scheduling::Worker,
@@ -939,6 +944,27 @@ mod tests {
         .unwrap();
         host.wait_state("box", "running");
         assert!(!Arc::ptr_eq(&inside, &host.inside("box")));
+    }
+
+    /// A sandbox stopped while its scheduler still starts stops, and that
+    /// scheduler with it, instead of its stop waiting on it forever (#498).
+    #[test]
+    fn a_sandbox_stops_while_its_scheduler_still_starts() {
+        let host = Host::start_with(
+            "host",
+            &["box"],
+            "",
+            &[("VENDETTA_TEST_WORLD_SCHEDULER_START_MS", "3000")],
+        );
+        host.create("box");
+        let started = std::time::Instant::now();
+        host.sandbox(vendetta_people::people::sandboxes::cli::Command::Stop {
+            name: "box".into(),
+            person: None,
+        })
+        .unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
+        host.wait_state("box", "stopped");
     }
 }
 
