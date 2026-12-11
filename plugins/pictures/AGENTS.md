@@ -10,11 +10,14 @@ The `vendetta-pictures` plugin (`draws_pictures`) and the worker's store of what
   Its reference is `styleB` in `docs/dev/plans/avatars-styles.html`; `style/tests.rs` holds
   that generator's values for sample keys, so change both together.
   `examples/samples.rs` draws keys into a folder to compare by eye and times a draw.
-- `src/main.rs`: asks `picture_targets` at start and after `agents`/`history` events, at
-  most every 3 s, draws at most 32 a pass, and reports each with `picture_report`.
+- `src/main.rs`: asks `picture_targets` (with `since`, its last `generation`) at start and
+  after `agents`/`history` events, at most every 3 s; draws at most 32 a pass, within 60 s,
+  and reports them in one `picture_report`, which sends one `agents`/`history` pair.
 - `agents::pictures` (crates/agents): the worker's side: PNGs by content in
   `$STATE/pictures/`, `pictures.json` (conversation → id and style), `targets`, `report`,
-  `read`, and `forget`, which `deletion::forget` calls. `Control::call_inner` marks
+  `read`, and `forget`, which `deletion::forget` calls. `mark` records the conversations
+  listings show and moves `generation` on a new one; `targets` reads those and the index,
+  listing nothing (once, before any listing). `Control::call_inner` marks
   `list_agents` and `list_history` entries with `picture` while the role's holder is enabled;
   `configure` sends `agents` and `history` when a reload turns it on or off.
 - The app plugin shows a picture as a topic's and a `history` entry's `avatar` (`generated: true`)

@@ -1983,12 +1983,13 @@ change that turns its holder on or off sends `agents` and `history`, so clients 
 
 | Method | Callers | Result |
 |---|---|---|
-| `picture_targets {style}` | the plugin that draws pictures | `{targets: [{conversation_key, project, index}]}`: each conversation, live or in the history, with no picture at `style` (1 to 64 of `a-z`, `0-9`, `-`, `.`); never the Master's or another person's. Another worker's are drawn here too, the same bytes, since their own pictures are theirs: listings drop another worker's `picture` and carry this worker's. `project` is its project's id, else its name, empty for none; `index` its place among the project's conversations, those drawn at `style` first, then these targets in key order, so colours can spread within a project. |
-| `picture_report {conversation_key, style, png}` | the plugin that draws pictures | Keeps `png` (base64, a square PNG of at most 64 KiB) as the conversation's picture at `style`, replacing any other, and publishes `agents`. `{id}`, `gen-` and the SHA-256 of its bytes in hex. Refused for a conversation the last `picture_targets` did not list. |
+| `picture_targets {style, since?}` | the plugin that draws pictures | `{targets: [{conversation_key, project, index}], generation, unchanged?}`: each conversation listings showed, live or in the history, with no picture at `style` (1 to 64 of `a-z`, `0-9`, `-`, `.`); never the Master's or another person's. Another worker's are drawn here too, the same bytes, since their own pictures are theirs: listings drop another worker's `picture` and carry this worker's. `project` is its project's id, else its name, empty for none; `index` its place among the project's conversations, those drawn at `style` first, then these targets in key order, so colours can spread within a project. `generation` moves when a listing shows a conversation not seen before; with `since` the last answer's, while it has not moved, the answer is `{targets: [], generation, unchanged: true}`, and nothing is listed. |
+| `picture_report {style, pictures: [{conversation_key, png}]}` | the plugin that draws pictures | Keeps each `png` (base64, a square PNG of at most 64 KiB), at most 64 a call, as its conversation's picture at `style`, replacing any other, and publishes `agents` and `history` once when any changed. `{pictures: [{conversation_key, id?, error?}]}` in order: `id` is `gen-` and the SHA-256 of its bytes in hex; `error` says why one was refused, as for a conversation the last `picture_targets` did not list. |
 | `picture_read {id}` | supervised plugins | `{png}`, base64, or refused `not_found`. |
 
 A picture goes when its conversation is deleted. The plugin asks for targets when it starts
-and on `agents` and `history` events, and draws only what they list.
+and on `agents` and `history` events, at most every 3 s and with `since`, draws only what they
+list, and reports a pass's pictures in one call.
 
 ## Shared skills and MCP tools
 

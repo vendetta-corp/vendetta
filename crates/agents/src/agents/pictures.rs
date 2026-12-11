@@ -3,7 +3,8 @@
 //! its content (`gen-SHA256.png`), and `$STATE/pictures.json`, which
 //! conversation has which, at which style. Listings carry a conversation's
 //! `picture` only while an enabled plugin holds the role; a picture goes with
-//! its conversation's deletion.
+//! its conversation's deletion. The conversations to draw are those listings
+//! showed ([`mark`] records them), so asking for targets lists nothing.
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -21,7 +22,8 @@ use std::{
 pub const MAX_BYTES: usize = 64 * 1024;
 /// A style name's most bytes.
 const STYLE: usize = 64;
-/// The most conversations the store holds pictures for.
+/// The most conversations the store holds pictures for, and listings' it
+/// remembers.
 const LIMIT: usize = 16384;
 const INDEX: &str = "pictures.json";
 const FOLDER: &str = "pictures";
@@ -44,6 +46,21 @@ vendetta_instance::instance_local! {
 vendetta_instance::instance_local! {
     /// The conversations [`targets`] last listed: a report names one of them.
     static OFFERED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+}
+
+/// The conversations listings showed, by key, with their projects: what
+/// [`targets`] draws from. Its generation moves when one is new.
+#[derive(Default)]
+struct Seen {
+    conversations: BTreeMap<String, String>,
+    generation: u64,
+}
+
+vendetta_instance::instance_local! {
+    static SEEN: Mutex<Seen> = Mutex::new(Seen {
+        conversations: BTreeMap::new(),
+        generation: 0,
+    });
 }
 
 vendetta_instance::instance_local! {
@@ -149,39 +166,60 @@ fn check_png(png: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// The conversations of `listed` (`list_agents` agents and `list_history`
-/// entries, with `conversation_key`, `project_id` or `project`, and
-/// `master`) without a picture at `style`, each with its project and its
-/// place among the project's conversations: those drawn at `style` first,
-/// then these in key order. The Master's, and another worker's or person's,
-/// are never targets.
-pub fn targets(style: &str, listed: &[&Value]) -> Result<Vec<Target>> {
+/// A listed conversation's key and project, unless it is never drawn here:
+/// the Master's, or another person's. Another worker's is drawn here too,
+/// the same bytes as there, so this worker's apps fetch it from this one.
+fn drawable(entry: &Value) -> Option<(&str, &str)> {
+    let key = entry["conversation_key"]
+        .as_str()
+        .filter(|key| !key.is_empty())?;
+    if entry["master"] == true || !entry["shared"].is_null() {
+        return None;
+    }
+    let project = [&entry["project_id"], &entry["project"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .find(|project| !project.is_empty())
+        .unwrap_or_default();
+    Some((key, project))
+}
+
+/// Remembers the drawable conversations `entries` list.
+fn record(entries: &[Value]) {
+    let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut new = false;
+    for (key, project) in entries.iter().filter_map(drawable) {
+        if seen.conversations.contains_key(key) || seen.conversations.len() >= LIMIT {
+            continue;
+        }
+        seen.conversations
+            .insert(key.to_owned(), project.to_owned());
+        new = true;
+    }
+    if new {
+        seen.generation += 1;
+    }
+}
+
+/// The generation of the conversations listings showed: 0 until one did.
+pub fn generation() -> u64 {
+    SEEN.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .generation
+}
+
+/// The conversations listings showed without a picture at `style`, each with
+/// its project and its place among the project's conversations: those drawn
+/// at `style` first, then these in key order; and the generation they are of.
+pub fn targets(style: &str) -> Result<(Vec<Target>, u64)> {
     ensure!(
         valid_style(style),
         "a style is 1 to {STYLE} of a-z, 0-9, - and ."
     );
-    let mut projects: BTreeMap<String, String> = BTreeMap::new();
-    for entry in listed {
-        let Some(key) = entry["conversation_key"]
-            .as_str()
-            .filter(|key| !key.is_empty())
-        else {
-            continue;
-        };
-        // Another worker's conversations are drawn here too, the same bytes as
-        // there: this worker's apps fetch them from it.
-        if entry["master"] == true || !entry["shared"].is_null() {
-            continue;
-        }
-        let project = [&entry["project_id"], &entry["project"]]
-            .into_iter()
-            .filter_map(Value::as_str)
-            .find(|project| !project.is_empty())
-            .unwrap_or_default();
-        projects
-            .entry(key.to_owned())
-            .or_insert_with(|| project.to_owned());
-    }
+    let (projects, generation) = {
+        let seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        (seen.conversations.clone(), seen.generation)
+    };
     with_index(|_, index| {
         let mut drawn: HashMap<&str, u32> = HashMap::new();
         for (key, project) in &projects {
@@ -208,7 +246,7 @@ pub fn targets(style: &str, listed: &[&Value]) -> Result<Vec<Target>> {
             .iter()
             .map(|target| target.conversation_key.clone())
             .collect();
-        Ok(targets)
+        Ok((targets, generation))
     })
 }
 
@@ -291,6 +329,10 @@ pub fn forget(gone: &[String]) -> bool {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     offered.retain(|key| !gone.contains(key));
     drop(offered);
+    SEEN.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .conversations
+        .retain(|key, _| !gone.contains(key));
     with_index(|root, index| {
         let removed: Vec<Drawn> = gone.iter().filter_map(|key| index.remove(key)).collect();
         if removed.is_empty() {
@@ -308,12 +350,13 @@ pub fn forget(gone: &[String]) -> bool {
     })
 }
 
-/// Adds `picture` to each listed conversation that has one, while an
-/// enabled plugin draws them.
+/// Remembers the conversations `entries` list, for [`targets`], and adds
+/// `picture` to each that has one, while an enabled plugin draws them.
 pub fn mark(entries: &mut [Value]) {
     if !drawing() {
         return;
     }
+    record(entries);
     let _ = with_index(|_, index| {
         if index.is_empty() {
             return Ok(());
@@ -365,8 +408,15 @@ mod tests {
             json!({"conversation_key": "m", "project_id": "p", "master": true}),
             json!({"conversation_key": "w", "project_id": "p", "worker": {"name": "x"}}),
         ];
-        let refs: Vec<&Value> = listed.iter().collect();
-        let all = targets("v1", &refs).unwrap();
+        assert_eq!(generation(), 0, "no listing yet");
+        mark(&mut listed.to_vec());
+        let generation_one = generation();
+        assert!(generation_one > 0);
+        // A listing of nothing new leaves the generation.
+        mark(&mut listed[..2].to_vec());
+        assert_eq!(generation(), generation_one);
+        let (all, at) = targets("v1").unwrap();
+        assert_eq!(at, generation_one);
         let shown: Vec<(&str, &str, u32)> = all
             .iter()
             .map(|t| (t.conversation_key.as_str(), t.project.as_str(), t.index))
@@ -386,12 +436,12 @@ mod tests {
         // Another conversation with the same bytes shares the file.
         assert_eq!(report("b", "v1", &png(256, 1)).unwrap().0, id);
         assert_eq!(read(&id).unwrap(), png(256, 1));
-        let left = targets("v1", &refs).unwrap();
+        let (left, _) = targets("v1").unwrap();
         assert_eq!(left.len(), 2);
         assert_eq!((left[0].conversation_key.as_str(), left[0].index), ("c", 0));
         // A new style draws every one again, past those drawn at it.
-        assert_eq!(targets("v2", &refs).unwrap().len(), 4);
-        targets("v1", &refs).unwrap();
+        assert_eq!(targets("v2").unwrap().0.len(), 4);
+        targets("v1").unwrap();
         let (theirs, _) = report("w", "v1", &png(256, 2)).unwrap();
 
         let mut entries = listed.to_vec();
@@ -410,6 +460,15 @@ mod tests {
         assert!(forget(&["b".into()]));
         assert!(read(&id).is_err());
         assert!(!forget(&["b".into()]));
+        let (left, _) = targets("v1").unwrap();
+        assert!(
+            left.iter().all(|t| t.conversation_key != "b"),
+            "a deleted one is no target"
+        );
+        // A new conversation moves the generation.
+        set_drawing(true);
+        mark(&mut [json!({"conversation_key": "d", "project_id": "p"})]);
+        assert!(generation() > generation_one);
     }
 
     #[test]
@@ -446,8 +505,9 @@ mod tests {
     }
 
     fn only_a_small_square_png() {
-        let listed = json!({"conversation_key": "a"});
-        targets("v1", &[&listed]).unwrap();
+        set_drawing(true);
+        mark(&mut [json!({"conversation_key": "a"})]);
+        targets("v1").unwrap();
         assert!(report("unlisted", "v1", &png(256, 0)).is_err());
         assert!(report("a", "v1", &png(256, 0)[..20]).is_err());
         assert!(report("a", "v1", b"GIF89a not a png at all, long enough").is_err());

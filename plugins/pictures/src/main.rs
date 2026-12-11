@@ -1,8 +1,9 @@
 //! The `pictures` plugin (`draws_pictures`, docs/protocol.md "Pictures"):
 //! when it starts and after agents or the history change, it asks the worker
 //! which conversations have no picture in its [`style::STYLE`], draws each
-//! ([`style::render`]), and reports it. It keeps nothing of its own and runs
-//! no timer: an unchanged listing costs one call at most every few seconds.
+//! ([`style::render`]), and reports them together. It keeps nothing of its own
+//! and runs no timer: while no new conversation was listed, the worker answers
+//! `unchanged` from a number, listing nothing.
 use anyhow::{Context, Result};
 use base64::Engine as _;
 use serde::Deserialize;
@@ -10,7 +11,7 @@ use serde_json::json;
 use std::time::{Duration, Instant};
 use vendetta_protocol::{
     Client, Heartbeat, Topic,
-    rpc::ui::{PictureReport, PictureTargets},
+    rpc::ui::{PictureDrawn, PictureReport, PictureTargets},
 };
 use vendetta_ui_common::plugin::plugin_table;
 
@@ -19,8 +20,7 @@ mod style;
 /// The shortest time between two asks: a running agent's listing changes
 /// every few seconds.
 const SETTLE: Duration = Duration::from_secs(3);
-/// The most pictures one pass draws, so the heartbeat stays fresh; the rest
-/// come on the next.
+/// The most pictures one pass draws and reports; the rest come on the next.
 const BATCH: usize = 32;
 const CALL_TIME: Duration = Duration::from_secs(30);
 
@@ -39,33 +39,59 @@ fn main() {
     vendetta_protocol::run_main("vendetta-pictures", run);
 }
 
+/// What the plugin knows between passes: the worker's generation of the
+/// last answer it drew from, and whether that answer had more than a pass drew.
+#[derive(Default)]
+struct Asked {
+    generation: Option<u64>,
+    more: bool,
+}
+
 /// Draws and reports up to [`BATCH`] pictures; whether any are left.
-fn pass(client: &Client) -> Result<bool> {
-    let targets = client
-        .request_timeout(
-            &PictureTargets {
-                style: style::STYLE.to_owned(),
-            },
-            CALL_TIME,
-        )?
-        .targets;
-    for target in targets.iter().take(BATCH) {
+fn pass(client: &Client, asked: &mut Asked) -> Result<bool> {
+    let answer = client.request_timeout(
+        &PictureTargets {
+            style: style::STYLE.to_owned(),
+            since: if asked.more { None } else { asked.generation },
+        },
+        CALL_TIME,
+    )?;
+    if answer.unchanged {
+        return Ok(false);
+    }
+    asked.generation = Some(answer.generation);
+    let mut pictures = Vec::new();
+    for target in answer.targets.iter().take(BATCH) {
         let slot = style::Slot {
             project: &target.project,
             index: target.index,
         };
         let png = style::render(&target.conversation_key, slot)?;
-        let report = PictureReport {
+        pictures.push(PictureDrawn {
             conversation_key: target.conversation_key.clone(),
-            style: style::STYLE.to_owned(),
             png: base64::engine::general_purpose::STANDARD.encode(png),
-        };
-        // A conversation deleted since it was listed is refused: skip it.
-        if let Err(error) = client.request_timeout(&report, CALL_TIME) {
-            eprintln!("pictures: {}: {error:#}", target.conversation_key);
+        });
+    }
+    let drawn = pictures.len();
+    if drawn > 0 {
+        let kept = client.request_timeout(
+            &PictureReport {
+                style: style::STYLE.to_owned(),
+                pictures,
+            },
+            CALL_TIME,
+        )?;
+        // A conversation deleted since it was listed is refused: it is no target next time.
+        for refused in kept.pictures.iter().filter(|kept| kept.id.is_none()) {
+            eprintln!(
+                "pictures: {}: {}",
+                refused.conversation_key,
+                refused.error.as_deref().unwrap_or("refused")
+            );
         }
     }
-    Ok(targets.len() > BATCH)
+    asked.more = answer.targets.len() > drawn;
+    Ok(asked.more)
 }
 
 fn run() -> Result<()> {
@@ -79,18 +105,19 @@ fn run() -> Result<()> {
     config.settings.context("Configure [plugins.pictures]")?;
     let client = Client::from_env("pictures")?;
     client.subscribe(&[Topic::Agents, Topic::History, Topic::Resync])?;
-    let mut dirty = pass(&client)?;
+    let mut asked = Asked::default();
+    let mut dirty = pass(&client, &mut asked)?;
     client.call("report_health", json!({"state": "running"}))?;
     let heartbeat = Heartbeat::new("pictures", Duration::from_secs(120));
-    let mut asked = Instant::now();
+    let mut last = Instant::now();
     while heartbeat.running(&client)? {
         if client.next_event(Duration::from_millis(500))?.is_some() {
             client.drain_events()?;
             dirty = true;
         }
-        if dirty && asked.elapsed() >= SETTLE {
-            asked = Instant::now();
-            dirty = pass(&client)?;
+        if dirty && last.elapsed() >= SETTLE {
+            last = Instant::now();
+            dirty = pass(&client, &mut asked)?;
         }
     }
     Ok(())

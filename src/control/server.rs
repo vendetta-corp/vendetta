@@ -1782,44 +1782,80 @@ fn serve_connection(
                 "picture_targets" => (|| -> Result<Value> {
                     pictures_role(&peer, "picture_targets")?;
                     let args: vendetta_protocol::rpc::ui::PictureTargets =
-                        serde_json::from_value(params).context("picture_targets takes {style}")?;
-                    let agents = control.call_local("list_agents", json!({}))?;
-                    let history = control.call_local("list_history", json!({}))?;
-                    let listed: Vec<&Value> = [&agents["agents"], &history["entries"]]
-                        .into_iter()
-                        .filter_map(Value::as_array)
-                        .flatten()
-                        .collect();
+                        serde_json::from_value(params)
+                            .context("picture_targets takes {style, since?}")?;
+                    use vendetta_agents::agents::pictures;
+                    // Targets come from what listings showed; until one did, list once.
+                    if pictures::generation() == 0 {
+                        control.call("list_agents", json!({}))?;
+                        control.call("list_history", json!({}))?;
+                    }
+                    let generation = pictures::generation();
+                    if args.since == Some(generation) {
+                        return Ok(serde_json::to_value(
+                            vendetta_protocol::rpc::ui::PictureTargetList {
+                                targets: Vec::new(),
+                                generation,
+                                unchanged: true,
+                            },
+                        )?);
+                    }
+                    let (targets, generation) = pictures::targets(&args.style)?;
                     Ok(serde_json::to_value(
                         vendetta_protocol::rpc::ui::PictureTargetList {
-                            targets: vendetta_agents::agents::pictures::targets(
-                                &args.style,
-                                &listed,
-                            )?,
+                            targets,
+                            generation,
+                            unchanged: false,
                         },
                     )?)
                 })(),
+                // A pass's pictures at once: one `agents` and `history` for all of them.
                 "picture_report" => (|| -> Result<Value> {
                     pictures_role(&peer, "picture_report")?;
                     let args: vendetta_protocol::rpc::ui::PictureReport =
                         serde_json::from_value(params)
-                            .context("picture_report takes {conversation_key, style, png}")?;
+                            .context("picture_report takes {style, pictures}")?;
+                    ensure!(
+                        args.pictures.len() <= 64,
+                        "picture_report takes at most 64 pictures"
+                    );
                     use base64::Engine as _;
-                    let png = base64::engine::general_purpose::STANDARD
-                        .decode(&args.png)
-                        .context("png is base64")?;
-                    let (id, changed) = vendetta_agents::agents::pictures::report(
-                        &args.conversation_key,
-                        &args.style,
-                        &png,
-                    )?;
+                    let mut changed = false;
+                    let pictures = args
+                        .pictures
+                        .iter()
+                        .map(|drawn| {
+                            let kept = base64::engine::general_purpose::STANDARD
+                                .decode(&drawn.png)
+                                .context("png is base64")
+                                .and_then(|png| {
+                                    vendetta_agents::agents::pictures::report(
+                                        &drawn.conversation_key,
+                                        &args.style,
+                                        &png,
+                                    )
+                                });
+                            let (id, error) = match kept {
+                                Ok((id, new)) => {
+                                    changed |= new;
+                                    (Some(id), None)
+                                }
+                                Err(error) => (None, Some(format!("{error:#}"))),
+                            };
+                            vendetta_protocol::rpc::ui::PictureKept {
+                                conversation_key: drawn.conversation_key.clone(),
+                                id,
+                                error,
+                            }
+                        })
+                        .collect();
                     if changed && vendetta_agents::agents::pictures::drawing() {
                         let mut hub = hub.lock().unwrap();
                         hub.publish(&Event::Agents);
                         hub.publish(&Event::History);
                     }
                     Ok(serde_json::to_value(
-                        vendetta_protocol::rpc::ui::PictureId { id },
+                        vendetta_protocol::rpc::ui::PicturesKept { pictures },
                     )?)
                 })(),
                 "picture_read" => (|| -> Result<Value> {
