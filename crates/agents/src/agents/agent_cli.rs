@@ -1138,44 +1138,53 @@ fn run(client: &Client, command: Command) -> Result<Value> {
     Ok(value)
 }
 
-/// `options`' `placement` in words, one line each, under `denied`:
-/// "mac: claude may not run: Claude stays off the Mac".
+/// `options`' `placement` in words, one line each: what rules deny under
+/// `denied` ("mac: claude can't start here: Claude stays off the Mac"), the
+/// login a start naming none moves to under `placement_notes`.
 fn with_denials(value: &mut Value) {
     let Some(places) = value["placement"].as_object() else {
         return;
     };
-    let source = |source: &Value| match source.as_str() {
-        Some("coordinator") => "coordinator",
-        _ => "own",
+    // "its own login", "its coordinator Claude login", as the apps say it.
+    let login_words = |login: &Value| {
+        let provider = login["provider"].as_str().unwrap_or_default();
+        if provider == "native" {
+            return "its own login".to_owned();
+        }
+        let source = match login["source"].as_str() {
+            Some("coordinator") => "coordinator",
+            _ => "own",
+        };
+        let label = vendetta_protocol::LoginProvider::parse(provider)
+            .map_or(provider, |provider| provider.label());
+        format!("its {source} {label} login")
     };
-    let mut lines = Vec::new();
+    let (mut denied, mut notes) = (Vec::new(), Vec::new());
     for (place, harnesses) in places {
         for (harness, verdict) in harnesses.as_object().into_iter().flatten() {
             if let Some(reason) = verdict["reason"].as_str() {
-                lines.push(format!("{place}: {harness} may not run: {reason}"));
+                denied.push(format!("{place}: {harness} can't start here: {reason}"));
             }
             for login in verdict["logins"].as_array().into_iter().flatten() {
-                lines.push(format!(
-                    "{place}: {harness} may not start on {} from its {} source: {}",
-                    login["provider"].as_str().unwrap_or_default(),
-                    source(&login["source"]),
+                denied.push(format!(
+                    "{place}: {harness} can't use {} here: {}",
+                    login_words(login),
                     login["reason"].as_str().unwrap_or_default()
                 ));
             }
-            if let Some(login) = verdict["default_login"].as_object() {
-                lines.push(format!(
-                    "{place}: {harness} starts on {} from its {} source when none is named",
-                    login
-                        .get("provider")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default(),
-                    source(login.get("source").unwrap_or(&Value::Null))
+            if verdict["default_login"].is_object() {
+                notes.push(format!(
+                    "{place}: {harness} starts on {} when none is named",
+                    login_words(&verdict["default_login"])
                 ));
             }
         }
     }
-    if !lines.is_empty() {
-        value["denied"] = json!(lines);
+    if !denied.is_empty() {
+        value["denied"] = json!(denied);
+    }
+    if !notes.is_empty() {
+        value["placement_notes"] = json!(notes);
     }
 }
 
@@ -1699,15 +1708,22 @@ mod tests {
         let mut options = serde_json::json!({"placement": {"mac": {
             "claude": {"reason": "Claude stays off the Mac"},
             "omp": {"logins": [{"provider": "claude", "source": "own", "reason": "shared"}],
-                    "default_login": {"provider": "claude", "source": "coordinator"}}
+                    "default_login": {"provider": "claude", "source": "coordinator"}},
+            "opencode": {"logins": [{"provider": "native", "source": "own", "reason": "no"}]}
         }}});
         super::with_denials(&mut options);
         assert_eq!(
             options["denied"],
             serde_json::json!([
-                "mac: claude may not run: Claude stays off the Mac",
-                "mac: omp may not start on claude from its own source: shared",
-                "mac: omp starts on claude from its coordinator source when none is named"
+                "mac: claude can't start here: Claude stays off the Mac",
+                "mac: omp can't use its own Claude login here: shared",
+                "mac: opencode can't use its own login here: no"
+            ])
+        );
+        assert_eq!(
+            options["placement_notes"],
+            serde_json::json!([
+                "mac: omp starts on its coordinator Claude login when none is named"
             ])
         );
         let mut none = serde_json::json!({"providers": []});
