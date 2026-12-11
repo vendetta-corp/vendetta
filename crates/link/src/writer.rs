@@ -97,7 +97,8 @@ impl Writer {
 }
 
 /// When to link again after a link failed: at once first, then waits that
-/// double from [`BACKOFF_FIRST`] up to [`BACKOFF_MOST`].
+/// double from [`BACKOFF_FIRST`] up to [`BACKOFF_MOST`], both in a test's
+/// scaled time ([`vendetta_instance::time_scale`]).
 #[derive(Clone, Debug)]
 pub struct Backoff {
     at: Instant,
@@ -108,9 +109,19 @@ impl Default for Backoff {
     fn default() -> Self {
         Self {
             at: Instant::now(),
-            wait: BACKOFF_FIRST,
+            wait: scaled(BACKOFF_FIRST),
         }
     }
+}
+
+/// `real` in the instance's time: shorter only in a test that scales it.
+fn scaled(real: Duration) -> Duration {
+    let scale = vendetta_instance::time_scale();
+    if scale >= 1.0 {
+        return real;
+    }
+    real.mul_f64(scale.max(0.0))
+        .max(Duration::from_millis(20).min(real))
 }
 
 impl Backoff {
@@ -120,14 +131,14 @@ impl Backoff {
 
     pub fn failed(&mut self) {
         self.at = Instant::now() + self.wait;
-        self.wait = (self.wait * 2).min(BACKOFF_MOST);
+        self.wait = (self.wait * 2).min(scaled(BACKOFF_MOST));
     }
 
     /// A failure retrying soon cannot mend, such as a peer of another
     /// protocol: the longest wait, at once.
     pub fn hold(&mut self) {
-        self.at = Instant::now() + BACKOFF_MOST;
-        self.wait = BACKOFF_MOST;
+        self.at = Instant::now() + scaled(BACKOFF_MOST);
+        self.wait = scaled(BACKOFF_MOST);
     }
 
     /// Linked, or asked to link now: the next failure waits the least again.

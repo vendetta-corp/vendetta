@@ -23,8 +23,8 @@ fn a_frozen_paused_or_ended_reporter_never_stalls_the_host_and_its_link_comes_ba
         &[NAME],
         "",
         &[
-            ("VENDETTA_TEST_LINK_REFRESH_MS", "300"),
-            ("VENDETTA_TEST_LINK_SILENCE_MS", "1500"),
+            ("VENDETTA_TEST_LINK_REFRESH_MS", "200"),
+            ("VENDETTA_TEST_LINK_SILENCE_MS", "1000"),
         ],
     );
     host.create(NAME);
