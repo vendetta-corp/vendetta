@@ -38,7 +38,7 @@ const BEAT: Duration = Duration::from_secs(2);
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
 const COMMAND_TIME: Duration = Duration::from_secs(2);
 /// A slash command run while idle: Claude may take a while over one, and the
-/// Mod looks for a dialog it opened meanwhile. `VENDETTA_TEST_CLAUDE_SLASH_MS` in a test.
+/// Mod looks for a dialog it opened meanwhile.
 const SLASH_TIME: Duration = Duration::from_secs(8);
 /// An interrupt: the Mod waits up to 2 s for a turn whose tools it refused to
 /// end, then settles; the helper outlasts that wait. The worker allows 10 s.
@@ -1773,7 +1773,7 @@ fn wait_listeners(
 /// How long the Mod has to settle a command.
 fn command_time(command: &Value, slash: bool) -> Duration {
     if slash {
-        vendetta_protocol::deadline("CLAUDE_SLASH", SLASH_TIME)
+        SLASH_TIME
     } else if command["op"] == "interrupt" {
         INTERRUPT_TIME
     } else {
