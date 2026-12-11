@@ -144,9 +144,12 @@ function styleA(key) {
 
 // --- B · Grid ---------------------------------------------------------------
 // A 5×5 grid mirrored left to right, soft rounded cells, corners left out so it reads round.
-function styleB(key) {
+// A project's conversations take hues spread by their index (golden-ratio steps from the
+// project's own start); with no project the key picks the hue. The key's draw is made either way.
+function styleB(key, project = '', index = 0) {
   const r = rng(fnv1a(key));
-  const h = baseHue(r);
+  const own = baseHue(r);
+  const h = project ? (125 + (((fnv1a(project) / 4294967296 + index * 0.6180339887498949) % 1) * 310)) % 360 : own;
   const bg = { linear: [oklch(0.62, 0.11, h), oklch(0.44, 0.1, h + r.range(20, 40))], angle: 45 + r.int(4) * 90 };
   const on = oklch(0.97, 0.018, h), half = oklch(0.85, 0.06, h - 30);
   const cell = 12, gap = 2, start = 50 - (5 * cell + 4 * gap) / 2;
@@ -233,6 +236,8 @@ const AGENTS = [
   ['Marketing lead', 'company', 'idle', 'vendetta:conversation:v1/6:claude/36:8e81973e-0bec-47b0-b898-d190f9ebdacc'],
   ['SEO lead', 'company', 'running', 'vendetta:conversation:v1/6:claude/36:6b4cb242-4a23-4596-a217-beaddbc496cb'],
 ].map(([title, project, state, key]) => ({ title, project, state, key }));
+// Each agent's place in its project, in key order, as the worker hands it out.
+for (const a of AGENTS) a.index = AGENTS.filter((b) => b.project === a.project && b.key < a.key).length;
 
 const STYLES = [
   { id: 'A', name: 'Shapes', fn: styleA, line: 'A large form, a counter form and a small accent in one hue family, flat colour on a tinted or deep ground.' },
@@ -243,7 +248,7 @@ const STYLES = [
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const dotSize = (size) => Math.round(8 + size * 0.14);
 const dot = (state, size) => `<span class="dot ${state}" style="width:${dotSize(size)}px;height:${dotSize(size)}px"><i></i></span>`;
-const pic = (style, a, size) => `<span class="pic">${svg(style.fn(a.key), size)}${dot(a.state, size)}</span>`;
+const pic = (style, a, size) => `<span class="pic">${svg(style.fn(a.key, a.project, a.index), size)}${dot(a.state, size)}</span>`;
 const team = (size) => `<span class="pic"><span class="team" style="width:${size}px;height:${size}px;font-size:${size * 0.5}px">${MANAGER.emoji}</span>${dot(MANAGER.state, size)}</span>`;
 
 function rows(style, theme) {
