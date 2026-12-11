@@ -79,6 +79,9 @@ pub(crate) struct Coordinator {
     /// Where stand-ins dial it: never cut.
     pub direct: String,
     relay: Arc<Relay>,
+    /// Held from an invite until its join: the coordinator keeps one
+    /// pending invite, which the next replaces.
+    inviting: Mutex<()>,
     pub world: crate::world::coordinator::Coordinator,
 }
 
@@ -92,6 +95,7 @@ impl Coordinator {
             url: format!("http://{}", relay.address),
             direct,
             relay,
+            inviting: Mutex::new(()),
             world,
         }
     }
@@ -327,10 +331,14 @@ impl Worker {
 
     /// `vendetta coordinator join` as `name`, through the relay: its id,
     /// once linked at its link's next poll.
+    /// Workers joining at once take turns, each redeeming its own code.
     pub(crate) fn join(&self, coordinator: &Coordinator, name: &str) -> String {
-        self.0
-            .enroll(&coordinator.url, &coordinator.invite(name), Some(name), &[])
-            .unwrap();
+        {
+            let _inviting = coordinator.inviting.lock().unwrap();
+            self.0
+                .enroll(&coordinator.url, &coordinator.invite(name), Some(name), &[])
+                .unwrap();
+        }
         self.0.linked_to(&coordinator.world, name)
     }
 
