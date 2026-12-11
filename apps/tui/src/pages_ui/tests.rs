@@ -1146,6 +1146,7 @@ fn a_request_on_a_card_with_an_approval_takes_its_keys_and_gives_them_back() {
     assert!(draw(&screen, 140, 30).contains("1 Approve Bash"));
     press(&mut screen, KeyCode::Char('1'));
     assert!(draw(&screen, 140, 30).contains("card just changed"));
+    // sleep-ok: a window in which the held card's key may call nothing.
     std::thread::sleep(Duration::from_millis(50));
     assert!(!called(&log, "answer_agent_approval"));
     settled(&mut screen);
@@ -1175,6 +1176,7 @@ fn a_request_arriving_just_before_a_key_takes_none() {
     press(&mut screen, KeyCode::Char('1'));
     let shown = draw(&screen, 140, 30);
     assert!(shown.contains("card just changed"), "{shown}");
+    // sleep-ok: a window in which the held card's key may call nothing.
     std::thread::sleep(Duration::from_millis(50));
     assert!(!called(&log, "secret_decide"));
     assert!(!called(&log, "answer_agent_question"));
@@ -1225,6 +1227,7 @@ fn an_ask_closes_when_its_node_changes() {
     assert!(screen.asking.is_none());
     assert!(draw(&screen, 120, 40).contains("That changed while you were asked"));
     press(&mut screen, KeyCode::Char('1'));
+    // sleep-ok: a window in which the refused key may call nothing.
     std::thread::sleep(Duration::from_millis(50));
     assert!(ui_calls(&log).is_empty(), "{:?}", ui_calls(&log));
 }
