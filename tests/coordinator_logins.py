@@ -30,11 +30,12 @@ declined, nothing off the allow list forwarded, no connect but loopback; the bri
 refuses a stranger; on the host's own login Codex launches with none of it.
 
 omp-codex (#370): the host on its own Claude login, the worker's config naming the
-coordinator's Codex login for omp. `launch_options` offers both, choosable; the launch
+coordinator's Codex login for omp. `launch_options` offers each login from both sources,
+its own Claude login the default; the launch
 names `codex.sock` with omp's WebSocket off and no Claude socket; omp lists Codex models
 and answers on one through the socket with the coordinator's token and account; a create
-naming Claude's coordinator login and Codex's own launches the other way round; one
-naming a login omp does not use is refused.
+picking Claude's coordinator login keeps Codex routed, one picking Codex's own takes none;
+one naming a login its harness does not use is refused.
 
 agy (#299): the worker serves `agy.sock`; agy's token file gets the bridge's placeholder
 and the launch Cloud Code and user info URLs on the bridge, no token; the turn reaches
@@ -354,7 +355,9 @@ class Fleet:
                    if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'OMP_', 'PI_', 'CODEX_', 'OPENAI_',
                                           'VENDETTA_ANTHROPIC', 'VENDETTA_CODEX', 'CLOUD_CODE',
                                           'USER_INFO_OVERRIDE', 'AGY_', 'GEMINI_', 'GOOGLE_'))}
-        environ.pop('VENDETTA_SESSION_PROFILE', None)
+        # An agent running this test carries its own logins and pick.
+        for name in ('VENDETTA_SESSION_PROFILE', 'VENDETTA_LOGINS', 'VENDETTA_LOGIN'):
+            environ.pop(name, None)
         timers = {'VENDETTA_TEST_COORDINATOR_POLL_MS': '200', 'VENDETTA_TEST_CLAUDE_SOURCES_MS': '300'}
 
         def environment(name):
@@ -468,11 +471,11 @@ agy_userinfo_upstream = "{origin}"
                      f'the worker serves no {sockets}', 30)
         self.own = False
 
-    def launch(self, provider, record, logins=None):
+    def launch(self, provider, record, login=None):
         before = set(self.temp.glob(f'{record}-*'))
         params = {'provider': provider, 'cwd': str(self.workdir), 'project': 'work'}
-        if logins is not None:
-            params['logins'] = logins
+        if login is not None:
+            params['login'] = login
         self.control.call('create_agent', params, timeout=90)
         found = waiting.wait(lambda: set(self.temp.glob(f'{record}-*')) - before, f'{provider} did not start', 30)
         path, = found
@@ -525,11 +528,11 @@ class OmpClaude:
 
         def omp_claude_login():
             omp_choice = [p for p in fleet.control.call('launch_options', {})['providers'] if p['provider'] == 'omp']
-            return [login['default'] for choice in omp_choice for login in choice.get('logins', [])
-                    if login['provider'] == 'claude']
+            return [choice.get('default_login') for choice in omp_choice]
         # The worker takes the coordinator's login once it has read the joined config, which
         # may be after the socket appears.
-        waiting.wait(lambda: omp_claude_login() == ['coordinator'], lambda: f'omp launches on {omp_claude_login()}', 30)
+        waiting.wait(lambda: omp_claude_login() == [{'provider': 'claude', 'source': 'coordinator'}],
+                     lambda: f'omp launches on {omp_claude_login()}', 30)
 
         pid, launched = self.launch()
         # Claude's socket mode too, so a `claude` omp runs takes the same login.
@@ -676,21 +679,23 @@ def omp_codex(fleet):
     def offered():
         choices = fleet.control.call('launch_options', {})
         omp_choices, = [entry for entry in choices['providers'] if entry['provider'] == 'omp']
-        return omp_choices.get('logins')
-    expected = [{'provider': 'claude', 'default': 'own', 'choose': True},
-                {'provider': 'codex', 'default': 'coordinator', 'choose': True}]
-    waiting.wait(lambda: offered() == expected, f'omp offers other logins: {offered()}', 30)
-    print("PASS launch_options offers omp's logins: Claude its own, Codex the coordinator's, both choosable")
+        return ([(login['provider'], login['source']) for login in omp_choices.get('logins', [])],
+                omp_choices.get('default_login'))
+    expected = ([(provider, source) for provider in ('claude', 'codex', 'google') for source in ('own', 'coordinator')]
+                + [('native', 'own')], {'provider': 'claude', 'source': 'own'})
+    waiting.wait(lambda: offered() == expected, lambda: f'omp offers other logins: {offered()}', 30)
+    print("PASS launch_options offers omp's logins from both sources while the coordinator serves them, "
+          'its own Claude login the default')
 
-    def launch(logins=None):
-        (fleet.temp / 'omp-mode').write_text('codex')
-        pid, launched = fleet.launch('omp', 'env', logins)
+    def launch(login=None, mode='codex'):
+        (fleet.temp / 'omp-mode').write_text(mode)
+        pid, launched = fleet.launch('omp', 'env', login)
         return pid, {name: launched[name] for name in CODEX_NAMES}
 
     pid, launched = launch()
     assert launched == {'VENDETTA_CODEX_UNIX_SOCKET': str(proxies / 'codex.sock'), 'PI_CODEX_WEBSOCKET': '0',
                         'VENDETTA_ANTHROPIC_UNIX_SOCKET': None, 'ANTHROPIC_BASE_URL': None,
-                        'VENDETTA_LOGINS': 'claude=own,codex=coordinator'}, launched
+                        'VENDETTA_LOGINS': 'claude=own,codex=coordinator,google=own,native=own'}, launched
     print("PASS omp launches on the coordinator's Codex login its config names: codex.sock, "
           'its WebSocket off, its own Claude login')
 
@@ -715,18 +720,23 @@ def omp_codex(fleet):
           "coordinator's token and account, never the placeholder, nothing off the allow list")
 
     sent = len(codex_seen)
-    _, launched = launch([{'provider': 'claude', 'source': 'coordinator'}, {'provider': 'codex', 'source': 'own'}])
+    _, launched = launch({'provider': 'claude', 'source': 'coordinator'}, mode='none')
     assert launched['VENDETTA_ANTHROPIC_UNIX_SOCKET'] == str(proxies / 'claude.sock'), launched
+    assert launched['VENDETTA_CODEX_UNIX_SOCKET'] == str(proxies / 'codex.sock'), launched
+    assert launched['VENDETTA_LOGINS'] == 'claude=coordinator,codex=coordinator,google=own,native=own', launched
+    _, launched = launch({'provider': 'codex', 'source': 'own'}, mode='none')
+    assert launched['VENDETTA_ANTHROPIC_UNIX_SOCKET'] is None, launched
     assert launched['VENDETTA_CODEX_UNIX_SOCKET'] is None and launched['PI_CODEX_WEBSOCKET'] is None, launched
-    assert launched['VENDETTA_LOGINS'] == 'claude=coordinator,codex=own', launched
+    assert launched['VENDETTA_LOGINS'] == 'claude=own,codex=own,google=own,native=own', launched
     assert len(codex_seen) == sent, codex_seen[sent:]
-    print("PASS a create naming the coordinator's Claude login and its own Codex one launches that way")
+    print("PASS a create picking the coordinator's Claude login keeps Codex routed as configured; "
+          'one picking its own Codex login launches on its own logins')
 
-    refused = fleet.control.call('create_agent', {'provider': 'omp', 'cwd': str(fleet.workdir), 'project': 'work',
-                                                  'logins': [{'provider': 'google', 'source': 'coordinator'}]},
+    refused = fleet.control.call('create_agent', {'provider': 'codex', 'cwd': str(fleet.workdir), 'project': 'work',
+                                                  'login': {'provider': 'claude', 'source': 'coordinator'}},
                                  error=True, timeout=90)
-    assert 'omp runs on no google login' in json.dumps(refused).lower(), refused
-    print('PASS a create naming a login omp does not use is refused')
+    assert 'codex runs on no claude login' in json.dumps(refused).lower(), refused
+    print('PASS a create naming a login its harness does not use is refused')
 
 
 def agy(fleet):
@@ -736,10 +746,10 @@ def agy(fleet):
     def google_login():
         providers = fleet.control.call('launch_options', {})['providers']
         entry, = [entry for entry in providers if entry['provider'] == 'agy']
-        return [(login['default'], login['choose']) for login in entry.get('logins', [])
-                if login['provider'] == 'google']
+        return ([login['source'] for login in entry.get('logins', []) if login['provider'] == 'google'],
+                entry.get('default_login'))
     # Joined, the worker serves its sockets before the coordinator serves its logins.
-    waiting.wait(lambda: google_login() == [('coordinator', True)],
+    waiting.wait(lambda: google_login() == (['own', 'coordinator'], {'provider': 'google', 'source': 'coordinator'}),
                  lambda: f'agy\'s Google login: {google_login()}', 30)
     print('PASS the worker serves agy.sock beside claude.sock for its host on the coordinator\'s login')
 
