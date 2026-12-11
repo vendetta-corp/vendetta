@@ -53,7 +53,6 @@ struct Settings {
     _command: Option<Vec<String>>,
     /// Sources of apps besides the official one and your own.
     #[serde(default)]
-    #[schemars(extend("x-shared" = true))]
     sources: Vec<Added>,
 }
 

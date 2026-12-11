@@ -446,6 +446,7 @@ fn worker_does(state: &vendetta_protocol::rpc::coordinator::InstallState) -> Str
         InstallState::Installing => "installing".into(),
         InstallState::Installed => "installed".into(),
         InstallState::Failed { reason } => format!("can't: {reason}"),
+        InstallState::Keeps { source } => format!("keeps its own copy from {source}"),
     }
 }
 
@@ -473,16 +474,22 @@ fn fleet_row(entry: &vendetta_protocol::rpc::coordinator::FleetInstall) -> Value
     let mut row = json!({"kind": "toggle_row", "title": clip(&entry.plugin, 120),
         "status": status, "tone": tone, "detail": clip(&workers.join(" · "), 600)});
     if status == CONFIRM_THERE {
+        // Those that will install it; the rest say why not in the note.
         let names: Vec<&str> = entry
             .workers
             .iter()
-            .filter(|worker| !matches!(worker.state, InstallState::Installed))
+            .filter(|worker| {
+                matches!(
+                    worker.state,
+                    InstallState::NeedsConfirm | InstallState::Installing
+                )
+            })
             .map(|worker| worker.name.as_str())
             .collect();
         let on = json!({"action": "fleet_install", "args": {"id": entry.id,
             "plugin": entry.plugin, "source": entry.source, "commit": entry.commit}});
         let at = if entry.source == super::auto::SHIPPED {
-            format!("Built with Vendetta at {}", short(&entry.commit))
+            "Built with each worker's own Vendetta".to_owned()
         } else {
             format!("From {} at {}", entry.source, short(&entry.commit))
         };
@@ -1128,6 +1135,12 @@ mod tests {
                             reason: "no macOS build".into(),
                         },
                     ),
+                    worker(
+                        "pi",
+                        InstallState::Keeps {
+                            source: "you/notes".into(),
+                        },
+                    ),
                 ],
             }],
         });
@@ -1141,12 +1154,12 @@ mod tests {
         );
         assert_eq!(
             fleet["detail"],
-            "arch: installs it · mac: can't: no macOS build"
+            "arch: installs it · mac: can't: no macOS build · pi: keeps its own copy from you/notes"
         );
         let install = &fleet["actions"][0];
         assert_eq!(install["on"]["action"], "fleet_install");
         assert_eq!(install["on"]["args"]["id"], 4);
-        assert_eq!(install["ask"]["title"], "Install notes on arch and mac?");
+        assert_eq!(install["ask"]["title"], "Install notes on arch?");
         assert!(
             install["ask"]["text"]
                 .as_str()

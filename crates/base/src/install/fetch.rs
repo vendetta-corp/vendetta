@@ -36,13 +36,19 @@ pub fn stage(source: &Source, staging: &Path, quiet: bool) -> Result<Staged> {
     stage_at(source, None, staging, quiet)
 }
 
-/// As [`stage`], at `commit` when given (a full commit, or its start).
+/// As [`stage`], at `commit` when given: a full commit, 40 hex digits.
 pub fn stage_at(
     source: &Source,
     commit: Option<&str>,
     staging: &Path,
     quiet: bool,
 ) -> Result<Staged> {
+    if let Some(commit) = commit {
+        ensure!(
+            full_commit(commit),
+            "{commit} is no full commit: give its 40 hex digits"
+        );
+    }
     let dir = super::tempfile_in(staging, "clone")?;
     let mut staged = Staged {
         source: source.clone(),
@@ -83,6 +89,14 @@ pub fn sweep(staging: &Path) {
     }
 }
 
+/// Whether `commit` is a full commit: 40 lowercase hex digits.
+pub fn full_commit(commit: &str) -> bool {
+    commit.len() == 40
+        && commit
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 /// Fetches `commit` into the clone at `into` and checks it out: the commit.
 fn check_out(source: &Source, into: &Path, commit: &str, quiet: bool) -> Result<String> {
     ensure!(
@@ -101,7 +115,7 @@ fn check_out(source: &Source, into: &Path, commit: &str, quiet: bool) -> Result<
         quiet,
     )
     .or_else(|_| {
-        // A short commit, or a server that fetches only what it advertises.
+        // A server that fetches only what it advertises.
         super::run(
             &git(&["fetch", "--quiet", "--unshallow", "origin"]),
             None,

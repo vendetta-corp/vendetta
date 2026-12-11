@@ -18,7 +18,7 @@ test("the fleet's installs show each worker's state, and Install asks for every 
   const { user } = await openApp("#/p/vendetta/plugins", { before: on });
   const fleet = await plugins().findByRole("region", { name: "For all your workers" });
   const waiting = row(fleet, "alert-log");
-  expect(waiting).toHaveTextContent("Waiting for you");
+  expect(waiting).toHaveTextContent("Confirm it in the app paired with your coordinator.");
   expect(waiting).toHaveTextContent("a: installs it · b: installs it · mac: can't: no macOS build");
   const going = row(fleet, "radio");
   expect(going).toHaveTextContent("Installing");
@@ -27,7 +27,7 @@ test("the fleet's installs show each worker's state, and Install asks for every 
   await user.click(within(waiting).getByRole("button", { name: "Install" }));
   await waitFor(() => expect(document.querySelector(".dialog--confirm")).not.toBeNull());
   const dialog = document.querySelector<HTMLElement>(".dialog--confirm")!;
-  expect(dialog).toHaveTextContent("Install alert-log on a, b, and mac?");
+  expect(dialog).toHaveTextContent("Install alert-log on a and b?");
   expect(dialog).toHaveTextContent("It asks for: Runs `./alert-log` as you; Serves: alerts");
   expect(dialog).toHaveTextContent("Workers that turn it on later install it too.");
   await user.click(ask().getByRole("button", { name: "Install" }));

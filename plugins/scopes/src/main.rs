@@ -41,12 +41,15 @@ struct Settings {
     /// An agent's share of CPU time, systemd's `CPUWeight`: 1 to 10000; the
     /// desktop's apps have 100.
     #[schemars(extend("x-shared" = true))]
+    #[schemars(range(min = 1, max = 10000))]
     cpu_weight: u64,
     /// An agent's share of disk IO, systemd's `IOWeight`: 1 to 10000.
     #[schemars(extend("x-shared" = true))]
+    #[schemars(range(min = 1, max = 10000))]
     io_weight: u64,
     /// The most processes and threads an agent runs at once, at least 16.
     #[schemars(extend("x-shared" = true))]
+    #[schemars(range(min = 16))]
     tasks_max: u64,
     /// Above this the kernel reclaims the agent's memory hard: bytes with K,
     /// M, G or T, a percentage of the host's memory, or "infinity".

@@ -1854,7 +1854,7 @@ fn the_plugins_page_draws_fleet_installs_waits_and_sources() {
         root: fixture["root"].as_str().unwrap().into(),
         nodes: serde_json::from_value(fixture["nodes"].clone()).unwrap(),
     };
-    let mut view = View::new(page, Filter::default());
+    let view = View::new(page, Filter::default());
     let shown = screen(&view, 120, 80);
     let line = |text: &str| -> String {
         shown
@@ -1884,7 +1884,7 @@ fn the_plugins_page_draws_fleet_installs_waits_and_sources() {
         panic!("Install asks first");
     };
     assert_eq!(key, "fleet:4");
-    assert_eq!(ask.title, "Install alert-log on a, b, and mac?");
+    assert_eq!(ask.title, "Install alert-log on a and b?");
     // Retry runs at once.
     assert_eq!(
         view.action_act("want:radio", 0),

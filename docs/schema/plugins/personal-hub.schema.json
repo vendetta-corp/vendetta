@@ -11,7 +11,8 @@
       "default": 3,
       "description": "How often the vault is checked for changes, in seconds, 1 to 3600.",
       "format": "uint64",
-      "minimum": 0,
+      "maximum": 3600,
+      "minimum": 1,
       "type": "integer",
       "x-shared": true
     },

@@ -108,10 +108,21 @@ pub fn default_source(name: &str) -> &'static str {
     }
 }
 
+/// What the config turns on, as this worker stands with it.
+#[derive(Default)]
+struct Wanted {
+    /// Those it lacks.
+    wants: Vec<Want>,
+    /// Those it has.
+    installed: Vec<InstalledPlugin>,
+    /// Those it has from another source than the config names, which it keeps.
+    keeps: Vec<WantedPlugin>,
+}
+
 /// The plugins `effective` (the config, its layers merged) turns on that
-/// this worker lacks, and those it has.
-fn wanted(effective: &toml::Table) -> (Vec<Want>, Vec<InstalledPlugin>) {
-    let (mut wants, mut installed) = (Vec::new(), Vec::new());
+/// this worker lacks, those it has, and those it keeps from elsewhere.
+fn wanted(effective: &toml::Table) -> Wanted {
+    let (mut wants, mut installed, mut keeps) = (Vec::new(), Vec::new(), Vec::new());
     let records = super::list();
     for record in &records {
         installed.push(InstalledPlugin {
@@ -121,7 +132,11 @@ fn wanted(effective: &toml::Table) -> (Vec<Want>, Vec<InstalledPlugin>) {
         });
     }
     let Some(plugins) = effective.get("plugins").and_then(toml::Value::as_table) else {
-        return (wants, installed);
+        return Wanted {
+            wants,
+            installed,
+            keeps,
+        };
     };
     for (name, table) in plugins {
         let Some(table) = table.as_table() else {
@@ -164,15 +179,32 @@ fn wanted(effective: &toml::Table) -> (Vec<Want>, Vec<InstalledPlugin>) {
             wants.push(want);
             continue;
         }
+        // A program of the owner's own, not an install's, even where one
+        // was installed before: never installed over.
+        if super::owners_command(name, table) {
+            continue;
+        }
         match records.iter().find(|record| record.name == *name) {
             Some(record) if has(record, &want) => {}
+            // Installed from elsewhere: it keeps its own copy.
+            Some(record) if !same_source(record, &want) => keeps.push(WantedPlugin {
+                name: want.name,
+                source: want.source,
+                commit: String::new(),
+                asks: Vec::new(),
+                state: InstallState::Keeps {
+                    source: record.source.text.clone(),
+                },
+            }),
             Some(_) => wants.push(want),
-            // A program of the owner's own, not an install's.
-            None if table.contains_key("command") => {}
             None => wants.push(want),
         }
     }
-    (wants, installed)
+    Wanted {
+        wants,
+        installed,
+        keeps,
+    }
 }
 
 /// Vendetta's own plugins `effective` runs (a table not turned off) whose
@@ -184,8 +216,12 @@ fn shipped_here(effective: &toml::Table) -> std::collections::BTreeSet<String> {
     plugins
         .iter()
         .filter(|(_, table)| table.get("enabled").and_then(toml::Value::as_bool) != Some(false))
+        // Each by its own binary, as the supervisor starts it: a group's
+        // others may still be arriving.
         .filter(|(name, _)| {
-            first_party::group_of(name).is_some_and(|group| first_party::installed(&group))
+            first_party::group_of(name).is_some()
+                && vendetta_plugins::sibling(&format!("vendetta-{name}"))
+                    .is_ok_and(|binary| binary.exists())
         })
         .map(|(name, _)| name.clone())
         .collect()
@@ -197,11 +233,15 @@ fn has(record: &super::Record, want: &Want) -> bool {
         .pinned
         .as_deref()
         .is_none_or(|pinned| record.commit.starts_with(pinned));
-    let source = want.source == INDEX
+    commit && same_source(record, want)
+}
+
+/// Whether `record` came from the source `want` names.
+fn same_source(record: &super::Record, want: &Want) -> bool {
+    want.source == INDEX
         || Source::parse(&want.source, None).is_ok_and(|source| {
             source.url == record.source.url && source.subdir == record.source.subdir
-        });
-    commit && source
+        })
 }
 
 /// The commit Vendetta was built at, or the release it was installed from.
@@ -217,13 +257,11 @@ fn core_commit() -> Result<String> {
 /// Reads what `want` would install: how, its commit, and what it asks for.
 fn read(want: &Want) -> Result<(Prepared, String, Vec<String>)> {
     if want.source == SHIPPED {
-        let (groups, added, checkout) = first_party::plan(std::slice::from_ref(&want.name))?;
+        let (groups, _added, checkout) = first_party::plan(std::slice::from_ref(&want.name))?;
         let commit = core_commit()?;
-        let mut asks = vec![format!(
-            "Built from Vendetta's own checkout at {}",
-            &commit[..commit.len().min(12)]
-        )];
-        asks.extend(added.into_iter().map(|added| format!("Adds {added}")));
+        // The same on every worker, whatever its version and groups: one
+        // confirmation per plugin.
+        let asks = vec!["Built from Vendetta's own checkout".to_owned()];
         let groups = groups
             .into_iter()
             .filter(|group| !first_party::installed(group))
@@ -266,10 +304,70 @@ fn covered(fleet: Option<&FleetInstalls>, tracked: &Tracked) -> bool {
             entry.confirmed
                 && entry.plugin == tracked.want.name
                 && entry.source == tracked.want.source
-                && entry.commit == tracked.commit
-                && entry.asks == tracked.asks
+                // Vendetta's own: by plugin alone, built at this core's commit.
+                && (entry.source == SHIPPED
+                    || (entry.commit == tracked.commit && entry.asks == tracked.asks))
         })
     })
+}
+
+vendetta_instance::instance_local! {
+    /// What [`tick`] last looked at: none before its first pass.
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+}
+
+/// What a pass of [`reconcile`] reads, by modification time and listing:
+/// the config files, Vendetta's folder (its plugins' binaries), and the
+/// installs' folder.
+#[derive(PartialEq)]
+struct Seen {
+    modified: Vec<Option<std::time::SystemTime>>,
+    listed: Vec<Vec<std::ffi::OsString>>,
+}
+
+fn seen() -> Seen {
+    let config = config_path();
+    let modified = [
+        config.clone(),
+        vendetta_protocol::config::shared_path(&config),
+    ]
+    .iter()
+    .map(|path| {
+        std::fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .ok()
+    })
+    .collect();
+    let bin = vendetta_plugins::sibling("vendetta")
+        .ok()
+        .and_then(|vendetta| vendetta.parent().map(std::path::Path::to_path_buf));
+    let listed = [bin, Some(vendetta_base::install::root())]
+        .into_iter()
+        .map(|dir| {
+            let mut names: Vec<std::ffi::OsString> = dir
+                .and_then(|dir| std::fs::read_dir(dir).ok())
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| Some(entry.ok()?.file_name()))
+                .collect();
+            names.sort();
+            names
+        })
+        .collect();
+    Seen { modified, listed }
+}
+
+/// The worker's periodic pass: [`reconcile`], unless nothing it reads
+/// changed since the last (what else changes it calls `reconcile` itself).
+pub fn tick() {
+    let now = seen();
+    let mut last = SEEN.lock().unwrap();
+    if last.as_ref() == Some(&now) {
+        return;
+    }
+    *last = Some(now);
+    drop(last);
+    reconcile();
 }
 
 /// Looks at the config again: reads each plugin it turns on that this worker
@@ -283,7 +381,11 @@ pub fn reconcile() {
         return;
     };
     let effective = layers.effective();
-    let (wants, installed) = wanted(&effective);
+    let Wanted {
+        wants,
+        installed,
+        keeps,
+    } = wanted(&effective);
     // Vendetta's own whose binaries just arrived (installed here, from the
     // page, or by `vendetta plugin install`): the supervisor starts them.
     let here = shipped_here(&effective);
@@ -323,7 +425,7 @@ pub fn reconcile() {
                 to_install.push((tracked.want.clone(), prepared));
             }
         }
-        publish(&tracked, installed);
+        publish(&tracked, installed, keeps);
     }
     for want in to_read {
         start_read(want);
@@ -396,8 +498,8 @@ fn start_install(want: Want, prepared: Prepared) {
 }
 
 /// What this worker reports, from `tracked`; its version rises when it changed.
-fn publish(tracked: &[Tracked], installed: Vec<InstalledPlugin>) {
-    let wanted = tracked
+fn publish(tracked: &[Tracked], installed: Vec<InstalledPlugin>, keeps: Vec<WantedPlugin>) {
+    let mut wanted: Vec<WantedPlugin> = tracked
         .iter()
         .filter_map(|tracked| {
             let state = match &tracked.phase {
@@ -417,6 +519,7 @@ fn publish(tracked: &[Tracked], installed: Vec<InstalledPlugin>) {
             })
         })
         .collect();
+    wanted.extend(keeps);
     let now = PluginsState { installed, wanted };
     let mut state = STATE.lock().unwrap();
     if state.1 != now {
@@ -455,12 +558,7 @@ pub fn fleet() -> Vec<FleetInstall> {
             fleet
                 .entries
                 .iter()
-                .filter(|entry| {
-                    entry
-                        .workers
-                        .iter()
-                        .any(|worker| worker.state != InstallState::Installed)
-                })
+                .filter(|entry| entry.workers.iter().any(|worker| !worker.state.settled()))
                 .cloned()
                 .collect()
         })
@@ -471,6 +569,7 @@ pub fn fleet() -> Vec<FleetInstall> {
 pub fn forget() {
     let _ = std::fs::remove_file(fleet_path());
     *FLEET.lock().unwrap() = Some(None);
+    reconcile();
 }
 
 /// One plugin this worker waits to install, as the Plugins page shows it.
@@ -559,7 +658,7 @@ mod tests {
 
     #[test]
     fn a_plugin_turned_on_and_missing_is_wanted_from_its_source() {
-        let (wants, _) = wanted(&table(
+        let Wanted { wants, .. } = wanted(&table(
             "[plugins.notes]\nenabled = true\nsource = 'me/notes'\ncommit = 'abc123'\n\
              [plugins.pager]\nenabled = true\n\
              [plugins.off]\nenabled = false\nsource = 'me/off'\n\
@@ -588,23 +687,106 @@ mod tests {
         assert_eq!(default_source("telegram"), SHIPPED);
         assert_eq!(default_source("harness-claude"), SHIPPED);
         assert_eq!(default_source("notes"), INDEX);
-        let (wants, _) = wanted(&table("[plugins.harness-claude]\nenabled = true\n"));
+        let Wanted { wants, .. } = wanted(&table("[plugins.harness-claude]\nenabled = true\n"));
         assert!(wants.is_empty(), "{wants:?}");
+    }
+
+    fn record(source: &str) -> super::super::Record {
+        super::super::Record {
+            name: "notes".into(),
+            version: "1".into(),
+            description: String::new(),
+            source: Source::parse(source, None).unwrap(),
+            commit: "a".repeat(40),
+            installed_ms: 0,
+            asks: Vec::new(),
+            checkout: vendetta_base::install::root().join("notes/aaaaaaaaaaaa"),
+            shared: Vec::new(),
+        }
+    }
+
+    /// With `notes` installed from `source` here, `check` run.
+    fn with_record(source: &str, check: impl FnOnce()) {
+        let temp = tempfile::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new("auto-install");
+        instance.set_var("XDG_DATA_HOME", temp.path());
+        instance.run(|| {
+            let record = record(source);
+            let folder = vendetta_base::install::root().join("notes");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("install.json"),
+                serde_json::to_vec(&record).unwrap(),
+            )
+            .unwrap();
+            check();
+        });
+    }
+
+    /// An owner's own program is never installed over, even where the
+    /// plugin was installed before; one the install wrote updates.
+    #[test]
+    fn an_owners_own_command_is_never_installed_over() {
+        with_record("me/notes", || {
+            let pinned = format!(
+                "[plugins.notes]\nenabled = true\nsource = 'me/notes'\ncommit = '{}'\n",
+                "b".repeat(40)
+            );
+            let own = format!("{pinned}command = ['/home/me/dev/notes']\n");
+            assert!(wanted(&table(&own)).wants.is_empty());
+            let interpreted = format!("{pinned}command = ['python3', '/home/me/dev/notes.py']\n");
+            assert!(wanted(&table(&interpreted)).wants.is_empty());
+            let installed = format!(
+                "{pinned}command = ['python3', '{}']\n",
+                record("me/notes").checkout.join("notes.py").display()
+            );
+            assert_eq!(wanted(&table(&installed)).wants.len(), 1);
+            assert_eq!(wanted(&table(&pinned)).wants.len(), 1);
+            let root = vendetta_base::install::root();
+            assert!(super::super::owners_command(
+                "notes",
+                &table(&format!("command = ['{}']", root.join("other/x").display()))
+            ));
+            assert!(!super::super::owners_command(
+                "notes",
+                &table("enabled = true")
+            ));
+        });
+    }
+
+    /// A worker that has the plugin from another source keeps its copy and
+    /// says so, rather than failing to install over it.
+    #[test]
+    fn a_plugin_from_another_source_is_kept() {
+        with_record("you/notes", || {
+            let Wanted {
+                wants,
+                installed,
+                keeps,
+            } = wanted(&table(&format!(
+                "[plugins.notes]\nenabled = true\nsource = 'me/notes'\ncommit = '{}'\n",
+                "b".repeat(40)
+            )));
+            assert!(wants.is_empty(), "{wants:?}");
+            assert_eq!(installed.len(), 1);
+            assert_eq!(
+                keeps,
+                vec![WantedPlugin {
+                    name: "notes".into(),
+                    source: "me/notes".into(),
+                    commit: String::new(),
+                    asks: Vec::new(),
+                    state: InstallState::Keeps {
+                        source: record("you/notes").source.text,
+                    },
+                }]
+            );
+        });
     }
 
     #[test]
     fn a_record_counts_when_its_source_and_pinned_commit_match() {
-        let record = super::super::Record {
-            name: "notes".into(),
-            version: "1".into(),
-            description: String::new(),
-            source: Source::parse("me/notes", None).unwrap(),
-            commit: "a".repeat(40),
-            installed_ms: 0,
-            asks: Vec::new(),
-            checkout: "/x".into(),
-            shared: Vec::new(),
-        };
+        let record = record("me/notes");
         let want = |source: &str, pinned: Option<&str>| Want {
             name: "notes".into(),
             source: source.into(),
@@ -656,5 +838,22 @@ mod tests {
             &tracked
         ));
         assert!(!covered(None, &tracked));
+        // Vendetta's own: one confirmation per plugin, whatever the worker's
+        // core commit.
+        let shipped = Tracked {
+            want: Want {
+                name: "telegram".into(),
+                source: SHIPPED.into(),
+                pinned: None,
+            },
+            commit: "c9".into(),
+            ..tracked
+        };
+        let mut confirmed = entry(true, "c1", &asks);
+        confirmed.plugin = "telegram".into();
+        confirmed.source = SHIPPED.into();
+        assert!(covered(Some(&fleet(confirmed.clone())), &shipped));
+        confirmed.confirmed = false;
+        assert!(!covered(Some(&fleet(confirmed)), &shipped));
     }
 }

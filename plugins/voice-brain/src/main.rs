@@ -62,6 +62,7 @@ struct Table {
     /// How often it tells you how the work goes, in seconds, 15 to 300.
     #[schemars(extend("default" = 45))]
     #[schemars(extend("x-shared" = true))]
+    #[schemars(range(min = 15, max = 300))]
     progress_seconds: Option<u64>,
 }
 

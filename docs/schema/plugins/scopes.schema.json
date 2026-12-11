@@ -6,7 +6,8 @@
       "default": 50,
       "description": "An agent's share of CPU time, systemd's `CPUWeight`: 1 to 10000; the\ndesktop's apps have 100.",
       "format": "uint64",
-      "minimum": 0,
+      "maximum": 10000,
+      "minimum": 1,
       "type": "integer",
       "x-shared": true
     },
@@ -14,7 +15,8 @@
       "default": 50,
       "description": "An agent's share of disk IO, systemd's `IOWeight`: 1 to 10000.",
       "format": "uint64",
-      "minimum": 0,
+      "maximum": 10000,
+      "minimum": 1,
       "type": "integer",
       "x-shared": true
     },
@@ -32,7 +34,7 @@
       "default": 4096,
       "description": "The most processes and threads an agent runs at once, at least 16.",
       "format": "uint64",
-      "minimum": 0,
+      "minimum": 16,
       "type": "integer",
       "x-shared": true
     }

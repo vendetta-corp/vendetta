@@ -19,11 +19,13 @@ pub struct Hud {
     _command: Option<Vec<String>>,
     /// The most agents it lists, 1 to 20.
     #[schemars(extend("x-shared" = true))]
+    #[schemars(range(min = 1, max = 20))]
     pub max_agents: usize,
     /// The panel's width in pixels, 160 to 1600.
     pub width_px: u16,
     /// The panel's text size, 6 to 36; Kitty's own when unset.
     #[schemars(extend("x-shared" = true))]
+    #[schemars(range(min = 6.0, max = 36.0))]
     pub font_size: Option<f32>,
     /// The panel's font; Kitty's own when unset.
     #[schemars(extend("x-shared" = true))]

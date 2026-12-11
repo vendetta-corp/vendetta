@@ -449,9 +449,9 @@ pub struct Plugin {
     /// repository as `vendetta plugin install` takes it.
     #[serde(default)]
     pub source: Option<String>,
-    /// The commit its install is pinned to, which every worker installs: set when
-    /// you confirm an install for all your workers. None for Vendetta's own, built
-    /// at the core's commit.
+    /// The full commit (40 hex digits) its install is pinned to, which every
+    /// worker installs: set when you confirm an install for all your workers.
+    /// None for Vendetta's own, built at the core's commit.
     #[serde(default)]
     pub commit: Option<String>,
     /// Manifest, for a plugin Vendetta does not ship: it works on this host's

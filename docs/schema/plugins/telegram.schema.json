@@ -15,7 +15,8 @@
           "default": 21600,
           "description": "How long without activity, in seconds, before such an agent is stopped.",
           "format": "uint64",
-          "minimum": 0,
+          "maximum": 9000000000000000,
+          "minimum": 1,
           "type": "integer"
         }
       },
@@ -124,7 +125,8 @@
           "default": 900,
           "description": "The most of one voice note, or of all a send's voice together, that is\ntranscribed, in seconds, 60 to 1800. Apps stop recording there; a longer\nnote is cut.",
           "format": "uint32",
-          "minimum": 0,
+          "maximum": 1800,
+          "minimum": 60,
           "type": "integer"
         }
       },

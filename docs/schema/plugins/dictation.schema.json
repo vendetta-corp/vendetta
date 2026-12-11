@@ -140,7 +140,8 @@
           "default": 1800,
           "description": "At this length the recording stops and is transcribed, up to 7200.",
           "format": "uint64",
-          "minimum": 0,
+          "maximum": 7200,
+          "minimum": 1,
           "type": "integer",
           "x-shared": true
         }

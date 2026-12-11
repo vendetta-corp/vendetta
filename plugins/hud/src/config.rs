@@ -22,9 +22,11 @@ pub struct Hud {
     pub width_px: u32,
     /// How opaque the cards' background is, from 0 to 1; text stays solid.
     #[schemars(extend("x-shared" = true))]
+    #[schemars(range(min = 0.0, max = 1.0))]
     pub opacity: f64,
     /// The rows' text size in pixels, 6 to 36; titles and notes follow it.
     #[schemars(extend("x-shared" = true))]
+    #[schemars(range(min = 6.0, max = 36.0))]
     pub font_size: f64,
     /// A connector name such as "DP-2"; the focused monitor otherwise.
     pub monitor: Option<String>,

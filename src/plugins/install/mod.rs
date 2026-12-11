@@ -208,14 +208,16 @@ pub fn install(reviewed: Reviewed, config_path: &Path, quiet: bool) -> Result<Re
     let name = reviewed.manifest.name.clone();
     let before = record(&name)?;
     let existing = config::table(config_path, &name)?;
-    // A table that runs a program of its own is not this install's; one that
-    // only turns it on or sets its settings waits for it.
-    if before.is_none()
-        && existing
-            .as_ref()
-            .is_some_and(|table| table.contains_key("command"))
+    // A table that runs a program of its own is not this install's, even
+    // where one was installed before; one that only turns it on or sets its
+    // settings waits for it.
+    if existing
+        .as_ref()
+        .is_some_and(|table| owners_command(&name, table))
     {
-        bail!("Your config already has [plugins.{name}]: remove it, or pick another plugin");
+        bail!(
+            "Your config's [plugins.{name}] runs a program of your own: remove its command, or pick another plugin"
+        );
     }
     let on_already = before.is_none() && turned_on(&name, config_path);
     if let Some(before) = &before
@@ -316,6 +318,21 @@ pub fn enabled(name: &str, config_path: &Path) -> bool {
         .map(|layers| layers.effective())
         .and_then(|table| table.get("plugins")?.get(name)?.as_table().cloned())
         .is_some_and(|table| table.get("enabled").and_then(toml::Value::as_bool) != Some(false))
+}
+
+/// Whether `table`, plugin `name`'s, runs a program of the owner's own: its
+/// `command` names nothing in the plugin's install folder.
+pub fn owners_command(name: &str, table: &toml::Table) -> bool {
+    let folder = root().join(name);
+    let names_install = |arg: &toml::Value| {
+        arg.as_str()
+            .is_some_and(|arg| Path::new(arg).starts_with(&folder))
+    };
+    match table.get("command") {
+        None => false,
+        Some(toml::Value::Array(args)) => !args.iter().any(names_install),
+        Some(command) => !names_install(command),
+    }
 }
 
 /// Whether the config sets plugin `name`'s `enabled = true`, its own or shared:

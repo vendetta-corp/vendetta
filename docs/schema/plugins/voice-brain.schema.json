@@ -33,7 +33,8 @@
       "default": 45,
       "description": "How often it tells you how the work goes, in seconds, 15 to 300.",
       "format": "uint64",
-      "minimum": 0,
+      "maximum": 300,
+      "minimum": 15,
       "type": [
         "integer",
         "null"

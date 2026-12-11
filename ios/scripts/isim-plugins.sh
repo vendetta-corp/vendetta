@@ -43,7 +43,7 @@ check says top "For all your workers"
 check says top "Waiting for you"
 check says top "can't: no macOS build"
 check says top "a: installed · b: installing"
-check says install "Install alert-log on a, b, and mac?"
+check says install "Install alert-log on a and b?"
 check shows install "Workers that turn it on later install it too."
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/; fi
 exit $failed

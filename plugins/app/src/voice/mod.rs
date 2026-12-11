@@ -15,12 +15,14 @@ pub(crate) use hub::{Hub, Ports};
 pub struct VoiceSettings {
     /// The longest voice note, or all of one send's voice notes together, in
     /// seconds: 60 to 1800. The app stops recording there.
+    #[schemars(range(min = 60, max = 1800))]
     pub max_seconds: u32,
     /// The service that holds a call's voice; with `brain`, it turns calls on.
     pub provider: Option<String>,
     /// The service that answers in a call.
     pub brain: Option<String>,
     /// The longest call, in minutes: 1 to 120.
+    #[schemars(range(min = 1, max = 120))]
     pub max_minutes: u32,
 }
 

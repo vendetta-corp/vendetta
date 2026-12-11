@@ -60,8 +60,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - `coordinator::installs`: `installs.json` (docs/coordinator.md, "Installing plugins on
   every worker"): per `(plugin, source, commit)` and its asks, whether the owner confirmed it,
   and each target's state, from the workers' `plugins_state` (hello, then each change);
-  a worker that could not read a commit stands in each entry of its plugin and source. An
-  unconfirmed entry goes once every target has it; a confirmed one stays for later workers
+  a worker that could not read a commit, or keeps its own copy, stands in each entry of its
+  plugin and source; Vendetta's own (`shipped`) have one entry per plugin. An
+  unconfirmed entry goes once every target has it or keeps its own; a confirmed one stays for later workers
   until a newer confirmed one replaces it and none waits on it. Links get `installs` on each
   version; `src/plugins/install/auto.rs` is the worker's side.
 - Shared settings (`docs/coordinator.md`, "Shared settings"): `coordinator::settings`

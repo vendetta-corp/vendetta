@@ -68,8 +68,7 @@
     },
     "url": {
       "description": "The topic's full HTTPS URL, as `https://HOST/TOPIC`.",
-      "type": "string",
-      "x-shared": true
+      "type": "string"
     }
   },
   "required": [

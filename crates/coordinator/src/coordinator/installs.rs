@@ -122,6 +122,9 @@ impl Installs {
     }
 }
 
+/// A plugin built with Vendetta, at each worker's own core commit.
+const SHIPPED: &str = "shipped";
+
 /// `state` from worker `id` applied to `saved`'s entries.
 fn apply(saved: &mut Saved, id: &str, name: &str, state: &PluginsState) {
     let has = |plugin: &str| state.installed.iter().any(|have| have.name == plugin);
@@ -130,10 +133,12 @@ fn apply(saved: &mut Saved, id: &str, name: &str, state: &PluginsState) {
         let wanted = state.wanted.iter().find(|wanted| {
             wanted.name == entry.plugin
                 && wanted.source == entry.source
-                && (wanted.commit == entry.commit
+                // Vendetta's own, built at each worker's core commit: one
+                // entry per plugin.
+                && (entry.source == SHIPPED
                     // One that could not read a commit stands in each of its plugin's.
-                    || wanted.commit.is_empty())
-                && (wanted.asks == entry.asks || wanted.commit.is_empty())
+                    || wanted.commit.is_empty()
+                    || (wanted.commit == entry.commit && wanted.asks == entry.asks))
         });
         let was = entry.workers.iter().position(|worker| worker.id == id);
         let now = match (wanted, was) {
@@ -159,7 +164,7 @@ fn apply(saved: &mut Saved, id: &str, name: &str, state: &PluginsState) {
     }
     // What no entry holds yet.
     for wanted in &state.wanted {
-        if wanted.state == InstallState::Installed {
+        if wanted.state.settled() {
             continue;
         }
         let held = saved.entries.iter().any(|entry| {
@@ -193,12 +198,7 @@ fn apply(saved: &mut Saved, id: &str, name: &str, state: &PluginsState) {
 /// wants), and a confirmed one a newer confirmed one of its plugin replaced
 /// once none of its targets waits on it.
 fn prune(entries: &mut Vec<FleetInstall>) {
-    let settled = |entry: &FleetInstall| {
-        entry
-            .workers
-            .iter()
-            .all(|worker| worker.state == InstallState::Installed)
-    };
+    let settled = |entry: &FleetInstall| entry.workers.iter().all(|worker| worker.state.settled());
     let newest: Vec<(String, u64)> =
         entries
             .iter()
@@ -229,7 +229,7 @@ fn prune(entries: &mut Vec<FleetInstall>) {
 /// worker, and any that joins later, installs exactly it. Vendetta's own are
 /// built at each core's commit and pin nothing.
 pub fn pin(path: &std::path::Path, plugin: &str, source: &str, commit: &str) -> Result<Value> {
-    if source != "shipped" {
+    if source != SHIPPED {
         let set = |key: &str, value: &str| {
             vendetta_base::settings::edit::write_shared(
                 path,

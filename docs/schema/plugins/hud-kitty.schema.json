@@ -15,6 +15,8 @@
       "default": null,
       "description": "The panel's text size, 6 to 36; Kitty's own when unset.",
       "format": "float",
+      "maximum": 36.0,
+      "minimum": 6.0,
       "type": [
         "number",
         "null"
@@ -33,7 +35,8 @@
       "default": 5,
       "description": "The most agents it lists, 1 to 20.",
       "format": "uint",
-      "minimum": 0,
+      "maximum": 20,
+      "minimum": 1,
       "type": "integer",
       "x-shared": true
     },

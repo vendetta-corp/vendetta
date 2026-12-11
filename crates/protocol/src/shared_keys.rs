@@ -45,16 +45,72 @@ pub const SHARED: &[&str] = &[
 /// Keys under [`SHARED`] that stay host-only: a host name and a local folder.
 pub const HOST_ONLY: &[&str] = &["notifications.label", "workflows.*.path"];
 
-/// Names of keys that hold a credential: in the shared layer they take only
+/// Words of keys that hold a credential: in the shared layer they take only
 /// a `pass://` reference.
-const SECRET_NAMES: &[&str] = &["token", "secret", "password", "api_key", "key"];
+const SECRET_WORDS: &[&str] = &[
+    "token",
+    "tokens",
+    "secret",
+    "secrets",
+    "password",
+    "passwords",
+    "passphrase",
+    "key",
+    "credential",
+    "credentials",
+    "auth",
+    "bearer",
+    "cookie",
+    "cookies",
+    "pat",
+    "pin",
+];
 
-/// Names of a plugin's keys that are never shared, whatever it declares:
-/// its program, and what names a path, file, folder, device, monitor, or
-/// socket of this host; matched within a name too.
-const NEVER_WITHIN: &[&str] = &["path", "file", "dir", "device", "monitor", "socket"];
-/// Names of a plugin's keys that are never shared, matched whole.
-const NEVER: &[&str] = &["command", "executable", "binary", "vault"];
+/// Words of a plugin's keys that are never shared, whatever it declares:
+/// its program and what it runs, and a path, file, folder, device, monitor,
+/// socket, or vault of this host.
+const NEVER: &[&str] = &[
+    "command",
+    "commands",
+    "cmd",
+    "executable",
+    "exec",
+    "binary",
+    "program",
+    "programs",
+    "script",
+    "scripts",
+    "shell",
+    "hook",
+    "hooks",
+    "args",
+    "argv",
+    "run",
+    "path",
+    "paths",
+    "file",
+    "files",
+    "dir",
+    "dirs",
+    "directory",
+    "folder",
+    "device",
+    "devices",
+    "monitor",
+    "monitors",
+    "socket",
+    "sockets",
+    "vault",
+];
+
+/// Names a [`NEVER`] word would refuse that are shared all the same: a
+/// switch, not a program.
+const NOT_NEVER: &[&str] = &["program_status"];
+
+/// The `_`- and `-`-separated words of `name`.
+fn words(name: &str) -> impl Iterator<Item = &str> {
+    name.split(['_', '-'])
+}
 
 /// The keys of a `[plugins.NAME]` table the core reads (its manifest, for a
 /// plugin Vendetta does not ship): never shared, but for [`SHARED`]'s.
@@ -78,16 +134,13 @@ pub const PLUGIN_CORE_KEYS: &[&str] = &[
     "lease",
 ];
 
-/// Why the name `name`, a part of a plugin's key, is never shared; none when
-/// it may be.
+/// Why the name `name`, a part of a plugin's key, is never shared (one of
+/// its words on the never-list); none when it may be.
 pub fn never_shared(name: &str) -> Option<&'static str> {
-    if let Some(whole) = NEVER.iter().find(|never| **never == name) {
-        return Some(whole);
+    if NOT_NEVER.contains(&name) {
+        return None;
     }
-    NEVER_WITHIN
-        .iter()
-        .find(|never| name.contains(**never))
-        .copied()
+    words(name).find_map(|word| NEVER.iter().find(|never| **never == word).copied())
 }
 
 /// Why `key`, a plugin's own key (dotted, below `[plugins.NAME]`), may never
@@ -122,14 +175,105 @@ pub enum Reader {
     Coordinator,
 }
 
+/// Shipped plugins' shared leaves, by plugin: each leaf's dotted key (`*`
+/// any name) and its [`Kind`], as `crate::plugin_shared_keys` holds them.
+pub type Declarations = Vec<(String, Vec<(String, String)>)>;
+
+/// The kind of value a shipped plugin's shared leaf takes, from its schema:
+/// a shared value of another kind would stop the plugin on every worker.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    Bool,
+    Integer { min: i64, max: i64 },
+    Number { min: f64, max: f64 },
+    Text,
+    OneOf(Vec<String>),
+}
+
+impl Kind {
+    /// The kind `text` writes: `bool`, `string`, `integer MIN MAX`,
+    /// `number MIN MAX` (`-` unbounded), or `one of A B …`.
+    pub fn parse(text: &str) -> Option<Kind> {
+        let words: Vec<&str> = text.split(' ').collect();
+        match words.as_slice() {
+            ["bool"] => Some(Kind::Bool),
+            ["string"] => Some(Kind::Text),
+            ["integer", min, max] => Some(Kind::Integer {
+                min: if *min == "-" {
+                    i64::MIN
+                } else {
+                    min.parse().ok()?
+                },
+                max: if *max == "-" {
+                    i64::MAX
+                } else {
+                    max.parse().ok()?
+                },
+            }),
+            ["number", min, max] => Some(Kind::Number {
+                min: if *min == "-" {
+                    f64::MIN
+                } else {
+                    min.parse().ok()?
+                },
+                max: if *max == "-" {
+                    f64::MAX
+                } else {
+                    max.parse().ok()?
+                },
+            }),
+            ["one", "of", choices @ ..] if !choices.is_empty() => {
+                Some(Kind::OneOf(choices.iter().map(|c| c.to_string()).collect()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `value` is of this kind.
+    pub fn takes(&self, value: &toml::Value) -> bool {
+        match (self, value) {
+            (Kind::Bool, toml::Value::Boolean(_)) => true,
+            (Kind::Text, toml::Value::String(_)) => true,
+            (Kind::Integer { min, max }, toml::Value::Integer(at)) => (min..=max).contains(&at),
+            (Kind::Number { min, max }, toml::Value::Integer(at)) => {
+                (min..=max).contains(&&(*at as f64))
+            }
+            (Kind::Number { min, max }, toml::Value::Float(at)) => (min..=max).contains(&at),
+            (Kind::OneOf(choices), toml::Value::String(text)) => choices.contains(text),
+            _ => false,
+        }
+    }
+
+    /// What it takes, for a refusal.
+    fn words(&self) -> String {
+        fn bounds<T: PartialEq + std::fmt::Display>(min: &T, max: &T, low: T, high: T) -> String {
+            match (*min == low, *max == high) {
+                (true, true) => String::new(),
+                (false, true) => format!(", at least {min}"),
+                (true, false) => format!(", at most {max}"),
+                (false, false) => format!(", {min} to {max}"),
+            }
+        }
+        match self {
+            Kind::Bool => "true or false".into(),
+            Kind::Text => "a string".into(),
+            Kind::Integer { min, max } => {
+                format!("a whole number{}", bounds(min, max, i64::MIN, i64::MAX))
+            }
+            Kind::Number { min, max } => {
+                format!("a number{}", bounds(min, max, f64::MIN, f64::MAX))
+            }
+            Kind::OneOf(choices) => format!("one of {}", choices.join(", ")),
+        }
+    }
+}
+
 /// The registry: [`SHARED`] for the core's keys; for a plugin's own, the
-/// shipped table, else the installed manifest's `shared`, else host-only.
+/// shipped table's leaves, else the installed manifest's `shared`, else host-only.
 pub struct Registry {
     reader: Reader,
-    /// Shipped plugins' declared keys; none, [`crate::plugin_shared_keys::SHIPPED`].
-    shipped: Option<Vec<(String, Vec<String>)>>,
-    /// Installed plugins' declarations, read once each.
-    installed: std::cell::RefCell<std::collections::BTreeMap<String, Vec<String>>>,
+    /// Shipped plugins' declared leaves; none, [`crate::plugin_shared_keys::SHIPPED`].
+    shipped: Option<Declarations>,
 }
 
 impl Registry {
@@ -147,19 +291,19 @@ impl Registry {
         Self {
             reader,
             shipped: None,
-            installed: Default::default(),
         }
     }
 
     /// With `shipped` as the shipped plugins' declarations, for the schema
     /// test that writes them.
-    pub fn with_shipped(mut self, shipped: Vec<(String, Vec<String>)>) -> Self {
+    pub fn with_shipped(mut self, shipped: Declarations) -> Self {
         self.shipped = Some(shipped);
         self
     }
 
-    /// Shipped plugin `name`'s declared keys; none when Vendetta ships no such plugin.
-    fn shipped(&self, name: &str) -> Option<Vec<String>> {
+    /// Shipped plugin `name`'s declared leaves and their kinds; none when
+    /// Vendetta ships no such plugin.
+    fn shipped(&self, name: &str) -> Option<Vec<(String, String)>> {
         match &self.shipped {
             Some(shipped) => shipped
                 .iter()
@@ -168,21 +312,39 @@ impl Registry {
             None => crate::plugin_shared_keys::SHIPPED
                 .iter()
                 .find(|(shipped, _)| *shipped == name)
-                .map(|(_, keys)| keys.iter().map(|key| key.to_string()).collect()),
+                .map(|(_, keys)| {
+                    keys.iter()
+                        .map(|(key, kind)| (key.to_string(), kind.to_string()))
+                        .collect()
+                }),
         }
     }
 
-    /// Installed plugin `name`'s declared keys: its `install.json`'s
-    /// `shared`, each but the never-list's; none when it is not installed.
-    fn installed(&self, name: &str) -> Vec<String> {
-        if let Some(keys) = self.installed.borrow().get(name) {
-            return keys.clone();
-        }
-        let keys = installed_shared(name);
-        self.installed
-            .borrow_mut()
-            .insert(name.to_owned(), keys.clone());
-        keys
+    /// The kind shipped plugin `name`'s declared leaf at `key` takes; none
+    /// when it declares no such leaf.
+    fn leaf(&self, name: &str, key: &[&str]) -> Option<Option<Kind>> {
+        self.shipped(name)?
+            .into_iter()
+            .find(|(declared, _)| leaf_matches(declared, key))
+            .map(|(_, kind)| Kind::parse(&kind))
+    }
+
+    /// Whether a declared shipped leaf lies below the table at `path`
+    /// (`plugins.NAME…`): a table partly shared.
+    pub fn shared_below(&self, path: &[&str]) -> bool {
+        let ["plugins", name, key @ ..] = path else {
+            return false;
+        };
+        self.shipped(name).is_some_and(|leaves| {
+            leaves.iter().any(|(declared, _)| {
+                let declared: Vec<&str> = declared.split('.').collect();
+                declared.len() > key.len()
+                    && declared
+                        .iter()
+                        .zip(key.iter())
+                        .all(|(want, have)| *want == "*" || want == have)
+            })
+        })
     }
 
     /// How the key at `path` (its dotted parts) may come from the shared layer.
@@ -204,10 +366,15 @@ impl Registry {
                 if undeclarable(&key.join(".")).is_some() {
                     return Sharing::HostOnly;
                 }
-                let declared = match self.shipped(name) {
-                    Some(keys) => keys,
-                    None if self.reader == Reader::Coordinator => return Sharing::Shared,
-                    None => self.installed(name),
+                if self.shipped(name).is_some() {
+                    return match self.leaf(name, key) {
+                        Some(_) => Sharing::Shared,
+                        None => Sharing::HostOnly,
+                    };
+                }
+                let declared = match self.reader {
+                    Reader::Coordinator => return Sharing::Shared,
+                    Reader::Worker => installed_shared(name),
                 };
                 if declared
                     .iter()
@@ -245,6 +412,22 @@ impl Registry {
             return Some(format!(
                 "{key} holds a credential: share a pass:// reference, never its value"
             ));
+        }
+        if user_info(value) {
+            return Some(format!(
+                "{key} names a URL with user info, which may hold a credential: it is never shared"
+            ));
+        }
+        if let ["plugins", name, leaf @ ..] = parts.as_slice()
+            && let Some(kind) = self.leaf(name, leaf)
+        {
+            match kind {
+                Some(kind) if kind.takes(value) => {}
+                Some(kind) => {
+                    return Some(format!("{key} takes {}, not {value}", kind.words()));
+                }
+                None => return Some(format!("{key}: its kind is unknown here")),
+            }
         }
         None
     }
@@ -294,11 +477,39 @@ fn installed_shared(name: &str) -> Vec<String> {
         .join("plugins")
         .join(name)
         .join("install.json");
-    std::fs::read(path)
+    let modified = std::fs::metadata(&path)
+        .and_then(|metadata| metadata.modified())
+        .ok();
+    type Cache =
+        std::collections::HashMap<std::path::PathBuf, (std::time::SystemTime, Vec<String>)>;
+    static READ: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
+    let Some(modified) = modified else {
+        return Vec::new();
+    };
+    let mut read = READ.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let read = read.get_or_insert_with(Default::default);
+    if let Some((at, keys)) = read.get(&path)
+        && *at == modified
+    {
+        return keys.clone();
+    }
+    let keys = std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Record>(&bytes).ok())
         .map(|record| record.shared)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    read.insert(path, (modified, keys.clone()));
+    keys
+}
+
+/// Whether the declared leaf `declared` (dotted, `*` any name) is the key `path`, whole.
+fn leaf_matches(declared: &str, path: &[&str]) -> bool {
+    let declared: Vec<&str> = declared.split('.').collect();
+    declared.len() == path.len()
+        && declared
+            .iter()
+            .zip(path)
+            .all(|(want, have)| *want == "*" || want == have)
 }
 
 fn matches(pattern: &str, path: &[&str]) -> bool {
@@ -328,13 +539,26 @@ pub fn partly_shared(path: &[&str]) -> bool {
     })
 }
 
-/// Whether the key at `path` holds a credential.
+/// Whether the key at `path` holds a credential: a word of one of its parts names one.
 pub fn secret(path: &[&str]) -> bool {
-    path.iter().any(|part| {
-        SECRET_NAMES
-            .iter()
-            .any(|name| part == name || part.ends_with(&format!("_{name}")))
-    })
+    path.iter()
+        .flat_map(|part| words(part))
+        .any(|word| SECRET_WORDS.contains(&word))
+}
+
+/// Whether `value`, or a string in it, names a URL with user info
+/// (`https://user:pass@host`), which may hold a credential.
+fn user_info(value: &toml::Value) -> bool {
+    match value {
+        toml::Value::String(text) => text.match_indices("://").any(|(at, _)| {
+            let rest = &text[at + 3..];
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+            authority.contains('@')
+        }),
+        toml::Value::Array(values) => values.iter().any(user_info),
+        toml::Value::Table(table) => table.values().any(user_info),
+        _ => false,
+    }
 }
 
 /// Each leaf of `table` (an array is one) as its dotted path and value.
@@ -372,10 +596,16 @@ mod tests {
         key.split('.').collect()
     }
 
-    fn shipped() -> Vec<(String, Vec<String>)> {
+    fn shipped() -> Declarations {
         vec![(
             "notes".into(),
-            vec!["theme".into(), "sync".into(), "cache_dir".into()],
+            vec![
+                ("theme".into(), "one of light dark".into()),
+                ("sync.every".into(), "integer 1 60".into()),
+                ("sync.size".into(), "number 6 36".into()),
+                ("keys.*".into(), "string".into()),
+                ("cache_dir".into(), "string".into()),
+            ],
         )]
     }
 
@@ -400,6 +630,7 @@ mod tests {
                 for key in [
                     "plugins.notes.theme",
                     "plugins.notes.sync.every",
+                    "plugins.notes.keys.chooser",
                     "plugins.notes.enabled",
                     "plugins.notes.secret_approvals",
                     "plugins.notes.source",
@@ -412,6 +643,10 @@ mod tests {
                 for key in [
                     // Undeclared, or declared but on the never-list.
                     "plugins.notes.width",
+                    // Declared leaves only, never a table's other keys.
+                    "plugins.notes.sync.other",
+                    "plugins.notes.sync",
+                    "plugins.notes.keys.chooser.more",
                     "plugins.notes.cache_dir",
                     "plugins.notes.command",
                     "plugins.extra.sound_file",
@@ -484,6 +719,85 @@ mod tests {
         });
     }
 
+    fn path(key: &str) -> Vec<String> {
+        key.split('.').map(String::from).collect()
+    }
+
+    /// A shipped plugin's shared leaf takes only a value of its kind, on the
+    /// coordinator and on a worker: another would stop the plugin everywhere.
+    #[test]
+    fn a_shipped_leaf_takes_only_its_kind() {
+        for registry in [
+            Registry::worker().with_shipped(shipped()),
+            Registry::coordinator().with_shipped(shipped()),
+        ] {
+            for (key, value) in [
+                ("plugins.notes.theme", toml::Value::from("dark")),
+                ("plugins.notes.sync.every", 60.into()),
+                ("plugins.notes.sync.size", 12.into()),
+                ("plugins.notes.sync.size", 12.5.into()),
+                ("plugins.notes.keys.chooser", "alt+s".into()),
+            ] {
+                assert_eq!(
+                    registry.refusal(&path(key), &value),
+                    None,
+                    "{key} = {value}"
+                );
+            }
+            for (key, value) in [
+                ("plugins.notes.theme", toml::Value::from("blue")),
+                ("plugins.notes.sync.every", 0.into()),
+                ("plugins.notes.sync.every", "5".into()),
+                ("plugins.notes.sync.size", 40.into()),
+                ("plugins.notes.sync.size", "12".into()),
+                ("plugins.notes.keys.chooser", true.into()),
+            ] {
+                assert!(
+                    registry.refusal(&path(key), &value).is_some(),
+                    "{key} = {value}"
+                );
+            }
+            // Shared settings whole: a wrong value refuses the entry.
+            let (kept, ignored) = registry.keep_shareable(
+                &"[plugins.notes]\ntheme = 'dark'\nsync = { every = 'x', size = 7 }\n"
+                    .parse()
+                    .unwrap(),
+            );
+            assert_eq!(
+                kept,
+                "[plugins.notes]\ntheme = 'dark'\nsync = { size = 7 }\n"
+                    .parse::<toml::Table>()
+                    .unwrap()
+            );
+            assert_eq!(ignored.len(), 1, "{ignored:?}");
+        }
+    }
+
+    /// A URL with user info is never shared, whatever the key.
+    #[test]
+    fn a_url_with_user_info_is_refused() {
+        let registry = Registry::coordinator().with_shipped(shipped());
+        for value in [
+            "https://user:pass@host/topic",
+            "https://token@host",
+            "see ssh://me@host/x",
+        ] {
+            assert!(
+                registry
+                    .refusal(&path("plugins.other.url"), &value.into())
+                    .is_some(),
+                "{value}"
+            );
+        }
+        for value in ["https://host/topic", "https://host/a@b", "me@host"] {
+            assert_eq!(
+                registry.refusal(&path("plugins.other.url"), &value.into()),
+                None,
+                "{value}"
+            );
+        }
+    }
+
     #[test]
     fn the_never_list_refuses_declarations() {
         for key in [
@@ -499,14 +813,59 @@ mod tests {
             "executable",
             "binary",
             "vault",
+            "cmd",
+            "program",
+            "exec",
+            "script",
+            "shell",
+            "hook",
+            "on_start.args",
+            "argv",
+            "run",
+            "pre-run",
+            "sockets",
+            "input_devices",
             "Theme",
             "a..b",
             "",
         ] {
             assert!(undeclarable(key).is_some(), "{key}");
         }
-        for key in ["theme", "progress.tool_calls", "max_seconds", "keys"] {
+        for key in [
+            "theme",
+            "progress.tool_calls",
+            "max_seconds",
+            "keys",
+            // Whole words: these only contain a never-list word.
+            "direction",
+            "redirect",
+            "profile",
+            "running",
+            "program_status",
+        ] {
             assert!(undeclarable(key).is_none(), "{key}");
+        }
+    }
+
+    /// Credential words, whole, take only a reference.
+    #[test]
+    fn credential_words_take_a_reference() {
+        for key in [
+            "token",
+            "api_key",
+            "passphrase",
+            "credentials",
+            "auth",
+            "bearer_value",
+            "cookie",
+            "pat",
+            "pin",
+            "access-token",
+        ] {
+            assert!(secret(&[key]), "{key}");
+        }
+        for key in ["keys", "author", "pattern", "spinner", "tokenizer"] {
+            assert!(!secret(&[key]), "{key}");
         }
     }
 
@@ -516,8 +875,12 @@ mod tests {
     fn the_shipped_table_declares_only_shareable_keys() {
         assert!(!crate::plugin_shared_keys::SHIPPED.is_empty());
         for (name, keys) in crate::plugin_shared_keys::SHIPPED {
-            for key in *keys {
-                assert!(undeclarable(key).is_none(), "{name}.{key}");
+            for (key, kind) in *keys {
+                assert!(
+                    undeclarable(&key.replace(".*", "")).is_none(),
+                    "{name}.{key}"
+                );
+                assert!(Kind::parse(kind).is_some(), "{name}.{key}: {kind}");
             }
         }
     }

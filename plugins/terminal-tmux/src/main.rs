@@ -57,6 +57,7 @@ struct Settings {
     tab_labels: bool,
     /// The longest title in a label, in columns.
     #[schemars(extend("x-shared" = true))]
+    #[schemars(range(min = 8, max = 200))]
     tab_label_width: u16,
     /// Vendetta's shortcuts in tmux.
     #[schemars(extend("x-shared" = true))]

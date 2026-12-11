@@ -60,6 +60,7 @@ struct Settings {
     vault: PathBuf,
     /// How often the vault is checked for changes, in seconds, 1 to 3600.
     #[schemars(extend("x-shared" = true))]
+    #[schemars(range(min = 1, max = 3600))]
     poll_seconds: u64,
     // The worker's own keys for every plugin.
     #[serde(rename = "command")]

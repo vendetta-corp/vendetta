@@ -23,11 +23,16 @@ docs/plugins.md, "Installing one" and "Publishing a plugin".
   confirmation covers `(plugin, source, commit, asks)`: the coordinator's `installs` copy
   (`told`) or the page's Install (`confirm_here`). It reports `plugins_state` (`state()`, a
   version the link loop sends on change); failures keep their reason until the want changes
-  or Retry. A table with its own `command` and no record is the owner's, never installed over.
+  or Retry. A table whose `command` names nothing in the plugin's install folder is the
+  owner's (`owners_command`), never installed over, in `wanted` and `install` alike; one
+  installed from another source is kept and reported `Keeps`. Vendetta's own are confirmed
+  by plugin alone (their asks the same on every worker, their commit each core's).
   The coordinator's `installs` copy is kept in the coordinator folder (`installs.json`), so
-  confirmed installs go on while it is down; leaving deletes it. When binaries of Vendetta's
-  own plugins the config runs arrive (an install here, the page's, or the CLI's), it asks
-  the worker's loop to `rescan`, which starts them with the config unchanged.
+  confirmed installs go on while it is down; leaving deletes it. When the binary of one of
+  Vendetta's own plugins the config runs arrives (each plugin by its own binary, as the
+  supervisor starts it), it asks the worker's loop to `rescan`, which starts it with the
+  config unchanged. The worker's 2-second `tick` passes only when the config files' times
+  or the bin or installs folders' listings changed; what else changes it calls `reconcile`.
 - `cli.rs`: `vendetta plugin`. `page.rs`: Settings' Plugins, published as plugin `vendetta`.
 - `first_party.rs`: Vendetta's own plugin groups, `integrations/plugins.txt` compiled in
   (install.sh reads the same file), and `install.toml` beside the config, which install.sh

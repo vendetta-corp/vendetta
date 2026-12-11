@@ -262,9 +262,11 @@ pub struct IdleTimeoutSettings {
     pub(crate) enabled: bool,
     /// How long without activity, in seconds, before such an agent is stopped.
     #[cfg(feature = "testing")]
+    #[schemars(range(min = 1, max = 9_000_000_000_000_000_i64))]
     pub timeout_secs: u64,
     /// How long without activity, in seconds, before such an agent is stopped.
     #[cfg(not(feature = "testing"))]
+    #[schemars(range(min = 1, max = 9_000_000_000_000_000_i64))]
     pub(crate) timeout_secs: u64,
 }
 
@@ -310,6 +312,7 @@ pub struct VoiceSettings {
     /// The most of one voice note, or of all a send's voice together, that is
     /// transcribed, in seconds, 60 to 1800. Apps stop recording there; a longer
     /// note is cut.
+    #[schemars(range(min = 60, max = 1800))]
     pub max_seconds: u32,
 }
 

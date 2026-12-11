@@ -70,9 +70,11 @@ pub fn check_settings_schema<T: JsonSchema>(plugin: &str, manifest_dir: &str) {
     }
 }
 
-/// The dotted keys `schema`, a plugin's settings schema, marks `x-shared`;
-/// an error for a mark on a key never shared, or on a table holding one.
-pub fn shared_keys(schema: &Value) -> Result<Vec<String>, String> {
+/// The leaves `schema`, a plugin's settings schema, marks `x-shared` (a
+/// marked table's each key, a map's `*`), dotted, each with the kind of value
+/// it takes ([`crate::shared_keys::Kind`]); an error for a mark on a key never
+/// shared, on a table holding one, or on a value no kind describes.
+pub fn shared_keys(schema: &Value) -> Result<Vec<(String, String)>, String> {
     let mut found = Vec::new();
     marked(schema, &mut Vec::new(), &mut found)?;
     found.sort();
@@ -93,7 +95,11 @@ fn inner(node: &Value) -> impl Iterator<Item = &Value> {
         )
 }
 
-fn marked(node: &Value, path: &mut Vec<String>, found: &mut Vec<String>) -> Result<(), String> {
+fn marked(
+    node: &Value,
+    path: &mut Vec<String>,
+    found: &mut Vec<(String, String)>,
+) -> Result<(), String> {
     for (name, field) in node["properties"].as_object().into_iter().flatten() {
         path.push(name.clone());
         if field.get("x-shared") == Some(&Value::Bool(true)) {
@@ -102,7 +108,7 @@ fn marked(node: &Value, path: &mut Vec<String>, found: &mut Vec<String>) -> Resu
                 return Err(format!("x-shared on {why}"));
             }
             names(field, &key)?;
-            found.push(key);
+            shared_leaves(field, &key, found)?;
         } else {
             marked(field, path, found)?;
         }
@@ -112,6 +118,78 @@ fn marked(node: &Value, path: &mut Vec<String>, found: &mut Vec<String>) -> Resu
         marked(node, path, found)?;
     }
     Ok(())
+}
+
+/// The leaves of `node`, at `key`, marked shared: each with its kind.
+fn shared_leaves(node: &Value, key: &str, found: &mut Vec<(String, String)>) -> Result<(), String> {
+    if let Some(properties) = node.get("properties").and_then(Value::as_object) {
+        for (name, field) in properties {
+            shared_leaves(field, &format!("{key}.{name}"), found)?;
+        }
+        return Ok(());
+    }
+    if let Some(named) = node
+        .get("additionalProperties")
+        .filter(|named| named.is_object())
+    {
+        return shared_leaves(named, &format!("{key}.*"), found);
+    }
+    found.push((
+        key.to_owned(),
+        kind(node).map_err(|why| format!("x-shared on {key}: {why}"))?,
+    ));
+    Ok(())
+}
+
+/// The kind of value `node` takes, as [`crate::shared_keys::Kind::parse`] reads it.
+fn kind(node: &Value) -> Result<String, String> {
+    let choices: Option<Vec<&str>> = node
+        .get("oneOf")
+        .or_else(|| node.get("anyOf"))
+        .and_then(Value::as_array)
+        .map(|choices| {
+            choices
+                .iter()
+                .filter_map(|choice| choice.get("const").and_then(Value::as_str))
+                .collect()
+        })
+        .or_else(|| {
+            node.get("enum")
+                .and_then(Value::as_array)
+                .map(|values| values.iter().filter_map(Value::as_str).collect())
+        });
+    if let Some(choices) = choices.filter(|choices| !choices.is_empty()) {
+        return Ok(format!("one of {}", choices.join(" ")));
+    }
+    let types: Vec<&str> = match node.get("type") {
+        Some(Value::String(one)) => vec![one.as_str()],
+        Some(Value::Array(many)) => many.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    let types: Vec<&str> = types.into_iter().filter(|kind| *kind != "null").collect();
+    let bound = |name: &str| node.get(name).and_then(Value::as_f64);
+    match types.as_slice() {
+        ["boolean"] => Ok("bool".into()),
+        ["string"] => Ok("string".into()),
+        ["integer"] => {
+            let max = match node.get("format").and_then(Value::as_str) {
+                Some("uint8") => Some(u8::MAX as f64),
+                Some("uint16") => Some(u16::MAX as f64),
+                Some("uint32") => Some(u32::MAX as f64),
+                _ => None,
+            };
+            let min = bound("minimum").map_or("-".into(), |min| (min.ceil() as i64).to_string());
+            let max = bound("maximum")
+                .or(max)
+                .map_or("-".into(), |max| (max.floor() as i64).to_string());
+            Ok(format!("integer {min} {max}"))
+        }
+        ["number"] => {
+            let side = |name: &str| bound(name).map_or("-".into(), |at| at.to_string());
+            Ok(format!("number {} {}", side("minimum"), side("maximum")))
+        }
+        _ => Err(format!("no kind of shared value takes {node}")),
+    }
 }
 
 /// An error when a table `key`, marked shared, holds a key never shared.
@@ -132,7 +210,7 @@ fn names(node: &Value, key: &str) -> Result<(), String> {
 
 /// The shipped plugins' declared keys, from their schema files in `dir`
 /// (`docs/schema/plugins`), by name, as [`crate::shared_keys::Registry::with_shipped`] takes them.
-pub fn declarations(dir: &Path) -> Result<Vec<(String, Vec<String>)>, String> {
+pub fn declarations(dir: &Path) -> Result<crate::shared_keys::Declarations, String> {
     let mut plugins = Vec::new();
     for entry in std::fs::read_dir(dir).map_err(|error| error.to_string())? {
         let path = entry.map_err(|error| error.to_string())?.path();
@@ -153,16 +231,20 @@ pub fn declarations(dir: &Path) -> Result<Vec<(String, Vec<String>)>, String> {
 }
 
 /// `crate::plugin_shared_keys`' text for `declarations`.
-pub fn shared_table(declarations: &[(String, Vec<String>)]) -> String {
+pub fn shared_table(declarations: &crate::shared_keys::Declarations) -> String {
     let mut text = String::from(
         "//! Generated from docs/schema/plugins/*.schema.json by `python3 tests/config_docs.py --write`; do not edit.\n\
-         //! Each shipped plugin's keys a coordinator may share (`x-shared`), dotted below `[plugins.NAME]`.\n\n\
-         /// Each shipped plugin with settings, and its shared keys.\n\
+         //! Each shipped plugin's leaves a coordinator may share (`x-shared`), dotted below\n\
+         //! `[plugins.NAME]`, `*` any name, each with its kind (`crate::shared_keys::Kind`).\n\n\
+         /// Each shipped plugin with settings, and its shared leaves.\n\
          #[rustfmt::skip]\n\
-         pub const SHIPPED: &[(&str, &[&str])] = &[\n",
+         pub const SHIPPED: &[(&str, &[(&str, &str)])] = &[\n",
     );
     for (name, keys) in declarations {
-        let keys: Vec<String> = keys.iter().map(|key| format!("{key:?}")).collect();
+        let keys: Vec<String> = keys
+            .iter()
+            .map(|(key, kind)| format!("({key:?}, {kind:?})"))
+            .collect();
         text.push_str(&format!("    ({name:?}, &[{}]),\n", keys.join(", ")));
     }
     text.push_str("];\n");

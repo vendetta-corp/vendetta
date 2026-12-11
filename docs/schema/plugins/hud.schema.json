@@ -23,6 +23,8 @@
       "default": 15.0,
       "description": "The rows' text size in pixels, 6 to 36; titles and notes follow it.",
       "format": "double",
+      "maximum": 36.0,
+      "minimum": 6.0,
       "type": "number",
       "x-shared": true
     },
@@ -55,6 +57,8 @@
       "default": 0.75,
       "description": "How opaque the cards' background is, from 0 to 1; text stays solid.",
       "format": "double",
+      "maximum": 1.0,
+      "minimum": 0.0,
       "type": "number",
       "x-shared": true
     },

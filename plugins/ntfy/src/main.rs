@@ -47,7 +47,6 @@ struct Settings {
     #[schemars(skip)]
     _command: Option<Vec<String>>,
     /// The topic's full HTTPS URL, as `https://HOST/TOPIC`.
-    #[schemars(extend("x-shared" = true))]
     url: String,
     /// The bearer token for a protected topic: from the environment, a command, or
     /// the password manager.

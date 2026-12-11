@@ -61,7 +61,7 @@ enables one puts it in "Waiting for you" on the Plugins page.
   the link hello and on change (`plugins_state`).
 - The coordinator keeps `installs.json` (versioned, survives restarts, like `rollout.json`):
   per `(plugin, source, commit)`: its asks, whether the owner confirmed it, and per target
-  worker `needs_confirm | installing | installed | failed {reason}`. Targets = workers whose
+  worker `needs_confirm | installing | installed | failed {reason} | keeps {source}`. Targets = workers whose
   effective config enables it and lack it.
 - Every target already has it: no entry, no confirmation.
 - The confirmation is the existing Plugins-page pattern: a "Waiting for you" row on the

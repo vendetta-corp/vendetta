@@ -37,7 +37,7 @@ fn config_schema() -> Value {
 
 #[cfg(test)]
 /// The shipped plugins' shared keys, from their `docs/schema/plugins` files.
-fn shipped_declarations() -> Vec<(String, Vec<String>)> {
+fn shipped_declarations() -> vendetta_protocol::shared_keys::Declarations {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/schema/plugins");
     vendetta_protocol::plugin_settings::declarations(&dir).unwrap_or_else(|error| panic!("{error}"))
 }
@@ -57,7 +57,7 @@ fn mark_shared(
         let shared = match registry.sharing(&parts) {
             Sharing::Shared => "yes",
             Sharing::Enforced => "enforced",
-            Sharing::HostOnly if partly_shared(&parts) => "some",
+            Sharing::HostOnly if partly_shared(&parts) || registry.shared_below(&parts) => "some",
             Sharing::HostOnly => "",
         };
         if let Some(object) = node.as_object_mut() {

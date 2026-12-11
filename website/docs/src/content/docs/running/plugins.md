@@ -638,7 +638,7 @@ that this host lacks is installed from its `source`:
 [plugins.notes]
 enabled = true
 source = "me/notes"   # a repository, as `vendetta plugin install` takes it
-# commit = "…"        # install exactly this commit, not the newest
+# commit = "…"        # install exactly this commit (all 40 hex digits), not the newest
 ```
 
 Without a `source`, a plugin comes from the [index](https://vendetta.sh/plugins)'s entry of

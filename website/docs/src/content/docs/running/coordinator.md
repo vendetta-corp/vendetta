@@ -503,7 +503,10 @@ worker will do or why it can't ("mac: can't: no macOS build"). One **Install** i
 on each of them, and on any worker that joins or turns it on later, without asking again:
 the coordinator pins its `source` and `commit` in the untargeted `[[shared]]`, so every
 worker installs that commit. A new commit, another source, or new asks need a new Install.
-When every worker that turns it on has it already, nothing asks.
+When every worker that turns it on has it already, nothing asks. A worker that has the
+plugin from another source keeps that copy ("pi: keeps its own copy from you/notes"), and
+one whose `[plugins.NAME] command` runs a program of your own is never installed over.
+Vendetta's own plugins take one Install each, every worker building at its own version.
 
 Each worker's own Plugins page shows its progress and failures, with **Retry**, and the
 fleet's row too, which says to confirm it in the app paired with your coordinator. Only you

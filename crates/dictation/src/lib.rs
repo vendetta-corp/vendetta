@@ -26,6 +26,7 @@ pub struct Recording {
     pub device: Option<String>,
     /// At this length the recording stops and is transcribed, up to 7200.
     #[schemars(extend("x-shared" = true))]
+    #[schemars(range(min = 1, max = 7200))]
     pub max_seconds: u64,
 }
 

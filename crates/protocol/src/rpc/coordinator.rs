@@ -317,6 +317,17 @@ pub enum InstallState {
     Failed {
         reason: String,
     },
+    /// It has the plugin from another source, which it keeps.
+    Keeps {
+        source: String,
+    },
+}
+
+impl InstallState {
+    /// Whether the worker is done with it: installed, or keeping its own copy.
+    pub fn settled(&self) -> bool {
+        matches!(self, InstallState::Installed | InstallState::Keeps { .. })
+    }
 }
 
 /// A plugin a worker's config turns on and it lacks: what it would install

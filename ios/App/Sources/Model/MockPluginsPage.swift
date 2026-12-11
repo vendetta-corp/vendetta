@@ -36,7 +36,7 @@ enum MockPluginsPage {
             ],
             "note": "From me/alert-log at cccccccccccc. a: installs it; b: installs it; mac: can't: no macOS build. Workers that turn it on later install it too.",
             "text": "It asks for: Runs `./alert-log` as you; Serves: alerts",
-            "title": "Install alert-log on a, b, and mac?"
+            "title": "Install alert-log on a and b?"
           },
           "label": "Install",
           "on": {
@@ -52,7 +52,7 @@ enum MockPluginsPage {
       ],
       "detail": "a: installs it · b: installs it · mac: can't: no macOS build",
       "kind": "toggle_row",
-      "status": "Waiting for you",
+      "status": "Confirm it in the app paired with your coordinator.",
       "title": "alert-log",
       "tone": "ask"
     },

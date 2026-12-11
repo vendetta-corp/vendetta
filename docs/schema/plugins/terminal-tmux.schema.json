@@ -63,8 +63,8 @@
       "default": 42,
       "description": "The longest title in a label, in columns.",
       "format": "uint16",
-      "maximum": 65535,
-      "minimum": 0,
+      "maximum": 200,
+      "minimum": 8,
       "type": "integer",
       "x-shared": true
     },
