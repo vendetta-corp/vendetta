@@ -37,6 +37,56 @@ pub(crate) fn reference() -> String {
     text
 }
 
+/// The reference's default of the key `key` (dotted, any part a name),
+/// as its Default column writes it; none when it has none or is unknown.
+pub(crate) fn default_of(key: &str) -> Option<String> {
+    let text = reference();
+    let parts: Vec<&str> = key.split('.').collect();
+    // Each part may be a name the reference writes `NAME`.
+    let mut candidates: Vec<Vec<String>> = vec![Vec::new()];
+    for part in &parts {
+        candidates = candidates
+            .into_iter()
+            .flat_map(|prefix| {
+                [part.to_string(), "NAME".to_string()].map(|next| {
+                    let mut path = prefix.clone();
+                    path.push(next);
+                    path
+                })
+            })
+            .collect();
+    }
+    candidates.iter().find_map(|path| {
+        let (last, table) = path.split_last()?;
+        let key = if table.is_empty() {
+            format!("| `{last}` |")
+        } else {
+            format!("| `[{}] {last}` |", table.join("."))
+        };
+        let line = text.lines().find(|line| line.starts_with(&key))?;
+        let default = line.split(" | ").nth(2)?.trim().trim_matches('`');
+        (!default.is_empty()).then(|| default.to_owned())
+    })
+}
+
+/// Whether the reference lists `key` (dotted, any part a name) at all.
+pub(crate) fn known(key: &str) -> bool {
+    let text = reference();
+    let parts: Vec<&str> = key.split('.').collect();
+    text.lines().any(|line| {
+        let Some(cell) = line.split(" | ").next() else {
+            return false;
+        };
+        let cell = cell.trim_start_matches("| ").replace(['`', '[', ']'], "");
+        let named: Vec<&str> = cell.split(['.', ' ']).collect();
+        named.len() == parts.len()
+            && named
+                .iter()
+                .zip(&parts)
+                .all(|(have, want)| *have == "NAME" || have == want)
+    })
+}
+
 /// The Shared column: whether the coordinator's shared layer may set the
 /// key at `path` (`NAME` any name), by the registry
 /// (`vendetta_base::settings::shared`).

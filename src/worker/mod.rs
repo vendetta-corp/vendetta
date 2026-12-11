@@ -5,6 +5,7 @@
 pub(crate) mod activity;
 pub(crate) mod alerts;
 pub(crate) mod config_reload;
+pub(crate) mod config_show;
 pub(crate) mod coordinator;
 pub(crate) mod credentials;
 pub(crate) mod fleet;

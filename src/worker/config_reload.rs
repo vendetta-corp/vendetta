@@ -31,8 +31,16 @@ const SHARED: [&str; 2] = ["master", "icons"];
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Command {
-    /// Parse and validate the config file without applying it.
+    /// Parse and validate the config file, with the coordinator's shared
+    /// layer and, on a coordinator, coordinator.toml's [[shared]], without
+    /// applying it.
     Check,
+    /// Each value this worker runs with and where it comes from: default,
+    /// coordinator, or this worker.
+    Show {
+        /// One key or table, dotted: `auto_delete.after`, `plugins.ntfy`.
+        key: Option<String>,
+    },
     /// Have the worker read and apply the config file now; it also does
     /// whenever the file changes.
     Reload,
@@ -56,7 +64,15 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             ) {
                 eprintln!("Warning: {warning}");
             }
+            check_shared(&path)?;
             println!("{} is valid", path.display());
+            Ok(())
+        }
+        Command::Show { key } => {
+            let path = config.unwrap_or_else(vendetta_base::config::default_path);
+            for line in crate::worker::config_show::lines(&path, key.as_deref())? {
+                println!("{line}");
+            }
             Ok(())
         }
         Command::Reload => {
@@ -74,6 +90,27 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// The shared layer beside `path`: every key one the coordinator may share
+/// (a worker ignores the rest); and, on a coordinator, its `[[shared]]`.
+fn check_shared(path: &Path) -> Result<()> {
+    let shared = vendetta_protocol::config::shared_path(path);
+    if let Ok(text) = std::fs::read_to_string(&shared) {
+        let mut table: toml::Table = text
+            .parse()
+            .with_context(|| format!("Parse {}", shared.display()))?;
+        table.remove("placement");
+        vendetta_base::settings::shared::check(&table)
+            .with_context(|| format!("{}", shared.display()))?;
+        println!("{} is valid", shared.display());
+    }
+    let coordinator = vendetta_base::settings::coordinator_file::config_path();
+    if coordinator.exists() {
+        vendetta_base::settings::coordinator_file::Config::load(&coordinator)?;
+        println!("{} is valid", coordinator.display());
+    }
+    Ok(())
 }
 
 /// `[tui]` and its profiles, by the chooser's own `check`, when a plugin

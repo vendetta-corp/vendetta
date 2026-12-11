@@ -7,7 +7,8 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 pub use vendetta_app_wire::{
-    AgentLogin, DeniedLogin, FixStep, LaunchLogin, LoginSource, PlacementVerdict,
+    AgentLogin, DeniedLogin, FixStep, LaunchLogin, LoginSource, OVERRIDE_HERE, PlacementVerdict,
+    RESET_TO_SHARED, SettingSource,
 };
 
 /// This group's typed methods, as `crate::schema::typed::<T>()`.
