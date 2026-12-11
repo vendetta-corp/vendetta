@@ -373,7 +373,7 @@ pub fn stamp() -> Option<(SystemTime, u64)> {
 /// in a team in it (`joining`). Unreadable is empty: for showing only;
 /// auto-delete reads `checked`.
 pub fn current() -> Arc<Teams> {
-    crate::agents::joining::teams(TEAMS.current())
+    crate::agents::joining::teams(|| TEAMS.current())
 }
 
 /// Every team, or why the saved teams cannot be read.
