@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent picture styles</title>
+<style>
+:root { --bg:#fbfbfc; --fg:#151619; --muted:#6e7076; --card:#f0f0f2; --line:#e2e2e5; --accent:#151619; --accent-ink:#fbfbfc; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0f1012; --fg:#eef0f3; --muted:#9a9ca3; --card:#18191c; --line:#26272b; --accent:#eef0f3; --accent-ink:#0f1012; } }
+* { box-sizing:border-box; }
+body { margin:0; padding:16px 16px 96px; background:var(--bg); color:var(--fg); font:16px/1.5 -apple-system,system-ui,sans-serif; }
+main { max-width:1100px; margin:0 auto; }
+h1 { font-size:22px; margin:0 0 4px; }
+h2 { font-size:19px; margin:0; display:flex; gap:10px; align-items:baseline; }
+h2 b { font-size:13px; font-weight:600; border:1px solid var(--line); border-radius:6px; padding:1px 8px; }
+.lede { color:var(--muted); margin:0 0 20px; }
+section { border-top:1px solid var(--line); padding:20px 0 8px; }
+section > p { color:var(--muted); margin:4px 0 14px; }
+.pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:12px; margin-bottom:12px; }
+
+/* The two app themes, forced per panel (the app's paper, ink and status tones). */
+.theme { border-radius:12px; padding:6px 0; border:1px solid var(--line); }
+.light { --p:#fbfbfc; --p3:#e2e2e5; --ink:#151619; --mut:#6e7076; --rule:#ececef; --live:oklch(50% 0.15 150); --ready:oklch(50% 0.13 250); --ask:oklch(55% 0.13 75); background:var(--p); color:var(--ink); }
+.dark { --p:oklch(16.5% 0.004 264); --p3:oklch(24% 0.006 264); --ink:oklch(95% 0.003 264); --mut:oklch(68% 0.008 264); --rule:oklch(26.5% 0.006 264); --live:oklch(78% 0.17 150); --ready:oklch(76% 0.11 245); --ask:oklch(84% 0.15 88); background:var(--p); color:var(--ink); }
+.theme .tag { font-size:12px; color:var(--mut); padding:4px 16px 2px; }
+
+.row { display:flex; align-items:center; gap:12px; padding:6px 16px; min-height:52px; }
+.row + .row { border-top:1px solid var(--rule); }
+.row.member { padding-left:40px; }
+.row .t { min-width:0; }
+.row .t div { font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.row .t small { display:block; font-size:13px; color:var(--mut); }
+
+.pic { position:relative; flex:none; }
+.pic svg { display:block; border-radius:50%; }
+.dot { position:absolute; right:-3px; bottom:-3px; border-radius:50%; background:var(--p); padding:2px; }
+.dot i { display:block; width:100%; height:100%; border-radius:50%; background:var(--tone); }
+.running { --tone:var(--live); } .idle { --tone:var(--ready); } .asking { --tone:var(--ask); }
+.team { display:grid; place-items:center; border-radius:50%; background:var(--p3); box-shadow:inset 0 0 0 1px var(--rule); line-height:1; }
+
+.big { display:grid; grid-template-columns:repeat(auto-fill,minmax(112px,1fr)); gap:16px 8px; padding:14px 12px; }
+.big figure { margin:0; display:grid; justify-items:center; gap:6px; }
+.big figcaption { font-size:12px; color:var(--mut); text-align:center; max-width:110px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+.bar { position:fixed; left:0; right:0; bottom:0; display:flex; gap:8px; align-items:center; padding:10px 16px calc(10px + env(safe-area-inset-bottom)); background:var(--card); border-top:1px solid var(--line); }
+.bar span { flex:1; color:var(--muted); font-size:15px; }
+.bar button { font:inherit; min-height:44px; min-width:56px; padding:0 14px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+.bar button.on { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
+</style></head>
+<body><main>
+<h1>Agent picture styles</h1>
+<p class="lede">Each agent's picture comes from its conversation key alone. Sample agents, same rows in every style; the first row is a manager with its team picture as today. Pick one below.</p>
+<div id="styles"></div>
+</main>
+<div class="bar"><span id="status">Pick a style</span><button data-pick="A">A</button><button data-pick="B">B</button><button data-pick="C">C</button><button id="send">Send</button></div>
+<script>
+// ---------------------------------------------------------------------------
+// Spec. Every style turns a conversation key into a picture description in a
+// 100×100 box, clipped to the circle of radius 50:
+//   { bg: Paint, shapes: [Shape] }
+//   Paint  = { solid: "#rrggbb" } | { linear: [c0, c1], angle }      (angle in degrees, 0 = left→right)
+//   Shape  = { circle: [cx, cy, r] } | { rect: [x, y, w, h, radius, rotation] } | { poly: [[x, y], …] }
+//            plus fill: Paint | { radial: [inner, outer], hold } (inner up to `hold`·r, then fading to outer at r), and opacity 0..1
+// Same key, same picture, in every client and in both themes.
+// ---------------------------------------------------------------------------
+
+// FNV-1a over the key's UTF-8 bytes, 32-bit.
+function fnv1a(text) {
+  let h = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(text)) { h ^= byte; h = Math.imul(h, 0x01000193) >>> 0; }
+  return h >>> 0;
+}
+// mulberry32: the 32-bit generator every style draws from, seeded with the hash.
+function rng(seed) {
+  let a = seed >>> 0;
+  const next = () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return {
+    next,
+    range: (lo, hi) => lo + next() * (hi - lo),
+    int: (n) => Math.floor(next() * n),
+    pick: (list) => list[Math.floor(next() * list.length)],
+  };
+}
+// OKLCH → #rrggbb, clamped to sRGB.
+function oklch(L, C, hue) {
+  const h = (hue * Math.PI) / 180, a = C * Math.cos(h), b = C * Math.sin(h);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const lin = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+  return '#' + lin.map((v) => {
+    const c = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.max(v, 0) ** (1 / 2.4) - 0.055;
+    return Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0');
+  }).join('');
+}
+// A base hue that skips the olive band (75°–125°), which turns muddy at low chroma.
+const baseHue = (r) => (125 + r.next() * 310) % 360;
+
+// --- A · Shapes -------------------------------------------------------------
+// Two to three flat shapes on a quarter grid: a large form, a counter form, a small accent.
+function styleA(key) {
+  const r = rng(fnv1a(key));
+  const h = baseHue(r), dark = r.next() < 0.4;
+  const ground = dark ? oklch(0.34, 0.05, h) : oklch(0.9, 0.035, h);
+  const main = oklch(0.66, 0.12, h);
+  const counter = oklch(dark ? 0.82 : 0.48, dark ? 0.08 : 0.09, h + r.pick([-40, 35, 150]));
+  const accent = dark ? oklch(0.95, 0.025, h) : oklch(0.3, 0.05, h);
+  const turn = r.int(4) * 90;
+  const spin = ([x, y]) => { // rotate a point about the centre by `turn`
+    const t = (turn * Math.PI) / 180, dx = x - 50, dy = y - 50;
+    return [50 + dx * Math.cos(t) - dy * Math.sin(t), 50 + dx * Math.sin(t) + dy * Math.cos(t)];
+  };
+  const arc = (cx, cy, rad, from, to, n = 24) => {
+    const pts = [];
+    for (let i = 0; i <= n; i++) { const a = ((from + ((to - from) * i) / n) * Math.PI) / 180; pts.push([cx + rad * Math.cos(a), cy + rad * Math.sin(a)]); }
+    return pts;
+  };
+  const shapes = [];
+  const big = r.pick(['quarter', 'half', 'disc']);
+  if (big === 'quarter') shapes.push({ poly: [[8, 8], ...arc(8, 8, r.range(66, 76), 0, 90)].map(spin), fill: { solid: main }, opacity: 1 });
+  if (big === 'half') shapes.push({ poly: arc(50, r.range(50, 58), r.range(32, 38), 180, 360).map(spin), fill: { solid: main }, opacity: 1 });
+  if (big === 'disc') shapes.push({ circle: [...spin([r.range(36, 44), r.range(36, 44)]), r.range(24, 30)], fill: { solid: main }, opacity: 1 });
+  const second = r.pick(['bar', 'disc', 'tri']);
+  if (second === 'bar') {
+    const [cx, cy] = spin([r.range(52, 64), r.range(58, 70)]);
+    shapes.push({ rect: [cx - 30, cy - 7, 60, 14, 7, r.pick([0, 45, 90, 135])], fill: { solid: counter }, opacity: 0.92 });
+  }
+  if (second === 'disc') shapes.push({ circle: [...spin([r.range(60, 68), r.range(60, 68)]), r.range(14, 20)], fill: { solid: counter }, opacity: 0.92 });
+  if (second === 'tri') {
+    const s = r.range(26, 34), [x, y] = [r.range(56, 64), r.range(60, 66)];
+    shapes.push({ poly: [[x - s / 2, y + s / 2], [x + s / 2, y + s / 2], [x + s / 2, y - s / 2]].map(spin), fill: { solid: counter }, opacity: 0.92 });
+  }
+  if (r.next() < 0.75) shapes.push({ circle: [...spin(r.pick([[70, 30], [30, 72], [72, 72]])), r.range(5, 8)], fill: { solid: accent }, opacity: 1 });
+  return { bg: { solid: ground }, shapes };
+}
+
+// --- B · Grid ---------------------------------------------------------------
+// A 5×5 grid mirrored left to right, soft rounded cells, corners left out so it reads round.
+// A project's conversations take hues spread by their index (golden-ratio steps from the
+// project's own start); with no project the key picks the hue. The key's draw is made either way.
+function styleB(key, project = '', index = 0) {
+  const r = rng(fnv1a(key));
+  const own = baseHue(r);
+  const h = project ? (125 + (((fnv1a(project) / 4294967296 + index * 0.6180339887498949) % 1) * 310)) % 360 : own;
+  const bg = { linear: [oklch(0.62, 0.11, h), oklch(0.44, 0.1, h + r.range(20, 40))], angle: 45 + r.int(4) * 90 };
+  const on = oklch(0.97, 0.018, h), half = oklch(0.85, 0.06, h - 30);
+  const cell = 12, gap = 2, start = 50 - (5 * cell + 4 * gap) / 2;
+  const cells = [];
+  for (let tries = 0; tries < 8; tries++) {
+    cells.length = 0;
+    for (let row = 0; row < 5; row++) for (let col = 0; col < 3; col++) {
+      if ((row === 0 || row === 4) && col === 0) continue; // the corners
+      const v = r.next();
+      if (v < 0.5) cells.push([row, col, v < 0.12 ? 'half' : 'on']);
+    }
+    if (cells.length >= 6 && cells.length <= 10) break;
+  }
+  const shapes = [];
+  for (const [row, col, kind] of cells) for (const c of col === 2 ? [2] : [col, 4 - col]) {
+    shapes.push({ rect: [start + c * (cell + gap), start + row * (cell + gap), cell, cell, 3.5, 0], fill: { solid: kind === 'on' ? on : half }, opacity: kind === 'on' ? 0.95 : 0.55 });
+  }
+  return { bg, shapes };
+}
+
+// --- C · Fields -------------------------------------------------------------
+// Three soft colour fields drifting over a two-tone ground, like light through glass.
+function styleC(key) {
+  const r = rng(fnv1a(key));
+  const h = baseHue(r);
+  const deep = r.next() < 0.5; // a deep or a light ground, so neighbours differ in value as well as hue
+  const bg = { linear: deep ? [oklch(0.42, 0.09, h), oklch(0.3, 0.08, h + 30)] : [oklch(0.86, 0.05, h), oklch(0.7, 0.09, h - 30)], angle: r.range(0, 360) };
+  const hues = [h + r.range(50, 80), h - r.range(50, 80), h + r.range(160, 200)];
+  const lights = deep ? [0.72, 0.6, 0.85] : [0.66, 0.56, 0.9], chroma = [0.16, 0.17, 0.09];
+  const start = r.range(0, 2 * Math.PI);
+  const shapes = hues.map((hue, i) => {
+    const a = start + (i * 2 * Math.PI) / 3 + r.range(-0.5, 0.5), d = r.range(18, 30);
+    const col = oklch(lights[i], chroma[i], hue);
+    return { circle: [50 + d * Math.cos(a), 50 + d * Math.sin(a), r.range(30, 42)], fill: { radial: [col, col + '00'], hold: 0.35 }, opacity: i === 2 ? 0.75 : 0.95 };
+  });
+  return { bg, shapes };
+}
+
+// ---------------------------------------------------------------------------
+// Drawing: the description as SVG (the plugin rasterises the same description).
+// ---------------------------------------------------------------------------
+let uid = 0;
+function svg(desc, size) {
+  const id = 'p' + uid++, defs = [];
+  const paint = (p, tag) => {
+    if (p.solid) return p.solid;
+    const g = `${id}${tag}`;
+    if (p.linear) {
+      const t = (p.angle * Math.PI) / 180, dx = Math.cos(t) * 50, dy = Math.sin(t) * 50;
+      defs.push(`<linearGradient id="${g}" gradientUnits="userSpaceOnUse" x1="${50 - dx}" y1="${50 - dy}" x2="${50 + dx}" y2="${50 + dy}"><stop offset="0" stop-color="${p.linear[0]}"/><stop offset="1" stop-color="${p.linear[1]}"/></linearGradient>`);
+    } else {
+      defs.push(`<radialGradient id="${g}"><stop offset="0" stop-color="${p.radial[0]}"/><stop offset="${p.hold ?? 0}" stop-color="${p.radial[0]}"/><stop offset="1" stop-color="${p.radial[1]}"/></radialGradient>`);
+    }
+    return `url(#${g})`;
+  };
+  const body = desc.shapes.map((s, i) => {
+    const attrs = `fill="${paint(s.fill, i)}" fill-opacity="${s.opacity}"`;
+    if (s.circle) return `<circle cx="${s.circle[0]}" cy="${s.circle[1]}" r="${s.circle[2]}" ${attrs}/>`;
+    if (s.rect) {
+      const [x, y, w, h, rad, rot] = s.rect;
+      return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rad}" transform="rotate(${rot} ${x + w / 2} ${y + h / 2})" ${attrs}/>`;
+    }
+    return `<polygon points="${s.poly.map((p) => p.map((v) => v.toFixed(2)).join(',')).join(' ')}" ${attrs}/>`;
+  }).join('');
+  const bg = paint(desc.bg, 'bg');
+  return `<svg width="${size}" height="${size}" viewBox="0 0 100 100"><defs>${defs.join('')}<clipPath id="${id}c"><circle cx="50" cy="50" r="50"/></clipPath></defs><g clip-path="url(#${id}c)"><rect width="100" height="100" fill="${bg}"/>${body}</g></svg>`;
+}
+
+// ---------------------------------------------------------------------------
+// The page.
+// ---------------------------------------------------------------------------
+const MANAGER = { title: 'Agent avatars', project: 'vendetta · manager', state: 'running', emoji: '🎨' };
+const AGENTS = [
+  ['Avatars: styles page', 'vendetta', 'running', 'vendetta:conversation:v1/6:claude/36:6513270e-269e-4d37-b2a7-4de452e6b438'],
+  ['Fixed sleeps in tests', 'vendetta', 'running', 'vendetta:conversation:v1/6:claude/36:d23f0824-128b-4f33-8c5c-7fd0a6a3a450'],
+  ['RAM diet', 'vendetta', 'idle', 'vendetta:conversation:v1/6:claude/36:9531985d-5d9d-49f8-9818-e811892f902b'],
+  ['Placement iOS', 'vendetta', 'asking', 'vendetta:conversation:v1/6:claude/36:36f675cc-81e7-4ef5-a8e2-5d940ed90475'],
+  ['Delete a Mac agent', 'vendetta', 'running', 'vendetta:conversation:v1/6:claude/36:6b0d549b-6f03-475a-9600-a35a099950d8'],
+  ['Reviewer: production code', 'vendetta', 'idle', 'vendetta:conversation:v1/6:claude/36:8d116ece-1738-47d9-bd9c-172411e20b8f'],
+  ['Cross-worker media', 'vendetta', 'running', 'vendetta:conversation:v1/6:claude/36:90c192cf-d3ac-44af-8f21-ddb66cad4a26'],
+  ['Weekly report', 'shop', 'idle', 'vendetta:conversation:v1/6:claude/36:a170b338-3926-4059-b28c-105d1fb17c23'],
+  ['News briefs', 'shop', 'asking', 'vendetta:conversation:v1/6:claude/36:0fd630f1-f29d-4da9-953f-48f1a09f76b5'],
+  ['Importer API', 'shop', 'running', 'vendetta:conversation:v1/6:claude/36:0cb1e29c-658c-4a14-95e6-0af593bd04cf'],
+  ['Marketing lead', 'company', 'idle', 'vendetta:conversation:v1/6:claude/36:8e81973e-0bec-47b0-b898-d190f9ebdacc'],
+  ['SEO lead', 'company', 'running', 'vendetta:conversation:v1/6:claude/36:6b4cb242-4a23-4596-a217-beaddbc496cb'],
+].map(([title, project, state, key]) => ({ title, project, state, key }));
+// Each agent's place in its project, in key order, as the worker hands it out.
+for (const a of AGENTS) a.index = AGENTS.filter((b) => b.project === a.project && b.key < a.key).length;
+
+const STYLES = [
+  { id: 'A', name: 'Shapes', fn: styleA, line: 'A large form, a counter form and a small accent in one hue family, flat colour on a tinted or deep ground.' },
+  { id: 'B', name: 'Grid', fn: styleB, line: 'A mirrored 5×5 grid of soft rounded cells on a two-tone gradient.' },
+  { id: 'C', name: 'Fields', fn: styleC, line: 'Three soft colour fields blending over a gradient ground, no hard edges.' },
+];
+
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const dotSize = (size) => Math.round(8 + size * 0.14);
+const dot = (state, size) => `<span class="dot ${state}" style="width:${dotSize(size)}px;height:${dotSize(size)}px"><i></i></span>`;
+const pic = (style, a, size) => `<span class="pic">${svg(style.fn(a.key, a.project, a.index), size)}${dot(a.state, size)}</span>`;
+const team = (size) => `<span class="pic"><span class="team" style="width:${size}px;height:${size}px;font-size:${size * 0.5}px">${MANAGER.emoji}</span>${dot(MANAGER.state, size)}</span>`;
+
+function rows(style, theme) {
+  return `<div class="theme ${theme}"><div class="tag">${theme === 'light' ? 'Light' : 'Dark'}</div>
+    <div class="row">${team(40)}<div class="t"><div>${esc(MANAGER.title)}</div><small>${esc(MANAGER.project)}</small></div></div>
+    ${AGENTS.map((a, i) => `<div class="row${i < 1 ? ' member' : ''}">${pic(style, a, 40)}<div class="t"><div>${esc(a.title)}</div><small>${esc(a.project)} · ${a.state}</small></div></div>`).join('')}
+  </div>`;
+}
+function bigs(style, theme) {
+  return `<div class="theme ${theme}"><div class="big">${AGENTS.map((a) => `<figure>${pic(style, a, 96)}<figcaption>${esc(a.title)}</figcaption></figure>`).join('')}</div></div>`;
+}
+
+document.getElementById('styles').innerHTML = STYLES.map((s) => `
+  <section id="style-${s.id}">
+    <h2><b>${s.id}</b>${s.name}</h2>
+    <p>${s.line}</p>
+    <div class="pair">${rows(s, 'light')}${rows(s, 'dark')}</div>
+    <div class="pair">${bigs(s, 'light')}${bigs(s, 'dark')}</div>
+  </section>`).join('');
+
+// Picking.
+const app = window.vendetta;
+let picked = null;
+const status = document.getElementById('status');
+document.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => {
+  picked = b.dataset.pick;
+  document.querySelectorAll('[data-pick]').forEach((o) => o.classList.toggle('on', o === b));
+  status.textContent = `${picked} · ${STYLES.find((s) => s.id === picked).name}`;
+}));
+document.getElementById('send').addEventListener('click', async () => {
+  if (!picked) { status.textContent = 'Pick a style first'; return; }
+  if (!app) { status.textContent = 'Sending needs the Vendetta app'; return; }
+  try { await app.send(`Agent pictures: style ${picked} (${STYLES.find((s) => s.id === picked).name}).`); status.textContent = 'Sent'; }
+  catch (e) { status.textContent = `Not sent: ${e?.message ?? e}`; }
+});
+</script>
+</body></html>
