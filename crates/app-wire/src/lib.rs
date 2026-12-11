@@ -1790,16 +1790,31 @@ pub enum LoginProvider {
     Codex,
     /// The Google login Antigravity uses.
     Google,
+    /// The harness's own login or provider config (its `/login`): its
+    /// source is always `own`.
+    Native,
 }
 
 impl LoginProvider {
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Google];
+    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Google, Self::Native];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Google => "google",
+            Self::Native => "native",
+        }
+    }
+
+    /// How the apps name it: "Claude", "ChatGPT", "Google"; the harness's
+    /// own is named with its harness.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "ChatGPT",
+            Self::Google => "Google",
+            Self::Native => "Its own login",
         }
     }
 

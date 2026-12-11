@@ -96,6 +96,8 @@ impl Plugin for Omp {
             logins: vec![
                 vendetta_protocol::LoginProvider::Claude,
                 vendetta_protocol::LoginProvider::Codex,
+                vendetta_protocol::LoginProvider::Google,
+                vendetta_protocol::LoginProvider::Native,
             ],
             open_transcript_prefix: None,
             // omp brands its title and shows a spinner and a prompt marker.
@@ -482,55 +484,150 @@ const SWITCHES: &[&str] = &[
 #[cfg(test)]
 mod tests;
 
-/// The models a list written by the extension offers: at most 512, each a
-/// `provider/id` on one line; anything else, or a list past 1 MiB, offers none.
+/// The models the lists written by the extension offer (`omp-models.json`, by
+/// login and source): at most 512, each a `provider/id` on one line, tagged
+/// with its login, and with its source when only one source lists it; each
+/// login's defaults first, so a start on it runs its default
+/// (`agents::harnesses::login_model`). Anything else, or a file past 4 MiB,
+/// offers none.
 fn offered_models(path: &Path) -> Vec<vendetta_harness::wire::OfferedModel> {
+    use std::collections::BTreeMap;
     use std::io::Read;
+    use vendetta_protocol::LoginProvider;
+    use vendetta_protocol::rpc::ui::LoginSource;
+    #[derive(serde::Deserialize)]
+    struct Listed {
+        #[serde(default)]
+        default: Option<String>,
+        models: Vec<Model>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Model {
+        id: String,
+        name: String,
+    }
+    const LIMIT: u64 = 4 << 20;
     let mut text = String::new();
     let Ok(file) = File::open(path) else {
         return Vec::new();
     };
-    if file.take(1 << 20).read_to_string(&mut text).is_err() || text.len() >= 1 << 20 {
+    if file.take(LIMIT).read_to_string(&mut text).is_err() || text.len() as u64 >= LIMIT {
         return Vec::new();
     }
-    let Ok(models) = serde_json::from_str::<Vec<vendetta_harness::wire::OfferedModel>>(&text)
+    let Ok(lists) = serde_json::from_str::<BTreeMap<String, BTreeMap<String, Listed>>>(&text)
     else {
         return Vec::new();
     };
     let one_line =
         |text: &str| !text.is_empty() && text.len() <= 256 && !text.chars().any(char::is_control);
-    models
+    let valid = |model: &Model| {
+        one_line(&model.id)
+            && one_line(&model.name)
+            && model.id.contains('/')
+            && !model.id.starts_with('-')
+            && !model.id.chars().any(char::is_whitespace)
+    };
+    let mut offered = Vec::new();
+    for login in LoginProvider::ALL {
+        let Some(sources) = lists.get(login.name()) else {
+            continue;
+        };
+        let sources: Vec<(LoginSource, &Listed)> = [
+            ("own", LoginSource::Own),
+            ("coordinator", LoginSource::Coordinator),
+        ]
         .into_iter()
-        .filter(|model| {
-            one_line(&model.id)
-                && one_line(&model.name)
-                && model.id.contains('/')
-                && !model.id.starts_with('-')
-                && !model.id.chars().any(char::is_whitespace)
-        })
-        .take(512)
-        .collect()
+        .filter_map(|(name, source)| Some((source, sources.get(name)?)))
+        .collect();
+        // Each model once: its name as the first source lists it, its
+        // source when that is the only one; defaults first.
+        let mut models: Vec<(String, String, Vec<LoginSource>)> = Vec::new();
+        let mut defaults = Vec::new();
+        for (source, listed) in &sources {
+            for model in listed.models.iter().filter(|model| valid(model)) {
+                match models.iter_mut().find(|(id, ..)| *id == model.id) {
+                    Some((.., has)) => has.push(*source),
+                    None => models.push((model.id.clone(), model.name.clone(), vec![*source])),
+                }
+            }
+            if let Some(default) = &listed.default
+                && !defaults.contains(default)
+            {
+                defaults.push(default.clone());
+            }
+        }
+        let rank = |id: &str| defaults.iter().position(|default| default == id);
+        models.sort_by_key(|(id, ..)| rank(id).unwrap_or(usize::MAX));
+        offered.extend(models.into_iter().map(|(id, name, has)| {
+            vendetta_harness::wire::OfferedModel {
+                id,
+                name,
+                login: Some(login),
+                source: match has.as_slice() {
+                    [only] => Some(*only),
+                    _ => None,
+                },
+            }
+        }));
+    }
+    offered.truncate(512);
+    offered
 }
 
 #[cfg(test)]
 mod offered_tests {
+    use vendetta_protocol::LoginProvider;
+    use vendetta_protocol::rpc::ui::LoginSource;
+
     #[test]
-    fn the_extension_list_is_offered_bounded() {
+    fn the_extension_lists_are_offered_by_login_bounded() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("omp-models.json");
         assert!(super::offered_models(&path).is_empty());
         std::fs::write(
             &path,
-            r#"[{"id":"anthropic/claude-x","name":"Claude X"},{"id":"--model","name":"x"},
-                {"id":"bare","name":"b"},{"id":"a/b c","name":"x"}]"#,
+            r#"{"claude": {
+                  "own": {"default": "anthropic/opus", "models": [
+                    {"id":"anthropic/sonnet","name":"Sonnet"},{"id":"anthropic/opus","name":"Opus"},
+                    {"id":"--model","name":"x"},{"id":"bare","name":"b"},{"id":"a/b c","name":"x"}]},
+                  "coordinator": {"default": "anthropic/opus", "models": [
+                    {"id":"anthropic/opus","name":"Opus"},{"id":"anthropic/haiku","name":"Haiku"}]}},
+                "native": {"own": {"models": [{"id":"openai/gpt","name":"GPT"}]}},
+                "google": {"coordinator": {"models": []}}}"#,
         )
         .unwrap();
-        let offered = super::offered_models(&path);
-        assert_eq!(offered.len(), 1);
+        let offered: Vec<_> = super::offered_models(&path)
+            .into_iter()
+            .map(|model| (model.id, model.name, model.login, model.source))
+            .collect();
+        let claude = Some(LoginProvider::Claude);
         assert_eq!(
-            (offered[0].id.as_str(), offered[0].name.as_str()),
-            ("anthropic/claude-x", "Claude X")
+            offered,
+            [
+                ("anthropic/opus".into(), "Opus".into(), claude, None),
+                (
+                    "anthropic/sonnet".into(),
+                    "Sonnet".into(),
+                    claude,
+                    Some(LoginSource::Own)
+                ),
+                (
+                    "anthropic/haiku".into(),
+                    "Haiku".into(),
+                    claude,
+                    Some(LoginSource::Coordinator)
+                ),
+                (
+                    "openai/gpt".into(),
+                    "GPT".into(),
+                    Some(LoginProvider::Native),
+                    Some(LoginSource::Own)
+                ),
+            ]
         );
+        // The list one session wrote before logins: none, until omp writes again.
+        std::fs::write(&path, r#"[{"id":"anthropic/claude-x","name":"Claude X"}]"#).unwrap();
+        assert!(super::offered_models(&path).is_empty());
         std::fs::write(&path, "not json").unwrap();
         assert!(super::offered_models(&path).is_empty());
     }

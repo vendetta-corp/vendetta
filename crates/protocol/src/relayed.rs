@@ -194,6 +194,12 @@ pub struct Credits {
 pub struct OfferedModel {
     pub id: String,
     pub name: String,
+    /// The login it runs on; absent: every login its harness runs on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<crate::LoginProvider>,
+    /// Set when only that source of its login has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::rpc::ui::LoginSource>,
 }
 
 impl OfferedModel {
@@ -203,6 +209,8 @@ impl OfferedModel {
         Self {
             name: id.clone(),
             id,
+            login: None,
+            source: None,
         }
     }
 }
