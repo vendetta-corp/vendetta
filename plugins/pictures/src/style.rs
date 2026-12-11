@@ -171,14 +171,19 @@ impl Grid {
             [0, 1, 2].map(|c| f64::from(self.from[c])),
             [span(0), span(1), span(2)],
         );
-        for (py, line) in pixels.chunks_exact_mut(SIZE * 4).enumerate() {
+        for (py, line) in pixels
+            .as_chunks_mut::<{ SIZE * 4 }>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
             let y = (py as f64 + 0.5) / SCALE;
             let dy = y - 50.0;
             // The one cell row whose slot, centred on it, holds the line: slots meet mid-gap,
             // where no cell's edge reaches.
             let row = ((y - START - CELL / 2.0) / PITCH).round();
             let cells = (0.0..5.0).contains(&row).then(|| &self.cells[row as usize]);
-            for (px, pixel) in line.chunks_exact_mut(4).enumerate() {
+            for (px, pixel) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let x = (px as f64 + 0.5) / SCALE;
                 let dx = x - 50.0;
                 let r2 = dx * dx + dy * dy;
