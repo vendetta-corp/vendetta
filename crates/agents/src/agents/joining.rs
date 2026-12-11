@@ -144,12 +144,12 @@ fn settled() -> std::sync::MutexGuard<'static, Pending> {
     }
 }
 
-/// `stored` with every keyed joining agent in its manager's team.
-pub fn teams(stored: Arc<Teams>) -> Arc<Teams> {
-    if PENDING.lock().unwrap().entries.is_empty() {
-        return stored;
-    }
+/// What `stored` reads, with every keyed joining agent in its manager's
+/// team. Read under the pending lock: a launch saves its team before it
+/// leaves, so a reader that finds it gone reads the saved team.
+pub fn teams(stored: impl FnOnce() -> Arc<Teams>) -> Arc<Teams> {
     let pending = settled();
+    let stored = stored();
     let mut joined = None;
     for entry in &pending.entries {
         let Some(key) = &entry.key else { continue };
@@ -163,12 +163,11 @@ pub fn teams(stored: Arc<Teams>) -> Arc<Teams> {
     joined.map_or(stored, Arc::new)
 }
 
-/// `stored` with every keyed joining agent muted, as it will be saved.
-pub fn mutes(stored: Arc<Mutes>) -> Arc<Mutes> {
-    if PENDING.lock().unwrap().entries.is_empty() {
-        return stored;
-    }
+/// What `stored` reads, with every keyed joining agent muted, as it will
+/// be saved; read under the pending lock, as [`teams`] is.
+pub fn mutes(stored: impl FnOnce() -> Arc<Mutes>) -> Arc<Mutes> {
     let pending = settled();
+    let stored = stored();
     let mut muted = None;
     for entry in &pending.entries {
         let Some(key) = entry.key.as_ref().filter(|_| entry.muted) else {
@@ -212,10 +211,10 @@ mod tests {
         let mutes = Arc::new(Mutes::default());
         let joining = begin("manager", true);
         // Its own thread never waits for its key.
-        assert_eq!(teams(stored.clone()), stored);
+        assert_eq!(teams(|| stored.clone()), stored);
         let waiter = vendetta_instance::spawn({
             let stored = stored.clone();
-            move || teams(stored)
+            move || teams(|| stored)
         });
         // sleep-ok: lets the waiter block on the key first; it reads the team either way.
         thread::sleep(Duration::from_millis(50));
@@ -224,14 +223,31 @@ mod tests {
         assert_eq!(seen.managers_of("member"), ["manager"]);
         rename(&[("member".to_owned(), "conversation".to_owned())]);
         assert_eq!(
-            teams(stored.clone()).managers_of("conversation"),
+            teams(|| stored.clone()).managers_of("conversation"),
             ["manager"]
         );
         rename(&[("conversation".to_owned(), "member".to_owned())]);
-        assert!(super::mutes(mutes.clone()).contains("member"));
+        assert!(super::mutes(|| mutes.clone()).contains("member"));
         drop(joining);
-        assert!(teams(stored).managers_of("member").is_empty());
-        assert!(super::mutes(mutes).is_empty());
+        assert!(teams(|| stored.clone()).managers_of("member").is_empty());
+        assert!(super::mutes(|| mutes.clone()).is_empty());
+        // The saved value is read under the pending lock: a launch that saved
+        // and left before it was read is in it, one that has not, in the overlay.
+        let read = |locked: &mut bool| {
+            *locked = PENDING.try_lock().is_err();
+        };
+        let mut locked = false;
+        teams(|| {
+            read(&mut locked);
+            stored
+        });
+        assert!(locked, "teams read outside the pending lock");
+        let mut locked = false;
+        super::mutes(|| {
+            read(&mut locked);
+            mutes
+        });
+        assert!(locked, "mutes read outside the pending lock");
 
         let before: HashSet<String> = ["old".to_owned()].into();
         let sandbox = begin_in_sandbox("manager", "box", before);
@@ -241,7 +257,7 @@ mod tests {
         sandbox.keyed("new");
         assert_eq!(sandbox_member("box", "another"), None);
         assert_eq!(
-            teams(Arc::new(Teams::default())).managers_of("new"),
+            teams(|| Arc::new(Teams::default())).managers_of("new"),
             ["manager"]
         );
     }

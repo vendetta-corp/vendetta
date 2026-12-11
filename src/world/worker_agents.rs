@@ -212,6 +212,33 @@ impl Worker {
         }
     }
 
+    /// Waits until its notifications saw `agent` running, as the running
+    /// turns they keep say: its next state is a change they tell.
+    pub(crate) fn seen_running(&self, agent: &Agent) {
+        let (dir, process) = self.run(|| {
+            (
+                vendetta_base::worker_state::Paths::new().unwrap().dir,
+                vendetta_protocol::process_key(
+                    vendetta_ui_common::process::boot_id(),
+                    vendetta_layers_testing::fixture::ID,
+                    agent.pid,
+                    &agent.start,
+                ),
+            )
+        });
+        let path = dir.join("running.json");
+        wait("its notifications see the agent run", || {
+            std::fs::read(&path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .is_some_and(|kept| {
+                    kept["processes"]
+                        .as_array()
+                        .is_some_and(|running| running.iter().any(|key| *key == process.as_str()))
+                })
+        });
+    }
+
     /// Changes `agent`'s status record, as its hooks would.
     pub(crate) fn status(&self, agent: &Agent, changes: Value) {
         let hooks = self.run(vendetta_agents::agents::hooks::directory);

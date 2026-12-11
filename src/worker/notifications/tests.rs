@@ -278,6 +278,21 @@ fn an_agent_exits_when_it_leaves_the_listing_and_its_process_is_gone() {
     transitions.observe(&listing(&[(&alive, "idle", false, "")]), now);
     transitions.observe(&[], now);
     assert!(transitions.exits().is_empty());
+    // A zombie has, before its parent reaps it.
+    let mut child = vendetta_instance::command("true").spawn().unwrap();
+    let pid = child.id();
+    let start = vendetta_agents::agents::discovery::process_start(pid);
+    let zombie = vendetta_protocol::process_key(boot, "fixture", pid, &start);
+    transitions.observe(&listing(&[(&zombie, "idle", false, "")]), now);
+    while vendetta_protocol::process::running_start(pid).as_deref() != Some("") {
+        std::thread::yield_now();
+    }
+    transitions.observe(&[], now);
+    assert_eq!(
+        kinds(transitions.exits()),
+        [(zombie, Activity::Stopped as u8)]
+    );
+    child.wait().unwrap();
 }
 
 #[test]

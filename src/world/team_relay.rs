@@ -202,8 +202,7 @@ impl Team {
     pub(super) fn run(&self, name: &str) {
         self.set(name, json!({"state": "running", "detail": "Working"}));
         wait(&format!("{name} runs"), || self.state(name) == "running");
-        // Two scans: the worker's own sees the turn.
-        std::thread::sleep(SCANS);
+        self.worker.seen_running(self.agent(name));
     }
 
     /// `name`'s turn, ending with `text`.
@@ -660,7 +659,9 @@ fn turns(team: &Team, turns: &[(&str, &str)]) {
     wait("the members run", || {
         turns.iter().all(|(name, _)| team.state(name) == "running")
     });
-    std::thread::sleep(SCANS);
+    for (name, _) in turns {
+        team.worker.seen_running(team.agent(name));
+    }
     for (name, text) in turns {
         team.worker.reply(team.agent(name), text);
     }
@@ -774,7 +775,7 @@ fn a_turn_ending_with_background_work_is_told_after_the_hold_once_unless_the_nex
         json!({"state": "running", "detail": "Working", "background": []}),
     );
     wait("the finisher runs", || team.state("finisher") == "running");
-    std::thread::sleep(SCANS);
+    team.worker.seen_running(team.agent("finisher"));
     team.worker
         .reply(team.agent("finisher"), "RELAY_WITH_BACKGROUND");
     let before = team.typed("manager").len();
@@ -823,7 +824,7 @@ fn a_turn_ending_with_background_work_is_told_after_the_hold_once_unless_the_nex
         json!({"state": "running", "detail": "Working", "background": []}),
     );
     wait("the finisher runs", || team.state("finisher") == "running");
-    std::thread::sleep(SCANS);
+    team.worker.seen_running(team.agent("finisher"));
     team.worker
         .reply(team.agent("finisher"), "RELAY_HELD_THEN_REPLACED");
     let before = team.typed("manager").len();

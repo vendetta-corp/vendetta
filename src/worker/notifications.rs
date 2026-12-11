@@ -1681,10 +1681,11 @@ fn sandbox_activity(kind: vendetta_protocol::rpc::activity::ActivityKind) -> Act
     }
 }
 
+/// Whether `process` ended: a zombie has, though its parent has not reaped it.
 fn process_gone(process: &str) -> bool {
     vendetta_protocol::process_identity(process).is_some_and(|(boot, _, pid, start)| {
         boot != vendetta_ui_common::process::boot_id()
-            || vendetta_agents::agents::discovery::process_start(pid) != start
+            || vendetta_agents::agents::history::process_exited(pid, start)
     })
 }
 
