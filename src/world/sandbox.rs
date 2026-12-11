@@ -68,8 +68,10 @@ struct Running {
     tmux: PathBuf,
     /// Its tmux server, which ends when this does.
     _server: TmuxServer,
-    /// Its reporters' ends, which end with it as their processes would.
-    reporters: Vec<UnixStream>,
+    /// Its reporters, which end with it as their processes would.
+    reporters: Vec<Reporter>,
+    /// Paused: the runtime says it is busy, and its reporters are frozen.
+    paused: bool,
 }
 
 impl Made {
@@ -298,6 +300,7 @@ impl Boxes {
                 tmux: socket,
                 _server: server,
                 reporters: Vec::new(),
+                paused: false,
             });
         }
         Ok(())
@@ -316,7 +319,7 @@ impl Boxes {
             return Ok(());
         };
         for reporter in running.reporters.drain(..) {
-            let _ = reporter.shutdown(std::net::Shutdown::Both);
+            reporter.end();
         }
         running.scheduler.run(|| {
             vendetta_scheduler::command(
@@ -362,10 +365,10 @@ impl Boxes {
         let state = self.state();
         let made = state.containers.get(name)?;
         Some(Container {
-            status: if made.running.is_some() {
-                Status::Running
-            } else {
-                Status::Stopped
+            status: match &made.running {
+                Some(running) if running.paused => Status::Busy,
+                Some(_) => Status::Running,
+                None => Status::Stopped,
             },
             image: made.image.clone(),
             labels: made.spec.labels.iter().cloned().collect(),
@@ -458,15 +461,31 @@ impl Boxes {
         let connect = worker
             .run(crate::control::server::reporter_connect)
             .with_context(|| format!("{name}'s worker does not serve"))?;
-        let (near, far) = UnixStream::pair()?;
+        // Its stdio, through a relay that a freeze holds, as a stopped
+        // process holds its pipes.
+        let (near, relay) = UnixStream::pair()?;
+        let (inner, far) = UnixStream::pair()?;
         let output = far.try_clone()?;
+        let reporter = Reporter {
+            far: far.try_clone()?,
+            alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            frozen: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        for (from, to) in [(relay.try_clone()?, inner.try_clone()?), (inner, relay)] {
+            let frozen = reporter.frozen.clone();
+            vendetta_instance::spawn(move || relay_while_thawed(from, to, &frozen));
+        }
+        let alive = reporter.alive.clone();
         if let Some(running) = self
             .state()
             .containers
             .get_mut(name)
             .and_then(|made| made.running.as_mut())
         {
-            running.reporters.push(far.try_clone()?);
+            reporter
+                .frozen
+                .store(running.paused, std::sync::atomic::Ordering::Release);
+            running.reporters.push(reporter);
         }
         worker.run(|| {
             vendetta_instance::Builder::new()
@@ -479,9 +498,69 @@ impl Boxes {
                     ) {
                         eprintln!("world: the reporter ended: {error:#}");
                     }
+                    alive.store(false, std::sync::atomic::Ordering::Release);
                 })
         })?;
         Ok(near)
+    }
+
+    /// Container `name`'s running reporters.
+    fn reporters<T>(&self, name: &str, f: impl FnOnce(&mut Vec<Reporter>) -> T) -> T {
+        let mut state = self.state();
+        let running = state
+            .containers
+            .get_mut(name)
+            .and_then(|made| made.running.as_mut())
+            .unwrap_or_else(|| panic!("{name} is not running"));
+        running.reporters.retain(Reporter::alive);
+        f(&mut running.reporters)
+    }
+
+    /// Freezes container `name`'s reporters, or thaws them: nothing they
+    /// are sent is read, and they say nothing.
+    pub(crate) fn freeze(&self, name: &str, frozen: bool) {
+        self.reporters(name, |reporters| {
+            for reporter in reporters {
+                reporter
+                    .frozen
+                    .store(frozen, std::sync::atomic::Ordering::Release);
+            }
+        });
+    }
+
+    /// Pauses container `name`, or unpauses it: the runtime reads it busy,
+    /// and its processes, its reporters among them, are frozen.
+    pub(crate) fn pause(&self, name: &str, paused: bool) {
+        if let Some(running) = self
+            .state()
+            .containers
+            .get_mut(name)
+            .and_then(|made| made.running.as_mut())
+        {
+            running.paused = paused;
+        }
+        self.freeze(name, paused);
+    }
+
+    /// Ends container `name`'s reporters, as killing their processes does.
+    pub(crate) fn end_reporters(&self, name: &str) {
+        self.reporters(name, |reporters| {
+            for reporter in reporters.drain(..) {
+                reporter.end();
+            }
+        });
+    }
+
+    /// How many reporters run in container `name`, and of those how many
+    /// are frozen.
+    pub(crate) fn reporter_count(&self, name: &str) -> (usize, usize) {
+        self.reporters(name, |reporters| {
+            let frozen = reporters
+                .iter()
+                .filter(|reporter| reporter.frozen.load(std::sync::atomic::Ordering::Acquire))
+                .count();
+            (reporters.len(), frozen)
+        })
     }
 
     fn answer(&self, request: Request) -> Result<Value> {
@@ -909,4 +988,49 @@ impl Drop for TmuxServer {
             unsafe { libc::kill(self.pid, libc::SIGKILL) };
         }
     }
+}
+
+/// A reporter in a container: its end of its stdio, whether it still runs,
+/// and whether it is frozen.
+struct Reporter {
+    far: UnixStream,
+    alive: Arc<std::sync::atomic::AtomicBool>,
+    frozen: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Reporter {
+    fn alive(&self) -> bool {
+        self.alive.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Ends it: its input closes, as its process's would.
+    fn end(self) {
+        self.frozen
+            .store(false, std::sync::atomic::Ordering::Release);
+        let _ = self.far.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// Copies `from` to `to` until either ends, holding each chunk while
+/// `frozen`.
+fn relay_while_thawed(
+    mut from: UnixStream,
+    mut to: UnixStream,
+    frozen: &std::sync::atomic::AtomicBool,
+) {
+    use std::io::{Read, Write};
+    let mut buffer = [0; 64 << 10];
+    loop {
+        let read = match from.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => read,
+        };
+        while frozen.load(std::sync::atomic::Ordering::Acquire) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if to.write_all(&buffer[..read]).is_err() {
+            break;
+        }
+    }
+    let _ = to.shutdown(std::net::Shutdown::Write);
 }

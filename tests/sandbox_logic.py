@@ -686,50 +686,8 @@ listen = "{relay_socket}"
                              for a in sandbox_agents(owner)), 'idle after the probe', timeout=120)
             print('PASS a host agent cannot mute a sandbox\'s agents or claim an origin; its prompt is its own')
 
-
-            # A frozen reporter never slows the host's listings; the link is replaced.
-            frozen = run([*inside, 'pgrep', '-f', 'vendetta sandbox-report']).stdout.split()[0]
-            run([*inside, 'kill', '-STOP', frozen])
-            try:
-                deadline = time.monotonic() + 90
-                relinked = False
-                while time.monotonic() < deadline:
-                    started = time.monotonic()
-                    owner.call('list_agents')
-                    owner.call('list_history')
-                    assert time.monotonic() - started < 3, 'a frozen sandbox slowed the host\'s listings'
-                    reporters = run([*inside, 'pgrep', '-f', 'vendetta sandbox-report'],
-                                    check=False).stdout.split()
-                    if any(pid != frozen for pid in reporters) and \
-                            owner.call('list_sandboxes')['sandboxes'][0]['state'] == 'running':
-                        relinked = True
-                        break
-                    time.sleep(2)
-                assert relinked, 'the frozen link was never replaced'
-            finally:
-                run([*inside, 'kill', '-CONT', frozen], check=False)
-            print('PASS a frozen reporter neither stalls the host nor keeps its link')
-
-            # A paused sandbox refuses calls about its agents up front, and the
-            # caller's connection stays.
-            run([str(FAKE), 'pause', str(boxes.root), container])
-            try:
-                wait(lambda: 'paused' in (owner.call('list_sandboxes')['sandboxes'][0].get('error') or ''),
-                     'the sandbox to read paused', timeout=30)
-                for method, params in [('focus_sandbox_agent', {'process_key': agent['process_key']}),
-                                       ('send_message', {'id': handle, 'text': 'x'})]:
-                    started = time.monotonic()
-                    refused = (owner if method == 'focus_sandbox_agent' else client).call(
-                        method, params, error=True, timeout=10)
-                    assert refused.startswith('sandbox_unreachable') and 'paused' in refused, refused
-                    assert time.monotonic() - started < 3, f'{method} waited on a paused sandbox'
-                assert owner.call('list_sandboxes')['sandboxes'], 'the connection survives a refusal'
-            finally:
-                run([str(FAKE), 'unpause', str(boxes.root), container], check=False)
-            wait(lambda: owner.call('list_sandboxes')['sandboxes'][0]['state'] == 'running', 'running after unpause')
-            print('PASS a paused sandbox refuses its agents\' calls up front, with sandbox_unreachable')
-
-            # The reporter ends: the sandbox reads unreachable, then links again.
+            # The reporter ends: the sandbox reads unreachable, then links again
+            # (`world::sandbox_link` has its link's faults; here the Claude socket comes back).
             for pid in boxes.links(container):
                 os.kill(pid, signal.SIGTERM)
             wait(lambda: owner.call('list_sandboxes')['sandboxes'][0]['state'] == 'running'
