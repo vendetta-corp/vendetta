@@ -49,6 +49,8 @@ def main():
     runtime_dir = people_fixture.short_runtime('mxpm-')
     # A silent link closes after 30 s; a live one reads every 5 s, so 12 s is safe here.
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '12000'
+    # The image's Claude, omp, and Codex checks are tests/sandboxes.py's, sandbox_omp.py's, and sandbox_codex_agy.py's.
+    env['VENDETTA_TEST_SKIP_IMAGE_CHECKS'] = '1'
     # A file written inside a sandbox wakes no host watch: it is read every 30 s, here 2 s.
     env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
     # The admin reads sandboxes' and people's own names, which win over its shared ones, every 15 s.

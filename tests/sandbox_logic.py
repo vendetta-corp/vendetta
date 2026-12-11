@@ -162,6 +162,8 @@ def main():
     # A silent link closes after 30 s. A live one answers the worker's ping every 2 s (its
     # longest quiet, with all five container tests at once, was under 3 s): 6 s is safe here.
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '6000'
+    # The image's Claude, omp, and Codex checks are tests/sandboxes.py's, sandbox_omp.py's, and sandbox_codex_agy.py's.
+    env['VENDETTA_TEST_SKIP_IMAGE_CHECKS'] = '1'
     # The admin reads sandboxes' and people's own names, which win over its shared ones, every 15 s.
     env['VENDETTA_TEST_SHARED_STATUS_MS'] = '2000'
     # create_agent waits 30 s for a new agent to take input before it holds its first
@@ -574,9 +576,11 @@ listen = "{relay_socket}"
             # through the proxy (#240): until then the agent reads unknown. Held past create's
             # wait, the first message is held and goes, once, as soon as the agent takes input.
             fresh_proxy(worker, client, name)
-            (scratch / 'policy-hold').write_text(str(time.time() + 12))
+            # Held until create_agent has returned, then let go: the policy loads at once.
+            (scratch / 'policy-hold').write_text(str(time.time() + 60))
             held = owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo),
                                                'prompt': 'held first hello'}, timeout=240)
+            (scratch / 'policy-hold').write_text('0')
             assert held.get('prompt_held') is True and 'prompted' not in held, held
 
             def answered():
@@ -604,9 +608,10 @@ listen = "{relay_socket}"
 
             # A manager still unknown then has its brief held the same way (#250).
             fresh_proxy(worker, client, name)
-            (scratch / 'policy-hold').write_text(str(time.time() + 12))
+            (scratch / 'policy-hold').write_text(str(time.time() + 60))
             lead = owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo),
                                                'manager': True, 'task': 'held manager task'}, timeout=240)
+            (scratch / 'policy-hold').write_text('0')
             assert lead.get('brief_held') is True and 'briefed' not in lead, lead
 
             def briefed():
@@ -769,9 +774,9 @@ path.write_text(json.dumps(config))
                 many = run([*git_inside, 'sh', '-c', f'for i in 1 2 3 4 5 6; do git -C {git_clone} '
                             'ls-remote origin > /tmp/ls.$i 2>&1 & done; wait; cat /tmp/ls.*']).stdout
                 assert many.count("refs/heads/from-sandbox") == 6, many
-                # Megabytes both ways through the pipes' windows, timed against
+                # Megabytes both ways through the pipes' windows (16 of crates/link's 256 KiB), timed against
                 # the proxy's own socket in the mounted folder.
-                run([*git_inside, 'sh', '-c', f'cd {git_clone} && head -c 24000000 /dev/urandom > big && '
+                run([*git_inside, 'sh', '-c', f'cd {git_clone} && head -c 4000000 /dev/urandom > big && '
                      'git add big && git -c user.name=a -c user.email=a@x commit -q -m big'])
                 run([*git_inside, *as_agent, 'push', '-q', 'origin', 'HEAD:refs/heads/big'])
                 timings = {'link': [], 'mount': []}
@@ -784,8 +789,8 @@ path.write_text(json.dumps(config))
                              f'/tmp/clone-{label}-{round}'])
                         timings[label].append(time.monotonic() - started)
                         size = run([*git_inside, 'stat', '-c', '%s', f'/tmp/clone-{label}-{round}/big']).stdout
-                        assert size.strip() == '24000000', size
-                print(f'# a 24 MB clone: link {min(timings["link"]):.2f}s, mounted socket {min(timings["mount"]):.2f}s')
+                        assert size.strip() == '4000000', size
+                print(f'# a 4 MB clone: link {min(timings["link"]):.2f}s, mounted socket {min(timings["mount"]):.2f}s')
             finally:
                 run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, check=False)
                 owned_worker.sandbox_projects(env, {name: repo})

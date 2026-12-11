@@ -53,6 +53,8 @@ def main():
     runtime_dir = short / 'run'
     runtime_dir.mkdir(mode=0o700)
     env = dict(os.environ)
+    # The image's Claude, omp, and Codex checks are tests/sandboxes.py's, sandbox_omp.py's, and sandbox_codex_agy.py's.
+    env['VENDETTA_TEST_SKIP_IMAGE_CHECKS'] = '1'
     for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG'):
         env.pop(variable, None)
     # The owner's own git reaches the stand-in git host's repositories by their https URLs,
