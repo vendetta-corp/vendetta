@@ -62,10 +62,12 @@ touched as a checkout leaves them: still all 78 units, 470 s CPU. The caches are
 than the source paths (the target folder's own paths reach every crate through `--extern` and
 `-L`). In the same folder, a touch-only rebuild takes ~10 s (#287).
 
-So a new worktree's cold build can only shrink by building less (Phases 1-3) or by building at
-one fixed path: a shared `CARGO_TARGET_DIR` per profile, or each build run from a fixed mount of
-the checkout. Both serialize builds on cargo's lock or thrash its fingerprints between branches;
-not recommended at our build concurrency.
+2026-12-11, cargo 1.100: the rebuild is the checkout's new modification times, not the paths.
+cargo's fingerprints hold no absolute path (a target built bare, then at a fixed path, rebuilt only
+the edited crate), but a rebuilt crate's incremental cache is thrown away at another path, and
+test binaries keep the seed's `CARGO_MANIFEST_DIR`. Built at one fixed path in a mount namespace,
+with equal files given the seed's times, a seeded worktree's first src/worker gate took 22-27 s
+against 23 s warm and 134 s cold ([gate.md](gate.md), "Builds").
 
 Also: any `RUSTC_BOOTSTRAP` change dirties proc-macro2, anyhow and thiserror and everything above
 them (their build scripts watch it); a profile override by env does the same through sccache

@@ -76,8 +76,18 @@ gates competed with its integration tests at equal weight; the gate slice's weig
 column) puts them first. Under that load the long poles are tests that stretch with CPU
 contention (#421: `world::auto_delete` and `world::ephemeral`, 0.7-1.6 s alone, 35-65 s there).
 
-A new worktree's first gate (cold target, dependencies from sccache): 110 s for the src/worker,
-agents or base edit (test build ~110 s, clippy 40-47 s alongside).
+A new worktree's first gate, 2026-12-11, src/worker edit, alone (load 13-21):
+
+| target | wall | CPU | written |
+|---|---|---|---|
+| cold (dependencies from sccache) | 134 s | 465 s | 3.2 GiB |
+| reflink copy of a warm target, built at its own path | 132 s | 387 s | 3.3 GiB |
+| seeded by `tests/worktree` (fixed path) | 22-27 s | 153-234 s | 0.5-0.7 GiB |
+| warm, second gate | 23 s | 188 s | 0.7 GiB |
+
+Seeded, the edit recompiles `vendetta` alone (test build 2.6-3.1 s); the rest is its tests. A
+seed whose commit differs in a widely used crate (`protocol`) costs what a warm worktree pays to
+build that change: 116 s for ten merges.
 
 The protocol edit is the outlier: 56 crates depend on `vendetta-protocol` directly, so its
 gate builds and tests most of the workspace.
@@ -94,9 +104,19 @@ gate builds and tests most of the workspace.
   no `itest` (release code), no release or wasm-profile builds, the packages a change reaches.
 - Feature unification differs with the `-p` set (`resolver.feature-unification = "workspace"`
   is still unstable on cargo 1.100); dependencies a different set needs come from sccache.
-- A new worktree starts cold for our crates: a reflink copy of a warm target rebuilds all of
-  them (rustc's incremental caches name the checkout's and target's absolute paths;
-  build-speed-measurements.md, "Worktree seeding"). A fixed build path would fix it, but
-  sccache's server runs compiles at the client's paths, so a per-build mount namespace breaks
-  it. The first gate in a new worktree takes about two minutes; members' own `cargo check` /
-  `nextest -p` while working warm the same target.
+- A new worktree gets a warm `target/debug`: `tests/worktree NAME [BASE]` (BASE main) makes it
+  in `vendetta-wt/` with a reflink copy of the closest warm checkout's (under that one's cargo
+  build lock, about a second; one a build holds is passed over), and `tests/slot` seeds a
+  checkout with no `target/debug` the same way before its first build. Files equal in both take
+  the seed's times, so cargo finds what was built from them fresh.
+- Cargo's dev builds through `tests/slot` (check, clippy, build, test, nextest) run with the
+  checkout bound at one path, `~/.cache/vendetta/checkout`, in a bwrap mount namespace
+  (`tests/fixtures/fixed-root`): rustc's incremental caches and the `CARGO_MANIFEST_DIR` test
+  binaries read fixtures from hold absolute paths, which a copy would otherwise carry from the
+  seed. Installs, `cargo run`, and the itest, release and wasm profiles run bare: what they build
+  runs outside. Inside, `tests/fixtures/rustc-wrapper` compiles our crates (incremental, never in
+  sccache) itself and hands the shared sccache server dependencies at the checkout's real path,
+  which it can reach. A test binary built there and run by hand outside the namespace finds no
+  fixtures at that path. `VENDETTA_FIXED_ROOT=0` builds bare and seeds nothing.
+- A target built before the fixed path seeds too: its test units of our crates are left out and
+  rebuild; libraries and binaries keep nothing a path changes.
