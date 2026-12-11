@@ -86,7 +86,7 @@ def check_slot(temp, path):
                           cwd=temp, env=env, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     counted, jobs, found = done.stdout.split()
-    assert counted == cores and int(jobs) == max(int(cores) // 4, 1), done.stdout
+    assert counted == cores and int(jobs) == max(int(cores) // 8, 1), done.stdout
     assert found == str(FLOCK), found
     # The build slots are the stand-in's locks: with both held, a third waits for one.
     assert {path.name for path in (temp / 'locks').iterdir()} >= {'slot1'}, list((temp / 'locks').iterdir())
