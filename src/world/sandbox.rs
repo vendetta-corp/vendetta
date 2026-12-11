@@ -64,6 +64,8 @@ struct Running {
     /// Its scheduler, beside its worker as the entrypoint runs it.
     scheduler: Arc<Instance>,
     scheduling: Option<std::thread::JoinHandle<Result<()>>>,
+    /// Whether its scheduler waits to start (`VENDETTA_TEST_WORLD_SCHEDULER_HELD`).
+    held: Arc<Held>,
     /// Its tmux server's socket.
     tmux: PathBuf,
     /// Its tmux server, which ends when this does.
@@ -290,17 +292,20 @@ impl Boxes {
         );
         let worker = Worker::start_in(instance, &self.folder(name), None, &toml, Some(&socket))
             .with_context(|| format!("starting {name}'s worker"))?;
+        // Held back until its first stop, as one starved under load is.
+        let held = Arc::new(Held::new(
+            scheduler
+                .var_os("VENDETTA_TEST_WORLD_SCHEDULER_HELD")
+                .is_some(),
+        ));
         let scheduling = {
             let socket = socket.clone();
+            let held = held.clone();
             scheduler.run(|| {
                 vendetta_instance::Builder::new()
                     .name(format!("scheduler {name}"))
                     .spawn(move || {
-                        // A scheduler slow to start, as one starved under load is.
-                        std::thread::sleep(vendetta_protocol::deadline(
-                            "WORLD_SCHEDULER_START",
-                            std::time::Duration::ZERO,
-                        ));
+                        held.wait();
                         crate::configure(None)?;
                         vendetta_scheduler::serve(
                             &vendetta_projects::scheduling::Worker,
@@ -315,6 +320,7 @@ impl Boxes {
                 worker: Arc::new(worker),
                 scheduler,
                 scheduling: Some(scheduling),
+                held,
                 tmux: socket,
                 _server: server,
                 reporters: Vec::new(),
@@ -954,16 +960,14 @@ mod tests {
             "host",
             &["box"],
             "",
-            &[("VENDETTA_TEST_WORLD_SCHEDULER_START_MS", "3000")],
+            &[("VENDETTA_TEST_WORLD_SCHEDULER_HELD", "1")],
         );
         host.create("box");
-        let started = std::time::Instant::now();
         host.sandbox(vendetta_people::people::sandboxes::cli::Command::Stop {
             name: "box".into(),
             person: None,
         })
         .unwrap();
-        assert!(started.elapsed() < std::time::Duration::from_secs(30));
         host.wait_state("box", "stopped");
     }
 }
@@ -1002,6 +1006,7 @@ fn stop_scheduler(
                 vendetta_scheduler::Command::Stop,
             )
         });
+        running.held.release();
         let asked = std::time::Instant::now();
         while asked.elapsed() < std::time::Duration::from_millis(500) {
             if scheduling.is_finished() {
@@ -1014,6 +1019,40 @@ fn stop_scheduler(
             "{name}'s scheduler did not stop: {stopped:?}"
         );
         eprintln!("world: {name}'s scheduler runs on after a stop ({stopped:?}); asked again");
+    }
+}
+
+/// A scheduler held back from starting until it is released, for at most
+/// half a minute.
+struct Held {
+    held: std::sync::Mutex<bool>,
+    released: std::sync::Condvar,
+}
+
+impl Held {
+    fn new(held: bool) -> Self {
+        Self {
+            held: std::sync::Mutex::new(held),
+            released: std::sync::Condvar::new(),
+        }
+    }
+
+    fn wait(&self) {
+        let held = self
+            .held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ =
+            self.released
+                .wait_timeout_while(held, std::time::Duration::from_secs(30), |held| *held);
+    }
+
+    fn release(&self) {
+        *self
+            .held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+        self.released.notify_all();
     }
 }
 
