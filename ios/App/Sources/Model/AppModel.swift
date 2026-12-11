@@ -1101,7 +1101,7 @@ final class AppModel {
     static let workersKey = "workerList"
 
     private static func savedWorkers() -> [WireWorkerAddress] {
-        guard let data = UserDefaults.standard.data(forKey: workersKey) else { return [] }
+        guard let data = UserDefaults.standard.object(forKey: workersKey) as? Data else { return [] }
         return (try? JSONDecoder().decode([WireWorkerAddress].self, from: data)) ?? []
     }
 
