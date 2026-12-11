@@ -19,7 +19,7 @@ const thumb = (p: (typeof plugins)[number]) => {
   const m = shots(p, page)[0];
   if (!m) return undefined;
   const src = m.kind === "still" ? m.src : (m.poster ?? m.src);
-  return { src, srcset: srcset(src), alt: m.alt, phone: m.frame === "phone" };
+  return { src, srcset: srcset(src), alt: m.alt, phone: m.frame === "phone", iphone: m.surface === "iphone" };
 };
 ---
 <Base title="Plugins: Vendetta" description="Every plugin that ships with Vendetta: what it does, what it needs, and how to install it.">
@@ -45,7 +45,7 @@ const thumb = (p: (typeof plugins)[number]) => {
           return (
             <li>
               <a class="card" href={`/plugins/${p.slug}`}>
-                <span class:list={["shot", t?.phone && "tall"]}>
+                <span class:list={["shot", t?.phone && "tall", t?.iphone && "iphone"]}>
                   {t ? (
                     <img src={t.src} srcset={t.srcset} sizes="(max-width: 760px) 92vw, 380px" alt="" loading="lazy" decoding="async" />
                   ) : (
@@ -167,9 +167,13 @@ const thumb = (p: (typeof plugins)[number]) => {
     width: 46%;
     margin: 14px auto 0;
     height: auto;
-    border: 5px solid oklch(22% 0.004 264);
-    border-bottom: 0;
-    border-radius: 26px 26px 0 0;
+    border-radius: 21px 21px 0 0;
+    background: oklch(22% 0.004 264);
+    box-shadow: 0 0 0 5px oklch(22% 0.004 264);
+  }
+  /* An iPhone's screen corners, as its stills are cut: 62 of its 402 points. */
+  .shot.iphone img {
+    border-radius: 15.42% 15.42% 0 0 / 7.09% 7.09% 0 0;
   }
   .mark {
     position: absolute;

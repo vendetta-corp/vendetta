@@ -4,7 +4,8 @@
   publish.py SLUG [SLUG...]      publish.py --all
 
 A slug is published only if it has an entry in ASSETS below (alt text is written by hand, after
-looking at the capture). Stills are published as shot, 1206x2622, with no retouching."""
+looking at the capture). Stills are published as shot, 1206x2622, with no retouching but their
+corners: each is cut to the screen's rounded corners, so a frame drawn around it meets the screen."""
 import json, os, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -66,10 +67,26 @@ def size(path):
 SOURCES = {"beat-family": "family-chat", "beat-friends": "friends-chat", "beat-company": "company-list"}
 
 
+# The iPhone 17 Pro's screen corner radius as a share of its width: 62 of 402 points.
+CORNER = 62 / 402
+
+
+def mask(path):
+    """PATH cut, in place, to the screen's rounded corners: outside them is transparent. Done twice it
+    gives the same picture."""
+    width, height = size(path)
+    r = round(width * CORNER)
+    subprocess.run(["magick", path, "(", "-size", f"{width}x{height}", "xc:black", "-fill", "white",
+                    "-draw", f"roundrectangle 0,0,{width - 1},{height - 1},{r},{r}", ")",
+                    "-alpha", "off", "-compose", "CopyOpacity", "-composite", "-strip", path], check=True)
+
+
 def copy(shot, path):
-    """SHOT written to PATH quantized (pngquant, visually the same): the Mac Simulator's stills run
-    to 600 KB, past the 500 KiB a tracked file may have."""
-    subprocess.run(["pngquant", "--quality", "80-98", "--strip", "--force", "--output", path, shot], check=True)
+    """SHOT written to PATH with its corners cut (mask) and quantized (pngquant, visually the same):
+    the Mac Simulator's stills run to 600 KB, past the 500 KiB a tracked file may have."""
+    shutil.copyfile(shot, path)
+    mask(path)
+    subprocess.run(["pngquant", "--quality", "80-98", "--strip", "--force", "--output", path, path], check=True)
 
 
 def still(slug):
@@ -124,6 +141,7 @@ def docs():
         if not os.path.exists(shot):
             raise SystemExit(f"{path}: no capture at {shot}")
         subprocess.run(["magick", shot, "-resize", f"{width}x", "-strip", os.path.join(REPO, path)], check=True)
+        mask(os.path.join(REPO, path))
         print("published", path)
 
 

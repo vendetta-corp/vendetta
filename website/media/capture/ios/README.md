@@ -16,8 +16,8 @@ python3 publish.py --all --still  # stills into site/public/media, media/manifes
 
 On macOS `shots.py` plays each script through `mac/CaptureTests.swift`, an XCUITest copied into the
 scratch app, on a simulator of its own ("Vendetta Capture", an iPhone 17 Pro, US English, status bar
-at 9:41). It needs Xcode, `xcodegen`, ImageMagick and `pngquant` (`publish.py` quantizes each still
-under the 500 KiB a tracked file may have), and `worlds/assets` (`node scripts/media.mjs pull
+at 9:41). It needs Xcode, `xcodegen`, ImageMagick and `pngquant` (`publish.py` cuts each still to the
+screen's rounded corners and quantizes it under the 500 KiB a tracked file may have), and `worlds/assets` (`node scripts/media.mjs pull
 media/` in `website/`, or `make_assets.sh` where ffmpeg has `drawtext`). The app comes from the worktree
 `~/projects/vendetta-wt/site-ios` (`WT`) on `site-ios-mac`: `site-ios`'s mock world on today's main, with
 `MUX_BASE` and a world's `people_overview` for the People pages. `scratch_patch.py --no-swaps`

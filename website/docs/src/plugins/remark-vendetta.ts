@@ -29,6 +29,7 @@ type Manifest = {
   height?: number;
   alt?: string;
   frame?: "phone" | "browser" | "terminal" | "none";
+  surface?: string;
 };
 
 /** Left in the page where a slug has no manifest; the build lists them when it ends. */
@@ -128,7 +129,7 @@ function media(slug: string, caption: string | undefined): Node {
   const bar = frame === "browser" || frame === "terminal" ? `<span class="vt-frame-bar" aria-hidden="true"></span>` : "";
   const text = caption ? `<figcaption>${esc(caption)}</figcaption>` : "";
   return html(
-    `<figure class="vt-media vt-media-${manifest.kind} vt-frame-${frame}"><div class="vt-frame">${bar}${body}</div>${text}</figure>`,
+    `<figure class="vt-media vt-media-${manifest.kind} vt-frame-${frame}${manifest.surface === "iphone" ? " vt-iphone" : ""}"><div class="vt-frame">${bar}${body}</div>${text}</figure>`,
   );
 }
 
