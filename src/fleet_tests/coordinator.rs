@@ -657,7 +657,7 @@ fn a_reply_read_with_load_images_brings_its_images_loaded_on_its_worker() {
         || "a baseline in the agent's transcript".into(),
         || {
             let read = worker.owner("read_agent_messages", json!({"id": key}));
-            (read["cursor"].as_str()?.len() > 0 && read["supported"] == true)
+            (!read["cursor"].as_str()?.is_empty() && read["supported"] == true)
                 .then(|| read["cursor"].clone())
         },
     );

@@ -53,6 +53,7 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<StartMaster>(),
         typed::<super::deletions::DeleteHistory>(),
         typed::<ReadAgentFileImage>(),
+        typed::<StageAgentFile>(),
         typed::<ReadAgentPage>(),
         typed::<CredentialApprove>(),
         typed::<CredentialForget>(),
