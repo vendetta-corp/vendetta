@@ -118,7 +118,7 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
   const offered = providerChoices(options, chosenProvider);
   // What the place denies, by its name; this worker's own is `host`. The login it starts on, and the models offered: that login's.
   const placeKey = place?.place ?? HOST;
-  const { row, login, choices, pick: pickLogin } = useLoginPick(options, placeKey, offered);
+  const { row, login, choices, pick: pickLogin, arg: loginArg } = useLoginPick(options, placeKey, offered);
   const managing = kind === "manager";
   const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
   const after = idleWords(options?.ephemeral_after_ms ?? 30 * 60_000);
@@ -157,7 +157,7 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
     writeLocal(DRAFT, "");
     const where = { ...launchWhere(project, placePick), ...(ephemeral ? { ephemeral: true } : {}), ...(inTeam ? { inTeam } : {}) };
     // Simple leaves the provider and its model and effort to the server, but in a sandbox.
-    const runs = simple ? { provider: inSandbox ? chosenProvider || undefined : undefined } : { provider: chosenProvider || undefined, ...choiceArgs(choice), ...(inSandbox || !login ? {} : { login }) };
+    const runs = simple ? { provider: inSandbox ? chosenProvider || undefined : undefined } : { provider: chosenProvider || undefined, ...choiceArgs(choice), ...(inSandbox ? {} : loginArg) };
     const outcome =
       managing && !simple
         ? await store.createAgent({ ...where, ...runs, manager: true, members: [], task: voice ? undefined : typed, team: teamArg(choices?.provider, teamPick), voice })

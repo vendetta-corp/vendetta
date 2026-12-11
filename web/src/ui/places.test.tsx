@@ -251,9 +251,12 @@ test("a place's rules gray a denied harness and login with the reason, and a pla
   expect(claude).toHaveTextContent("Claude stays off the Mac");
   expect(screen.getByRole("menuitemradio", { name: /^Default/ })).toBeDisabled();
   await user.keyboard("{Escape}");
+  // The place's default goes unnamed, as a start without a login takes it; another pick is sent.
+  await user.click(chat.getByRole("button", { name: "Login: Claude · Coordinator" }));
+  await user.click(await screen.findByRole("menuitemradio", { name: "omp's own login" }));
   await user.type(chat.getByRole("textbox", { name: "First message" }), "Build it on the Mac");
   await user.click(chat.getByRole("button", { name: "Start in acme-art.shop" }));
-  await poll(launched, (l) => expect(l).toEqual([expect.objectContaining({ place: "mac", provider: "omp", login: { provider: "claude", source: "coordinator" } })]));
+  await poll(launched, (l) => expect(l).toEqual([expect.objectContaining({ place: "mac", provider: "omp", login: { provider: "native", source: "own" } })]));
 });
 
 test("a place that denies the chosen harness moves it to one it allows", async () => {

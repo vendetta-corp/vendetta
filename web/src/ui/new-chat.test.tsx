@@ -55,7 +55,7 @@ for (const size of [
       await user.click(chat().getByRole("button", { name: "Start in dot" }));
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "New chat" })).toBeNull());
       // happy-dom has no bold editing command: whether Ctrl+B made it bold is the browser's (e2e/rich-composer).
-      await poll(launched, (l) => expect(l).toEqual([expect.objectContaining({ project_id: recordId("dot"), ephemeral: true, login: { provider: "claude", source: "own" }, prompt: expect.stringMatching(/^Summarize the (\*\*open\*\*|open) issues$/) })]));
+      await poll(launched, (l) => expect(l).toEqual([expect.objectContaining({ project_id: recordId("dot"), ephemeral: true, prompt: expect.stringMatching(/^Summarize the (\*\*open\*\*|open) issues$/) })]));
       // Its chat opens with the timer mark.
       const main = await screen.findByRole("main", { name: /New / }, { timeout: 10_000 });
       await waitFor(() => expect(within(main.querySelector<HTMLElement>(".chat__head")!).getByRole("img", { name: "Ephemeral" })).toBeInTheDocument(), { timeout: 10_000 });

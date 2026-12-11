@@ -153,7 +153,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const deniedHarness = (p: string) => harnessVerdict(options, placeKey, p);
   const offered = providerChoices(options, harness);
   // The login it starts on, and the models offered: that login's.
-  const { row, login, choices, pick: pickLogin } = useLoginPick(options, placeKey, offered);
+  const { row, login, choices, pick: pickLogin, arg: loginArg } = useLoginPick(options, placeKey, offered);
   // The model fields say what is wrong with them.
   const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
   /** Picks harness `value`; one the place moved to is not remembered as the owner's. */
@@ -176,7 +176,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
     const where = launchWhere(p, p === chosenProject ? placePick : undefined);
     const launch = simple
       ? { ...where, provider: sandboxOnly(p) ? inSandboxProvider() : undefined, prompt: firstMessage }
-      : { ...where, provider: sandboxOnly(p) ? inSandboxProvider() : provider || undefined, ...choiceArgs(choice), ...(sandboxOnly(p) || !login ? {} : { login }) };
+      : { ...where, provider: sandboxOnly(p) ? inSandboxProvider() : provider || undefined, ...choiceArgs(choice), ...(sandboxOnly(p) ? {} : loginArg) };
     const outcome = managing ? await store.createAgent({ ...launch, manager: true, members, task: request, team: teamArg(choices?.provider, teamPick) }) : await store.createAgent(launch);
     setStarting(null);
     if (outcome.kind === "failed") return;

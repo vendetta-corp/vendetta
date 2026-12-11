@@ -1,6 +1,6 @@
 // The Login row's state, shared by New agent and the new chat: the owner's pick for one harness, kept while the place allows it.
 import { useEffect, useMemo, useState } from "react";
-import { type LaunchOptions, type LaunchProvider, type Login, launchableProviders, modelsOn } from "../kit/launch";
+import { type LaunchOptions, type LaunchProvider, type Login, launchableProviders, modelsOn, sameLogin } from "../kit/launch";
 import { keptLogin, loginRow, verdict } from "../kit/placement";
 import type * as Wire from "../kit/wire";
 
@@ -20,7 +20,9 @@ export function useLoginPick(options: LaunchOptions | undefined, place: string, 
     const found = row?.logins.find((l) => loginValue(l) === value);
     if (found && offered) setPicked({ harness: offered.provider, login: { provider: found.provider, source: found.source } });
   };
-  return { row, login, choices, pick };
+  // Sent only when picked other than the default there, which a start without one takes.
+  const arg = login && !sameLogin(login, row?.default) ? { login } : {};
+  return { row, login, choices, pick, arg };
 }
 
 /** Whether `place` denies harness `provider` ("" its default), and why. */

@@ -84,7 +84,7 @@ for (const size of [
       await expect(field.locator("b, strong")).toHaveText("open");
       await expect(toMaster).toBeEnabled();
       // The chips show what it runs on.
-      await expect(screen(page).getByRole("group", { name: "Agent" }).getByRole("button")).toHaveText([/Claude/, /Default model · default effort/, /Agent/]);
+      await expect(screen(page).getByRole("group", { name: "Agent" }).getByRole("button")).toHaveText([/Claude/, /Claude · This worker/, /Default model · default effort/, /Agent/]);
       await shot(page, `new-chat-typed-${size.name}`);
       // The chips never sit under To Master and Send.
       const chips = (await screen(page).getByRole("group", { name: "Agent" }).boundingBox())!;
