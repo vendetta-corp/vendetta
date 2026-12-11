@@ -8,6 +8,9 @@
 //   /secrets/pending[?off]       a config change waiting for Confirm, or none
 //   /secrets/provider?state=S    the provider's state: ready, locked, signed_out, error, none
 //   /secrets/other[?off]         another plugin's settings row ("Backups", plugin `backup`, its page an ask with a multi-line field)
+//   /secrets/shared[?off]        a joined worker's sources (docs/dev/plugin-ui-settings.md, "Where a value comes from"):
+//                                Telegram from the coordinator (Override here), Discord set here over a shared value
+//                                (Reset to shared), YOLO the default
 //   /secrets-actions             the page actions taken, in order
 import { add, messages } from "./world";
 import { change, emit, out } from "./engine";
@@ -31,6 +34,8 @@ interface World {
   grants: { id: string; items: string; who: string; once?: boolean; expires?: number }[];
   approvals: { platform: string; label: string; on: boolean }[];
   pending: boolean;
+  /** Where each approval's value comes from on a joined worker (`/secrets/shared`), by platform; none: not joined. */
+  sources?: Record<string, "coordinator" | "here">;
   /** Another plugin's settings row beside the worker's (`/secrets/other`). */
   other: boolean;
   /** `who`: an agent's title (its words, quoted), "You", "You · Telegram", or a config read's "telegram · token". */
@@ -215,6 +220,7 @@ export function secretsPage(): J {
   nodes.yolo = {
     kind: "toggle_row",
     title: "YOLO",
+    ...(world.sources ? { source: "default" } : {}),
     detail: "Every read and save agents ask for in the vaults they see, without asking you. Still audited.",
     value: world.yolo,
     on: { action: "yolo", args: { on: !world.yolo } },
@@ -254,7 +260,19 @@ export function secretsPage(): J {
   for (const a of world.approvals) {
     const key = `approval:${a.platform}`;
     nodes.approvals.children.push(key);
-    nodes[key] = { kind: "toggle_row", title: a.label, detail: "Approval cards in the agent's topic", value: a.on, on: { action: "approvals", args: { platform: a.platform, on: !a.on } } };
+    // A joined worker's row says where its value comes from, with Override here or Reset to shared.
+    const source = world.sources?.[a.platform];
+    const config = `plugins.${a.platform}.secret_approvals`;
+    const shared = source === "coordinator" ? [{ label: "Override here", on: { action: "override_here", args: { key: config } } }] : source === "here" ? [{ label: "Reset to shared", on: { action: "reset_to_shared", args: { key: config } } }] : [];
+    nodes[key] = {
+      kind: "toggle_row",
+      title: a.label,
+      detail: "Approval cards in the agent's topic",
+      value: a.on,
+      on: { action: "approvals", args: { platform: a.platform, on: !a.on } },
+      ...(source ? { source } : {}),
+      ...(shared.length ? { actions: shared } : {}),
+    };
   }
   top.push("approvals");
 
@@ -313,6 +331,15 @@ export function secretsAct(action: string, args: J): J {
     case "approvals": {
       const found = world.approvals.find((a) => a.platform === args.platform);
       if (found) found.on = args.on === true;
+      // A flip on a worker writes its own config.toml, whatever the source.
+      if (found && world.sources) world.sources[found.platform] = "here";
+      break;
+    }
+    case "override_here":
+    case "reset_to_shared": {
+      const platform = /^plugins\.(\w+)\./.exec(String(args.key))?.[1];
+      if (!platform || !world.sources?.[platform]) return { ok: false, message: "No such shared value" };
+      world.sources[platform] = action === "override_here" ? "here" : "coordinator";
       break;
     }
     default:
@@ -334,6 +361,9 @@ export function secretsRoute(url: URL): Response | undefined {
       break;
     case "/secrets/other":
       world.other = !url.searchParams.has("off");
+      break;
+    case "/secrets/shared":
+      world.sources = url.searchParams.has("off") ? undefined : { telegram: "coordinator", discord: "here" };
       break;
     case "/secrets/provider":
       world.provider.state = url.searchParams.get("state") ?? "ready";

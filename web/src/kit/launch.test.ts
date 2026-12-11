@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { choiceOffered, choosableLogins, loginArgs, loginsLine, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_PROJECT, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, projectTeam, providerChoices, rankProjects, sameChoice, sandboxProvider, shortPath, modelName, suggests, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
+import { choiceOffered, loginsLine, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_PROJECT, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, projectTeam, providerChoices, rankProjects, sameChoice, sandboxProvider, shortPath, modelName, suggests, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
 
 const harness = (id: string, efforts: string[], capabilities: string[] = []) => ({ id, name: id, capabilities: ["launch", ...capabilities], efforts, launchable: true, running: true });
 const harnesses = [
@@ -111,33 +111,35 @@ describe("a new agent's logins", () => {
     providers: [
       {
         provider: "omp",
-        models: [],
+        models: [
+          { id: "anthropic/opus", login: "claude" },
+          { id: "openai-codex/gpt", login: "codex", source: "coordinator" },
+          { id: "zai/glm", login: "native" },
+          { id: "untagged" },
+        ],
         team: {},
         logins: [
-          { provider: "claude", default: "own", choose: true },
-          { provider: "codex", default: "coordinator", choose: false },
-          { provider: "openai", default: "own", choose: true },
-          { provider: "google", default: "theirs", choose: true },
+          { provider: "claude", source: "own", label: "Claude · This worker" },
+          { provider: "codex", source: "coordinator" },
+          { provider: "native", source: "own", label: "omp's own login" },
+          { provider: "openai", source: "own", label: "x" },
+          { provider: "google", source: "theirs" },
         ],
+        default_login: { provider: "codex", source: "coordinator" },
       },
       { provider: "opencode", models: [], team: {} },
     ],
   }).providers;
-  it("reads each provider's logins, dropping malformed ones", () => {
+  it("reads each harness's logins, dropping malformed and unlabelled ones", () => {
     expect(omp[0].logins).toEqual([
-      { provider: "claude", default: "own", choose: true },
-      { provider: "codex", default: "coordinator", choose: false },
+      { provider: "claude", source: "own", label: "Claude · This worker" },
+      { provider: "native", source: "own", label: "omp's own login" },
     ]);
-    expect(omp[1].logins).toBeUndefined();
-  });
-  it("offers only the logins a create may choose, and sends only those changed", () => {
-    expect(choosableLogins(omp[0]).map((l) => l.provider)).toEqual(["claude"]);
-    expect(loginArgs(omp[0], {})).toEqual([]);
-    expect(loginArgs(omp[0], { claude: "own" })).toEqual([]);
-    expect(loginArgs(omp[0], { claude: "coordinator", codex: "own" })).toEqual([{ provider: "claude", source: "coordinator" }]);
+    expect(omp[0].default_login).toEqual({ provider: "codex", source: "coordinator" });
+    expect(omp[1].logins).toEqual([]);
   });
   it("says where a running agent takes them", () => {
-    expect(loginsLine([{ provider: "claude", source: "coordinator" }, { provider: "codex", source: "own" }])).toBe("Claude: Coordinator · Codex: This worker");
+    expect(loginsLine([{ provider: "claude", source: "coordinator" }, { provider: "codex", source: "own" }])).toBe("Claude: Coordinator · ChatGPT: This worker");
     expect(loginsLine([])).toBeUndefined();
   });
 });

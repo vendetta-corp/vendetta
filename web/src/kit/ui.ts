@@ -819,3 +819,8 @@ export function pageLink(href: string): { plugin: string; page: string } | undef
     return undefined;
   }
 }
+
+/** Where a settings row's value comes from, as its row says it: "From coordinator", "Set here"; nothing for the default or a value this app does not know. */
+export function settingSourceLabel(source: unknown): string | undefined {
+  return source === "coordinator" ? "From coordinator" : source === "here" ? "Set here" : undefined;
+}

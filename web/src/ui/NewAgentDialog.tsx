@@ -1,9 +1,8 @@
 // The new agent and new manager dialog: project and its place, provider, model and effort, and a manager's team.
 import { Check, ChevronDown, Folder, Plus, Search, X } from "lucide-react";
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
-import { type Choice, type LaunchProject, choiceArgs, choosableLogins, loginArgs, loginName, sourceName, launchableProviders, sandboxOnlyWords, sandboxProvider, sandboxProviders, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_NOTE, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
-import type * as Wire from "../kit/wire";
+import { type Choice, type LaunchProject, choiceArgs, launchableProviders, sandboxOnlyWords, sandboxProvider, sandboxProviders, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_NOTE, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
 import { CHATS } from "../kit/constants";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
@@ -13,7 +12,9 @@ import { ChoicePicker, teamDefaults } from "./TeamChoices";
 import { SandboxDialog } from "./Sharing";
 import { highlight } from "./TopicRow";
 import { PlaceLine, PlacePicker } from "./Places";
-import { offersPlaces, shownPlace, startsThere } from "../kit/places";
+import { HOST, offersPlaces, shownPlace, startsThere } from "../kit/places";
+import { harnessVerdict, loginValue, useAllowedPick, useLoginPick } from "./loginPick";
+import { placementNotes } from "../kit/placement";
 
 type AgentKind = "agent" | "manager";
 
@@ -83,8 +84,6 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const [choice, setChoice] = useState<Choice>({ model: "", effort: "" });
   /** What a manager's own agents run on, for the provider chosen. */
   const [teamPick, setTeamPick] = useState<Choice>({ model: "", effort: "" });
-  /** Where its logins come from, where the owner picked other than the default. */
-  const [logins, setLogins] = useState<Partial<Record<Wire.LoginProvider, Wire.LoginSource>>>({});
   const [starting, setStarting] = useState<string | null>(null);
   /** The project Enter picks, moved with the arrow keys. */
   const [active, setActive] = useState(0);
@@ -149,16 +148,31 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const runs = (p: LaunchProject) => !sandboxOnly(p) || !provider || sandboxProviders(harnesses).includes(provider);
   /** What a launch in a sandbox names: the chosen harness when sandboxes run it, else one they do. */
   const inSandboxProvider = () => sandboxProvider(harnesses, provider, options?.default_provider);
-  const choices = providerChoices(options, inSandbox ? (inSandboxProvider() ?? "") : provider);
+  const harness = inSandbox ? (inSandboxProvider() ?? "") : provider;
+  // What the chosen place denies: placement rules name it by its place, this worker's own by `host`.
+  const placeKey = startsOn?.place ?? HOST;
+  const deniedHarness = (p: string) => harnessVerdict(options, placeKey, p);
+  const offered = providerChoices(options, harness);
+  // The login it starts on, and the models offered: that login's.
+  const { row, login, choices, pick: pickLogin, arg: loginArg, reset: resetLogin } = useLoginPick(options, placeKey, offered);
   // The model fields say what is wrong with them.
   const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
-  const changeProvider = (value: string) => {
+  /** Picks harness `value`; one the place moved to is not remembered as the owner's. */
+  const changeProvider = (value: string, remember = true) => {
+    // A harness the place refuses takes no pick, wherever a control lets it through.
+    if (!inSandbox && harnessVerdict(options, placeKey, value).denied && !harnessVerdict(options, placeKey, provider).denied) return;
     const next = providerChoices(options, value);
     setChoice(keepChoice(choice, choices, next));
     setTeamPick(keepChoice(teamPick, choices, next));
     setProvider(value);
-    writeLocal("newAgentProvider", value);
+    // Another harness starts on its own default login.
+    resetLogin();
+    if (remember) writeLocal("newAgentProvider", value);
   };
+  // A place that denies the chosen harness moves the pick to one it allows; a model of another login is dropped.
+  const harnessDenied = useAllowedPick({ options, harnesses, place: placeKey, provider, active: !inSandbox, changeProvider: (p) => changeProvider(p, false), offered, choices, login, model: choice.model, clearModel: () => setChoice({ ...choice, model: "" }) });
+  // What the place refuses, harnesses first, then the chosen harness's logins; none in a sandbox project.
+  const notes = simple || inSandbox ? [] : placementNotes(options, placeKey, provider, providerName);
   /** Enter in a typed model's field moves on to the project. */
   const toProject = () => projectField.current?.focus();
   const start = async (p: LaunchProject) => {
@@ -169,7 +183,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
     const where = launchWhere(p, p === chosenProject ? placePick : undefined);
     const launch = simple
       ? { ...where, provider: sandboxOnly(p) ? inSandboxProvider() : undefined, prompt: firstMessage }
-      : { ...where, provider: sandboxOnly(p) ? inSandboxProvider() : provider || undefined, ...choiceArgs(choice), ...(sandboxOnly(p) ? {} : { logins: loginArgs(choices, logins) }) };
+      : { ...where, provider: sandboxOnly(p) ? inSandboxProvider() : provider || undefined, ...choiceArgs(choice), ...(sandboxOnly(p) ? {} : loginArg) };
     const outcome = managing ? await store.createAgent({ ...launch, manager: true, members, task: request, team: teamArg(choices?.provider, teamPick) }) : await store.createAgent(launch);
     setStarting(null);
     if (outcome.kind === "failed") return;
@@ -205,7 +219,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
             <Button
               variant="primary"
               busy={starting !== null}
-              disabled={!chosenProject || (!simple && !!problem) || starting !== null || placeRefuses}
+              disabled={!chosenProject || (!simple && (!!problem || harnessDenied)) || starting !== null || placeRefuses}
               label={!managing && chosenProject ? `Start the agent in ${chosenProject.name}` : undefined}
               onClick={() => chosenProject && start(chosenProject)}
             >
@@ -236,12 +250,14 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
         <span className="launch-choices__label" aria-hidden>
           Provider
         </span>
+        <div className="launch-choices__model">
         <Segmented
           label="Provider"
-          value={inSandbox ? (inSandboxProvider() ?? "") : provider}
+          value={harness}
           onChange={changeProvider}
           options={(inSandbox ? sandboxProviders(harnesses) : ["", ...launchableProviders(options, harnesses)]).map((p) => ({
             value: p,
+            disabled: deniedHarness(p).denied,
             label: p ? (
               <>
                 <ProviderIcon provider={p} decorative /> {providerName(p)}
@@ -252,25 +268,28 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
             title: p ? undefined : options?.default_provider ? `The server’s default: ${providerName(options.default_provider)}` : "The server’s default",
           }))}
         />
-        {choices && <ChoicePicker key={choices.provider} provider={choices} choice={choice} onChange={setChoice} onModelEnter={toProject} />}
-        {!inSandbox &&
-          choosableLogins(choices).map((login) => (
-            <Fragment key={login.provider}>
-              <span className="launch-choices__label" aria-hidden>
-                {loginName(login.provider)} login
-              </span>
+        </div>
+        {!inSandbox && row && row.length > 0 && (
+          <>
+            <span className="launch-choices__label" aria-hidden>
+              Login
+            </span>
+            <div className="launch-choices__model">
               <Segmented
-                label={`${loginName(login.provider)} login`}
-                value={logins[login.provider] ?? login.default}
-                onChange={(source: Wire.LoginSource) => setLogins({ ...logins, [login.provider]: source })}
-                options={(["own", "coordinator"] as const).map((source) => ({
-                  value: source,
-                  label: sourceName(source),
-                  title: source === login.default ? "Its harness’s default" : undefined,
+                label="Login"
+                value={loginValue(login)}
+                onChange={pickLogin}
+                options={row.map((l) => ({
+                  value: loginValue(l),
+                  label: l.label,
+                  disabled: !l.allowed,
+                  title: l.selected ? "The default here" : undefined,
                 }))}
               />
-            </Fragment>
-          ))}
+            </div>
+          </>
+        )}
+        {choices && <ChoicePicker key={choices.provider} provider={choices} choice={choice} onChange={setChoice} onModelEnter={toProject} />}
         {managing && choices && (
           <ChoicePicker
             key={`team-${choices.provider}`}
@@ -447,6 +466,13 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
         <div className="field">
           <span className="field__label">Place</span>
           <PlaceLine project={chosenProject} place={startsOn} onOpen={() => setPickingPlace(true)} />
+        </div>
+      )}
+      {notes.length > 0 && (
+        <div className="new-chat__placement muted small" data-testid="new-agent-placement">
+          {notes.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
         </div>
       )}
       {pickingPlace && chosenProject && startsOn && (

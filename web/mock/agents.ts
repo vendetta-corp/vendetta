@@ -56,8 +56,8 @@ export const historyEntries = (): J[] => {
 };
 
 /** What `agent_info` reads from each fixture agent's own records, as of `at`. */
-/** Where each agent the mock started takes its logins, as its launch named them. */
-const loginsOf: Record<string, { provider: string; source: string }[]> = {};
+/** The login each agent the mock started runs on, as its launch picked it. */
+const loginsOf: Record<string, { provider: string; source: string }> = {};
 
 function agentInfo(topic: string, at: number): J {
   const info = recordedInfo(topic, at);
@@ -535,7 +535,7 @@ export function handleAgents(ws: any, frame: J) {
       if (typeof topic !== "string" || !topics[topic]) {
         return out(ws, JSON.stringify({ type: "error", code: "request", request: "agents", id: frame.request ?? null, message: "That chat has no conversation" }));
       }
-      return ok({ id: null, conversation_key: resumed[topic] ?? `k-${topic}`, ...agentInfo(topic, Date.now()), ...(loginsOf[topic] ? { logins: loginsOf[topic] } : {}) });
+      return ok({ id: null, conversation_key: resumed[topic] ?? `k-${topic}`, ...agentInfo(topic, Date.now()), ...(loginsOf[topic] ? { login: loginsOf[topic], logins: [loginsOf[topic]] } : {}) });
     }
     case "keep": {
       // As the server: by a chat, or a history entry without one by its conversation key.
@@ -681,11 +681,17 @@ export function handleAgents(ws: any, frame: J) {
         const where = placeFor(record, args.place);
         if (where.refusal) return fail(where.refusal);
       }
-      // As the worker: a login the harness uses, own or coordinator.
-      const offered = (LAUNCH_OPTIONS.providers.find((p) => p.provider === (args.provider ?? LAUNCH_OPTIONS.default_provider)) as { logins?: { provider: string; default: string }[] } | undefined)?.logins ?? [];
-      const asked = (args.logins ?? []) as { provider: string; source: string }[];
-      const unused = asked.find((l) => !offered.some((o) => o.provider === l.provider));
-      if (unused) return fail(`${args.provider ?? LAUNCH_OPTIONS.default_provider} runs on no ${unused.provider} login`);
+      // As the worker: one login the harness runs on, and its place's rules allow; absent, the place's default, else the harness's.
+      const harness = String(args.provider ?? LAUNCH_OPTIONS.default_provider);
+      const offeredBy = LAUNCH_OPTIONS.providers.find((p) => p.provider === harness);
+      const rules = (LAUNCH_OPTIONS.placement as Record<string, Record<string, J>>)[String(args.place ?? "host")]?.[harness];
+      const at = String(args.place ?? "host");
+      if (rules?.reason) return fail(`harness_denied: ${harness} may not run on ${at}: ${rules.reason}`);
+      const sameAs = (a: J) => (b: J) => a.provider === b.provider && a.source === b.source;
+      if (args.login !== undefined && !offeredBy?.logins.some(sameAs(args.login))) return fail(`${harness} runs on no ${args.login?.provider} login from ${args.login?.source}`);
+      const deniedLogin = args.login && (rules?.logins ?? []).find(sameAs(args.login));
+      if (deniedLogin) return fail(`login_denied: ${deniedLogin.provider}'s ${deniedLogin.source === "own" ? "own" : "coordinator"} login may not be used on ${at}: ${deniedLogin.reason}`);
+      const startLogin: J | undefined = args.login ?? rules?.default_login ?? offeredBy?.default_login;
       launches.push(structuredClone(args));
       // `group` names a received shared project's group: the agent starts there, at its sharer's.
       const sharedGroup = typeof args.group === "string" ? groups.find((x) => x.id === args.group && x.shared_by) : undefined;
@@ -698,7 +704,7 @@ export function handleAgents(ws: any, frame: J) {
       }
       const topicId = "t" + newId();
       if (args.ephemeral === true) ephemeral.add(keyOf(topicId));
-      if (offered.length) loginsOf[topicId] = offered.map((o) => ({ provider: o.provider, source: asked.find((l) => l.provider === o.provider)?.source ?? o.default }));
+      if (startLogin) loginsOf[topicId] = { provider: startLogin.provider, source: startLogin.source };
       // As the server: the chat is made and Create replies with it at once; the agent starts after, its start on the chat.
       const title = managing ? `New ${args.provider ? `${args.provider} ` : ""}manager` : `New ${args.provider ?? "agent"}`;
       topics[topicId] = { id: topicId, title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now(), ...(managing ? { manager: true } : {}), ...(lead ? { managers: [lead.id], muted: true } : {}) };

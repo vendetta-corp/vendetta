@@ -6,7 +6,7 @@ import { ArrowLeft, Check, ChevronDown, ChevronRight, ListFilter, MoreHorizontal
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AgentState } from "../../kit/models";
 import { type OverviewAgent, taskDue, when } from "../../kit/overview";
-import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type NodeAction, type Visible, askOf, childrenOf, drawable, filterKey, keptTrees, keptUiFilter, knownOn, narrows, needsUpdate, nodeActions, pathNode, pickerOptions, previewOf, segmentOptions, showsAt, teamOf, treePath, treeWords, treesKey, visible, withTrees } from "../../kit/ui";
+import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type NodeAction, type Visible, askOf, childrenOf, settingSourceLabel, drawable, filterKey, keptTrees, keptUiFilter, knownOn, narrows, needsUpdate, nodeActions, pathNode, pickerOptions, previewOf, segmentOptions, showsAt, teamOf, treePath, treeWords, treesKey, visible, withTrees } from "../../kit/ui";
 import { parseProviderNode } from "../../kit/providers";
 import { readLocal, writeLocal } from "../../model/storage";
 import { type UiTarget, pageKey, targetOf } from "../../model/slices/ui";
@@ -920,6 +920,8 @@ function ToggleRow({ k, node }: { k: string; node: UiNode }) {
   };
   const busy = working || !!asked || node.busy === true;
   const status = text(node.status);
+  // Where a settings value comes from, after its status.
+  const source = settingSourceLabel(node.source);
   // After its status on its line, such as when a grant ends: times the app words and keeps current.
   const spans = spansOf(node);
   return (
@@ -928,6 +930,7 @@ function ToggleRow({ k, node }: { k: string; node: UiNode }) {
         <span className="entry__top">
           <strong>{title}</strong>
           {status && <span className={cx("small", toneClass(node.tone) ?? "muted")}>{status}</span>}
+          {source && <span className="small muted entry__source">{source}</span>}
           {spans.length > 0 && (
             <span className={cx("small entry__spans", toneClass(node.tone) ?? "muted")}>
               {spans.map((span, i) => (

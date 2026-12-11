@@ -51,7 +51,7 @@ for (const size of [
       await user.paste(" issues");
       await waitFor(() => expect(chat().getByRole("button", { name: "To Master" })).toBeEnabled());
       // The chips show what it runs on.
-      expect(within(chat().getByRole("group", { name: "Agent" })).getAllByRole("button").map((b) => b.textContent)).toEqual([expect.stringMatching(/Claude/), expect.stringMatching(/Default model · default effort/), expect.stringMatching(/Agent/)]);
+      expect(within(chat().getByRole("group", { name: "Agent" })).getAllByRole("button").map((b) => b.textContent)).toEqual([expect.stringMatching(/Claude/), expect.stringMatching(/Claude · This worker/), expect.stringMatching(/Default model · default effort/), expect.stringMatching(/Agent/)]);
       await user.click(chat().getByRole("button", { name: "Start in dot" }));
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "New chat" })).toBeNull());
       // happy-dom has no bold editing command: whether Ctrl+B made it bold is the browser's (e2e/rich-composer).

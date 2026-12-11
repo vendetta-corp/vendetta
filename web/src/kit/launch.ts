@@ -5,6 +5,10 @@ import type { ProjectSession } from "./support";
 import type * as Wire from "./wire";
 import { CHATS } from "./constants";
 
+/** One login a new agent starts on: its provider and where it comes from (`agents create`'s `login`). */
+export type Login = Wire.AgentLogin;
+type LaunchModel = Wire.LaunchModel;
+
 /** A launchable provider's choices, with its harness's efforts and whether a running agent of it changes them (`live`). */
 export type LaunchProvider = Wire.LaunchProvider & { efforts: string[]; live?: true };
 export type LaunchOptions = Omit<Wire.LaunchOptions, "providers"> & { providers: LaunchProvider[] };
@@ -12,12 +16,15 @@ export type LaunchOptions = Omit<Wire.LaunchOptions, "providers"> & { providers:
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === "string" && x !== "") : []);
 const optional = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
 
-/** A provider's suggested models, each by id and the name its picker shows (its id when it names none). */
-function parseModels(value: unknown): Wire.LaunchModel[] {
-  return (Array.isArray(value) ? value : []).flatMap((entry): Wire.LaunchModel[] => {
+/** A provider's suggested models, each by id and the name its picker shows (its id when it names none), and its login. */
+function parseModels(value: unknown): LaunchModel[] {
+  return (Array.isArray(value) ? value : []).flatMap((entry): LaunchModel[] => {
     const m = (entry ?? {}) as Record<string, unknown>;
     const id = optional(m.id);
-    return id ? [{ id, name: optional(m.name) ?? id }] : [];
+    if (!id) return [];
+    const login = isProvider(m.login) ? m.login : undefined;
+    const source = isSource(m.source) ? m.source : undefined;
+    return [{ id, name: optional(m.name) ?? id, ...(login ? { login } : {}), ...(source ? { source } : {}) }];
   });
 }
 
@@ -31,21 +38,50 @@ export function modelName(provider: LaunchProvider | undefined, id: string): str
   return provider?.models.find((m) => m.id === id)?.name ?? id;
 }
 
-const LOGIN_PROVIDERS: readonly string[] = ["claude", "codex", "google"];
+const LOGIN_PROVIDERS: readonly string[] = ["claude", "codex", "google", "native"];
+const isProvider = (value: unknown): value is Wire.LoginProvider => typeof value === "string" && LOGIN_PROVIDERS.includes(value);
 const isSource = (value: unknown): value is Wire.LoginSource => value === "own" || value === "coordinator";
 
-/** The logins a provider's agents run on, keeping only well-formed ones. */
+/** A login as the wire names it, if well-formed. */
+function parseLogin(value: unknown): Login | undefined {
+  const l = (value ?? {}) as Record<string, unknown>;
+  return isProvider(l.provider) && isSource(l.source) ? { provider: l.provider, source: l.source } : undefined;
+}
+
+/** The logins a provider's agents can run on, keeping only well-formed ones. */
 function parseLogins(value: unknown): Wire.LaunchLogin[] {
   return (Array.isArray(value) ? value : []).flatMap((entry): Wire.LaunchLogin[] => {
-    const l = (entry ?? {}) as Record<string, unknown>;
-    if (typeof l.provider !== "string" || !LOGIN_PROVIDERS.includes(l.provider) || !isSource(l.default)) return [];
-    return [{ provider: l.provider as Wire.LoginProvider, default: l.default, choose: l.choose === true }];
+    const login = parseLogin(entry);
+    const label = optional((entry as Record<string, unknown> | null)?.label);
+    return login && label ? [{ ...login, label }] : [];
   });
 }
 
-/** How a login reads: "Claude", "Codex", "Google". */
+/** What each place denies, keeping only well-formed entries. */
+function parsePlacement(value: unknown): { placement: NonNullable<Wire.LaunchOptions["placement"]> } | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const placement: NonNullable<Wire.LaunchOptions["placement"]> = {};
+  for (const [place, harnesses] of Object.entries(value as Record<string, unknown>)) {
+    if (!harnesses || typeof harnesses !== "object" || Array.isArray(harnesses)) continue;
+    const entries: Record<string, Wire.PlacementVerdict> = {};
+    for (const [harness, raw] of Object.entries(harnesses as Record<string, unknown>)) {
+      const e = (raw ?? {}) as Record<string, unknown>;
+      const reason = optional(e.reason);
+      const logins = (Array.isArray(e.logins) ? e.logins : []).flatMap((l): Wire.DeniedLogin[] => {
+        const login = parseLogin(l);
+        return login ? [{ ...login, reason: optional((l as Record<string, unknown>).reason) ?? "Not allowed there" }] : [];
+      });
+      const default_login = parseLogin(e.default_login);
+      entries[harness] = { ...(reason ? { reason } : {}), ...(logins.length ? { logins } : {}), ...(default_login ? { default_login } : {}) };
+    }
+    placement[place] = entries;
+  }
+  return Object.keys(placement).length ? { placement } : undefined;
+}
+
+/** How a login provider reads: "Claude", "ChatGPT", "Google". */
 export function loginName(provider: Wire.LoginProvider): string {
-  return provider === "google" ? "Google" : provider === "codex" ? "Codex" : "Claude";
+  return provider === "google" ? "Google" : provider === "codex" ? "ChatGPT" : provider === "native" ? "Its own" : "Claude";
 }
 
 /** Where a login comes from, as the apps say it. */
@@ -53,20 +89,9 @@ export function sourceName(source: Wire.LoginSource): string {
   return source === "coordinator" ? "Coordinator" : "This worker";
 }
 
-/** A login a new agent may take from elsewhere: its provider's ones offering a choice. */
-export function choosableLogins(provider: LaunchProvider | undefined): Wire.LaunchLogin[] {
-  return (provider?.logins ?? []).filter((login) => login.choose);
-}
+export const sameLogin = (a: Login | undefined, b: Login | undefined): boolean => !!a && !!b && a.provider === b.provider && a.source === b.source;
 
-/** The `create` argument for the logins picked: only those that differ from their default. */
-export function loginArgs(provider: LaunchProvider | undefined, picked: Partial<Record<Wire.LoginProvider, Wire.LoginSource>>): Wire.AgentLogin[] {
-  return choosableLogins(provider).flatMap((login): Wire.AgentLogin[] => {
-    const source = picked[login.provider];
-    return source && source !== login.default ? [{ provider: login.provider, source }] : [];
-  });
-}
-
-/** An agent's logins as `info` gives them: "Claude: Coordinator · Codex: This worker". */
+/** An agent's logins as `info` gives them: "Claude: Coordinator · ChatGPT: This worker". */
 export function loginsLine(logins: readonly Wire.AgentLogin[] | undefined): string | undefined {
   if (!logins?.length) return undefined;
   return logins.map((login) => `${loginName(login.provider)}: ${sourceName(login.source)}`).join(" · ");
@@ -82,12 +107,13 @@ function parseChoice(value: unknown): Wire.LaunchChoice {
 
 /** `agents options`, keeping only well-formed providers, with what `harnesses` say of each. */
 export function parseLaunchOptions(value: unknown, harnesses: readonly Wire.Harness[] = []): LaunchOptions {
-  const raw = (value ?? {}) as { default_provider?: unknown; ephemeral_after_ms?: unknown; providers?: unknown; project_teams?: unknown };
+  const raw = (value ?? {}) as { default_provider?: unknown; ephemeral_after_ms?: unknown; providers?: unknown; project_teams?: unknown; placement?: unknown };
   const providers = (Array.isArray(raw.providers) ? raw.providers : []).flatMap((entry): LaunchProvider[] => {
     const p = (entry ?? {}) as Record<string, unknown>;
     if (typeof p.provider !== "string" || !p.provider) return [];
     const logins = parseLogins(p.logins);
-    return [{ provider: p.provider, models: parseModels(p.models), efforts: [], team: parseChoice(p.team), ...(logins.length ? { logins } : {}) }];
+    const default_login = parseLogin(p.default_login);
+    return [{ provider: p.provider, models: parseModels(p.models), efforts: [], team: parseChoice(p.team), logins, ...(default_login ? { default_login } : {}) }];
   });
   return withHarnesses(
     {
@@ -95,6 +121,7 @@ export function parseLaunchOptions(value: unknown, harnesses: readonly Wire.Harn
       ephemeral_after_ms: typeof raw.ephemeral_after_ms === "number" ? raw.ephemeral_after_ms : 30 * 60 * 1000,
       providers,
       ...(parseProjectTeams(raw.project_teams) ?? {}),
+      ...(parsePlacement(raw.placement) ?? {}),
     },
     harnesses,
   );

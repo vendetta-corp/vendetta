@@ -15,7 +15,9 @@ import { PhotoEditor } from "./PhotoEditor";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 import { SandboxDialog } from "./Sharing";
 import { PlaceLine, PlacePicker } from "./Places";
-import { shownPlace, startsThere } from "../kit/places";
+import { HOST, shownPlace, startsThere } from "../kit/places";
+import { harnessVerdict, loginValue, useAllowedPick, useLoginPick } from "./loginPick";
+import { placementNotes } from "../kit/placement";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
 import { highlight } from "./TopicRow";
 import { finePointer } from "./viewport";
@@ -73,6 +75,7 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
   const files = useRef<HTMLInputElement>(null);
   const attachMenu = useMenu();
   const providerMenu = useMenu();
+  const loginMenu = useMenu();
   const kindMenu = useMenu();
   const recorderRef = useRef<Recorder>(null);
   if (!recorderRef.current) {
@@ -113,7 +116,10 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
   const inSandbox = !!project && sandboxOnly(project);
   // In a sandbox, the chosen harness when sandboxes run it, else one they do.
   const chosenProvider = inSandbox ? (sandboxProvider(harnesses, provider, options?.default_provider) ?? "") : provider;
-  const choices = providerChoices(options, chosenProvider);
+  const offered = providerChoices(options, chosenProvider);
+  // What the place denies, by its name; this worker's own is `host`. The login it starts on, and the models offered: that login's.
+  const placeKey = place?.place ?? HOST;
+  const { row, login, choices, pick: pickLogin, arg: loginArg, reset: resetLogin } = useLoginPick(options, placeKey, offered);
   const managing = kind === "manager";
   const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
   const after = idleWords(options?.ephemeral_after_ms ?? 30 * 60_000);
@@ -124,15 +130,25 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
   const uploading = useApp((s) => s.creatingUpload);
   const takesFiles = !managing;
   const filesRefused = attachments.length > 0 && !takesFiles;
-  const canStart = filled && !!project && !problem && busy === null && !filesRefused && !placeRefuses;
 
-  const changeProvider = (value: string) => {
+  /** Picks harness `value`; one the place moved to is not remembered as the owner's. */
+  const changeProvider = (value: string, remember = true) => {
+    // A harness the place refuses takes no pick, wherever a control lets it through.
+    if (!inSandbox && harnessVerdict(options, placeKey, value).denied && !harnessVerdict(options, placeKey, provider).denied) return;
     const next = providerChoices(options, value);
     setChoice(keepChoice(choice, choices, next));
     setTeamPick(keepChoice(teamPick, choices, next));
     setProvider(value);
-    writeLocal("newAgentProvider", value);
+    // Another harness starts on its own default login.
+    resetLogin();
+    if (remember) writeLocal("newAgentProvider", value);
   };
+  // A place that denies the chosen harness moves the pick to one it allows; a model of another login is dropped.
+  const harnessDenied = useAllowedPick({ options, harnesses, place: placeKey, provider, active: !inSandbox, changeProvider: (p) => changeProvider(p, false), offered, choices, login, model: choice.model, clearModel: () => setChoice({ ...choice, model: "" }) });
+  // What the place refuses, harnesses first, then the chosen harness's logins; none in a sandbox project.
+  const loginLabel = row?.find((l) => loginValue(l) === loginValue(login))?.label ?? "None allowed here";
+  const notes = simple || inSandbox ? [] : placementNotes(options, placeKey, provider, providerName);
+  const canStart = filled && !!project && !problem && busy === null && !filesRefused && !placeRefuses && !harnessDenied;
 
   const finish = () => {
     writeLocal(DRAFT, "");
@@ -149,7 +165,7 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
     writeLocal(DRAFT, "");
     const where = { ...launchWhere(project, placePick), ...(ephemeral ? { ephemeral: true } : {}), ...(inTeam ? { inTeam } : {}) };
     // Simple leaves the provider and its model and effort to the server, but in a sandbox.
-    const runs = simple ? { provider: inSandbox ? chosenProvider || undefined : undefined } : { provider: chosenProvider || undefined, ...choiceArgs(choice) };
+    const runs = simple ? { provider: inSandbox ? chosenProvider || undefined : undefined } : { provider: chosenProvider || undefined, ...choiceArgs(choice), ...(inSandbox ? {} : loginArg) };
     const outcome =
       managing && !simple
         ? await store.createAgent({ ...where, ...runs, manager: true, members: [], task: voice ? undefined : typed, team: teamArg(choices?.provider, teamPick), voice })
@@ -184,6 +200,10 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
     label: p ? providerName(p) : defaultLabel(options?.default_provider ? providerName(options.default_provider) : undefined),
     icon: p ? <ProviderIcon provider={p} size={14} decorative /> : undefined,
     selected: chosenProvider === p,
+    ...(() => {
+      const v = inSandbox ? undefined : harnessVerdict(options, placeKey, p);
+      return v?.denied ? { disabled: true, detail: v.reason } : {};
+    })(),
     onSelect: () => changeProvider(p),
   }));
   const providerLabel = chosenProvider ? providerName(chosenProvider) : options?.default_provider ? providerName(options.default_provider) : "Default";
@@ -240,6 +260,13 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
           </p>
         )}
         {project && place && <PlaceLine project={project} place={place} onOpen={() => setPickingPlace(true)} />}
+        {notes.length > 0 && (
+          <div className="new-chat__placement muted small" data-testid="new-chat-placement">
+            {notes.map((note) => (
+              <p key={note}>{note}</p>
+            ))}
+          </div>
+        )}
         {ephemeral && (
           <p className="new-chat__note" role="status">
             <Flame size={13} aria-hidden /> Deletes after {after} idle
@@ -308,6 +335,11 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
                 {(chosenProvider || options?.default_provider) && <ProviderIcon provider={chosenProvider || options?.default_provider || ""} decorative />}
                 {providerLabel} <ChevronDown size={12} aria-hidden />
               </button>
+              {!inSandbox && row && row.length > 0 && (
+                <button type="button" className="q-chip new-chat__chip" onClick={loginMenu.fromButton} aria-label={`Login: ${loginLabel}`} aria-haspopup="menu">
+                  <span className="muted">Login</span> {loginLabel} <ChevronDown size={12} aria-hidden />
+                </button>
+              )}
               {choices && (
                 <button type="button" className={cx("q-chip new-chat__chip", !!problem && "is-wrong")} onClick={() => setChoosing(true)} aria-label={`Model and effort: ${modelLabel}, ${effortLabel}`}>
                   <span className={cx(modelLabel === choice.model && "mono")}>{modelLabel}</span> · {effortLabel} <ChevronDown size={12} aria-hidden />
@@ -357,6 +389,20 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
         />
       )}
       {providerMenu.at && <Menu at={providerMenu.at} within={dialog.current} onClose={providerMenu.close} items={providerItems} />}
+      {loginMenu.at && row && (
+        <Menu
+          at={loginMenu.at}
+          within={dialog.current}
+          onClose={loginMenu.close}
+          title="Login"
+          items={row.map((l) => ({
+            label: l.label,
+            selected: loginValue(l) === loginValue(login),
+            ...(!l.allowed ? { disabled: true, detail: l.reason } : {}),
+            onSelect: () => pickLogin(loginValue(l)),
+          }))}
+        />
+      )}
       {kindMenu.at && (
         <Menu
           at={kindMenu.at}
