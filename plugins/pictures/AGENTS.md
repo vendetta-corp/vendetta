@@ -17,8 +17,8 @@ The `vendetta-pictures` plugin (`draws_pictures`) and the worker's store of what
   `read`, and `forget`, which `deletion::forget` calls. `Control::call_inner` marks
   `list_agents` and `list_history` entries with `picture` while the role's holder is enabled;
   `configure` sends `agents` and `history` when a reload turns it on or off.
-- The app plugin shows a picture as a topic's `avatar` (`generated: true`) where the owner set
-  none, and `fetch` reads a shown `gen-` id from the worker (`picture_read`).
+- The app plugin shows a picture as a topic's and a `history` entry's `avatar` (`generated: true`)
+  where the owner set none (`State::history_avatars`), and `fetch` reads a shown `gen-` id from the worker (`picture_read`).
 
 ## Behavior to preserve
 
