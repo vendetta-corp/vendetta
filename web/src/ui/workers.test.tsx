@@ -152,3 +152,29 @@ test("a device that isn't the admin's sees the workers but picks no icon", async
   await waitFor(() => expect(panel.getByText("vm")).toBeInTheDocument());
   expect(panel.queryByRole("button", { name: "Icon…" })).toBeNull();
 });
+
+test("an empty list, a worker leaving its coordinator, and unpairing each forget the workers", async () => {
+  await openApp("#/settings", { before: () => mock("/fleet?paired") });
+  const { store } = await import("../model/store");
+  const kept = () => localStorage.getItem("vendetta.workerList");
+  await screen.findByRole("region", { name: "Workers" });
+  await waitFor(() => expect(store.workerList).toHaveLength(2));
+  expect(kept()).not.toBeNull();
+  // An empty list is no fleet.
+  await mock("/fleet?empty");
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Workers" })).toBeNull());
+  expect(kept()).toBeNull();
+  await mock("/fleet?vm=unreachable");
+  await waitFor(() => expect(store.workerList).toHaveLength(2));
+  // desk leaves its coordinator: back, it names no `self_worker` and no workers.
+  await mock("/fleet?left");
+  await waitFor(() => expect(store.pairedWorker).toBeUndefined());
+  expect(store.workerList).toHaveLength(0);
+  expect(kept()).toBeNull();
+  await mock("/fleet?on");
+  await mock("/fleet?vm=linked");
+  await waitFor(() => expect(store.workerList).toHaveLength(2));
+  await store.unpair();
+  expect(store.workerList).toHaveLength(0);
+  expect(kept()).toBeNull();
+});

@@ -2780,6 +2780,52 @@ extension AppModelTests {
         XCTAssertEqual(model.workerIcon("00112233aabbccdd"), "linux")
     }
 
+    /// Unpairing forgets the fleet: Settings shows no Workers, and none is kept for the next run.
+    func testUnpairingForgetsTheWorkers() async throws {
+        addTeardownBlock { @MainActor in UserDefaults.standard.removeObject(forKey: AppModel.workersKey) }
+        let model = await fleetModel()
+        let listed = await wait { model.workers.count == 2 }
+        XCTAssertTrue(listed)
+        XCTAssertNotNil(UserDefaults.standard.object(forKey: AppModel.workersKey))
+        model.unpair()
+        XCTAssertTrue(model.workers.isEmpty)
+        XCTAssertTrue(model.fleetWorkerNames.isEmpty)
+        XCTAssertNil(UserDefaults.standard.object(forKey: AppModel.workersKey))
+    }
+
+    /// An empty `workers` list is no fleet, and a worker's pairing whose server names no
+    /// `self_worker` any more left its coordinator: either way its workers go.
+    func testAnEmptyListOrAWorkerLeavingItsCoordinatorForgetsTheWorkers() async throws {
+        MockFleet.pairedWorker = true
+        addTeardownBlock { @MainActor in
+            MockFleet.pairedWorker = false
+            UserDefaults.standard.removeObject(forKey: AppModel.endpointsKey)
+            UserDefaults.standard.removeObject(forKey: AppModel.workersKey)
+        }
+        let model = await fleetModel()
+        let listed = await wait { model.pairedWorker != nil && model.workers.count == 2 }
+        XCTAssertTrue(listed)
+        MockFleet.pushWorkers(.array([]))
+        let emptied = await wait { model.workers.isEmpty }
+        XCTAssertTrue(emptied, "an empty list is taken as empty")
+        XCTAssertNil(UserDefaults.standard.object(forKey: AppModel.workersKey))
+        MockFleet.toldWorkers()
+        let again = await wait { model.workers.count == 2 }
+        XCTAssertTrue(again)
+
+        // Desk leaves its coordinator: back up, it names no `self_worker` and no workers.
+        MockFleet.setDown(true)
+        let offline = await wait { !model.isOnline }
+        XCTAssertTrue(offline)
+        MockFleet.pairedWorker = false
+        MockFleet.on = false
+        MockFleet.setDown(false)
+        let left = await wait { model.isOnline && model.pairedWorker == nil }
+        XCTAssertTrue(left)
+        XCTAssertTrue(model.workers.isEmpty)
+        XCTAssertNil(UserDefaults.standard.object(forKey: AppModel.workersKey))
+    }
+
     /// With the coordinator up, a `workers` event that says it no longer hears vm puts vm's
     /// chats out of reach the same way, the note saying vm isn't linked; linked again, back.
     func testAWorkerTheCoordinatorNoLongerHearsIsOutOfReach() async throws {
