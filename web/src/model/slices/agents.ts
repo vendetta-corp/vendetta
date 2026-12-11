@@ -19,6 +19,28 @@ import { type AppStore, type Outgoing, type RequestOutcome, type ChatCommands, u
 import type { VoiceNote } from "../recorder";
 import { uploads as uploaded } from "../upload";
 
+/** The codes a start's refusal begins with: placement's and the place's, given before anything starts. */
+const REFUSAL_CODES = [
+  "harness_denied",
+  "login_denied",
+  "login_unavailable",
+  "login_sandbox",
+  "project_unknown",
+  "project_no_checkout",
+  "project_unreachable",
+  "place_unknown",
+  "worker_unreachable",
+];
+
+/** A refused start's message without its code; any other error as it came. */
+export function withoutRefusalCode(message: string): string {
+  for (const code of REFUSAL_CODES) {
+    const said = message.startsWith(`${code}: `) ? message.slice(code.length + 2).trim() : "";
+    if (said) return said;
+  }
+  return message;
+}
+
 /** Seconds a manager's start may take: Vendetta answers once the manager has taken its brief. */
 export const MANAGER_TIMEOUT = 210;
 
@@ -270,7 +292,7 @@ export class AgentsSlice {
       }
     } else if (outcome.kind === "failed") {
       // A refused start says why, without the server's code ("harness_denied: …").
-      const message = outcome.message.replace(/^[a-z][a-z0-9_]*: /, "");
+      const message = withoutRefusalCode(outcome.message);
       this.showToast(message, true);
       this.changed();
       return { ...outcome, message };

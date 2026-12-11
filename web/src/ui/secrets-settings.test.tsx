@@ -166,6 +166,8 @@ describe("the settings slot", () => {
     await waitFor(() => expect(entry("Discord").getByRole("button", { name: "Reset to shared" })).toBeEnabled());
     await user.click(entry("Discord").getByRole("button", { name: "Reset to shared" }));
     await waitFor(() => expect(entryEl("Discord").querySelector(".entry__source")).toHaveTextContent(/^From coordinator$/), { timeout: 5000 });
+    // The shared value applies again: Discord's own "off" gives way to the coordinator's "on".
+    await waitFor(() => expect(entry("Discord").getByRole("switch")).toBeChecked());
     // A flip needs nothing new: the worker's own config takes it, and the row says so.
     // Once Reset's call has ended: the row takes no flip while it runs.
     await waitFor(() => expect(entry("Discord").getByRole("switch")).toBeEnabled());
@@ -174,7 +176,7 @@ describe("the settings slot", () => {
     expect(await actions()).toEqual([
       { action: "override_here", args: { key: "plugins.telegram.secret_approvals" } },
       { action: "reset_to_shared", args: { key: "plugins.discord.secret_approvals" } },
-      { action: "approvals", args: { platform: "discord", on: true } },
+      { action: "approvals", args: { platform: "discord", on: false } },
     ]);
   });
 

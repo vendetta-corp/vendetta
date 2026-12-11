@@ -317,3 +317,15 @@ test("a start the place refuses says the server's message, only its code removed
   await waitFor(() => expect(document.querySelector(".toast")).toHaveTextContent(/^claude may not run on mac: Claude stays off the Mac$/));
   expect(document.querySelector(".toast")).not.toHaveTextContent("harness_denied");
 });
+
+test("a denied login is named the server's way, and only refusal codes are removed", async () => {
+  await project("acme-art.shop");
+  await mock("/fleet-places");
+  const { store } = await import("../model/store");
+  const { withoutRefusalCode } = await import("../model/slices/agents");
+  const outcome = await store.createAgent({ project_id: recordId("acme-art.shop"), place: "mac", provider: "omp", login: { provider: "claude", source: "own" }, prompt: "Hi" });
+  expect(outcome).toMatchObject({ kind: "failed", message: "omp's own Claude login may not be used on mac: The Mac uses the coordinator's Claude" });
+  expect(withoutRefusalCode("login_sandbox: a sandbox's agents take the logins its Sharing grants")).toBe("a sandbox's agents take the logins its Sharing grants");
+  // Another error keeps its subject.
+  expect(withoutRefusalCode("codex: no such model")).toBe("codex: no such model");
+});

@@ -1660,7 +1660,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(refused)
         XCTAssertEqual(
             model.toast?.text,
-            "claude's own login may not be used on gpu-box: The GPU box takes Claude only from the coordinator")
+            "omp's own Claude login may not be used on gpu-box: The GPU box takes Claude only from the coordinator")
         let denied = await model.startAgent(in: shop, provider: "codex")
         XCTAssertFalse(denied)
         XCTAssertEqual(model.toast?.text, "codex may not run on gpu-box: Codex stays off the GPU box")

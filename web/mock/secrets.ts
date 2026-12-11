@@ -36,6 +36,8 @@ interface World {
   pending: boolean;
   /** Where each approval's value comes from on a joined worker (`/secrets/shared`), by platform; none: not joined. */
   sources?: Record<string, "coordinator" | "here">;
+  /** The coordinator's shared value of each, which Reset to shared takes again. */
+  shared?: Record<string, boolean>;
   /** Another plugin's settings row beside the worker's (`/secrets/other`). */
   other: boolean;
   /** `who`: an agent's title (its words, quoted), "You", "You · Telegram", or a config read's "telegram · token". */
@@ -340,6 +342,9 @@ export function secretsAct(action: string, args: J): J {
       const platform = /^plugins\.(\w+)\./.exec(String(args.key))?.[1];
       if (!platform || !world.sources?.[platform]) return { ok: false, message: "No such shared value" };
       world.sources[platform] = action === "override_here" ? "here" : "coordinator";
+      // Reset drops this worker's own value: the shared one applies again.
+      const found = world.approvals.find((a) => a.platform === platform);
+      if (action === "reset_to_shared" && found && world.shared?.[platform] !== undefined) found.on = world.shared[platform];
       break;
     }
     default:
@@ -364,6 +369,8 @@ export function secretsRoute(url: URL): Response | undefined {
       break;
     case "/secrets/shared":
       world.sources = url.searchParams.has("off") ? undefined : { telegram: "coordinator", discord: "here" };
+      // Discord's own "off" overrides the coordinator's "on".
+      world.shared = url.searchParams.has("off") ? undefined : { telegram: true, discord: true };
       break;
     case "/secrets/provider":
       world.provider.state = url.searchParams.get("state") ?? "ready";

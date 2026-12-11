@@ -1,13 +1,13 @@
 #!/bin/bash
 # Placement rules, the Login row, and where settings come from, in isim on the app's own mock
 # (UITestScenario's launch options: on gpu-box, shop's default place, Codex is refused and omp
-# may not use this worker's Claude login; MockSecrets' rows: YOLO from the coordinator, Telegram
-# set here over a shared value, Discord the default). new-chat: shop's new chat says what gpu-box
+# may not use this worker's Claude login; MockSecrets' rows: Discord's approvals from the
+# coordinator, Telegram's set here over a shared value, YOLO, host-only, saying nothing). new-chat: shop's new chat says what gpu-box
 # refuses, a refused harness takes no pick, OMP preselects the place's login, the refused login
 # shows in the Login menu, and ChatGPT · Coordinator lists only its models. place: picking This
 # host drops the refusals and lets Codex be picked. manager: the manager's sheet from a chosen
 # shop chat shows the same lines and Login menu. settings: the Secrets page's rows say "From
-# coordinator" and "Set here", and Override here turns YOLO's into "Set here".
+# coordinator" and "Set here", and Override here turns Discord's into "Set here".
 # One isim process per case, two at a time, driven from here and waiting on the screen. With SHOTS
 # set, the cases' screenshots are copied there.
 #
@@ -18,7 +18,9 @@ scenario placement "${1:-}"
 
 has() { grep -q "id=$2\b" "$out/$1.txt"; }
 says() { grep -qF "$2" "$out/$1.txt"; }
-yolo_here() { grep "id=toggle-secrets-yolo-source" "$1" | grep -q "Set here"; }
+discord_here() { grep "id=toggle-secrets-approval:discord-source" "$1" | grep -q "Set here"; }
+# Scrolls down a screen until ID shows, for wait_for.
+scrolled_to() { grep -q "id=$1\b" "$2" || { to "drag 200 800 200 120 1"; return 1; }; }
 # shop's new chat, once the projects are read: a chat opened before them shows none, so it closes and opens again.
 open_shop() {
   local try
@@ -78,11 +80,11 @@ manager() {
 }
 settings() {
   until_says Master; to "openurl vendetta://page/vendetta/secrets"
-  until_has "toggle-secrets-yolo-source"
-  to "drag 200 800 200 120 1; wait 2; drag 200 800 200 120 1; wait 2; drag 200 800 200 120 1; wait 2"
-  until_has "toggle-secrets-approval:telegram-source"
-  look settings; to "shot $out/settings-sources.png; tapid toggle-secrets-yolo-action-0"
-  wait_for yolo_here
+  until_has "toggle-secrets-yolo"
+  wait_for scrolled_to "toggle-secrets-approval:telegram-source"
+  until_has "toggle-secrets-approval:discord-action-0"
+  look settings; to "shot $out/settings-sources.png; tapid toggle-secrets-approval:discord-action-0"
+  wait_for discord_here
   look overridden; to "shot $out/settings-overridden.png"
 }
 

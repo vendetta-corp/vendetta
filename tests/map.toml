@@ -1760,7 +1760,7 @@ note = "Workers' icons on rows and headers, Settings → Workers and an icon pic
 [[test]]
 run = "ios/scripts/isim-placement.sh --build"
 tier = "nightly"
-paths = ["ios/App/Sources/Views/NewChatScreen.swift", "ios/App/Sources/Views/HomeViews.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Model/MockSecrets.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/Logins.swift", "ios/scripts/isim-placement.sh"]
+paths = ["ios/App/Sources/Views/NewChatScreen.swift", "ios/App/Sources/Views/HomeViews.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Model/MockSecrets.swift", "ios/App/Sources/Model/UITestScenario.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/Logins.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/PluginUI.swift", "ios/scripts/isim-placement.sh", "ios/scripts/isim-scenario.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "Placement refusals, the Login row, a place change, the manager's sheet, and settings rows' sources in isim; each case its own isim process, two at a time (ISIM_MEMORY_MAX=6G caps each); SHOTS=DIR keeps the screenshots."
 

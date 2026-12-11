@@ -21,6 +21,13 @@ struct Options {
 }
 
 static OPTIONS: RwLock<Option<Options>> = RwLock::new(None);
+/// Counts the options read, so a dialog can tell they changed.
+static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Which read of the options is current.
+pub(crate) fn generation() -> u64 {
+    READS.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Reads the worker's options.
 pub(crate) fn read(server: &crate::server::Server) -> anyhow::Result<()> {
@@ -73,6 +80,7 @@ fn set(launch: &LaunchOptions, window: bool, terminal: String) {
         window,
         terminal,
     });
+    READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 fn with<R>(read: impl FnOnce(&Options) -> R) -> R {

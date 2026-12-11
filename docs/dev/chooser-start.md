@@ -61,8 +61,8 @@ These rules are the owner's: change them only when asked, and add new ones here.
   placement denials come from `launch_options` per place (`placement_place`: the place
   picked, a sandbox project's `SANDBOX` / `WORKER/SANDBOX`, else `host`); denied choices
   stay listed, grayed ("Claude can't start here: …", "… can't be used here: …"; the row reads
-  "None allowed here" when nothing is), and refuse at review; a place change moves a
-  now-denied harness or login to the allowed default, a harness change takes its default
+  "None allowed here" when nothing is), and refuse at review; opening, a change of place
+  or project, and options read again move a denied harness or login to the allowed default, a harness change takes its default
   login, and a suggested model the login does not run goes back to Default (a typed one
   stays). A refused start shows the worker's message without its code.
 - The Folder pre-filled from a selection in another checkout here of its record (a
@@ -85,4 +85,4 @@ sessions outside every repository: a session in this checkout would join its rec
 (`VENDETTA_TEST_CHOOSER_READ_MS` holds it back), the agent opened from selected, Ctrl+K's
 entries and order, and jumping to an agent and to a project. The kit's ranking has unit
 tests in `crates/kit/src/switcher.rs`. Records and checkouts: `headers_are_records_*`
-(`ui/tests.rs`); the Place field: `the_place_defaults_*`, `the_login_row_*`, `here_with_no_checkout_*`, `a_launch_waiting_for_its_clone_*`, and the Folder: `a_worktree_folder_*` (`launch_ui/tests.rs`).
+(`ui/tests.rs`); the Place field: `the_place_defaults_*`, `the_login_row_*`, `a_denied_pick_moves_*`, `here_with_no_checkout_*`, `a_launch_waiting_for_its_clone_*`, and the Folder: `a_worktree_folder_*` (`launch_ui/tests.rs`).
