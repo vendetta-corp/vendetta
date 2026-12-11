@@ -85,7 +85,7 @@ def candidates(checkout):
 
 
 def ranked(checkout):
-    """Warm checkouts: those fixed-root built in first, then those differing least from CHECKOUT,
+    """Warm checkouts: those the rustc wrapper built in first, then those differing least from CHECKOUT,
     then those that built the most."""
     found = []
     for path in candidates(checkout):

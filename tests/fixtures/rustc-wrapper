@@ -7,8 +7,8 @@
 # then read the same paths, so rustc's incremental caches in a copy of one checkout's target stay
 # valid in another's (tests/worktree). Only the arguments and working folder move there; the
 # environment keeps the real paths, so what a crate builds in (CARGO_MANIFEST_DIR, CARGO_BIN_EXE_*)
-# names the real checkout, and cargo, which tracks those values, rebuilds such a crate in another
-# checkout. The dep-info rustc writes is turned back to the real paths for cargo.
+# names the real checkout, and the tests run outside reach it (tests/fixtures/seed_target.py leaves
+# such units out of a copy). The dep-info rustc writes is turned back to the real paths for cargo.
 #
 # Everything else goes to VENDETTA_SCCACHE (the shared sccache server) as it is.
 # VENDETTA_FIXED_ROOT=0, or no bwrap, compiles our crates in place.
