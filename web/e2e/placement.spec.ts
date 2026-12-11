@@ -68,6 +68,17 @@ test("a place change re-grays the logins and moves a denied pick to the place's 
   await page.getByRole("menuitemradio", { name: "OMP", exact: true }).click();
   await expect(chat.getByRole("button", { name: "Login: Claude · This worker" })).toBeVisible();
   await toPlace(page, chat, "gpu-rig", "mac");
+  // Under the place line, one muted line each, inside the screen: the refused harness, then omp's refused login.
+  const lines = chat.getByTestId("new-chat-placement").locator("p");
+  await expect(lines).toHaveText(["Claude can't start here: Claude stays off the Mac", "Claude · This worker can't be used here: The Mac uses the coordinator's Claude"]);
+  const placeBox = (await chat.locator(".place-line").boundingBox())!;
+  const linesBox = (await chat.getByTestId("new-chat-placement").boundingBox())!;
+  expect(linesBox.y).toBeGreaterThanOrEqual(placeBox.y + placeBox.height - 0.5);
+  const screenBox = (await chat.boundingBox())!;
+  for (const line of await lines.all()) {
+    const b = (await line.boundingBox())!;
+    expect(b.x + b.width).toBeLessThanOrEqual(screenBox.x + screenBox.width + 0.5);
+  }
   await chat.getByRole("button", { name: "Login: Claude · Coordinator" }).click();
   await reasonInside(page.getByRole("menuitemradio", { name: /^Claude · This worker/ }), "The Mac uses the coordinator's Claude");
   await page.keyboard.press("Escape");
@@ -75,11 +86,10 @@ test("a place change re-grays the logins and moves a denied pick to the place's 
   await toPlace(page, chat, "mac", "gpu-rig");
   await chat.getByRole("button", { name: /^Login: / }).click();
   await expect(page.getByRole("menu", { name: "Login" }).locator(".menu__detail")).toHaveCount(0);
+  await expect(chat.getByTestId("new-chat-placement")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await toPlace(page, chat, "gpu-rig", "mac");
   await chat.getByRole("textbox", { name: "First message" }).fill("Build it on the Mac");
   await chat.getByRole("button", { name: "Start in acme-art.shop" }).click();
-  // The place's default goes unnamed: a start without a login takes it.
-  await expect.poll(launched).toEqual([expect.objectContaining({ place: "mac", provider: "omp" })]);
-  expect((await launched())[0].login).toBeUndefined();
+  await expect.poll(launched).toEqual([expect.objectContaining({ place: "mac", provider: "omp", login: { provider: "claude", source: "coordinator" } })]);
 });

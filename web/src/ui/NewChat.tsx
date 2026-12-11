@@ -17,6 +17,7 @@ import { SandboxDialog } from "./Sharing";
 import { PlaceLine, PlacePicker } from "./Places";
 import { HOST, shownPlace, startsThere } from "../kit/places";
 import { harnessVerdict, loginValue, useAllowedPick, useLoginPick } from "./loginPick";
+import { placementNotes } from "../kit/placement";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
 import { highlight } from "./TopicRow";
 import { finePointer } from "./viewport";
@@ -118,7 +119,7 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
   const offered = providerChoices(options, chosenProvider);
   // What the place denies, by its name; this worker's own is `host`. The login it starts on, and the models offered: that login's.
   const placeKey = place?.place ?? HOST;
-  const { row, login, choices, pick: pickLogin, arg: loginArg } = useLoginPick(options, placeKey, offered);
+  const { row, login, choices, pick: pickLogin, arg: loginArg, reset: resetLogin } = useLoginPick(options, placeKey, offered);
   const managing = kind === "manager";
   const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
   const after = idleWords(options?.ephemeral_after_ms ?? 30 * 60_000);
@@ -132,14 +133,21 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
 
   /** Picks harness `value`; one the place moved to is not remembered as the owner's. */
   const changeProvider = (value: string, remember = true) => {
+    // A harness the place refuses takes no pick, wherever a control lets it through.
+    if (!inSandbox && harnessVerdict(options, placeKey, value).denied && !harnessVerdict(options, placeKey, provider).denied) return;
     const next = providerChoices(options, value);
     setChoice(keepChoice(choice, choices, next));
     setTeamPick(keepChoice(teamPick, choices, next));
     setProvider(value);
+    // Another harness starts on its own default login.
+    resetLogin();
     if (remember) writeLocal("newAgentProvider", value);
   };
   // A place that denies the chosen harness moves the pick to one it allows; a model of another login is dropped.
   const harnessDenied = useAllowedPick({ options, harnesses, place: placeKey, provider, active: !inSandbox, changeProvider: (p) => changeProvider(p, false), offered, choices, login, model: choice.model, clearModel: () => setChoice({ ...choice, model: "" }) });
+  // What the place refuses, harnesses first, then the chosen harness's logins; none in a sandbox project.
+  const loginLabel = row?.find((l) => loginValue(l) === loginValue(login))?.label ?? "None allowed here";
+  const notes = simple || inSandbox ? [] : placementNotes(options, placeKey, provider, providerName);
   const canStart = filled && !!project && !problem && busy === null && !filesRefused && !placeRefuses && !harnessDenied;
 
   const finish = () => {
@@ -252,6 +260,13 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
           </p>
         )}
         {project && place && <PlaceLine project={project} place={place} onOpen={() => setPickingPlace(true)} />}
+        {notes.length > 0 && (
+          <div className="new-chat__placement muted small" data-testid="new-chat-placement">
+            {notes.map((note) => (
+              <p key={note}>{note}</p>
+            ))}
+          </div>
+        )}
         {ephemeral && (
           <p className="new-chat__note" role="status">
             <Flame size={13} aria-hidden /> Deletes after {after} idle
@@ -321,8 +336,8 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
                 {providerLabel} <ChevronDown size={12} aria-hidden />
               </button>
               {!inSandbox && row && row.length > 0 && (
-                <button type="button" className="q-chip new-chat__chip" onClick={loginMenu.fromButton} aria-label={`Login: ${row.find((l) => loginValue(l) === loginValue(login))?.label ?? "None allowed"}`} aria-haspopup="menu">
-                  {row.find((l) => loginValue(l) === loginValue(login))?.label ?? "No login allowed here"} <ChevronDown size={12} aria-hidden />
+                <button type="button" className="q-chip new-chat__chip" onClick={loginMenu.fromButton} aria-label={`Login: ${loginLabel}`} aria-haspopup="menu">
+                  <span className="muted">Login</span> {loginLabel} <ChevronDown size={12} aria-hidden />
                 </button>
               )}
               {choices && (

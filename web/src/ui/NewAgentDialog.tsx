@@ -14,6 +14,7 @@ import { highlight } from "./TopicRow";
 import { PlaceLine, PlacePicker } from "./Places";
 import { HOST, offersPlaces, shownPlace, startsThere } from "../kit/places";
 import { harnessVerdict, loginValue, useAllowedPick, useLoginPick } from "./loginPick";
+import { placementNotes } from "../kit/placement";
 
 type AgentKind = "agent" | "manager";
 
@@ -153,19 +154,25 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const deniedHarness = (p: string) => harnessVerdict(options, placeKey, p);
   const offered = providerChoices(options, harness);
   // The login it starts on, and the models offered: that login's.
-  const { row, login, choices, pick: pickLogin, arg: loginArg } = useLoginPick(options, placeKey, offered);
+  const { row, login, choices, pick: pickLogin, arg: loginArg, reset: resetLogin } = useLoginPick(options, placeKey, offered);
   // The model fields say what is wrong with them.
   const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
   /** Picks harness `value`; one the place moved to is not remembered as the owner's. */
   const changeProvider = (value: string, remember = true) => {
+    // A harness the place refuses takes no pick, wherever a control lets it through.
+    if (!inSandbox && harnessVerdict(options, placeKey, value).denied && !harnessVerdict(options, placeKey, provider).denied) return;
     const next = providerChoices(options, value);
     setChoice(keepChoice(choice, choices, next));
     setTeamPick(keepChoice(teamPick, choices, next));
     setProvider(value);
+    // Another harness starts on its own default login.
+    resetLogin();
     if (remember) writeLocal("newAgentProvider", value);
   };
   // A place that denies the chosen harness moves the pick to one it allows; a model of another login is dropped.
   const harnessDenied = useAllowedPick({ options, harnesses, place: placeKey, provider, active: !inSandbox, changeProvider: (p) => changeProvider(p, false), offered, choices, login, model: choice.model, clearModel: () => setChoice({ ...choice, model: "" }) });
+  // What the place refuses, harnesses first, then the chosen harness's logins; none in a sandbox project.
+  const notes = simple || inSandbox ? [] : placementNotes(options, placeKey, provider, providerName);
   /** Enter in a typed model's field moves on to the project. */
   const toProject = () => projectField.current?.focus();
   const start = async (p: LaunchProject) => {
@@ -261,13 +268,6 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
             title: p ? undefined : options?.default_provider ? `The server’s default: ${providerName(options.default_provider)}` : "The server’s default",
           }))}
         />
-        <DeniedLines
-          label="Providers not allowed here"
-          lines={(inSandbox ? sandboxProviders(harnesses) : launchableProviders(options, harnesses)).flatMap((p) => {
-            const v = deniedHarness(p);
-            return v.denied ? [{ key: p, name: providerName(p), reason: v.reason ?? "" }] : [];
-          })}
-        />
         </div>
         {!inSandbox && row && row.length > 0 && (
           <>
@@ -286,7 +286,6 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
                   title: l.selected ? "The default here" : undefined,
                 }))}
               />
-              <DeniedLines label="Logins not allowed here" lines={harnessDenied ? [] : row.flatMap((l) => (!l.allowed ? [{ key: loginValue(l), name: l.label, reason: l.reason ?? "" }] : []))} />
             </div>
           </>
         )}
@@ -469,6 +468,13 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           <PlaceLine project={chosenProject} place={startsOn} onOpen={() => setPickingPlace(true)} />
         </div>
       )}
+      {notes.length > 0 && (
+        <div className="new-chat__placement muted small" data-testid="new-agent-placement">
+          {notes.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
+        </div>
+      )}
       {pickingPlace && chosenProject && startsOn && (
         <PlacePicker project={chosenProject} chosen={startsOn.place} onPick={(picked) => setPlacePick(picked === chosenProject.defaultPlace ? undefined : picked)} onClose={() => setPickingPlace(false)} />
       )}
@@ -503,19 +509,5 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
       )}
       {!simple && <p className="muted small">{launchNote(placeKind, managing)}</p>}
     </Dialog>
-  );
-}
-
-/** Why the chosen place denies some harnesses or logins: one quiet line each, under their row. */
-function DeniedLines({ label, lines }: { label: string; lines: { key: string; name: string; reason: string }[] }) {
-  if (!lines.length) return null;
-  return (
-    <ul className="launch-choices__denied muted small" aria-label={label}>
-      {lines.map((line) => (
-        <li key={line.key}>
-          {line.name}: {line.reason}
-        </li>
-      ))}
-    </ul>
   );
 }

@@ -253,14 +253,6 @@
   flex: 1;
   min-width: 0;
 }
-/* Why a place denies a harness or a login, under its row. */
-.launch-choices__denied {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: 2px;
-}
 .segmented__option:disabled {
   cursor: default;
   opacity: 0.6;

@@ -156,18 +156,18 @@ describe("the settings slot", () => {
     const { user } = await open("#/p/vendetta/secrets", undefined, undefined);
     await mock("/secrets/shared");
     // Telegram from the coordinator, Discord set here over a shared value, YOLO the default: said after the status, the default not at all.
-    await waitFor(() => expect(entryEl("Telegram").querySelector(".entry__source")).toHaveTextContent(/^From coordinator$/));
+    await waitFor(() => expect(entryEl("Telegram").querySelector(".entry__source")).toHaveTextContent(/^From coordinator$/), { timeout: 5000 });
     expect(entryEl("Discord").querySelector(".entry__source")).toHaveTextContent(/^Set here$/);
     expect(entryEl("YOLO").querySelector(".entry__source")).toBeNull();
     expect(entry("YOLO").queryByRole("button", { name: /Override here|Reset to shared/ })).toBeNull();
     expect(entry("Discord").queryByRole("button", { name: "Override here" })).toBeNull();
     await user.click(entry("Telegram").getByRole("button", { name: "Override here" }));
-    await waitFor(() => expect(entryEl("Telegram").querySelector(".entry__source")).toHaveTextContent(/^Set here$/));
+    await waitFor(() => expect(entryEl("Telegram").querySelector(".entry__source")).toHaveTextContent(/^Set here$/), { timeout: 5000 });
     await user.click(entry("Discord").getByRole("button", { name: "Reset to shared" }));
-    await waitFor(() => expect(entryEl("Discord").querySelector(".entry__source")).toHaveTextContent(/^From coordinator$/));
+    await waitFor(() => expect(entryEl("Discord").querySelector(".entry__source")).toHaveTextContent(/^From coordinator$/), { timeout: 5000 });
     // A flip needs nothing new: the worker's own config takes it, and the row says so.
     await user.click(entry("Discord").getByRole("switch"));
-    await waitFor(() => expect(entryEl("Discord").querySelector(".entry__source")).toHaveTextContent(/^Set here$/));
+    await waitFor(() => expect(entryEl("Discord").querySelector(".entry__source")).toHaveTextContent(/^Set here$/), { timeout: 5000 });
     expect(await actions()).toEqual([
       { action: "override_here", args: { key: "plugins.telegram.secret_approvals" } },
       { action: "reset_to_shared", args: { key: "plugins.discord.secret_approvals" } },

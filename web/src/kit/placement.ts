@@ -59,3 +59,28 @@ export function modelsOn(options: LaunchOptions | undefined, provider: LaunchPro
   const shown = new Set(loginsModels(optionsJson(options), provider.provider, login.provider, login.source));
   return { ...provider, models: provider.models.filter((_, i) => shown.has(i)) };
 }
+
+/** The harness a sheet keeps on `place`: `chosen` ("" the default) while allowed there, else Default when the default harness is allowed, else the first allowed of `launchable`; `chosen` when none is. */
+export function allowedProvider(options: LaunchOptions | undefined, place: string, chosen: string, launchable: readonly string[]): string {
+  const denied = (p: string) => verdict(options, place, p || options?.default_provider || "").denied;
+  if (!denied(chosen)) return chosen;
+  if (!denied("")) return "";
+  return launchable.find((p) => !denied(p)) ?? chosen;
+}
+
+/**
+ * What `place` refuses, one line each, as the new agent's sheet shows them under the place: each harness, "Codex can't start
+ * here: Codex stays off the GPU box", then the logins of the chosen harness `provider` ("" the default), "Claude · This worker
+ * can't be used here: …". `name` names a harness.
+ */
+export function placementNotes(options: LaunchOptions | undefined, place: string, provider: string, name: (provider: string) => string): string[] {
+  if (!options) return [];
+  const harnesses = options.providers.flatMap((p) => {
+    const v = verdict(options, place, p.provider);
+    return v.denied ? [`${name(p.provider)} can't start here: ${v.reason ?? "Not allowed here"}`] : [];
+  });
+  const harness = provider || options.default_provider;
+  if (verdict(options, place, harness).denied) return harnesses;
+  const logins = loginRow(options, place, harness).flatMap((l) => (l.allowed ? [] : [`${l.label} can't be used here: ${l.reason ?? "Not allowed here"}`]));
+  return [...harnesses, ...logins];
+}

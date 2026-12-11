@@ -239,6 +239,11 @@ test("a place's rules gray a denied harness and login with the reason, and a pla
   await user.click(chat.getByRole("button", { name: "Place: gpu-rig" }));
   await user.click(within(await screen.findByRole("dialog", { name: "Start acme-art.shop on" })).getAllByRole("option")[3]);
   await chat.findByRole("button", { name: "Place: mac" });
+  // Under the place, one muted line each: the harnesses it refuses, then the chosen harness's logins.
+  expect(all("p", chat.getByTestId("new-chat-placement")).map((p) => p.textContent)).toEqual([
+    "Claude can't start here: Claude stays off the Mac",
+    "Claude · This worker can't be used here: The Mac uses the coordinator's Claude",
+  ]);
   await user.click(await chat.findByRole("button", { name: "Login: Claude · Coordinator" }));
   const own = await screen.findByRole("menuitemradio", { name: /Claude · This worker/ });
   expect(own).toBeDisabled();
@@ -269,4 +274,46 @@ test("a place that denies the chosen harness moves it to one it allows", async (
   await user.click(within(await screen.findByRole("dialog", { name: "Start acme-art.shop on" })).getAllByRole("option")[3]);
   await waitFor(() => expect(chat.queryByRole("button", { name: "Provider: Claude" })).toBeNull());
   expect(chat.getByRole("button", { name: /^Login: / })).not.toHaveTextContent("Claude");
+});
+
+test("a login the new place refuses gives way to the preselected one, and stays given up back on the old place", async () => {
+  const { user } = await project("acme-art.shop");
+  await mock("/fleet-places");
+  await user.click(within(screen.getByRole("navigation", { name: "Project shortcuts" })).getByRole("button", { name: "New agent" }));
+  const chat = newChatScreen();
+  await user.click(await chat.findByRole("button", { name: /^Provider: / }));
+  await user.click(await screen.findByRole("menuitemradio", { name: "OMP" }));
+  // The chip names it after a muted "Login".
+  expect(await chat.findByRole("button", { name: "Login: Claude · This worker" })).toHaveTextContent(/^Login Claude · This worker/);
+  await user.click(chat.getByRole("button", { name: "Login: Claude · This worker" }));
+  await user.click(await screen.findByRole("menuitemradio", { name: "ChatGPT · Coordinator" }));
+  // Another harness starts on its own default login.
+  await user.click(chat.getByRole("button", { name: /^Provider: / }));
+  await user.click(await screen.findByRole("menuitemradio", { name: "Codex" }));
+  await chat.findByRole("button", { name: "Login: ChatGPT · This worker" });
+  await user.click(chat.getByRole("button", { name: /^Provider: / }));
+  await user.click(await screen.findByRole("menuitemradio", { name: "OMP" }));
+  await chat.findByRole("button", { name: "Login: Claude · This worker" });
+  // On gpu-rig everything is allowed: no lines. The Mac refuses that pick; back on gpu-rig, the preselected one stays.
+  expect(chat.queryByTestId("new-chat-placement")).not.toBeInTheDocument();
+  await user.click(chat.getByRole("button", { name: "Place: gpu-rig" }));
+  await user.click(within(await screen.findByRole("dialog", { name: "Start acme-art.shop on" })).getAllByRole("option")[3]);
+  await chat.findByRole("button", { name: "Login: Claude · Coordinator" });
+  await user.click(chat.getByRole("button", { name: "Place: mac" }));
+  await user.click(within(await screen.findByRole("dialog", { name: "Start acme-art.shop on" })).getAllByRole("option")[0]);
+  await chat.findByRole("button", { name: "Login: Claude · This worker" });
+  await user.type(chat.getByRole("textbox", { name: "First message" }), "Check the cart");
+  await user.click(chat.getByRole("button", { name: "Start in acme-art.shop" }));
+  // Always named, the preselected one too.
+  await poll(launched, (l) => expect(l).toEqual([{ project_id: recordId("acme-art.shop"), provider: "omp", login: { provider: "claude", source: "own" }, prompt: "Check the cart" }]));
+});
+
+test("a start the place refuses says the server's reason, without its code", async () => {
+  await project("acme-art.shop");
+  await mock("/fleet-places");
+  const { store } = await import("../model/store");
+  const outcome = await store.createAgent({ project_id: recordId("acme-art.shop"), place: "mac", provider: "claude", prompt: "Hi" });
+  expect(outcome).toMatchObject({ kind: "failed", message: "Claude stays off the Mac" });
+  await waitFor(() => expect(document.querySelector(".toast")).toHaveTextContent("Claude stays off the Mac"));
+  expect(document.querySelector(".toast")).not.toHaveTextContent("harness_denied");
 });

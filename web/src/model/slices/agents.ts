@@ -268,8 +268,13 @@ export class AgentsSlice {
         if (!this.state.topics[topic]) this.opening = new Set(this.opening).add(topic);
         this.show({ kind: "topic", topic });
       }
-    } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
-    else this.showToast(`${outcome.message} The agent may have started; check the list before trying again.`, true);
+    } else if (outcome.kind === "failed") {
+      // A refused start says why, without the server's code ("harness_denied: …").
+      const message = outcome.message.replace(/^[a-z][a-z0-9_]*: /, "");
+      this.showToast(message, true);
+      this.changed();
+      return { ...outcome, message };
+    } else this.showToast(`${outcome.message} The agent may have started; check the list before trying again.`, true);
     this.changed();
     return outcome;
   }
