@@ -62,6 +62,8 @@ pub enum Refusal {
     NoImages,
     /// Documents for an agent in a project sandbox.
     SandboxDocuments,
+    /// Documents for an agent whose worker's disk this router cannot write.
+    ElsewhereDocuments,
     /// A reply whose message has no text to quote.
     EmptyQuote,
     /// The worker refused it for a project sandbox.
