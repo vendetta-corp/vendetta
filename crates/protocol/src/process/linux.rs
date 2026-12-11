@@ -87,8 +87,11 @@ impl Pinned {
 
 /// The start time, in clock ticks after boot: the 22nd field of `stat`.
 pub fn start(pid: u32) -> Option<String> {
-    stat(pid)?.into_iter().nth(19)
+    stat(pid)?.into_iter().nth(START)
 }
+
+/// Where `stat`'s start time is among the fields after the command name.
+const START: usize = 19;
 
 /// The boot time in `/proc/stat` plus the start's clock ticks.
 pub fn started_ms(start: &str) -> Option<i64> {
@@ -126,15 +129,19 @@ fn stat(pid: u32) -> Option<Vec<String>> {
 /// `None` when its `stat` cannot be read: one read for both.
 pub fn running_start(pid: u32) -> Option<String> {
     let fields = stat(pid)?;
-    if matches!(fields.first().map(String::as_str), Some("Z" | "X" | "x")) {
+    if ended(&fields) {
         return Some(String::new());
     }
-    fields.into_iter().nth(19)
+    fields.into_iter().nth(START)
 }
 
 pub fn zombie(pid: u32) -> bool {
-    stat(pid)
-        .is_some_and(|fields| matches!(fields.first().map(String::as_str), Some("Z" | "X" | "x")))
+    stat(pid).is_some_and(|fields| ended(&fields))
+}
+
+/// `stat`'s state says it ended: a zombie, or dead.
+fn ended(fields: &[String]) -> bool {
+    matches!(fields.first().map(String::as_str), Some("Z" | "X" | "x"))
 }
 
 /// `tty_nr` names the controlling terminal, 0 for none.
