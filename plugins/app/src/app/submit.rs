@@ -751,7 +751,7 @@ impl Hub {
         state.push_message(message);
         state.incoming.extend(updates);
         drop(state);
-        self.changed.notify_all();
+        self.input_queued();
         Ok(message_id)
     }
 
@@ -854,7 +854,7 @@ impl Hub {
         });
         state.incoming.push_back(update);
         drop(state);
-        self.changed.notify_all();
+        self.input_queued();
         Ok(())
     }
 }

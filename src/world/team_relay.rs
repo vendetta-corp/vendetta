@@ -42,6 +42,17 @@ impl Team {
         names: &[&str],
         place: impl Fn(&Worker, &str) -> (PathBuf, Option<&'static str>),
     ) -> Self {
+        Self::placed_with(toml, names, place, &[])
+    }
+
+    /// As [`Self::placed`], with `timers` (`VENDETTA_TEST_*_MS`) set over
+    /// the shortened relay timers.
+    pub(super) fn placed_with(
+        toml: &str,
+        names: &[&str],
+        place: impl Fn(&Worker, &str) -> (PathBuf, Option<&'static str>),
+        timers: &[(&str, &str)],
+    ) -> Self {
         // SAFETY: set before the worker starts any thread of this test process.
         unsafe {
             for (name, value) in [
@@ -50,7 +61,10 @@ impl Team {
                 ("VENDETTA_TEST_ALERT_REPEAT_MS", "1000"),
                 ("VENDETTA_TEST_ALERT_HOLD_MS", "250"),
                 ("VENDETTA_TEST_AGENT_SCAN_MS", "100"),
-            ] {
+            ]
+            .into_iter()
+            .chain(timers.iter().copied())
+            {
                 std::env::set_var(name, value);
             }
         }

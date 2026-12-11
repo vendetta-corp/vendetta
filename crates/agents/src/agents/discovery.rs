@@ -648,6 +648,13 @@ impl Monitor {
         discovered
     }
 
+    /// Drops the last process table, which only a discovery within
+    /// [`Self::reuse_table`]'s window reuses: an idle connection's copy.
+    pub fn forget_table(&mut self) {
+        self.processes = std::sync::Arc::default();
+        self.read_at = None;
+    }
+
     /// The process table the last discovery read.
     pub fn processes(&self) -> std::sync::Arc<HashMap<u32, (u32, String)>> {
         self.processes.clone()

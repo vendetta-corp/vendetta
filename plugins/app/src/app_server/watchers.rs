@@ -336,6 +336,12 @@ pub(super) fn placements(
     placements
 }
 
+/// How often the features devices see are compared with what they were.
+#[cfg(not(test))]
+const FEATURES_TICK: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const FEATURES_TICK: Duration = Duration::from_millis(50);
+
 /// Keeps the features devices see current: narration comes and goes with the
 /// speech service's offer, asked every [`crate::VOICE_RECHECK`] (`crate::voice_recheck()`), and
 /// transcription with the router's answer; any change reaches every device
@@ -348,7 +354,7 @@ pub(super) fn watch_voice(shared: Arc<Shared>) -> Result<()> {
             let mut checked = Instant::now();
             let recheck = crate::voice_recheck();
             while !shared.stop.load(Ordering::Acquire) {
-                thread::sleep(Duration::from_secs(1));
+                thread::sleep(FEATURES_TICK);
                 if checked.elapsed() >= recheck {
                     checked = Instant::now();
                     // On the plugin's shared connection, not a new one each time.

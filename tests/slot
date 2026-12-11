@@ -272,6 +272,13 @@ if [ -n "$top" ] && [ -d "$top/target/debug" ]; then
     rm -f "$top/target/debug/.fixed-root"
   fi
 fi
+# A command run inside a slot already holds one: a second it waits for could be held by another
+# such command waiting for this one's (two `tests/config_docs.py --write` held both build slots,
+# each waiting on its own cargo test), so it runs in place.
+if [ -n "${VENDETTA_SLOT_HELD:-}" ]; then
+  exec "$@"
+fi
+export VENDETTA_SLOT_HELD=$pool
 while :; do
   for i in $(seq 1 "$n"); do
     flock -n -E 200 "$dir/$pool$i" "$@"; rc=$?
