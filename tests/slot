@@ -110,6 +110,14 @@ RestartSec=10"
     env -u VENDETTA_TEST_RUN -u VENDETTA_TEST_OWNER "$sc" --start-server >/dev/null 2>&1
   fi
 fi
+# Our crates compile with the checkout at one fixed path, so a copy of one checkout's target is
+# valid in another's (tests/fixtures/rustc-wrapper); the rest goes to sccache through it.
+wrapper=$(cd "$(dirname "$0")" && pwd)/fixtures/rustc-wrapper
+case ${RUSTC_WRAPPER:-} in
+  */tests/fixtures/rustc-wrapper) ;;
+  *) export VENDETTA_SCCACHE=${RUSTC_WRAPPER:-} RUSTC_WRAPPER=$wrapper ;;
+esac
+export VENDETTA_FIXED_ROOT=${VENDETTA_FIXED_ROOT:-${XDG_CACHE_HOME:-$HOME/.cache}/vendetta/checkout}
 dir=${VENDETTA_SLOT_LOCKS:-${XDG_RUNTIME_DIR:-/tmp}/vendetta-slots}
 mkdir -p "$dir"
 # A gate check that builds nothing and starts no worker, browser, or container (tests/run.py's
@@ -227,6 +235,14 @@ if [ "${1:-}" = "--gate" ]; then
   shift
   pool=gate n=${VENDETTA_GATE_SLOTS:-4} pause=1
 fi
+# A checkout with no target/debug starts with a reflink copy of a warm checkout's
+# (tests/fixtures/seed_target.py, as tests/worktree does): its first build compiles only what differs.
+top=$(git rev-parse --show-toplevel 2>/dev/null) || top=
+if [ -n "$top" ] && [ ! -e "$top/target/debug" ] && [ -f "$top/tests/fixtures/seed_target.py" ]; then
+  python3 "$top/tests/fixtures/seed_target.py" "$top" >&2
+fi
+[ -n "$top" ] && [ -d "$top/target/debug" ] && [ -x "$top/tests/fixtures/rustc-wrapper" ] \
+  && : > "$top/target/debug/.fixed-root"
 while :; do
   for i in $(seq 1 "$n"); do
     flock -n -E 200 "$dir/$pool$i" "$@"; rc=$?

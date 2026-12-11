@@ -89,12 +89,13 @@ Each area's file holds its rules, file notes, and tests.
 
 ## Validation
 
+- **New worktree:** `tests/worktree NAME`: its target starts warm ([gate.md](docs/dev/gate.md)).
 - **While working:** test only what you touch: `cargo check -p CRATE`,
   `cargo nextest run -p CRATE NAME`, and the integration test you change, through
   `tests/slot --integration python3 tests/X.py`.
 - **Before you report or merge:** `python3 tests/run.py --changed main --run`, once: the gate,
   about a minute: rustfmt, clippy and nextest on the changed packages and their direct
-  dependents, web tsc and related unit tests ([gate.md](docs/dev/gate.md)). A failure that
+  dependents, web tsc and related unit tests. A failure that
   passes on its one rerun alone is a flake to report.
 - Deploy runs `--tier deploy` once a round: integration tests, web e2e, the whole workspace;
   nightly `--tier nightly`. Never for one change.

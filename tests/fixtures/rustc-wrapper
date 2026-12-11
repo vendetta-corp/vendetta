@@ -1,0 +1,58 @@
+#!/bin/bash
+# tests/fixtures/rustc-wrapper RUSTC ARGS...: the RUSTC_WRAPPER tests/slot gives cargo.
+#
+# Our crates (incremental: cargo runs them in the checkout, which holds tests/fixtures/rustc-wrapper)
+# compile with the checkout mounted at one fixed path, VENDETTA_FIXED_ROOT
+# (~/.cache/vendetta/checkout), in a bwrap mount namespace of their own: every checkout's compiles
+# then read the same paths, so rustc's incremental caches in a copy of one checkout's target stay
+# valid in another's (tests/worktree). Only the arguments and working folder move there; the
+# environment keeps the real paths, so what a crate builds in (CARGO_MANIFEST_DIR, CARGO_BIN_EXE_*)
+# names the real checkout, and the tests run outside reach it (tests/fixtures/seed_target.py leaves
+# such units out of a copy). The dep-info rustc writes is turned back to the real paths for cargo.
+#
+# Everything else goes to VENDETTA_SCCACHE (the shared sccache server) as it is.
+# VENDETTA_FIXED_ROOT=0, or no bwrap, compiles our crates in place.
+fixed=${VENDETTA_FIXED_ROOT:-${XDG_CACHE_HOME:-$HOME/.cache}/vendetta/checkout}
+real=$PWD
+ours=
+for arg in "$@"; do
+  case $arg in incremental=*|-Cincremental=*) ours=1; break ;; esac
+done
+if [ -z "$ours" ]; then
+  [ -n "${VENDETTA_SCCACHE:-}" ] && exec "$VENDETTA_SCCACHE" "$@"
+  exec "$@"
+fi
+if [ "$fixed" = 0 ] || [ ! -x "$real/tests/fixtures/rustc-wrapper" ] || [ ! -f "$real/Cargo.lock" ] \
+  || ! command -v bwrap >/dev/null; then
+  exec "$@"
+fi
+mkdir -p "$fixed" || exec "$@"
+args=()
+outdir=
+for arg in "$@"; do
+  case $arg in
+    "$real") arg=$fixed ;;
+    *"$real/"*) arg=${arg//"$real/"/"$fixed/"} ;;
+  esac
+  # Arguments in a file (cargo's fallback for a long command line).
+  if [[ $arg == @* ]] && [ -f "${arg#@}" ]; then
+    moved=$(mktemp)
+    sed -e "s|$real/|$fixed/|g" "${arg#@}" > "$moved"
+    arg=@$moved
+  fi
+  args+=("$arg")
+  [ "${previous:-}" = --out-dir ] && outdir=$arg
+  case $arg in --out-dir=*) outdir=${arg#--out-dir=} ;; esac
+  previous=$arg
+done
+bwrap --dev-bind / / --bind "$real" "$fixed" --chdir "$fixed" --die-with-parent -- "${args[@]}"
+code=$?
+[ -n "${moved:-}" ] && rm -f "$moved"
+# Cargo reads the dep-info into its fingerprints: there the files are at their real paths.
+if [ -n "$outdir" ]; then
+  outdir=${outdir/#"$fixed"/"$real"}
+  grep -lsF -- "$fixed" "$outdir"/*.d | while read -r depinfo; do
+    sed -i -e "s|$fixed/|$real/|g" -e "s|$fixed:|$real:|g" -e "s|$fixed\$|$real|" "$depinfo"
+  done
+fi
+exit "$code"

@@ -1,0 +1,23 @@
+#!/bin/bash
+# tests/worktree NAME [BASE] [--from CHECKOUT]: a new worktree of this repository, on a new branch
+# NAME from BASE (main), in VENDETTA_WORKTREES (the main checkout's sibling vendetta-wt/), with a warm
+# target/debug: a reflink copy of the closest warm checkout's (tests/fixtures/seed_target.py), so
+# its first gate compiles only what differs. Prints the worktree's path last.
+set -eu
+from=()
+pos=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --from) from=(--from "$2"); shift 2 ;;
+    -h|--help) sed -n '2,5s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    *) pos+=("$1"); shift ;;
+  esac
+done
+[ ${#pos[@]} -ge 1 ] && [ ${#pos[@]} -le 2 ] || { sed -n '2,5s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+name=${pos[0]} base=${pos[1]:-main}
+here=$(cd "$(dirname "$0")/.." && pwd)
+main=$(dirname "$(cd "$here" && git rev-parse --path-format=absolute --git-common-dir)")
+dest=${VENDETTA_WORKTREES:-$(dirname "$main")/vendetta-wt}/$name
+git -C "$main" worktree add -q -b "$name" "$dest" "$base"
+python3 "$here/tests/fixtures/seed_target.py" "$dest" "${from[@]}"
+echo "$dest"
