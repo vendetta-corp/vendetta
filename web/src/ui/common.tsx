@@ -548,7 +548,7 @@ export function SkeletonRows({ count = 4, label }: { count?: number; label?: str
   );
 }
 
-export function Segmented<T extends string>({ value, options, onChange, label, size = "md", disabled }: { value: T; options: { value: T; label: ReactNode; title?: string }[]; onChange: (value: T) => void; label: string; size?: "sm" | "md"; disabled?: boolean }) {
+export function Segmented<T extends string>({ value, options, onChange, label, size = "md", disabled }: { value: T; options: { value: T; label: ReactNode; title?: string; disabled?: boolean }[]; onChange: (value: T) => void; label: string; size?: "sm" | "md"; disabled?: boolean }) {
   return (
     <div className={cx("segmented", `segmented--${size}`)} role="radiogroup" aria-label={label}>
       {options.map((option) => (
@@ -558,7 +558,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, s
           role="radio"
           aria-checked={option.value === value}
           className={cx("segmented__option", option.value === value && "is-on")}
-          disabled={disabled}
+          disabled={disabled || option.disabled}
           onClick={() => onChange(option.value)}
           title={option.title}
         >

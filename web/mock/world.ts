@@ -652,7 +652,12 @@ export const HARNESSES = [
 /** A harness's efforts, lowest first; none for an id no harness has. */
 export const effortsOf = (provider: string): string[] => HARNESSES.find((h) => h.id === provider)?.efforts ?? [];
 
-/** `agents options`, as the worker's defaults list them, with a team model and effort configured for Claude. */
+const login = (provider: string, source: string, label: string) => ({ provider, source, label });
+
+/**
+ * `agents options`, as the worker's defaults list them, with a team model and effort configured for Claude: each harness's logins,
+ * coordinator ones too as a joined worker's, and the fleet's `mac` (`/fleet-places`) denying Claude and omp's own ChatGPT login.
+ */
 export const LAUNCH_OPTIONS = {
   default_provider: "claude",
   ephemeral_after_ms: 30 * 60 * 1000,
@@ -660,26 +665,51 @@ export const LAUNCH_OPTIONS = {
     {
       provider: "claude",
       models: [
-        { id: "claude-opus-5-5", name: "Opus 5.5" },
-        { id: "claude-fable-5-2", name: "Fable 5.2" },
-        { id: "claude-sonnet-5-5", name: "Sonnet 5.5" },
-        { id: "claude-haiku-5-5", name: "Haiku 5.5" },
-        { id: "claude-fable-5-2[1m]", name: "Fable 5.2 (1M context)" },
+        { id: "claude-opus-5-5", name: "Opus 5.5", login: "claude" },
+        { id: "claude-fable-5-2", name: "Fable 5.2", login: "claude" },
+        { id: "claude-sonnet-5-5", name: "Sonnet 5.5", login: "claude" },
+        { id: "claude-haiku-5-5", name: "Haiku 5.5", login: "claude" },
+        { id: "claude-fable-5-2[1m]", name: "Fable 5.2 (1M context)", login: "claude" },
       ],
       team: { model: "sonnet", effort: "high" },
+      logins: [login("claude", "own", "Claude · This worker"), login("claude", "coordinator", "Claude · Coordinator")],
+      default_login: { provider: "claude", source: "own" },
     },
-    { provider: "codex", models: [], team: {} },
     {
-      provider: "omp",
+      provider: "codex",
       models: [],
       team: {},
-      logins: [
-        { provider: "claude", default: "own", choose: true },
-        { provider: "codex", default: "coordinator", choose: true },
-      ],
+      logins: [login("codex", "own", "ChatGPT · This worker"), login("codex", "coordinator", "ChatGPT · Coordinator")],
+      default_login: { provider: "codex", source: "own" },
     },
-    { provider: "opencode", models: [], team: {} },
+    {
+      provider: "omp",
+      models: [
+        { id: "anthropic/claude-opus-5-5", name: "anthropic/claude-opus-5-5", login: "claude" },
+        { id: "openai-codex/gpt-5.5", name: "openai-codex/gpt-5.5", login: "codex" },
+        { id: "zai/glm-5", name: "zai/glm-5", login: "native" },
+      ],
+      team: {},
+      logins: [
+        login("claude", "own", "Claude · This worker"),
+        login("claude", "coordinator", "Claude · Coordinator"),
+        login("codex", "own", "ChatGPT · This worker"),
+        login("codex", "coordinator", "ChatGPT · Coordinator"),
+        login("native", "own", "omp's own login"),
+      ],
+      default_login: { provider: "claude", source: "own" },
+    },
+    { provider: "opencode", models: [], team: {}, logins: [login("native", "own", "opencode's own login")], default_login: { provider: "native", source: "own" } },
   ],
+  placement: {
+    mac: {
+      claude: { reason: "Claude stays off the Mac" },
+      omp: {
+        logins: [{ provider: "claude", source: "own", reason: "The Mac uses the coordinator's Claude" }],
+        default_login: { provider: "claude", source: "coordinator" },
+      },
+    },
+  },
 };
 
 /** What each manager's agents run on, by chat and provider; Fix the HUD resize runs Codex agents at xhigh. */
