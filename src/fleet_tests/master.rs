@@ -146,6 +146,9 @@ fn the_master_runs_on_one_worker_and_moves_where_the_coordinator_names() {
     let _listening = b.0.subscribed(&[vendetta_protocol::Topic::Notifications]);
     let master = a.0.agent_at(on_a["pid"].as_u64().unwrap() as u32);
     let before = master.typed().len();
+    // B's notifications saw it run: its question is a change they tell.
+    b.0.status(&agent, json!({"state": "running", "detail": "Working"}));
+    b.0.seen_running(&agent);
     b.0.status(
         &agent,
         json!({"state": "input", "question_pending": true, "detail": "FEED_FROM_B?"}),
