@@ -1977,15 +1977,20 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             // As the worker: the place's placement rules, then the login named, else the default.
             let harness = args["provider"].string ?? Self.launchOptions["default_provider"].string ?? ""
             let launching = Self.launchOptions["providers"].array?.first { $0["provider"].string == harness }
-            let at = args["place"].string ?? record?.defaultPlace ?? "host"
-            let rules = Self.launchOptions["placement"][at][harness]
+            let place = args["place"].string ?? record?.defaultPlace ?? "host"
+            let rules = Self.launchOptions["placement"][place][harness]
+            // As the server names a place: by its worker's name, this one's for `host`.
+            let at = place == "host" ? "arch" : place
             if let reason = rules["reason"].string { return refuse("harness_denied: \(harness) may not run on \(at): \(reason)") }
             let login = args["login"].isNull ? (rules["default_login"].isNull ? launching?["default_login"] : rules["default_login"]) : args["login"]
             if let login, let refused = rules["logins"].array?.first(where: {
                 $0["provider"] == login["provider"] && $0["source"] == login["source"]
             }) {
-                let name = login["provider"].string ?? ""
-                return refuse("login_denied: \(name)'s \(login["source"].string ?? "") login may not be used on \(at): \(refused["reason"].string ?? "")")
+                // As the server's refusal names it: "omp's own Claude login", "omp's coordinator ChatGPT login".
+                let label = ["claude": "Claude", "codex": "ChatGPT", "google": "Google"][login["provider"].string ?? ""]
+                let whose = login["source"].string == "coordinator" ? "coordinator" : "own"
+                let what = label.map { "\(harness)'s \(whose) \($0) login" } ?? "\(harness)'s own login"
+                return refuse("login_denied: \(what) may not be used on \(at): \(refused["reason"].string ?? "")")
             }
             if let login, login["provider"].string != "native" {
                 Self.createdLogins[id] = [["provider": login["provider"], "source": login["source"]]]
