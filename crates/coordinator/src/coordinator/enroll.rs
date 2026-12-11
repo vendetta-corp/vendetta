@@ -440,6 +440,7 @@ mod tests {
                 revision: None,
                 build: "b".into(),
                 app_url: None,
+                master_harness: None,
             })
             .unwrap();
         assert!(invites.join(&registry, join(&code)).is_err(), "linked");

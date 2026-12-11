@@ -277,6 +277,11 @@ pub struct LinkHello {
     pub build: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_url: Option<String>,
+    /// The harness its Master starts on, when it starts one by a harness:
+    /// the coordinator's pick of the Master's worker skips one whose
+    /// placement rules deny it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master_harness: Option<String>,
 }
 
 // Leases.
@@ -697,6 +702,7 @@ mod tests {
             revision: None,
             build: "0123456789abcdef".into(),
             app_url: None,
+            master_harness: None,
         };
         let value = serde_json::to_value(&hello).unwrap();
         assert_eq!(value["version"], "0.9.0");
