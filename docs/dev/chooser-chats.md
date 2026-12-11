@@ -33,11 +33,13 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 
 - The chooser pairs once, as "Terminal on HOSTNAME", through the worker's
   `service_call {service: "app", method: "pair"}`, and keeps the token in
-  `tui-app.json` in the state directory, mode 0600. A linked worker's chooser talks to the
-  coordinator's app (`coordinator_status.app_url`), others to the local one. A first
-  pairing, made with this worker, moves to the coordinator's app once paired; its refusals
-  there are tried again for a minute, while the coordinator adopts the device. With the
-  app plugin off, Chats says so and sends nothing.
+  `tui-app.json` (state directory, 0600), and connects only there (owner, 2026-12-11).
+  `Model::unreachable` asks the kit's `Endpoints` (fed `self_worker`): a read-only chat
+  has `unreachable_note`, no buttons, Ctrl+X, queue, own-message or plugin actions. A
+  coordinator pairing falls back to workers while down. App plugin off: Chats
+  says so.
+- Worker icon (kit `worker_icon`), on rows and in the header: a Nerd
+  Font glyph (`IconSet::worker`), an emoji, else its name, cut.
 - A send shows at once and goes again once after a dropped link; one still unanswered
   then fails. Only stop and interrupt are asked again; other requests settle as
   uncertain. A send to a starting agent goes to its queue.
@@ -159,5 +161,5 @@ while it works, searches, renames, and deletes, refused while the agent works. B
 real app plugin, a stand-in worker's agents ask a question, wait on an approval, take an
 interrupt (the header reads Stopping until it is answered), and hold 300 messages, drawn
 within `VENDETTA_TEST_TMUX_CHATS_OPEN_MS` and paged back to the first with `older`. Endpoint and fleet changes run
-`python3 tests/tmux_chats_fleet.py`: a linked worker's `app_url`, and the chooser on it
-opening and messaging another worker's chat on the coordinator's app.
+`python3 tests/tmux_chats_fleet.py`: another worker's chat messaged through the
+coordinator's app, and read-only from a worker's pairing.

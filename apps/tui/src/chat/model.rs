@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use vendetta_kit::chat::{Chat, Effect, KNOWN_KEYS};
-use vendetta_kit::connect::Worker;
+use vendetta_kit::connect::{Endpoints, Worker};
 use vendetta_kit::models::{AgentState, Delivery, Sender, Topic};
 
 mod outgoing;
@@ -105,10 +105,11 @@ struct Unanswered {
 pub(crate) struct Model {
     pub chat: Chat,
     pub link: Link,
-    /// The worker serving directly while the coordinator is silent.
-    pub direct: Option<Worker>,
-    /// The fleet's workers, as the last frame named them.
-    pub workers: Vec<Worker>,
+    /// The link's endpoints, as the kit holds them: which serves now, the
+    /// paired worker, and what is out of reach.
+    pub endpoints: Option<Endpoints>,
+    /// The fleet's workers with their OS and icon, as the last frame named them.
+    pub workers: Vec<vendetta_app_wire::WorkerAddress>,
     /// The chat shown, by topic.
     pub open: Option<String>,
     pub chats: HashMap<String, ChatUi>,
@@ -185,7 +186,7 @@ impl Model {
         Self {
             chat: Chat::new(),
             link: Link::Connecting,
-            direct: None,
+            endpoints: None,
             workers: Vec::new(),
             open: None,
             chats: HashMap::new(),
@@ -247,17 +248,30 @@ impl Model {
             })
     }
 
-    /// Whether a chat is out of reach (docs/app-protocol.md, Workers).
+    /// The note in the composer's place when a chat is out of reach, and
+    /// read-only (docs/app-protocol.md, Workers), as the kit's endpoints say.
     pub(crate) fn unreachable(&self, topic: &Topic) -> Option<String> {
         let worker = topic.worker.as_ref()?;
-        let direct = self.direct.as_ref();
-        let out = match direct {
-            Some(direct) => direct.id != worker.id,
-            None => self.workers.iter().any(|known| {
-                known.id == worker.id && known.state == vendetta_app_wire::WorkerState::Unreachable
-            }),
-        };
-        out.then(|| vendetta_kit::connect::worker_unreachable_note(&worker.name, direct.is_some()))
+        let endpoints = self.endpoints.as_ref()?;
+        endpoints
+            .worker_unreachable(Some(&worker.id))
+            .then(|| endpoints.unreachable_note(&worker.name))
+    }
+
+    /// The worker serving directly while the coordinator is silent.
+    pub(crate) fn direct(&self) -> Option<Worker> {
+        self.endpoints.as_ref().and_then(Endpoints::direct)
+    }
+
+    /// The icon of a chat's worker, as the kit picks it from the worker's OS
+    /// and the owner's choice; none off a coordinator.
+    pub(crate) fn worker_icon(&self, topic: &Topic) -> Option<String> {
+        let worker = topic.worker.as_ref()?;
+        let known = self.workers.iter().find(|known| known.id == worker.id);
+        Some(vendetta_kit::names::worker_icon(
+            known.map_or("", |known| known.os.as_str()),
+            known.and_then(|known| known.icon.clone()),
+        ))
     }
 
     // MARK: Reports
@@ -267,11 +281,8 @@ impl Model {
         match incoming {
             Incoming::Link(link) => self.link_changed(link),
             Incoming::Frame(frame) => self.frame(&frame),
-            Incoming::Endpoint { direct, workers } => {
-                self.direct = direct;
-                if !workers.is_empty() {
-                    self.workers = workers;
-                }
+            Incoming::Endpoint(reach) => {
+                self.endpoints = Some(reach.0);
                 Changed {
                     list: true,
                     open: true,
@@ -407,6 +418,19 @@ impl Model {
         // Not every event reaches the engine's effects: the lost sends and
         // upload statuses come as they are.
         for event in &events {
+            if matches!(
+                event["type"].as_str(),
+                Some("snapshot" | "welcome" | "workers")
+            ) && let Some(workers) = event["workers"].as_array().filter(|w| !w.is_empty())
+            {
+                // An empty list keeps the one known, as the kit's endpoints do.
+                self.workers = workers
+                    .iter()
+                    .filter_map(|worker| serde_json::from_value(worker.clone()).ok())
+                    .collect();
+                changed.list = true;
+                changed.open = true;
+            }
             if frame["type"] == "events"
                 && matches!(event["type"].as_str(), Some("ui" | "ui_action_result"))
             {

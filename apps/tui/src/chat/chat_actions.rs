@@ -139,7 +139,7 @@ pub(crate) fn entries(topic: &Topic, about: About, contributions: &[Value]) -> V
                 .as_bool()
                 .is_none_or(|wanted| wanted == live)
         })
-        .filter(|_| topic.shared.is_none())
+        .filter(|_| topic.shared.is_none() && !about.unreachable)
         .filter_map(|entry| {
             Some(Entry {
                 label: entry["label"].as_str()?.to_owned(),

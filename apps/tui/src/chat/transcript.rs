@@ -33,6 +33,8 @@ pub(crate) struct TranscriptView {
     pub scroll: usize,
     /// The chat's share: `Some(linked)` in another person's chat.
     pub shared: Option<bool>,
+    /// Its worker is out of reach: no buttons, nothing answered from here.
+    pub read_only: bool,
     /// When the running turn began (the topic's `turn_started_ms`).
     pub turn_started_ms: Option<i64>,
     /// When this chooser first saw the turn run: its clock's start while the
@@ -439,12 +441,13 @@ impl Drawing<'_> {
                 .approval
                 .as_ref()
                 .and_then(|a| a.answerable.as_ref());
-            let buttons = question::shows_buttons(
-                !message.buttons.is_empty(),
-                answerable,
-                self.view.shared,
-                true,
-            );
+            let buttons = !self.view.read_only
+                && question::shows_buttons(
+                    !message.buttons.is_empty(),
+                    answerable,
+                    self.view.shared,
+                    true,
+                );
             let (lines, hit) = cards::approval_card(message, open, buttons, self.width);
             self.lines.extend(lines);
             self.cards.extend(hit);
@@ -478,8 +481,8 @@ impl Drawing<'_> {
             .as_ref()
             .filter(|_| !message.buttons.is_empty())
         {
-            let buttons =
-                question::shows_buttons(true, page.answerable.as_ref(), self.view.shared, false);
+            let buttons = !self.view.read_only
+                && question::shows_buttons(true, page.answerable.as_ref(), self.view.shared, false);
             let empty = HashSet::new();
             let toggled = self
                 .view
@@ -500,12 +503,12 @@ impl Drawing<'_> {
         } else {
             self.content(message, self.width);
         }
-        if !message.buttons.is_empty() {
+        if !message.buttons.is_empty() && !self.view.read_only {
             let (lines, hit) = cards::choice_buttons(message, self.width);
             self.lines.extend(lines);
             self.cards.push(hit);
         }
-        if message.reply_prompt {
+        if message.reply_prompt && !self.view.read_only {
             self.lines.push(Line::styled("↩ Reply to answer", dim()));
         }
     }
