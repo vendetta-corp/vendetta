@@ -93,6 +93,8 @@ pub struct Input {
     pub applies: Vec<Applies>,
     pub index: Option<Result<Vec<Entry>, String>>,
     pub index_location: String,
+    /// The config's layers, for where each switch's value comes from.
+    pub layers: vendetta_base::settings::shared::Layers,
 }
 
 /// The page was opened: read the index again once it is old.
@@ -161,6 +163,7 @@ pub fn published() -> Option<(Value, (String, Value))> {
         jobs,
         index,
         index_location: vendetta_base::install::index::location(),
+        layers: vendetta_base::settings::shared::Layers::read(&config_path()).unwrap_or_default(),
     };
     Some((contribution(), (PAGE.to_owned(), page(&input))))
 }
@@ -474,6 +477,11 @@ pub fn page(input: &Input) -> Value {
         }
         let mut row = json!({"kind": "toggle_row", "title": name, "detail": clip(&detail, 600),
             "value": entry.enabled, "on": toggle, "actions": actions});
+        vendetta_base::settings::edit::mark(
+            &mut row,
+            &input.layers,
+            &format!("workflows.{name}.enabled"),
+        );
         if let Some(error) = &entry.error {
             row["status"] = json!("Unreadable");
             row["tone"] = json!("alarm");
@@ -720,6 +728,9 @@ fn names(fields: &Value, id: &str) -> Option<Vec<String>> {
 /// Runs the owner's `action` on the page.
 pub fn act(action: &str, args: &Value, fields: &Value) -> Result<Value> {
     let path = config_path();
+    if let Some(done) = vendetta_base::settings::edit::act(action, args, &path) {
+        return done;
+    }
     match action {
         "review" => {
             let text = args["source"]
@@ -808,8 +819,18 @@ pub fn act(action: &str, args: &Value, fields: &Value) -> Result<Value> {
         "enable" => {
             let name = text_arg(args, "name")?;
             let on = args["on"].as_bool().context("ui_invalid: on")?;
+            // On is the default, but not over a shared off.
+            let shared = vendetta_base::settings::shared::Layers::read(&path)?.shared_has(&[
+                "workflows",
+                name,
+                "enabled",
+            ]);
             store::change(name, &path, |table| {
-                table.enabled = (!on).then_some(false);
+                table.enabled = if on {
+                    shared.then_some(true)
+                } else {
+                    Some(false)
+                };
                 Ok(())
             })?;
             store::reload(name, &path);
@@ -948,6 +969,7 @@ mod tests {
                 tags: vec![],
             }])),
             index_location: "https://vendetta.sh/plugins.json".into(),
+            layers: Default::default(),
         }
     }
 
@@ -1040,6 +1062,7 @@ mod tests {
             applies: Vec::new(),
             index: Some(Err("offline".into())),
             index_location: "x".into(),
+            layers: Default::default(),
         });
         vendetta_plugins::ui::set_page(u64::MAX - 10, "workflows-page-test-2", &page)
             .expect("the page passes");

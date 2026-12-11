@@ -1281,6 +1281,16 @@ fn serve_connection(
                             control.require_owner_decision("ui_call")?;
                             let fields = &params["context"]["fields"];
                             vendetta_projects::workflows::page::act(&action, &args, fields)?
+                        } else if page == vendetta_people::claude_login::PAGE {
+                            // Override here and Reset to shared on `[claude] login`.
+                            vendetta_people::people::admin::require_admin("ui_call")?;
+                            control.require_owner_decision("ui_call")?;
+                            vendetta_base::settings::edit::act(
+                                &action,
+                                &args,
+                                &vendetta_people::secrets::config_path(),
+                            )
+                            .unwrap_or_else(|| anyhow::bail!("ui_unknown: no action {action}"))?
                         } else {
                             anyhow::bail!("ui_unknown: no page {page}");
                         };

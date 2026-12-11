@@ -88,6 +88,8 @@ pub struct Input {
     pub jobs: Vec<JobView>,
     pub index: Option<Result<Vec<Entry>, String>>,
     pub index_location: String,
+    /// The config's layers, for where each switch's value comes from.
+    pub layers: vendetta_base::settings::shared::Layers,
 }
 
 /// The page was opened: read the index again once it is old.
@@ -176,6 +178,7 @@ pub fn published() -> Option<(Value, (String, Value))> {
         jobs,
         index,
         index_location: super::index::location(),
+        layers: vendetta_base::settings::shared::Layers::read(&config).unwrap_or_default(),
     };
     Some((contribution(), (PAGE.to_owned(), page(&input))))
 }
@@ -327,6 +330,11 @@ pub fn page(input: &Input) -> Value {
                 "text": format!("It runs as you, with: {}", asks_line(&record.asks)),
                 "choices": [{"label": "Turn on", "style": "primary", "on": turn_on}]});
         }
+        vendetta_base::settings::edit::mark(
+            &mut row,
+            &input.layers,
+            &format!("plugins.{}.enabled", record.name),
+        );
         rows.push(add(format!("installed:{}", record.name), row));
     }
     if rows.is_empty() {
@@ -515,6 +523,9 @@ fn text_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
 
 /// Runs the owner's `action` on the page.
 pub fn act(action: &str, args: &Value, fields: &Value) -> Result<Value> {
+    if let Some(done) = vendetta_base::settings::edit::act(action, args, &config_path()) {
+        return done;
+    }
     match action {
         "review" => {
             let text = args["source"]
@@ -692,6 +703,7 @@ mod tests {
                 },
             ])),
             index_location: "https://vendetta.sh/plugins.json".into(),
+            layers: Default::default(),
         };
         let page = page(&input);
         // The kit takes it as the worker publishes it.
@@ -737,6 +749,7 @@ mod tests {
             jobs: vec![],
             index: Some(Err("offline".into())),
             index_location: "x".into(),
+            layers: Default::default(),
         });
         vendetta_plugins::ui::set_page(u64::MAX - 8, "plugins-page-test-2", &page)
             .expect("the page passes");
@@ -773,6 +786,7 @@ mod tests {
             jobs: Vec::new(),
             index: Some(Ok(Vec::new())),
             index_location: "index".into(),
+            layers: Default::default(),
         });
         let node = |key: &str| page["nodes"][key].clone();
         assert_eq!(node("own")["title"], "Vendetta's own");

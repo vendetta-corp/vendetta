@@ -27,7 +27,12 @@ pub fn published() -> Option<(Value, (String, Value))> {
         return None;
     }
     let names = display_names();
-    Some((contribution(), (PAGE.to_owned(), page(&status, &names))))
+    let mut page = page(&status, &names);
+    // Where `[claude] login` comes from, and moving it between the layers.
+    let layers = vendetta_base::settings::shared::Layers::read(&crate::secrets::config_path())
+        .unwrap_or_default();
+    vendetta_base::settings::edit::mark(&mut page["nodes"]["default"], &layers, "claude.login");
+    Some((contribution(), (PAGE.to_owned(), page)))
 }
 
 fn display_names() -> BTreeMap<String, String> {
