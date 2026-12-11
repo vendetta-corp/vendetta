@@ -16,10 +16,8 @@ reporter's restart, shared skills and servers, the git proxy and the person's Gi
 the link, a launch by record making its container as a job and its planned removal taking
 its conversations, stop and resume through the link, the attach pane a placeholder while
 stopped, deletion with the plan as planned and never listed again, fetch and update without the host running the
-clone's config, what stays across recreate, and remove --purge. A vendetta.toml in the
-clone, trusted on the host, starts its team in the sandbox, which refuses its own agents
-stopping one; exits are resumed, the owner's stop pauses, and its schedules (one reusing)
-run there.
+clone's config, what stays across recreate, and remove --purge. A sandbox project's
+vendetta.toml is `world::sandbox_project_file`'s.
 
 Usage: tests/sandbox_logic.py [--keep]
 """
@@ -147,31 +145,6 @@ STAND_IN = Path(__file__).resolve().parent / 'stand_in_mcp.py'
 SHARED_MARK = 'SANDBOX-ADMIN-MARK-' + 'q' * 12
 
 
-PROJECT_FILE = '''
-project = "Shop Company"
-
-[agents.lead]
-name = "Lead"
-provider = "claude"
-manager = true
-brief = "LEAD BRIEF"
-
-[agents.helper]
-name = "Helper"
-manager = "lead"
-brief = "HELPER BRIEF"
-
-[schedules.ping]
-agent = "lead"
-prompt = "PING THE LEAD"
-
-[schedules.daily]
-provider = "claude"
-reuse = true
-prompt = "REUSED RUN"
-'''
-
-
 # Calls on the sandbox's own worker, from inside: each method's result, for a failure's dump.
 INNER_CALLS = r'''
 import glob, json, os, socket, sys
@@ -191,166 +164,6 @@ call(1, 'hello', {'plugin': 'test-dump', 'protocol': 1})
 for i, method in enumerate(json.loads(sys.argv[1]), 2):
     print(method, json.dumps(call(i, method, {}))[:3000])
 '''
-
-
-def inner_key(key, name):
-    """The sandbox's own key inside a wrapped one."""
-    rest = key.split(f':{name}/', 1)[1]
-    return rest.split(':', 1)[1]
-
-
-def project_file_checks(owner, inside, clone, name, repo):
-    """A vendetta.toml on the default branch of the repository the sandbox's
-    clone was made from, trusted on the host, runs its agents, team, and
-    schedules in the sandbox."""
-    # Read from the repository's main on the host, never the sandbox's working tree.
-    project_file = owned_worker.Committed(repo)
-    project_file.write_text(PROJECT_FILE)
-    folder = str(Path(clone).resolve())
-
-    def ours():
-        return next((f for f in owner.call('project_files')['files'] if f['folder'] == folder), None)
-
-    def states():
-        return {a['id']: a['state'] for a in (ours() or {}).get('agents', []) if a['state'] != 'superseded'}
-
-    def declared(id):
-        return next((a for a in sandbox_agents(owner) if (a.get('declared') or {}).get('id') == id), None)
-
-    found = wait(lambda: (lambda f: f and f['agents'] and f)(ours()), 'the sandbox\'s project file', timeout=120)
-    assert found['state'] == 'untrusted' and found['project'] == name, found
-    assert '"Shop Company" is ignored' in found.get('note', ''), found
-    assert states() == {'lead': 'untrusted', 'helper': 'untrusted'}, found
-    assert 'LEAD BRIEF' not in json.dumps(found), found
-    # Nothing it declares starts for 3 s, while the agent to adopt starts.
-    untrusted = time.monotonic()
-
-    # An agent already doing the lead's work is adopted before trusting:
-    # trusting then starts none beside it.
-    owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(clone)}, timeout=240)
-    manual = wait(lambda: next((a for a in sandbox_agents(owner) if a['state'] == 'idle' and a.get('session_id')),
-                               None), 'the agent to adopt', timeout=120)
-    time.sleep(max(0, untrusted + 3 - time.monotonic()))
-    assert not declared('lead') and not declared('helper') and len(sandbox_agents(owner)) == 1 \
-        and states() == {'lead': 'untrusted', 'helper': 'untrusted'}, \
-        f'an untrusted file started agents: {states()} {sandbox_agents(owner)}'
-    print('PASS the host reads a sandbox project\'s vendetta.toml from its repository\'s main; untrusted, '
-          'it runs nothing')
-    # Listed under its project's record, which a rename moves it with.
-    owner.call('project_set', {'id': found['id'], 'name': 'Renamed shop'})
-    wait(lambda: (ours() or {}).get('project') == 'Renamed shop',
-         lambda: f'the file under the renamed record: {ours()}', timeout=90)
-    owner.call('project_set', {'id': found['id'], 'name': name})
-    wait(lambda: (ours() or {}).get('project') == name, lambda: f'the file under its name again: {ours()}',
-         timeout=90)
-    print('PASS a sandbox project\'s file lists under its record\'s name, renamed with it')
-    adopted = owner.call('adopt_declared', {'folder': folder, 'id': 'lead', 'agent': manual['conversation_key'],
-                                            'hash': found['hash']})
-    assert adopted['conversation_key'] == manual['conversation_key'], adopted
-    assert states()['lead'] == 'untrusted', ours()
-    print('PASS the owner adopts a running agent as a declared one before trusting')
-
-    owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': found['hash']})
-    wait(lambda: states() == {'lead': 'running', 'helper': 'running'},
-         lambda: f'the declared agents to run: {ours()}', timeout=240)
-    lead, helper = declared('lead'), declared('helper')
-    # The helper names no harness: it takes the image's, not the worker's default.
-    assert helper['provider'] == 'claude', helper
-    assert lead['conversation_key'] == manual['conversation_key'], (lead, manual)
-    assert len(sandbox_agents(owner)) == 2, sandbox_agents(owner)
-    assert lead['sandbox']['name'] == name and helper['sandbox']['name'] == name, (lead, helper)
-    assert lead['process_key'].startswith(f'vendetta:machine:v1/{len(name)}:{name}/'), lead
-
-    def in_team():
-        member = declared('helper')
-        managers = owner.call('teams')['managers'].get(member['conversation_key']) or []
-        return declared('lead')['conversation_key'] in managers and member.get('muted') and member
-    helper = wait(in_team, 'the helper muted in the lead\'s team', timeout=90)
-    lead = declared('lead')
-    history = owner.call('read_agent_history', {'id': helper['id']})['messages']
-    assert any('HELPER BRIEF' in m['text'] for m in history if m['owner']), history
-    print('PASS trusting it starts the declared agents in the sandbox, the adopted lead kept, the member briefed '
-          'and muted in its team; one naming no harness takes the image\'s')
-
-    # The sandbox's own agents may not stop or delete a declared one.
-    out = f'{clone}/.guard-out'
-    command = (f'vendetta agent close {inner_key(helper["process_key"], name)} > {out} 2>&1; '
-               f'vendetta agent delete {inner_key(helper["conversation_key"], name)} >> {out} 2>&1')
-    # It can be busy between its idle and the send, which a busy agent refuses: sent again
-    # once it is idle.
-    wait(lambda: declared('lead')['state'] == 'idle'
-         and owner.call('send_message', {'id': lead['id'], 'text': f'run: {command}'}).get('submitted'),
-         'the lead to take its commands', timeout=120)
-    said = wait(lambda: (lambda r: r.returncode == 0 and r.stdout.count('declare') >= 2 and r.stdout)(
-        run([*inside, 'cat', out], check=False)),
-        lambda: f'the lead\'s refused commands: {run([*inside, "cat", out], check=False)}\n'
-                f'{owner.call("read_agent_history", {"id": lead["id"]})["messages"][-4:]}', timeout=120)
-    still = declared('helper')
-    assert still and still['process_key'] == helper['process_key'] and states()['helper'] == 'running', (said, still)
-    print('PASS the sandbox refuses its own agents stopping or deleting a declared agent')
-
-    # An exit in the sandbox is resumed there, in the same conversation.
-    run([*inside, 'kill', str(helper['sandbox']['pid'])])
-    again = wait(lambda: (lambda a: a and a['process_key'] != helper['process_key'] and a)(declared('helper')),
-                 'the helper resumed in the sandbox', timeout=180)
-    assert again['conversation_key'] == helper['conversation_key'], (again, helper)
-    print('PASS a declared agent that exits in the sandbox is resumed there')
-
-    # The owner's stop pauses it; start_declared starts it again.
-    owner.call('close_agent', {'id': again['id']}, timeout=120)
-    wait(lambda: states().get('helper') == 'paused', lambda: f'the helper paused: {ours()}', timeout=60)
-    # Restarts are a second apart here (VENDETTA_TEST_FAST_RESTARTS): none in three of them,
-    # while the lead's schedule runs.
-    paused = time.monotonic()
-
-    schedules = {r['schedule']['source']['id']: r['schedule'] for r in owner.call('list_schedules')['schedules']
-                 if (r['schedule'].get('source') or {}).get('folder') == folder}
-    assert set(schedules) == {'ping', 'daily'}, schedules
-    wait(lambda: declared('lead')['state'] == 'idle', 'the lead to idle', timeout=120)
-    ran = owner.call('run_schedule', {'id': schedules['ping']['id']}, timeout=120)
-    wait(lambda: any('PING THE LEAD' in m['text'] for m in
-                     owner.call('read_agent_history', {'id': declared('lead')['id']})['messages'] if m['owner']),
-         lambda: f'the schedule\'s prompt in the lead: the run said {ran}; the lead is '
-                 f'{declared("lead")["state"]}, its last messages '
-                 f'{owner.call("read_agent_history", {"id": declared("lead")["id"]})["messages"][-3:]}',
-         timeout=120)
-    print('PASS a file schedule for a declared agent prompts it in the sandbox')
-
-    time.sleep(max(0, paused + 3 - time.monotonic()))
-    assert not declared('helper') and states().get('helper') == 'paused', \
-        f'a paused declared agent was started again: {ours()}'
-    owner.call('start_declared', {'folder': folder, 'id': 'helper'})
-    wait(lambda: states().get('helper') == 'running' and declared('helper'), 'the helper started again', timeout=180)
-    print('PASS the owner\'s stop pauses a sandbox\'s declared agent, and start_declared resumes it')
-
-    def reused():
-        return [a for a in sandbox_agents(owner) if not a.get('declared')]
-    assert not reused(), reused()
-    owner.call('run_schedule', {'id': schedules['daily']['id']}, timeout=300)
-    first = wait(lambda: (lambda a: a and a[0]['state'] == 'idle' and a[0])(reused()), 'the reusing run\'s agent',
-                 timeout=180)
-    owner.call('run_schedule', {'id': schedules['daily']['id']}, timeout=300)
-
-    def prompted():
-        listed = reused()
-        if len(listed) != 1 or listed[0]['state'] != 'idle':
-            return None
-        runs = [m for m in owner.call('read_agent_history', {'id': listed[0]['id']})['messages']
-                if m['owner'] and 'REUSED RUN' in m['text']]
-        return len(runs) == 2 and listed[0]
-    second = wait(prompted, 'the second run in the same conversation', timeout=180)
-    assert second['conversation_key'] == first['conversation_key'], (first, second)
-    print('PASS a reusing schedule in a sandbox prompts the conversation its first run started')
-
-    # Untrusted, its agents run on as ordinary agents; the test stops them.
-    owner.call('trust_project', {'folder': folder, 'trusted': False})
-    wait(lambda: not declared('lead') and not declared('helper'), 'the agents no longer declared', timeout=60)
-    for agent in sandbox_agents(owner):
-        owner.call('close_agent', {'id': agent['id']}, timeout=120)
-    wait(lambda: not sandbox_agents(owner), 'the sandbox\'s agents to stop', timeout=120)
-    run([*inside, 'rm', '-f', out])
-    project_file.unlink()
-    print('PASS untrusting it leaves its agents running as ordinary ones')
 
 
 def main():
@@ -373,8 +186,6 @@ def main():
     # A silent link closes after 30 s. A live one answers the worker's ping every 2 s (its
     # longest quiet, with all five container tests at once, was under 3 s): 6 s is safe here.
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '6000'
-    # A file written inside a sandbox wakes no host watch: it is read every 30 s, here 2 s.
-    env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
     # The admin reads sandboxes' and people's own names, which win over its shared ones, every 15 s.
     env['VENDETTA_TEST_SHARED_STATUS_MS'] = '2000'
     # create_agent waits 30 s for a new agent to take input before it holds its first
@@ -1307,8 +1118,6 @@ path.write_text(json.dumps(config))
                                                   'cwd': str(clone)}, error=True)
             assert 'sandbox_unsupported' in refused, refused
             print('PASS sandbox-unsupported launches are refused with their reason')
-
-            project_file_checks(owner, inside, clone, name, repo)
 
         run([*inside, 'git', '-C', str(clone), '-c', 'user.name=a', '-c', 'user.email=a@x',
              'switch', '-q', '-c', 'agent/work'], check=False)
