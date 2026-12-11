@@ -9,6 +9,7 @@
 mod coordinator;
 mod credentials;
 mod fleet_places;
+mod fleet_projects;
 mod hosts;
 mod leases;
 mod schedules;
@@ -189,7 +190,7 @@ pub(crate) struct Worker(
 
 /// A tmux server a test owns, its socket in a folder of its own (its
 /// worker's goes first), ended when dropped.
-pub(crate) struct Tmux(PathBuf, tempfile::TempDir);
+pub(crate) struct Tmux(PathBuf, #[allow(dead_code)] tempfile::TempDir);
 
 impl Tmux {
     fn command(&self, args: &[&str]) -> std::process::Output {
@@ -269,6 +270,16 @@ impl Worker {
         .unwrap();
         worker.launcher(false);
         Self(worker, std::sync::OnceLock::new(), Some(tmux))
+    }
+
+    /// Restarted as a process is ([`crate::world::worker::Worker::restart`]),
+    /// on its tmux server still, git reaching its forge still.
+    pub(crate) fn restart(self) -> Self {
+        let Self(worker, owner, tmux) = self;
+        let worker = worker
+            .restart(&["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"])
+            .unwrap();
+        Self(worker, owner, tmux)
     }
 
     /// Runs tmux on its server: what it prints.

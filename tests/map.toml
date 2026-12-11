@@ -259,10 +259,10 @@ note = "An owned coordinator and two owned workers with their own tmux servers a
 
 [[test]]
 run = "python3 tests/coordinator_projects.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/projects/src/places.rs", "crates/coordinator/src/coordinator/projects.rs", "crates/coordinator/src/coordinator/serve.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/projects/src/projects/**", "src/control/methods/projects.rs", "crates/protocol/src/rpc/projects.rs", "crates/protocol/src/rpc/coordinator.rs", "crates/projects/src/workflows/resolve.rs", "tests/coordinator_projects.py", "crates/base/src/link/**", "crates/agents/src/agents/bindings.rs", "crates/coordinator/src/coordinator/client.rs"]
 before = ["itest"]
-note = "An owned coordinator and two owned workers with checkouts of one fixture repository: one record with both checkouts, a launch from A on place b starting on B, a declared agent with on = { place = \"b\" } placed on B and kept there across A's restart, the file's workflow reaching B's agents, and the coordinator down refusing project_set and trust while a new checkout reaches B on relink."
+note = "Nightly: the in-process `fleet_tests::fleet_projects` covers the shared record settling, launches and the first message on b, the file's agent placed on B across A's restart, the workflow on B, the coordinator down, master_worker moving the file, and B's local project and Chats; this keeps real worker processes. An owned coordinator and two owned workers with checkouts of one fixture repository: one record with both checkouts, a launch from A on place b starting on B, a declared agent with on = { place = \"b\" } placed on B and kept there across A's restart, the file's workflow reaching B's agents, and the coordinator down refusing project_set and trust while a new checkout reaches B on relink."
 
 [[test]]
 run = "python3 tests/coordinator_fleet_places.py"

@@ -159,11 +159,11 @@ more at once than the sockets hold.
 Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 In process (`src/fleet_tests`, World's coordinator and workers, Deploy's nextest): `coordinator`,
-`fleet_places`, `leases`, `schedules`, `credentials`, and `hosts`, with stand-in workers on links
+`fleet_places`, `fleet_projects`, `leases`, `schedules`, `credentials`, and `hosts`, with stand-in workers on links
 of their own, a relay `cut()` as the coordinator down, and `kill()` as a worker gone. Workers
 `enroll` with no reload: set `VENDETTA_TEST_COORDINATOR_POLL_MS`. `Worker::with_tmux` launches
 fixture agents on a tmux server of its own; `Forge` serves `https://git.example.dev/`.
-Their Python tests (coordinator, fleet_places, leases, schedules, credentials) run nightly.
+Their Python tests (coordinator, fleet_places, projects, leases, schedules, credentials) run nightly.
 
 `python3 tests/coordinator_setup.py`: `coordinator setup` on owned config with a stand-in
 `systemctl`: the config it writes runs a coordinator, the refusal without `--force`.
