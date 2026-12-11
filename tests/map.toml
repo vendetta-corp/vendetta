@@ -1747,6 +1747,13 @@ needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "Workers' icons on rows and headers, Settings → Workers and an icon pick, and another worker's read-only chat on a worker's pairing, in isim; each case its own isim process, all at once (ISIM_MEMORY_MAX=6G caps each); SHOTS=DIR keeps the screenshots."
 
 [[test]]
+run = "ios/scripts/isim-placement.sh --build"
+tier = "nightly"
+paths = ["ios/App/Sources/Views/NewChatScreen.swift", "ios/App/Sources/Views/HomeViews.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Model/MockSecrets.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/Logins.swift", "ios/scripts/isim-placement.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "Placement refusals, the Login row, a place change, the manager's sheet, and settings rows' sources in isim; each case its own isim process, two at a time (ISIM_MEMORY_MAX=6G caps each); SHOTS=DIR keeps the screenshots."
+
+[[test]]
 run = "ios/scripts/isim-hosts.sh --build"
 tier = "nightly"
 paths = ["ios/App/Sources/Views/HostsViews.swift", "ios/App/Sources/Model/HostsModel.swift", "ios/App/Sources/Model/MockHosts.swift", "ios/App/Sources/Views/SharingViews.swift", "ios/App/Sources/Views/SettingsView.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/Hosts.swift", "ios/scripts/isim-hosts.sh"]

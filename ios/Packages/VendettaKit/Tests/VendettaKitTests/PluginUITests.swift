@@ -357,6 +357,15 @@ final class PluginUITests: XCTestCase {
         XCTAssertNil(row.confirmOff)
     }
 
+    /// Where a setting's value comes from, after its status; nothing for the default or an unknown source.
+    func testAToggleRowSaysWhereItsValueComesFrom() {
+        XCTAssertEqual(UiToggleRow(["title": "x", "source": "coordinator"]).sourceLabel, "From coordinator")
+        XCTAssertEqual(UiToggleRow(["title": "x", "source": "here"]).sourceLabel, "Set here")
+        XCTAssertNil(UiToggleRow(["title": "x", "source": "default"]).sourceLabel)
+        XCTAssertNil(UiToggleRow(["title": "x", "source": "elsewhere"]).sourceLabel)
+        XCTAssertNil(UiToggleRow(["title": "x"]).sourceLabel)
+    }
+
     func testAToggleRowBusyAndItsConfirmationBeforeOff() {
         let master = UiToggleRow([
             "kind": "toggle_row", "title": "Master", "value": true, "busy": true, "on": ["action": "share"],

@@ -117,7 +117,7 @@ or the project you came from), its place ([places](projects.md#starting-an-agent
 the flame that makes the chat [ephemeral](agents.md#ephemeral-chats). The chips beside
 Send pick Agent or Manager, the provider, the login it runs on ("Claude · This worker",
 "ChatGPT · Coordinator", "omp's own login"), the model (those of that login), and the
-effort. A provider or login the place's [placement rules](configuration.md) refuse shows
+effort. A provider or login the place's [placement rules](configuration.md#placement) refuse shows
 grayed, and a line under the place says why ("Codex can't start here: …"); picking another
 place moves off a refused one. **To Master** sends
 the text to the Master's chat instead. Choosing chats and then **New Manager** opens the

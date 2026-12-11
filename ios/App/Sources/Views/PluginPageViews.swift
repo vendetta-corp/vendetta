@@ -2207,6 +2207,13 @@ struct UiToggleRowView: View {
                     .lineLimit(1)
                     .accessibilityIdentifier("\(id)-status")
             }
+            if let source = row.sourceLabel {
+                Text(source)
+                    .font(Quiet.Fonts.meta)
+                    .foregroundStyle(Quiet.faint)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("\(id)-source")
+            }
             let spans = node["spans"].array ?? []
             if !spans.isEmpty {
                 UiSpans(spans: spans, now: scope.now, strip: false)

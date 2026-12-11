@@ -279,4 +279,32 @@ extension AppModelTests {
         let confirmed = await wait { model.uiSlot("settings").first?.badge == 0 }
         XCTAssertTrue(confirmed)
     }
+
+    /// Shared settings: each row says where its value comes from; Override here
+    /// makes the coordinator's value this worker's, Reset to shared undoes it.
+    func testSettingsRowsSayWhereTheirValueComesFrom() async throws {
+        let model = await secretsModel()
+        let key = AppModel.uiKey("vendetta", "secrets")
+        model.openUiPage("vendetta", "secrets")
+        defer { model.closeUiPage("vendetta", "secrets") }
+        _ = await wait { model.uiPages[key]?.data != nil }
+        func row(_ node: String) -> UiToggleRow? { model.uiPages[key]?.data?.nodes[node].map(UiToggleRow.init) }
+        XCTAssertEqual(row("yolo")?.sourceLabel, "From coordinator")
+        XCTAssertEqual(row("yolo")?.actions.map(\.label), ["Override here"])
+        XCTAssertEqual(row("approval:telegram")?.sourceLabel, "Set here")
+        XCTAssertEqual(row("approval:telegram")?.actions.map(\.label), ["Reset to shared"])
+        XCTAssertNil(row("approval:discord")?.sourceLabel)
+        XCTAssertEqual(row("approval:discord")?.actions, [])
+
+        let overridden = await model.uiAction("vendetta", node: "yolo", page: "secrets", item: 0)
+        XCTAssertTrue(overridden)
+        let here = await wait { row("yolo")?.sourceLabel == "Set here" }
+        XCTAssertTrue(here)
+        XCTAssertEqual(row("yolo")?.actions.map(\.label), ["Reset to shared"])
+        let reset = await model.uiAction("vendetta", node: "approval:telegram", page: "secrets", item: 0)
+        XCTAssertTrue(reset)
+        let shared = await wait { row("approval:telegram")?.sourceLabel == "From coordinator" }
+        XCTAssertTrue(shared)
+        XCTAssertEqual(MockSecrets.shared.calls.suffix(2), ["override_here", "reset_to_shared"])
+    }
 }

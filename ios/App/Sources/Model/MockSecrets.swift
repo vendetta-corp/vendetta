@@ -76,6 +76,12 @@ final class MockSecrets: @unchecked Sendable {
     var grants: [Grant] = []
     var approvals: [(plugin: String, name: String, on: Bool)] = []
     var audit: [Entry] = []
+    /// Where each config-backed row's value comes from (`toggle_row` `source`),
+    /// by its config key: YOLO the coordinator's, Telegram's approvals set here
+    /// over the shared value, Discord's the default.
+    var sources: [String: String] = [:]
+    /// The keys the coordinator's shared layer sets.
+    let shared: Set<String> = ["secrets.yolo", "plugins.telegram.approvals"]
     /// Config as it reads now waits for the owner.
     var configPending = true
     /// The actions answered, newest last: what tests read.
@@ -90,6 +96,7 @@ final class MockSecrets: @unchecked Sendable {
         configSave = []
         appSave = ["v-agents"]
         yolo = false
+        sources = ["secrets.yolo": "coordinator", "plugins.telegram.approvals": "here", "plugins.discord.approvals": "default"]
         configPending = true
         calls = []
         allows = [
@@ -228,6 +235,7 @@ final class MockSecrets: @unchecked Sendable {
                 "Turn on YOLO?", "Agents get every item they ask for in the vaults they see, without asking you. Values still reach only the commands they run.",
                 "Turn on YOLO", ["action": "yolo", "args": ["on": true]])
         }
+        withSource(&yoloNode, key: "secrets.yolo")
         nodes["yolo"] = .object(yoloNode)
         var free = ["yolo"]
         for allow in allows {
@@ -279,11 +287,13 @@ final class MockSecrets: @unchecked Sendable {
         var approvalKeys: [String] = []
         for approval in approvals {
             let key = "approval:\(approval.plugin)"
-            nodes[key] = [
+            var node: [String: JSON] = [
                 "kind": "toggle_row", "title": .string(approval.name), "value": .bool(approval.on),
                 "detail": "Approval cards in its chats",
                 "on": ["action": "approvals", "args": ["platform": .string(approval.plugin), "on": .bool(!approval.on)]],
             ]
+            withSource(&node, key: "plugins.\(approval.plugin).approvals")
+            nodes[key] = .object(node)
             approvalKeys.append(key)
         }
         section("approvals", "Approve from", approvalKeys)
@@ -303,6 +313,20 @@ final class MockSecrets: @unchecked Sendable {
 
         nodes["top"] = ["kind": "stack", "children": .array(top)]
         return MockSocket.MockPage(title: "Secrets", root: "top", nodes: nodes)
+    }
+
+    /// A config-backed row's `source`, and on a joined worker Override here on
+    /// the coordinator's value, Reset to shared on its own over a shared one.
+    private func withSource(_ node: inout [String: JSON], key: String) {
+        guard let source = sources[key] else { return }
+        node["source"] = .string(source)
+        if source == "coordinator" {
+            node["actions"] = [["label": "Override here",
+                                "on": ["action": "override_here", "args": ["key": .string(key)]]]]
+        } else if source == "here", shared.contains(key) {
+            node["actions"] = [["label": "Reset to shared",
+                                "on": ["action": "reset_to_shared", "args": ["key": .string(key)]]]]
+        }
     }
 
     /// One of the page's actions, as the worker answers it.
@@ -331,7 +355,14 @@ final class MockSecrets: @unchecked Sendable {
             guard let vault else { return .failure(.init(message: "No such vault.")) }
             if value { appSave.insert(vault.id) } else { appSave.remove(vault.id) }
             record("Changed what agents may use")
+        case "override_here":
+            guard let key = args["key"].string, sources[key] == "coordinator" else { return .failure(.init(message: "Nothing shared to override.")) }
+            sources[key] = "here"
+        case "reset_to_shared":
+            guard let key = args["key"].string, shared.contains(key) else { return .failure(.init(message: "Nothing shared to reset to.")) }
+            sources[key] = "coordinator"
         case "yolo":
+            if sources["secrets.yolo"] != nil { sources["secrets.yolo"] = "here" }
             yolo = value
             record(value ? "Turned YOLO on" : "Turned YOLO off")
         case "allow_remove":
@@ -351,6 +382,9 @@ final class MockSecrets: @unchecked Sendable {
                 return .failure(.init(message: "No such plugin."))
             }
             approvals[index].on = value
+            if sources["plugins.\(approvals[index].plugin).approvals"] != nil {
+                sources["plugins.\(approvals[index].plugin).approvals"] = "here"
+            }
             record("Changed what agents may use")
         case "confirm":
             guard configPending, args["hash"].string == Self.hash else { return .failure(.init(message: "changed")) }
