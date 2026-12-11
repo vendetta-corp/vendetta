@@ -260,12 +260,13 @@ on = { os = "macos" }
   `source: default | coordinator | here`; the row shows it ("From coordinator", "Set here"),
   and its `actions` gain **Override here** (copy to config.toml, on a shared value) and
   **Reset to shared** (remove from config.toml, when the shared layer has it).
-- Flipping a switch writes where its value comes from: a `coordinator` value changes the
-  shared layer (its `ask`: "Changes it for every worker"), through a new worker → coordinator
-  call `shared_set {key, value | remove}` that edits coordinator.toml's untargeted entry
-  (toml_edit, comments kept) and pushes; a `default`/`here` value writes config.toml.
-  Refused `coordinator_unreachable` while the coordinator is down. Only rows that exist
-  today; no new pages.
+- Flipping a switch on a worker writes that worker's config.toml: an override, shown
+  "Set here". **Change for all workers** is a separate row action (its `ask`: "Changes it
+  for every worker"), offered while joined, through a new worker → coordinator call
+  `shared_set {key, value | remove}` that edits coordinator.toml's untargeted `[[shared]]`
+  entry (toml_edit, comments kept) and pushes; refused `coordinator_unreachable` while the
+  coordinator is down. In the coordinator's own Settings (a coordinator pairing), an edit
+  changes the shared layer. Only rows that exist today; no new pages.
 - Enforced rules are not editable from the apps.
 
 ### Build split
