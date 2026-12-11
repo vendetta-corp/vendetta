@@ -148,7 +148,11 @@ def main():
                 key('Right')
                 time.sleep(.15)
             wait(lambda: re.search(r'Provider\s+‹ OMP ›', screen()), 'provider selection failed')
-            key('Tab', 'Tab')
+            # The Login row follows the provider where it runs on any login.
+            key('Tab')
+            if re.search(r'▌\s*Login', screen()):
+                key('Tab')
+            key('Tab')
             # A project with places asks for one before the folder.
             if re.search(r'▌\s*Place', screen()):
                 key('Tab')
