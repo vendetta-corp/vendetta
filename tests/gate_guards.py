@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The gate's guards against slow tests: a Rust test the gate runs fails it at 2 s or more, alone
-too (tests/fixtures/gate_budget.py); a light check fails it over its budget, alone too (run.py);
+"""The gate's guards against slow tests: a Rust test the gate runs fails it at 2 s or more, and 3 s
+alone (tests/fixtures/gate_budget.py); a light check fails it over its budget, alone too (run.py);
 tests/sleeps.py refuses a fixed sleep added to test code; and Deploy's trend names the checks and
 tests 20% slower than the median of recent rounds (tests/fixtures/trend.py). Builds nothing: the
 checks run in temporary repositories, with stand-in tests and timings.
@@ -43,6 +43,11 @@ def sleeps_cases():
     check('a for loop that checks each step is fine',
           flagged('tests/x.py', 'for _ in range(50):\n    if ready():\n        break\n    time.sleep(.1)\n') == [])
     check('a for loop that only waits is not', flagged('tests/x.py', 'for _ in range(5):\n    poke()\n    time.sleep(1)\n') == [3])
+    check('a loop whose if does not leave it is not polling',
+          flagged('tests/x.py', 'for x in items:\n    if x:\n        poke(x)\n    time.sleep(1)\n') == [4])
+    check('a diff names quoted and spaced paths',
+          sleeps.diff_path('"b/caf\\303\\251.py"') == 'café.py' and sleeps.diff_path('b/a b.py\t') == 'a b.py'
+          and sleeps.diff_path('/dev/null') is None)
     check('sleep-ok on the line above allows it',
           flagged('tests/x.py', '# sleep-ok: nothing may arrive in this window\ntime.sleep(1)\n') == [])
     check('sleep-ok on the line allows it', flagged('tests/x.py', 'time.sleep(1)  # sleep-ok: the window\n') == [])
@@ -73,6 +78,10 @@ def sleeps_cases():
         (repo / 'tests/old.py').write_text('import time\ntime.sleep(1)\n')
         git('add', '-A')
         git('commit', '-qm', 'base')
+        (repo / 'tests/café x.py').write_text('x = 1\n')
+        git('add', '-A')
+        git('commit', '-qm', 'quoted')
+        (repo / 'tests/café x.py').write_text('x = 1\ntime.sleep(4)\n')
         (repo / 'tests/old.py').write_text('import time\ntime.sleep(1)\nx = 1\ntime.sleep(2)\n')
         (repo / 'tests/new.py').write_text('time.sleep(3)\n')
         (repo / 'tests/sleeps.py').write_text((ROOT / 'tests/sleeps.py').read_text())
@@ -80,22 +89,25 @@ def sleeps_cases():
                               capture_output=True, text=True, env=env)
         out = done.stdout
         check('the lint reads only added lines, untracked files whole',
-              done.returncode == 1 and 'tests/old.py:4:' in out and 'tests/new.py:1:' in out and 'tests/old.py:2:' not in out, out)
+              done.returncode == 1 and 'tests/old.py:4:' in out and 'tests/new.py:1:' in out and 'tests/old.py:2:' not in out
+              and 'tests/café x.py:2:' in out, out)
         check('its failure says how to wait instead', 'sleep-ok: WHY' in out and 'VENDETTA_TEST_<NAME>_MS' in out, out)
 
 
 def budget_cases():
     a, b, c = ('bin-a', 'slow'), ('bin-a', 'loaded'), ('vendetta::bin/vendetta', 'quick')
-    first = {a: 3.0, b: 2.5, c: 0.4}
+    first = {a: 4.0, b: 2.5, c: 0.4}
     reruns = []
 
     def rerun(tests):
         reruns.append(set(tests))
-        return {a: 2.6, b: 0.9} if len(reruns) == 1 else {a: 2.4}
+        return {a: 3.6, b: 0.9} if len(reruns) == 1 else {a: 3.4}
 
     over = gate_budget.confirm(first, 2.0, rerun)
-    check('a test over budget alone twice fails; one only loaded passes', over == {a: 2.4}, over)
+    check('a test over the margin alone twice fails; one only loaded passes', over == {a: 3.4}, over)
     check('only the tests over budget run again, the second time only those still over', reruns == [{a, b}, {a}], reruns)
+    near = gate_budget.confirm({a: 2.3}, 2.0, lambda tests: {a: 2.9})
+    check('a test near the budget alone (under 1.5x) passes', near == {}, near)
     check('a test under budget runs once', gate_budget.confirm({c: 1.9}, 2.0, lambda tests: reruns.append(tests) or {}) == {}
           and len(reruns) == 2)
     check('the package of a bin target', gate_budget.package('vendetta::bin/vendetta') == 'vendetta')
@@ -109,9 +121,66 @@ def budget_cases():
                           '<testcase name="broke" classname="bin-a" time="9"><failure/></testcase>'
                           '</testsuite></testsuites>')
         check('the JUnit report gives passing tests their times', gate_budget.times(report) == {a: 3.1})
-        done = subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/gate_budget.py'), '--report', str(report),
-                               '--since', str(report.stat().st_mtime + 5)], capture_output=True, text=True)
-        check('a report older than the run (nothing ran) is not read', done.returncode == 0, done.stderr)
+        script = [sys.executable, str(ROOT / 'tests/fixtures/gate_budget.py'), '--report']
+        later = ['--since', str(report.stat().st_mtime + 5)]
+        done = subprocess.run([*script, str(report), *later, '--code', '100'], capture_output=True, text=True)
+        check('a failed nextest run without its report leaves the failure to nextest', done.returncode == 0, done.stderr)
+        done = subprocess.run([*script, str(report), *later, '--code', '0'], capture_output=True, text=True)
+        check('a passed run whose report is older fails', done.returncode == 1 and 'no report of this run' in done.stderr,
+              done.stderr)
+        done = subprocess.run([*script, str(Path(folder) / 'none.xml'), '--code', '0'], capture_output=True, text=True)
+        check('a passed run with no report fails', done.returncode == 1 and 'no report of this run' in done.stderr, done.stderr)
+
+    # The rerun reads only the report it wrote, and fails when it did not run.
+    with tempfile.TemporaryDirectory() as folder:
+        budget_report = Path(folder) / 'budget' / 'junit.xml'
+        budget_report.parent.mkdir()
+        fresh = ('<testsuites><testsuite name="bin-a"><testcase name="slow" classname="bin-a" time="{}"/>'
+                 '</testsuite></testsuites>')
+        saved = gate_budget.junit, gate_budget.subprocess.run
+        gate_budget.junit = lambda profile: Path(folder) / profile / 'junit.xml'
+
+        def nextest(code, writes=None, stderr=''):
+            def run(argv, **kwargs):
+                if writes is not None:
+                    budget_report.write_text(fresh.format(writes))
+                return subprocess.CompletedProcess(argv, code, None, stderr)
+            gate_budget.subprocess.run = run
+
+        def rerun_error():
+            try:
+                return gate_budget.rerun_alone({a})
+            except gate_budget.RerunFailed as error:
+                return error
+        try:
+            budget_report.write_text(fresh.format(0.5))  # an earlier gate's
+            nextest(101, stderr='error[E0425]: cannot find value')
+            error = rerun_error()
+            check('a rerun that failed to build fails with its stderr, not the old report',
+                  isinstance(error, gate_budget.RerunFailed) and 'E0425' in str(error) and 'exit 101' in str(error), error)
+            budget_report.write_text(fresh.format(0.5))
+            nextest(0)
+            error = rerun_error()
+            check('a rerun that wrote no report fails, not reading the old one',
+                  isinstance(error, gate_budget.RerunFailed), error)
+            nextest(100, writes=3.5)
+            check('a rerun whose tests failed still gives its times', rerun_error() == {a: 3.5})
+            report = Path(folder) / 'gate' / 'junit.xml'
+            report.parent.mkdir()
+            report.write_text(fresh.format(4.0))
+            nextest(101, stderr='error: no matching package')
+            import contextlib
+            import io
+            argv = sys.argv
+            sys.argv = ['gate_budget.py', '--code', '0']
+            with contextlib.redirect_stderr(io.StringIO()) as printed:
+                code = gate_budget.main()
+            sys.argv = argv
+            check('the gate says the budget rerun did not run, and why',
+                  code == 1 and 'the budget rerun did not run' in printed.getvalue()
+                  and 'no matching package' in printed.getvalue(), printed.getvalue())
+        finally:
+            gate_budget.junit, gate_budget.subprocess.run = saved
 
     # A light check over its budget runs again alone; it fails only if over there too.
     import run
@@ -164,6 +233,19 @@ def trend_cases():
             trend.KEEP = keep
         kept = trend.load(path)
         check('the runs file keeps the last runs', len(kept) <= 53 and kept[-1]['when'] == '59', len(kept))
+
+        # Runs written at once lose none: 4 writers of 50 runs, one trim from 151 to 100, 49 more.
+        racing = Path(folder) / 'racing.jsonl'
+        writer = ('import sys; sys.path.insert(0, sys.argv[1]); import trend; from pathlib import Path; trend.KEEP = 100\n'
+                  'for i in range(50): trend.record({"when": sys.argv[3] + str(i)}, Path(sys.argv[2]))')
+        writers = [subprocess.Popen([sys.executable, '-c', writer, str(ROOT / 'tests/fixtures'), str(racing), name])
+                   for name in 'abcd']
+        codes = [w.wait() for w in writers]
+        raced = trend.load(racing)
+        left = sorted(p.name for p in Path(folder).iterdir() if p.name.startswith('racing') and p.suffix == '.tmp')
+        check('runs written at once are all kept, through no shared temporary file',
+              codes == [0] * 4 and len(raced) == 149 and len({r['when'] for r in raced}) == 149 and not left,
+              (codes, len(raced), left))
 
         # run.py keeps each run, and after a whole Deploy round prints the trend.
         import contextlib
