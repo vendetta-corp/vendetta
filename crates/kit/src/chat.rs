@@ -553,6 +553,7 @@ impl Chat {
             | "shares_result"
             | "notes_result"
             | "jobs_result"
+            | "workers_result"
             | "media_result"
             | "transcribe_result"
             | "push_registered"
