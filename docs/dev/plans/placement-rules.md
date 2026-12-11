@@ -53,6 +53,8 @@ uses, after `--login`, per-target `--claude-login`, `[harnesses.X.logins]`, `[cl
   - a start that names no logins takes its default combination when allowed, else the
     first allowed one (defaults kept per provider where possible). So a rule denying the
     own Claude login on a place makes starts there take the coordinator's on their own.
+    It says so: the agent's `info` `logins` show what it took, the apps preselect it, and
+    `vendetta agent create` prints which login it took.
   - Logins named explicitly (`--login`, app `logins`) are never swapped: denied is refused.
 
 ## Where it is enforced
@@ -109,7 +111,7 @@ TUI chooser, web, iOS (reference): on the chosen place, a denied harness and a d
 login source are shown grayed with the reason (a subtitle / tooltip-free inline line,
 not hidden); they cannot be picked. Changing the place re-grays. If the current pick
 becomes denied, the selection moves to the default allowed one. `vendetta agent options`
-prints the denials per place.
+prints the denials per place; `vendetta config check` validates `[[placement]]`.
 
 ## Docs
 
