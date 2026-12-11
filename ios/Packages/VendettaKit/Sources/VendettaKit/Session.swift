@@ -329,6 +329,8 @@ public actor Session {
                 credentials = .token(token)
             }
             if let endpoints, type == "snapshot" || type == "welcome" {
+                // A server naming itself a worker is a worker's pairing, which never falls back.
+                endpoints.serving(selfWorker: frame["self_worker"].string)
                 endpoints.workers(workers: Self.workers(frame["workers"]))
                 if !authenticated { endpoints.answered(nowMs: Self.now()) }
                 await onEndpoint(endpoints.direct())
