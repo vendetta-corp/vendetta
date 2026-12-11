@@ -73,6 +73,7 @@ fn load_with<T>(
         return Ok(parse("")?);
     }
     let raw = std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
+    let raw = vendetta_protocol::config::layered_text(&path, &raw)?;
     parse(&raw).with_context(|| format!("Parse {}", path.display()))
 }
 
