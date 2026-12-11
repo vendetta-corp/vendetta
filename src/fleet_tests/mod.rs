@@ -6,6 +6,7 @@
 //! Each is an instance of its own (`docs/dev/instances.md`), with its own
 //! home and XDG folders, as on hosts of their own.
 
+mod coordinator;
 mod credentials;
 mod hosts;
 mod leases;
@@ -217,11 +218,12 @@ impl Worker {
     }
 
     /// `vendetta coordinator join` as `name`, through the relay: its id,
-    /// once linked.
+    /// once linked at its link's next poll.
     pub(crate) fn join(&self, coordinator: &Coordinator, name: &str) -> String {
         self.0
-            .join_at(&coordinator.world, &coordinator.url, name)
-            .unwrap()
+            .enroll(&coordinator.url, &coordinator.invite(name), Some(name), &[])
+            .unwrap();
+        self.0.linked_to(&coordinator.world, name)
     }
 
     /// `coordinator_status`.

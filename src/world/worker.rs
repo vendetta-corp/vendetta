@@ -124,6 +124,11 @@ impl Worker {
         self.instance.run(f)
     }
 
+    /// Its config file.
+    pub(crate) fn config(&self) -> &std::path::Path {
+        &self.config
+    }
+
     /// Its state folder, as its code names it.
     pub(crate) fn state(&self) -> PathBuf {
         self.run(vendetta_protocol::state_directory)
@@ -177,17 +182,38 @@ impl Worker {
         url: &str,
         name: &str,
     ) -> Result<String> {
-        let code = coordinator.invite(name)?;
+        self.enroll(url, &coordinator.invite(name)?, Some(name), &[])?;
+        self.call("config_reload", serde_json::json!({}))?;
+        Ok(self.linked_to(coordinator, name))
+    }
+
+    /// `vendetta coordinator join URL CODE` alone: its link reads the config
+    /// at its next poll (`VENDETTA_TEST_COORDINATOR_POLL_MS`), as it does
+    /// after the CLI's, with no reload.
+    pub(crate) fn enroll(
+        &self,
+        url: &str,
+        code: &str,
+        name: Option<&str>,
+        tags: &[&str],
+    ) -> Result<()> {
         self.run(|| {
             crate::worker::coordinator::join(
                 Some(self.config.clone()),
                 url,
-                &code,
-                Some(name.into()),
-                vec![],
+                code,
+                name.map(Into::into),
+                tags.iter().map(|tag| (*tag).to_owned()).collect(),
             )
-        })?;
-        self.call("config_reload", serde_json::json!({}))?;
+        })
+    }
+
+    /// Its id once it is linked to `coordinator` as `name`.
+    pub(crate) fn linked_to(
+        &self,
+        coordinator: &super::coordinator::Coordinator,
+        name: &str,
+    ) -> String {
         let mut id = String::new();
         super::wait(&format!("{name} linked to the coordinator"), || {
             coordinator.workers().is_ok_and(|workers| {
@@ -201,7 +227,7 @@ impl Worker {
                 })
             })
         });
-        Ok(id)
+        id
     }
 
     /// Stops it as `vendetta notify stop` does, and waits for its loop to end.

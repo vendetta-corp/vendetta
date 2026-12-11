@@ -1,0 +1,472 @@
+//! A coordinator and its workers end to end (once `tests/coordinator.py`):
+//! a config holding another section refused, invite and join, each worker's
+//! link and the Master's worker, what each side keeps, another worker's
+//! agents listed, prompted, renamed, stopped and started through the
+//! coordinator, a project only one worker has, leave and rejoin as the same
+//! worker, a worker gone unreachable, a removed worker's token refused, and
+//! a worker with no `[coordinator]` table that never dials.
+
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+
+fn private(path: &std::path::Path) -> bool {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777 == 0o600
+}
+
+/// Its workers by name, as the coordinator lists them.
+fn listed(coordinator: &Coordinator) -> std::collections::HashMap<String, Value> {
+    coordinator.call("list_workers", json!({}))["workers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|worker| (worker["name"].as_str().unwrap().to_owned(), worker.clone()))
+        .collect()
+}
+
+fn agents(worker: &Worker) -> Vec<Value> {
+    worker.call("list_agents", json!({}))["agents"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+/// `worker`'s agents of the worker with id `of`, as it lists them.
+fn agents_of(worker: &Worker, of: &str) -> Vec<Value> {
+    agents(worker)
+        .into_iter()
+        .filter(|agent| agent["worker"]["id"] == of)
+        .collect()
+}
+
+fn linked(worker: &Worker) -> Option<Value> {
+    Some(worker.status()).filter(|status| status["state"] == "linked")
+}
+
+fn leave(worker: &Worker) {
+    worker
+        .0
+        .run(|| crate::worker::coordinator::leave(Some(worker.0.config().to_owned())))
+        .unwrap();
+}
+
+fn enrollment(worker: &Worker) -> Value {
+    let path = worker.state().join("coordinator/enrollment.json");
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+#[test]
+fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
+    timers(&[("COORDINATOR_POLL", "200")]);
+
+    // A config holding another section is refused.
+    let (_refused_dir, refused) = crate::world::worker::folders("refused");
+    let config = refused.run(vendetta_base::settings::coordinator_file::config_path);
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(
+        &config,
+        "[coordinator]\nlisten = \"127.0.0.1:0\"\n[master]\nenabled = true\n",
+    )
+    .unwrap();
+    let error = refused
+        .run(|| vendetta_instance::spawn(serve::serve))
+        .join()
+        .unwrap()
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("master"), "{error:#}");
+
+    let coordinator = Coordinator::start("");
+    assert_eq!(
+        coordinator.call("list_workers", json!({})),
+        json!({"workers": []})
+    );
+    let error = coordinator
+        .world
+        .call("list_agents", json!({}))
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("coordinator"), "{error:#}");
+
+    // A and B join; N has no table and never dials. B launches into a
+    // terminal that starts, under a terminal of its own as a window gives
+    // it, B's fixture agent: named once B made it.
+    let launching = vendetta_layers_testing::tempdir().unwrap();
+    let (terminal, fixture) = (
+        launching.path().join("terminal"),
+        launching.path().join("fixture"),
+    );
+    for (script, text) in [
+        (
+            &terminal,
+            "#!/bin/sh\ncd \"$2\" && shift 3 && setsid script -qec \"$*\" /dev/null </dev/null >/dev/null 2>&1 &\n".to_owned(),
+        ),
+        (
+            &fixture,
+            format!("#!/bin/sh\nexec \"$(cat '{}.path')\" \"$@\"\n", fixture.display()),
+        ),
+    ] {
+        std::fs::write(script, text).unwrap();
+        std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let b_config = format!(
+        "icons = \"text\"\n[harnesses.fixture]\ncommand = [{fixture:?}]\n\
+         [launch]\nwindow = [{terminal:?}, \"--directory\", \"{{cwd}}\", \"--\"]\n"
+    );
+    let (a, b, n) = thread::scope(|scope| {
+        let start =
+            |name: &'static str, config: String| scope.spawn(move || Worker::start(name, &config));
+        let plain = || "icons = \"text\"\n".to_owned();
+        let (a, b, n) = (
+            start("a", plain()),
+            start("b", b_config),
+            start("n", plain()),
+        );
+        (a.join().unwrap(), b.join().unwrap(), n.join().unwrap())
+    });
+    std::fs::write(
+        fixture.with_extension("path"),
+        b.0.launcher(false).as_os_str().as_encoded_bytes(),
+    )
+    .unwrap();
+    for worker in [&a, &n] {
+        assert_eq!(worker.status(), json!({"state": "off", "leases": []}));
+    }
+
+    // B dials through a relay of its own, cut when B is gone: its link
+    // ends as a killed process's would, which a stopped loop's does not.
+    let url = coordinator.url.clone();
+    let b_relay = Relay::start(
+        coordinator
+            .direct
+            .trim_start_matches("http://")
+            .parse()
+            .unwrap(),
+    );
+    let b_url = format!("http://{}", b_relay.address);
+    let mut ids = std::collections::HashMap::new();
+    for (name, worker, url) in [("a", &a, &url), ("b", &b, &b_url)] {
+        let code = coordinator.invite(name);
+        worker.0.enroll(url, &code, Some(name), &["test"]).unwrap();
+        let again = n.0.enroll(url, &code, None, &[]).unwrap_err();
+        assert!(
+            format!("{again:#}").to_lowercase().contains("invite"),
+            "{again:#}"
+        );
+        ids.insert(
+            name,
+            enrollment(worker)["worker_id"].as_str().unwrap().to_owned(),
+        );
+    }
+    for (name, worker, url) in [("a", &a, &url), ("b", &b, &b_url)] {
+        let status = wait(|| format!("{name} links"), || linked(worker));
+        assert_eq!(status["url"], url.as_str(), "{status}");
+        assert_eq!(status["worker_id"], ids[name].as_str(), "{status}");
+        assert!(status["since_ms"].as_u64() > Some(0), "{status}");
+    }
+    let both = wait(
+        || format!("both linked: {:?}", listed(&coordinator)),
+        || {
+            let now = listed(&coordinator);
+            ["a", "b"]
+                .iter()
+                .all(|name| {
+                    now.get(*name)
+                        .is_some_and(|worker| worker["state"] == "linked")
+                })
+                .then_some(now)
+        },
+    );
+    for name in ["a", "b"] {
+        let worker = &both[name];
+        assert_eq!(worker["id"], ids[name].as_str(), "{worker}");
+        assert_eq!(worker["version"], env!("CARGO_PKG_VERSION"), "{worker}");
+        assert_eq!(worker["build"], both["a"]["build"], "{worker}");
+        assert!(
+            worker["build"]
+                .as_str()
+                .is_some_and(|build| !build.is_empty()),
+            "{worker}"
+        );
+        assert_eq!(worker["outdated"], false, "{worker}");
+        assert_eq!(worker["tags"], json!(["test"]), "{worker}");
+        assert!(
+            ["linux", "macos"].contains(&worker["os"].as_str().unwrap()),
+            "{worker}"
+        );
+    }
+
+    // Each worker's link, and the Master's worker: A, enrolled first.
+    let told = wait(
+        || "B told the Master's worker".into(),
+        || Some(b.status()).filter(|status| !status["master"].is_null()),
+    );
+    assert_eq!(
+        told["master"],
+        json!({"id": ids["a"], "name": "a"}),
+        "{told}"
+    );
+    assert_eq!(told["worker_id"], ids["b"].as_str(), "{told}");
+
+    // Keys and the enrollment private; only a digest of the token kept.
+    let keys = a.state().join("coordinator");
+    for file in ["identity.pk8", "seal.key", "enrollment.json"] {
+        assert!(private(&keys.join(file)), "{file}");
+    }
+    let token = enrollment(&a)["token"].as_str().unwrap().to_owned();
+    let registry = coordinator
+        .world
+        .run(vendetta_coordinator::coordinator::state_directory)
+        .join("workers.json");
+    assert!(private(&registry));
+    assert!(!std::fs::read_to_string(&registry).unwrap().contains(&token));
+    assert!(
+        std::fs::read_to_string(a.0.config())
+            .unwrap()
+            .contains("[coordinator]")
+    );
+
+    // An agent on B, seen and reached from A through the coordinator.
+    let project = b.0.dir.join("b-project");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    let agent = b.0.start_agent(&project, "fleet-one");
+    let own = wait(
+        || "B lists its agent".into(),
+        || {
+            agents(&b)
+                .into_iter()
+                .find(|listed| listed["pid"] == agent.pid)
+        },
+    );
+    assert!(
+        !own["process_key"]
+            .as_str()
+            .unwrap()
+            .starts_with("vendetta:worker:")
+    );
+    let from_a = || {
+        agents_of(&a, &ids["b"])
+            .into_iter()
+            .find(|listed| listed["worker"]["pid"] == agent.pid)
+    };
+    let seen = wait(|| format!("A sees B's agent: {:?}", agents(&a)), from_a);
+    assert!(
+        seen["process_key"]
+            .as_str()
+            .unwrap()
+            .starts_with("vendetta:worker:"),
+        "{seen}"
+    );
+    assert_eq!(seen["worker"]["name"], "b", "{seen}");
+    // Nothing of it reads as A's own: B's pid and pane are B's, under worker.
+    assert_eq!(seen["pid"], 0, "{seen}");
+    assert_eq!(seen["pane"], "", "{seen}");
+    assert_eq!(seen["session_id"], own["session_id"], "{seen}");
+    assert_ne!(seen["id"], own["id"], "{seen}");
+    assert!(
+        agents(&b).iter().all(|listed| !listed["process_key"]
+            .as_str()
+            .unwrap()
+            .starts_with("vendetta:worker:")),
+        "B re-exported the fleet"
+    );
+    let sent = a.call("send_message", json!({"id": seen["id"], "text": "from A"}));
+    assert_eq!(sent["id"], seen["id"], "{sent}");
+    wait(
+        || "the prompt reaches B's agent".into(),
+        || {
+            agent
+                .received()
+                .contains(&"from A".to_owned())
+                .then_some(())
+        },
+    );
+    let renamed = a.call(
+        "rename_agent",
+        json!({"id": seen["id"], "name": "Named from A"}),
+    );
+    assert!(
+        renamed["conversation_key"]
+            .as_str()
+            .unwrap()
+            .starts_with("vendetta:worker:"),
+        "{renamed}"
+    );
+    wait(
+        || "the rename reaches B".into(),
+        || {
+            agents(&b)
+                .iter()
+                .any(|listed| listed["title"] == "Named from A")
+                .then_some(())
+        },
+    );
+    let history = a.call("list_history", json!({}));
+    assert!(
+        history["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["worker"]["id"] == ids["b"].as_str()),
+        "{history}"
+    );
+
+    // A second agent on B, stopped from A.
+    let second = b.0.start_agent(&project, "fleet-two");
+    let target = wait(
+        || "A sees B's second agent".into(),
+        || {
+            agents_of(&a, &ids["b"])
+                .into_iter()
+                .find(|listed| listed["worker"]["pid"] == second.pid)
+        },
+    );
+    let stopped = a.call("close_agent", json!({"id": target["id"]}));
+    assert_eq!(stopped["id"], target["id"], "{stopped}");
+    assert_eq!(stopped["terminated"], true, "{stopped}");
+    wait(
+        || "the stop ends B's agent".into(),
+        || (!second.alive()).then_some(()),
+    );
+
+    // Started on B from A, by naming B's place.
+    let known: Vec<_> = agents(&b)
+        .iter()
+        .map(|listed| listed["pid"].clone())
+        .collect();
+    let launched = a.owner(
+        "create_agent",
+        json!({"provider": "fixture", "cwd": project, "placement": "terminal", "place": "b"}),
+    );
+    assert_eq!(launched["placement"], "terminal", "{launched}");
+    assert_eq!(launched["project"], "b-project", "{launched}");
+    let started = wait(
+        || "it starts on B".into(),
+        || {
+            agents(&b)
+                .into_iter()
+                .find(|listed| !known.contains(&listed["pid"]) && listed["session_id"] != "")
+                .and_then(|listed| listed["pid"].as_u64())
+        },
+    ) as u32;
+    let started = b.0.agent_at(started);
+    let made = wait(
+        || "A lists the agent it started on B".into(),
+        || {
+            agents_of(&a, &ids["b"])
+                .into_iter()
+                .find(|listed| listed["worker"]["pid"] == started.pid)
+        },
+    );
+    assert!(
+        made["process_key"]
+            .as_str()
+            .unwrap()
+            .starts_with("vendetta:worker:"),
+        "{made}"
+    );
+    assert!(
+        !agents(&a)
+            .iter()
+            .any(|listed| listed["worker"].is_null() && listed["pid"] == started.pid),
+        "A lists B's agent as its own"
+    );
+
+    // B's own project, listed from A, with B its default place.
+    let projects = a.call("list_projects", json!({}));
+    let listed_project = projects["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|project| project["name"] == "b-project")
+        .unwrap_or_else(|| panic!("{projects}"));
+    assert!(
+        listed_project["places"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|place| place["place"] == "b" && !place["checkout"].is_null()),
+        "{listed_project}"
+    );
+    assert_eq!(listed_project["default_place"], "b", "{listed_project}");
+
+    // B leaves and joins again: the same worker, its id and name, each of
+    // its agents listed once in A.
+    let keys_of = |of: &str| {
+        let mut keys: Vec<String> = agents_of(&a, of)
+            .iter()
+            .map(|listed| listed["process_key"].as_str().unwrap().to_owned())
+            .collect();
+        keys.sort();
+        keys
+    };
+    let before = wait(
+        || "A lists B's agents".into(),
+        || Some(keys_of(&ids["b"])).filter(|keys| keys.len() == 2),
+    );
+    leave(&b);
+    wait(
+        || "B unenrolled".into(),
+        || (!listed(&coordinator).contains_key("b")).then_some(()),
+    );
+    b.0.enroll(&b_url, &coordinator.invite("b"), Some("another"), &[])
+        .unwrap();
+    wait(|| "B links again".into(), || linked(&b));
+    assert_eq!(listed(&coordinator)["b"]["id"], ids["b"].as_str());
+    assert_eq!(enrollment(&b)["worker_id"], ids["b"].as_str());
+    wait(
+        || format!("A lists {:?}, not {before:?}", keys_of(&ids["b"])),
+        || (keys_of(&ids["b"]) == before).then_some(()),
+    );
+
+    // B gone: unreachable, and its agents leave A's view.
+    b.0.stop_now().unwrap();
+    b_relay.cut(true);
+    wait(
+        || format!("B unreachable: {:?}", listed(&coordinator)),
+        || (listed(&coordinator)["b"]["state"] == "unreachable").then_some(()),
+    );
+    assert_eq!(listed(&coordinator)["a"]["state"], "linked");
+    wait(
+        || "B's agents leave A's view".into(),
+        || agents_of(&a, &ids["b"]).is_empty().then_some(()),
+    );
+
+    // A removed: its token refused.
+    coordinator.call("coordinator_remove", json!({"id": ids["a"]}));
+    assert!(!listed(&coordinator).contains_key("a"));
+    wait(
+        || "A reads unreachable".into(),
+        || (a.status()["state"] == "unreachable").then_some(()),
+    );
+    let refused = client::exchange_within(
+        &coordinator.direct,
+        Own::Hello(LinkHello {
+            worker_id: ids["a"].clone(),
+            token,
+            protocol: LINK_PROTOCOL,
+            version: env!("CARGO_PKG_VERSION").into(),
+            revision: None,
+            build: both["a"]["build"].as_str().unwrap().into(),
+            app_url: None,
+        }),
+        WAIT,
+    );
+    match refused {
+        Ok(Own::Refused { error }) => assert!(error.contains("revoked"), "{error}"),
+        other => panic!("not refused: {other:?}"),
+    }
+
+    // N never dialed and reads off; it joins, links, and leaves alone again.
+    assert_eq!(n.status(), json!({"state": "off", "leases": []}));
+    n.0.enroll(&url, &coordinator.invite("desk"), None, &[])
+        .unwrap();
+    wait(|| "N links".into(), || linked(&n));
+    assert_eq!(listed(&coordinator)["desk"]["state"], "linked");
+    leave(&n);
+    let config = std::fs::read_to_string(n.0.config()).unwrap();
+    assert!(!config.contains("[coordinator]"), "{config}");
+    assert!(config.contains("terminal-tmux"), "{config}");
+    wait(
+        || "N goes off".into(),
+        || (n.status()["state"] == "off").then_some(()),
+    );
+    assert!(!listed(&coordinator).contains_key("desk"));
+}
