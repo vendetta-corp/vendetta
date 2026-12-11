@@ -17,6 +17,13 @@ docs/plugins.md, "Installing one" and "Publishing a plugin".
 - `config.rs`: text edits of the owner's config, each checked to change that table alone.
 - `index.rs`: the public index, `website/site/public/plugins.json` (vendetta.sh/plugins.json;
   `VENDETTA_PLUGIN_INDEX` names another, for tests).
+- `auto.rs`: installs where enabled: each plugin the effective config sets `enabled = true`
+  that this worker lacks (by its install record, or a shipped group's binaries) is read at its
+  `source` and `commit` in a thread (`review_at`, `first_party::plan`) and installs once a
+  confirmation covers `(plugin, source, commit, asks)`: the coordinator's `installs` copy
+  (`told`) or the page's Install (`confirm_here`). It reports `plugins_state` (`state()`, a
+  version the link loop sends on change); failures keep their reason until the want changes
+  or Retry. A table with its own `command` and no record is the owner's, never installed over.
 - `cli.rs`: `vendetta plugin`. `page.rs`: Settings' Plugins, published as plugin `vendetta`.
 - `first_party.rs`: Vendetta's own plugin groups, `integrations/plugins.txt` compiled in
   (install.sh reads the same file), and `install.toml` beside the config, which install.sh
@@ -28,7 +35,11 @@ docs/plugins.md, "Installing one" and "Publishing a plugin".
 
 - Nothing is built, downloaded, or written before the owner confirms the commit they saw;
   a page Install names that commit and is refused if it changed.
-- A new install's table is off. An update keeps every key but the manifest's, and points
+- A new install's table is off, unless the config already sets `enabled = true` (its own or
+  shared): then it gets no `enabled`, so the shared value stays shared. Disabling never removes.
+- Nothing installs where it is enabled without a confirmation covering its exact source,
+  commit, and asks; a confirmation for the fleet is recorded only by the coordinator
+  (`coordinator-apps.md`, Relay). `source` and `commit` are the install's, never written to a table. An update keeps every key but the manifest's, and points
   `command` at the new commit's folder, so the worker restarts it.
 - Only the owner presses the page's actions: their terminal, or a plugin relaying them
   (`Control::require_owner_decision`), never another supervised plugin.
@@ -44,7 +55,9 @@ Integration tests here run at Deploy, not in the gate; run one by hand when you 
 
 `cargo nextest run -p vendetta plugins::install`, `cargo nextest run -p vendetta --test plugin_install`, `python3 tests/install_plugins.py`, and `python3 tests/plugin_install.py` (nightly): the
 example plugin installed from a local repository's subfolder, run by an owned worker,
-updated and removed from the Plugins page.
+updated and removed from the Plugins page. `python3 tests/plugin_fleet_install.py` (Deploy): an
+owned coordinator with its app and four owned workers, one fleet confirmation, a later
+worker installing under it, and a failure reported with why.
 
 Each plugin folder's `PLUGIN.md` describes it for vendetta.sh/plugins; `website/AGENTS.md` lists its keys.
 
