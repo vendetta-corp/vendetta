@@ -56,8 +56,10 @@ extension AppModelTests {
         XCTAssertEqual(try row("installed:pager").sourceLabel, "Set here")
         XCTAssertEqual(try row("installed:pager").actions.last?.label, "Reset to shared")
 
+        // A worker's own page refuses the fleet's Install, as the worker does.
         let installed = await model.uiAction("vendetta", node: "fleet:4", page: "plugins", item: 0, choice: 0)
-        XCTAssertTrue(installed)
+        XCTAssertFalse(installed)
+        XCTAssertEqual(model.toast?.text, "Confirm it in the app paired with your coordinator.")
         XCTAssertEqual(MockPlugins.calls.last?["action"].string, "fleet_install")
         XCTAssertEqual(MockPlugins.calls.last?["args"]["id"].int, 4)
         let retried = await model.uiAction("vendetta", node: "want:radio", page: "plugins", item: 0)

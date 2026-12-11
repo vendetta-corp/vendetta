@@ -881,7 +881,7 @@ note = "One isim process per case under MemoryMax=6G; SHOTS=DIR keeps the screen
 [[test]]
 run = "ios/scripts/isim-plugins.sh --build"
 tier = "nightly"
-paths = ["ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Model/MockPluginUI.swift", "ios/App/Sources/Model/MockPluginsPage.swift", "src/plugins/install/page.rs", "ios/scripts/isim-plugins.sh"]
+paths = ["ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Model/MockPluginUI.swift", "ios/App/Sources/Model/MockPluginsPage.swift", "ios/App/Sources/Model/UITestScenario.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/PluginUI.swift", "src/plugins/install/page.rs", "ios/scripts/isim-plugins.sh", "ios/scripts/isim-scenario.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "Settings → Plugins on a joined worker: the fleet's installs, waits, Retry, sources, the fleet Install ask; dark too. One isim process per case under MemoryMax=6G; SHOTS=DIR keeps the screenshots."
 

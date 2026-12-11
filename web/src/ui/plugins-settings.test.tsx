@@ -32,6 +32,8 @@ test("the fleet's installs show each worker's state, and Install asks for every 
   expect(dialog).toHaveTextContent("Workers that turn it on later install it too.");
   await user.click(ask().getByRole("button", { name: "Install" }));
   await poll(taken, (t) => expect(t).toEqual([{ action: "fleet_install", args: { id: 4, plugin: "alert-log", source: "me/alert-log", commit: "c".repeat(40) }, fields: {} }]));
+  // A worker's own page refuses it, as the worker does.
+  await waitFor(() => expect(document.querySelector(".toast--error")).toHaveTextContent(/^Confirm it in the app paired with your coordinator\.$/));
 });
 
 test("this worker's wanted plugins wait for the owner or fail with Retry; switches say where they come from", async () => {

@@ -3,7 +3,8 @@
 // `the_apps_fixture_is_current` test): the fleet's installs ("For all your workers"),
 // what this worker's config turns on (Waiting for you, Failed with Retry), and
 // installed plugins whose switch says where its value comes from. Actions are
-// recorded and answered with a notice.
+// recorded and answered with a notice, but for the fleet's Install, which a
+// worker's own page refuses as the worker does.
 //   /plugins/on             list it in Settings (off by default, as other
 //                           specs count Settings' rows)
 //   /plugins-actions        the page actions taken, in order
@@ -34,6 +35,7 @@ export function pluginsPage(): J {
 
 export function pluginsAct(action: string, args: J, context: J): J {
   actions.push({ action, args, fields: context?.fields ?? {} });
+  if (action === "fleet_install") return { ok: false, message: "Confirm it in the app paired with your coordinator." };
   return { ok: true, notice: `Done: ${action}` };
 }
 

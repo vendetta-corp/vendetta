@@ -49,12 +49,21 @@ enum MockBackups {
 /// `src/plugins/install/page.rs` builds it (`MockPluginsPage`, written by its
 /// `the_apps_fixture_is_current`): the fleet's installs, this worker's waits and
 /// failures, and installed plugins' sources. Actions are recorded and answered with a
-/// notice. On with `MUX_PLUGINS`, or `testing`.
+/// notice, but for the fleet's Install, which a worker's own page refuses as the worker
+/// does. On with `MUX_PLUGINS`, or `testing`.
 enum MockPlugins {
     nonisolated(unsafe) static var testing = false
     static var on: Bool { testing || ProcessInfo.processInfo.environment["MUX_PLUGINS"] != nil }
-    /// The actions taken, in order.
-    nonisolated(unsafe) static var calls: [JSON] = []
+    /// The actions taken, in order: appended on the mock socket's thread and read by tests,
+    /// so only under `lock`.
+    static var calls: [JSON] {
+        get { lock.withLock { taken } }
+        set { lock.withLock { taken = newValue } }
+    }
+    nonisolated(unsafe) private static var taken: [JSON] = []
+    private static let lock = NSLock()
+    /// The worker's refusal of `fleet_install` anywhere but the coordinator's own app.
+    static let confirmThere = "Confirm it in the app paired with your coordinator."
 
     static let contribution: JSON = [
         "plugin": .string(MockProviders.core), "id": "plugins", "slot": "settings", "label": "Plugins",
@@ -71,7 +80,8 @@ enum MockPlugins {
 
     static func call(plugin: String, page: String?, on: JSON) -> Result<JSON, MockRefusal>? {
         guard plugin == MockProviders.core, page == "plugins" else { return nil }
-        calls.append(on)
+        lock.withLock { taken.append(on) }
+        if on["action"].string == "fleet_install" { return .failure(.init(message: confirmThere)) }
         return .success(["notice": .string("Done: \(on["action"].string ?? "")")])
     }
 }

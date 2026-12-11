@@ -15,17 +15,53 @@ scenario plugins "${1:-}"
 page=vendetta://page/vendetta/plugins
 open() { until_says Master; to "openurl $1"; }
 
+# The page's scroll offset in isim's dump of its scroll view.
+offset() { grep -o 'SUIScrollView.*text=offset [0-9]*' "$1" | head -1 | grep -o '[0-9]*$'; }
+# A drag that moved the page has stopped: past $from, and the same in two dumps running.
+settled() {
+  local now; now=$(offset "$1")
+  [ -n "$now" ] && [ "$now" -gt "$from" ] && [ "$now" = "$last" ] && return 0
+  last=$now; return 1
+}
+scroll() {
+  local views=$out/.$case_name.views
+  look "$views"; from=$(offset "$views"); last=
+  to "drag 200 700 200 250 1"; wait_for settled
+}
+# Where the view of id $2 draws in the dump $1, plus $3 and $4 points: a tap's "X Y".
+at() {
+  python3 - "$@" <<'EOF'
+import re, sys
+dump, want, dx, dy = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv[4])
+stack = []
+for line in open(dump):
+    m = re.match(r'( *)\S.*?\((-?[\d.]+) (-?[\d.]+); [\d.]+ x [\d.]+\)', line)
+    if not m:
+        continue
+    indent = len(m.group(1))
+    while stack and stack[-1][0] >= indent:
+        stack.pop()
+    x, y = (stack[-1][1], stack[-1][2]) if stack else (0, 0)
+    x, y = x + float(m.group(2)), y + float(m.group(3))
+    stack.append((indent, x, y))
+    if re.search(rf'id={re.escape(want)}( |$)', line):
+        print(f'{x + dx:.0f} {y + dy:.0f}')
+        break
+EOF
+}
+
 top() {
   open $page; until_says "For all your workers"
-  look top; to "shot $out/top.png; drag 200 700 200 250 1; wait 3; shot $out/middle.png"
-  look middle
-  to "drag 200 700 200 250 1; wait 3; shot $out/bottom.png"
-  look bottom
+  look top; to "shot $out/top.png"
+  scroll
+  look bottom; to "shot $out/bottom.png"
 }
 install() {
-  open $page; until_says "For all your workers"
-  # The first row's button takes the page's id in isim's dump, so it is tapped where it draws.
-  to "tap 57 321"
+  open $page; until_has "toggle-plugins-fleet:4-status"
+  # The fleet row's Install takes the page's id in isim's dump (a plugin page's first control
+  # does), so it is tapped where it draws: 37 right of and 52 below its row's status.
+  look install-row
+  to "tap $(at "$out/install-row.txt" toggle-plugins-fleet:4-status 37 52)"
   until_says "Install alert-log on"
   look install; to "shot $out/install.png"
 }
