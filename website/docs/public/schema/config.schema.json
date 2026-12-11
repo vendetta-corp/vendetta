@@ -537,6 +537,11 @@
             "description": "Manifest: it delivers alerts, so `vendetta notify test` fails while it is\nenabled and not running.",
             "type": "boolean"
           },
+          "draws_pictures": {
+            "default": false,
+            "description": "Manifest: it draws conversations' pictures (a role).",
+            "type": "boolean"
+          },
           "enabled": {
             "default": true,
             "description": "Run the plugin.",
@@ -2323,6 +2328,29 @@
               "default": null,
               "description": "Your Personal Hub vault's folder, an absolute path. Required.",
               "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "pictures": {
+          "additionalProperties": false,
+          "description": "Draws a picture for each conversation, which the apps show where you set none.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean"
             }
           },
           "type": "object"

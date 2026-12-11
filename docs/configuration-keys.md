@@ -78,6 +78,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes.
 | `[plugins.NAME]` | table |  | A `[plugins.NAME]` table: what the worker reads of it, and the manifest of a plugin Vendetta does not ship. The plugin's own keys are its settings. |
 | `[plugins.NAME] command` | list of string |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.NAME] delivers_alerts` | boolean | `false` | Manifest: it delivers alerts, so `vendetta notify test` fails while it is enabled and not running. |
+| `[plugins.NAME] draws_pictures` | boolean | `false` | Manifest: it draws conversations' pictures (a role). |
 | `[plugins.NAME] enabled` | boolean | `true` | Run the plugin. |
 | `[plugins.NAME] exposes` | boolean | `false` | Manifest: it exposes the worker's services on a network (a role). |
 | `[plugins.NAME] harness` | boolean | `false` | Manifest: it serves a harness. |
@@ -280,6 +281,9 @@ Every key the worker's `~/.config/vendetta/config.toml` takes.
 | `[plugins.personal-hub] executable` | string | `"personal-hub"` | The `personal-hub` program: a name on `PATH` or an absolute path. |
 | `[plugins.personal-hub] poll_seconds` | integer | `3` | How often the vault is checked for changes, in seconds, 1 to 3600. |
 | `[plugins.personal-hub] vault` | string |  | Your Personal Hub vault's folder, an absolute path. Required. |
+| `[plugins.pictures]` | table |  | Draws a picture for each conversation, which the apps show where you set none. |
+| `[plugins.pictures] command` | list of string |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
+| `[plugins.pictures] enabled` | boolean | `true` | Run the plugin. |
 | `[plugins.proton-pass]` | table |  | Your Proton Pass vaults as secrets, through `pass-cli` with a token of its own. |
 | `[plugins.proton-pass] command` | list of string |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.proton-pass] enabled` | boolean | `true` | Run the plugin. |

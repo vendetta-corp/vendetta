@@ -28,14 +28,16 @@ const PASS: Duration = Duration::from_secs(60);
 /// One call's longest wait.
 const CALL_TIME: Duration = Duration::from_secs(20);
 
-/// `[plugins.pictures]`: nothing of its own yet.
-#[derive(Default, Deserialize)]
+/// Draws a picture for each conversation, which the apps show where you set none.
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Settings {
     /// Read by the worker, which only supervises an enabled plugin.
     #[serde(rename = "enabled", default)]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command", default)]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
 }
 
@@ -141,4 +143,17 @@ fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "pictures",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 }

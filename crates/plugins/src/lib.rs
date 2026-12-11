@@ -463,9 +463,10 @@ pub struct Plugin {
     /// Manifest: it proxies git for sandboxes and instances (a role).
     #[serde(default)]
     proxies_git: bool,
-    /// Manifest: it serves the apps (a role).
+    /// Manifest: it draws conversations' pictures (a role).
     #[serde(default)]
     draws_pictures: bool,
+    /// Manifest: it serves the apps (a role).
     #[serde(default)]
     serves_apps: bool,
     /// Manifest: it reads its `keys` table again itself when it changes, so a change
