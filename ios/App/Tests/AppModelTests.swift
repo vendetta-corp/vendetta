@@ -1300,7 +1300,9 @@ final class AppModelTests: XCTestCase {
         model.press(try XCTUnwrap(card.actions.first { $0.text == "Cancel" }), on: menu)
         let went = await wait { model.state.find("t-question", id: held.id)?.receipt == .read }
         XCTAssertTrue(went)
-        XCTAssertEqual(model.state.messages["t-question"]?.last?.text, "Got it: **Also check evictions**")
+        // The agent's reply is a frame of its own after the receipt's.
+        let replied = await wait { model.state.messages["t-question"]?.last?.text == "Got it: **Also check evictions**" }
+        XCTAssertTrue(replied, "\(model.state.messages["t-question"]?.last?.text ?? "")")
         XCTAssertTrue(MockSocket.asked.held.isEmpty)
     }
 
