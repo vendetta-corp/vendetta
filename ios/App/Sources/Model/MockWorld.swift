@@ -175,7 +175,7 @@ extension MockSocket {
         let managers = Self.managers(of: id)
         if !managers.isEmpty { topic["managers"] = .array(managers.map(JSON.string)) }
         if interrupted.contains(id), topic["state"] == "running" { topic["state"] = "idle" }
-        topic["avatar"] = pictures[id]
+        topic["avatar"] = avatar(id)
         if running.contains(id) { topic["state"] = "running" }
         if topic["state"] == "running" { topic["tools"] = tools[id] }
         if topic["state"] != "exited" { topic["subagents"] = subagents[id] }
@@ -713,5 +713,86 @@ extension MockSocket {
         olderHeld["t-long"] = Array(all.dropLast(20))
     }
 }
+
+// MARK: Pictures Vendetta drew for the mock's chats
+
+/// The mock's drawn pictures, as the pictures plugin gives them: on with
+/// `MUX_PICTURES`, or `MockSocket.drawsPictures` in a test. Release lead is a
+/// manager with only a drawn picture (its row keeps the team glyph);
+/// Storefront lead a manager the owner gave an emoji; Training coach a chat
+/// with both, whose row shows the owner's.
+extension MockSocket {
+    nonisolated(unsafe) static var drawsPictures = ProcessInfo.processInfo.environment["MUX_PICTURES"] != nil
+
+    /// The chats with a drawn picture.
+    static let drawnChats: [String] = [
+        "t-running", "t-question", "t-docs", "t-approval", "t-thinking", "t-checklist", "t-notes", "t-audit",
+        "t-banner", "t-payments", "t-tax", "t-lead", "t-coach", "t-grocery",
+    ]
+
+    /// Pictures the owner set at the start, with drawn ones on.
+    static let ownerPictures: [String: JSON] = ["t-store": ["emoji": "🛍️"], "t-coach": ["emoji": "🏋️"]]
+
+    /// The PNG drawn for each chat, by blob ID, and each chat's blob ID.
+    nonisolated(unsafe) static var drawnData: [String: Data] = [:]
+    nonisolated(unsafe) static var drawnIds: [String: String] = [:]
+
+    /// The chat's avatar as the app plugin fills it: the owner's picture, else the drawn one.
+    static func avatar(_ id: String) -> JSON? {
+        if let picture = pictures[id] { return picture }
+        guard drawsPictures else { return nil }
+        if let owner = ownerPictures[id], !ownerRemoved.contains(id) { return owner }
+        guard drawnChats.contains(id) else { return nil }
+        return ["image": .string(drawnId(id)), "generated": true]
+    }
+
+    /// Chats whose starting owner picture the owner removed.
+    nonisolated(unsafe) static var ownerRemoved: Set<String> = []
+
+    static func drawnId(_ id: String) -> String {
+        if let known = drawnIds[id] { return known }
+        let data = drawnPicture(id)
+        let blob = "gen-" + SHA256Hex.of(data)
+        drawnData[blob] = data
+        drawnIds[id] = blob
+        return blob
+    }
+
+    /// A 256-pixel square PNG from the chat's ID alone: a ground and two shapes.
+    static func drawnPicture(_ id: String) -> Data {
+        var hash: UInt32 = 0x811c_9dc5
+        for byte in id.utf8 { hash = (hash ^ UInt32(byte)) &* 0x0100_0193 }
+        func next() -> CGFloat {
+            hash = hash &* 1_664_525 &+ 1_013_904_223
+            return CGFloat(hash >> 8) / CGFloat(1 << 24)
+        }
+        let hue = next()
+        let ground = UIColor(hue: hue, saturation: 0.45, brightness: 0.82, alpha: 1)
+        let first = UIColor(hue: (hue + 0.33).truncatingRemainder(dividingBy: 1), saturation: 0.55, brightness: 0.62, alpha: 1)
+        let second = UIColor(hue: (hue + 0.6).truncatingRemainder(dividingBy: 1), saturation: 0.35, brightness: 0.95, alpha: 1)
+        let side: CGFloat = 256
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).pngData { context in
+            let cg = context.cgContext
+            ground.setFill()
+            cg.fill(CGRect(x: 0, y: 0, width: side, height: side))
+            first.setFill()
+            let radius = side * (0.22 + next() * 0.14)
+            cg.fillEllipse(in: CGRect(
+                x: side * (0.2 + next() * 0.3) - radius, y: side * (0.2 + next() * 0.3) - radius,
+                width: radius * 2, height: radius * 2))
+            second.setFill()
+            cg.translateBy(x: side * (0.55 + next() * 0.2), y: side * (0.55 + next() * 0.2))
+            cg.rotate(by: next() * .pi)
+            let width = side * (0.3 + next() * 0.2)
+            cg.addPath(UIBezierPath(
+                roundedRect: CGRect(x: -width / 2, y: -width / 3, width: width, height: width * 2 / 3),
+                cornerRadius: side * 0.04).cgPath)
+            cg.fillPath()
+        }
+    }
+}
+
 
 #endif

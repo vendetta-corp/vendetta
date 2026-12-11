@@ -1170,6 +1170,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 push(["type": "blob", "blob": .string(blob), "mime": "image/jpeg", "data": .string(picture.base64EncodedString())])
                 return
             }
+            if let picture = Self.drawnData[blob] {
+                push(["type": "blob", "blob": .string(blob), "mime": "image/png", "data": .string(picture.base64EncodedString())])
+                return
+            }
             // The media chat's photos: smaller, each its own, so marks on them read.
             if blob.hasPrefix("m-img") {
                 push(["type": "blob", "blob": .string(blob), "mime": "image/png", "data": .string(Self.mediaPhoto(blob).base64EncodedString())])
@@ -1395,6 +1399,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     Self.pictures[topic] = ["image": .string(id)]
                 } else {
                     Self.pictures[topic] = nil
+                    Self.ownerRemoved.insert(topic)
                 }
                 value = [:]
                 renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }

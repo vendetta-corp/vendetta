@@ -1613,7 +1613,8 @@ struct ChatPictureSheet: View {
                     PhotosPicker(selection: $photo, matching: .images) {
                         Label("Choose Photo", systemImage: "photo")
                     }
-                    if info?.picture != nil {
+                    // A picture Vendetta drew shows until the owner sets one; only theirs goes.
+                    if info?.picture?.handSet == true {
                         Button(role: .destructive) { save() } label: { Label("Remove Picture", systemImage: "trash") }
                     }
                 }
@@ -2226,15 +2227,15 @@ struct TopicRow: View {
         }
     }
 
-    /// The chat's picture, the Master's crown, a manager's team glyph on its
-    /// own colour's tile, else its state alone.
+    /// The owner's picture, the Master's crown, a manager's team glyph on its
+    /// own colour's tile, the picture Vendetta drew, else its state alone.
     private func mark(size: CGFloat) -> some View {
-        let manager = topic.manager && topic.picture == nil && icon == nil
+        let manager = topic.showsTeamGlyph && icon == nil
         let color = manager ? model.managerColor(topic) : nil
         return RowMark(
             state: state,
             symbol: manager ? "person.2.fill" : icon.map { $0.replacingOccurrences(of: ".fill", with: "") },
-            picture: topic.picture, size: size,
+            picture: topic.rowPicture, size: size,
             dimmed: (topic.sandbox?.dimmed == true && !model.simple) || !topic.access.reachable || away != nil, bare: true,
             tint: color.map(Quiet.project), tile: color.map(Quiet.tile))
     }
