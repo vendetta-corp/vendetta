@@ -255,8 +255,7 @@ impl Worker {
             .status()
             .unwrap();
         assert!(started.success(), "{name}'s tmux server");
-        // Made once it runs, named now.
-        let launcher = path.join("agents/launch-fixture");
+        let launcher = crate::world::worker_agents::launcher(&instance, &path, false);
         let config = format!(
             "{}\n[harnesses.fixture]\ncommand = [{launcher:?}]\n",
             toml(&path)
@@ -269,7 +268,6 @@ impl Worker {
             Some(&tmux.0),
         )
         .unwrap();
-        worker.launcher(false);
         Self(worker, std::sync::OnceLock::new(), Some(tmux))
     }
 

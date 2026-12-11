@@ -6,11 +6,12 @@ Sharing changes also run `python3 tests/sharing.py`, which has the admin's owned
 people added by `vendetta people add` (`tests/people.py`) with an owned sandbox: shares, roles, the sender
 line, revocation, a link's raw caller, the sharer's worker going away, `sharing_set` on each target and
 its refusals, and the overview's shape against the shared fixture.
-Store and resolver changes also run `python3 tests/sharing_store.py` (an owned worker, a stand-in proxy
-report, a registry-only person: writes, refusals, agents' rights, the resolver per target, the proxy's
-targets, lock contention, a store written elsewhere) and `python3 tests/people_overview.py` (stand-in
-people on their link sockets and a stand-in Tailscale report: every field of a live, a fix, an offline,
-and a setting-up person, `outdated`, and `people_connect`).
+The store and resolver run in process: `world::sharing_store` (a scripted plugin's proxy report,
+a registry-only person: writes, refusals, agents' rights, the resolver per target, the proxy's
+targets, lock contention, a store written elsewhere) and `world::people_overview` (stand-in people
+on their link sockets and a stand-in Tailscale report: every field of a live, a fix, an offline,
+and a setting-up person, `outdated`, and `people_connect`); `tests/people_overview.py` runs
+nightly for the CLI.
 Chooser changes for sharing also run `python3 tests/tmux_sharing.py`, the chooser on an
 owned worker against a scripted sharer on its link socket: the received project's row, a
 viewer's and a collaborator's actions, sender labels, and an unreachable sharer.

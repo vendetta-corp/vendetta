@@ -58,18 +58,21 @@ fn the_master_runs_on_one_worker_and_moves_where_the_coordinator_names() {
         )
     };
     let (a, b) = thread::scope(|scope| {
-        let start = |name: &'static str| scope.spawn(move || Worker::with_tmux(name, None, config));
-        let (a, b) = (start("a"), start("b"));
+        // B's command mode, set by a scripted plugin as the apps' is.
+        let b = |dir: &std::path::Path| {
+            format!(
+                "{}[plugins.scripted]\ncommand = [{:?}]\n",
+                config(dir),
+                dir.join("agents/launch-plugin")
+            )
+        };
+        let (a, b) = (
+            scope.spawn(move || Worker::with_tmux("a", None, config)),
+            scope.spawn(move || Worker::with_tmux("b", None, b)),
+        );
         (a.join().unwrap(), b.join().unwrap())
     });
-    // B's command mode, set by a scripted plugin as the apps' is.
-    let launcher = b.0.launcher(false);
-    b.0.configure(&format!(
-        "{}[harnesses.fixture]\ncommand = [{launcher:?}]\n{}",
-        config(&b.0.dir),
-        b.0.scripted_plugin()
-    ))
-    .unwrap();
+
     let a_id = a.join(&coordinator, "a");
     let b_id = b.join(&coordinator, "b");
     for worker in [&a, &b] {
