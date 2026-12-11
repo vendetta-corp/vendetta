@@ -1041,6 +1041,11 @@ public protocol KitEndpointsProtocol: AnyObject, Sendable {
     func load(json: String)  -> Bool
     
     /**
+     * The worker the app is paired with, on a worker's pairing.
+     */
+    func pairedWorker()  -> String?
+    
+    /**
      * While direct, the coordinator's URL once it is due to be tried again.
      */
     func retryDue(nowMs: Int64)  -> String?
@@ -1048,9 +1053,19 @@ public protocol KitEndpointsProtocol: AnyObject, Sendable {
     func save()  -> String
     
     /**
+     * `self_worker` as `welcome` and `snapshot` carry it.
+     */
+    func serving(selfWorker: String?) 
+    
+    /**
      * Where to connect now.
      */
     func target(nowMs: Int64)  -> KitTarget
+    
+    /**
+     * The note in an out-of-reach chat's composer's place.
+     */
+    func unreachableNote(name: String)  -> String
     
     /**
      * Whether a chat on `worker` (its `worker` id) is out of reach.
@@ -1174,6 +1189,16 @@ open func load(json: String) -> Bool  {
 }
     
     /**
+     * The worker the app is paired with, on a worker's pairing.
+     */
+open func pairedWorker() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_paired_worker(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+    /**
      * While direct, the coordinator's URL once it is due to be tried again.
      */
 open func retryDue(nowMs: Int64) -> String?  {
@@ -1192,12 +1217,33 @@ open func save() -> String  {
 }
     
     /**
+     * `self_worker` as `welcome` and `snapshot` carry it.
+     */
+open func serving(selfWorker: String?)  {try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_serving(self.uniffiClonePointer(),
+        FfiConverterOptionString.lower(selfWorker),$0
+    )
+}
+}
+    
+    /**
      * Where to connect now.
      */
 open func target(nowMs: Int64) -> KitTarget  {
     return try!  FfiConverterTypeKitTarget_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_kitendpoints_target(self.uniffiClonePointer(),
         FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * The note in an out-of-reach chat's composer's place.
+     */
+open func unreachableNote(name: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_unreachable_note(self.uniffiClonePointer(),
+        FfiConverterString.lower(name),$0
     )
 })
 }
@@ -11897,6 +11943,38 @@ public func wordsTokens(count: Int64) -> String  {
 })
 }
 /**
+ * The icon to draw for a worker of `os` whose owner picked `icon`: a
+ * built-in icon's name (`worker_icons`) or one emoji.
+ */
+public func workerIcon(os: String, icon: String?) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_worker_icon(
+        FfiConverterString.lower(os),
+        FfiConverterOptionString.lower(icon),$0
+    )
+})
+}
+/**
+ * Whether the owner's pick is a built-in icon or one emoji, as the
+ * coordinator takes it.
+ */
+public func workerIconValid(icon: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_worker_icon_valid(
+        FfiConverterString.lower(icon),$0
+    )
+})
+}
+/**
+ * The built-in worker icons, in the order Settings offers them.
+ */
+public func workerIcons() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_worker_icons($0
+    )
+})
+}
+/**
  * The chat's note in the composer's place while its worker is out of reach:
  * `direct`, because the app is direct to another worker; else, because the
  * coordinator does not hear that worker.
@@ -12435,6 +12513,15 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_words_tokens() != 34967) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_worker_icon() != 14681) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_worker_icon_valid() != 30421) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_worker_icons() != 14315) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_worker_unreachable_note() != 37675) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -12525,13 +12612,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_kitendpoints_load() != 63196) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_paired_worker() != 46173) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_method_kitendpoints_retry_due() != 54812) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitendpoints_save() != 6358) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_serving() != 62953) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_method_kitendpoints_target() != 59976) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_unreachable_note() != 21011) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_kitendpoints_worker_unreachable() != 39002) {

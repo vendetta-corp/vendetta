@@ -12,6 +12,7 @@ pub mod live;
 pub mod names;
 pub mod schema;
 pub mod ui;
+pub mod workers;
 
 pub use frames::*;
 

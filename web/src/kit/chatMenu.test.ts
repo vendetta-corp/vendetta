@@ -52,13 +52,9 @@ describe("a chat's menu", () => {
     expect(chatMenu({ startable: true })).not.toContain("start");
   });
 
-  test("another worker's, out of reach while the app is direct, offers no terminal and no stop", () => {
-    const menu = chatMenu({ unreachable: true });
-    expect(menu).not.toContain("terminal");
-    expect(menu).not.toContain("stop");
-    expect(menu).not.toContain("restart");
-    expect(menu).toContain("delete");
-    expect(menu.at(-1)).not.toBe(RULE);
+  test("another worker's, out of reach, is read-only: pin, mute, read, and nothing that changes it", () => {
+    const menu = chatMenu({ unreachable: true, unread: true, interrupt: true });
+    expect(menu).toEqual(["pin", "mute", "read", RULE, "usage"]);
   });
 
   test("a shared chat's lists what a shared project gives, never the sharer's own actions", () => {

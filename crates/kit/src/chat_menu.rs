@@ -39,7 +39,7 @@ pub struct Options {
     pub working: bool,
     /// A new agent starts: it takes nothing yet and cannot be stopped.
     pub starting: bool,
-    /// Its worker is out of reach: no terminal to read, no agent to stop.
+    /// Its worker is out of reach: the chat is read-only, and nothing changes it.
     pub unreachable: bool,
 }
 
@@ -58,7 +58,9 @@ const SIMPLE: &[&str] = &[
     "open", "voice", "mute", "read", "rename", "start", "stop", "delete",
 ];
 const STARTING_HIDDEN: &[&str] = &["interrupt", "voice", "restart", "stop"];
-const UNREACHABLE_HIDDEN: &[&str] = &["terminal", "restart", "stop"];
+/// What a read-only chat's menu keeps (docs/app-protocol.md, "Workers"):
+/// reading it, and the owner's own pin, mute, and read marker.
+const UNREACHABLE_KEPT: &[&str] = &["open", "pin", "mute", "read", "usage"];
 
 /// Rules only between what is left, none first or last or twice.
 fn tidy(actions: Vec<&'static str>) -> Vec<&'static str> {
@@ -101,7 +103,7 @@ pub fn actions(options: &Options) -> Vec<&'static str> {
         actions.retain(|action| *action == RULE || !STARTING_HIDDEN.contains(action));
     }
     if options.unreachable {
-        actions.retain(|action| *action == RULE || !UNREACHABLE_HIDDEN.contains(action));
+        actions.retain(|action| *action == RULE || UNREACHABLE_KEPT.contains(action));
     }
     tidy(actions)
 }
@@ -323,11 +325,14 @@ mod tests {
         });
         assert!(!starting.iter().any(|a| STARTING_HIDDEN.contains(a)));
         assert_eq!(starting.first(), Some(&"pin"));
+        // A read-only chat: reading it, pin, mute, and nothing that changes it.
         let away = actions(&Options {
             unreachable: true,
+            unread: true,
+            interrupt: true,
             ..live()
         });
-        assert!(!away.iter().any(|a| UNREACHABLE_HIDDEN.contains(a)));
+        assert_eq!(away, ["pin", "mute", "read", RULE, "usage"]);
         // Never two rules together, nor one at either end.
         for list in [&shared, &simple, &starting, &away] {
             assert_ne!(list.first(), Some(&RULE));

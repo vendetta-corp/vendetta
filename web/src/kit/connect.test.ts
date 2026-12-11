@@ -38,6 +38,15 @@ describe("Endpoints", () => {
           case "unreachable":
             expect(endpoints.workerUnreachable((step as { worker?: string | null }).worker ?? undefined), what).toBe(expected);
             break;
+          case "serving":
+            endpoints.serving((step as { worker?: string | null }).worker ?? undefined);
+            break;
+          case "note":
+            expect(endpoints.unreachableNote((step as { name?: string }).name ?? ""), what).toBe(expected);
+            break;
+          case "coordinator":
+            expect(endpoints.hasWorkers(), what).toBe(expected);
+            break;
           case "direct":
             expect(endpoints.direct()?.name ?? null, what).toEqual(expected);
             break;

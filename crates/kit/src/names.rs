@@ -1,6 +1,7 @@
 //! Names people type: a project's sandbox name as the worker folds it, the
 //! names a person or sandbox can have, what a display name or a person's
-//! name on this host must be, a clone's name, and who a chat is shared with.
+//! name on this host must be, a clone's name, who a chat is shared with, and
+//! the icon a worker is drawn with.
 //! The sandbox and person rules are `vendetta_app_wire::names`, which the
 //! worker checks too.
 
@@ -84,4 +85,30 @@ pub fn shared_with(names: &[&str]) -> Option<String> {
         [a, b, c] => format!("Shared with {a}, {b}, and {c}"),
         [a, b, rest @ ..] => format!("Shared with {a}, {b}, and {} others", rest.len()),
     })
+}
+
+/// The icon to draw for a worker of `os` whose owner picked `icon`: a
+/// built-in icon's name (`worker_icons`) or one emoji.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = workerIcon))]
+pub fn worker_icon(os: &str, icon: Option<String>) -> String {
+    vendetta_app_wire::workers::worker_icon(os, icon.as_deref()).to_owned()
+}
+
+/// The built-in worker icons, in the order Settings offers them.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = workerIcons))]
+pub fn worker_icons() -> Vec<String> {
+    vendetta_app_wire::workers::WORKER_ICONS
+        .iter()
+        .map(|icon| (*icon).to_owned())
+        .collect()
+}
+
+/// Whether the owner's pick is a built-in icon or one emoji, as the
+/// coordinator takes it.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = workerIconValid))]
+pub fn worker_icon_valid(icon: &str) -> bool {
+    vendetta_app_wire::workers::worker_icon_valid(icon)
 }
