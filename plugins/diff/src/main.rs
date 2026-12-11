@@ -230,7 +230,9 @@ impl Plugin {
     /// Fetches a repo into its mirror and reads its open changes again.
     /// Whether any changed.
     fn refresh_repo(&mut self, common: &Path) -> Result<bool> {
-        self.mirror(common)?.fetch(common)?;
+        let mirror = self.mirror(common)?;
+        mirror.fetch(common)?;
+        mirror.maintain();
         self.cache.fetched();
         let now = now_ms();
         let ids: Vec<String> = self

@@ -16,6 +16,27 @@ use std::{
 
 /// No git call runs longer: below the main loop's heartbeat limit.
 const LIMIT: Duration = Duration::from_secs(60);
+/// How often a mirror drops loose objects nothing reaches and packs the rest.
+const MAINTAIN_EVERY: Duration = Duration::from_secs(60 * 60);
+/// The longest one maintenance step runs, in its own thread, off the main loop.
+const MAINTAIN_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// Maintenance, in order: loose objects nothing reaches, an hour old so none a
+/// fetch is still writing; then the loose rest and small packs rolled into
+/// fewer, one thread and bounded delta memory so it stays small.
+const MAINTAIN: [&[&str]; 2] = [
+    &["prune", "--expire=1.hour.ago"],
+    &[
+        "-c",
+        "pack.threads=1",
+        "-c",
+        "pack.windowMemory=64m",
+        "repack",
+        "-d",
+        "-l",
+        "-q",
+        "--geometric=2",
+    ],
+];
 /// The most any one git call's output is read.
 const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 
@@ -29,6 +50,10 @@ const SAFE: [&str; 6] = [
     "core.pager=cat",
 ];
 
+/// Git's cache of unpacked delta bases, from its 96 MiB: a merge check over a
+/// repo the size of Vendetta's peaks at 230 MB with it, 150 MB at this, as fast.
+const SMALL: [&str; 2] = ["-c", "core.deltaBaseCacheLimit=16m"];
+
 /// Runs git with `args`, feeding `input`; its stdout, or why it failed.
 /// `status` lets a caller read a plain yes/no exit.
 pub(crate) fn run(
@@ -36,7 +61,16 @@ pub(crate) fn run(
     args: &[&str],
     input: Option<&[u8]>,
 ) -> Result<(bool, Vec<u8>)> {
-    let mut command = command(dir, args);
+    run_with(command(dir, args), args, input, LIMIT)
+}
+
+/// Runs `command`, git with `args`, as [`run`] does, for at most `limit`.
+fn run_with(
+    mut command: Command,
+    args: &[&str],
+    input: Option<&[u8]>,
+    limit: Duration,
+) -> Result<(bool, Vec<u8>)> {
     command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -70,7 +104,7 @@ pub(crate) fn run(
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        if start.elapsed() > LIMIT {
+        if start.elapsed() > limit {
             let _ = child.kill();
             let _ = child.wait();
             bail!("git {} took too long", args.first().unwrap_or(&""));
@@ -100,6 +134,7 @@ fn command(dir: Option<&Path>, args: &[&str]) -> Command {
     }
     command
         .args(SAFE)
+        .args(SMALL)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -361,6 +396,11 @@ pub struct Mirror {
     pub dir: PathBuf,
     /// Patch ids by commit, which never change.
     patch_ids: HashMap<String, String>,
+    /// When maintenance last started, and its thread.
+    maintained: Option<Instant>,
+    pub(crate) maintaining: Option<thread::JoinHandle<()>>,
+    /// Scratch object stores made so far, each named by its number.
+    scratches: u64,
 }
 
 impl Mirror {
@@ -379,10 +419,44 @@ impl Mirror {
             // Pinned revisions are reachable; nothing else needs keeping.
             run(Some(&dir), &["config", "gc.auto", "0"], None)?;
         }
+        // A scratch store a crash left.
+        let _ = std::fs::remove_dir_all(dir.join("scratch"));
         Ok(Self {
             dir,
             patch_ids: HashMap::new(),
+            maintained: None,
+            maintaining: None,
+            scratches: 0,
         })
+    }
+
+    /// Starts maintenance in its own thread when none runs and the last
+    /// started an hour ago or more, or never.
+    pub fn maintain(&mut self) {
+        if self
+            .maintaining
+            .as_ref()
+            .is_some_and(|thread| !thread.is_finished())
+            || self
+                .maintained
+                .is_some_and(|at| at.elapsed() < MAINTAIN_EVERY)
+        {
+            return;
+        }
+        self.maintained = Some(Instant::now());
+        let dir = self.dir.clone();
+        self.maintaining = thread::Builder::new()
+            .name("mirror-maintain".into())
+            .spawn(move || {
+                for args in MAINTAIN {
+                    if let Err(error) =
+                        run_with(command(Some(&dir), args), args, None, MAINTAIN_LIMIT)
+                    {
+                        eprintln!("Maintaining {}: {error:#}", dir.display());
+                    }
+                }
+            })
+            .ok();
     }
 
     fn git(&self, args: &[&str]) -> Result<String> {
@@ -515,12 +589,21 @@ impl Mirror {
 
     /// Whether merging `tip` into `base` would change nothing: its content
     /// is in `base` already, however it got there.
-    pub fn content_in(&self, tip: &str, base: &str) -> Result<bool> {
-        let (ok, out) = run(
-            Some(&self.dir),
-            &["merge-tree", "--write-tree", "--no-messages", base, tip],
-            None,
-        )?;
+    /// The merge's objects go to a scratch store dropped after: kept in the
+    /// mirror, every check of every open change against each new base wrote
+    /// megabytes nothing ever read.
+    pub fn content_in(&mut self, tip: &str, base: &str) -> Result<bool> {
+        self.scratches += 1;
+        let scratch = self.dir.join("scratch").join(self.scratches.to_string());
+        std::fs::create_dir_all(&scratch)?;
+        let args = ["merge-tree", "--write-tree", "--no-messages", base, tip];
+        let mut merge = command(Some(&self.dir), &args);
+        merge
+            .env("GIT_OBJECT_DIRECTORY", &scratch)
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", self.dir.join("objects"));
+        let result = run_with(merge, &args, None, LIMIT);
+        let _ = std::fs::remove_dir_all(&scratch);
+        let (ok, out) = result?;
         if !ok {
             return Ok(false);
         }
