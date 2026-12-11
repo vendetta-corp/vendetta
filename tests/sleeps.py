@@ -27,7 +27,8 @@ LANGUAGE = {'.rs': 'rs', '.py': 'py', '.ts': 'ts', '.tsx': 'ts', '.js': 'ts', '.
 DEFINITION = re.compile(r'^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:fn|def|function)\s')
 LOOP = re.compile(r'^\s*(?:\}\s*)?(?:(?:\'\w+:\s*)?loop\b|while\b|for\b|do\s*\{|until\b)'
                   r'|=\s*(?:\'\w+:\s*)?loop\s*\{|\b(?:until|poll\w*|retry\w*|eventually|wait_for\w*|wait_until\w*)\s*\(')
-CHECKED = re.compile(r'^\s*(?:while|until)\b|\b(?:break|return)\b|\bif\b')
+# A loop that leaves when its check holds; an `if` alone may do anything.
+CHECKED = re.compile(r'\b(?:break|return)\b')
 
 
 def git(*args):
@@ -106,9 +107,10 @@ def indent(line):
 
 def polling(lines, index):
     """Whether the sleep at `lines[index]` is inside a loop that checks a condition each step,
-    found by indentation: the nearest enclosing loop before the enclosing function."""
+    found by indentation: the nearest enclosing loop before the enclosing function is a `while`
+    or `until`, or holds a `break` or `return`."""
     own = lines[index]
-    if re.match(r'\s*(?:while|until)\b', own) or (re.match(r'\s*for\b', own) and re.search(r'&&|\|\||' + CHECKED.pattern, own)):
+    if re.match(r'\s*(?:while|until)\b', own) or (re.match(r'\s*for\b', own) and CHECKED.search(own)):
         return True
     depth = indent(own)
     for k in range(index - 1, -1, -1):
@@ -209,13 +211,36 @@ def findings(path, text, added):
     return out
 
 
+def diff_path(name):
+    """The path a diff's `+++` header names: `b/x.py`, `b/a b.py<TAB>`, or quoted as C does,
+    `"b/caf\\303\\251.py"`; None for /dev/null."""
+    if name.startswith('"'):
+        raw, i = bytearray(), 1
+        escapes = {'n': 10, 't': 9, '"': 34, '\\': 92, 'a': 7, 'b': 8, 'f': 12, 'r': 13, 'v': 11}
+        while i < len(name) and name[i] != '"':
+            if name[i] == '\\' and i + 1 < len(name):
+                if name[i + 1] in '01234567':
+                    raw.append(int(name[i + 1:i + 4], 8))
+                    i += 4
+                    continue
+                raw.append(escapes.get(name[i + 1], ord(name[i + 1])))
+                i += 2
+                continue
+            raw += name[i].encode()
+            i += 1
+        name = raw.decode(errors='replace')
+    else:
+        name = name.rstrip('\t')  # git ends a name holding a space with a tab
+    return name[2:] if name.startswith('b/') else None
+
+
 def added_lines(base):
     """{path: added line numbers} from `base` to the working tree, untracked files whole."""
     added = {}
     path = None
     for line in git('diff', '-U0', '--no-color', '--no-ext-diff', base, '--').split('\n'):
         if line.startswith('+++ '):
-            path = line[6:] if line.startswith('+++ b/') else None
+            path = diff_path(line[4:])
         elif line.startswith('@@') and path:
             m = re.match(r'@@ -\S+ \+(\d+)(?:,(\d+))? @@', line)
             start, count = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
