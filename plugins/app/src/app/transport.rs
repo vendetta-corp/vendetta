@@ -487,6 +487,7 @@ impl Transport for App {
             wants_history: true,
             // Messages live in the hub's memory; the apps read history from transcripts.
             shows_from_memory: true,
+            away_from_worker: crate::app_server::coordinator::own_app(),
             ..Capabilities::default()
         }
     }

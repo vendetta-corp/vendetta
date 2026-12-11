@@ -59,7 +59,11 @@ pub struct Revision {
     pub tip: String,
     pub merge_base: String,
     pub base_tip: String,
+    /// Its newest commits, oldest first: at most [`KEPT`].
     pub commits: Vec<CommitRecord>,
+    /// How many commits it had, kept or not.
+    #[serde(default)]
+    pub count: u32,
     pub seen_ms: i64,
     #[serde(default)]
     pub add: u32,
@@ -67,6 +71,30 @@ pub struct Revision {
     pub del: u32,
     #[serde(default)]
     pub files: u32,
+}
+
+/// The commits the latest revision keeps a record of: a branch cut from
+/// long-gone history can hold thousands. Earlier revisions keep only their
+/// count; their commits read from the mirror.
+pub const KEPT: usize = if cfg!(test) { 4 } else { 100 };
+
+impl Revision {
+    pub fn commit_count(&self) -> u32 {
+        self.count
+            .max(u32::try_from(self.commits.len()).unwrap_or(u32::MAX))
+    }
+
+    /// Whether its records hold every one of its commits.
+    pub fn whole(&self) -> bool {
+        self.commit_count() as usize == self.commits.len()
+    }
+
+    /// Drops the records past the newest `keep`, counting them.
+    fn keep(&mut self, keep: usize) {
+        self.count = self.commit_count();
+        let extra = self.commits.len().saturating_sub(keep);
+        self.commits.drain(..extra);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,6 +203,14 @@ pub struct Pr {
 }
 
 impl Change {
+    /// The latest revision keeps its newest [`KEPT`] commits, earlier ones none.
+    fn keep(&mut self) {
+        let last = self.revisions.len().saturating_sub(1);
+        for (i, revision) in self.revisions.iter_mut().enumerate() {
+            revision.keep(if i == last { KEPT } else { 0 });
+        }
+    }
+
     pub fn latest(&self) -> Option<&Revision> {
         self.revisions.last()
     }
@@ -245,7 +281,9 @@ impl Change {
                 Some((from, _)) => from.clone(),
                 None => mirror.merge_base(&base_tip, &tip)?,
             };
-            let commits: Vec<Commit> = mirror.commits(&merge_base, &tip)?;
+            let mut commits: Vec<Commit> = mirror.commits(&merge_base, &tip)?;
+            let count = u32::try_from(commits.len()).unwrap_or(u32::MAX);
+            commits.drain(..commits.len().saturating_sub(KEPT));
             let ids =
                 mirror.patch_ids(&commits.iter().map(|c| c.sha.clone()).collect::<Vec<_>>())?;
             let n = self.latest().map_or(1, |latest| latest.n + 1);
@@ -266,11 +304,13 @@ impl Change {
                         time_ms: commit.time_ms,
                     })
                     .collect(),
+                count,
                 seen_ms: now,
                 add: stat.iter().map(|file| file.add).sum(),
                 del: stat.iter().map(|file| file.del).sum(),
                 files: u32::try_from(stat.len()).unwrap_or(u32::MAX),
             });
+            self.keep();
         }
         let pair = self
             .latest()
@@ -334,7 +374,7 @@ fn merged(
         return Ok(None);
     }
     if mirror.is_ancestor(&revision.tip, base_tip)? {
-        return Ok(Some(("ancestor", revision.commits.len() as u32)));
+        return Ok(Some(("ancestor", revision.commit_count())));
     }
     let landed: Vec<String> = mirror
         .commits(&revision.merge_base, base_tip)?
@@ -347,11 +387,11 @@ fn merged(
         .iter()
         .filter(|commit| !commit.patch_id.is_empty() && in_base.contains(&commit.patch_id))
         .count() as u32;
-    if found as usize == revision.commits.len() {
+    if found == revision.commit_count() {
         return Ok(Some(("rebased", found)));
     }
     if mirror.content_in(&revision.tip, base_tip)? {
-        return Ok(Some(("squashed", revision.commits.len() as u32)));
+        return Ok(Some(("squashed", revision.commit_count())));
     }
     Ok((found > 0).then_some(("partial", found)))
 }
@@ -365,8 +405,12 @@ pub struct Store {
 impl Store {
     pub fn load(path: &Path) -> Result<Self> {
         match std::fs::read(path) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)
-                .with_context(|| format!("Reading {}", path.display()))?),
+            Ok(bytes) => {
+                let mut store: Self = serde_json::from_slice(&bytes)
+                    .with_context(|| format!("Reading {}", path.display()))?;
+                store.changes.values_mut().for_each(Change::keep);
+                Ok(store)
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error.into()),
         }
@@ -491,6 +535,48 @@ mod tests {
             self.mirror.fetch(&self.change.repo.common).unwrap();
             self.change.refresh(&mut self.mirror, 1).unwrap()
         }
+    }
+
+    #[test]
+    fn a_store_keeps_the_latest_revisions_newest_commits_and_every_count_on_load() {
+        let f = fixture();
+        let mut change = f.change.clone();
+        let total = KEPT + 3;
+        change.revisions.push(Revision {
+            n: 1,
+            tip: "t".into(),
+            merge_base: "m".into(),
+            base_tip: "b".into(),
+            commits: (0..total)
+                .map(|i| CommitRecord {
+                    sha: format!("{i}"),
+                    patch_id: String::new(),
+                    subject: format!("Step {i}"),
+                    time_ms: 0,
+                })
+                .collect(),
+            count: 0,
+            seen_ms: 0,
+            add: 0,
+            del: 0,
+            files: 0,
+        });
+        let mut second = change.revisions[0].clone();
+        second.n = 2;
+        change.revisions.push(second);
+        let mut store = Store::default();
+        store.changes.insert(change.id.clone(), change);
+        let path = f._temp.path().join("changes.json");
+        store.save(&path).unwrap();
+        let loaded = Store::load(&path).unwrap();
+        let first = &loaded.changes["abcd1234"].revisions[0];
+        assert!(first.commits.is_empty());
+        assert_eq!(first.commit_count() as usize, total);
+        let revision = loaded.changes["abcd1234"].latest().unwrap();
+        assert_eq!(revision.commits.len(), KEPT);
+        assert_eq!(revision.commits[0].subject, "Step 3");
+        assert_eq!(revision.commit_count() as usize, total);
+        assert!(!revision.whole());
     }
 
     #[test]

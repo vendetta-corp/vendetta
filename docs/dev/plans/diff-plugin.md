@@ -39,6 +39,8 @@ after on the same kit elements.
   no messages.
 - **Kept forever.** Change records and pinned revisions are never pruned automatically;
   hourly, a mirror drops loose objects nothing reaches and packs the rest.
+  The latest revision records its newest 100 commits, earlier ones only their
+  count; the rest read from the mirror, and count as their change's.
   Deleting a conversation (auto-delete included) keeps its changes, listed under
   the agent's title as it was; the text of its comments goes with its transcript,
   their anchors stay. Agents close their own changes, managers their members';
@@ -84,7 +86,7 @@ Checked on every ref move of the base and each minute for open changes, in the m
 | How it landed | Detection |
 |---|---|
 | merge or fast-forward | the tip is an ancestor of the base (`merge-base --is-ancestor`) |
-| rebase, cherry-pick | every commit's `patch-id --stable` appears in `merge_base..base` (`git cherry`); some → `partial` |
+| rebase, cherry-pick | every commit's `patch-id --stable` appears in `merge_base..base` (`git cherry`); some → `partial`; never for a revision past its 100 recorded commits |
 | squash | `git merge-tree --write-tree base tip` yields the base's own tree: merging adds nothing (its objects go to a scratch store, dropped after) |
 | PR merged on the host | the PR lookup below says merged, whatever the refs say |
 

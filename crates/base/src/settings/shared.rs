@@ -212,13 +212,18 @@ pub fn keep_shareable(settings: &toml::Table) -> (toml::Table, Vec<String>) {
 
 /// A selector of `[[shared]]` and `[[placement]]`: a worker by name, OS, or
 /// tag; absent parts match any.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize, schemars::JsonSchema,
+)]
 #[serde(default, deny_unknown_fields)]
 pub struct On {
+    /// A worker's name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worker: Option<String>,
+    /// The worker's OS: `linux` or `macos`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub os: Option<crate::settings::placement::Os>,
+    /// One of the worker's tags (`[worker] tags`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
 }
@@ -243,13 +248,21 @@ impl On {
 
 /// One `[[shared]]` entry: whom it applies to, and its settings in
 /// config.toml's shape.
-#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<On>,
+    /// Settings in config.toml's shape.
     #[serde(default)]
+    #[schemars(schema_with = "settings_table")]
     pub settings: toml::Table,
+}
+
+fn settings_table(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "object"})
 }
 
 /// The shared layer `entries` give a worker named `name` on `os` tagged

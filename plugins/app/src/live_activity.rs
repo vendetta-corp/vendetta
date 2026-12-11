@@ -469,7 +469,11 @@ fn run(
     // Until when a status change skips its gap, after a notice went out.
     let mut prompt_until = 0;
     while !stop.load(Ordering::Acquire) {
-        thread::sleep(Duration::from_secs(1));
+        // Once a second; `VENDETTA_TEST_LIVE_TICK_MS` in a test.
+        thread::sleep(vendetta_chat_router::timer(
+            "LIVE_TICK",
+            Duration::from_secs(1),
+        ));
         let now = crate::app_devices::now_ms();
         if std::mem::take(&mut hub.lock().notice_sent) {
             prompt_until = now + PROMPT_MS;

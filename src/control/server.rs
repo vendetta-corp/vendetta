@@ -2808,9 +2808,11 @@ fn send_image(control: &mut Control, params: Value) -> Result<Value> {
         .iter()
         .map(|image| crate::control::methods::decode_image(&image.mime_type, &image.data))
         .collect::<Result<Vec<_>>>()?;
-    // A sandbox's agent takes the same validated batch through its sandbox.
+    // A sandbox's or another worker's agent takes the same validated batch
+    // through its sandbox or the coordinator.
     if control.sandbox_handles().get(&request.id).is_some()
         || control.peer_handles().get(&request.id).is_some()
+        || control.fleet_target(&request.id).is_some()
     {
         return control.call("send_image", serde_json::to_value(&request)?);
     }

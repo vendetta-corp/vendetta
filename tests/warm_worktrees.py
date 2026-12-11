@@ -8,6 +8,10 @@ theirs. A seed whose build lock is held is passed over. tests/fixtures/rustc-wra
 crates (incremental) with the checkout at the fixed path, the environment's real paths kept and the
 dep-info turned back to them, and hands everything else to sccache as it is. Builds nothing.
 
+Without bwrap (macOS) nothing is seeded, and tests/slot leaves no `.fixed-root` mark, as the wrapper
+compiles in place there; where the clone fails (no reflinks) the first build starts cold, nothing
+half copied left behind, unless VENDETTA_SEED_COPY=1 asks for a plain copy.
+
 Run: python3 tests/warm_worktrees.py
 """
 
@@ -55,16 +59,40 @@ def warm(checkout, marked=True):
         os.utime(checkout / name, ns=(OLD, OLD))
 
 
-def seed(checkout, *extra):
+# seed_target.py seeds only where bwrap is: a stand-in one on PATH, and a PATH without any.
+PATHS = {}
+
+
+def seed(checkout, *extra, path='bwrap', **more):
     done = subprocess.run([sys.executable, str(ROOT / 'tests/fixtures/seed_target.py'), str(checkout), *extra],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env={**os.environ, 'PATH': PATHS[path], **more})
     assert done.returncode == 0, done.stderr
     return done.stdout
+
+
+def paths(temp):
+    """PATHs for seed(): `bwrap` with a stand-in bwrap; `none` with none; `noclone` with none and a
+    cp that cannot clone, as on ext4."""
+    sys.path.insert(0, str(ROOT / 'tests'))
+    from portable_tools import stub_path
+    bare = stub_path(temp / 'bare')
+    stand_in = temp / 'stand-in'
+    stand_in.mkdir()
+    (stand_in / 'bwrap').write_text('#!/bin/sh\nexit 1\n')
+    (stand_in / 'bwrap').chmod(0o755)
+    noclone = temp / 'noclone'
+    noclone.mkdir()
+    (noclone / 'cp').write_text('#!/bin/sh\nfor a in "$@"; do case $a in --reflink*|-c) '
+                                'echo "cp: cannot clone" >&2; exit 1 ;; esac; done\n'
+                                f'exec {shutil.which("cp")} "$@"\n')
+    (noclone / 'cp').chmod(0o755)
+    PATHS.update(bwrap=f'{stand_in}:{bare}', none=bare, noclone=f'{noclone}:{stand_in}:{bare}')
 
 
 def main():
     with tempfile.TemporaryDirectory(prefix='warm-wt-') as temp:
         temp = Path(temp)
+        paths(temp)
         main = temp / 'main'
         (main / 'src').mkdir(parents=True)
         (main / 'src/a.rs').write_text('a\n')
@@ -108,6 +136,25 @@ def main():
         assert f'from {far}' in out, out
         assert (other / 'src/a.rs').stat().st_mtime_ns == OLD
         assert (other / 'src/b.rs').stat().st_mtime_ns != OLD
+
+        # Without bwrap nothing is seeded; a clone that fails leaves the checkout cold and clean;
+        # VENDETTA_SEED_COPY=1 copies.
+        cold = temp / 'cold'
+        git(main, 'worktree', 'add', '-q', '--detach', str(cold))
+        assert 'no bwrap' in seed(cold, path='none'), 'seeded without bwrap'
+        assert 'starts cold' in seed(cold, path='noclone')
+        assert sorted(path.name for path in (cold / 'target').iterdir()) == ['.seeding-lock'], \
+            list((cold / 'target').iterdir())
+        assert 'seeded' in seed(cold, path='noclone', VENDETTA_SEED_COPY='1')
+        assert (cold / 'target/debug/build').is_dir()
+
+        # tests/slot marks a target built at the fixed path only where bwrap is.
+        for path, marked in (('none', False), ('bwrap', True)):
+            done = subprocess.run([str(ROOT / 'tests/slot'), 'true'], cwd=cold, capture_output=True, text=True,
+                                  env={**os.environ, 'PATH': PATHS[path], 'VENDETTA_SLICE': '0', 'RUSTC_WRAPPER': 'true',
+                                       'VENDETTA_SLOT_LOCKS': str(temp / 'locks')}, timeout=60)
+            assert done.returncode == 0, done.stderr
+            assert (cold / 'target/debug/.fixed-root').exists() == marked, (path, marked)
 
         # The wrapper: our crates compile at the fixed path, everything else goes to sccache.
         if not shutil.which('bwrap'):

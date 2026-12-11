@@ -15,6 +15,20 @@ fn script(directory: &Path, body: &str, args: &[&str]) -> TokenSource {
     TokenSource::Command { command }
 }
 
+/// Runs `source`'s script once with `warm` as its first argument, which its
+/// body answers by exiting: a host that checks a new program before its
+/// first run (macOS) has done so before a test times the next.
+fn warm(source: &TokenSource) {
+    let TokenSource::Command { command } = source else {
+        unreachable!()
+    };
+    let ran = vendetta_instance::command(&command[0])
+        .arg("warm")
+        .status()
+        .unwrap();
+    assert!(ran.success());
+}
+
 #[test]
 fn rejects_ambiguous_and_unknown_sources() {
     for text in [
@@ -159,12 +173,12 @@ fn caller_deadline_rejects_buffered_token_and_reaps_helper() {
     let pid_file = directory.path().join("pid");
     let source = script(
         directory.path(),
-        "printf '%s' \"$$\" > \"$1\"\nprintf synthetic-token\nexec 1>&-\nexec sleep 30",
+        "[ \"$1\" = warm ] && exit 0\nprintf '%s' \"$$\" > \"$1\"\nprintf synthetic-token\nexec 1>&-\nexec sleep 30",
         &[pid_file.to_str().unwrap()],
     );
+    warm(&source);
     let started = Instant::now();
-    // Room for macOS to check a new script before it first runs.
-    let deadline = started + Duration::from_secs(2);
+    let deadline = started + Duration::from_secs(1);
     assert!(
         source
             .load_with_limits(&AtomicBool::new(false), deadline, 16 * 1024)
@@ -207,6 +221,10 @@ fn cancellation_and_deadline_kill_and_reap_owned_helpers() {
         "printf '%s' \"$$\" > \"$1\"\nexec sleep 30",
         &[pid_file.to_str().unwrap()],
     );
+    // The lookup's own timeout, short.
+    let instance = vendetta_instance::Instance::new("credentials");
+    instance.set_var("VENDETTA_TEST_CREDENTIAL_TIMEOUT_MS", "1000");
+    let _entered = instance.enter();
     let stop = AtomicBool::new(false);
     thread::scope(|scope| {
         let canceller = vendetta_instance::scoped(scope, || {
@@ -235,8 +253,8 @@ fn cancellation_and_deadline_kill_and_reap_owned_helpers() {
     );
     let started = Instant::now();
     assert!(source.load(&stop).is_err());
-    assert!(started.elapsed() >= CREDENTIAL_TIMEOUT);
-    assert!(started.elapsed() < CREDENTIAL_TIMEOUT + Duration::from_secs(3));
+    assert!(started.elapsed() >= credential_timeout());
+    assert!(started.elapsed() < credential_timeout() + Duration::from_secs(3));
     let pid = fs::read_to_string(&pid_file).unwrap();
     assert!(unsafe { libc::kill(pid.trim().parse().unwrap(), 0) } != 0);
     fs::remove_file(&pid_file).unwrap();
@@ -324,10 +342,11 @@ fn a_timed_out_helper_takes_the_programs_it_started_with_it() {
     // wrapper does, then stalls.
     let source = script(
         directory.path(),
-        "sleep 30 &\nprintf '%s' \"$!\" > \"$1\"\nexec sleep 30",
+        "[ \"$1\" = warm ] && exit 0\nsleep 30 &\nprintf '%s' \"$!\" > \"$1\"\nexec sleep 30",
         &[pid_file.to_str().unwrap()],
     );
-    let deadline = Instant::now() + Duration::from_secs(2);
+    warm(&source);
+    let deadline = Instant::now() + Duration::from_secs(1);
     assert!(
         source
             .load_with_limits(&AtomicBool::new(false), deadline, 4096)
@@ -360,10 +379,12 @@ fn a_timed_out_helper_takes_the_programs_it_started_with_it() {
 fn callers_of_one_command_share_its_single_load() {
     let directory = tempfile::tempdir().unwrap();
     let runs = directory.path().join("runs");
+    // Slow while the callers share it; at once for the last, alone.
+    let quick = directory.path().join("quick");
     let source = script(
         directory.path(),
-        "echo run >> \"$1\"\nsleep 1\nprintf synthetic-token",
-        &[runs.to_str().unwrap()],
+        "echo run >> \"$1\"\n[ -e \"$2\" ] || sleep 1\nprintf synthetic-token",
+        &[runs.to_str().unwrap(), quick.to_str().unwrap()],
     );
     let stop = AtomicBool::new(false);
     let tokens: Vec<_> = thread::scope(|scope| {
@@ -381,6 +402,7 @@ fn callers_of_one_command_share_its_single_load() {
     });
     assert!(tokens.iter().all(|token| token == "synthetic-token"));
     assert_eq!(fs::read_to_string(&runs).unwrap().lines().count(), 1);
+    fs::write(&quick, "").unwrap();
     // Once it landed, the next caller loads again.
     assert_eq!(
         source

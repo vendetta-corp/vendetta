@@ -13,6 +13,11 @@
 #                       gtk4-layer-shell 1.3 (from a release, also glibc 2.42: the release's
 #                       HUD is built on Fedora 43); `hud`, macOS or `layer-shell`.
 # `data PATH`           a data folder it brings.
+# `runs PROGRAM [MANAGER=PACKAGE ...]`
+#                       a program it runs, which install.sh installs through apt, pacman, dnf,
+#                       or brew (as PACKAGE for that MANAGER; PROGRAM when absent), and the
+#                       worker warns of at startup when it is missing (crates/protocol's
+#                       `programs`). ffmpeg must have its fd protocol (6.0 or newer).
 
 group core always The worker, the agent harnesses, and the plugins everything uses
 bin vendetta-harness-codex
@@ -28,13 +33,18 @@ bin vendetta-apps
 bin vendetta-resources
 bin vendetta-master-autostart -
 data marketplace/vendetta
+runs git
+runs curl
+runs tar
 
 group app on The iPhone and web apps
 bin vendetta-app
 data web
+runs ffmpeg dnf=ffmpeg-free
 
 group telegram on Telegram: a topic for each conversation
 bin vendetta-telegram
+runs ffmpeg dnf=ffmpeg-free
 
 group tui on The chooser in your terminal (vendetta tui)
 bin vendetta-tui
@@ -44,6 +54,7 @@ bin vendetta-dashboard
 
 group speech on Voice notes and reading replies aloud
 bin vendetta-speech
+runs ffmpeg dnf=ffmpeg-free
 
 group dictation on Dictation into the focused agent or window, with a hotkey
 needs speech
@@ -60,6 +71,7 @@ bin vendetta-hud-kitty
 
 group discord off Discord: a channel for each conversation
 bin vendetta-discord
+runs ffmpeg dnf=ffmpeg-free
 
 group hud off Cards over every window: Hyprland, or macOS with the Vendetta app
 bin vendetta-hud when=hud
