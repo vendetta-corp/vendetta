@@ -7,7 +7,7 @@ The seed is the warm checkout of this repository whose crates compiled at the fi
 differ least from CHECKOUT's, then the one that built the most. Files equal in both take the seed's
 modification times, so cargo finds the units built from them fresh, as in the seed; every other
 file keeps its newer time and rebuilds, as does a unit that built in a path of the seed's checkout
-(cargo tracks CARGO_MANIFEST_DIR and the like), its incremental cache still valid at the fixed path.
+(CARGO_MANIFEST_DIR), its incremental cache still valid at the fixed path.
 The copy holds the seed's cargo build lock, so it never catches a build half done; a seed a build
 holds is passed over for the next. Prints what it did; exits 0 when there is nothing to seed from."""
 import fcntl
@@ -51,8 +51,26 @@ def differing(seed, checkout):
     return between | dirty(seed) | dirty(checkout)
 
 
+FIXED = os.environ.get('VENDETTA_FIXED_ROOT') or \
+    str(Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'vendetta/checkout')
+
+
 def warm(path):
     return (path / 'target/debug/build').is_dir()
+
+
+def pathed(target, *roots):
+    """Units in TARGET that built in a path under one of ROOTS through the environment
+    (`env!("CARGO_MANIFEST_DIR")` in a test): cargo does not track that variable, so a copy of
+    such a unit would go on reading the seed's checkout."""
+    for depinfo in target.glob('build/*/*/out/*.d'):
+        try:
+            with open(depinfo, errors='surrogateescape') as file:
+                values = [line.partition('=')[2].strip() for line in file if line.startswith('# env-dep:')]
+        except OSError:
+            continue
+        if any(value == root or f'{root}/' in value for value in values for root in roots):
+            yield depinfo.parent.parent
 
 
 def candidates(checkout):
@@ -146,6 +164,10 @@ def main():
         partial.mkdir()
         entries = [str(entry) for entry in (seed / 'target/debug').iterdir() if entry.name not in STALE]
         subprocess.run(['cp', '-a', '--reflink=always', *entries, str(partial)], check=True)
+    # They rebuild; rustc's incremental cache, valid at the fixed path, keeps that quick.
+    dropped = set(pathed(partial, str(seed), FIXED))
+    for unit in dropped:
+        shutil.rmtree(unit)
     partial.rename(target)
     copied = time.monotonic() - started
     # Read after the copy: a file the seed changes since has a newer time, and only rebuilds.
@@ -162,7 +184,7 @@ def main():
     # git's index noted the old times: refresh it so `git status` stays quick.
     subprocess.run(['git', '-C', str(checkout), 'update-index', '-q', '--refresh'], capture_output=True)
     print(f'seeded {target} from {seed} in {copied:.1f} s; {same} files share its times, '
-          f'{len(names)} differ')
+          f'{len(names)} differ, {len(dropped)} units naming its checkout rebuild')
     return 0
 
 

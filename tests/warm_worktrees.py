@@ -2,7 +2,8 @@
 """A new worktree's target/debug is a reflink copy of a warm checkout's, valid at one fixed path.
 
 tests/fixtures/seed_target.py copies the closest warm target into a checkout that has none,
-leaving out cargo's old-layout folders; files equal in both take the seed's times, others keep
+leaving out cargo's old-layout folders and the units that built the seed's path in (cargo does not
+track CARGO_MANIFEST_DIR); files equal in both take the seed's times, others keep
 theirs. A seed whose build lock is held is passed over. tests/fixtures/rustc-wrapper compiles our
 crates (incremental) with the checkout at the fixed path, the environment's real paths kept and the
 dep-info turned back to them, and hands everything else to sccache as it is. Builds nothing.
@@ -38,8 +39,12 @@ def git(cwd, *args):
 
 def warm(checkout, marked=True):
     target = checkout / 'target/debug'
-    for unit in ('one', 'two'):
+    # A unit that built its checkout's path in rebuilds in the copy; a dependency's own does not.
+    for unit, value in (('one', f'{checkout}/crates/ours'), ('two', '/registry/dep'), ('three', None)):
         (target / 'build/ours' / unit / 'fingerprint').mkdir(parents=True)
+        (target / 'build/ours' / unit / 'out').mkdir()
+        if value:
+            (target / 'build/ours' / unit / 'out/x.d').write_text(f'x: src/a.rs\n\n# env-dep:CARGO_MANIFEST_DIR={value}\n')
     (target / 'deps').mkdir()
     (target / '.cargo-build-lock').write_text('')
     if marked:
@@ -84,7 +89,7 @@ def main():
         git(main, 'worktree', 'add', '-q', '--detach', str(new))
         out = seed(new)
         assert f'from {near}' in out, out
-        assert sorted(path.name for path in (new / 'target/debug/build').glob('*/*')) == ['one', 'two']
+        assert sorted(path.name for path in (new / 'target/debug/build').glob('*/*')) == ['three', 'two']
         assert not (new / 'target/debug/deps').exists()
         assert (new / 'src/a.rs').stat().st_mtime_ns == OLD
         assert 'exists: not seeding' in seed(new)
@@ -115,7 +120,7 @@ def main():
         sccache.write_text('#!/bin/sh\necho "sccache $*" > "$LOG"\n')
         sccache.chmod(0o755)
         out_dir = new / 'target/debug/build/ours/one/out'
-        out_dir.mkdir(parents=True)
+        out_dir.mkdir(parents=True, exist_ok=True)
         env = {**os.environ, 'VENDETTA_FIXED_ROOT': str(fixed), 'VENDETTA_SCCACHE': str(sccache), 'LOG': str(log),
                'CARGO_MANIFEST_DIR': str(new)}
         wrapper = str(new / 'tests/fixtures/rustc-wrapper')

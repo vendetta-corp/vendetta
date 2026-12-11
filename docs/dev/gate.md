@@ -109,14 +109,13 @@ gate builds and tests most of the workspace.
   build lock, about a second; one a build holds is passed over), and `tests/slot` seeds a
   checkout with no `target/debug` the same way before its first build. Files equal in both take
   the seed's times, so cargo finds what was built from them fresh.
-- Cargo's dev builds through `tests/slot` (check, clippy, build, test, nextest) run with the
-  checkout bound at one path, `~/.cache/vendetta/checkout`, in a bwrap mount namespace
-  (`tests/fixtures/fixed-root`): rustc's incremental caches and the `CARGO_MANIFEST_DIR` test
-  binaries read fixtures from hold absolute paths, which a copy would otherwise carry from the
-  seed. Installs, `cargo run`, and the itest, release and wasm profiles run bare: what they build
-  runs outside. Inside, `tests/fixtures/rustc-wrapper` compiles our crates (incremental, never in
-  sccache) itself and hands the shared sccache server dependencies at the checkout's real path,
-  which it can reach. A test binary built there and run by hand outside the namespace finds no
-  fixtures at that path. `VENDETTA_FIXED_ROOT=0` builds bare and seeds nothing.
-- A target built before the fixed path seeds too: its test units of our crates are left out and
-  rebuild; libraries and binaries keep nothing a path changes.
+- Our crates compile (`tests/fixtures/rustc-wrapper`, which `tests/slot` sets as cargo's
+  `RUSTC_WRAPPER`) with the checkout bound at one path, `~/.cache/vendetta/checkout`, in a bwrap
+  mount namespace of their own: rustc's incremental caches hold the absolute paths of the sources,
+  the target and the working folder, so a copy's would otherwise be thrown away. Only rustc's
+  arguments and working folder move: cargo, nextest and the tests run outside (in a user namespace
+  root's files read as `nobody`, which ownership checks refuse), and the environment keeps the
+  real paths, so `CARGO_MANIFEST_DIR` and `CARGO_BIN_EXE_*` name the real checkout. Cargo does
+  not track `CARGO_MANIFEST_DIR`: the copy leaves out every unit whose dep-info records a value
+  naming the seed's checkout (tests reading fixtures), and those rebuild, incrementally.
+  Dependencies go to sccache as before. `VENDETTA_FIXED_ROOT=0` compiles in place.
