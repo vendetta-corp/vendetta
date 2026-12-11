@@ -1394,9 +1394,12 @@ fn store(agents: &dyn Agents, paths: &Paths, before: &[Record], state: &mut Stat
     };
     if !changes.is_empty() {
         let committed = agents.commit(&changes)?;
+        // Each change heard at its version, a delete too, so an older word
+        // arriving after keeps it.
+        for change in &changes {
+            heard(state, &change.id, committed.version);
+        }
         for kept in committed.records {
-            // Heard at its version, so an older word arriving after keeps it.
-            heard(state, &kept.schedule.id, committed.version);
             if let Some(record) = state
                 .records
                 .iter_mut()
@@ -1422,7 +1425,9 @@ fn fires_here(me: Option<&str>, record: &Record) -> bool {
 
 /// The coordinator's records, `version`, taken into this worker's cache.
 /// A record whose claim the coordinator has not heard keeps this worker's
-/// runs. An older version than the cache holds changes nothing. The first
+/// runs; one this worker added, edited, deleted, or claimed and the
+/// coordinator heard past `version` stays as this worker has it. An older
+/// version than the cache holds changes nothing. The first
 /// time, this worker's own schedules are recorded with the coordinator
 /// first. Whether the cache changed.
 pub fn cache(agents: &dyn Agents, version: u64, records: Vec<Record>) -> Result<bool> {
@@ -1473,29 +1478,36 @@ fn cache_at(
     if version <= state.version {
         return Ok(false);
     }
-    let mut records = records;
-    for record in &mut records {
-        let heard_later = state
-            .heard
-            .get(&record.schedule.id)
-            .is_some_and(|at| *at > version);
-        if !heard_later && !state.unsynced.contains(&record.schedule.id) {
-            continue;
-        }
-        if let Some(local) = state
-            .records
-            .iter()
-            .find(|local| local.schedule.id == record.schedule.id)
-        {
-            // Heard later, the local copy is the coordinator's own from then,
-            // a committed edit included; an unsynced claim only adds its runs.
-            if heard_later {
-                *record = local.clone();
-            } else {
-                ran_as(record, local);
+    let heard_later = |id: &str| state.heard.get(id).is_some_and(|at| *at > version);
+    let local = |id: &str| state.records.iter().find(|local| local.schedule.id == id);
+    let mut records: Vec<Record> = records
+        .into_iter()
+        .filter_map(|mut record| {
+            let id = record.schedule.id.clone();
+            match (heard_later(&id), local(&id)) {
+                // Heard later, the local copy is the coordinator's own from
+                // then, a committed edit included; without one, it was
+                // deleted then.
+                (true, Some(local)) => Some(local.clone()),
+                (true, None) => None,
+                // An unsynced claim only adds its runs.
+                (false, Some(local)) if state.unsynced.contains(&id) => {
+                    ran_as(&mut record, local);
+                    Some(record)
+                }
+                (false, _) => Some(record),
             }
-        }
-    }
+        })
+        .collect();
+    // Added here and heard later: the older word does not have it yet.
+    let added: Vec<Record> = state
+        .records
+        .iter()
+        .filter(|local| heard_later(&local.schedule.id))
+        .filter(|local| !records.iter().any(|r| r.schedule.id == local.schedule.id))
+        .cloned()
+        .collect();
+    records.extend(added);
     state
         .unsynced
         .retain(|id| records.iter().any(|r| r.schedule.id == *id));
