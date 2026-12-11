@@ -31,6 +31,8 @@ struct Call {
 struct Registry {
     calls: HashMap<u64, Call>,
     next: u64,
+    /// The worker stops: no host takes a call any more.
+    closed: bool,
 }
 
 fn registry() -> &'static Mutex<Registry> {
@@ -43,6 +45,7 @@ fn registry() -> &'static Mutex<Registry> {
 /// Holds a call for the host: its number, and where its answer comes.
 pub fn begin(payload: Value) -> Result<(u64, Receiver<Result<Value, String>>)> {
     let mut registry = registry().lock().unwrap();
+    anyhow::ensure!(!registry.closed, "host_gone: this worker is stopping");
     anyhow::ensure!(
         registry.calls.len() < MAX,
         "host_busy: too many commands wait for the host"
@@ -61,6 +64,18 @@ pub fn begin(payload: Value) -> Result<(u64, Receiver<Result<Value, String>>)> {
     Ok((call, answer))
 }
 
+/// The worker stops: every waiting call fails now, and later ones at once,
+/// so no connection holds its stop for a host that will not answer.
+pub fn close() {
+    let mut registry = registry().lock().unwrap();
+    registry.closed = true;
+    for (_, call) in registry.calls.drain() {
+        let _ = call
+            .reply
+            .try_send(Err("host_gone: this worker is stopping".to_owned()));
+    }
+}
+
 /// What publishes an event to the worker's subscribers.
 type Publish = Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>;
 
@@ -69,9 +84,11 @@ vendetta_instance::instance_local! {
     static ANNOUNCE: OnceLock<Publish> = OnceLock::new();
 }
 
-/// How this worker announces the calls it holds; once per process.
+/// How this worker announces the calls it holds; once per process. A
+/// worker started again takes calls again.
 pub fn install(publish: Publish) {
     let _ = ANNOUNCE.set(publish);
+    registry().lock().unwrap().closed = false;
 }
 
 /// Holds a call, announces it, and waits `time` for the host's answer: for
@@ -149,6 +166,28 @@ pub fn wait_for(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_stopping_worker_fails_its_waiting_calls_at_once() {
+        // An instance of its own: no other test's calls are closed.
+        vendetta_instance::Instance::new("stopping").run(|| {
+            let (call, answer) = begin(json!({"plugin": "diff"})).unwrap();
+            let started = std::time::Instant::now();
+            close();
+            let error = wait(call, &answer).unwrap_err().to_string();
+            assert!(error.contains("stopping"), "{error}");
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "it waited out its time"
+            );
+            assert!(
+                begin(json!({})).is_err(),
+                "a stopping worker holds no new call"
+            );
+            install(Box::new(|_| {}));
+            assert!(begin(json!({})).is_ok(), "started again, it takes calls");
+        });
+    }
 
     #[test]
     fn a_call_is_taken_once_and_answered() {
