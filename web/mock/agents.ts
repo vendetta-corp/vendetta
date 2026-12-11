@@ -685,11 +685,12 @@ export function handleAgents(ws: any, frame: J) {
       const harness = String(args.provider ?? LAUNCH_OPTIONS.default_provider);
       const offeredBy = LAUNCH_OPTIONS.providers.find((p) => p.provider === harness);
       const rules = (LAUNCH_OPTIONS.placement as Record<string, Record<string, J>>)[String(args.place ?? "host")]?.[harness];
-      if (rules?.reason) return fail(`harness_denied: ${rules.reason}`);
+      const at = String(args.place ?? "host");
+      if (rules?.reason) return fail(`harness_denied: ${harness} may not run on ${at}: ${rules.reason}`);
       const sameAs = (a: J) => (b: J) => a.provider === b.provider && a.source === b.source;
       if (args.login !== undefined && !offeredBy?.logins.some(sameAs(args.login))) return fail(`${harness} runs on no ${args.login?.provider} login from ${args.login?.source}`);
       const deniedLogin = args.login && (rules?.logins ?? []).find(sameAs(args.login));
-      if (deniedLogin) return fail(`login_denied: ${deniedLogin.reason}`);
+      if (deniedLogin) return fail(`login_denied: ${deniedLogin.provider}'s ${deniedLogin.source === "own" ? "own" : "coordinator"} login may not be used on ${at}: ${deniedLogin.reason}`);
       const startLogin: J | undefined = args.login ?? rules?.default_login ?? offeredBy?.default_login;
       launches.push(structuredClone(args));
       // `group` names a received shared project's group: the agent starts there, at its sharer's.

@@ -308,12 +308,12 @@ test("a login the new place refuses gives way to the preselected one, and stays 
   await poll(launched, (l) => expect(l).toEqual([{ project_id: recordId("acme-art.shop"), provider: "omp", login: { provider: "claude", source: "own" }, prompt: "Check the cart" }]));
 });
 
-test("a start the place refuses says the server's reason, without its code", async () => {
+test("a start the place refuses says the server's message, only its code removed", async () => {
   await project("acme-art.shop");
   await mock("/fleet-places");
   const { store } = await import("../model/store");
   const outcome = await store.createAgent({ project_id: recordId("acme-art.shop"), place: "mac", provider: "claude", prompt: "Hi" });
-  expect(outcome).toMatchObject({ kind: "failed", message: "Claude stays off the Mac" });
-  await waitFor(() => expect(document.querySelector(".toast")).toHaveTextContent("Claude stays off the Mac"));
+  expect(outcome).toMatchObject({ kind: "failed", message: "claude may not run on mac: Claude stays off the Mac" });
+  await waitFor(() => expect(document.querySelector(".toast")).toHaveTextContent(/^claude may not run on mac: Claude stays off the Mac$/));
   expect(document.querySelector(".toast")).not.toHaveTextContent("harness_denied");
 });
