@@ -42,6 +42,8 @@ test("the chat picture dialog previews a drawn picture and offers no Remove; a h
   await again.click(picker.getByRole("button", { name: "🦊" }));
   await waitFor(() => expect(agentsSent("avatar").at(-1)).toMatchObject({ topic: "t2", emoji: "🦊" }));
   await waitFor(() => expect(mark("Fix the HUD resize").querySelector(".avatar__emoji")).toHaveTextContent("🦊"));
+  // The topic event can show the pick before its reply closes the dialog; More is reachable once it has.
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chat picture" })).toBeNull());
   expect(mark("Fix the HUD resize")).not.toHaveClass("manager-mark");
   await again.click(lead.getByRole("button", { name: "More" }));
   await again.click(await screen.findByRole("menuitem", { name: "Change picture…" }));
