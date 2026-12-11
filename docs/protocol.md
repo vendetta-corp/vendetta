@@ -2165,6 +2165,7 @@ checked its caller's rights first. `create_agent {place: "WORKER"}` (or
 `"WORKER/PLACE"`) starts the agent on that worker, its `cwd` that worker's own, the
 owner's only. The calls routed: `send_message`, `interrupt_agent`, `close_agent`,
 `close_idle_agent`, `read_agent*`, `answer_agent_question`, `answer_agent_approval`,
+`answer_agent_dialog`,
 `wait_for_agent`, `idle_agent_status`, `resume_agent`, `agent_info`, `agent_commands`,
 `rename_agent`, `agent_place`, `prepare_agent_messages`, and `screen`.
 

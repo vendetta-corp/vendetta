@@ -8,6 +8,7 @@
 
 mod coordinator;
 mod credentials;
+mod dialogs;
 mod fleet_places;
 mod fleet_projects;
 mod hosts;
