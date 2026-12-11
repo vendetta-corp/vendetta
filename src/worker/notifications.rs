@@ -840,6 +840,7 @@ fn reload(
         vendetta_projects::workflows::configure(&new.config.workflows);
     }
     vendetta_agents::agents::terminal::configure_plugins(&new.config.plugins);
+    vendetta_agents::agents::pictures::configure(&new.config.plugins);
     vendetta_people::claude_proxy::configure(&new.config.claude);
     if plan.launch {
         vendetta_agents::agents::terminal::configure(&new.config.launch);

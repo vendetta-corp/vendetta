@@ -4492,6 +4492,18 @@ impl Control {
         if CHANGES_AGENTS.contains(&name) {
             agents_launched();
         }
+        // Drawn pictures, on this worker's and its sandboxes' and people's entries alike.
+        let mut result = result;
+        if let Ok(listing) = &mut result {
+            let entries = match name {
+                "list_agents" => listing.get_mut("agents"),
+                "list_history" => listing.get_mut("entries"),
+                _ => None,
+            };
+            if let Some(Value::Array(entries)) = entries {
+                vendetta_agents::agents::pictures::mark(entries);
+            }
+        }
         result
     }
 

@@ -1,0 +1,409 @@
+//! Pictures drawn for conversations by the plugin that holds `draws_pictures`
+//! (docs/protocol.md, "Pictures"): each a PNG in `$STATE/pictures/`, named by
+//! its content (`gen-SHA256.png`), and `$STATE/pictures.json`, which
+//! conversation has which, at which style. Listings carry a conversation's
+//! `picture` only while an enabled plugin holds the role; a picture goes with
+//! its conversation's deletion.
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::PathBuf,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+/// A picture's most bytes.
+pub const MAX_BYTES: usize = 64 * 1024;
+/// A style name's most bytes.
+const STYLE: usize = 64;
+/// The most conversations the store holds pictures for.
+const LIMIT: usize = 16384;
+const INDEX: &str = "pictures.json";
+const FOLDER: &str = "pictures";
+const PREFIX: &str = "gen-";
+
+/// One conversation's picture.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Drawn {
+    pub id: String,
+    pub style: String,
+}
+
+type Index = BTreeMap<String, Drawn>;
+
+vendetta_instance::instance_local! {
+    /// An enabled plugin holds `draws_pictures`.
+    static DRAWING: AtomicBool = AtomicBool::new(false);
+}
+
+vendetta_instance::instance_local! {
+    /// The conversations [`targets`] last listed: a report names one of them.
+    static OFFERED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+}
+
+vendetta_instance::instance_local! {
+    /// The index, read once from the state folder it was read from.
+    static LOADED: Mutex<Option<(PathBuf, Index)>> = Mutex::new(None);
+}
+
+/// Set at startup, and again when the worker reloads its config.
+pub fn configure(plugins: &vendetta_plugins::Plugins) {
+    let drawing = vendetta_plugins::enabled_plugins(plugins)
+        .any(|(name, plugin)| plugin.manifest(name).draws_pictures);
+    DRAWING.store(drawing, Ordering::Relaxed);
+}
+
+/// Whether an enabled plugin draws pictures, so listings carry them.
+pub fn drawing() -> bool {
+    DRAWING.load(Ordering::Relaxed)
+}
+
+/// Sets it directly: tests' stand-in for [`configure`].
+pub fn set_drawing(drawing: bool) {
+    DRAWING.store(drawing, Ordering::Relaxed);
+}
+
+fn root() -> PathBuf {
+    vendetta_protocol::state_directory()
+}
+
+/// Runs `with` on the index, read first when this state folder's is not.
+fn with_index<T>(with: impl FnOnce(&PathBuf, &mut Index) -> Result<T>) -> Result<T> {
+    let root = root();
+    let mut loaded = LOADED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if loaded.as_ref().is_none_or(|(at, _)| *at != root) {
+        let index: Index =
+            vendetta_protocol::load_json(&root.join(INDEX), 4 * 1024 * 1024).unwrap_or_default();
+        *loaded = Some((root.clone(), index));
+    }
+    let (_, index) = loaded.as_mut().expect("loaded");
+    with(&root, index)
+}
+
+fn save(root: &std::path::Path, index: &Index) -> Result<()> {
+    vendetta_protocol::write_private(&root.join(INDEX), &serde_json::to_vec(index)?)
+}
+
+/// Whether `id` names a drawn picture: `gen-` and 64 lowercase hex digits.
+pub fn valid_id(id: &str) -> bool {
+    id.strip_prefix(PREFIX).is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
+}
+
+/// Whether `style` names a style: 1 to 64 of `a-z`, `0-9`, `-`, `.`.
+pub fn valid_style(style: &str) -> bool {
+    !style.is_empty()
+        && style.len() <= STYLE
+        && style
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-.".contains(&byte))
+}
+
+/// Checks `png` is a square PNG of at most [`MAX_BYTES`].
+fn check_png(png: &[u8]) -> Result<()> {
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    ensure!(
+        png.len() <= MAX_BYTES,
+        "a picture is at most {MAX_BYTES} bytes"
+    );
+    ensure!(
+        png.len() >= 33 && png.starts_with(SIGNATURE) && &png[12..16] == b"IHDR",
+        "a picture is a PNG"
+    );
+    let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().expect("4 bytes"));
+    let (width, height) = (side(16), side(20));
+    ensure!(
+        width > 0 && width == height && width <= 1024,
+        "a picture is a square PNG of at most 1024 pixels a side"
+    );
+    Ok(())
+}
+
+/// The conversations of `listed` (`list_agents` agents and `list_history`
+/// entries, with `conversation_key`, `project_id` or `project`, and
+/// `master`) without a picture at `style`, each with its project and its
+/// place among the project's conversations: those drawn at `style` first,
+/// then these in key order. The Master's, and another worker's or person's,
+/// are never targets.
+pub fn targets(style: &str, listed: &[&Value]) -> Result<Vec<Target>> {
+    ensure!(
+        valid_style(style),
+        "a style is 1 to {STYLE} of a-z, 0-9, - and ."
+    );
+    let mut projects: BTreeMap<String, String> = BTreeMap::new();
+    for entry in listed {
+        let Some(key) = entry["conversation_key"]
+            .as_str()
+            .filter(|key| !key.is_empty())
+        else {
+            continue;
+        };
+        if entry["master"] == true || !entry["worker"].is_null() || !entry["shared"].is_null() {
+            continue;
+        }
+        let project = [&entry["project_id"], &entry["project"]]
+            .into_iter()
+            .filter_map(Value::as_str)
+            .find(|project| !project.is_empty())
+            .unwrap_or_default();
+        projects
+            .entry(key.to_owned())
+            .or_insert_with(|| project.to_owned());
+    }
+    with_index(|_, index| {
+        let mut drawn: HashMap<&str, u32> = HashMap::new();
+        for (key, project) in &projects {
+            if index.get(key).is_some_and(|picture| picture.style == style) {
+                *drawn.entry(project).or_default() += 1;
+            }
+        }
+        let mut targets = Vec::new();
+        for (key, project) in &projects {
+            if index.get(key).is_some_and(|picture| picture.style == style) {
+                continue;
+            }
+            let place = drawn.entry(project).or_default();
+            targets.push(Target {
+                conversation_key: key.clone(),
+                project: project.clone(),
+                index: *place,
+            });
+            *place += 1;
+        }
+        *OFFERED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = targets
+            .iter()
+            .map(|target| target.conversation_key.clone())
+            .collect();
+        Ok(targets)
+    })
+}
+
+/// A conversation the plugin draws a picture for.
+pub use vendetta_protocol::rpc::ui::PictureTarget as Target;
+
+/// Keeps `png` as `key`'s picture at `style`, replacing any other: its ID,
+/// and whether the conversation's picture changed. `key` is one the last
+/// [`targets`] listed.
+pub fn report(key: &str, style: &str, png: &[u8]) -> Result<(String, bool)> {
+    ensure!(
+        OFFERED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains(key),
+        "picture_targets did not list {key}"
+    );
+    ensure!(
+        valid_style(style),
+        "a style is 1 to {STYLE} of a-z, 0-9, - and ."
+    );
+    check_png(png)?;
+    let id = format!("{PREFIX}{:x}", Sha256::digest(png));
+    with_index(|root, index| {
+        let drawn = Drawn {
+            id: id.clone(),
+            style: style.to_owned(),
+        };
+        if index.get(key) == Some(&drawn) {
+            return Ok((id.clone(), false));
+        }
+        ensure!(
+            index.contains_key(key) || index.len() < LIMIT,
+            "too many pictures"
+        );
+        let folder = root.join(FOLDER);
+        let file = folder.join(format!("{id}.png"));
+        if !file.exists() {
+            vendetta_protocol::write_private(&file, png)?;
+        }
+        let previous = index.insert(key.to_owned(), drawn);
+        if let Err(error) = save(root, index) {
+            match previous {
+                Some(previous) => index.insert(key.to_owned(), previous),
+                None => index.remove(key),
+            };
+            return Err(error);
+        }
+        let changed = previous.as_ref().is_none_or(|before| before.id != id);
+        if let Some(before) = previous {
+            remove_unused(root, index, &before.id);
+        }
+        Ok((id.clone(), changed))
+    })
+}
+
+/// Removes picture `id`'s file once no conversation has it.
+fn remove_unused(root: &std::path::Path, index: &Index, id: &str) {
+    if !index.values().any(|picture| picture.id == id) {
+        let _ = std::fs::remove_file(root.join(FOLDER).join(format!("{id}.png")));
+    }
+}
+
+/// Picture `id`'s bytes.
+pub fn read(id: &str) -> Result<Vec<u8>> {
+    if !valid_id(id) {
+        bail!("not_found: no picture {id}");
+    }
+    let path = root().join(FOLDER).join(format!("{id}.png"));
+    let bytes = std::fs::read(&path).with_context(|| format!("not_found: no picture {id}"))?;
+    ensure!(bytes.len() <= MAX_BYTES, "not_found: no picture {id}");
+    Ok(bytes)
+}
+
+/// Forgets the pictures of deleted conversations `gone`, and their files
+/// once no other conversation has them; whether any went.
+pub fn forget(gone: &[String]) -> bool {
+    let mut offered = OFFERED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    offered.retain(|key| !gone.contains(key));
+    drop(offered);
+    with_index(|root, index| {
+        let removed: Vec<Drawn> = gone.iter().filter_map(|key| index.remove(key)).collect();
+        if removed.is_empty() {
+            return Ok(false);
+        }
+        save(root, index)?;
+        for picture in removed {
+            remove_unused(root, index, &picture.id);
+        }
+        Ok(true)
+    })
+    .unwrap_or_else(|error| {
+        eprintln!("Pictures: deleted conversations' pictures were not forgotten: {error:#}");
+        false
+    })
+}
+
+/// Adds `picture` to each listed conversation that has one, while an
+/// enabled plugin draws them.
+pub fn mark(entries: &mut [Value]) {
+    if !drawing() {
+        return;
+    }
+    let _ = with_index(|_, index| {
+        if index.is_empty() {
+            return Ok(());
+        }
+        for entry in entries.iter_mut() {
+            let picture = entry["conversation_key"]
+                .as_str()
+                .and_then(|key| index.get(key));
+            if let (Some(picture), Some(object)) = (picture, entry.as_object_mut()) {
+                object.insert("picture".into(), Value::String(picture.id.clone()));
+            }
+        }
+        Ok(())
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn png(side: u32, salt: u8) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        bytes.extend(side.to_be_bytes());
+        bytes.extend(side.to_be_bytes());
+        bytes.extend([8, 6, 0, 0, 0, salt]);
+        bytes
+    }
+
+    /// Runs `test` as a worker of its own, on a state folder of its own.
+    fn isolated(test: impl FnOnce()) {
+        let dir = tempfile::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new("pictures");
+        instance.set_var("XDG_STATE_HOME", dir.path());
+        instance.run(test);
+    }
+
+    #[test]
+    fn a_picture_is_kept_by_content_listed_and_goes_with_its_conversation() {
+        isolated(a_picture_is_kept);
+    }
+
+    fn a_picture_is_kept() {
+        set_drawing(true);
+        let listed = [
+            json!({"conversation_key": "a", "project_id": "p"}),
+            json!({"conversation_key": "b", "project_id": "p"}),
+            json!({"conversation_key": "c", "project": "q"}),
+            json!({"conversation_key": "m", "project_id": "p", "master": true}),
+            json!({"conversation_key": "w", "project_id": "p", "worker": {"name": "x"}}),
+        ];
+        let refs: Vec<&Value> = listed.iter().collect();
+        let all = targets("v1", &refs).unwrap();
+        let shown: Vec<(&str, &str, u32)> = all
+            .iter()
+            .map(|t| (t.conversation_key.as_str(), t.project.as_str(), t.index))
+            .collect();
+        assert_eq!(shown, [("a", "p", 0), ("b", "p", 1), ("c", "q", 0)]);
+
+        let (id, changed) = report("a", "v1", &png(256, 1)).unwrap();
+        assert!(changed && valid_id(&id), "{id}");
+        assert_eq!(
+            report("a", "v1", &png(256, 1)).unwrap(),
+            (id.clone(), false)
+        );
+        // Another conversation with the same bytes shares the file.
+        assert_eq!(report("b", "v1", &png(256, 1)).unwrap().0, id);
+        assert_eq!(read(&id).unwrap(), png(256, 1));
+        let left = targets("v1", &refs).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!((left[0].conversation_key.as_str(), left[0].index), ("c", 0));
+        // A new style draws every one again, past those drawn at it.
+        assert_eq!(targets("v2", &refs).unwrap().len(), 3);
+        targets("v1", &refs).unwrap();
+
+        let mut entries = listed.to_vec();
+        mark(&mut entries);
+        assert_eq!(entries[0]["picture"], id.as_str());
+        assert!(entries[2].get("picture").is_none());
+        set_drawing(false);
+        let mut hidden = listed.to_vec();
+        mark(&mut hidden);
+        assert!(hidden[0].get("picture").is_none());
+
+        assert!(forget(&["a".into()]));
+        assert_eq!(read(&id).unwrap(), png(256, 1), "b still has it");
+        assert!(forget(&["b".into()]));
+        assert!(read(&id).is_err());
+        assert!(!forget(&["b".into()]));
+    }
+
+    #[test]
+    fn only_a_small_square_png_is_a_picture() {
+        isolated(only_a_small_square_png);
+    }
+
+    fn only_a_small_square_png() {
+        let listed = json!({"conversation_key": "a"});
+        targets("v1", &[&listed]).unwrap();
+        assert!(report("unlisted", "v1", &png(256, 0)).is_err());
+        assert!(report("a", "v1", &png(256, 0)[..20]).is_err());
+        assert!(report("a", "v1", b"GIF89a not a png at all, long enough").is_err());
+        let mut wide = png(256, 0);
+        wide[19] = 1;
+        assert!(report("a", "v1", &wide).is_err());
+        let mut big = png(256, 0);
+        big.resize(MAX_BYTES + 1, 0);
+        assert!(report("a", "v1", &big).is_err());
+        assert!(report("a", "", &png(256, 0)).is_err());
+        assert!(report("a", "Bad Style", &png(256, 0)).is_err());
+        assert!(read("gen-../../etc/passwd").is_err());
+        assert!(read(&format!("gen-{}", "0".repeat(64))).is_err());
+    }
+}

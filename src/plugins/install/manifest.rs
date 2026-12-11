@@ -11,7 +11,7 @@ pub const FILE: &str = "vendetta-plugin.toml";
 const MAX: u64 = 64 * 1024;
 
 /// The roles a published plugin may take (docs/plugins.md, "Roles").
-pub const ROLES: [(&str, &str); 5] = [
+pub const ROLES: [(&str, &str); 6] = [
     ("exposes", "exposes your app and people beyond this host"),
     ("proxies", "lends your Claude login to sandboxes and people"),
     (
@@ -20,6 +20,7 @@ pub const ROLES: [(&str, &str); 5] = [
     ),
     ("shares_tools", "shares your skills and MCP servers"),
     ("serves_apps", "serves the apps in place of Vendetta's"),
+    ("draws_pictures", "draws your conversations' pictures"),
 ];
 /// The apps' slots it may add to (docs/dev/plugin-ui.md, "Slots").
 const SLOTS: [&str; 6] = [
@@ -31,7 +32,7 @@ const SLOTS: [&str; 6] = [
     "people",
 ];
 /// Table keys the core reads: a manifest's `config` never sets them.
-const RESERVED: [&str; 14] = [
+const RESERVED: [&str; 15] = [
     "command",
     "enabled",
     "host_only",
@@ -40,6 +41,7 @@ const RESERVED: [&str; 14] = [
     "proxies",
     "shares_tools",
     "proxies_git",
+    "draws_pictures",
     "serves_apps",
     "approves_secrets",
     "live_keys",
