@@ -54,8 +54,14 @@ fn mark_shared(
     use vendetta_base::settings::shared::{Sharing, partly_shared};
     if !path.is_empty() {
         let parts: Vec<&str> = path.iter().map(String::as_str).collect();
+        // A map whose every entry is shared is shared whole.
+        let map = node
+            .get("additionalProperties")
+            .is_some_and(serde_json::Value::is_object)
+            && registry.sharing(&[parts.as_slice(), &["*"]].concat()) == Sharing::Shared;
         let shared = match registry.sharing(&parts) {
             Sharing::Shared => "yes",
+            Sharing::HostOnly if map => "yes",
             Sharing::Enforced => "enforced",
             Sharing::HostOnly if partly_shared(&parts) || registry.shared_below(&parts) => "some",
             Sharing::HostOnly => "",

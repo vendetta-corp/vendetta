@@ -2996,12 +2996,13 @@
             },
             "keys": {
               "additionalProperties": {
-                "type": "string"
+                "type": "string",
+                "x-shared": "yes"
               },
               "default": {},
               "description": "Each action's key, by the action's name, such as\n`\"dictation:toggle\" = \"super+d\"`.",
               "type": "object",
-              "x-shared": "some"
+              "x-shared": "yes"
             },
             "platform": {
               "anyOf": [

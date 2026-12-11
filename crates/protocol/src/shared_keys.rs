@@ -363,7 +363,11 @@ impl Registry {
         }
         match path {
             ["plugins", name, key @ ..] if !key.is_empty() => {
-                if undeclarable(&key.join(".")).is_some() {
+                // A shipped plugin's map leaf takes any name (`keys."dictation:toggle"`),
+                // but never a core key or a never-list word.
+                if PLUGIN_CORE_KEYS.contains(&key[0])
+                    || key.iter().any(|part| never_shared(part).is_some())
+                {
                     return Sharing::HostOnly;
                 }
                 if self.shipped(name).is_some() {
@@ -371,6 +375,9 @@ impl Registry {
                         Some(_) => Sharing::Shared,
                         None => Sharing::HostOnly,
                     };
+                }
+                if undeclarable(&key.join(".")).is_some() {
+                    return Sharing::HostOnly;
                 }
                 let declared = match self.reader {
                     Reader::Coordinator => return Sharing::Shared,
@@ -737,6 +744,7 @@ mod tests {
                 ("plugins.notes.sync.size", 12.into()),
                 ("plugins.notes.sync.size", 12.5.into()),
                 ("plugins.notes.keys.chooser", "alt+s".into()),
+                ("plugins.notes.keys.dictation:toggle", "super+d".into()),
             ] {
                 assert_eq!(
                     registry.refusal(&path(key), &value),

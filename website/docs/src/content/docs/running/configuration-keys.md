@@ -349,7 +349,7 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.shortcuts] enabled` | boolean | `true` | yes | Run the plugin. |
 | `[plugins.shortcuts] platform` | `"auto"`, `"hyprland"`, `"macos"` | `"auto"` |  | The desktop that holds the keys: `hyprland` or `macos`; `auto` picks this system's. |
 | `[plugins.shortcuts] source` | string |  | yes | Where it is installed from where it is enabled and missing: `"shipped"` (built with Vendetta, the default for Vendetta's own), `"index"` (the plugin index's entry of its name, the default for any other), or a repository as `vendetta plugin install` takes it. |
-| `[plugins.shortcuts.keys.NAME]` | string |  | some | Each action's key, by the action's name, such as `"dictation:toggle" = "super+d"`. |
+| `[plugins.shortcuts.keys.NAME]` | string |  | yes | Each action's key, by the action's name, such as `"dictation:toggle" = "super+d"`. |
 | `[plugins.speech]` | table |  | some | Transcription of voice notes and dictation, and the voice that reads replies aloud, for the other plugins. |
 | `[plugins.speech] command` | list of string |  |  | The argv that starts the plugin; Vendetta's own plugins default to their program beside `vendetta`. |
 | `[plugins.speech] enabled` | boolean | `true` | yes | Run the plugin. |
