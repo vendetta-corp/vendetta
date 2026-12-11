@@ -899,7 +899,6 @@ pub(crate) fn agent_main() {
         while std::time::Instant::now() < deadline
             && !std::fs::read_to_string(&store).is_ok_and(|text| text.contains(&mine))
         {
-            // sleep-ok: polls the store each step (the loop's condition spans lines).
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         std::process::exit(1);
@@ -1045,6 +1044,7 @@ fn answer_calls(dir: &Path, pid: u32) {
                 std::fs::write(&partial, written.to_string()).unwrap();
                 std::fs::rename(partial, &answer).unwrap();
             }
+            // sleep-ok: a stand-in's serving loop, which looks for a request each step.
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     });
@@ -1116,6 +1116,7 @@ fn plugin_main(dir: &Path, name: &str) -> ! {
             std::fs::write(&partial, written.to_string()).unwrap();
             std::fs::rename(partial, &answer).unwrap();
         }
+        // sleep-ok: a stand-in's serving loop, which looks for a request each step.
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }

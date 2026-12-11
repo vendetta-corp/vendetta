@@ -105,23 +105,35 @@ def indent(line):
     return len(line) - len(line.lstrip())
 
 
+def c_for(line):
+    """Whether `line` opens a C-style `for (init; condition; step)` whose condition checks more
+    than a counter (`i < 50 && !ready()`): a `while` with a bound."""
+    m = re.match(r'\s*for\s*\([^;]*;([^;]*);', line)
+    return bool(m and re.search(r'&&|\|\|', m.group(1)))
+
+
 def polling(lines, index):
     """Whether the sleep at `lines[index]` is inside a loop that checks a condition each step,
     found by indentation: the nearest enclosing loop before the enclosing function is a `while`
     or `until`, or holds a `break` or `return`."""
     own = lines[index]
-    if re.match(r'\s*(?:while|until)\b', own) or (re.match(r'\s*for\b', own) and CHECKED.search(own)):
+    if re.match(r'\s*(?:while|until)\b', own) or (re.match(r'\s*for\b', own) and (CHECKED.search(own) or c_for(own))):
         return True
     depth = indent(own)
     for k in range(index - 1, -1, -1):
         line = lines[k]
         if not line.strip() or indent(line) >= depth:
             continue
+        if line.strip() == '{':
+            # A block opened on its own line: its header (`while` with a condition over
+            # several lines) is the line above at the same indentation.
+            depth = indent(line) + 1
+            continue
         depth = indent(line)
         if DEFINITION.match(line):
             return False
         if LOOP.search(line):
-            if re.match(r'\s*(?:while|until)\b', line) or not LOOP.match(line):
+            if re.match(r'\s*(?:while|until)\b', line) or not LOOP.match(line) or c_for(line):
                 return True
             body = []
             for after in lines[k + 1:]:
