@@ -22,7 +22,11 @@ mod style;
 const SETTLE: Duration = Duration::from_secs(3);
 /// The most pictures one pass draws and reports; the rest come on the next.
 const BATCH: usize = 32;
-const CALL_TIME: Duration = Duration::from_secs(30);
+/// A pass's whole time, its two calls and its drawing, well inside the
+/// heartbeat's 120 s.
+const PASS: Duration = Duration::from_secs(60);
+/// One call's longest wait.
+const CALL_TIME: Duration = Duration::from_secs(20);
 
 /// `[plugins.pictures]`: nothing of its own yet.
 #[derive(Default, Deserialize)]
@@ -47,8 +51,10 @@ struct Asked {
     more: bool,
 }
 
-/// Draws and reports up to [`BATCH`] pictures; whether any are left.
+/// Draws and reports up to [`BATCH`] pictures, within [`PASS`]; whether any
+/// are left.
 fn pass(client: &Client, asked: &mut Asked) -> Result<bool> {
+    let started = Instant::now();
     let answer = client.request_timeout(
         &PictureTargets {
             style: style::STYLE.to_owned(),
@@ -62,6 +68,10 @@ fn pass(client: &Client, asked: &mut Asked) -> Result<bool> {
     asked.generation = Some(answer.generation);
     let mut pictures = Vec::new();
     for target in answer.targets.iter().take(BATCH) {
+        // Leave the report its call's time.
+        if started.elapsed() + CALL_TIME >= PASS {
+            break;
+        }
         let slot = style::Slot {
             project: &target.project,
             index: target.index,
