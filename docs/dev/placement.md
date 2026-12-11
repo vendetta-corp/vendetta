@@ -17,9 +17,11 @@ Which harness, with which logins, may start on which place (`[[placement]]`; the
   and `launch_options`' `placement`. Rules are the fleet's, so another worker's place is
   judged with this worker's logins; the worker that starts the agent checks again.
 - Enforced in `create_agent` and `resume_agent`, the sandbox route (people's
-  `Above::check_start`), schedule edits naming a place (`Agents::check_place`), project-file
-  placement (`reconcile::allowed_places`), and `coordinator::master` (a record's
-  `master_harness`, from its link's hello).
+  `Above::check_start`, before `check_only` returns when the harness is known), schedule
+  edits naming a place (`Agents::check_place`: a schedule names no login, so it fails only
+  where every start is denied, as its create would), project-file placement
+  (`reconcile::allowed_places`), and `coordinator::master` (a record's `master_harness` and
+  `master_logins`, from its link's hello).
 - The apps read `placement` and the Login row through the kit: `logins::row`,
   `placement::verdict`, `logins::models` (`fixtures/kit/logins.json`).
 
@@ -27,6 +29,9 @@ Which harness, with which logins, may start on which place (`[[placement]]`; the
 
 - Default allow; running agents are never stopped by a rule change.
 - A login named explicitly is never swapped: denied is refused.
+- Another worker's place (`WORKER`, `WORKER/SANDBOX`) is judged with this worker's logins,
+  which may differ from that worker's; the worker that starts the agent checks again with
+  its own, so a start shown allowed can still be refused there.
 
 ## Validation
 
