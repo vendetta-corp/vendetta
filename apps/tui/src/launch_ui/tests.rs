@@ -1012,3 +1012,175 @@ fn a_sandbox_reads_as_one_never_as_a_host() {
         "sandbox mac/shop on mac · Linux · /src/shop"
     );
 }
+
+/// Logins per harness, and a Mac that denies Claude and Codex, and omp on
+/// its own Claude login, starting omp there on ChatGPT.
+fn placed_logins() -> Vec<ListedProject> {
+    crate::launch_options::tests::placed(serde_json::json!({
+        "providers": [
+            {"provider": "claude",
+             "logins": [{"provider": "claude", "source": "own", "label": "Claude · This worker"},
+                        {"provider": "claude", "source": "coordinator",
+                         "label": "Claude · Coordinator"}],
+             "default_login": {"provider": "claude", "source": "coordinator"}},
+            {"provider": "omp",
+             "logins": [{"provider": "claude", "source": "own", "label": "Claude · This worker"},
+                        {"provider": "codex", "source": "own", "label": "ChatGPT · This worker"},
+                        {"provider": "native", "source": "own", "label": "omp's own login"}],
+             "default_login": {"provider": "claude", "source": "own"},
+             "models": [{"id": "anthropic/opus", "name": "anthropic/opus", "login": "claude"},
+                        {"id": "openai-codex/gpt", "name": "openai-codex/gpt", "login": "codex"}]}
+        ],
+        "placement": {"mac": {
+            "claude": {"reason": "Claude stays off the Mac"},
+            "codex": {"reason": "no Codex on the Mac"},
+            "omp": {"logins": [{"provider": "claude", "source": "own",
+                                "reason": "own Claude stays home"}],
+                    "default_login": {"provider": "codex", "source": "own"}}}}
+    }));
+    serde_json::from_value(serde_json::json!([
+        {"id": "git:repo", "name": "repo", "default_place": "host",
+         "checkouts": [{"place": "host", "path": "/tmp"}],
+         "places": [
+            {"place": "host", "os": "linux", "checkout": "/tmp"},
+            {"place": "mac", "os": "macos", "checkout": "/Users/u/repo"}]}
+    ]))
+    .unwrap()
+}
+
+#[test]
+fn the_login_row_offers_each_login_and_placement_grays_what_a_place_denies() {
+    let mut dialog =
+        Dialog::new("repo".into(), "/tmp".into(), vec![]).with_projects(placed_logins());
+    dialog.seed_provider("claude");
+    let at = |dialog: &Dialog, wanted| {
+        dialog
+            .inputs()
+            .iter()
+            .position(|input| *input == wanted)
+            .unwrap()
+    };
+    // After the harness, preselecting its default login; create sends the pick.
+    assert_eq!(at(&dialog, Input::Login), at(&dialog, Input::Provider) + 1);
+    let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(text.contains("Login  Claude · Coordinator"), "{text}");
+    assert_eq!(
+        dialog.arguments().unwrap()["login"],
+        serde_json::json!({"provider": "claude", "source": "coordinator"})
+    );
+    dialog.field = at(&dialog, Input::Login);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(
+        dialog.arguments().unwrap()["login"],
+        serde_json::json!({"provider": "claude", "source": "own"})
+    );
+    // On the Mac Claude and Codex are denied: the pick moves to the first
+    // allowed harness, on placement's default login there, and its models.
+    dialog.field = at(&dialog, Input::Place);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.provider, "omp");
+    let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(text.contains("Login  ChatGPT · This worker"), "{text}");
+    assert_eq!(
+        dialog.arguments().unwrap()["login"],
+        serde_json::json!({"provider": "codex", "source": "own"})
+    );
+    dialog.field = at(&dialog, Input::Model);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.model, "openai-codex/gpt");
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.model, "");
+    // A denied login shows, grayed with its reason, and refuses the launch;
+    // the next is its own login. A suggested model of another login goes
+    // back to Default; a typed one stays.
+    dialog.model = "openai-codex/gpt".into();
+    dialog.field = at(&dialog, Input::Login);
+    press(&mut dialog, KeyCode::Right);
+    let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(text.contains("omp's own login"), "{text}");
+    assert_eq!(dialog.model, "");
+    dialog.model = "my/typed".into();
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.model, "my/typed");
+    let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(
+        text.contains("Claude · This worker can't be used here: own Claude stay"),
+        "{text}"
+    );
+    press(&mut dialog, KeyCode::Enter);
+    assert!(!dialog.confirming);
+    assert!(
+        dialog
+            .error
+            .contains("Claude · This worker can't be used here: own Claude stays home"),
+        "{}",
+        dialog.error
+    );
+    // So does a denied harness, whose Login row has nothing allowed; changing
+    // harness takes its default login.
+    dialog.field = at(&dialog, Input::Provider);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.provider, "claude");
+    assert_eq!(dialog.login, None);
+    assert_eq!(dialog.model, "");
+    let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(
+        text.contains("Claude can't start here: Claude stays off the Mac")
+            && text.contains("Login  None allowed here"),
+        "{text}"
+    );
+    press(&mut dialog, KeyCode::Enter);
+    assert!(!dialog.confirming);
+    assert!(
+        dialog
+            .error
+            .contains("Claude can't start here: Claude stays off the Mac"),
+        "{}",
+        dialog.error
+    );
+    // Here omp may take its own Claude; on the Mac again that pick moves to
+    // the default allowed there.
+    dialog.seed_provider("omp");
+    dialog.field = at(&dialog, Input::Place);
+    press(&mut dialog, KeyCode::Left);
+    assert_eq!(dialog.placement_place(), "host");
+    assert_eq!(
+        dialog.arguments().unwrap()["login"],
+        serde_json::json!({"provider": "claude", "source": "own"})
+    );
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(
+        dialog.arguments().unwrap()["login"],
+        serde_json::json!({"provider": "codex", "source": "own"})
+    );
+    // A harness with no logins listed has no row and sends none.
+    dialog.seed_provider("opencode");
+    assert!(!dialog.inputs().contains(&Input::Login));
+    assert!(dialog.arguments().unwrap().get("login").is_none());
+}
+
+#[test]
+fn a_refused_start_says_the_servers_message_without_its_code() {
+    for (error, said) in [
+        (
+            "harness_denied: claude may not run on mac: Claude stays off the Mac",
+            "claude may not run on mac: Claude stays off the Mac".to_owned(),
+        ),
+        (
+            "login_denied: claude's own login may not be used on mac: kept home",
+            "claude's own login may not be used on mac: kept home".to_owned(),
+        ),
+        (
+            "Control request create_agent timed out",
+            "Control request create_agent timed out\nLaunch may have started. Inspect before trying again."
+                .to_owned(),
+        ),
+    ] {
+        let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
+        let (sender, receiver) = mpsc::channel();
+        dialog.set_pending_for_test(receiver);
+        sender.send(Err(error.to_owned())).unwrap();
+        assert!(dialog.outcome().unwrap().is_err());
+        assert_eq!(dialog.error, said);
+    }
+}

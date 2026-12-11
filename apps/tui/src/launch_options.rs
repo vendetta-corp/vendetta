@@ -1,16 +1,17 @@
 //! What new agents can run with, as the worker's `launch_options` says: the
 //! provider preselected, each provider's suggested models, what a manager's
 //! agents run with, and whether agents start in a terminal window of their own.
-//! Efforts are the harness's (`crate::harnesses`). The chooser keeps the last it read.
+//! Efforts are the harness's (`crate::harnesses`); each harness's logins and what
+//! placement denies on each place, too. The chooser keeps the last it read.
 use std::sync::RwLock;
-use vendetta_app_wire::{LaunchModel, LaunchOptions};
+use vendetta_app_wire::{LaunchModel, LaunchOptions, LoginProvider};
 use vendetta_protocol::rpc::launch::Choice;
 
 #[derive(Clone)]
 struct Options {
     default_provider: String,
     providers: Vec<(String, Vec<LaunchModel>, Choice)>,
-    /// The options as read, for the kit's Login row.
+    /// The options as read, for the kit's Login row and placement.
     launch: Option<LaunchOptions>,
     /// Per project, by provider, the team model and effort its workflows set
     /// where they differ from each provider's.
@@ -107,18 +108,6 @@ pub(crate) fn default_provider() -> String {
     }
 }
 
-/// `provider`'s Login row on `place` (`host` or empty for this host), as
-/// the kit builds it.
-pub(crate) fn login_row(place: &str, provider: &str) -> Vec<vendetta_kit::logins::KitLoginEntry> {
-    with(|options| {
-        options
-            .launch
-            .as_ref()
-            .map(|launch| vendetta_kit::logins::row(launch, place, provider))
-            .unwrap_or_default()
-    })
-}
-
 /// The models suggested for a provider's new agents, by id and name.
 pub(crate) fn models(provider: &str) -> Vec<LaunchModel> {
     with(|options| {
@@ -170,56 +159,140 @@ pub(crate) fn window() -> bool {
     with(|options| options.window)
 }
 
+/// One login a new agent can run on: a login provider and where it comes
+/// from. `create` takes the pick as `login`.
+pub(crate) type Pick = vendetta_app_wire::AgentLogin;
+
+/// A login on the Login row: how it reads, and why it may not start on the
+/// place, when placement denies it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LoginChoice {
+    pub pick: Pick,
+    pub label: String,
+    pub denied: Option<String>,
+}
+
+/// The Login row of a harness on a place: every login it can run on, and the
+/// one a start there takes unless another is picked.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LoginRow {
+    pub logins: Vec<LoginChoice>,
+    pub default: Option<Pick>,
+}
+
+/// Why `provider` may not start on `place`, when placement denies it there.
+pub(crate) fn denied(place: &str, provider: &str) -> Option<String> {
+    with(|options| {
+        let launch = options.launch.as_ref()?;
+        vendetta_kit::placement::verdict(launch, place, provider).reason
+    })
+}
+
+/// The Login row of `provider` on `place`, as the kit builds it: each login,
+/// denied ones with their reason, and the one preselected.
+pub(crate) fn login_row(place: &str, provider: &str) -> LoginRow {
+    with(|options| {
+        let Some(launch) = options.launch.as_ref() else {
+            return LoginRow::default();
+        };
+        let mut row = LoginRow::default();
+        for entry in vendetta_kit::logins::row(launch, place, provider) {
+            let (Some(login), Ok(source)) = (
+                LoginProvider::parse(&entry.provider),
+                serde_json::from_value(serde_json::Value::from(entry.source.as_str())),
+            ) else {
+                continue;
+            };
+            let pick = Pick {
+                provider: login,
+                source,
+            };
+            if entry.selected {
+                row.default = Some(pick);
+            }
+            row.logins.push(LoginChoice {
+                pick,
+                label: entry.label,
+                denied: (!entry.allowed)
+                    .then(|| entry.reason.unwrap_or_else(|| "denied here".into())),
+            });
+        }
+        row
+    })
+}
+
+/// The models suggested for `provider`'s new agents on `login`, as the kit
+/// picks them.
+pub(crate) fn models_on(provider: &str, login: Option<Pick>) -> Vec<LaunchModel> {
+    let models = models(provider);
+    let Some(login) = login else {
+        return models;
+    };
+    with(|options| {
+        let Some(launch) = options.launch.as_ref() else {
+            return models.clone();
+        };
+        let source = serde_json::to_value(login.source)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        vendetta_kit::logins::models(launch, provider, login.provider.name(), &source)
+            .into_iter()
+            .filter_map(|index| models.get(index as usize).cloned())
+            .collect()
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
-    use vendetta_app_wire::{LaunchChoice, LaunchModel, LaunchOptions, LaunchProvider};
+    use vendetta_app_wire::LaunchOptions;
+
+    /// The worker's options under its default config, as JSON.
+    fn default_wire() -> serde_json::Value {
+        let model = |id: &str, name: &str| serde_json::json!({"id": id, "name": name});
+        let provider = |name: &str, models: Vec<serde_json::Value>| serde_json::json!({"provider": name, "models": models, "team": {}});
+        serde_json::json!({
+            "default_provider": "claude",
+            "ephemeral_after_ms": 0,
+            "providers": [
+                provider("codex", vec![]),
+                provider("omp", vec![]),
+                provider("claude", vec![
+                    model("opus", "Opus (latest)"),
+                    model("sonnet", "Sonnet (latest)"),
+                    model("haiku", "Haiku (latest)"),
+                ]),
+                provider("opencode", vec![]),
+            ],
+        })
+    }
+
+    fn set(wire: serde_json::Value) {
+        let launch: LaunchOptions = serde_json::from_value(wire).unwrap();
+        super::set(&launch, false, vendetta_terminal::TMUX.to_owned());
+    }
 
     /// The worker's options under its default config, for unit tests.
     pub(crate) fn defaults() {
-        let listed: [(&str, &[(&str, &str)]); 4] = [
-            ("codex", &[]),
-            ("omp", &[]),
-            (
-                "claude",
-                &[
-                    ("opus", "Opus (latest)"),
-                    ("sonnet", "Sonnet (latest)"),
-                    ("haiku", "Haiku (latest)"),
-                ],
-            ),
-            ("opencode", &[]),
-        ];
-        let providers = listed
-            .iter()
-            .map(|(name, models)| LaunchProvider {
-                provider: (*name).into(),
-                models: models
-                    .iter()
-                    .map(|(id, name)| LaunchModel {
-                        id: (*id).into(),
-                        name: (*name).into(),
-                        login: None,
-                        source: None,
-                    })
-                    .collect(),
-                team: LaunchChoice {
-                    model: None,
-                    effort: None,
-                },
-                logins: Vec::new(),
-                default_login: None,
-            })
-            .collect();
-        super::set(
-            &LaunchOptions {
-                default_provider: "claude".into(),
-                ephemeral_after_ms: 0,
-                providers,
-                project_teams: Default::default(),
-                placement: Default::default(),
-            },
-            false,
-            vendetta_terminal::TMUX.to_owned(),
-        );
+        set(default_wire());
+    }
+
+    /// The default options with `wire`'s providers' fields (logins,
+    /// `default_login`, models) and `placement`, as `launch_options` gives them.
+    pub(crate) fn placed(wire: serde_json::Value) {
+        let mut options = default_wire();
+        for listed in wire["providers"].as_array().into_iter().flatten() {
+            let provider = options["providers"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|known| known["provider"] == listed["provider"])
+                .unwrap();
+            for (key, value) in listed.as_object().unwrap() {
+                provider[key] = value.clone();
+            }
+        }
+        options["placement"] = wire["placement"].clone();
+        set(options);
     }
 }

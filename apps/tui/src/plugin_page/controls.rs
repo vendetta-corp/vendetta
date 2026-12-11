@@ -198,6 +198,19 @@ impl View {
                 Style::default().fg(color),
             ));
         }
+        // Where its value comes from, after its status (plugin-ui-settings.md).
+        let source = serde_json::from_value(node["source"].clone()).ok();
+        let source = match source {
+            Some(vendetta_app_wire::SettingSource::Coordinator) => "From coordinator",
+            Some(vendetta_app_wire::SettingSource::Here) => "Set here",
+            Some(vendetta_app_wire::SettingSource::Default) | None => "",
+        };
+        if !source.is_empty() {
+            right.push(Span::styled(
+                format!("{source} "),
+                Style::default().fg(MUTED),
+            ));
+        }
         // Its inline parts, such as when a grant ends, muted as a status is.
         for part in self.spans(node, look) {
             let style = if node["spans"].is_array() && part.style.fg == Some(FG) {

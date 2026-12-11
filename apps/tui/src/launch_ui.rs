@@ -125,16 +125,54 @@ enum Input {
     Effort,
     TeamModel,
     TeamEffort,
-    /// The login it starts on.
+    /// The login it runs on.
     Login,
     Request,
 }
 
-/// The provider's suggested model after `current`, or before it; the
-/// provider's default, empty, is first. A typed model leaves the list where
-/// it starts.
-fn cycled_model(provider: &str, current: &str, backwards: bool) -> String {
-    let models = crate::launch_options::models(provider);
+/// A harness placement denies on the place, with its reason.
+fn harness_denied_words(harness: &str, reason: &str) -> String {
+    format!("{harness} can't start here: {reason}")
+}
+
+/// A login placement denies on the place, with its reason.
+fn login_denied_words(label: &str, reason: &str) -> String {
+    format!("{label} can't be used here: {reason}")
+}
+
+/// The codes a start's refusal begins with: the place's and placement's.
+const REFUSALS: [&str; 8] = [
+    "harness_denied",
+    "login_denied",
+    "login_unavailable",
+    refusals::UNKNOWN,
+    refusals::NO_CHECKOUT,
+    refusals::UNREACHABLE,
+    refusals::PLACE_UNKNOWN,
+    refusals::WORKER_UNREACHABLE,
+];
+
+/// A refused start's message without its code; none for other errors.
+fn refused(error: &str) -> Option<&str> {
+    REFUSALS.iter().find_map(|code| {
+        error
+            .strip_prefix(code)?
+            .strip_prefix(':')
+            .map(str::trim)
+            .filter(|said| !said.is_empty())
+    })
+}
+
+/// The provider's suggested model on `login` after `current`, or before it;
+/// the provider's default, empty, is first. A typed model leaves the list
+/// where it starts.
+fn cycled_model(
+    provider: &str,
+    login: Option<crate::launch_options::Pick>,
+    current: &str,
+    backwards: bool,
+) -> String {
+    let models = crate::launch_options::models_on(provider, login);
     let mut choices = vec![""];
     choices.extend(models.iter().map(|model| model.id.as_str()));
     let count = choices.len();
@@ -233,9 +271,8 @@ pub struct Dialog {
     team_model: String,
     /// A new manager's team effort, 1-based; 0 leaves it to the workflows.
     team_effort: usize,
-    /// The login picked on the Login row (`provider/source`); none keeps
-    /// the row's preselection.
-    login: Option<String>,
+    /// The login picked; `None` is the default on the place.
+    login: Option<crate::launch_options::Pick>,
     field: usize,
     confirming: bool,
     dispatched: bool,
@@ -737,46 +774,115 @@ impl Dialog {
         self.effort = 0;
         self.team_model.clear();
         self.team_effort = 0;
+        self.login = None;
     }
 
     fn efforts(&self) -> Vec<String> {
         crate::harnesses::efforts(&self.provider)
     }
 
-    /// Switches provider, keeping the efforts when the new one has them too.
-    /// Models are each provider's own, so the models go back to default.
-    /// The place the Login row is read for: the place picked, else the host.
-    fn login_place(&self) -> String {
-        self.place()
-            .map(|(_, choice)| choice.place.clone())
-            .unwrap_or_default()
+    /// The place placement reads a start by: the place picked, a sandbox
+    /// project's sandbox, else this host.
+    fn placement_place(&self) -> String {
+        if let Some((_, choice)) = self.place() {
+            return choice.place.clone();
+        }
+        match self.sandbox() {
+            Some(sandbox) => sandbox.placement_key(),
+            None => HOST.to_owned(),
+        }
     }
 
-    /// The Login row on the place it starts on.
-    fn login_row(&self) -> Vec<vendetta_kit::logins::KitLoginEntry> {
-        crate::launch_options::login_row(&self.login_place(), &self.provider)
+    /// Why the harness may not start on the place, when placement denies it.
+    fn harness_denied(&self) -> Option<String> {
+        if self.shared.is_some() || self.provider.is_empty() {
+            return None;
+        }
+        crate::launch_options::denied(&self.placement_place(), &self.provider)
     }
 
-    /// The Login row's entry it starts on: the one picked while allowed,
-    /// else the row's preselection.
-    fn login_entry(&self) -> Option<vendetta_kit::logins::KitLoginEntry> {
+    /// The Login row: the harness's logins on the place. A sandbox's agents
+    /// take what its Sharing grants, and a shared project's its sharer's.
+    fn login_row(&self) -> crate::launch_options::LoginRow {
+        if self.sandbox().is_some() || self.shared.is_some() {
+            return Default::default();
+        }
+        crate::launch_options::login_row(&self.placement_place(), &self.provider)
+    }
+
+    /// The login it runs on: as picked, else the place's default.
+    fn login(&self) -> Option<crate::launch_options::LoginChoice> {
         let row = self.login_row();
-        let key = |entry: &vendetta_kit::logins::KitLoginEntry| {
-            format!("{}/{}", entry.provider, entry.source)
-        };
-        self.login
-            .as_ref()
-            .and_then(|picked| {
-                row.iter()
-                    .find(|entry| entry.allowed && key(entry) == *picked)
-            })
-            .or_else(|| row.iter().find(|entry| entry.selected))
-            .cloned()
+        let pick = self.login.or(row.default)?;
+        row.logins.into_iter().find(|login| login.pick == pick)
     }
 
+    /// The login whose models the Model list offers.
+    fn model_login(&self) -> Option<crate::launch_options::Pick> {
+        self.login().map(|login| login.pick)
+    }
+
+    /// Picks the next login on the row, or the one before; denied ones show,
+    /// grayed, and refuse the launch.
+    fn cycle_login(&mut self, backwards: bool) {
+        let row = self.login_row();
+        if row.logins.is_empty() {
+            return;
+        }
+        let current = self.login().map(|login| login.pick);
+        let index = current
+            .and_then(|pick| row.logins.iter().position(|login| login.pick == pick))
+            .unwrap_or(0);
+        let next = cycled(index, row.logins.len(), backwards);
+        self.login = Some(row.logins[next].pick);
+        self.keep_models();
+    }
+
+    /// A suggested model not on the login now goes back to default.
+    fn keep_models(&mut self) {
+        let models = crate::launch_options::models(&self.provider);
+        let offered = crate::launch_options::models_on(&self.provider, self.model_login());
+        for model in [&mut self.model, &mut self.team_model] {
+            let suggested = models.iter().any(|known| known.id == *model);
+            if suggested && !offered.iter().any(|known| known.id == *model) {
+                model.clear();
+            }
+        }
+    }
+
+    /// After the place changed: a harness denied there gives way to the
+    /// default, else the first allowed; a login denied there to the default.
+    fn settle_place(&mut self) {
+        if self.harness_denied().is_some() {
+            let place = self.placement_place();
+            let allowed =
+                |provider: &String| crate::launch_options::denied(&place, provider).is_none();
+            let default = crate::launch_options::default_provider();
+            let launchable = crate::harnesses::launchable();
+            let next = launchable
+                .iter()
+                .find(|provider| **provider == default && allowed(provider))
+                .or_else(|| launchable.iter().find(|provider| allowed(provider)))
+                .cloned();
+            if let Some(next) = next {
+                self.move_to_provider(next);
+            }
+        }
+        if self.login().is_some_and(|login| login.denied.is_some()) {
+            self.login = None;
+        }
+        self.keep_models();
+    }
+
+    /// Switches provider, keeping the efforts when the new one has them too.
+    /// Models and logins are each provider's own, so they go back to default.
     fn switch_provider(&mut self, backwards: bool) {
-        let old = std::mem::take(&mut self.provider);
-        self.provider = cycled_provider(&old, backwards);
+        let next = cycled_provider(&self.provider, backwards);
+        self.move_to_provider(next);
+    }
+
+    fn move_to_provider(&mut self, new: String) {
+        let old = std::mem::replace(&mut self.provider, new);
         let new = &self.provider;
         self.profile = 0;
         self.model.clear();
@@ -813,17 +919,17 @@ impl Dialog {
             }
             return inputs;
         }
-        let mut inputs = vec![Input::Provider, Input::Project];
+        let mut inputs = vec![Input::Provider];
+        if !self.login_row().logins.is_empty() {
+            inputs.push(Input::Login);
+        }
+        inputs.push(Input::Project);
         if self.record().is_some() {
             inputs.push(Input::Place);
         }
         inputs.extend([Input::Folder, Input::Profile, Input::Model]);
         if !self.efforts().is_empty() {
             inputs.push(Input::Effort);
-        }
-        // A sandbox's agents take what its Sharing grants.
-        if self.sandbox().is_none() && self.login_row().len() > 1 {
-            inputs.push(Input::Login);
         }
         if self.members.is_empty() {
             inputs.push(Input::Type);
@@ -862,6 +968,17 @@ impl Dialog {
             !(self.manager && self.window),
             "A manager starts in its project's Agents tab, not a terminal window"
         );
+        if let Some(reason) = self.harness_denied() {
+            anyhow::bail!(harness_denied_words(
+                &crate::harnesses::name(&self.provider),
+                &reason
+            ));
+        }
+        if let Some(login) = self.login()
+            && let Some(reason) = &login.denied
+        {
+            anyhow::bail!(login_denied_words(&login.label, reason));
+        }
         // Elsewhere: by the project's id, in its checkout there or a clone.
         if let Some((record, choice)) = self.place() {
             if let Some(reason) = &choice.reason {
@@ -939,13 +1056,9 @@ impl Dialog {
         if let Some(effort) = effort_name(provider, self.effort) {
             value["effort"] = effort.into();
         }
-        // The login picked; a sandbox's are its Sharing's.
-        if self.sandbox().is_none()
-            && self.login.is_some()
-            && let Some(entry) = self.login_entry()
-        {
-            value["login"] =
-                serde_json::json!({"provider": entry.provider, "source": entry.source});
+        // The login it runs on, as the Login row shows it; a sandbox's is its Sharing's.
+        if let Some(login) = self.login() {
+            value["login"] = serde_json::to_value(login.pick)?;
         }
         if self.manager {
             value["manager"] = true.into();
@@ -1028,9 +1141,14 @@ impl Dialog {
                 }
                 Ok(launched.receipt)
             }
+            // A refusal started nothing: its message, without its code.
             Err(error) => {
-                self.error =
-                    format!("{error}\nLaunch may have started. Inspect before trying again.");
+                self.error = match refused(&error) {
+                    Some(said) => said.to_owned(),
+                    None => {
+                        format!("{error}\nLaunch may have started. Inspect before trying again.")
+                    }
+                };
                 Err(error)
             }
         })
@@ -1200,12 +1318,19 @@ impl Dialog {
                         self.error.clear();
                     }
                     Input::Provider => self.switch_provider(backwards),
-                    Input::Place => self.cycle_place(backwards),
+                    Input::Place => {
+                        self.cycle_place(backwards);
+                        self.settle_place();
+                    }
+                    Input::Login => self.cycle_login(backwards),
                     Input::Model => {
-                        self.model = cycled_model(&self.provider, &self.model, backwards);
+                        let login = self.model_login();
+                        self.model = cycled_model(&self.provider, login, &self.model, backwards);
                     }
                     Input::TeamModel => {
-                        self.team_model = cycled_model(&self.provider, &self.team_model, backwards);
+                        let login = self.model_login();
+                        self.team_model =
+                            cycled_model(&self.provider, login, &self.team_model, backwards);
                     }
                     Input::Effort => {
                         self.effort = cycled(self.effort, self.efforts().len() + 1, backwards);
@@ -1216,24 +1341,6 @@ impl Dialog {
                     }
                     Input::Profile => {
                         self.profile = cycled(self.profile, self.profiles().count() + 1, backwards);
-                    }
-                    Input::Login => {
-                        let allowed: Vec<_> = self
-                            .login_row()
-                            .into_iter()
-                            .filter(|entry| entry.allowed)
-                            .map(|entry| format!("{}/{}", entry.provider, entry.source))
-                            .collect();
-                        let current = self
-                            .login_entry()
-                            .map(|entry| format!("{}/{}", entry.provider, entry.source));
-                        let at = current
-                            .and_then(|current| allowed.iter().position(|key| *key == current))
-                            .unwrap_or(0);
-                        if !allowed.is_empty() {
-                            let next = cycled(at, allowed.len(), backwards);
-                            self.login = Some(allowed[next].clone());
-                        }
                     }
                     _ => {}
                 }
@@ -1295,6 +1402,27 @@ impl Dialog {
         let team_effort = effort_name(&self.provider, self.team_effort)
             .unwrap_or_else(|| team_default(fallback.effort.as_deref()));
         let provider = crate::harnesses::name(&self.provider);
+        let harness_denied = self.harness_denied();
+        let provider_value = harness_denied.as_deref().map_or_else(
+            || provider.clone(),
+            |reason| harness_denied_words(&provider, reason),
+        );
+        let login_row = self.login_row();
+        let login = self.login();
+        let login_value = login
+            .as_ref()
+            .map_or_else(String::new, |login| match &login.denied {
+                Some(reason) => login_denied_words(&login.label, reason),
+                None => login.label.clone(),
+            });
+        // With nothing allowed here, the row says so rather than naming one.
+        let none_allowed = !login_row.logins.is_empty()
+            && login_row.logins.iter().all(|login| login.denied.is_some());
+        let login_value = if none_allowed {
+            "None allowed here".to_owned()
+        } else {
+            login_value
+        };
         let editing = !self.confirming && !self.dispatched;
         let inputs = self.inputs();
         let focused = editing.then(|| self.field.min(inputs.len() - 1));
@@ -1310,10 +1438,6 @@ impl Dialog {
         } else {
             "First message"
         };
-        let login = self
-            .login_entry()
-            .map(|entry| entry.label)
-            .unwrap_or_default();
         let fields: Vec<_> = inputs
             .iter()
             .enumerate()
@@ -1324,7 +1448,14 @@ impl Dialog {
                 Input::Type => {
                     dialog::Field::choice("Type", if self.manager { "Manager" } else { "Agent" })
                 }
-                Input::Provider => dialog::Field::choice("Provider", &provider),
+                Input::Provider => dialog::Field::choice("Provider", &provider_value)
+                    .muted(harness_denied.is_some()),
+                Input::Login if login_row.logins.len() == 1 && !none_allowed => {
+                    dialog::Field::fixed("Login", &login_value)
+                }
+                Input::Login => dialog::Field::choice("Login", &login_value).muted(
+                    none_allowed || login.as_ref().is_some_and(|login| login.denied.is_some()),
+                ),
                 Input::Project if self.window => dialog::Field::fixed("Project", &terminal_project),
                 Input::Project if self.shared.is_some() => {
                     dialog::Field::fixed("Project", &shared_project)
@@ -1356,7 +1487,6 @@ impl Dialog {
                 }
                 Input::Model => dialog::Field::text("Model", &self.model),
                 Input::Effort => dialog::Field::choice("Effort", &effort),
-                Input::Login => dialog::Field::choice("Login", &login),
                 Input::TeamModel if self.team_model.is_empty() => {
                     dialog::Field::choice("Team model", &team_model)
                 }
@@ -1733,7 +1863,7 @@ impl TeamDialog {
                         self.prefill();
                     }
                     TeamInput::Model => {
-                        self.model = cycled_model(self.provider(), &self.model, backwards);
+                        self.model = cycled_model(self.provider(), None, &self.model, backwards);
                     }
                     TeamInput::Effort => {
                         let count = crate::harnesses::efforts(self.provider()).len() + 1;

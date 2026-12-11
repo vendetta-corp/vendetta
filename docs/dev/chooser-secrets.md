@@ -42,7 +42,9 @@ These are the owner's rules.
 - A `toggle_row` switch flips on Enter (a locked one says why), shows `…` until its call
   answers, and asks first as its `ask` or `confirm_off` says. An ask whose first choice
   is destructive opens with nothing selected, so Enter alone does nothing, and closes when
-  its node changes.
+  its node changes. Its `source` shows after its status ("From coordinator", "Set here";
+  nothing for `default` or an unknown value); Override here and Reset to shared are row
+  actions like any (`a`, and `[label]` on the row).
 - An ask's `multiline` field shows its first six lines and counts the rest. Enter on it
   opens `$VISUAL` or `$EDITOR` (else `vi`) on its text, as Alt+Shift+E does a message
   (`chat/editor.rs`: a 0600 file in the runtime folder, removed once read): an editor

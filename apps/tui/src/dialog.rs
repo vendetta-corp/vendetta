@@ -196,6 +196,8 @@ pub struct Field<'a> {
     pub value: Value<'a>,
     /// A path: shown by its end, which names the place, when too wide.
     pub path: bool,
+    /// Grayed: a choice that cannot be taken, such as one placement denies.
+    pub muted: bool,
 }
 
 impl<'a> Field<'a> {
@@ -204,6 +206,7 @@ impl<'a> Field<'a> {
             label,
             value: Value::Text(value),
             path: false,
+            muted: false,
         }
     }
     pub fn choice(label: &'a str, value: &'a str) -> Self {
@@ -211,6 +214,7 @@ impl<'a> Field<'a> {
             label,
             value: Value::Choice(value),
             path: false,
+            muted: false,
         }
     }
     pub fn fixed(label: &'a str, value: &'a str) -> Self {
@@ -218,10 +222,14 @@ impl<'a> Field<'a> {
             label,
             value: Value::Fixed(value),
             path: false,
+            muted: false,
         }
     }
     pub fn path(self) -> Self {
         Self { path: true, ..self }
+    }
+    pub fn muted(self, muted: bool) -> Self {
+        Self { muted, ..self }
     }
 }
 
@@ -266,7 +274,7 @@ pub fn fields(
                     } else {
                         head(&one_line(text), available)
                     },
-                    Style::default().fg(if matches!(field.value, Value::Fixed(_)) {
+                    Style::default().fg(if field.muted || matches!(field.value, Value::Fixed(_)) {
                         MUTED
                     } else {
                         FG
@@ -276,13 +284,16 @@ pub fn fields(
                     Span::styled("‹ ", Style::default().fg(BLUE)),
                     Span::styled(
                         head(text, available.saturating_sub(4)),
-                        Style::default().fg(FG).bold(),
+                        Style::default()
+                            .fg(if field.muted { MUTED } else { FG })
+                            .bold(),
                     ),
                     Span::styled(" ›", Style::default().fg(BLUE)),
                 ],
-                Value::Choice(text) => {
-                    vec![Span::styled(head(text, available), Style::default().fg(FG))]
-                }
+                Value::Choice(text) => vec![Span::styled(
+                    head(text, available),
+                    Style::default().fg(if field.muted { MUTED } else { FG }),
+                )],
             };
             let mut spans = vec![marker, label];
             spans.extend(value);

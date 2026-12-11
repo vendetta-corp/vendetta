@@ -91,6 +91,15 @@ impl Project {
             None => format!("the sandbox {} on this host", self.name),
         }
     }
+
+    /// The place name placement reads it by: `SANDBOX`, or `WORKER/SANDBOX`
+    /// on another worker.
+    pub(crate) fn placement_key(&self) -> String {
+        match &self.on_host {
+            Some(on) => format!("{on}/{}", self.name),
+            None => self.name.clone(),
+        }
+    }
 }
 
 /// The sandbox projects a `list_sandboxes` reply lists, by name.

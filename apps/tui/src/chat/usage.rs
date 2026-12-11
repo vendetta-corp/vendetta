@@ -89,7 +89,7 @@ fn logins_line(value: &Value) -> Option<String> {
                 vendetta_app_wire::LoginProvider::Claude => "Claude",
                 vendetta_app_wire::LoginProvider::Codex => "Codex",
                 vendetta_app_wire::LoginProvider::Google => "Google",
-                vendetta_app_wire::LoginProvider::Native => "Its own",
+                vendetta_app_wire::LoginProvider::Native => return "Its own login".to_owned(),
             };
             let source = match login.source {
                 vendetta_app_wire::LoginSource::Own => "This worker",
