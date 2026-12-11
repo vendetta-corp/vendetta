@@ -14,6 +14,17 @@ use vendetta_scheduler::{Change, Claimed, Committed, Record, Schedule};
 pub struct Worker;
 
 impl vendetta_scheduler::Agents for Worker {
+    fn check_place(&self, place: &str, provider: &str) -> anyhow::Result<()> {
+        if let Some(why) = crate::rules::harness_denied(place, provider) {
+            let place = crate::rules::place(place).map_or_else(|| place.to_owned(), |p| p.name);
+            anyhow::bail!(
+                "{}: {provider} may not run on {place}: {why}",
+                vendetta_protocol::rpc::projects::refusals::HARNESS_DENIED
+            );
+        }
+        Ok(())
+    }
+
     fn knows_harness(&self, provider: &str) -> bool {
         if !vendetta_base::in_worker() || vendetta_base::harnesses::get(provider).is_some() {
             return true;

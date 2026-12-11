@@ -389,7 +389,13 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         _ => chosen,
     };
     vendetta_agents::agents::harnesses::arguments(provider, &choice)?;
-    let logins = vendetta_agents::agents::logins::resolve(provider, args.login)?;
+    // The login it starts on, placement rules on this host applied.
+    let logins = vendetta_projects::rules::resolve(
+        vendetta_protocol::rpc::projects::HOST,
+        provider,
+        args.login,
+    )?;
+    let login = logins.pick();
     if args.check_only {
         ensure!(
             args.placement == Placement::Terminal
@@ -423,6 +429,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 provider: provider.to_string(),
                 launch_token,
                 next: NEXT.into(),
+                login,
             }),
         )))?);
     }
@@ -619,6 +626,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         muted,
         ephemeral,
         next: NEXT.into(),
+        login,
         process_key: started.ok(),
         conversation_key: None,
         prompted: None,
@@ -703,6 +711,12 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 && agent.session_id == current.session_id),
         "Conversation is already running"
     );
+    // Placement rules on this host, for the logins it starts on again.
+    vendetta_projects::rules::check(
+        vendetta_protocol::rpc::projects::HOST,
+        &current.provider,
+        &vendetta_agents::agents::launch::resumed_logins(&current),
+    )?;
     // A declared conversation is the owner's to start, as start_declared.
     let conversation = conversation_key(
         &current.boot,

@@ -10,6 +10,7 @@
 use crate::logins::{Login, Logins};
 use crate::settings::placement::{Kind, Os, Rule};
 use vendetta_protocol::LoginProvider;
+use vendetta_protocol::rpc::projects::refusals::{HARNESS_DENIED, LOGIN_DENIED};
 
 /// Where the rules came from, which a generated reason names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,8 +249,8 @@ pub enum Refusal {
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Harness(text) => write!(f, "harness_denied: {text}"),
-            Self::Login(text) => write!(f, "login_denied: {text}"),
+            Self::Harness(text) => write!(f, "{HARNESS_DENIED}: {text}"),
+            Self::Login(text) => write!(f, "{LOGIN_DENIED}: {text}"),
         }
     }
 }
@@ -310,6 +311,59 @@ pub fn default_start(
         return Err(harness_refusal(harness, place, why));
     }
     Ok(verdict.start.unwrap_or_else(|| choices.defaults.clone()))
+}
+
+/// The rules this worker applies, and whose: a joined worker's come from
+/// its coordinator's shared layer (`shared.toml`), never its own
+/// `[[placement]]`; one working alone applies its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Active {
+    pub rules: Vec<Rule>,
+    pub origin: Option<Origin>,
+}
+
+impl Active {
+    /// `config`'s rules for this worker, joined or not.
+    pub fn of(config: &crate::config::Config) -> Self {
+        if crate::enrollment::enrolled() {
+            // The shared layer's, once its sync wrote them; none before.
+            return Self {
+                rules: Vec::new(),
+                origin: Some(Origin::Coordinator),
+            };
+        }
+        Self {
+            rules: config.placement.clone(),
+            origin: Some(Origin::Own),
+        }
+    }
+
+    pub fn rules(&self) -> Rules<'_> {
+        Rules {
+            rules: &self.rules,
+            origin: self.origin.unwrap_or(Origin::Own),
+        }
+    }
+}
+
+vendetta_instance::instance_local! {
+    static ACTIVE: crate::config::Live<Active> = crate::config::Live::new();
+}
+
+/// Sets the rules from `config`: at the worker's start and each reload.
+pub fn configure(config: &crate::config::Config) {
+    ACTIVE.set(Active::of(config));
+}
+
+/// The rules in force: as configured, else (outside the worker) read from
+/// the config now.
+pub fn active() -> Active {
+    match ACTIVE.get() {
+        Some(active) => active.clone(),
+        None => crate::config::load_current()
+            .map(|config| Active::of(&config))
+            .unwrap_or_default(),
+    }
 }
 
 #[cfg(test)]

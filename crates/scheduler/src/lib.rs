@@ -68,6 +68,12 @@ pub trait Agents {
     /// The config read now: how many finished schedules it keeps. Reading it
     /// identifies the harness plugins' kept declarations too.
     fn keep_finished(&self) -> Result<usize>;
+    /// Placement rules' word on `provider` on the explicit place `place`:
+    /// refused `harness_denied` where no start of it may run there.
+    fn check_place(&self, place: &str, provider: &str) -> Result<()> {
+        let _ = (place, provider);
+        Ok(())
+    }
     /// With a coordinator, this worker's id there: the schedules are the
     /// coordinator's, and `state.json` caches them. None alone.
     fn coordinated(&self) -> Option<String> {
@@ -1187,6 +1193,13 @@ fn request_at(
                     };
                     validate_new(agents, &schedule)?;
                     known_harness(agents, &schedule)?;
+                    if let Some(place) = schedule
+                        .placement
+                        .as_ref()
+                        .and_then(|placement| placement.place.as_deref())
+                    {
+                        agents.check_place(place, &schedule.provider)?;
+                    }
                     validate_changed_at(
                         &schedule,
                         existing.map(|index| &state.records[index].schedule),

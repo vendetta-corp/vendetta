@@ -1742,6 +1742,9 @@ fn create(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<
         link.providers().iter().any(|known| known == provider),
         "sandbox_unsupported: the sandbox's image has no {provider}"
     );
+    // Placement rules, before anything starts there.
+    let login = serde_json::from_value(args["login"].clone()).ok();
+    crate::people::above::above().check_start(&name, provider, login)?;
     let mut forwarded = args.clone();
     // A host agent's agent joins its team here, muted, with its team's model
     // and effort, as one it starts on the host does: the host relays its turns.
@@ -1951,6 +1954,10 @@ fn resume(
         "Unknown history handle; call list_history first"
     );
     refuse_master_off(links, target)?;
+    // Placement rules on the sandbox, for its harness.
+    if let Some(provider) = vendetta_protocol::key_provider(&target.key) {
+        crate::people::above::above().check_start(&target.sandbox, provider, None)?;
+    }
     let link = links.start_sandbox(&target.sandbox)?;
     let mut receipt = forward(links, target, "resume_agent", args.clone())?;
     let name = target.sandbox.clone();

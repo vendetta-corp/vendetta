@@ -207,6 +207,9 @@ pub struct InTerminal {
     pub provider: String,
     pub launch_token: Option<String>,
     pub next: String,
+    /// The login it started on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<crate::rpc::ui::AgentLogin>,
 }
 
 /// An agent started in a host's pane.
@@ -225,6 +228,9 @@ pub struct Managed {
     pub muted: bool,
     pub ephemeral: bool,
     pub next: String,
+    /// The login it started on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<crate::rpc::ui::AgentLogin>,
     /// Its process, while discovery has not named another: what
     /// `deliver_first` takes.
     #[serde(default, skip_serializing_if = "Option::is_none")]

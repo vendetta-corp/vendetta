@@ -630,6 +630,7 @@ fn options(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Valu
         places.push(name);
         places.extend(sandboxes);
     }
+    crate::control::methods::agents::placement(&mut options, &places);
     options.places = places;
     Ok(serde_json::to_value(options)?)
 }
