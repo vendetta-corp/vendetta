@@ -33,8 +33,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TEST = 'lifecycle_smoke::telegram_owned_idle_timeout_smoke'
 # The router's inactivity timeout here, and how much longer than it a check that an
 # agent outlives it waits: past the first tick that could start its observation.
-IDLE_TIMEOUT = 2
-IDLE_MARGIN = 1
+IDLE_TIMEOUT = 1
+IDLE_MARGIN = 0.5
 
 
 def main():
