@@ -420,6 +420,14 @@ fn theirs(entry: &mut Value, id: &str, name: &str) {
     map.insert("worker".into(), worker);
 }
 
+/// Whether `list_history` with `args` lists every conversation: no limit, no
+/// chosen ones.
+fn whole_history(args: &Value) -> bool {
+    ["limit", "conversation_key", "conversation_keys"]
+        .iter()
+        .all(|field| args[field].is_null() || args[field] == json!([]))
+}
+
 fn listing(
     control: &mut Control,
     link: &Arc<Link>,
@@ -430,10 +438,21 @@ fn listing(
 ) -> Result<Value> {
     let mut listing = control.call_inner(method, args.clone())?;
     let mut added = Vec::new();
+    let mut answered = Vec::new();
     for (id, name, result) in fleet(link, method, args) {
         for entry in result[list].as_array().cloned().unwrap_or_default() {
             added.push(adopt(control, &id, &name, entry, history));
         }
+        answered.push(id);
+    }
+    // A whole history of a worker that answered names all its conversations:
+    // pictures this worker drew for others of its are of deleted ones.
+    if history && whole_history(args) {
+        let listed: std::collections::HashSet<String> = added
+            .iter()
+            .filter_map(|entry| entry["conversation_key"].as_str().map(str::to_owned))
+            .collect();
+        vendetta_agents::agents::pictures::prune_workers(&answered, &listed);
     }
     extend(&mut listing, list, added);
     Ok(listing)

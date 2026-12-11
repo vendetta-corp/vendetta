@@ -350,6 +350,35 @@ pub fn forget(gone: &[String]) -> bool {
     })
 }
 
+/// Forgets the pictures of conversations of `workers` (other workers, which
+/// each answered a whole history) that `listed`, their wrapped keys, no longer
+/// holds: they were deleted there. Their files go once no conversation has
+/// them; whether any went.
+pub fn prune_workers(workers: &[String], listed: &std::collections::HashSet<String>) -> bool {
+    let gone_from = |key: &str| {
+        vendetta_protocol::worker_identity(key)
+            .is_some_and(|(worker, _)| workers.iter().any(|id| id == worker))
+            && !listed.contains(key)
+    };
+    let mut gone: BTreeSet<String> = SEEN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .conversations
+        .keys()
+        .filter(|key| gone_from(key))
+        .cloned()
+        .collect();
+    let _ = with_index(|_, index| {
+        gone.extend(index.keys().filter(|key| gone_from(key)).cloned());
+        Ok(())
+    });
+    if gone.is_empty() {
+        return false;
+    }
+    forget(&gone.into_iter().collect::<Vec<_>>());
+    true
+}
+
 /// Remembers the conversations `entries` list, for [`targets`], and adds
 /// `picture` to each that has one, while an enabled plugin draws them.
 pub fn mark(entries: &mut [Value]) {
@@ -469,6 +498,63 @@ mod tests {
         set_drawing(true);
         mark(&mut [json!({"conversation_key": "d", "project_id": "p"})]);
         assert!(generation() > generation_one);
+    }
+
+    #[test]
+    fn another_workers_deleted_conversation_loses_its_picture_here() {
+        isolated(another_workers_deleted);
+    }
+
+    fn another_workers_deleted() {
+        set_drawing(true);
+        let theirs = |worker: &str, session: &str| {
+            let inner = vendetta_protocol::conversation_key("b", "claude", 1, "1", session);
+            vendetta_protocol::worker_key(worker, &inner).unwrap()
+        };
+        let (b, c) = ("00112233aabbccdd", "ffeeddccbbaa9988");
+        let [kept, deleted, shared, unheard] = [
+            theirs(b, "kept"),
+            theirs(b, "deleted"),
+            theirs(b, "shared"),
+            theirs(c, "unheard"),
+        ];
+        let keys = [&kept, &deleted, &shared, &unheard, &"local".to_string()];
+        let mut entries: Vec<Value> = keys
+            .iter()
+            .map(|key| json!({"conversation_key": key, "project_id": "p", "worker": {}}))
+            .collect();
+        mark(&mut entries);
+        targets("v1").unwrap();
+        let ids: Vec<String> = keys
+            .iter()
+            .enumerate()
+            .map(|(salt, key)| {
+                // The deleted one and another share their bytes.
+                let salt = if *key == &shared { 1 } else { salt as u8 };
+                report(key, "v1", &png(64, salt)).unwrap().0
+            })
+            .collect();
+
+        // Worker b's whole history lists two of its three; c did not answer.
+        let listed = [kept.clone(), shared.clone()].into_iter().collect();
+        assert!(prune_workers(&[b.into()], &listed));
+        assert!(!prune_workers(&[b.into()], &listed), "already gone");
+        let (left, _) = targets("v1").unwrap();
+        assert!(left.is_empty(), "the deleted one is no target");
+        let mut listing = entries.clone();
+        listing.remove(1);
+        mark(&mut listing);
+        for (entry, id) in listing.iter().zip([&ids[0], &ids[2], &ids[3], &ids[4]]) {
+            assert_eq!(entry["picture"], id.as_str());
+        }
+        assert_eq!(read(&ids[1]).unwrap(), png(64, 1), "shared keeps the file");
+        let mut deleted_again = [entries[1].clone()];
+        deleted_again[0].as_object_mut().unwrap().remove("picture");
+        mark(&mut deleted_again);
+        assert!(deleted_again[0].get("picture").is_none());
+        assert!(prune_workers(&[b.into()], &Default::default()));
+        assert!(read(&ids[1]).is_err(), "no conversation has it now");
+        assert_eq!(read(&ids[3]).unwrap(), png(64, 3));
     }
 
     #[test]
