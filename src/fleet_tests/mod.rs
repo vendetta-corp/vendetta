@@ -12,6 +12,7 @@ mod fleet_places;
 mod fleet_projects;
 mod hosts;
 mod leases;
+mod master;
 mod schedules;
 
 use anyhow::{Result, bail};
@@ -280,6 +281,11 @@ impl Worker {
             .restart(&["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"])
             .unwrap();
         Self(worker, owner, tmux)
+    }
+
+    /// Its tmux server's socket.
+    pub(crate) fn tmux_socket(&self) -> &std::path::Path {
+        &self.2.as_ref().expect("a tmux server").0
     }
 
     /// Runs tmux on its server: what it prints.
