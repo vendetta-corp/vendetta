@@ -789,6 +789,7 @@ fn live_working(panes: &[Pane], unplaced: &[Discovered]) -> std::collections::Ha
             let described = json!({
                 "state": agent.state,
                 "question_pending": agent.question_pending,
+                "detail": agent.detail,
                 "starting": discovery::starting(agent.updated_ms, &start),
             });
             vendetta_agents::agents::teams::works(&described).then(|| {
