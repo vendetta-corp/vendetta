@@ -129,7 +129,7 @@ pub struct ToolCall {
     pub done: bool,
 }
 
-/// A chat's picture: an emoji, an image blob the owner set, or one Vendetta drew.
+/// A chat's picture: an emoji, an image blob, or the image Vendetta drew for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Picture {

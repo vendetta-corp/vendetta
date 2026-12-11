@@ -3,7 +3,7 @@ import { Check, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
 import type { Topic } from "../kit/models";
-import { above, managersOf, selectable } from "../kit/teams";
+import { above, managersOf, selectable, isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { Avatar, Button, Dialog, Spinner, TeamTags, cx } from "./common";
 import { finePointer } from "./viewport";
@@ -50,7 +50,7 @@ export function ManagersDialog({ topic, onClose }: { topic: string; onClose: () 
         <span className={cx("check", on && "is-on")} aria-hidden>
           {on && <Check size={12} strokeWidth={2.5} />}
         </span>
-        <Avatar name={t.title} state={t.state} avatar={t.avatar} size={28} />
+        <Avatar name={t.title} state={t.state} avatar={t.avatar} team={isManager(t)} size={28} />
         <span className="project-option__text">
           <span className="project-option__title">{chat.displayName(state, t.id)}</span>
           <span className="mono muted">

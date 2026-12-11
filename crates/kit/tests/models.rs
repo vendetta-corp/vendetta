@@ -323,3 +323,20 @@ fn a_running_chat_carries_when_its_turn_began_only_while_it_runs_one() {
     // Running only for background work: its line says since the turn ended.
     assert_eq!(topic("running", true).turn_started_ms, None);
 }
+
+#[test]
+fn a_drawn_picture_reads_apart_from_a_set_one() {
+    let mut wire = fixture()["topics"][0]["wire"].clone();
+    wire["avatar"] = json!({"image": "gen-1", "generated": true});
+    let topic = Topic::from_wire(serde_json::from_value(wire.clone()).unwrap());
+    assert_eq!(
+        topic.picture,
+        Some(models::Picture::Generated("gen-1".into()))
+    );
+    wire["avatar"] = json!({"image": "avatar-1"});
+    let topic = Topic::from_wire(serde_json::from_value(wire).unwrap());
+    assert_eq!(
+        topic.picture,
+        Some(models::Picture::Image("avatar-1".into()))
+    );
+}
