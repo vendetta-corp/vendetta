@@ -329,6 +329,8 @@ impl Server {
     /// as the owner's, its own listing events to pass on, and a way to tell
     /// its subscribers of other workers' changes.
     pub(crate) fn fleet_hooks(&self) -> crate::worker::fleet::Hooks {
+        // A deletion here reaches the coordinator's app's chats too.
+        vendetta_agents::agents::deletion::on_deleted(crate::worker::fleet::tell_deleted);
         let (tap, events) = std::sync::mpsc::sync_channel(256);
         self.hub.lock().unwrap().fleet_tap = Some(tap);
         let (hub, tmux_socket, supervision, stop) = (
@@ -1437,8 +1439,19 @@ fn serve_connection(
                 "set_services" => (|| -> Result<Value> {
                     let plugin = supervised("set_services")?;
                     let args: rpc_plugins::SetServices = arguments(params)?;
-                    // The coordinator's plugin serves the coordinator, never this worker's plugins.
-                    if plugin.starts_with("coordinator-") {
+                    // The coordinator's plugin serves the coordinator, never this
+                    // worker's plugins: only which of its chats are bound to a
+                    // conversation, under its own name, so a deletion here
+                    // deletes its chats too (docs/dev/coordinator-apps.md, "Relay").
+                    if plugin.starts_with("coordinator-")
+                        && !args.services.iter().all(|service| {
+                            service.name == plugin
+                                && service.events.is_empty()
+                                && service.methods.iter().all(|method| {
+                                    method.name == vendetta_protocol::services::BOUND_TOPICS
+                                })
+                        })
+                    {
                         return done();
                     }
                     vendetta_plugins::services::set(connection, &plugin, &args.services)?;

@@ -71,6 +71,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   project directory. Do not resume conversations or require provider resume IDs
   when opening the project header.
   `x` confirms deletion of exited history, preserving conversation files and processes
+  (another worker's agent, live or ended, is confirmed apart and deleted there by
+  `delete_agent`, one at a time),
   while durably requesting cleanup of its exact associated Telegram topics.
   Live tree targets and tagged selections enumerate all affected conversations and
   topics before close confirmation. Offline cleanup stays pending in the existing

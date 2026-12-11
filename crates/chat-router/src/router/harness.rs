@@ -1200,6 +1200,7 @@ pub fn local_request(
             account: router.transport.account().into(),
             owner: router.transport.owner().into(),
             destination: topic.destination.clone().unwrap(),
+            service: router.service.clone(),
         }],
         state,
         process_exited: true,

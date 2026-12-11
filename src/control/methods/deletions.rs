@@ -17,7 +17,28 @@ pub(super) const METHODS: &[Method] = &[
     ("plan_selection", plan_selection),
     ("delete_history", delete_history),
     ("auto_delete_plan", auto_delete_plan),
+    ("delete_bound_chats", delete_bound_chats),
 ];
+
+/// Another worker deleted these conversations of its own (`{keys}`, wrapped):
+/// this worker's plugins' chats of them go as an exited conversation's, the
+/// coordinator's app's among them. Only the coordinator's link asks.
+fn delete_bound_chats(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    ensure!(
+        control.is_coordinator_link(),
+        "{name} is the coordinator's link's"
+    );
+    let keys: Vec<String> = serde_json::from_value(arguments["keys"].clone())?;
+    ensure!(keys.len() <= 256, "At most 256 conversations");
+    let mut topics = 0;
+    for key in keys
+        .iter()
+        .filter(|key| vendetta_protocol::worker_identity(key).is_some())
+    {
+        topics += control.delete_orphaned_chats(key)?.unwrap_or(0);
+    }
+    Ok(json!({"topics": topics}))
+}
 
 fn deletions_list(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_supervised(name)?;

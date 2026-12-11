@@ -49,6 +49,21 @@ fn declaration(platform: &str, apps: bool) -> Value {
     json!([{"name": platform, "methods": methods}])
 }
 
+/// Set for the coordinator's own plugins, which run beside it.
+const COORDINATOR_PLUGIN: &str = "VENDETTA_COORDINATOR_PLUGIN";
+
+/// The service plugin `plugin` declares: its own name, or, for the
+/// coordinator's own plugin, the name the worker it is relayed to serves it
+/// as (`coordinator-NAME`), so it never meets that worker's plugin of the same
+/// name.
+pub fn name(plugin: &str) -> String {
+    if std::env::var_os(COORDINATOR_PLUGIN).is_some() {
+        format!("coordinator-{plugin}")
+    } else {
+        plugin.to_owned()
+    }
+}
+
 /// Declares the service, then answers its calls on a thread of its own until
 /// the worker's connection ends. Declared before it returns, so the worker
 /// can ask for the endpoint at once.
@@ -58,11 +73,15 @@ pub fn start(
     apps: Option<Apps>,
     directory: PathBuf,
 ) -> Result<()> {
+    let service = name(platform);
+    // The coordinator's own declares which chats are bound alone: its
+    // endpoint and pairing are the coordinator's, never the worker's.
+    let apps = apps.filter(|_| service == platform);
     let client = Client::connect(control, platform)?;
     client.subscribe(&[Topic::ServiceCalls])?;
     client.call(
         "set_services",
-        json!({"services": declaration(platform, apps.is_some())}),
+        json!({"services": declaration(&service, apps.is_some())}),
     )?;
     vendetta_instance::Builder::new()
         .name(format!("{platform}-service"))
@@ -71,7 +90,10 @@ pub fn start(
             while !client.closed() {
                 heartbeat.beat();
                 match client.next_event(Duration::from_secs(1)) {
-                    Ok(Some(Event::ServiceCall { call, service })) if service == platform => {
+                    Ok(Some(Event::ServiceCall {
+                        call,
+                        service: called,
+                    })) if called == service => {
                         serve(&client, platform, call, apps.as_ref(), &directory);
                     }
                     Ok(_) => {}
@@ -250,6 +272,7 @@ pub(crate) fn bound(
                 platform: platform.into(),
                 name,
                 process_key: binding.process_key,
+                service: String::new(),
             });
         }
     }

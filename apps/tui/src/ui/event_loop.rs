@@ -517,6 +517,7 @@ pub fn run(
                     | Mode::Name { .. }
                     | Mode::Absorb { .. }
                     | Mode::Release(_)
+                    | Mode::DeleteElsewhere(_)
                     | Mode::ProjectFile(_)
             ) {
                 while let Ok(schedules) = schedules_receiver.try_recv() {

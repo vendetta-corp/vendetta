@@ -303,6 +303,7 @@ fn bound_from(entry: &Entry, source: Source) -> Result<Vec<(TopicRef, Place)>> {
                     account: topic.account,
                     owner: topic.owner,
                     destination: topic.destination,
+                    service: topic.service,
                 },
                 Place {
                     platform: topic.platform,
@@ -313,6 +314,7 @@ fn bound_from(entry: &Entry, source: Source) -> Result<Vec<(TopicRef, Place)>> {
         .collect::<Result<_>>()?;
     let key = |topic: &TopicRef| {
         (
+            topic.service.clone(),
             topic.account.clone(),
             topic.owner.clone(),
             topic.destination.channel.clone(),
@@ -453,7 +455,10 @@ fn ask_services_for(conversation: &str, process: Option<&str>) -> Result<Vec<Bou
             &std::sync::atomic::AtomicBool::new(false),
         )
         .with_context(|| format!("Ask {service} which chats are bound"))?;
-        topics.extend(parse(&service, answer)?);
+        topics.extend(parse(&service, answer)?.into_iter().map(|mut topic| {
+            topic.service.clone_from(&service);
+            topic
+        }));
     }
     Ok(topics)
 }
@@ -599,6 +604,7 @@ mod tests {
             platform: platform.into(),
             name: name.into(),
             process_key: String::new(),
+            service: String::new(),
         }
     }
 
