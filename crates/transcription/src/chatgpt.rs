@@ -13,12 +13,15 @@ use vendetta_credentials::TokenSource;
 const ENDPOINT: &str = "https://chatgpt.com/backend-api/transcribe";
 const MAX_TOKEN_BYTES: usize = 16 * 1024;
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
-    /// Resolved for each upload; no implicit Codex auth-file lookup.
+    /// A ChatGPT subscription access token, such as Codex's login, read for each
+    /// recording.
     pub token: TokenSource,
+    /// The language spoken, as a code such as `en`; detected when unset.
     pub language: Option<String>,
+    /// How long each part of a recording may take, in seconds, 1 to 300.
     #[serde(default = "crate::default_timeout")]
     pub timeout_seconds: u64,
 }

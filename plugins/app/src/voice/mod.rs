@@ -10,16 +10,17 @@ use serde::Deserialize;
 pub(crate) use hub::{Hub, Ports};
 
 /// `[plugins.app.voice]`: voice notes' longest, and which services serve calls.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct VoiceSettings {
-    /// The most of one voice note, or of all a send's voice together.
+    /// The longest voice note, or all of one send's voice notes together, in
+    /// seconds: 60 to 1800. The app stops recording there.
     pub max_seconds: u32,
-    /// The voice provider's service; with `brain`, turns calls on.
+    /// The service that holds a call's voice; with `brain`, it turns calls on.
     pub provider: Option<String>,
-    /// The brain's service.
+    /// The service that answers in a call.
     pub brain: Option<String>,
-    /// The longest call.
+    /// The longest call, in minutes: 1 to 120.
     pub max_minutes: u32,
 }
 

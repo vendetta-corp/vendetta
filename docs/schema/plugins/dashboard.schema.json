@@ -1,0 +1,5 @@
+{
+  "additionalProperties": false,
+  "description": "The apps' Overview: your agents in lanes by what they need, with filters and notices.",
+  "type": "object"
+}

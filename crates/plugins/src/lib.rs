@@ -405,6 +405,7 @@ pub fn shipped_manifest(name: &str) -> Option<Manifest> {
 /// A `[plugins.NAME]` table: what the worker reads of it, and the manifest of a
 /// plugin Vendetta does not ship. The plugin's own keys are its settings.
 #[derive(Clone, Deserialize, schemars::JsonSchema)]
+#[schemars(extend("additionalProperties" = true))]
 pub struct Plugin {
     /// The argv that starts the plugin; Vendetta's own plugins default to their
     /// program beside `vendetta`.

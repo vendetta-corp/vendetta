@@ -80,8 +80,56 @@ def real(schema, root):
         if isinstance(choices, list):
             rest = [c for c in choices if resolve(c, root).get('type') != 'null']
             if len(rest) == 1:
-                return {**{k: v for k, v in schema.items() if k != key}, **resolve(rest[0], root)}
-    return schema
+                return real({**{k: v for k, v in schema.items() if k != key}, **resolve(rest[0], root)}, root)
+    return tagged(schema, root)
+
+
+def first_sentence(text):
+    text = ' '.join((text or '').split('\n\n')[0].split())
+    found = re.match(r'(.+?\.)(?:\s|$)', text)
+    return (found.group(1) if found else text).rstrip('.')
+
+
+def tagged(schema, root):
+    """A table that is one of several kinds, a key such as `type` naming which, as
+    one table of all their keys: the tag lists the kinds, and a key that only some
+    take, or takes differently, says which."""
+    choices = [resolve(c, root) for c in schema.get('oneOf') or []]
+    if len(choices) < 2 or not all(is_table(c) for c in choices):
+        return schema
+    tags = [name for name, field in choices[0]['properties'].items()
+            if all('const' in resolve((c['properties'].get(name) or {}), root) for c in choices)]
+    if not tags:
+        return schema
+    tag = tags[0]
+    names = [resolve(c['properties'][tag], root)['const'] for c in choices]
+    kinds_text = '; '.join(f'`{n}`: {first_sentence(c.get("description"))}' if c.get('description') else f'`{n}`'
+                           for n, c in zip(names, choices))
+    properties = {tag: {'type': 'string', 'enum': names, 'description': f'Which kind: {kinds_text}.'}}
+    seen = {}
+    for name, choice in zip(names, choices):
+        for key, field in choice['properties'].items():
+            if key != tag:
+                seen.setdefault(key, []).append((name, field))
+    for key, fields in seen.items():
+        field = dict(fields[0][1])
+        alike = all(json.dumps(f, sort_keys=True) == json.dumps(field, sort_keys=True) for _, f in fields)
+        if alike:
+            if len(fields) < len(choices):
+                which = ', '.join(f'`{n}`' for n, _ in fields)
+                field['description'] = f'{field.get("description", "")} (only {which})'.strip()
+        else:
+            field.pop('default', None)
+            parts = []
+            for n, f in fields:
+                default = default_of(f)
+                parts.append(f'`{n}`' + (f' `{default}`' if default else ''))
+            field['description'] = f'{field.get("description", "")} (default by kind: {", ".join(parts)})'.strip()
+        properties[key] = field
+    merged = {k: v for k, v in schema.items() if k != 'oneOf'}
+    merged.update({'type': 'object', 'properties': properties, 'additionalProperties': False,
+                   'description': schema.get('description') or ''})
+    return merged
 
 
 def kinds(schema):
@@ -638,6 +686,11 @@ def page_file(path):
     return 'coordinator.toml' if path.stem == 'coordinator' else 'config.toml'
 
 
+def key_parts(dotted):
+    """A TOML dotted key's parts: `a."b.c"` → a, b.c."""
+    return [quoted or bare for quoted, bare in re.findall(r'"([^"]*)"|([A-Za-z0-9_-]+)', dotted)]
+
+
 def check_lines(text, schema, where, first, problems, defaults):
     """Every `key = value` line of a TOML text, commented out too, against `schema`:
     a key it takes, a value it takes; with `defaults`, an active line's value is
@@ -649,7 +702,7 @@ def check_lines(text, schema, where, first, problems, defaults):
         body = stripped.lstrip('#').strip() if commented else stripped
         header = re.fullmatch(r'\[\[?([A-Za-z0-9_."-]+)\]\]?(?:\s+#.*)?', body)
         if header:
-            table = [p.strip('"') for p in header.group(1).split('.')]
+            table = key_parts(header.group(1))
             continue
         assign = re.match(r'([A-Za-z0-9_"-]+(?:\.[A-Za-z0-9_"-]+)*)\s*=\s*\S', body)
         if not assign:
@@ -658,7 +711,7 @@ def check_lines(text, schema, where, first, problems, defaults):
             value = tomllib.loads(body)
         except tomllib.TOMLDecodeError:
             continue  # prose, or a value over several lines: the text is validated whole
-        key = [p.strip('"') for p in assign.group(1).split('.')]
+        key = key_parts(assign.group(1))
         field = schema.at([*table, *key])
         name = f'[{".".join(table)}] {".".join(key)}' if table else '.'.join(key)
         if field is None:

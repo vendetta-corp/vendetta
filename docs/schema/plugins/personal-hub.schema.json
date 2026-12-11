@@ -1,0 +1,24 @@
+{
+  "additionalProperties": false,
+  "description": "Your Personal Hub tasks in the chooser, apps, and HUD, and its reminders and\ncaptures as the Master's schedules.",
+  "properties": {
+    "executable": {
+      "default": "personal-hub",
+      "description": "The `personal-hub` program: a name on `PATH` or an absolute path.",
+      "type": "string"
+    },
+    "poll_seconds": {
+      "default": 3,
+      "description": "How often the vault is checked for changes, in seconds, 1 to 3600.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "vault": {
+      "default": null,
+      "description": "Your Personal Hub vault's folder, an absolute path. Required.",
+      "type": "string"
+    }
+  },
+  "type": "object"
+}

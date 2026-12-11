@@ -124,3 +124,11 @@ fn trust_is_keyed_on_the_real_path() {
     let real = fs::canonicalize(&real).unwrap();
     assert_eq!(trust_root(&directory.path().join("home/agent")), real);
 }
+
+#[test]
+fn settings_schema_is_current() {
+    vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+        "harness-claude",
+        env!("CARGO_MANIFEST_DIR"),
+    );
+}

@@ -60,7 +60,7 @@ Every top-level key and table of `config.toml`. Their keys and defaults:
 | `[owner]` | What agents may do in the owner's place (`[owner]`). |  |
 | `[people]` | Limits on each person's sandboxes, and whether they get a Master. | [People](people.md#what-add-makes) |
 | `[person]` | Written by the admin into a person's config; do not edit. | [People](people.md) |
-| `[plugins.NAME]` | Turn a plugin on and set it: `enabled`, `command`, and the plugin's own keys. | [Plugins](plugins.md) |
+| `[plugins]` | Turn a plugin on and set it: `enabled`, `command`, and the plugin's own keys. | [Plugins](plugins.md) |
 | `[sandboxes]` | Sandbox projects' runtime, image, and limits. | [Sandboxes](sandboxes.md#configuration) |
 | `[schedules]` | How many finished one-time schedules the scheduler keeps. | [Schedules](scheduling.md) |
 | `[secrets]` | What agents see of your password manager, and what they read without asking. It applies as far as you confirmed it (`vendetta secret confirm`). | [Secrets](secrets.md#in-your-config) |

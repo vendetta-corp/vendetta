@@ -128,3 +128,11 @@ fn the_extension_goes_where_omp_loads_it() {
 fn it_runs_in_sandboxes() {
     assert!(Omp.declaration().has(Capability::Sandboxes));
 }
+
+#[test]
+fn settings_schema_is_current() {
+    vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+        "harness-omp",
+        env!("CARGO_MANIFEST_DIR"),
+    );
+}

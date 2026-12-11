@@ -19,14 +19,17 @@ use vendetta_credentials::TokenSource;
 use vendetta_protocol::{Client, Event, Heartbeat, ServiceCall, Topic, services::SPEECH};
 use vendetta_ui_common::plugin::{control_socket, plugin_table};
 
-/// `[plugins.speech]`.
-#[derive(Default, Deserialize)]
+/// Transcription of voice notes and dictation, and the voice that reads replies
+/// aloud, for the other plugins.
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
     /// Read by the worker, which only supervises an enabled plugin.
     #[serde(rename = "enabled")]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
     /// Speech to text: `provider` picks the service, the other keys are its.
     transcription: Option<vendetta_transcription::Settings>,
@@ -34,28 +37,32 @@ struct Settings {
     narration: Option<NarrationSettings>,
 }
 
-/// `[plugins.speech.narration]`: `provider` picks the voice, the other keys are its.
-#[derive(Deserialize)]
+/// The voice that reads replies aloud: `provider` picks it, the other keys are its own.
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(tag = "provider", rename_all = "lowercase")]
 enum NarrationSettings {
     /// A local program, such as Piper: text on stdin, MP3 out.
     Command(vendetta_voice::CommandSettings),
+    /// A voice from your ElevenLabs account.
     ElevenLabs(ElevenLabsTable),
 }
 
 /// `provider = "elevenlabs"`.
 // No Debug: the credential command may name sensitive references.
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ElevenLabsTable {
+    /// An ElevenLabs API key, read at the start of each reading.
     token: TokenSource,
-    /// The provider's voice ID.
+    /// The ElevenLabs voice ID.
     voice: String,
+    /// The ElevenLabs text-to-speech model.
     #[serde(default = "vendetta_voice::default_model")]
     model: String,
+    /// How long each piece may take, in seconds, 5 to 300.
     #[serde(default = "vendetta_voice::default_timeout")]
     timeout_seconds: u64,
-    /// Tests only: a stand-in voice service at an `http://` loopback address.
+    /// For tests only: a stand-in voice service at an `http://` loopback address.
     endpoint: Option<String>,
 }
 
@@ -174,6 +181,14 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "speech",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     fn parse(text: &str) -> Result<speech::Speech> {
         let config = vendetta_ui_common::plugin::parse_plugin_table::<Settings>(text, "speech")?;

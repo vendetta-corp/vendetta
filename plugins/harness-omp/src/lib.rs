@@ -479,6 +479,11 @@ const SWITCHES: &[&str] = &[
     "--yolo",
 ];
 
+/// omp's agents: launched, resumed, their transcripts read, and their questions and images answered.
+#[derive(Default, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct Settings {}
+
 #[cfg(test)]
 mod tests;
 

@@ -1,0 +1,5 @@
+{
+  "additionalProperties": false,
+  "description": "Alerts as desktop notifications when an agent finishes, asks a question, or waits for an approval.",
+  "type": "object"
+}

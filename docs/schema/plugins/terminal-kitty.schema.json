@@ -1,0 +1,83 @@
+{
+  "additionalProperties": false,
+  "description": "Kitty as a terminal: its windows and tabs, the chooser over them, tab titles,\nand shortcuts.",
+  "properties": {
+    "keys": {
+      "additionalProperties": false,
+      "description": "Vendetta's shortcuts in Kitty.",
+      "properties": {
+        "agents": {
+          "default": "",
+          "description": "This project's Agents.",
+          "type": "string"
+        },
+        "chooser": {
+          "default": "",
+          "description": "The chooser.",
+          "type": "string"
+        },
+        "history": {
+          "default": "",
+          "description": "The chooser with its history in focus.",
+          "type": "string"
+        },
+        "layout": {
+          "default": "",
+          "description": "This project's Agents: the one in view alone, or all of them side by side.",
+          "type": "string"
+        },
+        "master": {
+          "default": "",
+          "description": "Open the Master agent.",
+          "type": "string"
+        },
+        "overview": {
+          "default": "",
+          "description": "The overview.",
+          "type": "string"
+        },
+        "previous": {
+          "default": "",
+          "description": "Open the previously focused agent.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "popup": {
+      "default": "auto",
+      "description": "How the chooser opens over a Kitty window.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "A panel where the desktop has them, an overlay window elsewhere.",
+          "type": "string"
+        },
+        {
+          "const": "panel",
+          "description": "A layer panel.",
+          "type": "string"
+        },
+        {
+          "const": "overlay",
+          "description": "An overlay window over the Kitty window.",
+          "type": "string"
+        }
+      ]
+    },
+    "sockets": {
+      "default": [],
+      "description": "Kitty sockets to use, each `unix:/path`. Empty finds running Kitties on\nLinux; macOS needs them named.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "tab_labels": {
+      "default": false,
+      "description": "Title tabs after the agents running in them.",
+      "type": "boolean"
+    }
+  },
+  "type": "object"
+}

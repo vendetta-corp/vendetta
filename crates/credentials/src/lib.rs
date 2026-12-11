@@ -30,19 +30,25 @@ fn credential_timeout() -> Duration {
 const MAX_CREDENTIAL: usize = 256;
 const STOP_INTERVAL: Duration = Duration::from_millis(25);
 
+/// Where a token comes from: an environment variable, a command, or the password manager.
 // Deliberately not Debug: command arguments may contain sensitive information.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum TokenSource {
+    /// The token in an environment variable.
     Env {
+        /// The environment variable that holds the token.
         env: String,
     },
+    /// The token a command prints.
     Command {
+        /// The command, program and arguments, whose output is the token.
         command: Vec<String>,
     },
-    /// `{ secret = "SCHEME://VAULT/ITEM[/FIELD]" }`: read through the worker
-    /// (`secret_config`), once the owner confirmed the config naming it.
+    /// `{ secret = "SCHEME://VAULT/ITEM[/FIELD]" }`: read through the worker,
+    /// once you confirmed the config naming it.
     Secret {
+        /// A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.
         secret: SecretRef,
     },
 }

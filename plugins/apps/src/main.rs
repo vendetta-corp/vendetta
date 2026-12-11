@@ -41,15 +41,17 @@ const REBUILD: Duration = Duration::from_secs(10);
 const STALE_MS: i64 = 6 * 60 * 60 * 1000;
 const SETTLE: Duration = Duration::from_millis(500);
 
-/// `[plugins.apps]`.
-#[derive(Default, Deserialize)]
+/// The marketplace of apps agents fill in instead of writing a page, and the Apps screen.
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Settings {
     #[serde(rename = "enabled", default)]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command", default)]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
-    /// Sources besides the official one and the owner's own.
+    /// Sources of apps besides the official one and your own.
     #[serde(default)]
     sources: Vec<Added>,
 }
@@ -837,6 +839,14 @@ mod plugin_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "apps",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     #[test]
     fn a_named_instance_s_name_reads_back_and_service_callers_name_chats_only_as_owners() {

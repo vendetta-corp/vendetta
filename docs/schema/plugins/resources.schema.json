@@ -1,0 +1,5 @@
+{
+  "additionalProperties": false,
+  "description": "The apps' Resources page: CPU, memory, disks, and network of every linked host.",
+  "type": "object"
+}

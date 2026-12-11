@@ -1,0 +1,115 @@
+{
+  "additionalProperties": false,
+  "description": "Issues and pull requests from GitHub, GitLab, and Forgejo for your projects' repositories.",
+  "properties": {
+    "fake": {
+      "default": false,
+      "description": "Sample items on a made-up host, for trying the page and for tests.",
+      "type": "boolean"
+    },
+    "hosts": {
+      "description": "The forges to read, one table each.",
+      "items": {
+        "additionalProperties": false,
+        "description": "One forge host to read issues and pull requests from.",
+        "properties": {
+          "api": {
+            "description": "The API's base URL, when not the forge's usual one for the host.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host": {
+            "description": "The forge's host name: `github.com` for GitHub and `gitlab.com` for GitLab\nwhen unset; a Forgejo host must name it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "Which forge the host runs: `github`, `gitlab`, or `forgejo`.",
+            "enum": [
+              "github",
+              "gitlab",
+              "forgejo"
+            ],
+            "type": "string"
+          },
+          "repos": {
+            "default": [],
+            "description": "Repositories, as `OWNER/REPO`, to list besides those your projects' remotes name.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "description": "The token in an environment variable.",
+                    "properties": {
+                      "env": {
+                        "description": "The environment variable that holds the token.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "env"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "The token a command prints.",
+                    "properties": {
+                      "command": {
+                        "description": "The command, program and arguments, whose output is the token.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "command"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                    "properties": {
+                      "secret": {
+                        "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "secret"
+                    ],
+                    "type": "object"
+                  }
+                ],
+                "description": "Where a token comes from: an environment variable, a command, or the password manager."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The token to read the forge with; for GitHub, your GitHub connection when unset.\nRequired for GitLab and Forgejo."
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "type": "object"
+}

@@ -22,17 +22,22 @@ use vendetta_credentials::TokenSource;
 /// This plugin's name, its `[plugins.telegram]` table, and its platform.
 pub const PLUGIN: &str = "telegram";
 
-/// The plugin-owned `[plugins.telegram]` table. `command` and `enabled` are
-/// recognized by the core's supervisor.
-#[derive(Clone, Deserialize)]
+/// A Telegram topic for each conversation, through your own bot.
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    /// Your Telegram user ID: only your messages reach agents.
     pub owner_id: i64,
+    /// The bot's token: from an environment variable, a command, or the password
+    /// manager.
     pub token: TokenSource,
+    /// What agents' progress messages show.
     #[serde(default)]
     pub progress: vendetta_protocol::ProgressContent,
+    /// Stopping managed agents bound to Telegram after they sit idle.
     #[serde(default)]
     pub idle_timeout: IdleTimeoutSettings,
+    /// Your voice notes.
     #[serde(default)]
     pub voice: VoiceSettings,
     /// Secret requests' approval cards show here; the apps' policy can turn
@@ -41,8 +46,10 @@ pub struct Settings {
     pub secret_approvals: bool,
     /// Read by the core's supervisor.
     #[serde(default, rename = "command")]
+    #[schemars(skip)]
     _command: serde::de::IgnoredAny,
     #[serde(default, rename = "enabled")]
+    #[schemars(skip)]
     _enabled: serde::de::IgnoredAny,
 }
 
@@ -106,6 +113,14 @@ mod tests {
     use super::*;
     use serde_json::json;
     use vendetta_chat_router::plugin::parse;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            PLUGIN,
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     const TABLE: &str = "[plugins.telegram]\nowner_id = 42\ntoken = { env = \"TEST_TOKEN\" }\n";
 

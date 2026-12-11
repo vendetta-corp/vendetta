@@ -1,0 +1,87 @@
+{
+  "additionalProperties": false,
+  "description": "Your Claude login, and your Codex and Antigravity logins, for your sandboxes and people's, the tokens kept on your side.",
+  "properties": {
+    "agy": {
+      "default": null,
+      "description": "Your agy, run as `agy usage --json` to refresh the login; by default `agy`\non `PATH`, else `~/.local/bin/agy`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "agy_auth": {
+      "default": null,
+      "description": "Your Antigravity login: `keyring`, or agy's token file. By default the\nkeyring when `secret-tool` is on `PATH`, falling back to\n`~/.gemini/antigravity-cli/antigravity-oauth-token`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "agy_upstream": {
+      "default": "https://daily-cloudcode-pa.googleapis.com",
+      "description": "Cloud Code's address, for Antigravity; `http://` only to loopback, for tests.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "agy_userinfo_upstream": {
+      "default": "https://www.googleapis.com",
+      "description": "Google's user info address, for Antigravity; `http://` only to loopback, for tests.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "claude": {
+      "default": null,
+      "description": "Your Claude, run as one minimal `claude -p` request to refresh the login;\nby default `claude` on `PATH`, else `~/.local/bin/claude`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "codex": {
+      "default": null,
+      "description": "Your Codex, run as `codex app-server` to refresh the login; by default\n`codex` on `PATH`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "codex_auth": {
+      "default": "~/.codex/auth.json",
+      "description": "Your Codex login.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "codex_upstream": {
+      "default": "https://chatgpt.com",
+      "description": "ChatGPT's address, for Codex; `http://` only to loopback, for tests.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "credentials": {
+      "default": "~/.claude/.credentials.json",
+      "description": "Your Claude's credentials file, which holds the login.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "upstream": {
+      "default": "https://api.anthropic.com",
+      "description": "The Claude API's address; `http://` only to loopback, for tests.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "type": "object"
+}

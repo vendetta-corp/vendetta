@@ -1,0 +1,150 @@
+{
+  "additionalProperties": false,
+  "description": "Push-to-talk dictation: a shortcut records you, and the transcript goes to the\nagent in the window you were in, or is pasted.",
+  "properties": {
+    "delivery": {
+      "default": "agent",
+      "description": "Where a transcript goes: `agent` submits it to the agent in the window\nyou were in, pasting it where there is none; `paste` always pastes.",
+      "oneOf": [
+        {
+          "const": "agent",
+          "description": "Submitted as a prompt to the agent shown in the window that had focus\nas recording began, or pasted when that window shows no agent.",
+          "type": "string"
+        },
+        {
+          "const": "paste",
+          "description": "Pasted into the window that had focus.",
+          "type": "string"
+        }
+      ]
+    },
+    "frontend": {
+      "additionalProperties": true,
+      "description": "The desktop frontend each dictation starts, which shows it and pastes.",
+      "properties": {
+        "allow_multiline_paste": {
+          "default": false,
+          "description": "Paste a transcript of several lines; otherwise it stays on the clipboard.",
+          "type": "boolean"
+        },
+        "blocked_window_classes": {
+          "default": [],
+          "description": "Hyprland window classes, matched case-insensitively, that never get a paste.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "command": {
+          "description": "The frontend's program and arguments, such as\n`[\"vendetta-dictation-hyprland\"]`; never a shell line.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "command_timeout_ms": {
+          "default": 2000,
+          "description": "How long `hyprctl` and `wl-copy` may take before they are stopped, in\nmilliseconds, 100 to 10000.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hyprctl_command": {
+          "default": "hyprctl",
+          "description": "The `hyprctl` program to run.",
+          "type": "string"
+        },
+        "paste_delay_ms": {
+          "default": 20,
+          "description": "How long to wait after copying before pasting, in milliseconds, up to 1000.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "paste_key": {
+          "default": "V",
+          "description": "The paste shortcut's key.",
+          "type": "string"
+        },
+        "paste_modifiers": {
+          "default": "CTRL",
+          "description": "The paste shortcut's modifiers in most windows.",
+          "type": "string"
+        },
+        "require_same_window": {
+          "default": true,
+          "description": "Paste only into the window that had focus when recording began.",
+          "type": "boolean"
+        },
+        "terminal_paste_modifiers": {
+          "default": "CTRL SHIFT",
+          "description": "The paste shortcut's modifiers in a terminal, which reads Ctrl+V itself.",
+          "type": "string"
+        },
+        "terminal_window_classes": {
+          "default": [
+            "kitty",
+            "Alacritty",
+            "foot",
+            "footclient",
+            "org.wezfurlong.wezterm",
+            "com.mitchellh.ghostty",
+            "org.gnome.Ptyxis",
+            "org.gnome.Console",
+            "org.gnome.Terminal",
+            "gnome-terminal-server",
+            "org.kde.konsole",
+            "konsole",
+            "xterm",
+            "XTerm",
+            "URxvt",
+            "st-256color",
+            "com.gexperts.Tilix",
+            "terminator",
+            "Rio"
+          ],
+          "description": "Hyprland window classes, matched case-insensitively, that are terminals;\nreplaces the built-in list of common terminals.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "wl_copy_command": {
+          "default": "wl-copy",
+          "description": "The `wl-copy` program to run.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "recording": {
+      "additionalProperties": false,
+      "description": "The microphone, and how long one recording may run.",
+      "properties": {
+        "device": {
+          "default": null,
+          "description": "A microphone ID or name from `vendetta-dictation devices`; the default\ninput otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_seconds": {
+          "default": 1800,
+          "description": "At this length the recording stops and is transcribed, up to 7200.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "type": "object"
+}

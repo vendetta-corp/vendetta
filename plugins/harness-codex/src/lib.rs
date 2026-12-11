@@ -438,5 +438,10 @@ fn parse_final(value: &Value, line_start: u64, line_hash: u64) -> Option<Message
     })
 }
 
+/// Codex's agents: their state, conversations, usage, and launches.
+#[derive(Default, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct Settings {}
+
 #[cfg(test)]
 mod tests;

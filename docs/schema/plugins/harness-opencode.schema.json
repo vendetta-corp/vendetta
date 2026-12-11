@@ -1,0 +1,5 @@
+{
+  "additionalProperties": false,
+  "description": "OpenCode's agents: launched and resumed, their questions and images answered.",
+  "type": "object"
+}

@@ -1,0 +1,120 @@
+{
+  "additionalProperties": false,
+  "description": "A voice call's audio: it hears you and speaks through ElevenLabs.",
+  "properties": {
+    "eagerness": {
+      "default": "normal",
+      "description": "How soon a pause ends your turn.",
+      "oneOf": [
+        {
+          "const": "patient",
+          "description": "Waits longest.",
+          "type": "string"
+        },
+        {
+          "const": "normal",
+          "description": "In between.",
+          "type": "string"
+        },
+        {
+          "const": "eager",
+          "description": "Answers soonest.",
+          "type": "string"
+        }
+      ]
+    },
+    "endpoint": {
+      "description": "For tests only: a stand-in API at an `http://` loopback address.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "language": {
+      "default": "en",
+      "description": "The language you speak, as a code such as `en`.",
+      "type": "string"
+    },
+    "listen": {
+      "default": "127.0.0.1:8749",
+      "description": "The loopback address ElevenLabs' calls arrive on, published with the\nTailscale plugin or a proxy of your own.",
+      "type": "string"
+    },
+    "model": {
+      "default": "eleven_v4_turbo",
+      "description": "The ElevenLabs voice model.",
+      "type": "string"
+    },
+    "public_url": {
+      "description": "The `wss://` URL ElevenLabs calls, for a proxy of your own; without\nit, the exposing plugin's public address.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "token": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "description": "The token in an environment variable.",
+          "properties": {
+            "env": {
+              "description": "The environment variable that holds the token.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "env"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The token a command prints.",
+          "properties": {
+            "command": {
+              "description": "The command, program and arguments, whose output is the token.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+          "properties": {
+            "secret": {
+              "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "secret"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "An ElevenLabs API key."
+    },
+    "transcription": {
+      "default": "scribe_v3_live",
+      "description": "The ElevenLabs model that hears you.",
+      "type": "string"
+    },
+    "voice": {
+      "description": "The ElevenLabs voice ID.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "token",
+    "voice"
+  ],
+  "type": "object"
+}

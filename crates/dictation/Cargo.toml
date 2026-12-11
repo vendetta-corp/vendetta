@@ -10,6 +10,7 @@ vendetta-instance = { path = "../instance" }
 anyhow.workspace = true
 chrono.workspace = true
 libc.workspace = true
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 vendetta-protocol = { path = "../protocol" }

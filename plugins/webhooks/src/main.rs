@@ -59,18 +59,22 @@ struct Cli {
     config: Option<PathBuf>,
 }
 
-/// `[plugins.webhooks]`.
-#[derive(Deserialize)]
+/// URLs that run a schedule when a service calls them, such as a forge's webhook.
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
     /// Read by the worker, which only supervises an enabled plugin.
     #[serde(rename = "enabled")]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
-    /// A loopback address and port.
+    /// The loopback address and port the hooks are served on; expose it with
+    /// `tailscale serve` or Funnel.
     listen: SocketAddr,
-    /// Each hook by its name, the last part of its path, `/hooks/NAME`.
+    /// Each hook by its name, the last part of its path, `/hooks/NAME`: 1 to 64
+    /// lowercase letters, digits, `-`, or `_`.
     hooks: BTreeMap<String, HookSettings>,
 }
 
@@ -85,27 +89,31 @@ impl Default for Settings {
     }
 }
 
-/// `[plugins.webhooks.hooks.NAME]`.
-#[derive(Deserialize)]
+/// A hook: the schedule it runs and how a request proves it comes from the service.
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct HookSettings {
-    /// The schedule a request runs.
+    /// The schedule a request runs, by name.
     schedule: String,
-    /// The shared secret, from a command or the environment.
+    /// The shared secret, at least 16 bytes: from an environment variable, a
+    /// command, or the password manager.
     secret: TokenSource,
+    /// How a request proves it knows the secret.
     #[serde(default)]
+    #[schemars(extend("default" = "bearer"))]
     auth: auth::Kind,
-    /// For `auth = "hmac"`: the header carrying the signature.
+    /// For `auth = "hmac"`: the header carrying the signature; unset,
+    /// `X-Vendetta-Signature-256`.
     signature_header: Option<String>,
-    /// Pass the request body on to the agent, after the prompt.
+    /// Pass the request body on to the agent, after the schedule's prompt.
     #[serde(default)]
     body: bool,
-    /// Runs accepted per minute.
+    /// Runs accepted per minute, 1 to 60.
     #[serde(default = "default_per_minute")]
     per_minute: u32,
-    /// The forge events that run it, as `EVENT` or `EVENT.ACTION`: the event from
-    /// `X-GitHub-Event` (or Forgejo's, Gitea's), the action from the body's `action`.
-    /// Empty: every request.
+    /// The forge events that run it, at most 32, as `EVENT` or `EVENT.ACTION`
+    /// (`pull_request.opened`): the event from `X-GitHub-Event` (or Forgejo's,
+    /// Gitea's), the action from the body's `action`. Empty: every request.
     #[serde(default)]
     events: Vec<String>,
 }
@@ -561,6 +569,14 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "webhooks",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     fn shared(body: bool, per_minute: u32) -> (Shared, Receiver<Job>) {
         let now = Instant::now();

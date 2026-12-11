@@ -31,25 +31,35 @@ const TERMINALS: &[&str] = &[
     "Rio",
 ];
 
-#[derive(Debug, Clone, Deserialize)]
+/// The keys documented in `[plugins.dictation.frontend]`: the dictation plugin's
+/// schema describes them, and `the_dictation_schema_describes_these_keys` keeps it
+/// in step with this type.
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// Paste only into the window that had focus when recording began.
     pub require_same_window: bool,
+    /// Paste a transcript of several lines; otherwise it stays on the clipboard.
     pub allow_multiline_paste: bool,
-    /// Hyprland classes, matched case-insensitively, that never get a paste.
+    /// Hyprland window classes, matched case-insensitively, that never get a paste.
     pub blocked_window_classes: Vec<String>,
+    /// How long to wait after copying before pasting, in milliseconds, up to 1000.
     pub paste_delay_ms: u64,
-    /// Desktop tools are killed past this deadline.
+    /// How long `hyprctl` and `wl-copy` may take before they are stopped, in
+    /// milliseconds, 100 to 10000.
     pub command_timeout_ms: u64,
     /// The paste shortcut's modifiers in most windows.
     pub paste_modifiers: String,
     /// The paste shortcut's modifiers in a terminal, which reads Ctrl+V itself.
     pub terminal_paste_modifiers: String,
-    /// Hyprland classes, matched case-insensitively, that are terminals.
+    /// Hyprland window classes, matched case-insensitively, that are terminals;
+    /// replaces the built-in list of common terminals.
     pub terminal_window_classes: Vec<String>,
+    /// The paste shortcut's key.
     pub paste_key: String,
+    /// The `hyprctl` program to run.
     pub hyprctl_command: String,
+    /// The `wl-copy` program to run.
     pub wl_copy_command: String,
 }
 
@@ -133,6 +143,28 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dictation_schema_describes_these_keys() {
+        let mut dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        while !dir.join("docs/schema").is_dir() {
+            dir = dir.parent().unwrap();
+        }
+        let text =
+            std::fs::read_to_string(dir.join("docs/schema/plugins/dictation.schema.json")).unwrap();
+        let documented: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut documented = documented["properties"]["frontend"]["properties"]
+            .as_object()
+            .expect("[plugins.dictation.frontend] keys")
+            .clone();
+        documented.remove("command");
+        let own = vendetta_protocol::plugin_settings::settings_schema::<Settings>();
+        assert_eq!(
+            serde_json::Value::Object(documented),
+            own["properties"],
+            "keep the dictation plugin's HyprlandFrontend in step with these settings"
+        );
+    }
 
     #[test]
     fn unknown_or_unsafe_settings_are_rejected() {
