@@ -49,7 +49,6 @@ Each area's file holds its rules, file notes, and tests.
 | diff elements, page marks, `plugins/diff` | `docs/dev/plugin-ui-diffs.md` and `docs/dev/plugin-ui.md` |
 | forges: `crates/forge`, `plugins/forges` | `docs/dev/forges.md`, `docs/dev/forges-pages.md`, and `docs/dev/plugin-ui.md` |
 | `plugins/apps`, `marketplace/` | `plugins/apps/AGENTS.md` |
-| `plugins/pictures`, `agents::pictures` | `plugins/pictures/AGENTS.md` |
 | `coordinator` | `docs/dev/coordinator*.md` |
 | `hosts` | `docs/dev/hosts.md` |
 | `workflows` | `docs/dev/workflows.md` |
