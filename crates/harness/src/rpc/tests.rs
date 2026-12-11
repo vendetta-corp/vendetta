@@ -109,6 +109,7 @@ impl Harness for Echo {
     }
     fn user_input_since(&self, watch: &InputWatch) -> Result<InputSeen> {
         if watch.digest == 0 {
+            // sleep-ok: the stand-in harness never answers within the call's 2 s deadline.
             std::thread::sleep(Duration::from_secs(3));
         }
         Ok(InputSeen {

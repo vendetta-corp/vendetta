@@ -214,6 +214,7 @@ fn cancellation_and_deadline_kill_and_reap_owned_helpers() {
             while Instant::now() < deadline
                 && !fs::read_to_string(&pid_file).is_ok_and(|pid| pid.parse::<u32>().is_ok())
             {
+                // sleep-ok: a step of the poll above, until the helper wrote its pid.
                 thread::sleep(Duration::from_millis(5));
             }
             stop.store(true, Ordering::Relaxed);
@@ -350,6 +351,7 @@ fn a_timed_out_helper_takes_the_programs_it_started_with_it() {
         })
     {
         assert!(Instant::now() < gone, "the helper's own child outlived it");
+        // sleep-ok: a step of the poll above, until the helper's child is gone.
         thread::sleep(Duration::from_millis(20));
     }
 }
