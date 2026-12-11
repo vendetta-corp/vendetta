@@ -68,7 +68,6 @@ impl Worker {
         vendetta_layers_testing::serve();
         crate::control::methods::install_handles();
         vendetta_projects::above::install();
-        let name = instance.name().to_owned();
         let config = dir.join("config.toml");
         std::fs::write(
             &config,
@@ -77,6 +76,18 @@ impl Worker {
                 tmux.map_or_else(|| dir.join("no-tmux"), std::path::Path::to_path_buf)
             ),
         )?;
+        Self::run_loop(instance, dir, temp, config)
+    }
+
+    /// Runs `instance`'s worker loop on its config at `config`, once its
+    /// control socket answers.
+    fn run_loop(
+        instance: Arc<Instance>,
+        dir: &std::path::Path,
+        temp: Option<tempfile::TempDir>,
+        config: PathBuf,
+    ) -> Result<Self> {
+        let name = instance.name().to_owned();
         let running = {
             let config = config.clone();
             instance.run(|| {
@@ -228,6 +239,44 @@ impl Worker {
             })
         });
         id
+    }
+
+    /// Ends it as a killed process ends: its loop stops, and its threads
+    /// that outlive the loop (its coordinator link, its scans) find empty
+    /// folders from then on, no enrollment or agents of its own.
+    pub(crate) fn kill(&self) -> Result<()> {
+        self.stop_now()?;
+        let gone = self.dir.join("gone").join(self.instance.name());
+        for (variable, folder) in FOLDERS {
+            let path = gone.join(folder);
+            super::private(&path);
+            self.instance.set_var(variable, &path);
+        }
+        Ok(())
+    }
+
+    /// Kills it and starts it again on its folders and config, in a new
+    /// instance, as a restarted process starts: nothing of the old one's
+    /// memory comes along. `carry` names the variables set on its
+    /// instance, beyond its folders, that the new one takes too.
+    pub(crate) fn restart(mut self, carry: &[&str]) -> Result<Self> {
+        let instance = Instance::new(self.instance.name());
+        for variable in FOLDERS.iter().map(|(variable, _)| *variable).chain(
+            ["FIXTURE_AGENT_DIR"]
+                .into_iter()
+                .chain(carry.iter().copied()),
+        ) {
+            match self.instance.var_os(variable) {
+                Some(value) => instance.set_var(variable, value),
+                None => instance.remove_var(variable),
+            }
+        }
+        for variable in ["TMUX", "TMUX_PANE", "VENDETTA_CONFIG"] {
+            instance.remove_var(variable);
+        }
+        self.kill()?;
+        let dir = self.dir.clone();
+        Self::run_loop(instance, &dir, self._temp.take(), self.config.clone())
     }
 
     /// Stops it as `vendetta notify stop` does, and waits for its loop to end.

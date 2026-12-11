@@ -266,10 +266,10 @@ note = "An owned coordinator and two owned workers with checkouts of one fixture
 
 [[test]]
 run = "python3 tests/coordinator_fleet_places.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["src/worker/fleet.rs", "crates/coordinator/src/coordinator/route.rs", "src/control/methods/resources.rs", "crates/projects/src/projects/registry.rs", "crates/projects/src/projects/placing.rs", "crates/protocol/src/rpc/projects.rs", "crates/tmux/src/managed.rs", "tests/coordinator_fleet_places.py", "crates/base/src/link/**"]
 before = ["itest"]
-note = "An owned coordinator, worker A with a checkout and worker mac with none: A offers mac as a place that clones first, a launch there clones and starts on mac, a second starts in the session the first made, and with mac stopped A still offers it refused worker_unreachable and fleet_resources lists it unreachable."
+note = "Nightly: the in-process `fleet_tests::fleet_places` covers mac offered clonable, the clone job and launches there, the second in the first's session, and mac gone refused and unreachable; this keeps real worker processes. An owned coordinator, worker A with a checkout and worker mac with none: A offers mac as a place that clones first, a launch there clones and starts on mac, a second starts in the session the first made, and with mac stopped A still offers it refused worker_unreachable and fleet_resources lists it unreachable."
 
 [[test]]
 run = "python3 tests/coordinator_claude.py"

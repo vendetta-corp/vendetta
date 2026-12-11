@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves the 61 tests that took 2 s or more to Deploy, which runs every test.
+# leaves the 62 tests that took 2 s or more to Deploy, which runs every test.
 [profile.gate]
 default-filter = """not (
   (binary_id(=vendetta-agents) & test(=agents::discovery::tests::agents_in_another_pid_namespace_are_not_listed)) |
@@ -58,6 +58,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=world::secrets::agents_read_secrets_as_their_grants_say)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::coordinator::a_coordinator_links_its_workers_and_reaches_one_from_another)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::credentials::a_synced_credential_reaches_each_worker_sealed_and_the_coordinator_never_reads_it)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::fleet_places::every_worker_is_a_place_that_clones_first_and_one_gone_is_refused)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::hosts::a_workers_host_is_its_own_and_contained)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::leases::a_leased_plugin_runs_on_its_holder_alone_and_a_strict_one_stops_with_the_coordinator)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::schedules::schedules_fire_once_on_their_target_and_a_claim_waits_out_the_coordinator)) |
