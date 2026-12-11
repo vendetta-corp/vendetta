@@ -845,6 +845,23 @@ pub fn master_call(method: &str, params: Value) -> Result<Value> {
     )
 }
 
+/// A call about another worker's agent named by its wrapped `key`, on that
+/// worker, which runs it as its owner's: the caller's rights are this
+/// worker's to check first. Without the coordinator, refused.
+pub fn agent_call(key: &str, method: &str, params: Value) -> Result<Value> {
+    let link = link().ok_or_else(|| {
+        anyhow::anyhow!(
+            "worker_unreachable: this agent runs on another worker, and the coordinator is down"
+        )
+    })?;
+    ask(
+        &link,
+        "fleet_call",
+        json!({"key": key, "history": false, "method": method, "params": params}),
+        CALL_TIME,
+    )
+}
+
 /// The coordinator's word on whether this worker holds `job` at `epoch`;
 /// `None` while it is down.
 pub fn lease_fence(job: &str, epoch: u64) -> Option<Result<()>> {

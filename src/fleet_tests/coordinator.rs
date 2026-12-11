@@ -355,6 +355,70 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         || (!second.alive()).then_some(()),
     );
 
+    // Deleted from A, exited and managing an empty team: B deletes it, so
+    // neither lists it again and its team is gone everywhere.
+    let conversation = target["conversation_key"].as_str().unwrap().to_owned();
+    assert!(conversation.starts_with("vendetta:worker:"), "{target}");
+    let own_conversation = vendetta_protocol::worker_identity(&conversation)
+        .unwrap()
+        .1
+        .to_owned();
+    // B's own team, as B's agents make theirs: only B drops it.
+    let member = own["conversation_key"].as_str().unwrap().to_owned();
+    b.owner(
+        "assign_agents",
+        json!({"manager": own_conversation, "members": [member]}),
+    );
+    b.owner(
+        "release_agents",
+        json!({"manager": own_conversation, "agents": [member]}),
+    );
+    wait(
+        || "A hears of B's manager".into(),
+        || {
+            a.0.run(|| vendetta_agents::agents::teams::current().is_manager(&conversation))
+                .then_some(())
+        },
+    );
+    let history_has = |worker: &Worker, key: &str| {
+        worker.call("list_history", json!({}))["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["conversation_key"] == key)
+    };
+    wait(
+        || "A lists B's exited agent".into(),
+        || history_has(&a, &conversation).then_some(()),
+    );
+    let deleted = a.owner("delete_agent", json!({"agent": conversation}));
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+    assert_eq!(deleted["agent"], conversation.as_str(), "{deleted}");
+    assert!(!history_has(&b, &own_conversation), "B still lists it");
+    assert!(!history_has(&a, &conversation), "A still lists it");
+    // A live idle one: B stops it first.
+    let first = seen["conversation_key"].as_str().unwrap().to_owned();
+    let deleted = a.owner("delete_agent", json!({"agent": first}));
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+    assert!(!agent.alive(), "B's agent still runs");
+    wait(
+        || "A no longer lists B's first agent".into(),
+        || {
+            (!agents_of(&a, &ids["b"])
+                .iter()
+                .any(|listed| listed["conversation_key"] == first.as_str()))
+            .then_some(())
+        },
+    );
+    wait(
+        || "its team is gone on A".into(),
+        || {
+            (!a.0
+                .run(|| vendetta_agents::agents::teams::current().is_manager(&conversation)))
+            .then_some(())
+        },
+    );
+
     // Started on B from A, by naming B's place.
     let known: Vec<_> = agents(&b)
         .iter()
@@ -428,7 +492,8 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
     };
     let before = wait(
         || "A lists B's agents".into(),
-        || Some(keys_of(&ids["b"])).filter(|keys| keys.len() == 2),
+        // The one started from A; the first was deleted from A.
+        || Some(keys_of(&ids["b"])).filter(|keys| keys.len() == 1),
     );
     leave(&b);
     wait(
