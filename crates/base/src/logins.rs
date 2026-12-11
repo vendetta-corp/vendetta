@@ -2,13 +2,25 @@
 //! and Sharing name it: its own, or the coordinator's (`agents::logins`).
 
 use anyhow::{Result, bail, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use vendetta_protocol::LoginProvider;
 
 /// Where a target's Claude login comes from: this worker's own proxy (or,
 /// for its own agents, their own login), or the coordinator's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Login {
     Own,

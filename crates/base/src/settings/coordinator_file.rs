@@ -48,12 +48,14 @@ impl Default for Settings {
     }
 }
 
-/// `coordinator.toml`, read whole: `[coordinator]`, and `[plugins.*]` for
-/// [`PLUGINS`] only. Any other section is refused.
+/// `coordinator.toml`, read whole: `[coordinator]`, `[[placement]]`, and
+/// `[plugins.*]` for [`PLUGINS`] only. Any other section is refused.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Config {
     pub coordinator: Settings,
     pub plugins: toml::Table,
+    /// The placement rules every joined worker takes.
+    pub placement: Vec<crate::settings::placement::Rule>,
 }
 
 impl Config {
@@ -76,8 +78,18 @@ impl Config {
             Some(_) => bail!("plugins must be a table"),
             None => toml::Table::new(),
         };
+        let placement: Vec<crate::settings::placement::Rule> = match table.remove("placement") {
+            Some(value) => value.try_into().context("[[placement]]")?,
+            None => Vec::new(),
+        };
+        crate::settings::placement::validate(
+            &placement,
+            crate::settings::placement::known_anywhere,
+        )?;
         if let Some(other) = table.keys().next() {
-            bail!("A coordinator's config takes [coordinator] and [plugins] only, not {other}");
+            bail!(
+                "A coordinator's config takes [coordinator], [[placement]], and [plugins] only, not {other}"
+            );
         }
         for name in plugins.keys() {
             ensure!(
@@ -100,6 +112,7 @@ impl Config {
         Ok(Self {
             coordinator,
             plugins,
+            placement,
         })
     }
 }

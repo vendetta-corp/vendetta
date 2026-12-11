@@ -84,6 +84,9 @@ pub struct Config {
     pub workflows: std::collections::BTreeMap<String, crate::settings::workflows::Configured>,
     /// What agents may do in the owner's place (`[owner]`).
     pub owner: crate::settings::owner::Settings,
+    /// Which harness, with which logins, may start on which place
+    /// (`[[placement]]`); a joined worker takes its coordinator's instead.
+    pub placement: Vec<crate::settings::placement::Rule>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
@@ -149,6 +152,7 @@ impl Default for Config {
             claude: crate::settings::claude::Settings::default(),
             workflows: std::collections::BTreeMap::new(),
             owner: crate::settings::owner::Settings::default(),
+            placement: Vec::new(),
         }
     }
 }
@@ -227,6 +231,11 @@ impl Config {
         crate::settings::coordinator::validate(&config.coordinator)?;
         crate::settings::workflows::validate(&config.workflows)?;
         crate::settings::owner::validate(&config.owner)?;
+        let plugins = vendetta_plugins::harness_plugin_names(&config.plugins);
+        crate::settings::placement::validate(
+            &config.placement,
+            crate::settings::placement::known_here(&plugins),
+        )?;
         Ok(config)
     }
 }

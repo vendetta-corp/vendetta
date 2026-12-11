@@ -9,6 +9,7 @@ pub mod launch;
 pub mod notifications;
 pub mod owner;
 pub mod person;
+pub mod placement;
 pub mod sandboxes;
 pub mod teams;
 pub mod workflows;

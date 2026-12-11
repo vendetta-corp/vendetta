@@ -139,10 +139,11 @@ There is no gemini harness; `native` means the harness's own `/login` or provide
 
 ### What a pick does
 
-- `create` gains `login: {provider, source}` (the pick); CLI `--login-on PROVIDER[=SOURCE]`.
+- `create` takes `login: {provider, source}` (the pick), replacing its `logins` array (no compat);
+  CLI `--login PROVIDER[=SOURCE]`, replacing the old per-provider `--login PROVIDER=SOURCE`.
   Absent: `[harnesses.ID] login = "claude"` (new key), else the first the harness declares,
   source from `[harnesses.ID] logins` / `[claude] login` as today.
-- `logins` (sources per provider, as today) stays for the harness's other providers: an omp
+- The harness's other providers take their configured sources (`[harnesses.ID] logins`): an omp
   on Claude keeps ChatGPT routed per its default, so `/switch` still works. The pick
   overrides its own provider's source.
 - Reaching the harness: unchanged mechanism (`people::proxies::launch_environment`): the

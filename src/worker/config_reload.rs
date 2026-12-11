@@ -48,6 +48,13 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             let loaded = Loaded::read(&path)?;
             vendetta_plugins::commands::report(&loaded.config.plugins, &crate::builtin_commands());
             check_tui(&loaded, &path)?;
+            let joined =
+                loaded.config.coordinator.is_some() || vendetta_base::enrollment::enrolled();
+            if let Some(warning) =
+                vendetta_base::settings::placement::ignored(&loaded.config.placement, joined)
+            {
+                eprintln!("Warning: {warning}");
+            }
             println!("{} is valid", path.display());
             Ok(())
         }

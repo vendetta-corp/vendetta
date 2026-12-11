@@ -411,6 +411,7 @@ pub(crate) fn run(
         None => std::path::absolute(vendetta_base::config::default_path())?,
     };
     let mut current = crate::worker::config_reload::Loaded::read(&watched)?;
+    vendetta_base::settings::placement::warn_ignored(&current.config.placement);
     let triggers = crate::worker::config_reload::start(watched.clone())?;
     let config = current.config.clone();
     // Detached startup already holds this gate in its parent. Foreground startup
@@ -812,6 +813,7 @@ fn reload(
     supervisor: Option<&mut Supervisor>,
 ) -> Result<crate::worker::config_reload::Outcome> {
     let new = crate::worker::config_reload::Loaded::read(watched)?;
+    vendetta_base::settings::placement::warn_ignored(&new.config.placement);
     crate::control::delegated::forget_removed(&new.config.owner.agents_may);
     let plan = crate::worker::config_reload::Plan::new(current, &new);
     let mut outcome = crate::worker::config_reload::Outcome {
