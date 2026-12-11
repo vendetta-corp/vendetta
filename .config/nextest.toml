@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 81 slow tests to Deploy, which runs every test.
+# leaves these 82 slow tests to Deploy, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
@@ -41,6 +41,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=control::server::services_tests::a_plugins_services_are_listed_called_bounded_cancelled_and_end_with_it)) |
   (binary_id(=vendetta::bin/vendetta) & test(=control::server::tests::alerts_are_listed_as_they_are_set_fire_and_are_cancelled)) |
   (binary_id(=vendetta::bin/vendetta) & test(=control::server::tests::an_oversized_reply_becomes_an_error_instead_of_closing_the_connection)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::app_delete::the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::coordinator::a_coordinator_links_its_workers_and_reaches_one_from_another)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::credentials::a_synced_credential_reaches_each_worker_sealed_and_the_coordinator_never_reads_it)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::dialogs::another_workers_agent_in_input_has_its_dialog_read_and_answered_only_by_the_owner)) |
