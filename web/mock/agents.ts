@@ -58,6 +58,12 @@ export const historyEntries = (): J[] => {
 /** What `agent_info` reads from each fixture agent's own records, as of `at`. */
 /** The login each agent the mock started runs on, as its launch picked it. */
 const loginsOf: Record<string, { provider: string; source: string }> = {};
+/** This worker's name, as the server names the `host` place in a refusal. */
+const HOST_WORKER = "arch";
+const LOGIN_LABELS: Record<string, string> = { claude: "Claude", codex: "ChatGPT", google: "Google" };
+/** A denied login as the server's refusal names it: "omp's own Claude login", "omp's coordinator ChatGPT login", "omp's own login". */
+const loginWords = (harness: string, login: J): string =>
+  login.provider === "native" ? `${harness}'s own login` : `${harness}'s ${login.source === "own" ? "own" : "coordinator"} ${LOGIN_LABELS[login.provider] ?? login.provider} login`;
 
 function agentInfo(topic: string, at: number): J {
   const info = recordedInfo(topic, at);
@@ -685,12 +691,13 @@ export function handleAgents(ws: any, frame: J) {
       const harness = String(args.provider ?? LAUNCH_OPTIONS.default_provider);
       const offeredBy = LAUNCH_OPTIONS.providers.find((p) => p.provider === harness);
       const rules = (LAUNCH_OPTIONS.placement as Record<string, Record<string, J>>)[String(args.place ?? "host")]?.[harness];
-      const at = String(args.place ?? "host");
+      // As the server names a place: by its worker's name, this one's for `host`.
+      const at = args.place === undefined || args.place === "host" ? HOST_WORKER : String(args.place);
       if (rules?.reason) return fail(`harness_denied: ${harness} may not run on ${at}: ${rules.reason}`);
       const sameAs = (a: J) => (b: J) => a.provider === b.provider && a.source === b.source;
       if (args.login !== undefined && !offeredBy?.logins.some(sameAs(args.login))) return fail(`${harness} runs on no ${args.login?.provider} login from ${args.login?.source}`);
       const deniedLogin = args.login && (rules?.logins ?? []).find(sameAs(args.login));
-      if (deniedLogin) return fail(`login_denied: ${deniedLogin.provider}'s ${deniedLogin.source === "own" ? "own" : "coordinator"} login may not be used on ${at}: ${deniedLogin.reason}`);
+      if (deniedLogin) return fail(`login_denied: ${loginWords(harness, deniedLogin)} may not be used on ${at}: ${deniedLogin.reason}`);
       const startLogin: J | undefined = args.login ?? rules?.default_login ?? offeredBy?.default_login;
       launches.push(structuredClone(args));
       // `group` names a received shared project's group: the agent starts there, at its sharer's.
