@@ -85,12 +85,17 @@ fn agents(client: &vendetta_protocol::Client, sandbox: &str) -> Result<Vec<Value
         .collect())
 }
 
-/// Mid-turn: working, asking for approval, or waiting on its question.
+/// Mid-turn: working, asking for approval, or waiting on its question; a
+/// turn it ended in `input` asks nothing.
 fn busy(agent: &Value) -> bool {
-    matches!(
-        agent["state"].as_str(),
-        Some("running" | "approval" | "input")
-    )
+    match agent["state"].as_str() {
+        Some("running" | "approval") => true,
+        Some("input") => vendetta_protocol::history::asks(
+            agent["question_pending"] == true,
+            agent["detail"].as_str().unwrap_or_default(),
+        ),
+        _ => false,
+    }
 }
 
 /// What comes back after a recreate: every conversation that was running,
@@ -643,6 +648,8 @@ mod tests {
     fn mid_turn_agents_hold_the_update_and_idle_ones_come_back() {
         assert!(busy(&json!({"state": "running"})));
         assert!(busy(&json!({"state": "input"})));
+        let done = json!({"state": "input", "detail": "Turn complete · ready for you"});
+        assert!(!busy(&done), "a turn ended in input asks nothing");
         assert!(!busy(&json!({"state": "idle"})));
         assert_eq!(
             resumable(&json!({"conversation_key": "k"})),
