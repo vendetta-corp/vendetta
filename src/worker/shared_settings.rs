@@ -162,6 +162,7 @@ fn insert(table: &mut toml::Table, path: &[String], value: toml::Value) {
 }
 
 /// Writes the shared layer beside `config` when it changed; whether it did.
+#[cfg(test)]
 pub(crate) fn write(
     config: &Path,
     name: &str,
