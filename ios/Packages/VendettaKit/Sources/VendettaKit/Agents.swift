@@ -29,6 +29,8 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
     public var sandbox: WireAgentSandbox?
     /// The project file that declares the agent.
     public var declared: WireDeclared?
+    /// Its picture: its chat's, else the one Vendetta drew for the conversation.
+    public var picture: ChatPicture?
 
     public init(wire: WireHistoryEntry) {
         id = wire.id
@@ -46,6 +48,7 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
         deletesMs = (exited || ephemeral) && !wire.kept ? wire.deletes_ms : nil
         sandbox = wire.sandbox
         declared = wire.declared
+        picture = ChatPicture(wire: wire.avatar)
     }
 
     /// The entry as shown beside its chat: the chat's topic events are newer
@@ -60,6 +63,7 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
             entry.deletesMs = chat.deletesMs
             entry.sandbox = chat.sandbox
             entry.declared = chat.declared
+            entry.picture = chat.picture
             if chat.state != .exited && !chat.ephemeral { entry.deletesMs = nil }
         }
         if (!exited && !entry.ephemeral) || resuming { entry.deletesMs = nil }

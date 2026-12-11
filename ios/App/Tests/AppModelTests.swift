@@ -209,6 +209,14 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(removed)
         let drawn = await wait { model.state.topics["t-coach"]?.picture?.handSet == false }
         XCTAssertTrue(drawn)
+
+        // History: a conversation without a chat has its own drawn picture; one with a chat shows the chat's.
+        await model.refreshHistory()
+        let tesla = try XCTUnwrap(model.history.first { $0.conversationKey == "conv-tesla" })
+        XCTAssertEqual(tesla.picture?.handSet, false)
+        XCTAssertNotNil(tesla.picture?.imageId)
+        let lead = try XCTUnwrap(model.history.first { $0.topic == "t-lead" })
+        XCTAssertEqual(model.shown(lead).picture, model.state.topics["t-lead"]?.picture)
     }
 
     func testASendRefusedForAStoppedSandboxSaysWhyAndIsNotSentAgain() async throws {

@@ -411,8 +411,9 @@ struct HistoryRow: View {
         HStack(alignment: .top, spacing: Quiet.Metrics.markGap) {
             let manager = topic?.showsTeamGlyph == true
             let color = manager ? topic.flatMap(model.managerColor) : nil
+            // A conversation without a chat has its own picture, as its chat would.
             RowMark(
-                state: state, symbol: manager ? "person.2.fill" : nil, picture: topic?.rowPicture,
+                state: state, symbol: manager ? "person.2.fill" : nil, picture: manager ? nil : topic?.picture ?? entry.picture,
                 dimmed: exited || entry.sandbox?.dimmed == true, bare: true,
                 tint: color.map(Quiet.project), tile: color.map(Quiet.tile))
             VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
