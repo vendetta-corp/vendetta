@@ -72,8 +72,10 @@ def call(method, params):
         if frame.get("id") == counter[0]:
             return frame.get("error") or frame.get("result")
 call("hello", {"plugin": "team-probe", "protocol": 1})
+# A slow turn (tests/sandbox_model.py): the sandbox's worker reads its agents' states each second,
+# and a turn of some milliseconds could start and end between two reads, never told as finished.
 out = {"pid": os.getpid(), "created": call("create_agent", {
-    "project": project, "provider": "claude", "cwd": cwd, "prompt": "hello from the host manager"})}
+    "project": project, "provider": "claude", "cwd": cwd, "prompt": "hello from the host manager, slow"})}
 open(result + ".tmp", "w").write(json.dumps(out)); os.rename(result + ".tmp", result)
 while not os.path.exists(release):
     time.sleep(.2)
@@ -164,6 +166,10 @@ def main():
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '6000'
     # The image's Claude, omp, and Codex checks are tests/sandboxes.py's, sandbox_omp.py's, and sandbox_codex_agy.py's.
     env['VENDETTA_TEST_SKIP_IMAGE_CHECKS'] = '1'
+    # The supervisor reads its sandboxes' containers every 2 s, and a quiet link its sandbox's
+    # snapshot every 5 s: what each step here waits on after a container comes or goes.
+    env['VENDETTA_TEST_SANDBOX_POLL_MS'] = '500'
+    env['VENDETTA_TEST_LINK_REFRESH_MS'] = '1000'
     # The admin reads sandboxes' and people's own names, which win over its shared ones, every 15 s.
     env['VENDETTA_TEST_SHARED_STATUS_MS'] = '2000'
     # create_agent waits 30 s for a new agent to take input before it holds its first
@@ -840,10 +846,18 @@ path.write_text(json.dumps(config))
                 assert made.removesuffix('.git') == f'https://{git_proxy.HOST}/owner/gitdemo', made
 
                 # Removed as planned, it takes its conversations, the running one stopped first.
-                planned = wait(lambda: (lambda plan: any('which runs: it stops' in line for line in plan['lines'])
-                                        and plan)(owner.call('sandbox_project_remove_plan', {'name': 'gitdemo'})),
-                               'a removal plan naming the running conversation', timeout=60)
-                job = owner.call('sandbox_project_remove', {'plan': planned['plan']}, timeout=60)['job']['id']
+                # Its conversation's title comes with its first turn, changing the plan: one that
+                # changed meanwhile is refused, and read again, as the app does.
+                def removed():
+                    plan = owner.call('sandbox_project_remove_plan', {'name': 'gitdemo'})
+                    if not any('which runs: it stops' in line for line in plan['lines']):
+                        return None
+                    frame = owner.receive(owner.send('sandbox_project_remove', {'plan': plan['plan']}), 60)
+                    if 'The plan changed' in (frame.get('error') or ''):
+                        return None
+                    assert frame.get('error') is None, frame
+                    return frame['result']
+                job = wait(removed, 'a removal by a plan naming the running conversation', timeout=60)['job']['id']
                 done = wait(finished, 'the removal job', timeout=300)
                 assert done['state'] == 'done', done
                 assert not [e for e in owner.call('list_history')['entries']
