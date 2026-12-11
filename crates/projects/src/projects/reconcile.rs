@@ -237,6 +237,9 @@ struct Run {
     next: Option<Instant>,
     /// When it was first seen gone.
     exited: Option<Instant>,
+    /// The process counted as its last exit: a listing taken before that
+    /// exit still shows it, and must not count it as running again.
+    ended: Option<String>,
     /// Why its team placement or brief failed, for its status.
     note: Option<String>,
     team_tried: Option<(String, String)>,
@@ -920,6 +923,9 @@ impl Reconciler {
             self.waiting.remove(&key);
             let sandbox = self.away(declared);
             let run = self.runs.entry(key.clone()).or_default();
+            let found = found.filter(|agent| {
+                run.ended.is_none() || agent["process_key"].as_str() != run.ended.as_deref()
+            });
             if let Some(agent) = found {
                 run.exited = None;
                 run.next = None;
@@ -987,6 +993,7 @@ impl Reconciler {
             // Gone: a quick exit counts toward a crash loop.
             if let Some(started) = run.started.take() {
                 run.exited = Some(now);
+                run.ended.clone_from(&declared.process_key);
                 if now.duration_since(started) < QUICK {
                     run.quick += 1;
                 } else {
