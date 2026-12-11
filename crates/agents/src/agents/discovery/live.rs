@@ -23,6 +23,12 @@ pub(super) fn watch(mut sets: BTreeMap<String, Vec<Watched>>) {
     if !vendetta_base::in_worker() {
         return;
     }
+    // A harness whose plugin runs only while asked for runs while it has agents.
+    for (id, set) in &sets {
+        if !set.is_empty() {
+            crate::agents::harness_plugins::wake(id);
+        }
+    }
     let mut watched = WATCHED.lock().unwrap();
     let ids: HashSet<String> = sets.keys().chain(watched.keys()).cloned().collect();
     for id in ids {

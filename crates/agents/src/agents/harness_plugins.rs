@@ -7,7 +7,7 @@ use crate::agents::declared::{Variants, logo_of};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
 };
@@ -52,6 +52,10 @@ struct Registry {
     directory: Option<PathBuf>,
     /// The enabled harness plugins, in the order their harnesses list.
     plugins: Vec<String>,
+    /// Those of them that run only while asked for.
+    on_demand: BTreeSet<String>,
+    /// Those of them running now, declared or not.
+    spawned: BTreeSet<String>,
 }
 
 vendetta_instance::instance_local! {
@@ -59,6 +63,8 @@ vendetta_instance::instance_local! {
         entries: BTreeMap::new(),
         directory: None,
         plugins: Vec::new(),
+        on_demand: BTreeSet::new(),
+        spawned: BTreeSet::new(),
     });
 }
 
@@ -120,10 +126,13 @@ struct Kept {
 
 /// Keeps the harnesses of `plugins`, the enabled harness plugins, first
 /// listed winning a conflict, and forgets every other: their files go.
-/// Reads the kept files the first time.
-pub fn configure(directory: &Path, plugins: &[String]) {
+/// Reads the kept files the first time. Those of `on_demand` run while asked
+/// for; one that never declared its harness is asked for now, so its agents
+/// are known.
+pub fn configure(directory: &Path, plugins: &[String], on_demand: &[String]) {
     let mut registry = REGISTRY.lock().unwrap();
     registry.plugins = plugins.to_vec();
+    registry.on_demand = on_demand.iter().cloned().collect();
     if registry.directory.is_none() {
         registry.directory = Some(directory.to_owned());
         let (entries, dropped) = load(directory, plugins);
@@ -143,6 +152,15 @@ pub fn configure(directory: &Path, plugins: &[String]) {
         registry.entries.remove(&id);
         forget_file(directory, &id);
     }
+    for plugin in &registry.on_demand {
+        if !registry
+            .entries
+            .values()
+            .any(|entry| &entry.plugin == plugin)
+        {
+            vendetta_plugins::demand(plugin);
+        }
+    }
     identify(&registry);
     if registry.entries.len() != before {
         drop(registry);
@@ -158,6 +176,7 @@ pub(crate) fn identify_kept(directory: &Path, plugins: &[String]) {
         entries,
         directory: None,
         plugins: plugins.to_vec(),
+        ..Registry::default()
     });
 }
 
@@ -266,6 +285,7 @@ fn claims(detect: &Detect, other: &Detect) -> Option<String> {
 /// The supervisor started `plugin`: its harnesses are starting.
 pub fn spawned(plugin: &str) {
     let mut registry = REGISTRY.lock().unwrap();
+    registry.spawned.insert(plugin.to_owned());
     if move_to(
         &mut registry,
         |entry| entry.plugin == plugin,
@@ -279,6 +299,7 @@ pub fn spawned(plugin: &str) {
 /// `plugin` exited: its harnesses are down.
 pub fn exited(plugin: &str) {
     let mut registry = REGISTRY.lock().unwrap();
+    registry.spawned.remove(plugin);
     if move_to(
         &mut registry,
         |entry| entry.plugin == plugin,
@@ -477,19 +498,61 @@ pub(crate) fn any_starting() -> bool {
 }
 
 pub fn starting(id: &str) -> bool {
-    let known = REGISTRY
+    let plugin = format!("harness-{id}");
+    let (known, spawned) = {
+        let registry = REGISTRY.lock().unwrap();
+        let known = registry
+            .entries
+            .get(id)
+            .map(|entry| matches!(entry.state, State::Starting));
+        (known, registry.spawned.contains(&plugin))
+    };
+    // One no run has declared yet starts with its enabled plugin; one that
+    // runs only while asked for, while it runs.
+    known.unwrap_or_else(|| {
+        vendetta_base::config::load_current().is_ok_and(|config| {
+            vendetta_plugins::configured(&config.plugins, &plugin).is_some_and(|configured| {
+                configured.enabled
+                    && configured.manifest(&plugin).harness
+                    && (spawned || !configured.manifest(&plugin).on_demand)
+            })
+        })
+    })
+}
+
+/// Harness `id` is wanted now: the plugin serving it, if it runs only while
+/// asked for, is asked for, and one that is down is starting from now. Whether
+/// that plugin runs only while asked for.
+pub fn wake(id: &str) -> bool {
+    let mut registry = REGISTRY.lock().unwrap();
+    let plugin = registry
+        .entries
+        .get(id)
+        .map_or_else(|| format!("harness-{id}"), |entry| entry.plugin.clone());
+    if !registry.on_demand.contains(&plugin) {
+        return false;
+    }
+    vendetta_plugins::demand(&plugin);
+    let woke = move_to(
+        &mut registry,
+        |entry| entry.plugin == plugin && matches!(entry.state, State::Down),
+        || State::Starting,
+    );
+    if woke {
+        drop(registry);
+        changed();
+    }
+    true
+}
+
+/// Whether plugin-served harness `id` is declared and serving now.
+pub fn running(id: &str) -> bool {
+    REGISTRY
         .lock()
         .unwrap()
         .entries
         .get(id)
-        .map(|entry| matches!(entry.state, State::Starting));
-    // One no run has declared yet starts with its enabled plugin.
-    known.unwrap_or_else(|| {
-        let plugin = format!("harness-{id}");
-        vendetta_base::config::load_current().is_ok_and(|config| {
-            vendetta_plugins::harness_plugin_names(&config.plugins).contains(&plugin)
-        })
-    })
+        .is_some_and(Entry::running)
 }
 
 pub fn remote(id: &str) -> Option<Result<Arc<Remote>>> {
