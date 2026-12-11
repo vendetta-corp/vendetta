@@ -291,7 +291,7 @@ impl Router {
             return "Inactivity auto-stop: disabled.".into();
         }
         format!(
-            "Inactivity auto-stop: {} seconds of observed inactivity, Telegram-bound managed resumable agents only. Unbound/unsupported agents and Master/controllers are excluded. Working, approval, question, unknown, or uncertain states cannot expire, but an agent whose native bridge stopped reporting longer ago than that, last idle, can. Worker restarts keep the elapsed time.",
+            "Inactivity auto-stop: {} seconds of observed inactivity, managed resumable agents bound to Telegram or the app only. Unbound/unsupported agents and Master/controllers are excluded. Working, approval, question, unknown, or uncertain states cannot expire, but an agent whose native bridge stopped reporting longer ago than that, last idle, can. Worker restarts keep the elapsed time.",
             self.idle_timeout.timeout_secs
         )
     }
