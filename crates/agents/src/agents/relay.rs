@@ -1106,6 +1106,8 @@ struct Quiet {
     ran: bool,
     /// A listing showed the turn over.
     ended: bool,
+    /// The latest `updated_ms` a listing showing it over had.
+    ended_ms: i64,
 }
 
 vendetta_instance::instance_local! {
@@ -1131,6 +1133,7 @@ pub fn begin_quiet(manager: &str, now_ms: i64) {
                 sent_ms: now_ms,
                 ran: false,
                 ended: false,
+                ended_ms: 0,
             },
         )
     });
@@ -1177,14 +1180,20 @@ pub fn observe_quiet(agents: &mut [serde_json::Value], now_ms: i64) {
                 continue;
             };
             let running = agent["state"] == "running";
-            let changed = agent["updated_ms"].as_i64().unwrap_or(0) > turn.sent_ms;
+            let updated_ms = agent["updated_ms"].as_i64().unwrap_or(0);
+            let changed = updated_ms > turn.sent_ms;
             if running && turn.ended {
-                // The next turn started.
-                quiet.remove(key);
+                // The next turn started, unless the listing is older than one
+                // that showed this turn over: each connection lists from its
+                // own scan, and a slow one's comes after a newer one's.
+                if updated_ms > turn.ended_ms {
+                    quiet.remove(key);
+                }
             } else if running {
                 turn.ran = true;
             } else if turn.ran || changed {
                 turn.ended = true;
+                turn.ended_ms = turn.ended_ms.max(updated_ms);
             } else if now_ms - turn.sent_ms > QUIET_START_MS {
                 // The update never started a turn.
                 quiet.remove(key);
@@ -1634,6 +1643,10 @@ mod tests {
         );
         assert!(!flag("q"), "too late to flag an ended turn");
         assert!(observe("idle", 2_000, 9_000), "until the next turn");
+        assert!(
+            observe("running", 1_200, 9_100),
+            "a listing older than the turn's end is not the next turn"
+        );
         assert!(!observe("running", 9_500, 9_600), "the next turn is not");
         // A turn flagged while it runs alerts.
         begin_quiet("q", 10_000);

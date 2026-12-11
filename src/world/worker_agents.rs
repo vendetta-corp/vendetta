@@ -215,6 +215,17 @@ impl Worker {
     /// Waits until its notifications saw `agent` running, as the running
     /// turns they keep say: its next state is a change they tell.
     pub(crate) fn seen_running(&self, agent: &Agent) {
+        self.seen_kept(agent, true, "its notifications see the agent run");
+    }
+
+    /// Waits until its notifications saw `agent`'s turn end, as the running
+    /// turns they keep, no longer naming it, say.
+    pub(crate) fn seen_ended(&self, agent: &Agent) {
+        self.seen_kept(agent, false, "its notifications see the turn end");
+    }
+
+    /// Waits until the running turns its notifications keep name `agent`, or not.
+    fn seen_kept(&self, agent: &Agent, running: bool, what: &str) {
         let (dir, process) = self.run(|| {
             (
                 vendetta_base::worker_state::Paths::new().unwrap().dir,
@@ -227,15 +238,16 @@ impl Worker {
             )
         });
         let path = dir.join("running.json");
-        wait("its notifications see the agent run", || {
+        wait(what, || {
             std::fs::read(&path)
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .is_some_and(|kept| {
+                .and_then(|kept| {
                     kept["processes"]
                         .as_array()
-                        .is_some_and(|running| running.iter().any(|key| *key == process.as_str()))
+                        .map(|kept| kept.iter().any(|key| *key == process.as_str()))
                 })
+                .is_some_and(|listed| listed == running)
         });
     }
 
