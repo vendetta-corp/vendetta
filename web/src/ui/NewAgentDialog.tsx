@@ -2,7 +2,7 @@
 import { Check, ChevronDown, Folder, Plus, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
-import { type Choice, type LaunchProject, type Login, choiceArgs, modelsOn, sameLogin, launchableProviders, sandboxOnlyWords, sandboxProvider, sandboxProviders, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_NOTE, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import { type Choice, type LaunchProject, choiceArgs, sameLogin, launchableProviders, sandboxOnlyWords, sandboxProvider, sandboxProviders, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_NOTE, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
 import { CHATS } from "../kit/constants";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
@@ -13,7 +13,7 @@ import { SandboxDialog } from "./Sharing";
 import { highlight } from "./TopicRow";
 import { PlaceLine, PlacePicker } from "./Places";
 import { HOST, offersPlaces, shownPlace, startsThere } from "../kit/places";
-import { keptLogin, loginRow, verdict } from "../kit/placement";
+import { harnessVerdict, loginValue, useAllowedPick, useLoginPick } from "./loginPick";
 
 type AgentKind = "agent" | "manager";
 
@@ -83,8 +83,6 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const [choice, setChoice] = useState<Choice>({ model: "", effort: "" });
   /** What a manager's own agents run on, for the provider chosen. */
   const [teamPick, setTeamPick] = useState<Choice>({ model: "", effort: "" });
-  /** The login the owner picked; none is the Login row's default. */
-  const [loginPick, setLoginPick] = useState<Login>();
   const [starting, setStarting] = useState<string | null>(null);
   /** The project Enter picks, moved with the arrow keys. */
   const [active, setActive] = useState(0);
@@ -152,37 +150,22 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const harness = inSandbox ? (inSandboxProvider() ?? "") : provider;
   // What the chosen place denies: placement rules name it by its place, this worker's own by `host`.
   const placeKey = startsOn?.place ?? HOST;
-  const deniedHarness = (p: string) => verdict(options, placeKey, p || options?.default_provider || "");
+  const deniedHarness = (p: string) => harnessVerdict(options, placeKey, p);
   const offered = providerChoices(options, harness);
-  const row = useMemo(() => (offered ? loginRow(options, placeKey, offered.provider) : undefined), [options, placeKey, offered]);
-  /** The login it starts on: the owner's pick while the place allows it, else the row's default. */
-  const login = row ? keptLogin(row, loginPick) : undefined;
-  // The models offered are the picked login's.
-  const choices = offered && modelsOn(offered, login);
+  // The login it starts on, and the models offered: that login's.
+  const { row, login, choices, pick: pickLogin } = useLoginPick(options, placeKey, offered);
   // The model fields say what is wrong with them.
   const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
-  const changeProvider = (value: string) => {
+  /** Picks harness `value`; one the place moved to is not remembered as the owner's. */
+  const changeProvider = (value: string, remember = true) => {
     const next = providerChoices(options, value);
     setChoice(keepChoice(choice, choices, next));
     setTeamPick(keepChoice(teamPick, choices, next));
     setProvider(value);
-    setLoginPick(undefined);
-    writeLocal("newAgentProvider", value);
+    if (remember) writeLocal("newAgentProvider", value);
   };
-  // A place that denies the chosen harness moves the pick to the default, else the first it allows.
-  const harnessDenied = !inSandbox && !!options && deniedHarness(provider).denied;
-  useEffect(() => {
-    if (!harnessDenied || !options) return;
-    const allowed = ["", ...launchableProviders(options, harnesses)].find((p) => !deniedHarness(p).denied);
-    if (allowed !== undefined) changeProvider(allowed);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [harnessDenied]);
-  // A model of another login is dropped for the login's own default.
-  const loginKey = login ? `${login.provider}/${login.source}` : "";
-  useEffect(() => {
-    if (choice.model && offered?.models.some((m) => m.id === choice.model) && !choices?.models.some((m) => m.id === choice.model)) setChoice({ ...choice, model: "" });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loginKey]);
+  // A place that denies the chosen harness moves the pick to one it allows; a model of another login is dropped.
+  const harnessDenied = useAllowedPick({ options, harnesses, place: placeKey, provider, active: !inSandbox, changeProvider: (p) => changeProvider(p, false), offered, choices, login, model: choice.model, clearModel: () => setChoice({ ...choice, model: "" }) });
   /** Enter in a typed model's field moves on to the project. */
   const toProject = () => projectField.current?.focus();
   const start = async (p: LaunchProject) => {
@@ -294,19 +277,16 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
             <div className="launch-choices__model">
               <Segmented
                 label="Login"
-                value={login ? `${login.provider}/${login.source}` : ""}
-                onChange={(value: string) => {
-                  const picked = row.logins.find((l) => `${l.provider}/${l.source}` === value);
-                  if (picked) setLoginPick({ provider: picked.provider, source: picked.source });
-                }}
+                value={loginValue(login)}
+                onChange={pickLogin}
                 options={row.logins.map((l) => ({
-                  value: `${l.provider}/${l.source}`,
+                  value: loginValue(l),
                   label: l.label,
                   disabled: l.reason !== undefined,
                   title: sameLogin(l, row.default) ? "The default here" : undefined,
                 }))}
               />
-              <DeniedLines label="Logins not allowed here" lines={harnessDenied ? [] : row.logins.flatMap((l) => (l.reason !== undefined ? [{ key: `${l.provider}/${l.source}`, name: l.label, reason: l.reason }] : []))} />
+              <DeniedLines label="Logins not allowed here" lines={harnessDenied ? [] : row.logins.flatMap((l) => (l.reason !== undefined ? [{ key: loginValue(l), name: l.label, reason: l.reason }] : []))} />
             </div>
           </>
         )}

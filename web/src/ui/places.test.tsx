@@ -215,3 +215,55 @@ test("Chats on this host names no place", async () => {
   expect(launch).not.toHaveProperty("project_id");
   expect(launch).toMatchObject({ prompt: "Hello here" });
 });
+
+test("a place's rules gray a denied harness and login with the reason, and a place change re-grays and moves the pick", async () => {
+  const { user } = await project("acme-art.shop");
+  await mock("/fleet-places");
+  await user.click(within(screen.getByRole("navigation", { name: "Project shortcuts" })).getByRole("button", { name: "New agent" }));
+  const chat = newChatScreen();
+  // gpu-rig allows everything: omp offers each login it runs on, its default picked; the models are that login's.
+  await user.click(await chat.findByRole("button", { name: /^Provider: / }));
+  await user.click(await screen.findByRole("menuitemradio", { name: "OMP" }));
+  await user.click(await chat.findByRole("button", { name: "Login: Claude · This worker" }));
+  const logins = await screen.findAllByRole("menuitemradio");
+  expect(logins.map((l) => l.textContent)).toEqual(["Claude · This worker", "Claude · Coordinator", "ChatGPT · This worker", "ChatGPT · Coordinator", "omp's own login"]);
+  expect(logins.every((l) => !(l as HTMLButtonElement).disabled)).toBe(true);
+  await user.click(screen.getByRole("menuitemradio", { name: "ChatGPT · This worker" }));
+  await user.click(chat.getByRole("button", { name: /^Model and effort: / }));
+  const models = within(await screen.findByRole("dialog", { name: "Model and effort" }));
+  expect(within(models.getByRole("radiogroup", { name: "Model" })).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Default", "openai-codex/gpt-5.5", "Other…"]);
+  await user.click(models.getByRole("button", { name: "Done" }));
+  await user.click(chat.getByRole("button", { name: "Login: ChatGPT · This worker" }));
+  await user.click(await screen.findByRole("menuitemradio", { name: "Claude · This worker" }));
+  // The Mac denies omp Claude from this worker: the pick moves to its default there, the denied login grayed with why.
+  await user.click(chat.getByRole("button", { name: "Place: gpu-rig" }));
+  await user.click(within(await screen.findByRole("dialog", { name: "Start acme-art.shop on" })).getAllByRole("option")[3]);
+  await chat.findByRole("button", { name: "Place: mac" });
+  await user.click(await chat.findByRole("button", { name: "Login: Claude · Coordinator" }));
+  const own = await screen.findByRole("menuitemradio", { name: /Claude · This worker/ });
+  expect(own).toBeDisabled();
+  expect(own).toHaveTextContent("The Mac uses the coordinator's Claude");
+  await user.keyboard("{Escape}");
+  // Claude itself stays off the Mac: grayed with the reason, the server's default too, which is Claude.
+  await user.click(chat.getByRole("button", { name: /^Provider: / }));
+  const claude = await screen.findByRole("menuitemradio", { name: /^Claude/ });
+  expect(claude).toBeDisabled();
+  expect(claude).toHaveTextContent("Claude stays off the Mac");
+  expect(screen.getByRole("menuitemradio", { name: /^Default/ })).toBeDisabled();
+  await user.keyboard("{Escape}");
+  await user.type(chat.getByRole("textbox", { name: "First message" }), "Build it on the Mac");
+  await user.click(chat.getByRole("button", { name: "Start in acme-art.shop" }));
+  await poll(launched, (l) => expect(l).toEqual([expect.objectContaining({ place: "mac", provider: "omp", login: { provider: "claude", source: "coordinator" } })]));
+});
+
+test("a place that denies the chosen harness moves it to one it allows", async () => {
+  const { user } = await project("acme-art.shop");
+  await mock("/fleet-places");
+  await user.click(within(screen.getByRole("navigation", { name: "Project shortcuts" })).getByRole("button", { name: "New agent" }));
+  const chat = newChatScreen();
+  await chat.findByRole("button", { name: "Provider: Claude" });
+  await user.click(await chat.findByRole("button", { name: "Place: gpu-rig" }));
+  await user.click(within(await screen.findByRole("dialog", { name: "Start acme-art.shop on" })).getAllByRole("option")[3]);
+  await waitFor(() => expect(chat.queryByRole("button", { name: "Provider: Claude" })).toBeNull());
+  expect(chat.getByRole("button", { name: /^Login: / })).not.toHaveTextContent("Claude");
+});

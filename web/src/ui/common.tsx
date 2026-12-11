@@ -724,6 +724,8 @@ export interface MenuItem {
   items?: MenuItem[];
   separator?: boolean;
   hint?: string;
+  /** A quiet line under its label: why it cannot be picked, say. */
+  detail?: string;
   /** One of a set to choose from: shown as chosen or not, its own icon kept. */
   selected?: boolean;
 }
@@ -815,7 +817,10 @@ export function Menu({ items, at, onClose, side, anchor, within, title }: { item
             }}
           >
             <span className="menu__icon">{item.checked ? <Check /> : item.icon}</span>
-            <span className="menu__label">{item.label}</span>
+            <span className="menu__label">
+              {item.label}
+              {item.detail && <span className="menu__detail">{item.detail}</span>}
+            </span>
             {item.hint && <kbd className="menu__hint">{item.hint}</kbd>}
             {item.items && <span className="menu__more" aria-hidden>{open === item.label ? "–" : "+"}</span>}
           </button>

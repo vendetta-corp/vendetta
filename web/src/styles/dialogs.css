@@ -220,6 +220,11 @@
 .menu__more {
   color: var(--color-muted);
 }
+.menu__detail {
+  display: block;
+  font-size: var(--text-2xs);
+  color: var(--color-muted);
+}
 .menu__hint {
   font-size: 0.7rem;
   color: var(--color-muted);
