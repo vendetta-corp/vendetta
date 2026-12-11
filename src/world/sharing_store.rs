@@ -15,9 +15,9 @@ fn the_sharing_store_takes_changes_and_the_resolver_gives_each_target_its_own() 
     // SAFETY: set before the worker starts any thread of this test process.
     unsafe {
         // How long a change waits for the store's lock: 3 s.
-        std::env::set_var("VENDETTA_TEST_SHARING_LOCK_MS", "600");
+        std::env::set_var("VENDETTA_TEST_SHARING_LOCK_MS", "300");
         // How often the worker looks for a store written elsewhere: 2 s.
-        std::env::set_var("VENDETTA_TEST_SHARING_WATCH_MS", "300");
+        std::env::set_var("VENDETTA_TEST_SHARING_WATCH_MS", "100");
     }
     let (dir, instance) = super::worker::folders("admin");
     let state = instance.run(vendetta_protocol::state_directory);
@@ -258,7 +258,7 @@ fn the_sharing_store_takes_changes_and_the_resolver_gives_each_target_its_own() 
         let started = std::time::Instant::now();
         let refused = format!("{:#}", set("person:ana", "skill:plans", true).unwrap_err());
         assert!(refused.starts_with("sharing_busy: "), "{refused}");
-        assert!(started.elapsed() >= std::time::Duration::from_millis(500));
+        assert!(started.elapsed() >= std::time::Duration::from_millis(250));
     }
     assert!(
         !entries()

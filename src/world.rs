@@ -215,6 +215,7 @@ impl World {
     }
 
     fn make(tmux: bool) -> Self {
+        trace("the world starts", std::time::Instant::now());
         vendetta_instance::set_process_time_scale(TIME_SCALE);
         vendetta_layers_testing::serve();
         crate::control::methods::install_handles();
@@ -822,12 +823,21 @@ pub(crate) fn drain_events(client: &vendetta_protocol::Client) {
 }
 
 /// With `VENDETTA_WORLD_TRACE` set, says how long each call slower than
-/// 100 ms took, and each wait.
+/// 100 ms took, or than the milliseconds it names, and each wait; and when,
+/// since the test's first trace.
 fn trace(what: &str, started: std::time::Instant) {
-    if std::env::var_os("VENDETTA_WORLD_TRACE").is_some()
-        && started.elapsed() > std::time::Duration::from_millis(100)
-    {
-        eprintln!("world: {what} took {:?}", started.elapsed());
+    static FIRST: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let Some(limit) = std::env::var("VENDETTA_WORLD_TRACE").ok() else {
+        return;
+    };
+    let limit = std::time::Duration::from_millis(limit.parse().unwrap_or(100));
+    let at = FIRST.get_or_init(|| started).elapsed();
+    if started.elapsed() > limit {
+        eprintln!(
+            "world: {what} took {:?} (by {:.2} s)",
+            started.elapsed(),
+            at.as_secs_f64()
+        );
     }
 }
 
@@ -1036,7 +1046,10 @@ fn answer_calls(dir: &Path, pid: u32) {
                         let history = asked["method"]
                             .as_str()
                             .is_some_and(|method| method.contains("history"));
-                        let listed = if history {
+                        // Only a call naming a handle needs the listing.
+                        let named = asked["params"].get("id").is_some()
+                            || asked["params"].get("ids").is_some();
+                        let listed = if history || !named {
                             json!({})
                         } else {
                             client.call("list_agents", json!({}))?
@@ -1080,7 +1093,7 @@ fn answer_calls(dir: &Path, pid: u32) {
                 std::fs::rename(partial, &answer).unwrap();
             }
             // sleep-ok: a stand-in's serving loop, which looks for a request each step.
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
     });
 }
@@ -1152,7 +1165,7 @@ fn plugin_main(dir: &Path, name: &str) -> ! {
             std::fs::rename(partial, &answer).unwrap();
         }
         // sleep-ok: a stand-in's serving loop, which looks for a request each step.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 
