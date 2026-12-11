@@ -650,7 +650,8 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
             })?);
         }
         thread::sleep(
-            Duration::from_millis(200).min(deadline.saturating_duration_since(Instant::now())),
+            vendetta_protocol::scaled(Duration::from_millis(200))
+                .min(deadline.saturating_duration_since(Instant::now())),
         );
     }
 }

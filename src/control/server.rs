@@ -2721,7 +2721,7 @@ fn credit(
             agent,
         },
         agents,
-        &vendetta_agents::agents::discovery::processes(),
+        &crate::control::methods::ancestors(peer.pid),
         vendetta_agents::agents::discovery::process_start,
         || {
             control
@@ -2765,7 +2765,7 @@ fn agent_key(control: &mut Control, peer: u32, params: Value) -> Result<Value> {
         .unwrap_or_default();
     let conversation_key = crate::worker::alerts::caller(
         peer,
-        &vendetta_agents::agents::discovery::processes(),
+        &crate::control::methods::ancestors(peer),
         agents,
         vendetta_agents::agents::discovery::process_start,
     )

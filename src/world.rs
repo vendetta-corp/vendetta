@@ -600,9 +600,6 @@ impl World {
     }
 }
 
-/// Starts `program` in `cwd` on terminal `slave`, in a session of its own,
-/// orphaned at once as an agent a person started elsewhere is: no ancestor
-/// of this test (a tmux pane it may run in) is its. Its pid.
 /// Merges `changes` into the status record at `path`, as an agent's hooks
 /// would, `updated_ms` now unless it names one.
 fn write_status(path: &Path, changes: Value) {
@@ -635,7 +632,38 @@ fn pty() -> (OwnedFd, OwnedFd) {
     unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) }
 }
 
+/// Starts `program` in `cwd` on terminal `slave`, in a session of its own,
+/// orphaned at once as an agent a person started elsewhere is: no ancestor
+/// of this test (a tmux pane it may run in) is its. Its pid.
 fn detached(program: &Path, cwd: &Path, set: &[(&str, &std::ffi::OsStr)], slave: OwnedFd) -> u32 {
+    started(program, cwd, set, slave, true)
+}
+
+/// As [`detached`], but a child of this test, which holds its terminal's
+/// master: as a shell is its terminal emulator's, so the worker finds the
+/// holder by its parent, not a scan of every process. Reaped when it ends.
+fn terminal_child(
+    program: &Path,
+    cwd: &Path,
+    set: &[(&str, &std::ffi::OsStr)],
+    slave: OwnedFd,
+) -> u32 {
+    let pid = started(program, cwd, set, slave, false);
+    vendetta_instance::spawn(move || {
+        let mut status = 0;
+        // SAFETY: waits for this test's own child.
+        unsafe { libc::waitpid(pid as i32, &mut status, 0) };
+    });
+    pid
+}
+
+fn started(
+    program: &Path,
+    cwd: &Path,
+    set: &[(&str, &std::ffi::OsStr)],
+    slave: OwnedFd,
+    orphan: bool,
+) -> u32 {
     use std::ffi::CString;
     let c = |bytes: &[u8]| CString::new(bytes).unwrap();
     let path = c(program.as_os_str().as_bytes());
@@ -679,7 +707,7 @@ fn detached(program: &Path, cwd: &Path, set: &[(&str, &std::ffi::OsStr)], slave:
     // SAFETY: between fork and exec or _exit, each child calls only
     // async-signal-safe functions on memory prepared above.
     unsafe {
-        let middle = libc::fork();
+        let middle = if orphan { libc::fork() } else { 0 };
         assert!(middle >= 0, "fork");
         if middle == 0 {
             let agent = libc::fork();
@@ -692,6 +720,13 @@ fn detached(program: &Path, cwd: &Path, set: &[(&str, &std::ffi::OsStr)], slave:
                 libc::chdir(cwd.as_ptr());
                 libc::execve(path.as_ptr(), argv.as_ptr(), envp.as_ptr());
                 libc::_exit(127);
+            }
+            if !orphan {
+                assert!(agent > 0, "fork");
+                libc::close(pipe[0]);
+                libc::close(pipe[1]);
+                drop(slave);
+                return agent as u32;
             }
             let bytes = agent.to_ne_bytes();
             libc::write(pipe[1], bytes.as_ptr().cast(), bytes.len());
