@@ -181,7 +181,8 @@ export function Inspector({ topic }: { topic?: string }) {
             Terminal
           </Button>
         )}
-        {!info.master && !away && (
+        {/* Showing the team only reads it, so another worker's read-only chat keeps it. */}
+        {!info.master && (
           <Button size="sm" icon={<Users size={15} />} onClick={() => store.showInspectorView(view === "team" ? undefined : "team", topic)} pressed={view === "team"}>
             Team
           </Button>
