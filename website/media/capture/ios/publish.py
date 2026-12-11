@@ -16,8 +16,8 @@ MANIFEST = os.path.join(SITE, "media", "manifest")
 # slug: alt text. Stills have <slug>-dark.png and, where shot, <slug>-light.png.
 ASSETS = {
     "screen-iphone": "The iPhone app's chat list for a developer: the Master on top, then atlas-api with one agent waiting on an approval, one asking whether to drop a table, one running, and one ready",
-    "still-ios-chat": "A chat with a running agent on iPhone: its replies, a Rust snippet, its tool calls, and the working line above the composer open to the command running now and the plan",
-    "working-line": "The working line opened on iPhone: the Bash command running now and the agent's own plan, two steps done, one in progress, two to go",
+    "still-ios-chat": "A chat with a running agent on iPhone: its replies, a Rust snippet, its tool calls, and the working line above the composer",
+    "working-line": "The working line opened on iPhone: the agent's progress on the fix, one step done, one in progress, one blocked, and the checks still to run",
     "question-buttons": "A question card on iPhone under the agent's findings: Drop sessions_old? It has 0 rows, with Drop it marked recommended, Keep it, and Other",
     "approval": "An approval card on iPhone: the agent wants to run the sessions migration on staging; the command and the reason are shown above Allow once and Deny",
     "voice-note": "A sent voice note on iPhone with its waveform, length, and transcript, and the agent's reply to it",
@@ -27,18 +27,18 @@ ASSETS = {
     "cue-sheet": "The narration cue sheet on iPhone: the video frame, its filmstrip, and the three narration lines with their times, each with a menu to suggest a change",
     "new-agent": "The new agent composer on iPhone: a first message field, the project, an ephemeral switch, and chips for Agent, Claude, model, and effort",
     "new-manager": "The new chat composer on iPhone set to Manager: What should it get done?, the project, and chips for provider, model, and effort",
-    "add-person": "The Add Person sheet on iPhone with a display name typed and the name it becomes",
-    "share-project": "The Share sheet for the trail-maps project on iPhone: Rui chosen as the person to share with, and Tom listed under Shared with",
-    "simple-mode": "The chat list in Simple mode on iPhone: chats by project with their state, and only chats and settings in the dock",
-    "advanced-mode": "The same account in Advanced on iPhone: counts per state, history, the overview, tasks, and schedules in the dock",
+    "add-person": "The Add person sheet on iPhone with a name typed, and what the person gets: their own Vendetta on this host, with Claude, Git, and Voice",
+    "share-project": "Sharing trail-maps on iPhone: the Share sheet offers Rui; Tom has the project already",
+    "simple-mode": "The chat list in Simple mode on iPhone: chats by project with their state, and no counts or history",
+    "advanced-mode": "The same account in Advanced on iPhone: counts per state, and Chats and History",
     "alert-timer": "A chat with an agent on iPhone: a chime alert saying the snapshot is restored, and a running 25-minute countdown to look at the upgrade check, with a cancel button",
-    "marks-photo-ios": "The marks editor on a photo on iPhone: a box drawn on a trail sign with the note Is this the fork before the hut?, listed as mark 1",
-    "end-share": "Ending a share on iPhone: the Share sheet for trail-maps asks Stop sharing trail-maps with Rui? Its chats go from their devices at once, with Remove and Cancel",
+    "marks-photo-ios": "The marks editor on a photo on iPhone: a box drawn on the trail sign with the note Is this the fork before the hut?, listed as mark 1",
+    "end-share": "The trail-maps project's sharing on iPhone: shared with Tom and Rui, each with Stop sharing, and what agents in the project get",
     "beat-family": "The shared Grocery list chat on Peter's iPhone: a pinned Groceries page, Ani's message from her own phone, a scheduled question to both, and the agent's replies",
     "beat-friends": "The shared trail-maps chat on Dessi's iPhone: messages marked From Tom and From Rui, Rui's photo of a trail sign, and the agent answering each by name",
     "beat-company": "A founder's chat list on iPhone: the Chief of staff managing an Engineering lead and a Growth lead, with their members folded under each and one approval waiting",
     "company-report": "The Monday report on iPhone: a schedule's prompt to the Chief of staff and its reply with a paragraph each for engineering, growth, and support",
-    "family-list": "The chat list on Peter's iPhone with the groceries container project, shared with one person, and its two chats",
+    "family-list": "The chat list on Peter's iPhone with the groceries sandbox project, shared with one person, and its two chats",
 }
 # slug: (alt text, seconds). Clips have <slug>.mp4 and <slug>.jpg in $S/clips.
 CLIPS = {
@@ -66,17 +66,23 @@ def size(path):
 SOURCES = {"beat-family": "family-chat", "beat-friends": "friends-chat", "beat-company": "company-list"}
 
 
+def copy(shot, path):
+    """SHOT written to PATH quantized (pngquant, visually the same): the Mac Simulator's stills run
+    to 600 KB, past the 500 KiB a tracked file may have."""
+    subprocess.run(["pngquant", "--quality", "80-98", "--strip", "--force", "--output", path, shot], check=True)
+
+
 def still(slug):
     source = SOURCES.get(slug, slug)
     dark, light = (os.path.join(S, "shots", f"{source}-{theme}.png") for theme in ("dark", "light"))
     if not os.path.exists(dark):
         raise SystemExit(f"{slug}: no capture at {dark}")
-    shutil.copyfile(dark, os.path.join(MEDIA, f"{slug}-dark.png"))
+    copy(dark, os.path.join(MEDIA, f"{slug}-dark.png"))
     width, height = size(dark)
     # A slug that is also a clip keeps its still as <slug>-still; the files keep the plain name.
     manifest = {"slug": slug + "-still" if slug in CLIPS else slug, "kind": "still", "surface": "iphone", "src": f"/media/{slug}-dark.png"}
     if os.path.exists(light):
-        shutil.copyfile(light, os.path.join(MEDIA, f"{slug}-light.png"))
+        copy(light, os.path.join(MEDIA, f"{slug}-light.png"))
         manifest["srcLight"] = f"/media/{slug}-light.png"
     manifest.update({"width": width, "height": height, "alt": ASSETS[slug], "frame": "phone"})
     return manifest
@@ -94,17 +100,47 @@ def clip(slug):
         manifest["marks"] = info["marks"]
     return manifest
 
+# The repository's docs and README show some stills smaller, dark: path from the repository root, the
+# capture, and the width it is scaled to.
+REPO = os.path.dirname(SITE)
+DOCS = {
+    "docs/images/ios-list.png": ("screen-iphone", 804),
+    "docs/images/ios-chat.png": ("still-ios-chat", 804),
+    "docs/images/ios-question.png": ("question-buttons", 804),
+    "docs/images/ios-dashboard.png": ("dashboard", 804),
+    "website/docs/src/assets/product/ios-list.png": ("screen-iphone", 804),
+    "website/docs/src/assets/product/ios-chat.png": ("still-ios-chat", 804),
+    "website/docs/src/assets/product/ios-question.png": ("question-buttons", 804),
+    "website/docs/src/assets/product/ios-dashboard.png": ("dashboard", 804),
+    "docs/images/readme/iphone-screen-iphone.png": ("screen-iphone", 600),
+    "docs/images/readme/iphone-question-buttons.png": ("question-buttons", 600),
+    "docs/images/readme/iphone-approval.png": ("approval", 600),
+}
+
+
+def docs():
+    for path, (source, width) in DOCS.items():
+        shot = os.path.join(S, "shots", f"{source}-dark.png")
+        if not os.path.exists(shot):
+            raise SystemExit(f"{path}: no capture at {shot}")
+        subprocess.run(["magick", shot, "-resize", f"{width}x", "-strip", os.path.join(REPO, path)], check=True)
+        print("published", path)
+
 
 def main():
-    names = list(ASSETS) + list(CLIPS) if sys.argv[1:] == ["--all"] else [a for a in sys.argv[1:] if not a.startswith("--")]
+    names = list(ASSETS) + list(CLIPS) if sys.argv[1:2] == ["--all"] else [a for a in sys.argv[1:] if not a.startswith("--")]
     os.makedirs(MEDIA, exist_ok=True)
     os.makedirs(MANIFEST, exist_ok=True)
     for slug in names:
+        if "--still" in sys.argv and slug not in ASSETS:
+            continue
         manifest = clip(slug) if slug in CLIPS and "--still" not in sys.argv else still(slug)
         with open(os.path.join(MANIFEST, manifest["slug"] + ".json"), "w") as f:
             json.dump(manifest, f, indent=2, ensure_ascii=False)
             f.write("\n")
         print("published", slug)
+    if "--all" in sys.argv or "--docs" in sys.argv:
+        docs()
 
 
 if __name__ == "__main__":

@@ -1,11 +1,30 @@
 # iPhone captures
 
-Stills of the iPhone app, shot on the Linux simulator (`isim`) against the app's
-in-process mock showing a demo world. They are rehearsal captures: the simulator draws its own
-font and its own glyphs in place of SF Symbols. The Mac runner's Simulator is the place for the
-final set; the scripts' worlds and shot lists carry over.
+Stills of the iPhone app against the app's in-process mock showing a demo world. The published
+stills are shot on the Mac's Simulator (`mac/`), which draws the app as an iPhone does: its fonts,
+SF Symbols, keyboard, and pages. The Linux simulator (`isim`) runs the same shot lists as
+rehearsal captures and still makes the clips.
 
-## Re-running
+## Re-running on a Mac
+
+```sh
+python3 worlds.py              # writes worlds/*.json
+python3 mac/mac.py build --kit # Rust kit, then the scratch app and its UI tests; plain build after app changes
+python3 shots.py --all         # every still, dark and light, into ~/.cache/vendetta-site-ios/shots
+python3 publish.py --all --still  # stills into site/public/media, media/manifest, docs/images, and the README's
+```
+
+On macOS `shots.py` plays each script through `mac/CaptureTests.swift`, an XCUITest copied into the
+scratch app, on a simulator of its own ("Vendetta Capture", an iPhone 17 Pro, US English, status bar
+at 9:41). It needs Xcode, `xcodegen`, ImageMagick and `pngquant` (`publish.py` quantizes each still
+under the 500 KiB a tracked file may have), and `worlds/assets` (`node scripts/media.mjs pull
+media/` in `website/`, or `make_assets.sh` where ffmpeg has `drawtext`). The app comes from the worktree
+`~/projects/vendetta-wt/site-ios` (`WT`) on `site-ios-mac`: `site-ios`'s mock world on today's main, with
+`MUX_BASE` and a world's `people_overview` for the People pages. `scratch_patch.py --no-swaps`
+keeps every SF Symbol: the swaps below are for isim alone. Besides isim's commands a script may use
+`tapbutton LABEL` (a menu item, which has no identifier) and `tree` (prints the screen's elements).
+
+## Re-running on Linux (isim)
 
 ```sh
 ./worlds/make_assets.sh        # voice notes, the teaser video, photos (ffmpeg, espeak-ng, magick)
