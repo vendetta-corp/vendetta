@@ -15,7 +15,9 @@ Each map entry has a `tier`: `gate` (the default), `deploy`, or `nightly`. Paths
 gate, or with `--tier deploy` from the gate and deploy tiers; `--tier nightly` adds every tier.
 With no paths, `--tier deploy` runs every gate and deploy check, `nightly` all. The gate and
 Deploy skip `[quarantine]`'s checks, load flakes nightly still runs. A check whose `needs` is one
-program's name (`Swift`, `bwrap`) is skipped, said, where that program is not installed.
+program's name (`Swift`, `bwrap`) is skipped, said, where that program is not installed. A check
+that cannot run here now (every monitor asleep) prints `SKIP <why>` and exits 77: listed as
+skipped, not failed.
 
 The gate narrows its Rust and web checks to what changed: rustfmt on the changed Rust files;
 clippy and `tests/rust-tests` on the packages holding a changed file and their direct dependents
@@ -398,6 +400,10 @@ def timings_file():
     return Path(locks) / 'timings.tsv'
 
 
+# The exit code of a check that cannot run here now: it printed `SKIP <why>`.
+SKIPPED = 77
+
+
 def run(command, integration, timings, exclusive=False, capture=False, real_dirs=False, light=None):
     """Runs `command` in a slot; returns its timing (`code`, `seconds`) and records it. The time
     counts from when the slot let it start, so waiting behind other checkouts is apart."""
@@ -437,8 +443,9 @@ def run(command, integration, timings, exclusive=False, capture=False, real_dirs
               'code': code, 'load': os.getloadavg()[0]}
     with PRINTING:
         timings.append(timing)
+        outcome = 'ok' if code == 0 else 'skipped' if code == SKIPPED else f'exit {code}'
         print(f'[{timing["seconds"]:.1f}s{f", waited {timing["waited"]:.0f}s" if timing["waited"] >= 1 else ""}'
-          f', load {timing["load"]:.1f}] {"ok" if code == 0 else f"exit {code}"}: {command}', flush=True)
+          f', load {timing["load"]:.1f}] {outcome}: {command}', flush=True)
         record(timing)
     return timing
 
@@ -502,7 +509,7 @@ def summary(timings):
     print(f'\nTimes, slowest first ({total / 60:.1f} min running'
           f'{f", {waited / 60:.1f} min waiting for slots" if waited >= 1 else ""}):')
     for timing in sorted(timings, key=lambda timing: -timing['seconds']):
-        mark = '' if timing['code'] == 0 else '  FAILED'
+        mark = '' if timing['code'] == 0 else '  skipped' if timing['code'] == SKIPPED else '  FAILED'
         print(f'  {timing["seconds"]:7.1f}s  {timing["command"]}{mark}')
 
 
@@ -669,6 +676,7 @@ def main():
             print(f'      for: {", ".join(sorted(set(why))[:3])}{" …" if len(set(why)) > 3 else ""}')
         return 0
     failed = []
+    skipped_now = []
     over_budget = []
     timings = []
     began = time.time()
@@ -715,7 +723,9 @@ def main():
             with cargo if light(entry) == 'gate' else contextlib.nullcontext():
                 timing = run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1,
                              real_dirs=entry.get('dirs') == 'real', light=light(entry))
-            if timing['code']:
+            if timing['code'] == SKIPPED:
+                skipped_now.append(entry['run'])
+            elif timing['code']:
                 failed.append(entry['run'])
             elif light(entry) == 'light' and timing['seconds'] > budget(entry):
                 over_budget.append(entry['run'])
@@ -785,7 +795,10 @@ def main():
             over.append((command, again['seconds'], budget(entry)))
     summary(timings)
     sweep()
-    print(f'\n{sum(entry["run"] not in failed for entry, _ in selected)} of {len(selected)} passed')
+    ran = [entry for entry, _ in selected if entry['run'] not in skipped_now]
+    print(f'\n{sum(entry["run"] not in failed for entry in ran)} of {len(ran)} passed')
+    for command in skipped_now:
+        print(f'skipped (it says why above): {command}')
     for command, how in flakes:
         print(f'flaky ({how}; report it, and quarantine it in tests/map.toml with its issue): {command}')
     for command in failed:
