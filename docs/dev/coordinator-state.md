@@ -64,7 +64,11 @@ These rules are the owner's (2026-11-28): change them only when asked.
   changed; leaving deletes it. The sync never writes `config.toml`. Layers and the
   registry of shareable keys: `vendetta_protocol::config` (merge) and
   `settings::shared`; `settings::edit` changes one key in place (worker rows' Override
-  here / Reset to shared, `[[shared]]`).
+  here / Reset to shared, `[[shared]]`). A plugin's own keys (`shared_keys::Registry`):
+  the shipped table (`plugin_shared_keys.rs`, generated from `x-shared`), else the
+  installed manifest's `shared` (a worker reads `install.json`; the coordinator, which
+  installs none, takes any key but the never-list's), else host-only. A plugin table only
+  the shared layer gives, without `enabled`, is off (`config::layered`).
 
 ## Follow-ups
 

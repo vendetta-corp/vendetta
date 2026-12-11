@@ -7,10 +7,12 @@ docs/plugins.md, "Installing one" and "Publishing a plugin".
 
 - `source.rs`: where a plugin comes from (`OWNER/REPO[/FOLDER]` on GitHub,
   `HOST/OWNER/REPO[/FOLDER]`, any git URL or path with `//FOLDER`), cloned shallow.
-- `manifest.rs`: `vendetta-plugin.toml`, its bounds, what it asks for (`asks`), and the
-  `[plugins.NAME]` table it writes.
+- `manifest.rs`: `vendetta-plugin.toml`, its bounds, what it asks for (`asks`), the
+  `[plugins.NAME]` table it writes, and `shared`, checked against the never-list
+  (`shared_keys::undeclarable`).
 - `mod.rs`: review (fetch and read, nothing built), install (build or checked download,
-  then `<data>/plugins/NAME/COMMIT/` and `install.json`: source, commit, what it asked),
+  then `<data>/plugins/NAME/COMMIT/` and `install.json`: source, commit, what it asked,
+  and its manifest's `shared`, which `vendetta_protocol::shared_keys::Registry` reads),
   remove, enable. Every command it runs is bounded.
 - `config.rs`: text edits of the owner's config, each checked to change that table alone.
 - `index.rs`: the public index, `website/site/public/plugins.json` (vendetta.sh/plugins.json;

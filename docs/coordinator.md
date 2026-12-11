@@ -470,9 +470,15 @@ Settings of an app paired with the coordinator.
 
 Only keys the Shared column of [Configuration keys](configuration-keys.md) marks can be
 shared; paths, sockets, devices, and `[coordinator]` stay each worker's. Of a plugin's
-table only `enabled` and `secret_approvals` can be shared, never its program or files. A key that holds a
+table, `enabled`, `secret_approvals`, `source`, and `commit` can be shared, and the keys the
+plugin declares: a plugin Vendetta ships by its Shared column, one you installed by its
+manifest's `shared`, which each worker reads from its own install. Never its command, nor
+a key naming a path, file, folder, device, monitor, socket, executable, binary, or vault.
+A shared plugin setting doesn't turn the plugin on: on a worker without its table it stays
+off unless the coordinator also shares `enabled = true`. A key that holds a
 credential takes a `pass://` reference, never its value. `vendetta config check` on the
-coordinator refuses any other; a worker ignores one and logs it. A worker also leaves out,
+coordinator refuses any other (for a plugin it doesn't ship, only the never-list's); a
+worker ignores one and logs it. A worker also leaves out,
 and logs, a value it can't take, such as a plugin or default harness not installed there;
 the rest applies.
 
