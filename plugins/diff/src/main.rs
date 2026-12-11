@@ -529,15 +529,28 @@ impl Plugin {
         let mine = |c: &&Change| {
             c.repo.common == place.common && c.owner == key && c.state != State::Closed
         };
-        let covered: HashSet<&str> = self
-            .store
-            .changes
-            .values()
-            .filter(mine)
-            .flat_map(|c| c.revisions.iter().flat_map(|r| r.commits.iter()))
+        let revisions = || {
+            self.store
+                .changes
+                .values()
+                .filter(mine)
+                .flat_map(|c| c.revisions.iter())
+        };
+        let covered: HashSet<&str> = revisions()
+            .flat_map(|r| r.commits.iter())
             .map(|commit| commit.sha.as_str())
             .collect();
-        let uncovered: Vec<&git::Commit> = commits
+        // A revision keeps only its newest commits: those before them are its too.
+        let oldest: HashSet<&str> = revisions()
+            .filter(|r| !r.whole())
+            .filter_map(|r| r.commits.first())
+            .map(|commit| commit.sha.as_str())
+            .collect();
+        let older = commits
+            .iter()
+            .rposition(|c| oldest.contains(c.sha.as_str()))
+            .map_or(0, |at| at + 1);
+        let uncovered: Vec<&git::Commit> = commits[older..]
             .iter()
             .filter(|c| !covered.contains(c.sha.as_str()))
             .collect();
@@ -789,7 +802,7 @@ impl Plugin {
                 change.merged = Some(store::Merged {
                     how: "pr".into(),
                     at_ms: now,
-                    landed: change.latest().map_or(0, |r| r.commits.len() as u32),
+                    landed: change.latest().map_or(0, |r| r.commit_count()),
                 });
                 changed = true;
             }
@@ -1009,7 +1022,7 @@ impl Plugin {
             "id": change.id, "title": change.title, "branch": change.branch, "base": change.base,
             "state": change.state.word(), "merged": change.merged.as_ref().map(|m| m.how.clone()),
             "branch_gone": change.branch_gone,
-            "revision": latest.map(|r| r.n), "commits": latest.map_or(0, |r| r.commits.len()),
+            "revision": latest.map(|r| r.n), "commits": latest.map_or(0, |r| r.commit_count()),
             "add": latest.map_or(0, |r| r.add), "del": latest.map_or(0, |r| r.del),
             "open_comments": change.open_comments(), "owner": change.owner,
             "link": change_link(&change.id),
@@ -1064,7 +1077,7 @@ impl Plugin {
                 let change = &self.store.changes[&id];
                 let mut summary = self.summary(change);
                 summary["revisions"] = json!(change.revisions.iter().map(|r| json!({
-                    "n": r.n, "tip": r.tip, "commits": r.commits.iter().map(|c| json!({"sha": c.sha, "subject": c.subject})).collect::<Vec<_>>(),
+                    "n": r.n, "tip": r.tip, "count": r.commit_count(), "commits": r.commits.iter().map(|c| json!({"sha": c.sha, "subject": c.subject})).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>());
                 summary["comments"] = json!(change.comments.iter().enumerate().map(|(i, c)| json!({
                     "number": i + 1, "mark": c.mark, "revision": c.rev, "path": c.path, "side": c.side,
