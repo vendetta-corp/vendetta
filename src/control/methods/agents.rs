@@ -901,6 +901,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             deletes_ms: None,
             declared: None,
             annotations: Default::default(),
+            picture: None,
             sandbox: None,
             worker: None,
             shared: None,

@@ -699,6 +699,9 @@ pub struct HistoryListing {
     /// Supervised plugins' annotations, by plugin, then key.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub annotations: BTreeMap<String, BTreeMap<String, Value>>,
+    /// The picture drawn for its conversation, as agents carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     /// The project sandbox it ran in, set by the host's merge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<crate::Sandbox>,

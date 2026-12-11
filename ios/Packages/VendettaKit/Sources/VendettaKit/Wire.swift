@@ -2261,10 +2261,15 @@ public struct WireAvatar: Codable, Equatable, Sendable {
 	public let emoji: String?
 	/// A blob ID `fetch` returns: a square JPEG, PNG, or WebP.
 	public let image: String?
+	/// The image is one Vendetta drew for the conversation (a `gen-` ID,
+	/// whose bytes never change), not one the owner set: the chat offers no
+	/// Remove for it.
+	public let generated: Bool?
 
-	public init(emoji: String?, image: String?) {
+	public init(emoji: String?, image: String?, generated: Bool?) {
 		self.emoji = emoji
 		self.image = image
+		self.generated = generated
 	}
 }
 
