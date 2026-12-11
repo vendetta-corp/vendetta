@@ -11,7 +11,7 @@
 # One isim process per case, two at a time, driven from here and waiting on the screen. With SHOTS
 # set, the cases' screenshots are copied there.
 #
-# Usage: [S=<folder of an isim build, target/ios-linux>] [SHOTS=<dir>] ios/scripts/isim-placement.sh [--build]
+# Usage: [S=<folder of an isim build, target/ios-linux>] [SHOTS=<dir>] [CASES="new-chat place manager settings"] ios/scripts/isim-placement.sh [--build]
 set -uo pipefail
 . "$(dirname "$0")/isim-scenario.sh"
 scenario placement "${1:-}"
@@ -79,37 +79,47 @@ manager() {
 settings() {
   until_says Master; to "openurl vendetta://page/vendetta/secrets"
   until_has "toggle-secrets-yolo-source"
-  to "drag 200 760 200 160 1; wait 1; drag 200 760 200 160 1; wait 1"
+  to "drag 200 800 200 120 1; wait 2; drag 200 800 200 120 1; wait 2; drag 200 800 200 120 1; wait 2"
   until_has "toggle-secrets-approval:telegram-source"
   look settings; to "shot $out/settings-sources.png; tapid toggle-secrets-yolo-action-0"
   wait_for yolo_here
   look overridden; to "shot $out/settings-overridden.png"
 }
 
+want() { [ -z "${CASES:-}" ] || [[ " $CASES " == *" $1 "* ]]; }
+
 # Two at a time: four isim processes at once leave the mock's project list too slow to arrive.
-drive new-chat new_chat ISIM_SOFTWARE_KEYBOARD=0
-drive settings settings ISIM_SOFTWARE_KEYBOARD=0 MUX_SECRETS=1
+want new-chat && drive new-chat new_chat ISIM_SOFTWARE_KEYBOARD=0
+want settings && drive settings settings ISIM_SOFTWARE_KEYBOARD=0 MUX_SECRETS=1
 cases_done
-drive place place ISIM_SOFTWARE_KEYBOARD=0
-drive manager manager ISIM_SOFTWARE_KEYBOARD=0
+want place && drive place place ISIM_SOFTWARE_KEYBOARD=0
+want manager && drive manager manager ISIM_SOFTWARE_KEYBOARD=0
 cases_done
 
-check says shop "Codex can't start here: Codex stays off the GPU box"
-check says harness-kept "Claude"
-check says omp "Claude · Coordinator"
-check says login "Claude · This worker"
-check has models "menu-GPT-5.5"
-check not has models "menu-Opus 5.5"
-check says gpu "Codex can't start here"
-check not says host "Codex can't start here"
-check says codex "ChatGPT · This worker"
-check says sheet "Codex can't start here"
-check says manager-login "Claude · Coordinator"
-check says settings "From coordinator"
-check says settings "Set here"
-check says settings "Override here"
-check says settings "Reset to shared"
-check not says overridden "From coordinator"
+if want new-chat; then
+  check says shop "Codex can't start here: Codex stays off the GPU box"
+  check says harness-kept "Claude"
+  check says omp "Claude · Coordinator"
+  check says login "Claude · This worker"
+  check has models "menu-GPT-5.5"
+  check not has models "menu-Opus 5.5"
+fi
+if want place; then
+  check says gpu "Codex can't start here"
+  check not says host "Codex can't start here"
+  check says codex "ChatGPT · This worker"
+fi
+if want manager; then
+  check says sheet "Codex can't start here"
+  check says manager-login "Claude · Coordinator"
+fi
+if want settings; then
+  check says settings "From coordinator"
+  check says settings "Set here"
+  check says settings "Override here"
+  check says settings "Reset to shared"
+  check not says overridden "From coordinator"
+fi
 
 [ -n "${SHOTS:-}" ] && mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/
 exit $failed
