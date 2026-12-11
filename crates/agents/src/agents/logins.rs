@@ -268,19 +268,17 @@ pub fn pick_marker(taken: &Taken) -> Option<String> {
     ))
 }
 
-/// The [`MARKER`] assignment for `logins`; none where all are its own, as a
-/// launch without Vendetta's logins runs (see [`of_process`]).
+/// The [`MARKER`] assignment for `logins`, its own ones too, so a launch
+/// never keeps a marker its terminal or worker already carries; none for a
+/// harness that uses no login (see [`of_process`]).
 pub fn marker(logins: &Logins) -> Option<String> {
-    logins
-        .values()
-        .any(|source| *source == Login::Coordinator)
-        .then(|| {
-            let parts: Vec<_> = logins
-                .iter()
-                .map(|(provider, source)| format!("{}={}", provider.name(), source_name(*source)))
-                .collect();
-            format!("{MARKER}={}", parts.join(","))
-        })
+    (!logins.is_empty()).then(|| {
+        let parts: Vec<_> = logins
+            .iter()
+            .map(|(provider, source)| format!("{}={}", provider.name(), source_name(*source)))
+            .collect();
+        format!("{MARKER}={}", parts.join(","))
+    })
 }
 
 fn source_name(source: Login) -> &'static str {
@@ -307,6 +305,12 @@ pub fn of_process(provider: &str, pid: u32) -> Taken {
     let Ok(environ) = std::fs::read(format!("/proc/{pid}/environ")) else {
         return Taken::default();
     };
+    of_environ(&uses(provider), &environ)
+}
+
+/// [`of_process`] over a NUL-separated environment, for a harness that uses
+/// `uses`: each its own unless the marker names it, none it does not use.
+fn of_environ(uses: &[LoginProvider], environ: &[u8]) -> Taken {
     let variable = |name: &str| {
         let prefix = format!("{name}=");
         environ.split(|byte| *byte == 0).find_map(|entry| {
@@ -316,10 +320,13 @@ pub fn of_process(provider: &str, pid: u32) -> Taken {
                 .map(str::to_owned)
         })
     };
-    let uses = uses(provider);
-    let logins = variable(MARKER)
+    let marked = variable(MARKER)
         .map(|value| read_marker(&value))
-        .unwrap_or_else(|| uses.iter().map(|login| (*login, Login::Own)).collect());
+        .unwrap_or_default();
+    let logins: Logins = uses
+        .iter()
+        .map(|login| (*login, marked.get(login).copied().unwrap_or(Login::Own)))
+        .collect();
     let login = variable(PICK)
         .and_then(|value| read_marker(&value).into_keys().next())
         .or_else(|| uses.first().copied())
@@ -366,7 +373,64 @@ mod tests {
         );
         assert_eq!(marker(&Logins::new()), None);
         let own = Logins::from([(LoginProvider::Codex, Login::Own)]);
-        assert_eq!(marker(&own), None);
+        assert_eq!(marker(&own).as_deref(), Some("VENDETTA_LOGINS=codex=own"));
+    }
+
+    /// `env -- NAME=value… program` over `inherited`: what the program sees.
+    fn launched(inherited: &[&str], environment: &[String]) -> Vec<u8> {
+        let mut variables: BTreeMap<String, String> = inherited
+            .iter()
+            .copied()
+            .chain(environment.iter().map(String::as_str))
+            .filter_map(|entry| entry.split_once('='))
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        variables.insert("HOME".into(), "/home/x".into());
+        variables
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("\0")
+            .into_bytes()
+    }
+
+    #[test]
+    fn a_launch_on_its_own_logins_replaces_an_inherited_marker() {
+        // The terminal or worker runs inside an agent on the coordinator's login.
+        let inherited = [
+            "VENDETTA_LOGINS=claude=coordinator,codex=coordinator",
+            "VENDETTA_LOGIN=claude=coordinator",
+        ];
+        let uses = [LoginProvider::Claude, LoginProvider::Codex];
+        let own = Taken {
+            logins: Logins::from([
+                (LoginProvider::Claude, Login::Own),
+                (LoginProvider::Codex, Login::Own),
+            ]),
+            login: Some(LoginProvider::Codex),
+        };
+        let environment: Vec<String> = marker(&own.logins)
+            .into_iter()
+            .chain(pick_marker(&own))
+            .collect();
+        assert_eq!(of_environ(&uses, &launched(&inherited, &environment)), own);
+        // A harness that uses no login takes none of an inherited marker's.
+        assert_eq!(
+            of_environ(&[], &launched(&inherited, &[])),
+            Taken::default()
+        );
+        // Nor one it does not use.
+        let claude = [LoginProvider::Claude];
+        assert_eq!(
+            of_environ(
+                &claude,
+                &launched(&["VENDETTA_LOGINS=codex=coordinator"], &[])
+            ),
+            Taken {
+                logins: Logins::from([(LoginProvider::Claude, Login::Own)]),
+                login: Some(LoginProvider::Claude),
+            }
+        );
     }
 
     #[test]

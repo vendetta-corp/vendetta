@@ -727,7 +727,7 @@ def omp_codex(fleet):
     _, launched = launch({'provider': 'codex', 'source': 'own'}, mode='none')
     assert launched['VENDETTA_ANTHROPIC_UNIX_SOCKET'] is None, launched
     assert launched['VENDETTA_CODEX_UNIX_SOCKET'] is None and launched['PI_CODEX_WEBSOCKET'] is None, launched
-    assert launched['VENDETTA_LOGINS'] is None, launched
+    assert launched['VENDETTA_LOGINS'] == 'claude=own,codex=own,google=own,native=own', launched
     assert len(codex_seen) == sent, codex_seen[sent:]
     print("PASS a create picking the coordinator's Claude login keeps Codex routed as configured; "
           'one picking its own Codex login launches on its own logins')
