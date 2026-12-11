@@ -951,7 +951,9 @@ impl Reconciler {
                 }
                 if declared.process_key.is_some() && declared.starting.is_none() {
                     let since = *run.missing_since.get_or_insert(now);
-                    if now.duration_since(since) < SANDBOX_GONE {
+                    if now.duration_since(since)
+                        < vendetta_protocol::timer("SANDBOX_GONE", SANDBOX_GONE)
+                    {
                         continue;
                     }
                 }
