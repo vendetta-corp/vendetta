@@ -1,6 +1,6 @@
 # Plugin settings in the shared layer, and installing plugins where they are enabled
 
-Builds on shared settings (docs/dev/plans/placement-rules.md). Issue #488.
+Builds on shared settings (docs/dev/plans/placement-rules.md). Issue #488. Approved 2026-12-11: name never-list as backstop; non-shipped sources pin a commit; disabling never uninstalls.
 
 ## 1. Plugins declare shareable keys
 
