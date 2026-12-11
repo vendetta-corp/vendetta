@@ -24,69 +24,7 @@ impl Worker {
     /// The script that starts a fixture agent of this worker, or with
     /// `owner` the owner's helper; both made once.
     pub(crate) fn launcher(&self, owner: bool) -> PathBuf {
-        let dir = self.agents_dir();
-        let launcher = dir.join(if owner {
-            "launch-owner"
-        } else {
-            "launch-fixture"
-        });
-        if launcher.exists() {
-            return launcher;
-        }
-        let home = dir.join("fixture-home");
-        std::fs::create_dir_all(home.join("sessions/fixture")).unwrap();
-        self.instance.set_var("FIXTURE_AGENT_DIR", home.as_os_str());
-        // Its agents outlast any one test.
-        std::fs::write(dir.join("lifetime"), "600").unwrap();
-        let (native, hooks) = self.run(|| {
-            (
-                vendetta_agents::agents::interactive::directory().unwrap(),
-                vendetta_agents::agents::hooks::directory(),
-            )
-        });
-        private(&native);
-        private(&hooks);
-        let control = self.run(vendetta_protocol::socket_path).unwrap();
-        let quote = |path: &Path| format!("'{}'", path.display());
-        let folders: String = FOLDERS
-            .iter()
-            .map(|name| {
-                let value = self.run(|| vendetta_instance::var_os(name)).unwrap();
-                format!(" {name}={}", quote(Path::new(&value)))
-            })
-            .collect();
-        // The owner's helper runs under a name no harness detects.
-        for (script, name, owner) in [
-            ("launch-fixture", vendetta_layers_testing::fixture::ID, ""),
-            ("launch-owner", "owner", " VENDETTA_WORLD_OWNER=1"),
-            ("launch-plugin", "plugin", " VENDETTA_WORLD_PLUGIN=scripted"),
-        ] {
-            let program = dir.join(name);
-            std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &program).unwrap();
-            let script = dir.join(script);
-            std::fs::write(
-                &script,
-                format!(
-                    "#!/bin/sh\nprintf '%s\\n' \"$@\" > {dir}/args-$$\n\
-                     export{folders}{owner} {CONTROL}={control} {DIR}={dir} {NATIVE}={native} {HOOKS}={hooks}\n\
-                     unset TMUX TMUX_PANE VENDETTA_CONFIG\n\
-                     exec {program} --exact world::tests::fixture_agent --nocapture\n",
-                    dir = quote(&dir),
-                    native = quote(&native),
-                    hooks = quote(&hooks),
-                    program = quote(&program),
-                    control = quote(&control),
-                    CONTROL = AGENT_CONTROL,
-                    DIR = AGENT_DIR,
-                    NATIVE = AGENT_NATIVE,
-                    HOOKS = AGENT_HOOKS,
-                ),
-            )
-            .unwrap();
-            std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-                .unwrap();
-        }
-        launcher
+        launcher(&self.instance, &self.dir, owner)
     }
 
     /// A fixture agent the owner started outside tmux, in `cwd`, with
@@ -247,10 +185,7 @@ impl Worker {
     /// The config table of `scripted`, a plugin this worker supervises
     /// that calls as [`Self::plugin_call`] asks.
     pub(crate) fn scripted_plugin(&self) -> String {
-        format!(
-            "[plugins.scripted]\ncommand = [{:?}]\n",
-            self.launcher(false).with_file_name("launch-plugin")
-        )
+        scripted_plugin(&self.instance, &self.dir)
     }
 
     /// Has the scripted plugin call `method`, or with `None` end its
@@ -353,4 +288,88 @@ impl Worker {
         self.run(|| client.subscribe(topics)).unwrap();
         client
     }
+}
+
+/// [`Worker::launcher`] for the worker of `instance` in `dir`, made before
+/// it starts too: its config can name the scripts, and its plugin start at once.
+pub(crate) fn launcher(
+    instance: &std::sync::Arc<vendetta_instance::Instance>,
+    dir: &Path,
+    owner: bool,
+) -> PathBuf {
+    let dir = dir.join("agents");
+    let launcher = dir.join(if owner {
+        "launch-owner"
+    } else {
+        "launch-fixture"
+    });
+    if launcher.exists() {
+        return launcher;
+    }
+    let home = dir.join("fixture-home");
+    std::fs::create_dir_all(home.join("sessions/fixture")).unwrap();
+    instance.set_var("FIXTURE_AGENT_DIR", home.as_os_str());
+    // Its agents outlast any one test.
+    std::fs::write(dir.join("lifetime"), "600").unwrap();
+    let (native, hooks) = instance.run(|| {
+        (
+            vendetta_agents::agents::interactive::directory().unwrap(),
+            vendetta_agents::agents::hooks::directory(),
+        )
+    });
+    private(&native);
+    private(&hooks);
+    let control = instance.run(vendetta_protocol::socket_path).unwrap();
+    let quote = |path: &Path| format!("'{}'", path.display());
+    let folders: String = FOLDERS
+        .iter()
+        .map(|name| {
+            let value = instance.run(|| vendetta_instance::var_os(name)).unwrap();
+            format!(" {name}={}", quote(Path::new(&value)))
+        })
+        .collect();
+    // The owner's helper runs under a name no harness detects.
+    for (script, name, owner) in [
+        ("launch-fixture", vendetta_layers_testing::fixture::ID, ""),
+        ("launch-owner", "owner", " VENDETTA_WORLD_OWNER=1"),
+        ("launch-plugin", "plugin", " VENDETTA_WORLD_PLUGIN=scripted"),
+    ] {
+        let program = dir.join(name);
+        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &program).unwrap();
+        let script = dir.join(script);
+        std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nprintf '%s\\n' \"$@\" > {dir}/args-$$\n\
+                     export{folders}{owner} {CONTROL}={control} {DIR}={dir} {NATIVE}={native} {HOOKS}={hooks}\n\
+                     unset TMUX TMUX_PANE VENDETTA_CONFIG\n\
+                     exec {program} --exact world::tests::fixture_agent --nocapture\n",
+                    dir = quote(&dir),
+                    native = quote(&native),
+                    hooks = quote(&hooks),
+                    program = quote(&program),
+                    control = quote(&control),
+                    CONTROL = AGENT_CONTROL,
+                    DIR = AGENT_DIR,
+                    NATIVE = AGENT_NATIVE,
+                    HOOKS = AGENT_HOOKS,
+                ),
+            )
+            .unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+    }
+    launcher
+}
+
+/// [`Worker::scripted_plugin`] for the worker of `instance` in `dir`, which
+/// may start with it in its config.
+pub(crate) fn scripted_plugin(
+    instance: &std::sync::Arc<vendetta_instance::Instance>,
+    dir: &Path,
+) -> String {
+    format!(
+        "[plugins.scripted]\ncommand = [{:?}]\n",
+        launcher(instance, dir, false).with_file_name("launch-plugin")
+    )
 }

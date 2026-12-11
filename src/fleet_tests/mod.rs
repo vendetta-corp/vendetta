@@ -12,6 +12,7 @@ mod fleet_places;
 mod fleet_projects;
 mod hosts;
 mod leases;
+mod master;
 mod schedules;
 
 use anyhow::{Result, bail};
@@ -254,8 +255,7 @@ impl Worker {
             .status()
             .unwrap();
         assert!(started.success(), "{name}'s tmux server");
-        // Made once it runs, named now.
-        let launcher = path.join("agents/launch-fixture");
+        let launcher = crate::world::worker_agents::launcher(&instance, &path, false);
         let config = format!(
             "{}\n[harnesses.fixture]\ncommand = [{launcher:?}]\n",
             toml(&path)
@@ -268,7 +268,6 @@ impl Worker {
             Some(&tmux.0),
         )
         .unwrap();
-        worker.launcher(false);
         Self(worker, std::sync::OnceLock::new(), Some(tmux))
     }
 
@@ -280,6 +279,11 @@ impl Worker {
             .restart(&["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"])
             .unwrap();
         Self(worker, owner, tmux)
+    }
+
+    /// Its tmux server's socket.
+    pub(crate) fn tmux_socket(&self) -> &std::path::Path {
+        &self.2.as_ref().expect("a tmux server").0
     }
 
     /// Runs tmux on its server: what it prints.

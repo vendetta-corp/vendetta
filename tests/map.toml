@@ -252,10 +252,10 @@ note = "An owned coordinator and two owned workers with fixture agents: a manage
 
 [[test]]
 run = "python3 tests/coordinator_master.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/coordinator/src/coordinator/master.rs", "crates/coordinator/src/coordinator/serve.rs", "crates/coordinator/src/coordinator/route.rs", "crates/coordinator/src/coordinator/mod.rs", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "src/worker/fleet.rs", "crates/agents/src/agents/master_start.rs", "crates/agents/src/agents/command_feed.rs", "src/control/methods/launch.rs", "src/control/methods/desktop.rs", "src/control/methods/agents.rs", "tests/coordinator_master.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/link/**", "crates/base/src/settings/coordinator_file.rs", "crates/coordinator/src/coordinator/client.rs"]
 before = ["itest"]
-note = "An owned coordinator and two owned workers with their own tmux servers and the fixture Master: only the master worker starts one, start_master from B reaches A, the coordinator down leaves B with none, and master_worker moves it."
+note = "Nightly: the in-process `fleet_tests::master` covers the Master on A started from B once, B's command feed reaching it, none on B with the coordinator down, and master_worker moving it; this keeps the `master-start` CLI and real worker processes. An owned coordinator and two owned workers with their own tmux servers and the fixture Master: only the master worker starts one, start_master from B reaches A, the coordinator down leaves B with none, and master_worker moves it."
 
 [[test]]
 run = "python3 tests/coordinator_projects.py"
@@ -1257,14 +1257,8 @@ before = ["debug"]
 exclusive = "port-8743"  # port 8743
 
 [[test]]
-run = "python3 tests/sharing_store.py"
-tier = "deploy"
-paths = ["crates/people/src/people/sharing/**", "src/tools/**", "crates/people/src/git_proxy.rs", "crates/people/src/people/shared_services.rs", "tests/sharing_store.py", "crates/people/src/people/sharing/reported.rs"]
-before = ["itest"]
-
-[[test]]
 run = "python3 tests/people_overview.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/people/src/people/sharing/**", "crates/people/src/people/peers/**", "crates/people/src/people/tailnet.rs", "tests/people_overview.py", "crates/base/src/settings/coordinator_file.rs"]
 before = ["itest"]
 
@@ -1274,7 +1268,7 @@ tier = "deploy"
 paths = ["plugins/apps/**", "crates/agents/src/agents/harnesses.rs", "crates/people/src/people/person.rs", "crates/people/src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-fake/**", "crates/people/src/people/members/**", "crates/people/src/people/sharing/resolve.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/git_proxy.rs", "crates/people/src/people/remote.rs", "crates/base/src/settings/claude.rs", "crates/base/src/settings/harnesses.rs", "crates/base/src/settings/person.rs", "crates/base/src/settings/sandboxes.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs", "tests/people.py", "tests/fixtures/boxes.py", "tests/sandbox_people_logic.py"]
 before = ["itest"]
 needs = "bwrap"
-note = "People's sandboxes' logic on the fake provisioner (VENDETTA_TEST_PEOPLE_RUNTIME): Masters, apps, labels, refusals, project files, proxies, sharing, removal."
+note = "Nightly: the in-process `world::people_overview` covers every field and people_connect; this keeps `vendetta people list` and `connect` in the terminal. People's sandboxes' logic on the fake provisioner (VENDETTA_TEST_PEOPLE_RUNTIME): Masters, apps, labels, refusals, project files, proxies, sharing, removal."
 
 [[test]]
 run = "python3 tests/sandboxes.py --runtime podman --people"
@@ -2073,27 +2067,23 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 ]
 "crates/people/src/people/sharing/store.rs" = [
   "python3 tests/people_cli.py",
-  "python3 tests/sharing_store.py",
   "python3 tests/people_overview.py",
   "python3 tests/voice_people.py",
   "python3 tests/shared_tools.py",
 ]
 "crates/people/src/people/sharing/reported.rs" = [
   "python3 tests/shared_tools.py --coordinator",
-  "python3 tests/sharing_store.py",
   "python3 tests/shared_tools.py",
   "python3 tests/fleet_tools.py",
   "python3 tests/claude_shared.py",
 ]
 "crates/people/src/people/sharing/{address.rs,catalog.rs,cli.rs,methods.rs,resolve.rs}" = [
-  "python3 tests/sharing_store.py",
   "python3 tests/people_overview.py",
   "python3 tests/voice_people.py",
   "python3 tests/claude_proxy.py",
   "python3 tests/shared_tools.py",
 ]
 "crates/people/src/people/sharing/mod.rs" = [
-  "python3 tests/sharing_store.py",
   "python3 tests/people_overview.py",
   "python3 tests/voice_people.py",
   "python3 tests/shared_tools.py",
@@ -2101,7 +2091,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 ]
 "crates/people/src/people/sharing/overview.rs" = [
   "python3 tests/tmux_sharing.py",
-  "python3 tests/sharing_store.py",
   "python3 tests/people_overview.py",
   "python3 tests/voice_people.py",
   "python3 tests/shared_tools.py",
@@ -2498,7 +2487,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/secrets_agents.py",
 ]
 "src/tools/{mod.rs,page.rs}" = [
-  "python3 tests/sharing_store.py",
   "python3 tests/shared_tools.py",
   "python3 tests/fleet_tools.py",
   "python3 tests/tools_pages.py",
