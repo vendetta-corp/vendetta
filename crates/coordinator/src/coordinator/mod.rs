@@ -20,6 +20,7 @@ pub mod rollout;
 pub mod route;
 pub mod schedules;
 pub mod serve;
+pub mod settings;
 pub mod setup;
 pub mod shared;
 pub mod status;

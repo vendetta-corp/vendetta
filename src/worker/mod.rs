@@ -15,6 +15,7 @@ pub(crate) mod origin;
 pub(crate) mod own_ui;
 pub(crate) mod proxies;
 pub(crate) mod relay;
+pub(crate) mod shared_settings;
 
 #[cfg(test)]
 mod team_choice_tests;

@@ -50,9 +50,10 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             check_tui(&loaded, &path)?;
             let joined =
                 loaded.config.coordinator.is_some() || vendetta_base::enrollment::enrolled();
-            if let Some(warning) =
-                vendetta_base::settings::placement::ignored(&loaded.config.placement, joined)
-            {
+            if let Some(warning) = vendetta_base::settings::placement::ignored(
+                &vendetta_base::settings::placement::own_rules(&path),
+                joined,
+            ) {
                 eprintln!("Warning: {warning}");
             }
             println!("{} is valid", path.display());
@@ -123,7 +124,7 @@ impl Loaded {
     /// The file at `path`, or the defaults while there is none.
     pub(super) fn read(path: &Path) -> Result<Self> {
         let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
+            Ok(text) => vendetta_protocol::config::layered_text(path, &text)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Self {
                     config: Config::default(),
@@ -294,12 +295,11 @@ fn watch(path: &Path, sender: &Sender<Trigger>) {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
         .to_owned();
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let mut wake = vendetta_base::file_wake::Wake::named(&name);
-    let mut last = std::fs::read(path).ok();
+    // The config and the coordinator's shared layer beside it.
+    let shared = vendetta_protocol::config::shared_path(path);
+    let read = || (std::fs::read(path).ok(), std::fs::read(&shared).ok());
+    let mut wake = vendetta_base::file_wake::Wake::new();
+    let mut last = read();
     loop {
         wake.watch(&HashSet::from([directory.clone()]));
         if wake.sleep(Instant::now(), Instant::now() + BACKSTOP) {
@@ -313,7 +313,7 @@ fn watch(path: &Path, sender: &Sender<Trigger>) {
                 }
             }
         }
-        let now = std::fs::read(path).ok();
+        let now = read();
         if now != last {
             last = now;
             if sender.send(Trigger::Changed).is_err() {

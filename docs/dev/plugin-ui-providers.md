@@ -15,7 +15,7 @@ What a person connects, and what the admin shares with people, as [plugin UI](pl
 | Kind | Fields |
 |---|---|
 | `provider` | `name`, `description?`, `icon` (`{symbol}` or a PNG/SVG data URL `{image}`), `origin` (`own`, `admin`), `state {status, account?, detail?, flow?}`, `actions: [{id, on}]`, `items?`: a provider as Connections draws it ([app protocol](../app-protocol.md#providers)) |
-| `toggle_row` | `title`, `detail?`, `status?`, `tone?`, `value` (the switch), `locked?`, `busy?` (a spinner, the switch disabled: the plugin is still applying it), `on?` (what flipping runs; no switch without it), `ask?`, `confirm_off?` (a sentence asked before flipping it off: "Turn off TITLE?", Cancel, Turn off), `actions?: [{label, icon?, pressed?, aria?, on, ask?}]` (small buttons in the row) |
+| `toggle_row` | `title`, `detail?`, `status?`, `tone?`, `value` (the switch), `locked?`, `busy?` (a spinner, the switch disabled: the plugin is still applying it), `on?` (what flipping runs; no switch without it), `ask?`, `confirm_off?` (a sentence asked before flipping it off: "Turn off TITLE?", Cancel, Turn off), `source?` (`default`, `coordinator`, or `here`: where a setting's value comes from, [Plugin UI: settings](plugin-ui-settings.md#where-a-value-comes-from)), `actions?: [{label, icon?, pressed?, aria?, on, ask?}]` (small buttons in the row) |
 
 ### Ask
 

@@ -200,6 +200,16 @@ pub fn ignored(rules: &[Rule], joined: bool) -> Option<&'static str> {
     )
 }
 
+/// The rules the config file at `path` names itself, its shared layer
+/// aside: those a joined worker ignores.
+pub fn own_rules(path: &std::path::Path) -> Vec<Rule> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .and_then(|mut table| table.remove("placement")?.try_into().ok())
+        .unwrap_or_default()
+}
+
 vendetta_instance::instance_local! {
     static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 }
