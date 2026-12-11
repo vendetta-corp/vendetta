@@ -674,19 +674,10 @@ export class AppStore {
       this.openLinkedReference();
     });
     window.addEventListener("hashchange", () => {
-      if (this.voiceLink() || this.conversationLink() || this.pushLink()) return;
-      const before = this.route;
-      this.route = parseRoute(location.hash);
-      // Ending the line goes back to where the owner was.
-      if (this.route.kind === "command" && before.kind !== "command") this.commandFrom = before;
-      if (this.route.kind === "command") this.enterCommand();
-      else if (this.command) this.leaveCommand();
-      // A reference's reply is shown only by the chat it opened.
-      if (this.focus && !(this.route.kind === "topic" && this.route.topic === this.focus.topic)) this.focus = undefined;
-      this.sendPresence();
-      if (this.route.kind === "topic") this.markRead(this.route.topic);
-      this.noteVisit();
-      this.changed();
+      // A key took this address up already ([`catchUpRoute`]).
+      const caught = this.caughtUp === location.hash;
+      this.caughtUp = undefined;
+      if (!caught) this.followHash();
     });
     this.noteVisit();
     const focus = () => this.setForeground(document.visibilityState === "visible" && document.hasFocus());
@@ -956,6 +947,38 @@ export class AppStore {
     this.carryFrom = undefined;
     if (open && carried.open !== open) this.show(carried.open ? { kind: "topic", topic: carried.open } : { kind: "home" }, true);
     this.changed();
+  }
+
+  /** The address that changed, as the screen shown. */
+  private followHash() {
+    if (this.voiceLink() || this.conversationLink() || this.pushLink()) return;
+    const before = this.route;
+    this.route = parseRoute(location.hash);
+    // Ending the line goes back to where the owner was.
+    if (this.route.kind === "command" && before.kind !== "command") this.commandFrom = before;
+    if (this.route.kind === "command") this.enterCommand();
+    else if (this.command) this.leaveCommand();
+    // A reference's reply is shown only by the chat it opened.
+    if (this.focus && !(this.route.kind === "topic" && this.route.topic === this.focus.topic)) this.focus = undefined;
+    this.sendPresence();
+    if (this.route.kind === "topic") this.markRead(this.route.topic);
+    this.noteVisit();
+    this.changed();
+  }
+
+  /** The address `catchUpRoute` took up before its `hashchange`. */
+  private caughtUp?: string;
+
+  /**
+   * Takes up an address changed since the screen was drawn, before its `hashchange`, which a
+   * browser may run after a key pressed meanwhile: whether it did. The key then acts on the
+   * screen the address names.
+   */
+  catchUpRoute(): boolean {
+    if (routePath(parseRoute(location.hash)) === routePath(this.route)) return false;
+    this.caughtUp = location.hash;
+    this.followHash();
+    return true;
   }
 
   /** Opens an app page; `inPlace` puts it in the shown page's place in the browser's history, as a picker's choice does. */

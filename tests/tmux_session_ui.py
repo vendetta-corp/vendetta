@@ -164,7 +164,9 @@ def main():
             # The empty, focused name shows only its cursor inside the dialog.
             name_line = next(line for line in capture.splitlines() if re.search(r'▌\s*Name', line))
             assert re.search(r'▌\s*Name\s+▏\s+│', name_line), name_line
-            assert str(project) in capture, ('cwd not seeded from selected project', capture)
+            folder_line = next(line for line in capture.splitlines() if 'Folder' in line)
+            assert re.search(re.escape(str(project)) + r'\s*▏?\s*│', folder_line), \
+                ('cwd not seeded from selected project', capture)
 
         def cancel():
             key('Escape')
@@ -193,7 +195,10 @@ def main():
             assert before[1] < after[1] and len(after[1] - before[1]) == 1, (before, after)
             assert tmux('list-windows', '-t', session_id, '-F', '#{window_id}') == receipt[2]
             assert tmux('list-panes', '-t', session_id + ':', '-F', '#{pane_id}') == receipt[3]
-            assert Path('/proc', receipt[4], 'comm').read_text().strip() == 'sh', receipt
+            # pane_pid is tmux's fork, which reads `tmux: server` until it execs the shell.
+            comm = Path('/proc', receipt[4], 'comm')
+            wait(lambda: comm.read_text().strip() == 'sh',
+                 f'the pane runs {comm.read_text().strip()!r}, not sh: {receipt}')
             return receipt
 
         host = owned_worker.tmux_terminal(binary, socket, env, root)

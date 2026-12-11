@@ -7,10 +7,17 @@ const mine = (text: string) => all(".message--owner").find((el) => el.textConten
 const agentSaid = (text: string) => all(".message--agent").some((el) => el.textContent?.includes(text));
 const chat = () => screen.getByRole("main", { name: "Checkout copy" });
 const toast = () => document.querySelector(".toast");
+/** A held turn's next stage, once it is parked (mock/chat.ts `turnHold`). */
+async function nextStep() {
+  await waitFor(async () => expect(JSON.parse(await mock("/turn-hold")).held).toBe(1));
+  await mock("/turn-hold?go");
+}
 
 test("Cancel on a prompt waiting mid-turn takes it back before the agent has it", async () => {
   const presses = sentFrames(["press"]);
   const { user } = await openApp("#/topic/t4");
+  // The turn ends only once the prompt is cancelled.
+  await mock("/turn-hold");
   await user.type(composer(), "Start on the copy");
   await user.keyboard("{Enter}");
   await waitFor(() => expect(chat().querySelector(".working")).not.toBeNull());
@@ -31,6 +38,8 @@ test("Cancel on a prompt waiting mid-turn takes it back before the agent has it"
   expect(cancelled.querySelector(".receipt--dropped")).toBeNull();
   expect(cancelled.querySelector(".receipt__resend")).toBeNull();
   // The turn ends and nothing waited for it.
+  await nextStep();
+  await nextStep();
   await waitFor(() => expect(agentSaid("Here is my answer to Start on the copy")).toBe(true));
   await waitFor(() => expect(chat().querySelector(".working")).toBeNull());
   expect(agentSaid("Here is my answer to Actually, make it longer")).toBe(false);
