@@ -71,6 +71,9 @@ LIGHT_BEFORE = {'bun', 'web'}
 # The gate's Rust checks, which it cuts to what changed (narrow_rust).
 RUST_NARROWED = ('cargo fmt --all --check', 'tests/rust-tests', 'cargo clippy --workspace --all-targets --locked -- -D warnings')
 IMPACT_SPECS = 10
+# A light gate check (not cargo's) taking longer than this fails the gate, unless its map entry
+# gives its own `budget`; one over it runs again alone first, and fails only if over it there too.
+LIGHT_BUDGET = float(os.environ.get('VENDETTA_GATE_CHECK_BUDGET') or 20)
 
 
 def load():
@@ -386,7 +389,7 @@ def timings_file():
 
 
 def run(command, integration, timings, exclusive=False, capture=False, real_dirs=False, light=None):
-    """Runs `command` in a slot; returns its exit code and records its time. The time
+    """Runs `command` in a slot; returns its timing (`code`, `seconds`) and records it. The time
     counts from when the slot let it start, so waiting behind other checkouts is apart."""
     handle, name = tempfile.mkstemp(prefix='vendetta-run-')
     os.close(handle)
@@ -427,7 +430,7 @@ def run(command, integration, timings, exclusive=False, capture=False, real_dirs
         print(f'[{timing["seconds"]:.1f}s{f", waited {timing["waited"]:.0f}s" if timing["waited"] >= 1 else ""}'
           f', load {timing["load"]:.1f}] {"ok" if code == 0 else f"exit {code}"}: {command}', flush=True)
         record(timing)
-    return code
+    return timing
 
 
 def record(timing):
@@ -518,6 +521,9 @@ def check(config):
                 problems.append(f'{entry["run"]}: no [before] {name}')
         if entry.get('within') and entry['within'] not in {other['run'] for other in config['test']}:
             problems.append(f'{entry["run"]}: within names no entry')
+        if 'budget' in entry and (entry.get('tier', 'gate') != 'gate' or not isinstance(entry['budget'], (int, float))
+                                  or entry['budget'] <= 0):
+            problems.append(f'{entry["run"]}: budget is a gate check\'s seconds')
         if entry.get('tier', 'gate') not in TIERS:
             problems.append(f'{entry["run"]}: tier is one of {", ".join(TIERS)}')
         if entry.get('tier', 'gate') == 'gate' and (entry.get('dirs') or entry.get('exclusive')
@@ -648,6 +654,7 @@ def main():
             print(f'      for: {", ".join(sorted(set(why))[:3])}{" …" if len(set(why)) > 3 else ""}')
         return 0
     failed = []
+    over_budget = []
     timings = []
     sweep()
     order_tests(selected, config)
@@ -657,7 +664,7 @@ def main():
     def builds():
         for name in befores:
             # Installs build nothing: no slot to wait for.
-            ok = run(config['before'][name], integration=False, timings=timings, light='light' if name in LIGHT_BEFORE else None) == 0
+            ok = run(config['before'][name], integration=False, timings=timings, light='light' if name in LIGHT_BEFORE else None)['code'] == 0
             if not ok:
                 failed.append(config['before'][name])
             with wake:
@@ -690,10 +697,12 @@ def main():
         exclusive = entry.get('exclusive') or False
         try:
             with cargo if light(entry) == 'gate' else contextlib.nullcontext():
-                failed_now = run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1,
-                                 real_dirs=entry.get('dirs') == 'real', light=light(entry))
-            if failed_now:
+                timing = run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1,
+                             real_dirs=entry.get('dirs') == 'real', light=light(entry))
+            if timing['code']:
                 failed.append(entry['run'])
+            elif light(entry) == 'light' and timing['seconds'] > budget(entry):
+                over_budget.append(entry['run'])
         finally:
             with wake:
                 running.discard(entry['run'])
@@ -739,9 +748,19 @@ def main():
     for command in retry:
         entry = entries[command]
         if run(command, not builds_rust_tests(entry), timings, exclusive=entry.get('exclusive') or True,
-               real_dirs=entry.get('dirs') == 'real', light=light(entry)) == 0:
+               real_dirs=entry.get('dirs') == 'real', light=light(entry))['code'] == 0:
             failed.remove(command)
             flakes.append(command)
+    # Each check over its budget once more, alone: load stretches a check, rarely alone.
+    over = []
+    if over_budget:
+        print(f'\nRunning the {len(over_budget)} check{"s" * (len(over_budget) > 1)} over budget again, alone:', flush=True)
+    for command in over_budget:
+        entry = entries[command]
+        again = run(command, True, timings, exclusive=True, light=light(entry))
+        if again['code'] or again['seconds'] > budget(entry):
+            failed.append(command)
+            over.append((command, again['seconds'], budget(entry)))
     summary(timings)
     sweep()
     print(f'\n{sum(entry["run"] not in failed for entry, _ in selected)} of {len(selected)} passed')
@@ -749,6 +768,8 @@ def main():
         print(f'flaky (failed, then passed alone; report it, and quarantine it in tests/map.toml with its issue): {command}')
     for command in failed:
         print(f'failed: {command}')
+    if over:
+        print(over_budget_message(over))
     return 1 if failed else 0
 
 
@@ -775,6 +796,20 @@ def without_missing(selected):
         else:
             kept.append((entry, why))
     return kept
+
+
+def budget(entry):
+    """A light gate check's budget in seconds: its map entry's `budget`, or LIGHT_BUDGET."""
+    return float(entry.get('budget', LIGHT_BUDGET))
+
+
+def over_budget_message(over):
+    lines = ['Over the gate\'s budget, in the gate and again alone:']
+    lines += [f'  {seconds:.1f} s of {limit:g} s: {command}' for command, seconds, limit in over]
+    lines += ['Every member\'s gate runs these. Make each faster: wait on events instead of fixed sleeps, shorten',
+              'the timers it waits out (VENDETTA_TEST_<NAME>_MS), start less. Or move it to Deploy: tier = "deploy"',
+              'in its tests/map.toml entry (or a larger `budget = SECONDS` there, if the gate needs it).']
+    return '\n'.join(lines)
 
 
 def skipped_build(entry, done):

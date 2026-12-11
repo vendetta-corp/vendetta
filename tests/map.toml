@@ -15,7 +15,8 @@
 # real harnesses, containers, VMs, the desktop, isim smoke) once per Deploy round
 # (`run.py --tier deploy`), with the gate's checks over the whole workspace; "nightly" only nightly
 # (`run.py --tier nightly`). A check that builds `itest`, spawns a worker, a browser, a container
-# or a VM is never "gate". `core = true` marks the web e2e specs Deploy runs.
+# or a VM is never "gate". `core = true` marks the web e2e specs Deploy runs. A gate check (not
+# cargo's) taking over 20 s, or its `budget = SECONDS`, there and again alone, fails the gate.
 # Keep a file's gate checks to about five: a hub file every layer touches names only the checks
 # about it, not every check that passes through it.
 #
@@ -705,6 +706,7 @@ except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS b
 within = "cd web && bun run check"
 before = ["web"]
 note = "tsc, incremental, against a debug build of the kit."
+budget = 120  # it builds the kit (cargo) when crates/kit changed
 
 [[test]]
 run = "cd web && bun run test:related"
@@ -713,6 +715,7 @@ except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS b
 within = "cd web && bun run test"
 before = ["web"]
 note = "The Node unit tests importing a changed web/src file (vitest related), or all of them for the kit and fixtures, and a changed app-rendering test (`*.test.tsx`); `bun run test` runs every one at Deploy."
+budget = 120  # grows with the changed files; ~12 s an app-rendering test
 
 [[test]]
 run = "cd web && bun run e2e"
