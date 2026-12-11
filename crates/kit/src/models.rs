@@ -129,12 +129,13 @@ pub struct ToolCall {
     pub done: bool,
 }
 
-/// A chat's picture: an emoji, or an image blob.
+/// A chat's picture: an emoji, an image blob, or the image Vendetta drew for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Picture {
     Emoji(String),
     Image(String),
+    Generated(String),
 }
 
 /// An agent chat.
@@ -229,6 +230,7 @@ impl Topic {
             .avatar
             .and_then(|avatar| match (avatar.emoji, avatar.image) {
                 (Some(emoji), _) => Some(Picture::Emoji(emoji)),
+                (None, Some(image)) if avatar.generated => Some(Picture::Generated(image)),
                 (None, Some(image)) => Some(Picture::Image(image)),
                 _ => None,
             });

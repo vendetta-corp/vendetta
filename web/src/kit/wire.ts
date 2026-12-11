@@ -1328,6 +1328,11 @@ export interface Avatar {
 	emoji?: string;
 	/** A blob ID `fetch` returns: a square JPEG, PNG, or WebP. */
 	image?: string;
+	/**
+	 * `image` is the picture Vendetta drew for the chat, shown while it has
+	 * no hand-set one.
+	 */
+	generated?: boolean;
 }
 
 /** One tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`. */

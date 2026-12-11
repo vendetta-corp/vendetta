@@ -134,10 +134,12 @@ impl State {
             Some(Picture::Emoji(emoji)) => Some(wire::Avatar {
                 emoji: Some(emoji),
                 image: None,
+                generated: false,
             }),
             Some(Picture::Image(image)) => Some(wire::Avatar {
                 emoji: None,
                 image: Some(store_avatar(&self.directory, image.bytes())?),
+                generated: false,
             }),
         };
         if avatar == previous {
