@@ -333,6 +333,18 @@ mod tests {
     }
 
     #[test]
+    fn every_built_in_worker_icon_has_a_glyph() {
+        let nerd = IconSet::resolve(Icons::Nerd, Coverage::default());
+        for icon in vendetta_kit::names::worker_icons() {
+            let glyph = nerd.worker(&icon);
+            assert!(
+                glyph.is_some_and(|glyph| glyph != icon),
+                "{icon} has no glyph"
+            );
+        }
+    }
+
+    #[test]
     fn automatic_fallback_is_independent_for_each_glyph() {
         let icons = IconSet::resolve(
             Icons::Auto,

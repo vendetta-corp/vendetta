@@ -2780,6 +2780,14 @@ extension AppModelTests {
         XCTAssertEqual(model.workerIcon("00112233aabbccdd"), "linux")
     }
 
+    /// Every built-in icon the kit names has an SF Symbol and its words here.
+    func testEveryBuiltInWorkerIconHasASymbolAndWords() {
+        for icon in VendettaKit.workerIcons() {
+            XCTAssertNotNil(WorkerGlyph.symbol(icon), icon)
+            XCTAssertNotEqual(WorkerGlyph.title(icon), icon, icon)
+        }
+    }
+
     /// Unpairing forgets the fleet: Settings shows no Workers, and none is kept for the next run.
     func testUnpairingForgetsTheWorkers() async throws {
         addTeardownBlock { @MainActor in UserDefaults.standard.removeObject(forKey: AppModel.workersKey) }
