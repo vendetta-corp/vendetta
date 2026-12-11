@@ -163,6 +163,10 @@ fn from(
 ) -> Result<Vec<String>> {
     let directory = cwd.to_str().context("Invalid Master cwd")?;
     let mut command = vec![format!("VENDETTA_MASTER_CWD={directory}")];
+    // It reaches no proxy: its own logins, whatever its terminal carries.
+    command.extend(crate::agents::logins::own_markers(
+        harness.map(|(id, _)| id),
+    ));
     let Some((id, harness)) = harness else {
         command.extend(settings.command.iter().cloned());
         if let Some(resume) = resume {

@@ -366,14 +366,23 @@ fn the_masters_command_is_the_owners_or_comes_from_a_harness_that_runs_the_maste
     let dir = std::env::temp_dir();
     let cwd = format!("VENDETTA_MASTER_CWD={}", dir.display());
     let owners = start(vec!["/bin/my-master".into(), "--yes".into()]);
+    // Its own logins, a marker its terminal carries cleared.
     assert_eq!(
         super::command(&owners, &dir, None).unwrap(),
-        [cwd.as_str(), "/bin/my-master", "--yes"]
+        [
+            cwd.as_str(),
+            "VENDETTA_LOGINS=",
+            "VENDETTA_LOGIN=",
+            "/bin/my-master",
+            "--yes"
+        ]
     );
     assert_eq!(
         super::command(&owners, &dir, Some(std::path::Path::new("/s/a.jsonl"))).unwrap(),
         [
             cwd.as_str(),
+            "VENDETTA_LOGINS=",
+            "VENDETTA_LOGIN=",
             "/bin/my-master",
             "--yes",
             "--resume",
@@ -404,6 +413,7 @@ impl vendetta_harness::Harness for Answers {
 
 #[test]
 fn a_harness_answering_a_command_no_host_can_launch_is_refused() {
+    crate::agents::above::stand_in();
     let dir = std::env::temp_dir();
     let settings = start(Vec::new());
     let answer = |argv: &[&str], env: &[&str]| {
@@ -415,7 +425,13 @@ fn a_harness_answering_a_command_no_host_can_launch_is_refused() {
     };
     assert_eq!(
         answer(&["/state/launchers/m", "--x"], &["A=1"]).unwrap()[1..],
-        ["A=1", "/state/launchers/m", "--x"]
+        [
+            "VENDETTA_LOGINS=",
+            "VENDETTA_LOGIN=",
+            "A=1",
+            "/state/launchers/m",
+            "--x"
+        ]
     );
     for (argv, env) in [
         (&[][..], &[][..]),

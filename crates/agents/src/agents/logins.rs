@@ -281,6 +281,26 @@ pub fn marker(logins: &Logins) -> Option<String> {
     })
 }
 
+/// The marker assignments for a start that reaches no proxy, as the Master
+/// starts: each login `harness` uses from its own source, its default the
+/// pick; both empty where it names none, so a marker the terminal or worker
+/// carries is never read as its.
+pub fn own_markers(harness: Option<&str>) -> Vec<String> {
+    let mut taken = harness.map(default_taken).unwrap_or_default();
+    for source in taken.logins.values_mut() {
+        *source = Login::Own;
+    }
+    own_or_cleared(&taken)
+}
+
+fn own_or_cleared(taken: &Taken) -> Vec<String> {
+    match (marker(&taken.logins), pick_marker(taken)) {
+        (Some(logins), Some(pick)) => vec![logins, pick],
+        (Some(logins), None) => vec![logins, format!("{PICK}=")],
+        _ => vec![format!("{MARKER}="), format!("{PICK}=")],
+    }
+}
+
 fn source_name(source: Login) -> &'static str {
     match source {
         Login::Own => "own",
@@ -392,6 +412,42 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\0")
             .into_bytes()
+    }
+
+    #[test]
+    fn the_masters_start_replaces_an_inherited_marker() {
+        let inherited = [
+            "VENDETTA_LOGINS=claude=coordinator",
+            "VENDETTA_LOGIN=claude=coordinator",
+        ];
+        let uses = [LoginProvider::Claude, LoginProvider::Codex];
+        let own = Taken {
+            logins: Logins::from([
+                (LoginProvider::Claude, Login::Own),
+                (LoginProvider::Codex, Login::Own),
+            ]),
+            login: Some(LoginProvider::Claude),
+        };
+        let markers = own_or_cleared(&own);
+        assert_eq!(
+            markers,
+            [
+                "VENDETTA_LOGINS=claude=own,codex=own",
+                "VENDETTA_LOGIN=claude=own"
+            ]
+        );
+        assert_eq!(of_environ(&uses, &launched(&inherited, &markers)), own);
+        // The owner's command, no harness: both cleared, so its own.
+        let cleared = own_markers(None);
+        assert_eq!(cleared, ["VENDETTA_LOGINS=", "VENDETTA_LOGIN="]);
+        let claude = [LoginProvider::Claude];
+        assert_eq!(
+            of_environ(&claude, &launched(&inherited, &cleared)),
+            Taken {
+                logins: Logins::from([(LoginProvider::Claude, Login::Own)]),
+                login: Some(LoginProvider::Claude),
+            }
+        );
     }
 
     #[test]
