@@ -273,7 +273,9 @@ mod tests {
         apply(saved, id, id, &state);
     }
 
-    fn states(saved: &Saved) -> Vec<(u64, bool, Vec<(String, InstallState)>)> {
+    type States = Vec<(u64, bool, Vec<(String, InstallState)>)>;
+
+    fn states(saved: &Saved) -> States {
         saved
             .entries
             .iter()
