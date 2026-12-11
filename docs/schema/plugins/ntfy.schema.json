@@ -1,0 +1,77 @@
+{
+  "additionalProperties": false,
+  "description": "Alerts pushed to an ntfy topic, so a phone without the Vendetta app still hears them.",
+  "properties": {
+    "app_links": {
+      "default": false,
+      "description": "Tapping an alert opens its chat in the Vendetta app.",
+      "type": "boolean"
+    },
+    "token": {
+      "anyOf": [
+        {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "description": "The token in an environment variable.",
+              "properties": {
+                "env": {
+                  "description": "The environment variable that holds the token.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "env"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "The token a command prints.",
+              "properties": {
+                "command": {
+                  "description": "The command, program and arguments, whose output is the token.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "command"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+              "properties": {
+                "secret": {
+                  "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "secret"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Where a token comes from: an environment variable, a command, or the password manager."
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The bearer token for a protected topic: from the environment, a command, or\nthe password manager."
+    },
+    "url": {
+      "description": "The topic's full HTTPS URL, as `https://HOST/TOPIC`.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "url"
+  ],
+  "type": "object"
+}

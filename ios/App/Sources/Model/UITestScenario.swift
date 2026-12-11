@@ -450,8 +450,15 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// A chat's messages as the snapshot sends them in place of the world's.
     nonisolated(unsafe) static var windowed: [String: [JSON]] = [:]
     nonisolated(unsafe) static var olderRequests: [JSON] = []
-    /// The newest connection, for tests that have the mock's agents act.
-    nonisolated(unsafe) static weak var live: MockSocket?
+    /// The newest connection, for tests that have the mock's agents act. Set as a connection
+    /// opens, on its session's thread, and read on the main one: a weak reference loaded while
+    /// it is stored frees its side table twice, so it is held behind a lock.
+    static var live: MockSocket? {
+        get { connectionsLock.withLock { newest } }
+        set { connectionsLock.withLock { newest = newValue } }
+    }
+    private static let connectionsLock = NSLock()
+    nonisolated(unsafe) private static weak var newest: MockSocket?
     /// As the worker does, a hello resuming this server's epoch gets a
     /// `welcome` instead of a snapshot (`MUX_RESUME=1` for isim).
     nonisolated(unsafe) static var resumes = ProcessInfo.processInfo.environment["MUX_RESUME"] == "1"
@@ -467,11 +474,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     var seq: UInt64 = 10
     private var nextId: UInt64 = 2_000_000
     /// How many sockets were made before this one: a newer one's model is the one in use.
-    nonisolated(unsafe) static var made = 0
-    let generation: Int = {
+    nonisolated(unsafe) private static var made = 0
+    let generation: Int = MockSocket.connectionsLock.withLock {
         MockSocket.made += 1
         return MockSocket.made
-    }()
+    }
     nonisolated(unsafe) static var queues: [String: [[String: JSON]]] = [
         "t-running": [
             ["id": "1", "text": "Then run the full suite on CI"],
@@ -1200,6 +1207,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 push(["type": "blob", "blob": .string(blob), "mime": "image/jpeg", "data": .string(picture.base64EncodedString())])
                 return
             }
+            if let picture = Self.drawnData[blob] {
+                push(["type": "blob", "blob": .string(blob), "mime": "image/png", "data": .string(picture.base64EncodedString())])
+                return
+            }
             // The media chat's photos: smaller, each its own, so marks on them read.
             if blob.hasPrefix("m-img") {
                 push(["type": "blob", "blob": .string(blob), "mime": "image/png", "data": .string(Self.mediaPhoto(blob).base64EncodedString())])
@@ -1425,6 +1436,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     Self.pictures[topic] = ["image": .string(id)]
                 } else {
                     Self.pictures[topic] = nil
+                    Self.ownerRemoved.insert(topic)
                 }
                 value = [:]
                 renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }

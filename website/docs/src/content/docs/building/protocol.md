@@ -309,6 +309,9 @@ session ID. `vendetta-protocol` exposes the presentation subset as `AgentInfo`.
 supervised plugin's [annotations](#annotations-and-notes) name their conversation; absent
 when none do.
 
+They carry `picture: "gen-…"`, the [picture](#pictures) drawn for their conversation,
+while an enabled plugin draws them; absent otherwise.
+
 `state` is `running`, `input`, `approval`, `limited`, `idle`, or `unknown`. `limited` is an
 agent whose turn ended on its provider's usage limit (Claude's `rate_limit`, Codex's
 `usage_limit_exceeded`, an omp provider error naming a usage limit): its `detail` reads
@@ -878,7 +881,7 @@ Supervised plugins only:
 | `notification_delivered {id, delivered}` | Whether that alert reached the plugin's service. Report each once; an uncertain report is not repeated. |
 | `hold_alerts` | This plugin shows agents' replies, as the app does: while its connection lasts, the worker holds each agent's alert until the plugin reports that agent's chat shown, at most 12 seconds past the alert's own hold, so a push never arrives before what it announces. |
 | `report_shown {conversation_key, updated_ms}` | This conversation's chat shows the agent as `list_agents` listed it at `updated_ms`, or later: its replies, question, or approval. Alerts from that listing or an earlier one go out. Report an agent only once it is no longer running and the chat has read all it wrote. |
-| `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own. |
+| `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own: a topic's `service` names the plugin's, so a worker's app and its coordinator's never take each other's. |
 | `annotate_agents {set: [{conversation_key, key, value}]}` | [Annotations](#annotations-and-notes) on agents' conversations, held while this connection lasts. |
 | `agent_note {conversation_key, text}` | A one-line [note](#annotations-and-notes) for the conversation's chat. |
 
@@ -1542,7 +1545,7 @@ it calls them as itself. `pair` is the owner's own to call.
 |---|---|
 | `endpoint {}` | The app endpoint the plugin runs, `{listen, public_url}` (`listen` a loopback `HOST:PORT`, `public_url` the `wss://` address devices use), or `null`. One plugin serves it. The worker remembers the last answer and its plugin, so the endpoint stays a [tailnet](#tailscale) target while that plugin restarts, as long as its table is enabled. The owner may ask too (`callers: ["owner"]`): the chooser's Chats find the app there. |
 | `pair {}` | Owner-only (`callers: ["owner"]`), in the app plugin's `app` service: a new single-use pairing code, as `vendetta app pair --json` makes, `{code, url, public_url, expires_ms}`: `url` the loopback `ws://HOST:PORT/v1` of `listen` a client on this host reaches, `public_url` the address devices use. |
-| `bound_topics {conversation_key, process_key?}` | `{topics: [{account, owner, destination, platform, name, process_key}]}`: the chats bound to that exact conversation and process (a `destination` with a `thread`), `platform` and `name` (no status marks) for showing the plan; without a `process_key`, the conversation's chats under any process, each with the process it is bound to, which `delete_agent` deletes when no live agent or history entry knows the conversation. The worker's deletion plan (`plan_selection`, `plan_history_deletion`) asks every plugin that serves it and lists them all, and asks again before carrying the plan out; a plugin may let the owner ask too (`callers: ["owner"]`). A plugin's error fails the plan, and so does a plugin that served it before, is still enabled, and does not serve it now (restarting, say), so no deletion leaves its chats unseen. The chat plugins serve it, each from its own checkpoints, as a service named after the plugin; the app plugin also serves `endpoint` and `pair`. |
+| `bound_topics {conversation_key, process_key?}` | `{topics: [{account, owner, destination, platform, name, process_key}]}`: the chats bound to that exact conversation and process (a `destination` with a `thread`), `platform` and `name` (no status marks) for showing the plan; without a `process_key`, the conversation's chats under any process, each with the process it is bound to, which `delete_agent` deletes when no live agent or history entry knows the conversation. The worker's deletion plan (`plan_selection`, `plan_history_deletion`) asks every plugin that serves it and lists them all, and asks again before carrying the plan out; a plugin may let the owner ask too (`callers: ["owner"]`). A plugin's error fails the plan, and so does a plugin that served it before, is still enabled, and does not serve it now (restarting, say), so no deletion leaves its chats unseen. The chat plugins serve it, each from its own checkpoints, as a service named after the plugin; the app plugin also serves `endpoint` and `pair`. The coordinator's own app, relayed, serves it alone, as `coordinator-app` on the worker it is relayed to, which takes no other service from it. Each deletion request's topic names the service that answered (`service`). |
 | `focus_window {pid}` | `{}` once the desktop window holding process `pid` (its own, or an ancestor's) is in front. Declare it for the worker alone. The shortcuts plugin serves it, as service `desktop`. |
 | `focused_window {}` | `{pid}`, the focused desktop window's process, 0 with none. The shortcuts plugin serves it on Hyprland. |
 
@@ -1974,6 +1977,25 @@ login. Each target: `{id, kind, instance, sandbox, state, last_used_ms, requests
 error}`, `state` as the Claude proxy's. The plugin rereads its targets on `proxy`,
 `sandboxes`, and `people` events, and every 10 seconds.
 
+## Pictures
+
+The plugin that draws pictures (its manifest's `draws_pictures`, [plugins](/running/plugins/#roles);
+Vendetta ships `pictures`) draws one for each conversation, which the apps show where the
+owner set none. While no enabled plugin holds the role, the worker hands out none; a config
+change that turns its holder on or off sends `agents` and `history`, so clients list again.
+
+| Method | Callers | Result |
+|---|---|---|
+| `picture_targets {style, since?}` | the plugin that draws pictures | `{targets: [{conversation_key, project, index}], generation, unchanged?}`: each conversation listings showed, live or in the history, with no picture at `style` (1 to 64 of `a-z`, `0-9`, `-`, `.`); never the Master's or another person's. Another worker's are drawn here too, the same bytes, since their own pictures are theirs: listings drop another worker's `picture` and carry this worker's. `project` is its project's id, else its name, empty for none; `index` its place among the project's conversations, those drawn at `style` first, then these targets in key order, so colours can spread within a project. `generation` moves when a listing shows a conversation not seen before; with `since` the last answer's, while it has not moved, the answer is `{targets: [], generation, unchanged: true}`, and nothing is listed. |
+| `picture_report {style, pictures: [{conversation_key, png}]}` | the plugin that draws pictures | Keeps each `png` (base64, a square PNG of at most 64 KiB), at most 64 a call, as its conversation's picture at `style`, replacing any other, and publishes `agents` and `history` once when any changed. `{pictures: [{conversation_key, id?, error?}]}` in order: `id` is `gen-` and the SHA-256 of its bytes in hex; `error` says why one was refused, as for a conversation the last `picture_targets` did not list. |
+| `picture_read {id}` | supervised plugins | `{png}`, base64, or refused `not_found`. |
+
+A picture goes when its conversation is deleted; another worker's, when a whole history
+(`list_history` with no `limit` or chosen keys) from that worker no longer lists it. The plugin
+asks for targets when it starts and on `agents` and `history` events, at most every 3 s and with
+`since`, and after an `unchanged` answer once more without it; it draws only what they list, and
+reports a pass's pictures in one call.
+
 ## Shared skills and MCP tools
 
 The admin shares their own Claude Code skills and MCP tools one by one, as `skill:NAME`,
@@ -2192,7 +2214,10 @@ linked worker whose call failed as `{id, name, error}`),
 named `worker`, for the owner, whom the asking worker checked),
 `list_workers {}` (the coordinator's `list_workers`, asked at link and on each `workers` event the coordinator sends every linked worker on channel 0 as its registry changes), `worker_set_icon {id, icon?}` (for the owner, whom the asking worker checked; refused `admin_only:` from a worker on a host another worker made), `coordinator_app {}` (`{app_url?}`, the coordinator's own app, its `[plugins.app] public_url` as `wss://…/v1`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_master {method, params}` (`start_master {}` or `master_feed {text, name}`, for
 the worker that runs the Master, below), `fleet_schedule {worker, method, params}`
-(`run_schedule` on the worker a [schedule](#schedules) runs on), the project calls below,
+(`run_schedule` on the worker a [schedule](#schedules) runs on), `fleet_chats_deleted {keys}`
+(conversations of its own it deleted: the worker the coordinator's app is relayed to,
+unless that is the caller, deletes its plugins' chats of them with `delete_bound_chats
+{keys}`, their keys wrapped, a call only the coordinator's link makes), the project calls below,
 and its [lease](#leases) and schedule calls.
 
 The coordinator holds the [projects](#projects) and their project-file trust by id:

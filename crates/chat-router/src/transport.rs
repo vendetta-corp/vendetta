@@ -247,15 +247,23 @@ pub(crate) fn owner_chat(platform: &str) -> bool {
 
 pub const MAX_DOCUMENT_BYTES: usize = 20 * 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+/// A chat plugin's `idle_timeout` table: when the worker stops managed agents
+/// bound to its chats that have been idle.
+#[derive(Clone, Copy, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct IdleTimeoutSettings {
+    /// Stop managed agents bound to these chats after they sit idle, with no
+    /// question or approval open.
     #[cfg(feature = "testing")]
     pub enabled: bool,
+    /// Stop managed agents bound to these chats after they sit idle, with no
+    /// question or approval open.
     #[cfg(not(feature = "testing"))]
     pub(crate) enabled: bool,
+    /// How long without activity, in seconds, before such an agent is stopped.
     #[cfg(feature = "testing")]
     pub timeout_secs: u64,
+    /// How long without activity, in seconds, before such an agent is stopped.
     #[cfg(not(feature = "testing"))]
     pub(crate) timeout_secs: u64,
 }
@@ -295,12 +303,13 @@ pub(crate) fn oversized_voice(error: &anyhow::Error) -> bool {
     error.downcast_ref::<OversizedVoice>().is_some()
 }
 
-/// A chat plugin's `voice` table: owner voice on its transport.
-#[derive(Clone, Copy, Debug, Deserialize)]
+/// A chat plugin's `voice` table: your voice notes on its transport.
+#[derive(Clone, Copy, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct VoiceSettings {
     /// The most of one voice note, or of all a send's voice together, that is
-    /// transcribed. Apps stop recording there; a longer note is cut.
+    /// transcribed, in seconds, 60 to 1800. Apps stop recording there; a longer
+    /// note is cut.
     pub max_seconds: u32,
 }
 
@@ -719,6 +728,9 @@ pub struct Chat {
     pub ephemeral: bool,
     /// When auto-delete will remove the conversation.
     pub deletes_ms: Option<i64>,
+    /// The picture drawn for the conversation, a `gen-` blob the worker's
+    /// `picture_read` gives.
+    pub picture: Option<String>,
     /// The project sandbox its agent runs in.
     pub sandbox: Option<crate::app_wire::AgentSandbox>,
     /// Another worker of the coordinator runs its agent.

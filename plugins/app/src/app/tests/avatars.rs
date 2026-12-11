@@ -130,3 +130,74 @@ fn chat_pictures_reach_devices_persist_and_their_files_follow_the_chats() {
         assert!(app.hub.lock().avatar(bad).is_none());
     }
 }
+
+#[test]
+fn chat_pictures_drawn_for_a_conversation_show_until_the_owner_sets_one() {
+    let (_directory, hub, mut app) = hub();
+    let topic = topic(&mut app).thread.unwrap();
+    let drawn = format!("gen-{}", "a1".repeat(32));
+    let last_topic = |hub: &Hub| -> Value {
+        let state = hub.lock();
+        let (_, event) = state.recorded().pop().unwrap();
+        let event: Value = serde_json::from_str(&event).unwrap();
+        assert_eq!(event["type"], "topic", "{event}");
+        event["topic"].clone()
+    };
+    let bind = |picture: Option<&str>| {
+        hub.lock().set_chats(vec![BoundChat {
+            topic: topic.clone(),
+            conversation_key: "conv-a".into(),
+            picture: picture.map(str::to_owned),
+            ..Default::default()
+        }]);
+    };
+
+    // The drawn picture arrives: every device gets the chat's topic.
+    bind(Some(&drawn));
+    assert_eq!(
+        last_topic(&hub)["avatar"],
+        json!({"image": drawn, "generated": true})
+    );
+    // An ID that is not a drawn one is never shown.
+    bind(Some("gen-../../secret"));
+    assert!(last_topic(&hub).get("avatar").is_none());
+    bind(Some(&drawn));
+
+    // The owner's picture wins; removing it shows the drawn one again.
+    hub.lock()
+        .set_avatar(&topic, Some(Picture::Emoji("🦀".into())))
+        .unwrap();
+    assert_eq!(last_topic(&hub)["avatar"], json!({"emoji": "🦀"}));
+    hub.lock().set_avatar(&topic, None).unwrap();
+    assert_eq!(last_topic(&hub)["avatar"]["generated"], true);
+
+    // It goes: the chat shows none.
+    bind(None);
+    assert!(last_topic(&hub).get("avatar").is_none());
+}
+
+#[test]
+fn chat_pictures_reach_history_entries_as_their_chats_would_show_them() {
+    let (_directory, hub, mut app) = hub();
+    let topic = topic(&mut app).thread.unwrap();
+    hub.lock()
+        .set_avatar(&topic, Some(Picture::Emoji("🦀".into())))
+        .unwrap();
+    let drawn = format!("gen-{}", "b2".repeat(32));
+    let other = format!("gen-{}", "c3".repeat(32));
+    let mut entries = json!([
+        {"conversation_key": "a", "topic": topic, "picture": other},
+        {"conversation_key": "b", "picture": drawn},
+        {"conversation_key": "c", "picture": "gen-../../secret"},
+        {"conversation_key": "d"},
+    ]);
+    hub.lock().history_avatars(&mut entries);
+    // The owner's picture for its chat wins over the drawn one.
+    assert_eq!(entries[0]["avatar"], json!({"emoji": "🦀"}));
+    assert_eq!(
+        entries[1]["avatar"],
+        json!({"image": drawn, "generated": true})
+    );
+    assert!(entries[2].get("avatar").is_none());
+    assert!(entries[3].get("avatar").is_none());
+}

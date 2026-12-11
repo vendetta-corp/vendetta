@@ -840,6 +840,9 @@ fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value)
             .context("master_unknown: no worker runs the Master")?;
         return coordinator.router.master(id, &master.id, params);
     }
+    if method == "fleet_chats_deleted" {
+        return super::plugins::chats_deleted(coordinator, id, &params);
+    }
     if method.starts_with("fleet_") {
         return coordinator.router.handle(id, method, params);
     }

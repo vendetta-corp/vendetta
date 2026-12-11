@@ -11,19 +11,21 @@ const MAX_PROMPT_BYTES: usize = 4096;
 /// codex-lb's own upload limit.
 const MAX_WAV_BYTES: usize = 25_000_000;
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
-    /// For example `http://127.0.0.1:2455/backend-api/transcribe`.
+    /// The proxy's transcription address, such as
+    /// `http://127.0.0.1:2455/backend-api/transcribe`; HTTPS unless on loopback.
     pub endpoint: String,
     /// The proxy API key, when its API-key policy is on.
     pub token: Option<TokenSource>,
     /// A hint for vocabulary and style, sent with each recording.
     pub prompt: Option<String>,
-    /// A remote proxy receives the recordings and the key; it must be named
-    /// trusted explicitly, use HTTPS, and require a key.
+    /// Allow a proxy off this machine, which receives the recordings and the
+    /// key; it must use HTTPS and needs a `token`.
     #[serde(default)]
     pub allow_remote: bool,
+    /// How long each part of a recording may take, in seconds, 1 to 300.
     #[serde(default = "crate::default_timeout")]
     pub timeout_seconds: u64,
 }

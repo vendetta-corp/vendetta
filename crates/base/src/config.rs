@@ -53,9 +53,6 @@ pub struct Config {
     /// Turn a plugin on and set it: `enabled`, `command`, and the plugin's own keys.
     ///
     /// Guide: [Plugins](plugins.md)
-    #[schemars(
-        with = "std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>"
-    )]
     pub plugins: std::collections::BTreeMap<String, vendetta_plugins::Plugin>,
     /// How many finished one-time schedules the scheduler keeps.
     ///

@@ -45,7 +45,19 @@ extension MockSocket {
              "updated_ms": .number(now - 10 * 3_600_000), "topic": "t-pantry", "conversation_key": "conv-t-pantry", "kept": false, "ephemeral": false,
              "sandbox": sandboxes["t-pantry"]!],
         ]
-        return entries.filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(withKeep).map(withMuted)
+        return entries.filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(withKeep).map(withMuted).map(withAvatar)
+    }
+
+    /// A history entry's picture, as the worker lists it: its chat's, else
+    /// one drawn for the conversation.
+    static func withAvatar(_ value: JSON) -> JSON {
+        guard case .object(var fields) = value else { return value }
+        if let topic = fields["topic"]?.string {
+            fields["avatar"] = MockSocket.avatar(topic)
+        } else if MockSocket.drawsPictures, let key = fields["conversation_key"]?.string {
+            fields["avatar"] = ["image": .string(MockSocket.drawnId(key)), "generated": true]
+        }
+        return .object(fields)
     }
 
     /// A history entry muted as its chat is, as the worker lists it.

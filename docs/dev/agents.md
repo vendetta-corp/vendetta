@@ -26,6 +26,7 @@ Rules for discovering, launching, and controlling agents (`agents`, the worker's
 - `agents::interactive` and `crates/harness/integrations/interactive.ts`: exact-process native question/image IPC.
 - `agents::dialogs`: dialog answers and panel closes, typed into the tmux pane; rules in `plugins/harness-claude/AGENTS.md`.
 - `agents::plans`: plans agents set themselves (`vendetta agent plan`).
+- `agents::pictures`, `plugins/pictures`: drawn pictures; rules in `plugins/pictures/AGENTS.md`.
 - `agents::annotations`: plugins' annotations on conversations (`annotate_agents`, merged into `list_agents`/`list_history`, gone with the connection) and the 64-note ring `agent_notes` reads (`agent_note`, the shared tools' reloads); memory only.
 - `plugins/webhooks`: the `vendetta-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 

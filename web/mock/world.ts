@@ -12,6 +12,7 @@ import { createProviders } from "./providers";
 import { type J, minute, newId, now, sockets } from "./base";
 import { emit, later, out } from "./engine";
 import { ask, type Draft } from "./questions";
+import { drawPictures, drawn } from "./pictures";
 
 export const groups = [
   // Chats: the Master's, and every chat started without a project.
@@ -815,6 +816,11 @@ export function setEmpty(on: boolean) {
 }
 
 // Tests start each case from the same fixtures: GET /reset restores them and drops connections.
+// Pictures the pictures plugin drew: members and a lone agent show them; Fix the HUD resize, a manager, keeps its team mark.
+drawPictures(topics, blobs, ["t1", "t2", "t5", "t9", "t12", "t14"]);
+/** Pictures drawn for history entries without a chat, by conversation key. */
+export const historyPictures: Record<string, J> = { "k-coach": drawn("k-coach", "peak-coach", blobs), "k-triage": drawn("k-triage", "vendetta", blobs) };
+
 export const initial = structuredClone({ groups, topics, messages, blobs, tasks, schedules, drafts, sandboxes });
 
 /** The fixture chats' providers; others take turns. */
@@ -924,6 +930,8 @@ export function demoWorld() {
   topics.t2.managers = ["t8"];
   topics.t4.managers = ["t8"];
   Object.assign(providers, { master: "claude", t1: "claude", t2: "omp", t4: "codex", t3: "claude", t5: "codex", t6: "omp", t7: "claude", t8: "claude" });
+  // Drawn pictures on most agents; the release lead keeps its team mark.
+  drawPictures(topics, blobs, ["t1", "t2", "t3", "t5", "t6", "t7", "t8"]);
 
   messages.length = 0;
   for (const k of Object.keys(drafts)) delete drafts[k];

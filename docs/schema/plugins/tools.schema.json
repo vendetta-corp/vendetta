@@ -1,0 +1,157 @@
+{
+  "additionalProperties": false,
+  "description": "Shares the skills and MCP tools you pick with your sandboxes, people, and other workers, through one MCP gateway each.",
+  "properties": {
+    "agents_dir": {
+      "default": "~/.agents",
+      "description": "The folder whose `skills` are read besides Claude's.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "claude_dir": {
+      "default": "~/.claude",
+      "description": "Your Claude's folder, whose skills, plugins, and settings are read.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "claude_json": {
+      "default": "~/.claude.json",
+      "description": "Your Claude's user config, whose MCP servers are read.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "credentials": {
+      "default": "~/.claude/.credentials.json",
+      "description": "Your Claude's credentials file, which holds your sign-ins to HTTP servers.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "offer": {
+      "default": true,
+      "description": "Whether your own servers and skills are offered to your other workers'\ngateways; nothing reaches their agents until picked there.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "reviewed": {
+      "default": [],
+      "description": "Files the secret scan flagged that you checked, each `SKILL/PATH:SHA256`;\nany change to a file flags it again.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "upstreams": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "One MCP server added by hand: an HTTP server by `url`, or a stdio server by `command`.",
+        "properties": {
+          "command": {
+            "description": "A stdio server's command and arguments.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "description": "Environment variables a stdio server starts with.",
+            "type": "object"
+          },
+          "header": {
+            "default": "Authorization",
+            "description": "The header the token goes in; in `Authorization` it is sent as `Bearer TOKEN`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "token": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "description": "The token in an environment variable.",
+                    "properties": {
+                      "env": {
+                        "description": "The environment variable that holds the token.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "env"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "The token a command prints.",
+                    "properties": {
+                      "command": {
+                        "description": "The command, program and arguments, whose output is the token.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "command"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                    "properties": {
+                      "secret": {
+                        "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "secret"
+                    ],
+                    "type": "object"
+                  }
+                ],
+                "description": "Where a token comes from: an environment variable, a command, or the password manager."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The token an HTTP server takes: `{ secret = \"pass://Vault/Item\" }`,\n`{ env = \"...\" }`, or `{ command = [...] }`."
+          },
+          "url": {
+            "description": "An HTTP server's address; it wins over `command`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "description": "MCP servers added by hand, each under its name\n(`[plugins.tools.upstreams.NAME]`), such as another MCP gateway.",
+      "type": "object"
+    }
+  },
+  "type": "object"
+}

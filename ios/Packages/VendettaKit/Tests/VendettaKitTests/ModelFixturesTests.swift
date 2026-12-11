@@ -64,7 +64,7 @@ final class ModelFixturesTests: XCTestCase {
             let t = Topic(wire: try w.decode(WireTopic.self))
             let tool = t.currentTool
             topicCases.append(["wire": w, "read": .number(Double(t.read)), "deletesMs": n64(t.deletesMs), "picture": {
-                switch t.picture { case .emoji(let e): return ["emoji": .string(e)]; case .image(let i): return ["image": .string(i)]; case nil: return .null } }(),
+                switch t.picture { case .emoji(let e): return ["emoji": .string(e)]; case .image(let i): return ["image": .string(i)]; case .generated(let i): return ["generated": .string(i)]; case nil: return .null } }(),
                 "tools": .array(t.tools.map { ["name": .string($0.name), "detail": s($0.detail), "done": .bool($0.done)] }),
                 "currentTool": tool.map { ["name": .string($0.call.name), "others": .number(Double($0.others))] } ?? .null,
                 "state": .string(t.state.rawValue), "label": .string(t.state.label), "attention": .bool(t.state.needsAttention)])

@@ -432,3 +432,48 @@ fn a_sandbox_agents_chat_follows_its_sandbox() {
         |t| t["id"] == chat && t["state"] == "exited",
     );
 }
+
+/// Any drawn picture the worker holds is fetched, whichever device's rows
+/// named it; one it does not hold is refused.
+#[test]
+fn a_drawn_picture_the_worker_holds_is_fetched_by_any_device() {
+    let held = format!("gen-{}", "e5".repeat(32));
+    let unknown = format!("gen-{}", "f6".repeat(32));
+    let answer_held = held.clone();
+    let (plugin, _worker) = sandbox_plugin(
+        Arc::new(Mutex::new(Sandbox::default())),
+        move |_, method, params| match method {
+            "picture_read" if params["id"] == json!(answer_held) => {
+                Some(Reply::Ok(json!({"png": STANDARD.encode(png(8))})))
+            }
+            "picture_read" => Some(Reply::Err("not_found: no picture".into())),
+            _ => None,
+        },
+        None,
+    );
+    let (mut socket, _, _) = pair(&plugin.fixture);
+    let mut seen = Vec::new();
+    for (blob, found) in [
+        (&held, true),
+        (&unknown, false),
+        (&"gen-nope".to_owned(), false),
+    ] {
+        write(
+            &mut socket,
+            json!({"type": "fetch", "blob": blob, "request": blob}),
+        );
+        let fetched = socket.until(&mut seen, "the fetch", |f| {
+            matches!(f["type"].as_str(), Some("blob" | "error"))
+                && [&f["blob"], &f["id"], &f["request"]].contains(&&json!(blob))
+        });
+        if found {
+            assert_eq!(fetched["mime"], "image/png", "{fetched}");
+            assert_eq!(
+                STANDARD.decode(fetched["data"].as_str().unwrap()).unwrap(),
+                png(8)
+            );
+        } else {
+            assert_eq!(fetched["type"], "error", "{fetched}");
+        }
+    }
+}

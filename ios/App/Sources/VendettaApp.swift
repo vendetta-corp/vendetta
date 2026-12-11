@@ -49,7 +49,15 @@ struct VendettaApp: App {
     /// The app, or under `-UITestScenario liveactivity` the Live Activity views.
     @ViewBuilder private var root: some View {
         #if DEBUG
-            if let gallery = LiveActivityGallery.current { gallery } else { RootView() }
+            if let gallery = LiveActivityGallery.current {
+                gallery
+            } else {
+                // MUX_TYPE_SIZE=accessibility1 (a DynamicTypeSize case) draws at that text size in isim.
+                RootView().transformEnvironment(\.dynamicTypeSize) { size in
+                    let named = ProcessInfo.processInfo.environment["MUX_TYPE_SIZE"]
+                    if let match = DynamicTypeSize.allCases.first(where: { "\($0)" == named }) { size = match }
+                }
+            }
         #else
             RootView()
         #endif

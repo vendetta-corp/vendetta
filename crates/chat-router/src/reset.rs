@@ -286,7 +286,9 @@ impl Router {
             // Each request names one topic, deleted by its own router; Telegram
             // settles requests for conversations that had none.
             if request.topics.iter().any(|topic| {
-                topic.account != self.transport.account() || topic.owner != self.transport.owner()
+                topic.account != self.transport.account()
+                    || topic.owner != self.transport.owner()
+                    || (!topic.service.is_empty() && topic.service != self.service)
             }) || (request.topics.is_empty()
                 && !self.transport.capabilities().settles_unbound_deletions)
             {

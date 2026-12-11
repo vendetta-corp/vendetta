@@ -643,10 +643,3506 @@
     "plugins": {
       "additionalProperties": {
         "additionalProperties": true,
+        "description": "A `[plugins.NAME]` table: what the worker reads of it, and the manifest of a\nplugin Vendetta does not ship. The plugin's own keys are its settings.",
+        "properties": {
+          "command": {
+            "default": null,
+            "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "commands": {
+            "description": "Manifest: the `vendetta` commands it registers.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A command as a plugin's table declares it (docs/plugins.md).",
+              "properties": {
+                "args": {
+                  "default": [],
+                  "description": "Fixed arguments after the plugin's own argv.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "description": {
+                  "description": "Its one-line description in `vendetta --help`.",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "The command, `vendetta NAME`.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "description"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "delivers_alerts": {
+            "default": false,
+            "description": "Manifest: it delivers alerts, so `vendetta notify test` fails while it is\nenabled and not running.",
+            "type": "boolean"
+          },
+          "draws_pictures": {
+            "default": false,
+            "description": "Manifest: it draws conversations' pictures (a role).",
+            "type": "boolean"
+          },
+          "enabled": {
+            "default": true,
+            "description": "Run the plugin.",
+            "type": "boolean",
+            "x-shared": "yes"
+          },
+          "exposes": {
+            "default": false,
+            "description": "Manifest: it exposes the worker's services on a network (a role).",
+            "type": "boolean"
+          },
+          "harness": {
+            "default": false,
+            "description": "Manifest: it serves a harness.",
+            "type": "boolean"
+          },
+          "host_only": {
+            "default": false,
+            "description": "Manifest, for a plugin Vendetta does not ship: it works on this host's\nterminals or desktop, or serves you alone; a person's Vendetta refuses it.",
+            "type": "boolean"
+          },
+          "lease": {
+            "default": null,
+            "description": "Manifest: its kind of lease, one of `chat`, `personal-hub`, `forges`; it runs\nonly on the worker that holds it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "live_keys": {
+            "default": false,
+            "description": "Manifest: it reads its `keys` table again itself when it changes, so a change\nto them alone does not restart it.",
+            "type": "boolean"
+          },
+          "proxies": {
+            "default": false,
+            "description": "Manifest: it proxies Claude for sandboxes and instances (a role).",
+            "type": "boolean"
+          },
+          "proxies_git": {
+            "default": false,
+            "description": "Manifest: it proxies git for sandboxes and instances (a role).",
+            "type": "boolean"
+          },
+          "serves_apps": {
+            "default": false,
+            "description": "Manifest: it serves the apps (a role).",
+            "type": "boolean"
+          },
+          "shares_tools": {
+            "default": false,
+            "description": "Manifest: it shares skills and MCP tools (a role).",
+            "type": "boolean"
+          }
+        },
         "type": "object",
         "x-shared": "some"
       },
       "description": "Turn a plugin on and set it: `enabled`, `command`, and the plugin's own keys.\n\nGuide: [Plugins](plugins.md)",
+      "properties": {
+        "app": {
+          "additionalProperties": false,
+          "description": "The iPhone and web apps' endpoint: your agents and their chats, pages, and\ncalls on your devices.",
+          "properties": {
+            "apns": {
+              "additionalProperties": false,
+              "description": "Push notifications to the iPhone app through Apple; off unless set.",
+              "properties": {
+                "key": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "description": "The token in an environment variable.",
+                      "properties": {
+                        "env": {
+                          "description": "The environment variable that holds the token.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "env"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "description": "The token a command prints.",
+                      "properties": {
+                        "command": {
+                          "description": "The command, program and arguments, whose output is the token.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "command"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                      "properties": {
+                        "secret": {
+                          "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "secret"
+                      ],
+                      "type": "object"
+                    }
+                  ],
+                  "description": "The APNs `.p8` key, in PEM form: from the environment, a command, or the\npassword manager."
+                },
+                "key_id": {
+                  "description": "The APNs key's ID, 10 characters.",
+                  "type": "string"
+                },
+                "preview": {
+                  "default": true,
+                  "description": "Include a short message preview; otherwise only the chat and what happened.",
+                  "type": "boolean"
+                },
+                "team_id": {
+                  "description": "Your Apple Developer team ID, 10 characters.",
+                  "type": "string"
+                },
+                "topics": {
+                  "description": "The apps' bundle identifiers. A device pushes under the one it registered\nfrom; a device that did not say gets the first.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "team_id",
+                "key_id",
+                "topics",
+                "key"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "idle_timeout": {
+              "additionalProperties": false,
+              "description": "When the worker stops idle managed agents bound to the app's chats.",
+              "properties": {
+                "enabled": {
+                  "default": true,
+                  "description": "Stop managed agents bound to these chats after they sit idle, with no\nquestion or approval open.",
+                  "type": "boolean"
+                },
+                "timeout_secs": {
+                  "default": 21600,
+                  "description": "How long without activity, in seconds, before such an agent is stopped.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "listen": {
+              "default": "127.0.0.1:8743",
+              "description": "Where the endpoint listens, a loopback address; Tailscale or a reverse\nproxy carries it to your devices.",
+              "type": "string"
+            },
+            "narration": {
+              "additionalProperties": false,
+              "description": "How replies are read aloud in the app's voice.",
+              "properties": {
+                "rewrite": {
+                  "additionalProperties": false,
+                  "description": "A small model that first turns each reply into something made for\nlistening; replies are read as they are when unset.",
+                  "properties": {
+                    "command": {
+                      "default": [],
+                      "description": "A command that rewrites instead of a harness: it reads the instructions and\nthe reply on its input and prints the rewritten text.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "effort": {
+                      "default": "low",
+                      "description": "Reasoning effort for the harness: `minimal`, `low`, `medium`, or `high`.",
+                      "type": "string"
+                    },
+                    "model": {
+                      "description": "The model the harness rewrites with; its own default when unset.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "provider": {
+                      "default": null,
+                      "description": "The harness that rewrites, by id, such as `claude`; the default harness\nwhen neither it nor `command` is set.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "timeout_seconds": {
+                      "default": 30,
+                      "description": "The longest one rewrite may take, in seconds: 5 to 120.",
+                      "format": "uint64",
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "progress": {
+              "additionalProperties": false,
+              "default": {
+                "commentary": true,
+                "reasoning": true,
+                "separate_responses": true,
+                "tool_calls": true
+              },
+              "description": "What a running turn's progress shows; each device shows or hides it.",
+              "properties": {
+                "commentary": {
+                  "default": true,
+                  "description": "Show the agent's commentary between tool calls.",
+                  "type": "boolean"
+                },
+                "reasoning": {
+                  "default": true,
+                  "description": "Show the agent's thinking; always on in the app.",
+                  "type": "boolean"
+                },
+                "separate_responses": {
+                  "default": true,
+                  "description": "Show each response as its own message; always on in the app.",
+                  "type": "boolean"
+                },
+                "tool_calls": {
+                  "default": true,
+                  "description": "Show one line per tool call; always on in the app.",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "public_url": {
+              "description": "The private `wss://` URL your devices connect to, shown when pairing.",
+              "type": "string"
+            },
+            "voice": {
+              "additionalProperties": false,
+              "description": "Voice notes' longest, and the services that hold voice calls.",
+              "properties": {
+                "brain": {
+                  "default": null,
+                  "description": "The service that answers in a call.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "max_minutes": {
+                  "default": 60,
+                  "description": "The longest call, in minutes: 1 to 120.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "max_seconds": {
+                  "default": 900,
+                  "description": "The longest voice note, or all of one send's voice notes together, in\nseconds: 60 to 1800. The app stops recording there.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "provider": {
+                  "default": null,
+                  "description": "The service that holds a call's voice; with `brain`, it turns calls on.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "web": {
+              "default": "~/.local/share/vendetta/web",
+              "description": "The built web client's folder, served on the same port. Without it, the\ndefault install location is served when it holds a built client.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "web_push": {
+              "additionalProperties": false,
+              "description": "Web Push to browsers that subscribe from their Settings.",
+              "properties": {
+                "enabled": {
+                  "default": true,
+                  "description": "Send Web Push to browsers that subscribe.",
+                  "type": "boolean"
+                },
+                "preview": {
+                  "default": true,
+                  "description": "Include a short message preview; otherwise only the chat and what happened.",
+                  "type": "boolean"
+                },
+                "subject": {
+                  "description": "The contact push services may use, a `mailto:` or `https://` URL; the\napp's public address when unset.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "apps": {
+          "additionalProperties": false,
+          "description": "The marketplace of apps agents fill in instead of writing a page, and the Apps screen.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "sources": {
+              "default": [],
+              "description": "Sources of apps besides the official one and your own.",
+              "items": {
+                "additionalProperties": false,
+                "description": "A source of apps, added by you or named in the config.",
+                "properties": {
+                  "name": {
+                    "description": "The source's name: a lowercase letter, then lowercase letters, digits, and\ndashes, at most 19 characters; never `vendetta` or `local`.",
+                    "type": "string"
+                  },
+                  "review": {
+                    "default": false,
+                    "description": "Each of the source's apps waits for your Allow before agents use it.",
+                    "type": "boolean"
+                  },
+                  "url": {
+                    "description": "The https URL of the source's index.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "url"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "claude-proxy": {
+          "additionalProperties": false,
+          "description": "Your Claude login, and your Codex and Antigravity logins, for your sandboxes and people's, the tokens kept on your side.",
+          "properties": {
+            "agy": {
+              "default": null,
+              "description": "Your agy, run as `agy usage --json` to refresh the login; by default `agy`\non `PATH`, else `~/.local/bin/agy`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "agy_auth": {
+              "default": null,
+              "description": "Your Antigravity login: `keyring`, or agy's token file. By default the\nkeyring when `secret-tool` is on `PATH`, falling back to\n`~/.gemini/antigravity-cli/antigravity-oauth-token`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "agy_upstream": {
+              "default": "https://daily-cloudcode-pa.googleapis.com",
+              "description": "Cloud Code's address, for Antigravity; `http://` only to loopback, for tests.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "agy_userinfo_upstream": {
+              "default": "https://www.googleapis.com",
+              "description": "Google's user info address, for Antigravity; `http://` only to loopback, for tests.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "claude": {
+              "default": null,
+              "description": "Your Claude, run as one minimal `claude -p` request to refresh the login;\nby default `claude` on `PATH`, else `~/.local/bin/claude`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "codex": {
+              "default": null,
+              "description": "Your Codex, run as `codex app-server` to refresh the login; by default\n`codex` on `PATH`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "codex_auth": {
+              "default": "~/.codex/auth.json",
+              "description": "Your Codex login.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "codex_upstream": {
+              "default": "https://chatgpt.com",
+              "description": "ChatGPT's address, for Codex; `http://` only to loopback, for tests.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "credentials": {
+              "default": "~/.claude/.credentials.json",
+              "description": "Your Claude's credentials file, which holds the login.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "upstream": {
+              "default": "https://api.anthropic.com",
+              "description": "The Claude API's address; `http://` only to loopback, for tests.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "dashboard": {
+          "additionalProperties": false,
+          "description": "The apps' Overview: your agents in lanes by what they need, with filters and notices.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "desktop-alerts": {
+          "additionalProperties": false,
+          "description": "Alerts as desktop notifications when an agent finishes, asks a question, or waits for an approval.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "dictation": {
+          "additionalProperties": false,
+          "description": "Push-to-talk dictation: a shortcut records you, and the transcript goes to the\nagent in the window you were in, or is pasted.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "delivery": {
+              "default": "agent",
+              "description": "Where a transcript goes: `agent` submits it to the agent in the window\nyou were in, pasting it where there is none; `paste` always pastes.",
+              "oneOf": [
+                {
+                  "const": "agent",
+                  "description": "Submitted as a prompt to the agent shown in the window that had focus\nas recording began, or pasted when that window shows no agent.",
+                  "type": "string"
+                },
+                {
+                  "const": "paste",
+                  "description": "Pasted into the window that had focus.",
+                  "type": "string"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "frontend": {
+              "additionalProperties": true,
+              "description": "The desktop frontend each dictation starts, which shows it and pastes.",
+              "properties": {
+                "allow_multiline_paste": {
+                  "default": false,
+                  "description": "Paste a transcript of several lines; otherwise it stays on the clipboard.",
+                  "type": "boolean"
+                },
+                "blocked_window_classes": {
+                  "default": [],
+                  "description": "Hyprland window classes, matched case-insensitively, that never get a paste.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "command": {
+                  "description": "The frontend's program and arguments, such as\n`[\"vendetta-dictation-hyprland\"]`; never a shell line.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "command_timeout_ms": {
+                  "default": 2000,
+                  "description": "How long `hyprctl` and `wl-copy` may take before they are stopped, in\nmilliseconds, 100 to 10000.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "hyprctl_command": {
+                  "default": "hyprctl",
+                  "description": "The `hyprctl` program to run.",
+                  "type": "string"
+                },
+                "paste_delay_ms": {
+                  "default": 20,
+                  "description": "How long to wait after copying before pasting, in milliseconds, up to 1000.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "paste_key": {
+                  "default": "V",
+                  "description": "The paste shortcut's key.",
+                  "type": "string"
+                },
+                "paste_modifiers": {
+                  "default": "CTRL",
+                  "description": "The paste shortcut's modifiers in most windows.",
+                  "type": "string"
+                },
+                "require_same_window": {
+                  "default": true,
+                  "description": "Paste only into the window that had focus when recording began.",
+                  "type": "boolean"
+                },
+                "terminal_paste_modifiers": {
+                  "default": "CTRL SHIFT",
+                  "description": "The paste shortcut's modifiers in a terminal, which reads Ctrl+V itself.",
+                  "type": "string"
+                },
+                "terminal_window_classes": {
+                  "default": [
+                    "kitty",
+                    "Alacritty",
+                    "foot",
+                    "footclient",
+                    "org.wezfurlong.wezterm",
+                    "com.mitchellh.ghostty",
+                    "org.gnome.Ptyxis",
+                    "org.gnome.Console",
+                    "org.gnome.Terminal",
+                    "gnome-terminal-server",
+                    "org.kde.konsole",
+                    "konsole",
+                    "xterm",
+                    "XTerm",
+                    "URxvt",
+                    "st-256color",
+                    "com.gexperts.Tilix",
+                    "terminator",
+                    "Rio"
+                  ],
+                  "description": "Hyprland window classes, matched case-insensitively, that are terminals;\nreplaces the built-in list of common terminals.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "wl_copy_command": {
+                  "default": "wl-copy",
+                  "description": "The `wl-copy` program to run.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "recording": {
+              "additionalProperties": false,
+              "description": "The microphone, and how long one recording may run.",
+              "properties": {
+                "device": {
+                  "default": null,
+                  "description": "A microphone ID or name from `vendetta-dictation devices`; the default\ninput otherwise.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "max_seconds": {
+                  "default": 1800,
+                  "description": "At this length the recording stops and is transcribed, up to 7200.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "diff": {
+          "additionalProperties": false,
+          "description": "Changes: each agent's committed work as diffs you read and comment on in the apps.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "discord": {
+          "additionalProperties": false,
+          "description": "A Discord channel for each conversation, with status cards, through your own bot.",
+          "properties": {
+            "category_id": {
+              "description": "The ID of a private category, open only to you and the bot, whose\npermissions each project's category copies, a quoted decimal string.",
+              "type": "string"
+            },
+            "channel_id": {
+              "description": "The ID of the control text channel in that category, a quoted decimal\nstring.",
+              "type": "string"
+            },
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "guild_id": {
+              "description": "The ID of the Discord server (guild) the bot works in, a quoted decimal\nstring.",
+              "type": "string"
+            },
+            "idle_timeout": {
+              "additionalProperties": false,
+              "description": "Accepted and checked, but Discord-bound agents never stop idle: only\nTelegram- and app-bound ones do.",
+              "properties": {
+                "enabled": {
+                  "default": true,
+                  "description": "Stop managed agents bound to these chats after they sit idle, with no\nquestion or approval open.",
+                  "type": "boolean"
+                },
+                "timeout_secs": {
+                  "default": 21600,
+                  "description": "How long without activity, in seconds, before such an agent is stopped.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "owner_id": {
+              "description": "Your Discord user ID, a quoted decimal string: only your messages reach\nagents.",
+              "type": "string"
+            },
+            "progress": {
+              "additionalProperties": false,
+              "default": {
+                "commentary": true,
+                "reasoning": true,
+                "separate_responses": false,
+                "tool_calls": false
+              },
+              "description": "What agents' progress messages show.",
+              "properties": {
+                "commentary": {
+                  "default": true,
+                  "description": "The agent's commentary between tool calls.",
+                  "type": "boolean"
+                },
+                "reasoning": {
+                  "default": true,
+                  "description": "The reasoning the provider records, which may hold sensitive context.",
+                  "type": "boolean"
+                },
+                "separate_responses": {
+                  "default": false,
+                  "description": "Show each of the agent's responses as a message of its own, as the\nprovider's own interface does.\n\nEach separate assistant response begins with U+2029 so a client can\nshow them as separate messages. Reasoning then is a response of its\nown, unquoted: U+2029 and [`THINKING`] before its text, U+2029 after it.",
+                  "type": "boolean"
+                },
+                "tool_calls": {
+                  "default": false,
+                  "description": "One line per tool call, as a terminal agent shows it: the tool and a short\nsummary of its input. Tool output never appears. Off by default.",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "secret_approvals": {
+              "default": true,
+              "description": "Secret requests' approval cards show here; the apps' policy can turn\nthem off too.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "token": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "description": "The token in an environment variable.",
+                  "properties": {
+                    "env": {
+                      "description": "The environment variable that holds the token.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "env"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "The token a command prints.",
+                  "properties": {
+                    "command": {
+                      "description": "The command, program and arguments, whose output is the token.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "command"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                  "properties": {
+                    "secret": {
+                      "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "secret"
+                  ],
+                  "type": "object"
+                }
+              ],
+              "description": "The bot's token: from an environment variable, a command, or the password\nmanager."
+            },
+            "voice": {
+              "additionalProperties": false,
+              "description": "Your voice notes.",
+              "properties": {
+                "max_seconds": {
+                  "default": 900,
+                  "description": "The most of one voice note, or of all a send's voice together, that is\ntranscribed, in seconds, 60 to 1800. Apps stop recording there; a longer\nnote is cut.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "forges": {
+          "additionalProperties": false,
+          "description": "Issues and pull requests from GitHub, GitLab, and Forgejo for your projects' repositories.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "fake": {
+              "default": false,
+              "description": "Sample items on a made-up host, for trying the page and for tests.",
+              "type": "boolean"
+            },
+            "hosts": {
+              "description": "The forges to read, one table each.",
+              "items": {
+                "additionalProperties": false,
+                "description": "One forge host to read issues and pull requests from.",
+                "properties": {
+                  "api": {
+                    "description": "The API's base URL, when not the forge's usual one for the host.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "host": {
+                    "description": "The forge's host name: `github.com` for GitHub and `gitlab.com` for GitLab\nwhen unset; a Forgejo host must name it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "kind": {
+                    "description": "Which forge the host runs: `github`, `gitlab`, or `forgejo`.",
+                    "enum": [
+                      "github",
+                      "gitlab",
+                      "forgejo"
+                    ],
+                    "type": "string"
+                  },
+                  "repos": {
+                    "default": [],
+                    "description": "Repositories, as `OWNER/REPO`, to list besides those your projects' remotes name.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "token": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "description": "The token in an environment variable.",
+                            "properties": {
+                              "env": {
+                                "description": "The environment variable that holds the token.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "env"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "description": "The token a command prints.",
+                            "properties": {
+                              "command": {
+                                "description": "The command, program and arguments, whose output is the token.",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "command"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                            "properties": {
+                              "secret": {
+                                "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "secret"
+                            ],
+                            "type": "object"
+                          }
+                        ],
+                        "description": "Where a token comes from: an environment variable, a command, or the password manager."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The token to read the forge with; for GitHub, your GitHub connection when unset.\nRequired for GitLab and Forgejo."
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "git-proxy": {
+          "additionalProperties": false,
+          "description": "Your git login for your sandboxes and people's: clone, fetch, and push to the hosts you name, the token kept on your side.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "hosts": {
+              "additionalProperties": {
+                "additionalProperties": false,
+                "description": "One git host your sandboxes reach with your login, named by its host name.",
+                "properties": {
+                  "env": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "default": {},
+                    "description": "Environment variables set for the token command, over the plugin's own.",
+                    "type": "object"
+                  },
+                  "push": {
+                    "default": true,
+                    "description": "Whether pushes go through; clone and fetch always do.",
+                    "type": "boolean"
+                  },
+                  "token": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "description": "The token in an environment variable.",
+                        "properties": {
+                          "env": {
+                            "description": "The environment variable that holds the token.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "env"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "description": "The token a command prints.",
+                        "properties": {
+                          "command": {
+                            "description": "The command, program and arguments, whose output is the token.",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                        "properties": {
+                          "secret": {
+                            "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "secret"
+                        ],
+                        "type": "object"
+                      }
+                    ],
+                    "description": "Where the token comes from: `{ command = [...] }`, `{ env = \"...\" }`, or\n`{ secret = \"pass://Vault/Item\" }`."
+                  },
+                  "upstream": {
+                    "description": "For tests only: `http://` to a loopback address instead of `https://HOST`.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "username": {
+                    "description": "The account the token belongs to, sent with it.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "username",
+                  "token"
+                ],
+                "type": "object"
+              },
+              "description": "The git hosts served, each under its lowercase host name\n(`[plugins.git-proxy.hosts.\"github.com\"]`); none by default.",
+              "type": "object"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "github": {
+          "additionalProperties": false,
+          "description": "Your own GitHub account: your repositories for new projects, and GitHub git for you and your sandboxes from your token.",
+          "properties": {
+            "api": {
+              "default": null,
+              "description": "For tests only: a stand-in for the GitHub API, on loopback.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "client_id": {
+              "default": null,
+              "description": "The client ID of the GitHub OAuth App you sign in through; it is public, as\ndevice sign-in needs no secret. GitHub cannot be connected while it is unset.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "git": {
+              "default": null,
+              "description": "For tests only: a stand-in for GitHub's git server, on loopback.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "host": {
+              "default": "github.com",
+              "description": "The GitHub to connect: `github.com`, or a GitHub Enterprise Server's host name.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "web": {
+              "default": null,
+              "description": "For tests only: a stand-in for the GitHub website, on loopback.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "harness-agy": {
+          "additionalProperties": false,
+          "description": "Antigravity CLI's agents and their state, from its plugin's hooks.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "harness-claude": {
+          "additionalProperties": false,
+          "description": "Claude Code's agents: their transcripts, usage and limits, launches, and the Mod's helper.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "harness-codex": {
+          "additionalProperties": false,
+          "description": "Codex's agents: their state, conversations, usage, and launches.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "harness-omp": {
+          "additionalProperties": false,
+          "description": "omp's agents: launched, resumed, their transcripts read, and their questions and images answered.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "harness-opencode": {
+          "additionalProperties": false,
+          "description": "OpenCode's agents: launched and resumed, their questions and images answered.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "hud": {
+          "additionalProperties": false,
+          "description": "A column of cards over every window: your agents, alerts, tasks, a running\ndictation, and sections of your own.",
+          "properties": {
+            "collapse": {
+              "default": "manual",
+              "description": "Whether cards open only while hovered, unless kept open.",
+              "oneOf": [
+                {
+                  "const": "manual",
+                  "description": "A card shows its rows until its button minimizes it.",
+                  "type": "string"
+                },
+                {
+                  "const": "hover",
+                  "description": "Cards show only their headers, a card's rows while the pointer is over it.",
+                  "type": "string"
+                }
+              ]
+            },
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "font_size": {
+              "default": 15.0,
+              "description": "The rows' text size in pixels, 6 to 36; titles and notes follow it.",
+              "format": "double",
+              "type": "number"
+            },
+            "layer": {
+              "default": "top",
+              "description": "Where the cards sit among windows: `top` stays under fullscreen windows,\n`overlay` above everything.",
+              "oneOf": [
+                {
+                  "const": "top",
+                  "description": "Under fullscreen windows.",
+                  "type": "string"
+                },
+                {
+                  "const": "overlay",
+                  "description": "Above everything.",
+                  "type": "string"
+                }
+              ]
+            },
+            "monitor": {
+              "default": null,
+              "description": "A connector name such as \"DP-2\"; the focused monitor otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "opacity": {
+              "default": 0.75,
+              "description": "How opaque the cards' background is, from 0 to 1; text stays solid.",
+              "format": "double",
+              "type": "number"
+            },
+            "platform": {
+              "default": "auto",
+              "description": "Which desktop's HUD runs: `hyprland` or `macos`; `auto` picks the one it finds.",
+              "oneOf": [
+                {
+                  "const": "auto",
+                  "description": "The desktop it finds.",
+                  "type": "string"
+                },
+                {
+                  "const": "hyprland",
+                  "description": "Hyprland's.",
+                  "type": "string"
+                },
+                {
+                  "const": "macos",
+                  "description": "The macOS app's.",
+                  "type": "string"
+                }
+              ]
+            },
+            "sections": {
+              "default": [
+                {
+                  "type": "agents"
+                },
+                {
+                  "type": "notifications"
+                }
+              ],
+              "description": "The cards, top to bottom, up to 20; a running dictation's card goes first\nunless a `dictation` entry places it.",
+              "items": {
+                "description": "One card: `type` picks it, the other keys are its own.",
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "description": "Your agents, running first, then the most recent.",
+                    "properties": {
+                      "max": {
+                        "default": 8,
+                        "description": "The most rows it shows, 1 to 50.",
+                        "format": "uint",
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "type": {
+                        "const": "agents",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "The Personal Hub's tasks; needs a plugin serving tasks, such as `personal-hub`.",
+                    "properties": {
+                      "max": {
+                        "default": 10,
+                        "description": "The most rows it shows, 1 to 50.",
+                        "format": "uint",
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "type": {
+                        "const": "todo",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "A program of your own that prints its section as JSON lines.",
+                    "properties": {
+                      "command": {
+                        "description": "The program and its arguments, never a shell line.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "interval_seconds": {
+                        "default": 30,
+                        "description": "How long after the program exits it runs again, in seconds, 1 to 86400.",
+                        "format": "uint64",
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "name": {
+                        "description": "Names the card, for `toggle` and the program's `VENDETTA_HUD_SECTION`:\nlowercase letters, digits, and hyphens.",
+                        "type": "string"
+                      },
+                      "type": {
+                        "const": "command",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "name",
+                      "command"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "Where a running dictation's card goes; on top when not listed.",
+                    "properties": {
+                      "type": {
+                        "const": "dictation",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "description": "The worker's alerts, each shown for `seconds`, with their history.",
+                    "properties": {
+                      "font_size": {
+                        "default": null,
+                        "description": "The card's own text size, 6 to 36, instead of the HUD's.",
+                        "format": "double",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "lines": {
+                        "default": 6,
+                        "description": "How many lines of what an agent said each shows, 1 to 50.",
+                        "format": "uint",
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "max": {
+                        "default": 50,
+                        "description": "How many alerts the history keeps, 1 to 100.",
+                        "format": "uint",
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "seconds": {
+                        "default": 10,
+                        "description": "How long each alert shows while the card is folded, in seconds, 1 to 3600.",
+                        "format": "uint64",
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "type": {
+                        "const": "notifications",
+                        "type": "string"
+                      },
+                      "visible": {
+                        "default": 8,
+                        "description": "History rows shown before the rest scroll, 1 to 50.",
+                        "format": "uint",
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "width_px": {
+              "default": 380,
+              "description": "The column's width in pixels, 200 to 1200.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "hud-kitty": {
+          "additionalProperties": false,
+          "description": "A small panel in your terminal's top-right corner on Hyprland, listing running\nagents first, then recent ones.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "font_family": {
+              "default": null,
+              "description": "The panel's font; Kitty's own when unset.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "font_size": {
+              "default": null,
+              "description": "The panel's text size, 6 to 36; Kitty's own when unset.",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "margin_px": {
+              "default": 12,
+              "description": "The gap between the panel and the terminal's edges, in pixels, up to 200.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "max_agents": {
+              "default": 5,
+              "description": "The most agents it lists, 1 to 20.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "min_height": {
+              "default": 24,
+              "description": "The panel hides in a terminal shorter than this many rows, at least 8.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "min_width": {
+              "default": 100,
+              "description": "The panel hides in a terminal narrower than this many columns, at least 24.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width_px": {
+              "default": 640,
+              "description": "The panel's width in pixels, 160 to 1600.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "ntfy": {
+          "additionalProperties": false,
+          "description": "Alerts pushed to an ntfy topic, so a phone without the Vendetta app still hears them.",
+          "properties": {
+            "app_links": {
+              "default": false,
+              "description": "Tapping an alert opens its chat in the Vendetta app.",
+              "type": "boolean"
+            },
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "token": {
+              "anyOf": [
+                {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "description": "The token in an environment variable.",
+                      "properties": {
+                        "env": {
+                          "description": "The environment variable that holds the token.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "env"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "description": "The token a command prints.",
+                      "properties": {
+                        "command": {
+                          "description": "The command, program and arguments, whose output is the token.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "command"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                      "properties": {
+                        "secret": {
+                          "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "secret"
+                      ],
+                      "type": "object"
+                    }
+                  ],
+                  "description": "Where a token comes from: an environment variable, a command, or the password manager."
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The bearer token for a protected topic: from the environment, a command, or\nthe password manager."
+            },
+            "url": {
+              "description": "The topic's full HTTPS URL, as `https://HOST/TOPIC`.",
+              "type": "string"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "personal-hub": {
+          "additionalProperties": false,
+          "description": "Your Personal Hub tasks in the chooser, apps, and HUD, and its reminders and\ncaptures as the Master's schedules.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "executable": {
+              "default": "personal-hub",
+              "description": "The `personal-hub` program: a name on `PATH` or an absolute path.",
+              "type": "string"
+            },
+            "poll_seconds": {
+              "default": 3,
+              "description": "How often the vault is checked for changes, in seconds, 1 to 3600.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "vault": {
+              "default": null,
+              "description": "Your Personal Hub vault's folder, an absolute path. Required.",
+              "type": "string"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "pictures": {
+          "additionalProperties": false,
+          "description": "Draws a picture for each conversation, which the apps show where you set none.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "proton-pass": {
+          "additionalProperties": false,
+          "description": "Your Proton Pass vaults as secrets, through `pass-cli` with a token of its own.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "keyring": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {
+                "application": "vendetta",
+                "credential": "proton-pass"
+              },
+              "description": "The attributes the plugin's Proton Pass token is stored under in the\nGNOME keyring, as `secret-tool store` took them: one to eight.",
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "pass_cli": {
+              "default": null,
+              "description": "The `pass-cli` program: an absolute path, `~/` for your home, or a name on\n`PATH`. Unset, `pass-cli` on `PATH`, else `~/.local/bin/pass-cli`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "resources": {
+          "additionalProperties": false,
+          "description": "The apps' Resources page: CPU, memory, disks, and network of every linked host.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "scopes": {
+          "additionalProperties": false,
+          "description": "Each agent in a systemd user scope of its own, with CPU, IO, task, and memory limits.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "cpu_weight": {
+              "default": 50,
+              "description": "An agent's share of CPU time, systemd's `CPUWeight`: 1 to 10000; the\ndesktop's apps have 100.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "io_weight": {
+              "default": 50,
+              "description": "An agent's share of disk IO, systemd's `IOWeight`: 1 to 10000.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "memory_high": {
+              "default": "20%",
+              "description": "Above this the kernel reclaims the agent's memory hard: bytes with K,\nM, G or T, a percentage of the host's memory, or \"infinity\".",
+              "type": "string"
+            },
+            "memory_max": {
+              "default": "30%",
+              "description": "Past this the kernel kills processes in the agent's scope: bytes with K,\nM, G or T, a percentage of the host's memory, or \"infinity\".",
+              "type": "string"
+            },
+            "tasks_max": {
+              "default": 4096,
+              "description": "The most processes and threads an agent runs at once, at least 16.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "shortcuts": {
+          "additionalProperties": false,
+          "description": "Desktop-wide keys for the actions Vendetta and its plugins offer, on Hyprland\nor macOS.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "keys": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "description": "Each action's key, by the action's name, such as\n`\"dictation:toggle\" = \"super+d\"`.",
+              "type": "object"
+            },
+            "platform": {
+              "anyOf": [
+                {
+                  "description": "The desktop that binds the keys.",
+                  "oneOf": [
+                    {
+                      "const": "auto",
+                      "description": "macOS on a Mac, Hyprland elsewhere.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "hyprland",
+                      "description": "Hyprland.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "macos",
+                      "description": "The Vendetta macOS app.",
+                      "type": "string"
+                    }
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "auto",
+              "description": "The desktop that holds the keys: `hyprland` or `macos`; `auto` picks this\nsystem's."
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "speech": {
+          "additionalProperties": false,
+          "description": "Transcription of voice notes and dictation, and the voice that reads replies\naloud, for the other plugins.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "narration": {
+              "anyOf": [
+                {
+                  "description": "The voice that reads replies aloud: `provider` picks it, the other keys are its own.",
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "description": "A local program, such as Piper: text on stdin, MP3 out.",
+                      "properties": {
+                        "command": {
+                          "description": "The program and its arguments, never a shell line: it reads a piece of text\non stdin and writes MP3 to stdout, or to the file an `{output}` argument names.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "provider": {
+                          "const": "command",
+                          "type": "string"
+                        },
+                        "timeout_seconds": {
+                          "default": 60,
+                          "description": "How long each piece may take, in seconds, 5 to 300.",
+                          "format": "uint64",
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "command"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "description": "A voice from your ElevenLabs account.",
+                      "properties": {
+                        "endpoint": {
+                          "description": "For tests only: a stand-in voice service at an `http://` loopback address.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "model": {
+                          "default": "eleven_multilingual_v2",
+                          "description": "The ElevenLabs text-to-speech model.",
+                          "type": "string"
+                        },
+                        "provider": {
+                          "const": "elevenlabs",
+                          "type": "string"
+                        },
+                        "timeout_seconds": {
+                          "default": 60,
+                          "description": "How long each piece may take, in seconds, 5 to 300.",
+                          "format": "uint64",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "token": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "description": "The token in an environment variable.",
+                              "properties": {
+                                "env": {
+                                  "description": "The environment variable that holds the token.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "env"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "description": "The token a command prints.",
+                              "properties": {
+                                "command": {
+                                  "description": "The command, program and arguments, whose output is the token.",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "command"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                              "properties": {
+                                "secret": {
+                                  "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "secret"
+                              ],
+                              "type": "object"
+                            }
+                          ],
+                          "description": "An ElevenLabs API key, read at the start of each reading."
+                        },
+                        "voice": {
+                          "description": "The ElevenLabs voice ID.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "token",
+                        "voice"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The voice that reads replies aloud."
+            },
+            "transcription": {
+              "anyOf": [
+                {
+                  "description": "Speech to text: `provider` picks the service, the other keys are its own.",
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "description": "The ChatGPT subscription's dictation endpoint, as Codex uses it.",
+                      "properties": {
+                        "language": {
+                          "description": "The language spoken, as a code such as `en`; detected when unset.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "provider": {
+                          "const": "chatgpt",
+                          "type": "string"
+                        },
+                        "timeout_seconds": {
+                          "default": 60,
+                          "description": "How long each part of a recording may take, in seconds, 1 to 300.",
+                          "format": "uint64",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "token": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "description": "The token in an environment variable.",
+                              "properties": {
+                                "env": {
+                                  "description": "The environment variable that holds the token.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "env"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "description": "The token a command prints.",
+                              "properties": {
+                                "command": {
+                                  "description": "The command, program and arguments, whose output is the token.",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "command"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                              "properties": {
+                                "secret": {
+                                  "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "secret"
+                              ],
+                              "type": "object"
+                            }
+                          ],
+                          "description": "A ChatGPT subscription access token, such as Codex's login, read for each\nrecording."
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "token"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "description": "A codex-lb proxy's transcription route.",
+                      "properties": {
+                        "allow_remote": {
+                          "default": false,
+                          "description": "Allow a proxy off this machine, which receives the recordings and the\nkey; it must use HTTPS and needs a `token`.",
+                          "type": "boolean"
+                        },
+                        "endpoint": {
+                          "description": "The proxy's transcription address, such as\n`http://127.0.0.1:2455/backend-api/transcribe`; HTTPS unless on loopback.",
+                          "type": "string"
+                        },
+                        "prompt": {
+                          "description": "A hint for vocabulary and style, sent with each recording.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "provider": {
+                          "const": "codex-lb",
+                          "type": "string"
+                        },
+                        "timeout_seconds": {
+                          "default": 60,
+                          "description": "How long each part of a recording may take, in seconds, 1 to 300.",
+                          "format": "uint64",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "token": {
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "description": "The token in an environment variable.",
+                                  "properties": {
+                                    "env": {
+                                      "description": "The environment variable that holds the token.",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "env"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "description": "The token a command prints.",
+                                  "properties": {
+                                    "command": {
+                                      "description": "The command, program and arguments, whose output is the token.",
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "command"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                                  "properties": {
+                                    "secret": {
+                                      "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "secret"
+                                  ],
+                                  "type": "object"
+                                }
+                              ],
+                              "description": "Where a token comes from: an environment variable, a command, or the password manager."
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "The proxy API key, when its API-key policy is on."
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "endpoint"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "description": "ElevenLabs speech to text.",
+                      "properties": {
+                        "language": {
+                          "description": "The language spoken, as an ISO 639 code such as `en`; detected when unset.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "model": {
+                          "default": "scribe_v2",
+                          "description": "The ElevenLabs speech-to-text model.",
+                          "type": "string"
+                        },
+                        "provider": {
+                          "const": "elevenlabs",
+                          "type": "string"
+                        },
+                        "timeout_seconds": {
+                          "default": 60,
+                          "description": "How long each part of a recording may take, in seconds, 1 to 300.",
+                          "format": "uint64",
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "token": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "description": "The token in an environment variable.",
+                              "properties": {
+                                "env": {
+                                  "description": "The environment variable that holds the token.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "env"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "description": "The token a command prints.",
+                              "properties": {
+                                "command": {
+                                  "description": "The command, program and arguments, whose output is the token.",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "command"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                              "properties": {
+                                "secret": {
+                                  "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "secret"
+                              ],
+                              "type": "object"
+                            }
+                          ],
+                          "description": "An ElevenLabs API key."
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "token"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "description": "Any program that reads WAV on stdin and prints the transcript.",
+                      "properties": {
+                        "command": {
+                          "description": "The program and its arguments, never a shell line: it reads a 16-bit mono\nWAV recording on stdin and prints the transcript.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "language": {
+                          "description": "The language spoken, as a code such as `en`, passed to the program in\n`VENDETTA_TRANSCRIPTION_LANGUAGE`; detected when unset.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "provider": {
+                          "const": "command",
+                          "type": "string"
+                        },
+                        "timeout_seconds": {
+                          "default": 60,
+                          "description": "How long each part of a recording may take, in seconds, 1 to 300.",
+                          "format": "uint64",
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "command"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Speech to text: `provider` picks the service, the other keys are its."
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "tailscale": {
+          "additionalProperties": false,
+          "description": "Serves your and each person's app, and this host's coordinator, on the tailnet.",
+          "properties": {
+            "admin": {
+              "default": null,
+              "description": "Your app's Tailscale Service name; empty serves it by port only. Unset, it\nis `vendetta-HOST`, HOST this machine's tailnet name, since a Service name\nis the whole tailnet's.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "coordinator": {
+              "default": null,
+              "description": "The Service name of this host's coordinator, served only while this is set\nand `coordinator.toml` exists; empty serves it by port only.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "curl": {
+              "default": "curl",
+              "description": "The command that checks a name answers.",
+              "type": "string"
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "prefix": {
+              "default": null,
+              "description": "Each person's Service name is this followed by theirs; empty serves them by\nport only. Unset, it is `vendetta-HOST-` (`svc:vendetta-arch-ana`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "public": {
+              "default": [],
+              "description": "The plugins whose public paths are served on the internet, with Funnel on\nport 8443.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "tailscale": {
+              "default": [
+                "tailscale"
+              ],
+              "description": "The command that runs `tailscale`; you are its operator\n(`sudo tailscale set --operator=$USER`, once), so no sudo.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "telegram": {
+          "additionalProperties": false,
+          "description": "A Telegram topic for each conversation, through your own bot.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "idle_timeout": {
+              "additionalProperties": false,
+              "description": "Stopping managed agents bound to Telegram after they sit idle.",
+              "properties": {
+                "enabled": {
+                  "default": true,
+                  "description": "Stop managed agents bound to these chats after they sit idle, with no\nquestion or approval open.",
+                  "type": "boolean"
+                },
+                "timeout_secs": {
+                  "default": 21600,
+                  "description": "How long without activity, in seconds, before such an agent is stopped.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "owner_id": {
+              "description": "Your Telegram user ID: only your messages reach agents.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "progress": {
+              "additionalProperties": false,
+              "default": {
+                "commentary": true,
+                "reasoning": true,
+                "separate_responses": false,
+                "tool_calls": false
+              },
+              "description": "What agents' progress messages show.",
+              "properties": {
+                "commentary": {
+                  "default": true,
+                  "description": "The agent's commentary between tool calls.",
+                  "type": "boolean"
+                },
+                "reasoning": {
+                  "default": true,
+                  "description": "The reasoning the provider records, which may hold sensitive context.",
+                  "type": "boolean"
+                },
+                "separate_responses": {
+                  "default": false,
+                  "description": "Show each of the agent's responses as a message of its own, as the\nprovider's own interface does.\n\nEach separate assistant response begins with U+2029 so a client can\nshow them as separate messages. Reasoning then is a response of its\nown, unquoted: U+2029 and [`THINKING`] before its text, U+2029 after it.",
+                  "type": "boolean"
+                },
+                "tool_calls": {
+                  "default": false,
+                  "description": "One line per tool call, as a terminal agent shows it: the tool and a short\nsummary of its input. Tool output never appears. Off by default.",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "secret_approvals": {
+              "default": true,
+              "description": "Secret requests' approval cards show here; the apps' policy can turn\nthem off too.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "token": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "description": "The token in an environment variable.",
+                  "properties": {
+                    "env": {
+                      "description": "The environment variable that holds the token.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "env"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "The token a command prints.",
+                  "properties": {
+                    "command": {
+                      "description": "The command, program and arguments, whose output is the token.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "command"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                  "properties": {
+                    "secret": {
+                      "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "secret"
+                  ],
+                  "type": "object"
+                }
+              ],
+              "description": "The bot's token: from an environment variable, a command, or the password\nmanager."
+            },
+            "voice": {
+              "additionalProperties": false,
+              "description": "Your voice notes.",
+              "properties": {
+                "max_seconds": {
+                  "default": 900,
+                  "description": "The most of one voice note, or of all a send's voice together, that is\ntranscribed, in seconds, 60 to 1800. Apps stop recording there; a longer\nnote is cut.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "terminal-kitty": {
+          "additionalProperties": false,
+          "description": "Kitty as a terminal: its windows and tabs, the chooser over them, tab titles,\nand shortcuts.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "keys": {
+              "additionalProperties": false,
+              "description": "Vendetta's shortcuts in Kitty.",
+              "properties": {
+                "agents": {
+                  "default": "",
+                  "description": "This project's Agents.",
+                  "type": "string"
+                },
+                "chooser": {
+                  "default": "",
+                  "description": "The chooser.",
+                  "type": "string"
+                },
+                "history": {
+                  "default": "",
+                  "description": "The chooser with its history in focus.",
+                  "type": "string"
+                },
+                "layout": {
+                  "default": "",
+                  "description": "This project's Agents: the one in view alone, or all of them side by side.",
+                  "type": "string"
+                },
+                "master": {
+                  "default": "",
+                  "description": "Open the Master agent.",
+                  "type": "string"
+                },
+                "overview": {
+                  "default": "",
+                  "description": "The overview.",
+                  "type": "string"
+                },
+                "previous": {
+                  "default": "",
+                  "description": "Open the previously focused agent.",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "popup": {
+              "default": "auto",
+              "description": "How the chooser opens over a Kitty window.",
+              "oneOf": [
+                {
+                  "const": "auto",
+                  "description": "A panel where the desktop has them, an overlay window elsewhere.",
+                  "type": "string"
+                },
+                {
+                  "const": "panel",
+                  "description": "A layer panel.",
+                  "type": "string"
+                },
+                {
+                  "const": "overlay",
+                  "description": "An overlay window over the Kitty window.",
+                  "type": "string"
+                }
+              ]
+            },
+            "sockets": {
+              "default": [],
+              "description": "Kitty sockets to use, each `unix:/path`. Empty finds running Kitties on\nLinux; macOS needs them named.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "tab_labels": {
+              "default": false,
+              "description": "Title tabs after the agents running in them.",
+              "type": "boolean"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "terminal-tmux": {
+          "additionalProperties": false,
+          "description": "tmux as a terminal: the server Vendetta uses, window titles, and shortcuts.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "keys": {
+              "additionalProperties": false,
+              "description": "Vendetta's shortcuts in tmux.",
+              "properties": {
+                "agents": {
+                  "default": "",
+                  "description": "This project's Agents.",
+                  "type": "string"
+                },
+                "chooser": {
+                  "default": "",
+                  "description": "The chooser.",
+                  "type": "string"
+                },
+                "history": {
+                  "default": "",
+                  "description": "The chooser with its history in focus.",
+                  "type": "string"
+                },
+                "layout": {
+                  "default": "",
+                  "description": "This project's Agents: the one in view alone, or all of them side by side.",
+                  "type": "string"
+                },
+                "master": {
+                  "default": "",
+                  "description": "Open the Master agent.",
+                  "type": "string"
+                },
+                "overview": {
+                  "default": "",
+                  "description": "The overview.",
+                  "type": "string"
+                },
+                "previous": {
+                  "default": "",
+                  "description": "Open the previously focused agent.",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "program_status": {
+              "default": true,
+              "description": "Read the status programs report with OSC 7501 from each pane's output.",
+              "type": "boolean"
+            },
+            "socket": {
+              "default": null,
+              "description": "The tmux server's socket, an absolute path; tmux's default server when unset.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tab_label_width": {
+              "default": 42,
+              "description": "The longest title in a label, in columns.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tab_labels": {
+              "default": false,
+              "description": "Title windows after the agents in them.",
+              "type": "boolean"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "tools": {
+          "additionalProperties": false,
+          "description": "Shares the skills and MCP tools you pick with your sandboxes, people, and other workers, through one MCP gateway each.",
+          "properties": {
+            "agents_dir": {
+              "default": "~/.agents",
+              "description": "The folder whose `skills` are read besides Claude's.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "claude_dir": {
+              "default": "~/.claude",
+              "description": "Your Claude's folder, whose skills, plugins, and settings are read.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "claude_json": {
+              "default": "~/.claude.json",
+              "description": "Your Claude's user config, whose MCP servers are read.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "credentials": {
+              "default": "~/.claude/.credentials.json",
+              "description": "Your Claude's credentials file, which holds your sign-ins to HTTP servers.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "offer": {
+              "default": true,
+              "description": "Whether your own servers and skills are offered to your other workers'\ngateways; nothing reaches their agents until picked there.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "reviewed": {
+              "default": [],
+              "description": "Files the secret scan flagged that you checked, each `SKILL/PATH:SHA256`;\nany change to a file flags it again.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "upstreams": {
+              "additionalProperties": {
+                "additionalProperties": false,
+                "description": "One MCP server added by hand: an HTTP server by `url`, or a stdio server by `command`.",
+                "properties": {
+                  "command": {
+                    "description": "A stdio server's command and arguments.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "env": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "default": {},
+                    "description": "Environment variables a stdio server starts with.",
+                    "type": "object"
+                  },
+                  "header": {
+                    "default": "Authorization",
+                    "description": "The header the token goes in; in `Authorization` it is sent as `Bearer TOKEN`.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "token": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "description": "The token in an environment variable.",
+                            "properties": {
+                              "env": {
+                                "description": "The environment variable that holds the token.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "env"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "description": "The token a command prints.",
+                            "properties": {
+                              "command": {
+                                "description": "The command, program and arguments, whose output is the token.",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "command"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                            "properties": {
+                              "secret": {
+                                "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "secret"
+                            ],
+                            "type": "object"
+                          }
+                        ],
+                        "description": "Where a token comes from: an environment variable, a command, or the password manager."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The token an HTTP server takes: `{ secret = \"pass://Vault/Item\" }`,\n`{ env = \"...\" }`, or `{ command = [...] }`."
+                  },
+                  "url": {
+                    "description": "An HTTP server's address; it wins over `command`.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              },
+              "description": "MCP servers added by hand, each under its name\n(`[plugins.tools.upstreams.NAME]`), such as another MCP gateway.",
+              "type": "object"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "voice-brain": {
+          "additionalProperties": false,
+          "description": "A voice call's brain: the model that decides what the voice says, from the\nagent's work.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "effort": {
+              "default": "low",
+              "description": "How hard the model thinks; with a harness other than Claude, that\nharness's own default when unset.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "model": {
+              "default": "sonnet",
+              "description": "The model; with a harness other than Claude, that harness's own default\nwhen unset.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model_harness": {
+              "default": "claude",
+              "description": "The harness whose model holds the call: `claude`, or another that can,\nsuch as `omp`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "progress_seconds": {
+              "default": 45,
+              "description": "How often it tells you how the work goes, in seconds, 15 to 300.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "voice-elevenlabs": {
+          "additionalProperties": false,
+          "description": "A voice call's audio: it hears you and speaks through ElevenLabs.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "eagerness": {
+              "default": "normal",
+              "description": "How soon a pause ends your turn.",
+              "oneOf": [
+                {
+                  "const": "patient",
+                  "description": "Waits longest.",
+                  "type": "string"
+                },
+                {
+                  "const": "normal",
+                  "description": "In between.",
+                  "type": "string"
+                },
+                {
+                  "const": "eager",
+                  "description": "Answers soonest.",
+                  "type": "string"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "endpoint": {
+              "description": "For tests only: a stand-in API at an `http://` loopback address.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "language": {
+              "default": "en",
+              "description": "The language you speak, as a code such as `en`.",
+              "type": "string"
+            },
+            "listen": {
+              "default": "127.0.0.1:8749",
+              "description": "The loopback address ElevenLabs' calls arrive on, published with the\nTailscale plugin or a proxy of your own.",
+              "type": "string"
+            },
+            "model": {
+              "default": "eleven_v4_turbo",
+              "description": "The ElevenLabs voice model.",
+              "type": "string"
+            },
+            "public_url": {
+              "description": "The `wss://` URL ElevenLabs calls, for a proxy of your own; without\nit, the exposing plugin's public address.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "token": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "description": "The token in an environment variable.",
+                  "properties": {
+                    "env": {
+                      "description": "The environment variable that holds the token.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "env"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "The token a command prints.",
+                  "properties": {
+                    "command": {
+                      "description": "The command, program and arguments, whose output is the token.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "command"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                  "properties": {
+                    "secret": {
+                      "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "secret"
+                  ],
+                  "type": "object"
+                }
+              ],
+              "description": "An ElevenLabs API key."
+            },
+            "transcription": {
+              "default": "scribe_v3_live",
+              "description": "The ElevenLabs model that hears you.",
+              "type": "string"
+            },
+            "voice": {
+              "description": "The ElevenLabs voice ID.",
+              "type": "string"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        },
+        "webhooks": {
+          "additionalProperties": false,
+          "description": "URLs that run a schedule when a service calls them, such as a forge's webhook.",
+          "properties": {
+            "command": {
+              "default": null,
+              "description": "The argv that starts the plugin; Vendetta's own plugins default to their\nprogram beside `vendetta`.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "description": "Run the plugin.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
+            "hooks": {
+              "additionalProperties": {
+                "additionalProperties": false,
+                "description": "A hook: the schedule it runs and how a request proves it comes from the service.",
+                "properties": {
+                  "auth": {
+                    "default": "bearer",
+                    "description": "How a request proves it knows the secret.",
+                    "oneOf": [
+                      {
+                        "const": "bearer",
+                        "description": "The secret itself, as `Authorization: Bearer SECRET`.",
+                        "type": "string"
+                      },
+                      {
+                        "const": "github",
+                        "description": "GitHub's signature of the body, `X-Hub-Signature-256: sha256=HEX`.",
+                        "type": "string"
+                      },
+                      {
+                        "const": "hmac",
+                        "description": "A signature of the body with the secret, `sha256=HEX` or the bare hex, in\n`signature_header`.",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "body": {
+                    "default": false,
+                    "description": "Pass the request body on to the agent, after the schedule's prompt.",
+                    "type": "boolean"
+                  },
+                  "events": {
+                    "default": [],
+                    "description": "The forge events that run it, at most 32, as `EVENT` or `EVENT.ACTION`\n(`pull_request.opened`): the event from `X-GitHub-Event` (or Forgejo's,\nGitea's), the action from the body's `action`. Empty: every request.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "per_minute": {
+                    "default": 6,
+                    "description": "Runs accepted per minute, 1 to 60.",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "schedule": {
+                    "description": "The schedule a request runs, by name.",
+                    "type": "string"
+                  },
+                  "secret": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "description": "The token in an environment variable.",
+                        "properties": {
+                          "env": {
+                            "description": "The environment variable that holds the token.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "env"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "description": "The token a command prints.",
+                        "properties": {
+                          "command": {
+                            "description": "The command, program and arguments, whose output is the token.",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                        "properties": {
+                          "secret": {
+                            "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "secret"
+                        ],
+                        "type": "object"
+                      }
+                    ],
+                    "description": "The shared secret, at least 16 bytes: from an environment variable, a\ncommand, or the password manager."
+                  },
+                  "signature_header": {
+                    "description": "For `auth = \"hmac\"`: the header carrying the signature; unset,\n`X-Vendetta-Signature-256`.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "schedule",
+                  "secret"
+                ],
+                "type": "object"
+              },
+              "description": "Each hook by its name, the last part of its path, `/hooks/NAME`: 1 to 64\nlowercase letters, digits, `-`, or `_`.",
+              "type": "object"
+            },
+            "listen": {
+              "default": "127.0.0.1:8787",
+              "description": "The loopback address and port the hooks are served on; expose it with\n`tailscale serve` or Funnel.",
+              "type": "string"
+            }
+          },
+          "type": "object",
+          "x-shared": "some"
+        }
+      },
       "type": "object",
       "x-shared": "some"
     },

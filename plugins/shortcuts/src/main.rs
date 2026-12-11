@@ -30,18 +30,24 @@ const KEEP: Duration = Duration::from_millis(400);
 /// How soon a key the Mac app says was pressed runs its action.
 const PRESS: Duration = Duration::from_millis(30);
 
-/// `[plugins.shortcuts]`.
-#[derive(Default, Deserialize)]
+/// Desktop-wide keys for the actions Vendetta and its plugins offer, on Hyprland
+/// or macOS.
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
     /// Read by the worker, which only supervises an enabled plugin.
     #[serde(rename = "enabled")]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
-    /// `auto`, `hyprland`, or `macos`.
+    /// The desktop that holds the keys: `hyprland` or `macos`; `auto` picks this
+    /// system's.
+    #[schemars(extend("default" = "auto"))]
     platform: Option<Platform>,
-    /// Each action's key, by the action's name.
+    /// Each action's key, by the action's name, such as
+    /// `"dictation:toggle" = "super+d"`.
     keys: BTreeMap<String, String>,
 }
 
@@ -63,11 +69,14 @@ pub struct Bind {
 }
 
 /// The desktop that binds the keys.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum Platform {
+    /// macOS on a Mac, Hyprland elsewhere.
     Auto,
+    /// Hyprland.
     Hyprland,
+    /// The Vendetta macOS app.
     Macos,
 }
 
@@ -389,6 +398,14 @@ fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "shortcuts",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     #[test]
     fn keys_go_to_offered_actions_by_name() {

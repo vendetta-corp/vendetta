@@ -306,6 +306,8 @@ pub struct KitTopic {
     pub created_ms: i64,
     pub emoji: Option<String>,
     pub image: Option<String>,
+    /// `image` is the picture Vendetta drew, not one the owner set.
+    pub generated: bool,
     pub tools: Vec<KitTool>,
     /// The working subagents, as their wire JSON array; none when empty.
     pub subagents: Option<String>,
@@ -341,10 +343,11 @@ pub struct KitTopic {
 }
 
 fn topic(t: &Topic) -> KitTopic {
-    let (emoji, image) = match &t.picture {
-        Some(Picture::Emoji(e)) => (Some(e.clone()), None),
-        Some(Picture::Image(i)) => (None, Some(i.clone())),
-        None => (None, None),
+    let (emoji, image, generated) = match &t.picture {
+        Some(Picture::Emoji(e)) => (Some(e.clone()), None, false),
+        Some(Picture::Image(i)) => (None, Some(i.clone()), false),
+        Some(Picture::Generated(i)) => (None, Some(i.clone()), true),
+        None => (None, None, false),
     };
     KitTopic {
         id: t.id.clone(),
@@ -358,6 +361,7 @@ fn topic(t: &Topic) -> KitTopic {
         created_ms: t.created_ms,
         emoji,
         image,
+        generated,
         tools: t
             .tools
             .iter()

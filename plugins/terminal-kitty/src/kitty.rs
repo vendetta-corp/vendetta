@@ -51,12 +51,25 @@ impl Instance {
 
 /// How the chooser opens over a Kitty window: a layer panel, an overlay
 /// window, or a panel where the desktop has them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Deserialize,
+    serde::Serialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Popup {
+    /// A panel where the desktop has them, an overlay window elsewhere.
     #[default]
     Auto,
+    /// A layer panel.
     Panel,
+    /// An overlay window over the Kitty window.
     Overlay,
 }
 

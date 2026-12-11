@@ -2,7 +2,7 @@
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
-import { count, managerChoices, teamSize } from "../kit/teams";
+import { count, managerChoices, teamSize, isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { Avatar, Dialog, TeamTags, Spinner } from "./common";
 import { finePointer } from "./viewport";
@@ -40,7 +40,7 @@ export function AddToManagerDialog({ members, onClose }: { members: string[]; on
           const size = teamSize(state, topic.id);
           return (
             <button type="button" role="listitem" key={topic.id} className="project-option" disabled={adding !== null} onClick={() => void add(topic.id)}>
-              <Avatar name={topic.title} state={topic.state} avatar={topic.avatar} size={28} />
+              <Avatar name={topic.title} state={topic.state} avatar={topic.avatar} team={isManager(topic)} size={28} />
               <span className="project-option__text">
                 <span className="project-option__title">{topic.title}</span>
                 <span className="mono muted">

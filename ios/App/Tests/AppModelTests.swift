@@ -17,6 +17,9 @@ final class AppModelTests: XCTestCase {
 
     override func setUp() {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        // Xcode runs every test in one process (isim one each): the mock's projects are
+        // made from this test's settings, never kept from an earlier test's.
+        MockSocket.resetRecords()
     }
 
     override func tearDown() {
@@ -169,6 +172,54 @@ final class AppModelTests: XCTestCase {
         // One thinking after a call keeps it, done.
         XCTAssertEqual(model.state.topics["t-thinking"]?.currentTool?.call, ToolCall(name: "Read", detail: "src/cart/totals.ts", done: true))
         XCTAssertNil(model.state.topics["t-master"]?.currentTool)
+    }
+
+    /// Pictures Vendetta drew show in rows and are fetched as PNGs; a manager
+    /// keeps its team glyph over one, the owner's picture wins over both, and
+    /// removing the owner's brings the drawn one back.
+    func testDrawnPicturesShowUnlessAManagersGlyphOrTheOwnersPictureWins() async throws {
+        MockSocket.drawsPictures = true
+        defer { MockSocket.drawsPictures = false }
+        let model = model()
+        model.start()
+        let online = await wait { model.isOnline && model.synced }
+        XCTAssertTrue(online)
+        let running = try XCTUnwrap(model.state.topics["t-running"])
+        guard case .generated(let id) = running.picture else { return XCTFail("\(String(describing: running.picture))") }
+        XCTAssertTrue(id.hasPrefix("gen-"))
+        XCTAssertEqual(running.rowPicture, running.picture)
+        XCTAssertFalse(running.showsTeamGlyph)
+        let url = await model.blobURL(id)
+        let data = try Data(contentsOf: try XCTUnwrap(url))
+        let image = try XCTUnwrap(UIImage(data: data))
+        XCTAssertEqual(image.size.width * image.scale, 256)
+        XCTAssertEqual(MockSocket.drawnPicture("t-running"), MockSocket.drawnPicture("t-running"), "the same picture each time")
+
+        // Release lead, a manager with only a drawn picture: its team glyph stays.
+        let lead = try XCTUnwrap(model.state.topics["t-lead"])
+        XCTAssertNotNil(lead.picture)
+        XCTAssertTrue(lead.showsTeamGlyph)
+        XCTAssertNil(lead.rowPicture)
+        // Storefront lead, a manager with the owner's picture: it shows.
+        XCTAssertEqual(model.state.topics["t-store"]?.rowPicture, .emoji("🛍️"))
+        XCTAssertEqual(model.state.topics["t-store"]?.showsTeamGlyph, false)
+        // The Master gets none.
+        XCTAssertNil(model.state.topics["t-master"]?.picture)
+
+        // Training coach has both: the owner's shows, and removing it brings the drawn one.
+        XCTAssertEqual(model.state.topics["t-coach"]?.picture, .emoji("🏋️"))
+        let removed = await model.setPicture(topic: "t-coach")
+        XCTAssertTrue(removed)
+        let drawn = await wait { model.state.topics["t-coach"]?.picture?.handSet == false }
+        XCTAssertTrue(drawn)
+
+        // History: a conversation without a chat has its own drawn picture; one with a chat shows the chat's.
+        await model.refreshHistory()
+        let tesla = try XCTUnwrap(model.history.first { $0.conversationKey == "conv-tesla" })
+        XCTAssertEqual(tesla.picture?.handSet, false)
+        XCTAssertNotNil(tesla.picture?.imageId)
+        let leadEntry = try XCTUnwrap(model.history.first { $0.topic == "t-lead" })
+        XCTAssertEqual(model.shown(leadEntry).picture, model.state.topics["t-lead"]?.picture)
     }
 
     func testASendRefusedForAStoppedSandboxSaysWhyAndIsNotSentAgain() async throws {
@@ -2737,7 +2788,9 @@ extension AppModelTests {
         MockFleet.setDown(false)
         let back = await wait { model.direct == nil && model.isOnline && model.unreachableWorker(model.state.topics["t-running"]) == nil }
         XCTAssertTrue(back, "back on the coordinator")
-        XCTAssertEqual(Set(model.state.tree().sections.flatMap { model.workerNames($0.topics) }), ["desk", "vm"])
+        // Desk's own snapshot named no fleet, so its workers went; the coordinator's names them again.
+        let marked = await wait { Set(model.state.tree().sections.flatMap { model.workerNames($0.topics) }) == ["desk", "vm"] }
+        XCTAssertTrue(marked, "both workers marked again")
     }
 
     /// Paired with worker desk (`self_worker`), the app never moves to another worker, even

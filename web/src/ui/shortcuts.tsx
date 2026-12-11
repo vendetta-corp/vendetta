@@ -11,7 +11,7 @@ import { groupTitle } from "../kit/sharing";
 import { type HistoryEntry, arrange, historyMatches, shownEntry, unmutedFirst } from "../kit/support";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable, snippet } from "../kit/search";
 import { type SwitcherEntry, chatVisit, projectVisit, rankSwitcher } from "../kit/switcher";
-import { above, foldTeams } from "../kit/teams";
+import { above, foldTeams, isManager } from "../kit/teams";
 import { relative } from "../kit/time";
 import { homeOf, slotted } from "../kit/ui";
 import { store, useApp } from "../model/store";
@@ -670,7 +670,7 @@ function Switcher({ onClose, onConfirm }: { onClose: () => void; onConfirm: (c: 
             const topicState = c.topic.state;
             return (
               <div key={o.key} {...common} className={cx("switcher__option", i === active && "is-active", topicState === "exited" && "is-exited")}>
-                <ChatMark state={topicState} master={c.topic.master} avatar={c.topic.avatar} />
+                <ChatMark state={topicState} master={c.topic.master} avatar={c.topic.avatar} team={isManager(c.topic)} />
                 <span className="switcher__text">
                   <span className="switcher__title">{c.title}</span>
                   <span className="switcher__where small muted">

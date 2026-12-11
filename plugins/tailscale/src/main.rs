@@ -29,31 +29,33 @@ const PASS: Duration = Duration::from_secs(30);
 /// An unchanged report goes again this often, so the worker retries a switch.
 const REPEAT: Duration = Duration::from_secs(300);
 
-/// `[plugins.tailscale]`.
-#[derive(Deserialize)]
+/// Serves your and each person's app, and this host's coordinator, on the tailnet.
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     #[serde(rename = "enabled")]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
-    /// The admin's own name; empty serves the admin by port only. By default
-    /// `vendetta-HOST`, HOST this machine's tailnet name, since a Service
-    /// name is the whole tailnet's.
+    /// Your app's Tailscale Service name; empty serves it by port only. Unset, it
+    /// is `vendetta-HOST`, HOST this machine's tailnet name, since a Service name
+    /// is the whole tailnet's.
     pub(crate) admin: Option<String>,
-    /// Each instance's name is this and theirs; empty serves instances by port
-    /// only. By default `vendetta-HOST-` (`svc:vendetta-arch-ana`).
+    /// Each person's Service name is this followed by theirs; empty serves them by
+    /// port only. Unset, it is `vendetta-HOST-` (`svc:vendetta-arch-ana`).
     pub(crate) prefix: Option<String>,
-    /// The Service name of this computer's coordinator; the worker names it a
-    /// target (`coordinator`) only while this is set. "" serves it by port only.
+    /// The Service name of this host's coordinator, served only while this is set
+    /// and `coordinator.toml` exists; empty serves it by port only.
     pub(crate) coordinator: Option<String>,
-    /// What runs `tailscale`: the admin is its operator
+    /// The command that runs `tailscale`; you are its operator
     /// (`sudo tailscale set --operator=$USER`, once), so no sudo.
     pub(crate) tailscale: Vec<String>,
-    /// What checks a name answers: `curl`.
+    /// The command that checks a name answers.
     pub(crate) curl: String,
-    /// The plugins whose paths (`expose_public`) are served on the internet,
-    /// with Funnel on port 8443. The worker reads it.
+    /// The plugins whose public paths are served on the internet, with Funnel on
+    /// port 8443.
     #[serde(rename = "public")]
     _public: Vec<String>,
 }
@@ -124,4 +126,17 @@ fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "tailscale",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 }

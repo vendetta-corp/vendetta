@@ -1,0 +1,5 @@
+{
+  "additionalProperties": false,
+  "description": "Draws a picture for each conversation, which the apps show where you set none.",
+  "type": "object"
+}

@@ -145,7 +145,11 @@ Events (`type`):
   minutes at most, as while a long conversation resumes. History entries and
   overview agents use the same states. `avatar`, the chat's picture, holds
   exactly one of `emoji`, shown in place of the chat's initials, or `image`, a
-  blob ID `fetch` returns: a square JPEG, PNG, or WebP. `tools`, only while
+  blob ID `fetch` returns: a square JPEG, PNG, or WebP. A chat with no picture
+  the owner set gets the one Vendetta drew for its conversation, while a plugin
+  draws them ([plugins](plugins.md#roles)): `{image: "gen-…", generated: true}`. A
+  `gen-` ID names its bytes, which never change: clients may keep them for good. A
+  `topic` event follows when a drawn picture arrives or goes. `tools`, only while
   `state` is `running`, lists the tool calls the agent and its subagents have
   started and not yet finished, oldest first, each `{name,detail?}` as in
   `⏺ Bash(cargo test)`; an agent waiting on subagents that still work is
@@ -1561,9 +1565,11 @@ places and harnesses with something denied; `PLACE` as `projects` names places, 
 this worker) is what [placement rules](configuration.md#placement) deny: `reason` the harness
 there, `logins` those logins there, `default_login` what a start there takes when it differs.
 The kit's `logins::row` and `placement::verdict` read it for every app), `history` (`list_history`,
-replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,muted,kept,ephemeral,deletes_ms?}]`,
+replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,muted,kept,ephemeral,deletes_ms?,avatar?}]`,
 live agents first with running ones leading, then by recent activity; an entry
-with an app chat carries it as `topic`; `muted` marks an agent the owner or its manager
+with an app chat carries it as `topic`; `avatar` is the picture its chat would show,
+the owner's for that chat, else the one drawn for the conversation (`generated`), which
+`fetch` returns; `muted` marks an agent the owner or its manager
 muted, which clients list below the rest and rank after them in searches; no event says history changed, so a client
 holding it reads it again when a chat appears, goes, or changes `state`), `create` (an optional
 `model` and `effort` from `options` start it on them; `login` (`{provider, source}`, one of
@@ -1758,7 +1764,9 @@ an emoji (1 to 32 bytes, no spaces), `{topic, image, mime}` an image (base64
 JPEG, PNG, or WebP of type `mime`, at most 512 KiB and 1024 pixels a side;
 clients send a square of at most 512×512), and `{topic}` alone removes it. It
 replies `{}`, and every device gets the chat's `topic` event. Pictures stay
-with the chat across restarts and go when it is deleted.
+with the chat across restarts and go when it is deleted. A `generated` picture
+is not the owner's: `{topic}` removes only one they set, and the drawn one
+shows again.
 
 `delete {topic}` or `{conversation_key}` (`delete_agent`) deletes the agent behind a
 chat, or a `history` entry without one, once the owner confirmed it where they chose

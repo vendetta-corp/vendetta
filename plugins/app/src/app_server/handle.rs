@@ -365,6 +365,24 @@ pub(super) fn handle(
                         &blob(mime.to_string(), bytes.as_slice()),
                     )));
                 }
+                // A picture the worker drew, named by the SHA-256 of its bytes: any it
+                // holds, as every device's rows name them; its bytes never change.
+                if crate::app::is_picture(id) {
+                    let png = agents::client(shared)?
+                        .request_timeout(
+                            &vendetta_protocol::rpc::ui::PictureRead { id: id.to_owned() },
+                            std::time::Duration::from_secs(10),
+                        )
+                        .context("The attachment is no longer available")?
+                        .png;
+                    let bytes = STANDARD
+                        .decode(png)
+                        .context("The attachment is no longer available")?;
+                    return Ok(Some(wire::tagged(
+                        "blob",
+                        &blob("image/png".to_owned(), &bytes),
+                    )));
+                }
                 let held = if id.starts_with("avatar-") {
                     shared.hub.lock().avatar(id)
                 } else {
@@ -1285,6 +1303,7 @@ pub(super) fn spawn_call(
                     &mut value["entries"],
                     |entry| &entry["conversation_key"],
                 );
+                worker.hub.lock().history_avatars(&mut value["entries"]);
                 value = json!({"entries": history_entries(&value["entries"])});
             } else if method == "list_projects" {
                 let mut projects = projects(&value);

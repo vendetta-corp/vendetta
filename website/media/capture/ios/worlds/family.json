@@ -352,5 +352,54 @@
    "\"mock-device\"",
    "\"Peter’s iPhone\""
   ]
- ]
+ ],
+ "people_overview": {
+  "me": {
+   "name": "peter",
+   "display_name": "Peter",
+   "admin": true,
+   "line": "1 project · shared with Ani",
+   "projects": [
+    {
+     "name": "groceries",
+     "sandbox": true,
+     "state": "running",
+     "shared_with": [
+      {
+       "person": "ani",
+       "display_name": "Ani",
+       "share": "s-groceries-ani"
+      }
+     ]
+    }
+   ]
+  },
+  "people": [
+   {
+    "name": "ani",
+    "display_name": "Ani",
+    "status": "online",
+    "setup": null,
+    "fix": null,
+    "account": null,
+    "address": {
+     "state": "live",
+     "url": "https://vendetta-ani.example.ts.net/"
+    },
+    "line": "Claude · Git · Voice · 1 project",
+    "project_sharing": {},
+    "projects": [
+     {
+      "name": "groceries",
+      "owner": "me",
+      "share": "s-groceries-ani",
+      "state": "running"
+     }
+    ]
+   }
+  ],
+  "projects": {
+   "groceries": []
+  }
+ }
 }

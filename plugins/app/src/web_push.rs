@@ -35,16 +35,17 @@ const TOKEN_SECONDS: i64 = 12 * 60 * 60;
 
 /// `[plugins.app.web_push]`: on unless turned off. Nothing is sent
 /// until a browser subscribes from its Settings.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WebPushSettings {
+    /// Send Web Push to browsers that subscribe.
     #[serde(default = "yes")]
     pub enabled: bool,
-    /// Include a short message preview; otherwise only the chat and kind.
+    /// Include a short message preview; otherwise only the chat and what happened.
     #[serde(default = "yes")]
     pub preview: bool,
-    /// The VAPID contact push services may use: a `mailto:` or `https://`
-    /// URL. Without it, the app's public origin.
+    /// The contact push services may use, a `mailto:` or `https://` URL; the
+    /// app's public address when unset.
     pub subject: Option<String>,
 }
 

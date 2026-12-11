@@ -7,6 +7,7 @@ import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
 import { reasonText } from "../kit/projectFiles";
 import { deletesIn, initials, limitResets, staleFor } from "../kit/support";
+import { handSet } from "../kit/avatar";
 import { clip, isManager, memberNames, memberSpoken, memberTags, teamSize } from "../kit/teams";
 import { PROJECT_COLOR_NAMES, colorsByProject, managerColor, projectColor } from "../kit/colors";
 import { providerName } from "../kit/usage";
@@ -105,7 +106,8 @@ function TeamGlyph({ size }: { size: number }) {
  * The chat's picture, or else its initials on a neutral tile (Master's crown),
  * with the state in a corner.
  */
-export function Avatar({ name, state, master, size = 40, dim, avatar }: { name: string; state?: AgentState; master?: boolean; size?: number; dim?: boolean; avatar?: ChatAvatar }) {
+export function Avatar({ name, state, master, size = 40, dim, avatar: set, team }: { name: string; state?: AgentState; master?: boolean; size?: number; dim?: boolean; avatar?: ChatAvatar; team?: boolean }) {
+  const avatar = useShownPicture(set, team);
   const emoji = avatar && "emoji" in avatar ? avatar.emoji : undefined;
   const fallback = master ? <Crown size={size * 0.44} strokeWidth={1.75} /> : <span style={{ fontSize: size * 0.36 }}>{initials(name)}</span>;
   return (
@@ -122,6 +124,12 @@ export function Avatar({ name, state, master, size = 40, dim, avatar }: { name: 
       {state && <StateDot state={state} size={Math.max(11, size * 0.38)} />}
     </span>
   );
+}
+
+/** The picture a chat's mark shows: the owner's, else the drawn one; a manager (`team`) keeps its team mark over a drawn one, but in Simple, which has no teams. */
+function useShownPicture(avatar: ChatAvatar | undefined, team?: boolean): ChatAvatar | undefined {
+  const simple = useApp((s) => s.simple);
+  return team && !simple && !handSet(avatar) ? undefined : avatar;
 }
 
 /** A picture filling the circle, fetched once and cached; the initials while it loads or when it cannot be shown. */
@@ -1210,7 +1218,8 @@ export function RowMark({ state, icon, dim, children, className, plain = false, 
 }
 
 /** A chat's `RowMark`: its own picture or emoji, the Master's crown, or else its state alone, centred. */
-export function ChatMark({ state, master, avatar, dim }: { state?: AgentState; master?: boolean; avatar?: ChatAvatar; dim?: boolean }) {
+export function ChatMark({ state, master, avatar: set, dim, team }: { state?: AgentState; master?: boolean; avatar?: ChatAvatar; dim?: boolean; team?: boolean }) {
+  const avatar = useShownPicture(set, team);
   const crown = master ? <Crown size={16} strokeWidth={1.75} /> : undefined;
   const emoji = avatar && "emoji" in avatar ? avatar.emoji : undefined;
   const inner = emoji ? <span className="avatar__emoji">{emoji}</span> : avatar && "image" in avatar ? <AvatarImage id={avatar.image} fallback={crown} /> : crown;

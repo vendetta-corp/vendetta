@@ -35,6 +35,23 @@ pub struct Recovered {
     pub recovered: bool,
 }
 
+/// Another worker deleted these conversations of its own, their keys
+/// wrapped: this worker deletes its plugins' chats of them. Only the
+/// coordinator's link asks.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteBoundChats {
+    pub keys: Vec<String>,
+}
+
+request!(DeleteBoundChats = "delete_bound_chats" => BoundChatsDeleted);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct BoundChatsDeleted {
+    /// The chats and topics deleted.
+    pub topics: usize,
+}
+
 /// What the next auto-delete pass would delete, and why the rest stay;
 /// deletes nothing.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

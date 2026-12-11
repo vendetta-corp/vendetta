@@ -39,6 +39,7 @@ runs tar
 
 group app on The iPhone and web apps
 bin vendetta-app
+bin vendetta-pictures
 data web
 runs ffmpeg dnf=ffmpeg-free
 

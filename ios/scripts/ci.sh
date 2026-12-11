@@ -48,7 +48,7 @@ step "unsigned ipa"
 # failed above is built again there, never taken from an earlier run.
 if bounded 1800 env KIT_BUILT=$kit_built IPA_DERIVED_DATA="$PWD/build/ipa-DerivedData" IPA_LOG="$OUT/archive.log" \
   scripts/build-ipa.sh "$OUT/Vendetta.ipa" "${RUN:+$((RUN + ${BUILD_BASE:-0}))}"; then
-  echo "ipa: built $(stat -f %z "$OUT/Vendetta.ipa") bytes" | tee -a "$OUT/summary.txt"
+  echo "ipa: built $(wc -c < "$OUT/Vendetta.ipa" | tr -d ' ') bytes" | tee -a "$OUT/summary.txt"
   # What Xcode compiled again: a cached build compiles only what changed.
   echo "ipa: $(grep -cE '^(SwiftCompile|CompileSwift) ' "$OUT/archive.log" 2>/dev/null) Swift compiles, $(grep -c '^CompileC ' "$OUT/archive.log" 2>/dev/null) C" | tee -a "$OUT/summary.txt"
 else
@@ -89,9 +89,11 @@ step "xcodebuild test"
 touch "$OUT/.tests-started"
 FORMAT=cat
 command -v xcbeautify > /dev/null && FORMAT="xcbeautify --disable-colored-output"
+# Signed ad hoc ("Sign to Run Locally"), no team needed: unsigned, the UI tests' runner keeps
+# XCTRunner's Apple signature over contents Xcode changed, which macOS calls damaged and refuses.
 bounded 2400 xcodebuild test -project Vendetta.xcodeproj -scheme Vendetta \
   -destination "id=$UDID" -resultBundlePath "$OUT/tests.xcresult" \
-  -derivedDataPath "$PWD/DerivedData" CODE_SIGNING_ALLOWED=NO \
+  -derivedDataPath "$PWD/DerivedData" CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
   > "$OUT/xcodebuild-raw.log" 2>&1
 code=$?
 $FORMAT < "$OUT/xcodebuild-raw.log" > "$OUT/xcodebuild.log" 2>/dev/null || cp "$OUT/xcodebuild-raw.log" "$OUT/xcodebuild.log"

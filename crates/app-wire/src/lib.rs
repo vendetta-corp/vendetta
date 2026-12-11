@@ -2806,6 +2806,11 @@ pub struct Avatar {
     /// A blob ID `fetch` returns: a square JPEG, PNG, or WebP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// The image is one Vendetta drew for the conversation (a `gen-` ID,
+    /// whose bytes never change), not one the owner set: the chat offers no
+    /// Remove for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated: Option<bool>,
 }
 
 #[typeshare]
@@ -3192,6 +3197,10 @@ pub struct HistoryEntry {
     /// Another person shares this conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared: Option<SharedFrom>,
+    /// Its picture, as its chat's `avatar` would be: the owner's for its
+    /// chat, else the one drawn for the conversation (`generated`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<Avatar>,
 }
 
 /// `agents projects`' reply: every project, Chats among it, with the places

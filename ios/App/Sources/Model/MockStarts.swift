@@ -262,7 +262,21 @@ extension MockSocket {
     /// Chats in vendetta's worktree under `MUX_CHECKOUTS=1`.
     static let inWorktree: Set<String> = ["t-question", "t-starting"]
 
-    nonisolated(unsafe) static var records: [MockRecord] = {
+    /// Every project record, made on first use from the settings then (`MockFleet.on`,
+    /// `MUX_FLEET_PLACES`); `resetRecords` makes them again for the next test in the process.
+    static var records: [MockRecord] {
+        get {
+            if let held = heldRecords { return held }
+            let made = madeRecords()
+            heldRecords = made
+            return made
+        }
+        set { heldRecords = newValue }
+    }
+    nonisolated(unsafe) private static var heldRecords: [MockRecord]?
+    static func resetRecords() { heldRecords = nil }
+
+    private static func madeRecords() -> [MockRecord] {
         let gpu = MockPlace(place: "gpu-box", tags: ["gpu", "big"], clonable: true)
         let mac = MockPlace(
             place: "mac-mini", os: "macos", refused: "project_unreachable",
@@ -311,7 +325,7 @@ extension MockSocket {
             list.append(record)
         }
         return list
-    }()
+    }
 
     /// The record a group is, by its name.
     static func record(named name: String) -> MockRecord? { records.first { $0.name == name } }

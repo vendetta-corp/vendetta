@@ -35,6 +35,9 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<GitLogin>(),
         typed::<GitReport>(),
         typed::<GitTargets>(),
+        typed::<PictureTargets>(),
+        typed::<PictureReport>(),
+        typed::<PictureRead>(),
         typed::<ToolsCaller>(),
         typed::<ToolsOffered>(),
         typed::<ToolsReport>(),
@@ -719,6 +722,95 @@ pub struct GitReport {
 }
 
 request!(GitReport = "git_report" => Done);
+
+/// The conversations with no picture at `style`. The plugin that draws
+/// pictures only (docs/protocol.md, "Pictures").
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PictureTargets {
+    /// 1 to 64 of `a-z`, `0-9`, `-`, `.`.
+    pub style: String,
+    /// The `generation` of the plugin's last answer: while no new
+    /// conversation was listed since, the answer is `unchanged`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
+}
+
+request!(PictureTargets = "picture_targets" => PictureTargetList);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PictureTargetList {
+    pub targets: Vec<PictureTarget>,
+    /// Moves when listings show a conversation not seen before.
+    pub generation: u64,
+    /// No new conversation since `since`: `targets` is empty, and the last
+    /// answer's stand.
+    #[serde(default, skip_serializing_if = "off")]
+    pub unchanged: bool,
+}
+
+/// A conversation to draw a picture for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PictureTarget {
+    pub conversation_key: String,
+    /// Its project's id, else its name; empty for none.
+    pub project: String,
+    /// Its place among its project's conversations: those drawn at this
+    /// style first, then the targets in key order.
+    pub index: u32,
+}
+
+/// Conversations' pictures at `style`, at most 64 at once. The plugin that
+/// draws pictures only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PictureReport {
+    pub style: String,
+    pub pictures: Vec<PictureDrawn>,
+}
+
+/// One conversation's picture.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PictureDrawn {
+    pub conversation_key: String,
+    /// Base64: a square PNG of at most 64 KiB.
+    pub png: String,
+}
+
+request!(PictureReport = "picture_report" => PicturesKept);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PicturesKept {
+    /// One per reported picture, in order.
+    pub pictures: Vec<PictureKept>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PictureKept {
+    pub conversation_key: String,
+    /// `gen-` and the SHA-256 of its bytes in hex, once kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Why it was refused, as a conversation no longer listed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// A drawn picture's bytes. Supervised plugins.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PictureRead {
+    pub id: String,
+}
+
+request!(PictureRead = "picture_read" => PicturePng);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PicturePng {
+    /// Base64.
+    pub png: String,
+}
 
 /// The targets the git proxy serves. The plugin that proxies git only.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

@@ -6,42 +6,56 @@ use std::net::SocketAddr;
 use vendetta_credentials::TokenSource;
 
 /// How soon a pause ends the owner's turn.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Eagerness {
+    /// Waits longest.
     Patient,
+    /// In between.
     #[default]
     Normal,
+    /// Answers soonest.
     Eager,
 }
 
+/// A voice call's audio: it hears you and speaks through ElevenLabs.
 // No Debug: the credential command may name sensitive references.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Settings {
     /// Read by the worker, which only supervises an enabled plugin.
     #[serde(default, rename = "enabled")]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(default, rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
+    /// An ElevenLabs API key.
     pub token: TokenSource,
-    /// The voice ID.
+    /// The ElevenLabs voice ID.
     pub voice: String,
-    /// The loopback address ElevenLabs' calls arrive on.
+    /// The loopback address ElevenLabs' calls arrive on, published with the
+    /// Tailscale plugin or a proxy of your own.
     #[serde(default = "default_listen")]
     pub listen: SocketAddr,
     /// The `wss://` URL ElevenLabs calls, for a proxy of your own; without
     /// it, the exposing plugin's public address.
     pub public_url: Option<String>,
+    /// The ElevenLabs voice model.
     #[serde(default = "default_model")]
     pub model: String,
+    /// The ElevenLabs model that hears you.
     #[serde(default = "default_transcription")]
     pub transcription: String,
+    /// The language you speak, as a code such as `en`.
     #[serde(default = "default_language")]
     pub language: String,
+    /// How soon a pause ends your turn.
     #[serde(default)]
     pub eagerness: Eagerness,
-    /// Tests only: a stand-in API at an `http://` loopback address.
+    /// For tests only: a stand-in API at an `http://` loopback address.
     pub endpoint: Option<String>,
 }
 
@@ -130,6 +144,14 @@ pub(crate) fn parse(text: &str) -> Result<Settings> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "voice-elevenlabs",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     const BASE: &str = "token = { env = 'KEY' }\nvoice = 'JBFqnCBsd6RMkjVDRZzb'\n";
 

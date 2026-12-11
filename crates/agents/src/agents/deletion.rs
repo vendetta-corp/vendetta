@@ -13,6 +13,15 @@ use std::{
 };
 pub use vendetta_protocol::deletion::{Deletion, Kind};
 
+/// What the worker does once conversations are deleted, past their own
+/// chats: tells the fleet, so the coordinator's app deletes its chats of them.
+static DELETED: std::sync::OnceLock<fn(&[String])> = std::sync::OnceLock::new();
+
+/// Sets [`DELETED`]'s hook, once per process.
+pub fn on_deleted(hook: fn(&[String])) {
+    let _ = DELETED.set(hook);
+}
+
 /// A plan for `targets` and `entries`, with the topics and chats bound to each.
 pub fn planned(
     server: &str,
@@ -305,11 +314,14 @@ pub fn carry_out(confirmed: &Deletion, terminals: &Terminals, chooser: u32) -> R
         .map(|(entry, _)| crate::agents::lifecycle::process(entry))
         .collect();
     forget(&gone, &processes);
+    if let Some(hook) = DELETED.get() {
+        hook(&gone);
+    }
     Ok(())
 }
 
 /// Forgets what Vendetta holds of deleted conversations `gone`, run by
-/// `processes`: their teams, mutes, notes, grants, keeps, and declarations.
+/// `processes`: their teams, mutes, notes, grants, keeps, declarations, and pictures.
 pub fn forget(gone: &[String], processes: &[String]) {
     // A deleted conversation leaves its team; a deleted manager's members are free.
     let changed = crate::agents::teams::update(|teams| {
@@ -336,6 +348,8 @@ pub fn forget(gone: &[String], processes: &[String]) {
     // starts fresh when they start it again.
     let deleted: Vec<String> = gone.iter().chain(processes).cloned().collect();
     let _ = crate::agents::bindings::forget_conversations(&deleted);
+    // Their drawn pictures.
+    crate::agents::pictures::forget(&deleted);
     // Notes, grants, and workflow roles, above agents.
     crate::agents::above::above().forget(gone, processes);
 }

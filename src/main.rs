@@ -429,6 +429,7 @@ fn configure(path: Option<PathBuf>) -> Result<vendetta_base::config::Config> {
     vendetta_agents::agents::harnesses::configure(&config.harnesses);
     vendetta_agents::agents::terminal::configure(&config.launch);
     vendetta_agents::agents::terminal::configure_plugins(&config.plugins);
+    vendetta_agents::agents::pictures::configure(&config.plugins);
     vendetta_people::claude_proxy::configure(&config.claude);
     vendetta_agents::agents::relay::configure(&config.teams);
     vendetta_projects::workflows::configure(&config.workflows);

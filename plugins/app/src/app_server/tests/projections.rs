@@ -502,3 +502,24 @@ fn transcribe_returns_the_words_alone_and_command_mode_ends_with_off_or_the_link
         thread::sleep(Duration::from_millis(10));
     }
 }
+
+#[test]
+fn a_history_entry_carries_the_avatar_set_on_it() {
+    let drawn = format!("gen-{}", "d4".repeat(32));
+    let entries = history_entries(&json!([
+        {"id": "a", "title": "A", "provider": "claude", "project": "p", "state": "idle",
+            "exited": true, "updated_ms": 2, "conversation_key": "a",
+            "avatar": {"image": drawn, "generated": true}},
+        {"id": "b", "title": "B", "provider": "claude", "project": "p", "state": "idle",
+            "exited": true, "updated_ms": 1, "conversation_key": "b"},
+    ]));
+    assert_eq!(
+        entries[0].avatar,
+        Some(wire::Avatar {
+            emoji: None,
+            image: Some(drawn),
+            generated: Some(true),
+        })
+    );
+    assert_eq!(entries[1].avatar, None);
+}

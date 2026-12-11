@@ -20,6 +20,7 @@ mod pages;
 pub mod pane;
 mod photo;
 pub mod plan;
+pub mod plugin_settings;
 pub mod process;
 pub mod programs;
 pub mod project_file;

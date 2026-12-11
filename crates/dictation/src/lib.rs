@@ -17,13 +17,14 @@ pub use session::{Ended, Message, Paste, Phase, Recipient, Session, Source, Stat
 /// segments, so this only stops one left running by mistake.
 pub const MAX_SECONDS: u64 = 2 * 60 * 60;
 
-#[derive(Clone, Deserialize)]
+/// The microphone, and how long one recording may run.
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Recording {
     /// A microphone ID or name from `vendetta-dictation devices`; the default
     /// input otherwise.
     pub device: Option<String>,
-    /// At this length the recording stops and is transcribed.
+    /// At this length the recording stops and is transcribed, up to 7200.
     pub max_seconds: u64,
 }
 

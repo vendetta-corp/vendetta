@@ -191,7 +191,7 @@ final class MutedLastTests: XCTestCase {
             HistoryEntry(wire: WireHistoryEntry(
                 id: id, title: id, provider: "claude", project: "p", state: exited ? .exited : .idle, updated_ms: 1, topic: topic,
                 conversation_key: "k-\(id)", muted: muted, kept: false, ephemeral: false, deletes_ms: nil, sandbox: nil,
-                declared: nil, shared: nil))
+                declared: nil, shared: nil, avatar: nil))
         }
         let entries = [
             entry("a", exited: false, muted: true), entry("b", exited: false, muted: false), entry("c", exited: true, muted: true),
@@ -283,7 +283,7 @@ final class SwitcherTests: XCTestCase {
             HistoryEntry(wire: WireHistoryEntry(
                 id: id, title: "web \(id)", provider: "claude", project: "p", state: .exited, updated_ms: 1, topic: topic,
                 conversation_key: "k-\(id)", muted: muted, kept: false, ephemeral: false, deletes_ms: nil, sandbox: nil,
-                declared: nil, shared: nil))
+                declared: nil, shared: nil, avatar: nil))
         }
         let history = [entry("a", muted: true), entry("b", muted: false), entry("c", muted: false, topic: "t1")]
         XCTAssertEqual(Switcher.resumable(history, query: "web") { $0 == "t1" }.map(\.id), ["b", "a"])

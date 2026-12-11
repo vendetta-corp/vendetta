@@ -84,7 +84,7 @@ Every top-level key and table of `config.toml`. Their keys and defaults:
 | `[people]` | Limits on each person's sandboxes, and whether they get a Master. | [People](/running/people/#what-add-makes) |
 | `[person]` | Written by the admin into a person's config; do not edit. | [People](/running/people/) |
 | `[[placement]]` | Which harness, with which logins, may start on which place (`[[placement]]`); a joined worker takes its coordinator's instead. | [Placement](/running/configuration/#placement) |
-| `[plugins.NAME]` | Turn a plugin on and set it: `enabled`, `command`, and the plugin's own keys. | [Plugins](/running/plugins/) |
+| `[plugins]` | Turn a plugin on and set it: `enabled`, `command`, and the plugin's own keys. | [Plugins](/running/plugins/) |
 | `[sandboxes]` | Sandbox projects' runtime, image, and limits. | [Sandboxes](/running/sandboxes/#configuration) |
 | `[schedules]` | How many finished one-time schedules the scheduler keeps. | [Schedules](/using/scheduling/) |
 | `[secrets]` | What agents see of your password manager, and what they read without asking. It applies as far as you confirmed it (`vendetta secret confirm`). | [Secrets](/using/secrets/#in-your-config) |

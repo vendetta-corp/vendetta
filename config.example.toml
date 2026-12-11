@@ -131,7 +131,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Optional phone alerts: the vendetta-ntfy plugin. Use a protected topic, not a public name.
 # [plugins.ntfy]
 # url = "https://ntfy.example.com/my-protected-topic"
-# token = { env = "VENDETTA_NTFY_TOKEN" } # Or { command = [...] }; omit for an open topic.
+# token = { env = "VENDETTA_NTFY_TOKEN" } # Or { command = [...] } or { secret = "pass://..." }; omit for an open topic.
 # app_links = false # Tapping opens the chat in the Vendetta app; sends only a hash.
 # Optional Proton Pass for secrets (pass://VAULT/ITEM): the vendetta-proton-pass plugin,
 # with a pass-cli token of its own in your GNOME keyring. See docs/plugins.md.
@@ -141,6 +141,9 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 [plugins.dashboard]
 # The apps' Overview page (lanes of agents, filters, what comes up) and its place in
 # the sidebar. Without it, the apps open on the chat list. See docs/plugins.md.
+[plugins.pictures]
+# A picture for each conversation, shown in the apps where you set none.
+# Without it, rows show a status dot alone. See docs/plugins.md.
 # Optional: the apps' Resources page: CPU, memory, disks, network, agents, and sandboxes
 # of this host and every worker linked to your coordinator, with a card on the
 # Overview. See docs/plugins.md#resources.
@@ -154,7 +157,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # kind = "forgejo"                    # or "gitlab" (host defaults to gitlab.com)
 # host = "git.example.dev"
 # token = { command = ["/home/you/bin/forge-token"] }  # or { env = "NAME" }
-# token = { secret = "pass://Vault/Forgejo token" }    # once the worker reads secrets (not yet)
+# token = { secret = "pass://Vault/Forgejo token" }    # from your password manager
 # repos = ["me/notes"]                # besides the repos your projects' folders name
 [plugins.diff]
 # Changes: agents' committed work on their branches, read and marked in the apps.
@@ -175,7 +178,8 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # the tmux server in [plugins.terminal-tmux] socket, or tmux's default. Restart notify
 # after config edits. See docs/plugins.md, also for writing your own.
 # Each of the three takes its own idle_timeout, voice, and progress tables, shown
-# here for Telegram.
+# here for Telegram; idle_timeout stops agents bound to Telegram or the app only, and
+# the app reads only `commentary` from its progress table (it always shows the rest).
 # Enable private-chat Topics for your Telegram bot in BotFather first.
 # OMP/Codex selected progress creates then edits one message; no running placeholder. Finals stay separate.
 # Topic titles start with ▶ running / ✓ ready / ■ exited; no automatic ready notices.
@@ -421,7 +425,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # A voice call's brain: what is said, and what is sent to the agent, with a model
 # your harness runs ([plugins.app.voice] brain names it).
 # [plugins.voice-brain]
-# model_harness = "claude" # A harness that can hold a call; Claude for now.
+# model_harness = "claude" # A harness that can hold a call, such as claude or omp.
 # model = "sonnet"
 # effort = "low"
 # progress_seconds = 45 # 15–300: how often it tells you how the work goes.
@@ -460,16 +464,16 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # each (docs/sandboxes.md#your-claude-login). `vendetta claude-proxy status` shows it.
 # [plugins.claude-proxy]
 # credentials = "~/.claude/.credentials.json" # Read by the plugin alone, never written.
-# claude = "~/.local/bin/claude" # Runs `claude auth status` near expiry; default: on PATH, else this.
+# claude = "~/.local/bin/claude" # Runs one short `claude -p` near expiry; default: on PATH, else this.
 # upstream = "https://api.anthropic.com" # The API it forwards to; http:// only to loopback.
-# On a coordinator, also the Codex login for workers' agents that take its Claude login
+# Also the Codex login, for targets that take this host's Claude login
 # (docs/coordinator.md#where-each-claude-login-comes-from):
 # codex_auth = "~/.codex/auth.json" # Read by the plugin; Codex itself refreshes it.
 # codex = "codex" # Runs `codex app-server` near expiry to refresh; default: on PATH.
 # codex_upstream = "https://chatgpt.com" # http:// only to loopback.
 # And the Antigravity (agy) login, the same way:
 # agy_auth = "keyring" # Or agy's token file; default: the keyring, else ~/.gemini/antigravity-cli/antigravity-oauth-token.
-# agy = "agy" # Runs `agy usage --json` near expiry to refresh; default: on PATH.
+# agy = "agy" # Runs `agy usage --json` near expiry to refresh; default: on PATH, else ~/.local/bin/agy.
 # agy_upstream = "https://daily-cloudcode-pa.googleapis.com" # Cloud Code; http:// only to loopback.
 # agy_userinfo_upstream = "https://www.googleapis.com" # http:// only to loopback.
 

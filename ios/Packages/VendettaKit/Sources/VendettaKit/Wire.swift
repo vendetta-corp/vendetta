@@ -2294,10 +2294,15 @@ public struct WireAvatar: Codable, Equatable, Sendable {
 	public let emoji: String?
 	/// A blob ID `fetch` returns: a square JPEG, PNG, or WebP.
 	public let image: String?
+	/// The image is one Vendetta drew for the conversation (a `gen-` ID,
+	/// whose bytes never change), not one the owner set: the chat offers no
+	/// Remove for it.
+	public let generated: Bool?
 
-	public init(emoji: String?, image: String?) {
+	public init(emoji: String?, image: String?, generated: Bool?) {
 		self.emoji = emoji
 		self.image = image
+		self.generated = generated
 	}
 }
 
@@ -3064,8 +3069,11 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 	public let declared: WireDeclared?
 	/// Another person shares this conversation.
 	public let shared: WireSharedFrom?
+	/// Its picture, as its chat's `avatar` would be: the owner's for its
+	/// chat, else the one drawn for the conversation (`generated`).
+	public let avatar: WireAvatar?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String, muted: Bool, kept: Bool, ephemeral: Bool, deletes_ms: Int64?, sandbox: WireAgentSandbox?, declared: WireDeclared?, shared: WireSharedFrom?) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String, muted: Bool, kept: Bool, ephemeral: Bool, deletes_ms: Int64?, sandbox: WireAgentSandbox?, declared: WireDeclared?, shared: WireSharedFrom?, avatar: WireAvatar?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -3081,6 +3089,7 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 		self.sandbox = sandbox
 		self.declared = declared
 		self.shared = shared
+		self.avatar = avatar
 	}
 }
 

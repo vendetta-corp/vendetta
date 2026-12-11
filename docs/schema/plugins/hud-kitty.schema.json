@@ -1,0 +1,63 @@
+{
+  "additionalProperties": false,
+  "description": "A small panel in your terminal's top-right corner on Hyprland, listing running\nagents first, then recent ones.",
+  "properties": {
+    "font_family": {
+      "default": null,
+      "description": "The panel's font; Kitty's own when unset.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "font_size": {
+      "default": null,
+      "description": "The panel's text size, 6 to 36; Kitty's own when unset.",
+      "format": "float",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "margin_px": {
+      "default": 12,
+      "description": "The gap between the panel and the terminal's edges, in pixels, up to 200.",
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "max_agents": {
+      "default": 5,
+      "description": "The most agents it lists, 1 to 20.",
+      "format": "uint",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "min_height": {
+      "default": 24,
+      "description": "The panel hides in a terminal shorter than this many rows, at least 8.",
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "min_width": {
+      "default": 100,
+      "description": "The panel hides in a terminal narrower than this many columns, at least 24.",
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "width_px": {
+      "default": 640,
+      "description": "The panel's width in pixels, 160 to 1600.",
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "type": "object"
+}

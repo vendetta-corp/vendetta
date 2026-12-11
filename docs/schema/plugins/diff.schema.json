@@ -1,0 +1,5 @@
+{
+  "additionalProperties": false,
+  "description": "Changes: each agent's committed work as diffs you read and comment on in the apps.",
+  "type": "object"
+}

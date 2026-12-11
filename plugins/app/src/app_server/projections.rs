@@ -257,6 +257,8 @@ pub(super) fn history_entries(entries: &Value) -> Vec<wire::HistoryEntry> {
                 sandbox: crate::app_wire::sandbox_from_entry(entry),
                 declared: crate::app_wire::declared_from_entry(entry),
                 shared: None,
+                // Set by the history handler from the hub's chats and the entry's picture.
+                avatar: serde_json::from_value(entry["avatar"].clone()).ok(),
             })
         })
         .collect();

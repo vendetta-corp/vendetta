@@ -9,14 +9,17 @@ use vendetta_credentials::TokenSource;
 const ENDPOINT: &str = "https://api.elevenlabs.io/v1/speech-to-text";
 const MAX_KEY_BYTES: usize = 4 * 1024;
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    /// An ElevenLabs API key.
     pub token: TokenSource,
+    /// The ElevenLabs speech-to-text model.
     #[serde(default = "default_model")]
     pub model: String,
-    /// ISO 639 code; omitted, Scribe detects the language.
+    /// The language spoken, as an ISO 639 code such as `en`; detected when unset.
     pub language: Option<String>,
+    /// How long each part of a recording may take, in seconds, 1 to 300.
     #[serde(default = "crate::default_timeout")]
     pub timeout_seconds: u64,
 }

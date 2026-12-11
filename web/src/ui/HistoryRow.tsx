@@ -1,4 +1,5 @@
 // An exited or live conversation in History, and the History list.
+import { handSet } from "../kit/avatar";
 import { Bookmark, BookmarkOff, MessageSquareText, MoreHorizontal, Play, Flame, Infinity as Lasting, Trash2 } from "lucide-react";
 import { useEffect } from "react";
 import { sandboxDown, stateLabel } from "../kit/models";
@@ -14,7 +15,8 @@ import { deleteConfirmation, withManagerItems } from "./chatActions";
 
 export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: HistoryEntry; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void; query: string }) {
   const live = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]);
-  const avatar = useApp((s) => (entry.topic ? s.state.topics[entry.topic]?.avatar : undefined));
+  // Its chat's picture, newer than the history read; without a chat, the one history gives.
+  const avatar = useApp((s) => (entry.topic && s.state.topics[entry.topic] ? s.state.topics[entry.topic].avatar : entry.avatar));
   const manager = useApp((s) => isManager(entry.topic ? s.state.topics[entry.topic] : undefined));
   // The Master's conversation is never the owner's to keep.
   const master = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]?.master);
@@ -72,10 +74,10 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
     >
       {swipe.layer}
       <button type="button" className="row__link" onClick={open} disabled={!!deleting || (!entry.exited && !live)} title={entry.exited ? "Resume this conversation" : live ? "Open its chat" : "No chat in the app"}>
-        {manager && live && entry.topic && !avatar ? (
+        {manager && live && entry.topic && !handSet(avatar) ? (
           <ManagerMark topic={entry.topic} state={entry.state} dim={entry.exited || sandboxDown(entry.sandbox)} />
         ) : (
-          <ChatMark state={entry.state} avatar={avatar} dim={entry.exited || sandboxDown(entry.sandbox)} />
+          <ChatMark state={entry.state} avatar={avatar} team={manager} dim={entry.exited || sandboxDown(entry.sandbox)} />
         )}
         <span className="row__body">
           <span className="row__top">

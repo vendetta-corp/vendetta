@@ -508,6 +508,37 @@ final class ChatStateTests: XCTestCase {
         XCTAssertNil(state.topics["t1"]?.picture)
     }
 
+    /// A picture Vendetta drew reads apart from one the owner set: rows draw
+    /// it, but a manager keeps its team glyph and only the owner's is removable.
+    func testDrawnPicturesKeepTheirPlace() {
+        var state = loaded()
+        func with(_ avatar: JSON, manager: Bool = false, seq: Int) {
+            var json = topic("t1", "tests", "running", group: "g1")
+            if case .object(var fields) = json {
+                fields["avatar"] = avatar
+                fields["manager"] = .bool(manager)
+                json = .object(fields)
+            }
+            _ = state.apply(["type": "topic", "seq": .number(Double(seq)), "topic": json])
+        }
+        with(["image": "gen-ab", "generated": true], seq: 6)
+        let drawn = state.topics["t1"]
+        XCTAssertEqual(drawn?.picture, .generated("gen-ab"))
+        XCTAssertEqual(drawn?.picture?.handSet, false)
+        XCTAssertEqual(drawn?.picture?.imageId, "gen-ab")
+        XCTAssertEqual(drawn?.rowPicture, .generated("gen-ab"))
+        XCTAssertEqual(drawn?.showsTeamGlyph, false)
+
+        with(["image": "gen-ab", "generated": true], manager: true, seq: 7)
+        XCTAssertEqual(state.topics["t1"]?.showsTeamGlyph, true, "a manager keeps its team glyph")
+        XCTAssertNil(state.topics["t1"]?.rowPicture)
+
+        with(["image": "avatar-ab"], manager: true, seq: 8)
+        XCTAssertEqual(state.topics["t1"]?.showsTeamGlyph, false, "the owner's picture wins")
+        XCTAssertEqual(state.topics["t1"]?.rowPicture, .image("avatar-ab"))
+        XCTAssertEqual(state.topics["t1"]?.picture?.handSet, true)
+    }
+
     func testTopicsCarryTheToolCallsInFlight() {
         func running(_ tools: JSON?, state: String = "running") -> JSON {
             var value = topic("t1", "tests", state, group: "g1")

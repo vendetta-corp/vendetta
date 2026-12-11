@@ -1,0 +1,96 @@
+{
+  "additionalProperties": false,
+  "description": "Your git login for your sandboxes and people's: clone, fetch, and push to the hosts you name, the token kept on your side.",
+  "properties": {
+    "hosts": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "One git host your sandboxes reach with your login, named by its host name.",
+        "properties": {
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "description": "Environment variables set for the token command, over the plugin's own.",
+            "type": "object"
+          },
+          "push": {
+            "default": true,
+            "description": "Whether pushes go through; clone and fetch always do.",
+            "type": "boolean"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "description": "The token in an environment variable.",
+                "properties": {
+                  "env": {
+                    "description": "The environment variable that holds the token.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "env"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "The token a command prints.",
+                "properties": {
+                  "command": {
+                    "description": "The command, program and arguments, whose output is the token.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "command"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                "properties": {
+                  "secret": {
+                    "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "secret"
+                ],
+                "type": "object"
+              }
+            ],
+            "description": "Where the token comes from: `{ command = [...] }`, `{ env = \"...\" }`, or\n`{ secret = \"pass://Vault/Item\" }`."
+          },
+          "upstream": {
+            "description": "For tests only: `http://` to a loopback address instead of `https://HOST`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "username": {
+            "description": "The account the token belongs to, sent with it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "token"
+        ],
+        "type": "object"
+      },
+      "description": "The git hosts served, each under its lowercase host name\n(`[plugins.git-proxy.hosts.\"github.com\"]`); none by default.",
+      "type": "object"
+    }
+  },
+  "type": "object"
+}

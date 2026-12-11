@@ -5802,3 +5802,91 @@ fn enter_opens_an_agents_chat_in_the_full_chooser_and_its_pane_in_a_picker() {
     }
     assert!(!app.chat_typing);
 }
+
+/// `inner_pid`'s agent on worker `mac`, as this worker lists it through the
+/// coordinator: its keys wrapped with the worker's id, in no pane there.
+fn remote_value(inner_pid: u32, state: &str) -> serde_json::Value {
+    let id = "00112233aabbccdd";
+    let process = vendetta_protocol::process_key("boot", "omp", inner_pid, "1");
+    let conversation =
+        vendetta_protocol::serialized_key("conversation", &["omp", &format!("s{inner_pid}")]);
+    serde_json::json!({
+        "id": format!("r{inner_pid}"), "provider": "omp",
+        "title": format!("Mac task {inner_pid}"), "pid": 0, "session_id": format!("s{inner_pid}"),
+        "state": state, "question_pending": false, "detail": "", "updated_ms": 1,
+        "source": "hook", "cwd": "", "project": "mac-project", "pane": "", "window": "",
+        "tmux_session_id": "", "sessions": [],
+        "process_key": vendetta_protocol::worker_key(id, &process).unwrap(),
+        "conversation_key": vendetta_protocol::worker_key(id, &conversation).unwrap(),
+        "worker": {"id": id, "name": "mac", "pid": inner_pid, "pane": ""},
+    })
+}
+
+#[test]
+fn another_workers_agent_is_deleted_through_its_worker_after_a_confirmation() {
+    let mut app = App::new(tree());
+    let mut panes = tracked_panes();
+    let mut listed = vec![remote_value(180, "idle")];
+    let mut sandboxes = crate::sandboxes_ui::assign(&mut listed);
+    let mut ended = remote_value(181, "idle");
+    ended["id"] = "history-mac".into();
+    ended["exited"] = true.into();
+    ended["tab"] = "0: Agents".into();
+    for field in ["boot", "server", "tmux_session", "process_start"] {
+        ended[field] = "".into();
+    }
+    let mut recorded = vec![ended];
+    sandboxes.extend(crate::sandboxes_ui::assign(&mut recorded));
+    app.unplaced = place_agents(&mut panes, &listed);
+    app.panes = panes;
+    app.teams = Teams::listed(&listed, &recorded);
+    app.teams.sandboxes = sandboxes;
+    let mut entry: vendetta_protocol::history::Entry =
+        serde_json::from_value(recorded[0].clone()).unwrap();
+    entry.exited = true;
+    app.update_history(vec![entry]);
+    app.rebuild();
+
+    let keys = |app: &App| match &app.mode {
+        Mode::DeleteElsewhere(agents) => agents
+            .iter()
+            .map(|agent| agent.key.clone())
+            .collect::<Vec<_>>(),
+        _ => panic!("no confirmation: {}", app.error),
+    };
+    // The live one, in no terminal here.
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| row.agents == vec![0])
+        .unwrap();
+    app.kill_mode(false);
+    assert_eq!(
+        keys(&app),
+        [listed[0]["conversation_key"].as_str().unwrap()]
+    );
+    app.mode = Mode::Normal;
+    // The ended one, as History and the overview name it.
+    let ended = app.history[0].clone();
+    app.overview_ended(
+        Action::Close,
+        Some(ended),
+        std::path::Path::new("/nonexistent"),
+    );
+    assert_eq!(
+        keys(&app),
+        [recorded[0]["conversation_key"].as_str().unwrap()]
+    );
+    assert!(rendered(&mut app, 100, 30).contains("another worker"));
+    app.mode = Mode::Normal;
+    // Tagged with others: one at a time.
+    app.tags = app
+        .rows
+        .iter()
+        .filter(|row| row.agents == vec![0])
+        .map(|row| row.key.clone())
+        .collect();
+    app.kill_mode(true);
+    assert!(matches!(app.mode, Mode::Normal));
+    assert!(app.error.contains("one at a time"), "{}", app.error);
+}

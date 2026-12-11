@@ -1598,6 +1598,9 @@ pub struct Router {
     /// Retry buttons on voice failures, in memory only, newest last.
     voice_retries: Vec<VoiceRetry>,
     local_deletions: HashSet<String>,
+    /// The service its plugin declares `bound_topics` under
+    /// (`service::name`): only deletions of chats that service named are its.
+    service: String,
     sessions: vendetta_protocol::SessionSettings,
     /// The harness new sessions start with, when the worker names one.
     default_provider: Option<ProviderId>,
@@ -1718,6 +1721,7 @@ impl Router {
         }
         let mut transport = transport;
         transport.offer_transcription(transcriber.is_some());
+        let service = transport.platform().to_owned();
         Ok(Self {
             store,
             state,
@@ -1771,6 +1775,7 @@ impl Router {
             delete_confirmations: HashMap::new(),
             voice_retries: Vec::new(),
             local_deletions: HashSet::new(),
+            service,
             sessions: vendetta_protocol::SessionSettings::default(),
             default_provider: None,
             launch_providers: Vec::new(),
@@ -1850,6 +1855,12 @@ impl Router {
 
     pub(crate) fn configure_progress(&mut self, content: vendetta_protocol::ProgressContent) {
         self.progress_content = content;
+    }
+
+    /// The service its plugin declares `bound_topics` under, when not its
+    /// platform's: the coordinator's own plugin's (`service::name`).
+    pub fn configure_service(&mut self, service: String) {
+        self.service = service;
     }
 
     /// Whether secret requests' approval cards show here.

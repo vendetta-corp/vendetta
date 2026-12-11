@@ -702,7 +702,7 @@ struct RowMark: View {
                     switch picture {
                     case .emoji(let emoji):
                         Text(emoji).font(.system(size: size * 0.5))
-                    case .image(let id):
+                    case .image(let id), .generated(let id):
                         PictureImage(id: id) { mark(size) }.clipShape(Circle())
                     case nil:
                         mark(size)

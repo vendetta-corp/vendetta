@@ -409,10 +409,11 @@ struct HistoryRow: View {
         let entry = model.shown(entry)
         let topic = entry.topic.flatMap { model.listing.topics[$0] }
         HStack(alignment: .top, spacing: Quiet.Metrics.markGap) {
-            let manager = topic?.manager == true && topic?.picture == nil
+            let manager = topic?.showsTeamGlyph == true
             let color = manager ? topic.flatMap(model.managerColor) : nil
+            // A conversation without a chat has its own picture, as its chat would.
             RowMark(
-                state: state, symbol: manager ? "person.2.fill" : nil, picture: topic?.picture,
+                state: state, symbol: manager ? "person.2.fill" : nil, picture: manager ? nil : topic?.picture ?? entry.picture,
                 dimmed: exited || entry.sandbox?.dimmed == true, bare: true,
                 tint: color.map(Quiet.project), tile: color.map(Quiet.tile))
             VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
@@ -1051,7 +1052,7 @@ struct NewAgentSheet: View {
         let topic = model.listing.topics[id]
         let title = model.listing.displayName(id)
         return HStack(spacing: 12) {
-            RowMark(state: topic?.state, picture: topic?.picture, size: 34)
+            RowMark(state: topic?.state, picture: topic?.rowPicture, size: 34)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(title).font(.body.weight(.medium)).lineLimit(1)
@@ -1458,7 +1459,7 @@ struct ManagerPicker: View {
             }
         } label: {
             HStack(spacing: 12) {
-                RowMark(state: topic.state, picture: topic.picture, size: 40, dimmed: exited)
+                RowMark(state: topic.state, picture: topic.rowPicture, size: 40, dimmed: exited)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(topic.title).font(.body.weight(.medium)).lineLimit(1)
@@ -1586,7 +1587,7 @@ struct ManagersSheet: View {
             chosen = next
         } label: {
             HStack(spacing: 12) {
-                RowMark(state: candidate.state, picture: candidate.picture, size: 36, dimmed: exited)
+                RowMark(state: candidate.state, picture: candidate.rowPicture, size: 36, dimmed: exited)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(candidate.title).font(.body.weight(.medium)).lineLimit(1)
                         .foregroundStyle(exited ? Color.secondary : Color.primary)

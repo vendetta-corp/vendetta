@@ -15,6 +15,10 @@ slugs, and media rules: `CONTRACT.md`; writing docs pages: `docs/WRITING.md`; ca
   config types' doc comments: change those, then `python3 tests/config_docs.py --write`. Label a
   ```toml block that is not the worker's config.toml with a first-line comment naming its file
   (`# ~/.config/vendetta/coordinator.toml`, `# vendetta.toml`); config ones are validated.
+  A shipped plugin's `[plugins.NAME]` keys come from its settings type, whose
+  `settings_schema_is_current` test writes `docs/schema/plugins/NAME.schema.json`. A default in a
+  sentence names its key and value in code spans, ``` `[table] key` (default `V`) ``` or
+  ``` `V` by default ```, and is checked; a bare `key` belongs to the last `[table]` its section names.
 - Never commit media: videos, audio, archives, or any file over 500 KiB. Put it in R2 with
   `node scripts/media.mjs push` and commit `media.lock.json` and `.gitignore`
   (`README.md`, "Media"). `tests/large_files.mjs` enforces it.

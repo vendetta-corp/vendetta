@@ -379,7 +379,7 @@ description = "Writes a line to a file for each alert"
 command = ["python3", "./alert-log.py"]   # ./ is the plugin's folder once installed
 
 # What it asks for, shown before anyone installs it. All optional.
-roles = []                          # exposes, proxies, proxies_git, shares_tools, serves_apps
+roles = []                          # exposes, proxies, proxies_git, shares_tools, serves_apps, draws_pictures
 host_only = false                   # the manifest keys of "Turning one on"
 delivers_alerts = false
 live_keys = false

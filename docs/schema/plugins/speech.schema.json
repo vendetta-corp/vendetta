@@ -1,0 +1,446 @@
+{
+  "additionalProperties": false,
+  "description": "Transcription of voice notes and dictation, and the voice that reads replies\naloud, for the other plugins.",
+  "properties": {
+    "narration": {
+      "anyOf": [
+        {
+          "description": "The voice that reads replies aloud: `provider` picks it, the other keys are its own.",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "A local program, such as Piper: text on stdin, MP3 out.",
+              "properties": {
+                "command": {
+                  "description": "The program and its arguments, never a shell line: it reads a piece of text\non stdin and writes MP3 to stdout, or to the file an `{output}` argument names.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "provider": {
+                  "const": "command",
+                  "type": "string"
+                },
+                "timeout_seconds": {
+                  "default": 60,
+                  "description": "How long each piece may take, in seconds, 5 to 300.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "provider",
+                "command"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A voice from your ElevenLabs account.",
+              "properties": {
+                "endpoint": {
+                  "description": "For tests only: a stand-in voice service at an `http://` loopback address.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "model": {
+                  "default": "eleven_multilingual_v2",
+                  "description": "The ElevenLabs text-to-speech model.",
+                  "type": "string"
+                },
+                "provider": {
+                  "const": "elevenlabs",
+                  "type": "string"
+                },
+                "timeout_seconds": {
+                  "default": 60,
+                  "description": "How long each piece may take, in seconds, 5 to 300.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "token": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "description": "The token in an environment variable.",
+                      "properties": {
+                        "env": {
+                          "description": "The environment variable that holds the token.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "env"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "description": "The token a command prints.",
+                      "properties": {
+                        "command": {
+                          "description": "The command, program and arguments, whose output is the token.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "command"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                      "properties": {
+                        "secret": {
+                          "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "secret"
+                      ],
+                      "type": "object"
+                    }
+                  ],
+                  "description": "An ElevenLabs API key, read at the start of each reading."
+                },
+                "voice": {
+                  "description": "The ElevenLabs voice ID.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "provider",
+                "token",
+                "voice"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The voice that reads replies aloud."
+    },
+    "transcription": {
+      "anyOf": [
+        {
+          "description": "Speech to text: `provider` picks the service, the other keys are its own.",
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "description": "The ChatGPT subscription's dictation endpoint, as Codex uses it.",
+              "properties": {
+                "language": {
+                  "description": "The language spoken, as a code such as `en`; detected when unset.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "provider": {
+                  "const": "chatgpt",
+                  "type": "string"
+                },
+                "timeout_seconds": {
+                  "default": 60,
+                  "description": "How long each part of a recording may take, in seconds, 1 to 300.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "token": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "description": "The token in an environment variable.",
+                      "properties": {
+                        "env": {
+                          "description": "The environment variable that holds the token.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "env"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "description": "The token a command prints.",
+                      "properties": {
+                        "command": {
+                          "description": "The command, program and arguments, whose output is the token.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "command"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                      "properties": {
+                        "secret": {
+                          "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "secret"
+                      ],
+                      "type": "object"
+                    }
+                  ],
+                  "description": "A ChatGPT subscription access token, such as Codex's login, read for each\nrecording."
+                }
+              },
+              "required": [
+                "provider",
+                "token"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A codex-lb proxy's transcription route.",
+              "properties": {
+                "allow_remote": {
+                  "default": false,
+                  "description": "Allow a proxy off this machine, which receives the recordings and the\nkey; it must use HTTPS and needs a `token`.",
+                  "type": "boolean"
+                },
+                "endpoint": {
+                  "description": "The proxy's transcription address, such as\n`http://127.0.0.1:2455/backend-api/transcribe`; HTTPS unless on loopback.",
+                  "type": "string"
+                },
+                "prompt": {
+                  "description": "A hint for vocabulary and style, sent with each recording.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "provider": {
+                  "const": "codex-lb",
+                  "type": "string"
+                },
+                "timeout_seconds": {
+                  "default": 60,
+                  "description": "How long each part of a recording may take, in seconds, 1 to 300.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "token": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "description": "The token in an environment variable.",
+                          "properties": {
+                            "env": {
+                              "description": "The environment variable that holds the token.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "env"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "description": "The token a command prints.",
+                          "properties": {
+                            "command": {
+                              "description": "The command, program and arguments, whose output is the token.",
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "command"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                          "properties": {
+                            "secret": {
+                              "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "secret"
+                          ],
+                          "type": "object"
+                        }
+                      ],
+                      "description": "Where a token comes from: an environment variable, a command, or the password manager."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The proxy API key, when its API-key policy is on."
+                }
+              },
+              "required": [
+                "provider",
+                "endpoint"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "ElevenLabs speech to text.",
+              "properties": {
+                "language": {
+                  "description": "The language spoken, as an ISO 639 code such as `en`; detected when unset.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "model": {
+                  "default": "scribe_v2",
+                  "description": "The ElevenLabs speech-to-text model.",
+                  "type": "string"
+                },
+                "provider": {
+                  "const": "elevenlabs",
+                  "type": "string"
+                },
+                "timeout_seconds": {
+                  "default": 60,
+                  "description": "How long each part of a recording may take, in seconds, 1 to 300.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "token": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "description": "The token in an environment variable.",
+                      "properties": {
+                        "env": {
+                          "description": "The environment variable that holds the token.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "env"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "description": "The token a command prints.",
+                      "properties": {
+                        "command": {
+                          "description": "The command, program and arguments, whose output is the token.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "command"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                      "properties": {
+                        "secret": {
+                          "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "secret"
+                      ],
+                      "type": "object"
+                    }
+                  ],
+                  "description": "An ElevenLabs API key."
+                }
+              },
+              "required": [
+                "provider",
+                "token"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "Any program that reads WAV on stdin and prints the transcript.",
+              "properties": {
+                "command": {
+                  "description": "The program and its arguments, never a shell line: it reads a 16-bit mono\nWAV recording on stdin and prints the transcript.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "language": {
+                  "description": "The language spoken, as a code such as `en`, passed to the program in\n`VENDETTA_TRANSCRIPTION_LANGUAGE`; detected when unset.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "provider": {
+                  "const": "command",
+                  "type": "string"
+                },
+                "timeout_seconds": {
+                  "default": 60,
+                  "description": "How long each part of a recording may take, in seconds, 1 to 300.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "provider",
+                "command"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Speech to text: `provider` picks the service, the other keys are its."
+    }
+  },
+  "type": "object"
+}

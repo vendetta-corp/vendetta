@@ -1,0 +1,278 @@
+{
+  "additionalProperties": false,
+  "description": "The iPhone and web apps' endpoint: your agents and their chats, pages, and\ncalls on your devices.",
+  "properties": {
+    "apns": {
+      "additionalProperties": false,
+      "description": "Push notifications to the iPhone app through Apple; off unless set.",
+      "properties": {
+        "key": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "description": "The token in an environment variable.",
+              "properties": {
+                "env": {
+                  "description": "The environment variable that holds the token.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "env"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "The token a command prints.",
+              "properties": {
+                "command": {
+                  "description": "The command, program and arguments, whose output is the token.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "command"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+              "properties": {
+                "secret": {
+                  "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "secret"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "The APNs `.p8` key, in PEM form: from the environment, a command, or the\npassword manager."
+        },
+        "key_id": {
+          "description": "The APNs key's ID, 10 characters.",
+          "type": "string"
+        },
+        "preview": {
+          "default": true,
+          "description": "Include a short message preview; otherwise only the chat and what happened.",
+          "type": "boolean"
+        },
+        "team_id": {
+          "description": "Your Apple Developer team ID, 10 characters.",
+          "type": "string"
+        },
+        "topics": {
+          "description": "The apps' bundle identifiers. A device pushes under the one it registered\nfrom; a device that did not say gets the first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "team_id",
+        "key_id",
+        "topics",
+        "key"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "idle_timeout": {
+      "additionalProperties": false,
+      "description": "When the worker stops idle managed agents bound to the app's chats.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Stop managed agents bound to these chats after they sit idle, with no\nquestion or approval open.",
+          "type": "boolean"
+        },
+        "timeout_secs": {
+          "default": 21600,
+          "description": "How long without activity, in seconds, before such an agent is stopped.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "listen": {
+      "default": "127.0.0.1:8743",
+      "description": "Where the endpoint listens, a loopback address; Tailscale or a reverse\nproxy carries it to your devices.",
+      "type": "string"
+    },
+    "narration": {
+      "additionalProperties": false,
+      "description": "How replies are read aloud in the app's voice.",
+      "properties": {
+        "rewrite": {
+          "additionalProperties": false,
+          "description": "A small model that first turns each reply into something made for\nlistening; replies are read as they are when unset.",
+          "properties": {
+            "command": {
+              "default": [],
+              "description": "A command that rewrites instead of a harness: it reads the instructions and\nthe reply on its input and prints the rewritten text.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "effort": {
+              "default": "low",
+              "description": "Reasoning effort for the harness: `minimal`, `low`, `medium`, or `high`.",
+              "type": "string"
+            },
+            "model": {
+              "description": "The model the harness rewrites with; its own default when unset.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "provider": {
+              "default": null,
+              "description": "The harness that rewrites, by id, such as `claude`; the default harness\nwhen neither it nor `command` is set.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timeout_seconds": {
+              "default": 30,
+              "description": "The longest one rewrite may take, in seconds: 5 to 120.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "progress": {
+      "additionalProperties": false,
+      "default": {
+        "commentary": true,
+        "reasoning": true,
+        "separate_responses": true,
+        "tool_calls": true
+      },
+      "description": "What a running turn's progress shows; each device shows or hides it.",
+      "properties": {
+        "commentary": {
+          "default": true,
+          "description": "Show the agent's commentary between tool calls.",
+          "type": "boolean"
+        },
+        "reasoning": {
+          "default": true,
+          "description": "Show the agent's thinking; always on in the app.",
+          "type": "boolean"
+        },
+        "separate_responses": {
+          "default": true,
+          "description": "Show each response as its own message; always on in the app.",
+          "type": "boolean"
+        },
+        "tool_calls": {
+          "default": true,
+          "description": "Show one line per tool call; always on in the app.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "public_url": {
+      "description": "The private `wss://` URL your devices connect to, shown when pairing.",
+      "type": "string"
+    },
+    "voice": {
+      "additionalProperties": false,
+      "description": "Voice notes' longest, and the services that hold voice calls.",
+      "properties": {
+        "brain": {
+          "default": null,
+          "description": "The service that answers in a call.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_minutes": {
+          "default": 60,
+          "description": "The longest call, in minutes: 1 to 120.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_seconds": {
+          "default": 900,
+          "description": "The longest voice note, or all of one send's voice notes together, in\nseconds: 60 to 1800. The app stops recording there.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "provider": {
+          "default": null,
+          "description": "The service that holds a call's voice; with `brain`, it turns calls on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "web": {
+      "default": "~/.local/share/vendetta/web",
+      "description": "The built web client's folder, served on the same port. Without it, the\ndefault install location is served when it holds a built client.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "web_push": {
+      "additionalProperties": false,
+      "description": "Web Push to browsers that subscribe from their Settings.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Send Web Push to browsers that subscribe.",
+          "type": "boolean"
+        },
+        "preview": {
+          "default": true,
+          "description": "Include a short message preview; otherwise only the chat and what happened.",
+          "type": "boolean"
+        },
+        "subject": {
+          "description": "The contact push services may use, a `mailto:` or `https://` URL; the\napp's public address when unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "public_url"
+  ],
+  "type": "object"
+}

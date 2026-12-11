@@ -153,6 +153,9 @@ pub struct Manifest {
     pub shares_tools: bool,
     /// It lends the admin's git login to sandboxes (`git_targets`, `git_report`).
     pub proxies_git: bool,
+    /// It draws conversations' pictures (`picture_targets`, `picture_report`):
+    /// while none enabled does, the worker hands out none.
+    pub draws_pictures: bool,
     /// It serves the apps: a person's Vendetta sets its table's `listen` and
     /// `public_url`, and its command with `pair [--json]` prints a one-time
     /// pairing code, worker or not.
@@ -195,6 +198,7 @@ const NONE: Manifest = Manifest {
     proxies: false,
     shares_tools: false,
     proxies_git: false,
+    draws_pictures: false,
     serves_apps: false,
     approves_secrets: false,
     live_keys: false,
@@ -226,7 +230,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 34] = [
+const SHIPPED: [(&str, Manifest); 35] = [
     (
         APP,
         Manifest {
@@ -321,6 +325,13 @@ const SHIPPED: [(&str, Manifest); 34] = [
         },
     ),
     ("dashboard", NONE),
+    (
+        "pictures",
+        Manifest {
+            draws_pictures: true,
+            ..NONE
+        },
+    ),
     // A voice call's brain: it runs the owner's own model login.
     ("voice-brain", HOST_ONLY),
     // Resources: this host's figures, read where the worker runs.
@@ -403,6 +414,15 @@ const SHIPPED: [(&str, Manifest); 34] = [
     ("harness-agy", HARNESS_ON_DEMAND),
 ];
 
+/// The plugins Vendetta ships that take a `[plugins.NAME]` table of settings: each has
+/// `docs/schema/plugins/NAME.schema.json`.
+pub fn shipped_with_settings() -> impl Iterator<Item = &'static str> {
+    SHIPPED
+        .iter()
+        .filter(|(_, manifest)| !manifest.commands_only)
+        .map(|(name, _)| *name)
+}
+
 /// The manifest of a plugin Vendetta ships.
 pub fn shipped_manifest(name: &str) -> Option<Manifest> {
     SHIPPED
@@ -411,40 +431,60 @@ pub fn shipped_manifest(name: &str) -> Option<Manifest> {
         .map(|(_, manifest)| *manifest)
 }
 
-#[derive(Clone, Deserialize)]
+/// A `[plugins.NAME]` table: what the worker reads of it, and the manifest of a
+/// plugin Vendetta does not ship. The plugin's own keys are its settings.
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
+#[schemars(extend("additionalProperties" = true))]
 pub struct Plugin {
-    /// Argv that starts the plugin; defaults to the sibling executable of a
-    /// built-in plugin.
+    /// The argv that starts the plugin; Vendetta's own plugins default to their
+    /// program beside `vendetta`.
     #[serde(default)]
     pub command: Option<Vec<String>>,
+    /// Run the plugin.
     #[serde(default = "enabled")]
     pub enabled: bool,
-    /// The manifest of a plugin Vendetta does not ship.
+    /// Manifest, for a plugin Vendetta does not ship: it works on this host's
+    /// terminals or desktop, or serves you alone; a person's Vendetta refuses it.
     #[serde(default)]
     host_only: bool,
+    /// Manifest: it delivers alerts, so `vendetta notify test` fails while it is
+    /// enabled and not running.
     #[serde(default)]
     delivers_alerts: bool,
+    /// Manifest: it exposes the worker's services on a network (a role).
     #[serde(default)]
     exposes: bool,
+    /// Manifest: it proxies Claude for sandboxes and instances (a role).
     #[serde(default)]
     proxies: bool,
+    /// Manifest: it shares skills and MCP tools (a role).
     #[serde(default)]
     shares_tools: bool,
+    /// Manifest: it proxies git for sandboxes and instances (a role).
     #[serde(default)]
     proxies_git: bool,
+    /// Manifest: it draws conversations' pictures (a role).
+    #[serde(default)]
+    draws_pictures: bool,
+    /// Manifest: it serves the apps (a role).
     #[serde(default)]
     serves_apps: bool,
+    /// Manifest: it reads its `keys` table again itself when it changes, so a change
+    /// to them alone does not restart it.
     #[serde(default)]
     live_keys: bool,
+    /// Manifest: it serves a harness.
     #[serde(default)]
     harness: bool,
-    /// The `vendetta` commands it registers.
+    /// Manifest: the `vendetta` commands it registers.
     #[serde(default)]
     commands: Vec<crate::commands::Declared>,
-    /// Its kind of lease, one of [`LEASES`].
+    /// Manifest: its kind of lease, one of `chat`, `personal-hub`, `forges`; it runs
+    /// only on the worker that holds it.
     #[serde(default)]
     lease: Option<String>,
     #[serde(flatten)]
+    #[schemars(skip)]
     settings: toml::Table,
 }
 
@@ -475,6 +515,7 @@ impl Plugin {
             proxies: self.proxies,
             shares_tools: self.shares_tools,
             proxies_git: self.proxies_git,
+            draws_pictures: self.draws_pictures,
             serves_apps: self.serves_apps,
             approves_secrets: false,
             live_keys: self.live_keys,
@@ -736,6 +777,7 @@ fn implicit() -> Plugin {
         proxies: false,
         shares_tools: false,
         proxies_git: false,
+        draws_pictures: false,
         serves_apps: false,
         live_keys: false,
         harness: false,
@@ -917,9 +959,10 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
                     || plugin.proxies
                     || plugin.shares_tools
                     || plugin.proxies_git
+                    || plugin.draws_pictures
                     || plugin.serves_apps
                     || plugin.live_keys),
-            "plugins.{name}: host_only, delivers_alerts, exposes, proxies, shares_tools, proxies_git, serves_apps, and live_keys are Vendetta's own for the plugins it ships"
+            "plugins.{name}: host_only, delivers_alerts, exposes, proxies, shares_tools, proxies_git, draws_pictures, serves_apps, and live_keys are Vendetta's own for the plugins it ships"
         );
         // A person's Vendetta serves their apps and sandboxes only: nothing that
         // works on the host's terminals or desktop, nor the admin's own services.
@@ -940,6 +983,10 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
         ("proxies", holders(|manifest| manifest.proxies)),
         ("shares_tools", holders(|manifest| manifest.shares_tools)),
         ("proxies_git", holders(|manifest| manifest.proxies_git)),
+        (
+            "draws_pictures",
+            holders(|manifest| manifest.draws_pictures),
+        ),
         ("serves_apps", holders(|manifest| manifest.serves_apps)),
     ] {
         ensure!(

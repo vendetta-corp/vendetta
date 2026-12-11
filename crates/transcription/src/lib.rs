@@ -26,16 +26,15 @@ pub const MAX_TEXT_BYTES: usize = 65_536;
 const DEFAULT_TIMEOUT: u64 = 60;
 const MAX_TIMEOUT: u64 = 300;
 
-/// A `[transcription]` table: `provider` picks the adapter, the other keys
-/// belong to it.
+/// Speech to text: `provider` picks the service, the other keys are its own.
 // No Debug: credential commands may name sensitive references.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "provider")]
 pub enum Settings {
     /// The ChatGPT subscription's dictation endpoint, as Codex uses it.
     #[serde(rename = "chatgpt")]
     ChatGpt(chatgpt::Settings),
-    /// A codex-lb proxy's native transcription route.
+    /// A codex-lb proxy's transcription route.
     #[serde(rename = "codex-lb")]
     CodexLb(codex_lb::Settings),
     /// ElevenLabs speech to text.

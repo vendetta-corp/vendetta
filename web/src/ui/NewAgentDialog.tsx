@@ -1,4 +1,5 @@
 // The new agent and new manager dialog: project and its place, provider, model and effort, and a manager's team.
+import { isManager } from "../kit/teams";
 import { Check, ChevronDown, Folder, Plus, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
@@ -314,7 +315,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
                   const where = topic?.group ? live.groups[topic.group]?.name : undefined;
                   return (
                     <li key={id} className="team-list__item">
-                      <Avatar name={name} state={topic?.state} avatar={topic?.avatar} size={22} />
+                      <Avatar name={name} state={topic?.state} avatar={topic?.avatar} team={isManager(topic)} size={22} />
                       <span className="team-list__who">
                         <span className="team-list__name">{name}</span>
                         <TeamTags topic={id} />

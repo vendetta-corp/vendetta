@@ -35,18 +35,21 @@ const TOKEN_RETRY: Duration = Duration::from_secs(60);
 /// Plain HTTP to a loopback server, for isolated tests only.
 const LOCAL_HTTP_ENV: &str = "VENDETTA_NTFY_ALLOW_LOCAL_HTTP";
 
-/// `[plugins.ntfy]`.
-#[derive(Deserialize)]
+/// Alerts pushed to an ntfy topic, so a phone without the Vendetta app still hears them.
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Settings {
     /// Read by the worker, which only supervises an enabled plugin.
     #[serde(rename = "enabled", default)]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command", default)]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
-    /// The topic's full HTTPS URL.
+    /// The topic's full HTTPS URL, as `https://HOST/TOPIC`.
     url: String,
-    /// The bearer token for a protected topic, from a command or the environment.
+    /// The bearer token for a protected topic: from the environment, a command, or
+    /// the password manager.
     #[serde(default)]
     token: Option<TokenSource>,
     /// Tapping an alert opens its chat in the Vendetta app.
@@ -462,6 +465,14 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "ntfy",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::TcpListener,

@@ -1,0 +1,36 @@
+{
+  "additionalProperties": false,
+  "description": "The marketplace of apps agents fill in instead of writing a page, and the Apps screen.",
+  "properties": {
+    "sources": {
+      "default": [],
+      "description": "Sources of apps besides the official one and your own.",
+      "items": {
+        "additionalProperties": false,
+        "description": "A source of apps, added by you or named in the config.",
+        "properties": {
+          "name": {
+            "description": "The source's name: a lowercase letter, then lowercase letters, digits, and\ndashes, at most 19 characters; never `vendetta` or `local`.",
+            "type": "string"
+          },
+          "review": {
+            "default": false,
+            "description": "Each of the source's apps waits for your Allow before agents use it.",
+            "type": "boolean"
+          },
+          "url": {
+            "description": "The https URL of the source's index.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "type": "object"
+}

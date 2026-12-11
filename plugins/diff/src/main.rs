@@ -48,13 +48,15 @@ const HISTORY: usize = 60;
 const PULLS: Duration = Duration::from_secs(600);
 const PLUGIN: &str = "diff";
 
-/// `[plugins.diff]`.
-#[derive(Default, Deserialize)]
+/// Changes: each agent's committed work as diffs you read and comment on in the apps.
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Settings {
     #[serde(rename = "enabled", default)]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command", default)]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
 }
 

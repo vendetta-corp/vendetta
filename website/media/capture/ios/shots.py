@@ -40,8 +40,19 @@ def run(name, theme):
     env = dict(os.environ, MUX_BASE=str(base), **spec["env"])
     if spec["world"]:
         env["WORLD"] = spec["world"]
-    args = [os.path.join(HERE, "run.sh"), expand(spec["script"], theme, base)] + (["--dark"] if theme == "dark" else [])
-    result = subprocess.run(args, env=env, capture_output=True, text=True)
+    script = expand(spec["script"], theme, base)
+    if sys.platform == "darwin":
+        # The Mac's Simulator (mac/mac.py); the app gets the shot's own settings and its world.
+        sys.path.insert(0, os.path.join(HERE, "mac"))
+        import mac
+        app_env = {k: v for k, v in env.items() if k.startswith(("MUX_", "CAPTURE_"))}
+        if spec["world"]:
+            app_env["MUX_WORLD"] = os.path.join(HERE, "worlds", spec["world"] + ".json")
+        out = mac.run(script, theme, app_env)
+        result = subprocess.CompletedProcess([], 0, out, "")
+    else:
+        args = [os.path.join(HERE, "run.sh"), script] + (["--dark"] if theme == "dark" else [])
+        result = subprocess.run(args, env=env, capture_output=True, text=True)
     saved = re.findall(r"screenshot (\S+) \((\d+x\d+) px\)", result.stdout + result.stderr)
     bad = [l for l in (result.stdout + result.stderr).splitlines() if "bad script" in l or "FATAL" in l or "MOCK world" in l]
     missing = sorted(set(re.findall(r"SF Symbol '([^']+)' has no substitute", result.stdout + result.stderr)))
@@ -90,7 +101,7 @@ wait 6
 holdid message-{id 9 2.5} 1
 wait 3
 shot listen-menu
-tap 60 416
+tapbutton Listen
 wait 6
 shot listen
 """, env={"MUX_NARRATION": os.path.join(ASSETS, "listen.mp3")})
@@ -101,6 +112,12 @@ shot simple-mode
 shot("advanced-mode", "dev", """
 wait 4
 shot advanced-mode
+""")
+shot("dashboard", "dev", """
+wait 4
+openurl vendetta://page/dashboard/overview
+wait 5
+shot dashboard
 """)
 
 # --- Family world ------------------------------------------------------------------
@@ -178,17 +195,21 @@ shot marks-video
 # --- Starting agents ---------------------------------------------------------------
 shot("new-agent", "dev", """
 wait 4
+tapid menu
+wait 2
 tapid new-agent
 wait 4
 shot new-agent
 """, env={"CAPTURE_NO_KEYBOARD": "1"})
 shot("new-manager", "dev", """
 wait 4
+tapid menu
+wait 2
 tapid new-agent
 wait 4
 tapid new-chat-kind
 wait 2
-tap 85 665
+tapbutton Manager
 wait 3
 shot new-manager
 """, env={"CAPTURE_NO_KEYBOARD": "1"})
@@ -200,26 +221,16 @@ openurl vendetta://people
 wait 4
 tapid people-add
 wait 2
-tap 209 123
-wait 4
-tapid person-display-name
-wait 1
 type Ani
 wait 1
 shot add-person
 """, env=SHARING)
 shot("share-project", "friends-share", """
 wait 4
-openurl vendetta://project/trail-maps
+openurl vendetta://project/trail-maps/sharing
 wait 4
-tapid project-actions
-wait 2
-tap 183 168
-wait 4
-tap 318 182
-wait 2
-tap 188 268
-wait 2
+tapid project-share-with
+wait 3
 shot share-project
 """, env=SHARING)
 
@@ -233,25 +244,19 @@ shot("marks-photo", "friends", """
 wait 4
 openurl vendetta://topic/t-routes
 wait 5
-tap 150 368
+tapid photo-b-sign
 wait 4
 tapid viewer-mark
 wait 4
 shot marks-photo-editor
-drag 150 300 330 360 1
+drag 105 328 396 388 1
 wait 3
 shot marks-photo-ios
 """, env=dict(SHARING, CAPTURE_NOTES="Is this the fork before the hut?"), themes=("dark",))
 shot("end-share", "friends", """
 wait 4
-openurl vendetta://project/trail-maps
-wait 4
-tapid project-actions
-wait 2
-tap 183 168
-wait 4
-tap 319 347
-wait 3
+openurl vendetta://project/trail-maps/sharing
+wait 5
 shot end-share
 """, env=SHARING)
 

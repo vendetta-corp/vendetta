@@ -274,7 +274,7 @@ struct SearchChoiceRow: View {
             case .chat(let topic):
                 let state = model.simple ? SimpleState.shown(model.shownState(topic)) : model.shownState(topic)
                 RowMark(
-                    state: state, symbol: topic.master ? "crown.fill" : nil, picture: topic.picture, dimmed: choice.exited, bare: true)
+                    state: state, symbol: topic.master ? "crown.fill" : nil, picture: topic.rowPicture, dimmed: choice.exited, bare: true)
                 VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                     HStack(spacing: 6) {
                         Text(choice.title).font(Quiet.Fonts.rowTitle).lineLimit(1)

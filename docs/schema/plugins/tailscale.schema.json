@@ -1,0 +1,54 @@
+{
+  "additionalProperties": false,
+  "description": "Serves your and each person's app, and this host's coordinator, on the tailnet.",
+  "properties": {
+    "admin": {
+      "default": null,
+      "description": "Your app's Tailscale Service name; empty serves it by port only. Unset, it\nis `vendetta-HOST`, HOST this machine's tailnet name, since a Service name\nis the whole tailnet's.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "coordinator": {
+      "default": null,
+      "description": "The Service name of this host's coordinator, served only while this is set\nand `coordinator.toml` exists; empty serves it by port only.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "curl": {
+      "default": "curl",
+      "description": "The command that checks a name answers.",
+      "type": "string"
+    },
+    "prefix": {
+      "default": null,
+      "description": "Each person's Service name is this followed by theirs; empty serves them by\nport only. Unset, it is `vendetta-HOST-` (`svc:vendetta-arch-ana`).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "public": {
+      "default": [],
+      "description": "The plugins whose public paths are served on the internet, with Funnel on\nport 8443.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "tailscale": {
+      "default": [
+        "tailscale"
+      ],
+      "description": "The command that runs `tailscale`; you are its operator\n(`sudo tailscale set --operator=$USER`, once), so no sudo.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "type": "object"
+}

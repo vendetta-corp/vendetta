@@ -37,13 +37,15 @@ fn slow_pass() -> Duration {
 const SANDBOX_DISK: Duration = Duration::from_secs(600);
 const CALL_TIME: Duration = Duration::from_secs(8);
 
-/// `[plugins.resources]`: nothing of its own yet.
-#[derive(Default, Deserialize)]
+/// The apps' Resources page: CPU, memory, disks, and network of every linked host.
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Settings {
     #[serde(rename = "enabled", default)]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command", default)]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
 }
 
@@ -359,6 +361,14 @@ fn publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "resources",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     #[test]
     fn a_worker_that_leaves_the_fleet_is_unreachable_since_then_and_off_says_so() {

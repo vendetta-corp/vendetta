@@ -1,4 +1,5 @@
-//! Chat pictures: an emoji or a small image kept in its own private file.
+//! Chat pictures: an emoji or a small image kept in its own private file, or
+//! the one the worker drew for the chat's conversation (`gen-`), read from it.
 use super::*;
 
 /// Chat pictures, one private file per image named by its SHA-256.
@@ -16,6 +17,16 @@ pub(super) const MAX_EMOJI_BYTES: usize = 32;
 pub(crate) enum Picture {
     Emoji(String),
     Image(vendetta_media::Image),
+}
+
+/// Whether `id` names a picture the worker drew: `gen-` and 64 hex digits.
+pub(crate) fn is_picture(id: &str) -> bool {
+    id.strip_prefix("gen-").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
 }
 
 /// An emoji for a chat's picture: trimmed, 1 to 32 bytes, without whitespace
@@ -134,10 +145,12 @@ impl State {
             Some(Picture::Emoji(emoji)) => Some(wire::Avatar {
                 emoji: Some(emoji),
                 image: None,
+                generated: None,
             }),
             Some(Picture::Image(image)) => Some(wire::Avatar {
                 emoji: None,
                 image: Some(store_avatar(&self.directory, image.bytes())?),
+                generated: None,
             }),
         };
         if avatar == previous {
@@ -177,6 +190,30 @@ impl State {
         self.persisted.topics.values().any(|topic| {
             !topic.deleted && topic.avatar.as_ref().and_then(|a| a.image.as_deref()) == Some(id)
         })
+    }
+
+    /// Sets each `history` entry's `avatar` as its chat would show it: the
+    /// owner's picture for its chat (`topic`), else the one drawn for its
+    /// conversation (`picture`).
+    pub(crate) fn history_avatars(&self, entries: &mut Value) {
+        for entry in entries.as_array_mut().into_iter().flatten() {
+            let own = entry["topic"]
+                .as_str()
+                .and_then(|topic| self.persisted.topics.get(topic))
+                .filter(|meta| !meta.deleted)
+                .and_then(|meta| meta.avatar.clone());
+            let avatar = own.or_else(|| {
+                let id = entry["picture"].as_str().filter(|id| is_picture(id))?;
+                Some(wire::Avatar {
+                    emoji: None,
+                    image: Some(id.to_owned()),
+                    generated: Some(true),
+                })
+            });
+            if let (Some(avatar), Some(object)) = (avatar, entry.as_object_mut()) {
+                object.insert("avatar".into(), json!(avatar));
+            }
+        }
     }
 
     /// A chat picture by its blob ID, from its file, while a chat shows it

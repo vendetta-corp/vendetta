@@ -6,6 +6,7 @@
 //! Each is an instance of its own (`docs/dev/instances.md`), with its own
 //! home and XDG folders, as on hosts of their own.
 
+mod app_delete;
 mod coordinator;
 mod credentials;
 mod dialogs;
