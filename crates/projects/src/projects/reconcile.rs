@@ -1066,6 +1066,8 @@ impl Reconciler {
         let teams = vendetta_agents::agents::teams::current();
         let at_rest = |agent: &Value| agent["state"] == "idle" && agent["question_pending"] != true;
         for (declared, agent, timeout, manager) in candidates {
+            // A delay of the file's, in a test's scaled time too.
+            let timeout = vendetta_protocol::scaled(Duration::from_secs(timeout));
             let key = (declared.folder.clone(), declared.id.clone());
             // Idle as `close_idle_agent` judges it, a stale Mod's last known state too.
             let quiet = vendetta_agents::agents::listed::listed_quiet(&agent);
@@ -1088,8 +1090,7 @@ impl Reconciler {
                 .and_then(vendetta_protocol::process_identity)
                 .and_then(|(_, _, _, start)| vendetta_protocol::process::started_ms(start))
                 .is_some_and(|started| {
-                    chrono::Utc::now().timestamp_millis() - started
-                        < Duration::from_secs(timeout).as_millis() as i64
+                    chrono::Utc::now().timestamp_millis() - started < timeout.as_millis() as i64
                 });
             let run = self.runs.entry(key.clone()).or_default();
             if !quiet || team_busy || young {
@@ -1128,10 +1129,10 @@ impl Reconciler {
                     continue;
                 }
             };
-            if now.duration_since(since) < Duration::from_secs(timeout)
+            if now.duration_since(since) < timeout
                 || !vendetta_agents::agents::listed::stale_long_enough(
                     &agent,
-                    Duration::from_secs(timeout).as_millis() as i64,
+                    timeout.as_millis() as i64,
                     chrono::Utc::now().timestamp_millis(),
                 )
             {

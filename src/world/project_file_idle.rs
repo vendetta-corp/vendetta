@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 const SOLO: &str = r#"
 [defaults]
-idle_timeout = "1s"
+idle_timeout = "6s"
 
 [agents.solo]
 provider = "fixture"
@@ -31,7 +31,7 @@ const TEAM: &str = r#"
 [agents.lead]
 provider = "fixture"
 manager = true
-idle_timeout = "1s"
+idle_timeout = "6s"
 brief = "LEAD BRIEF"
 
 [agents.member]
@@ -40,6 +40,11 @@ manager = "lead"
 idle_stop = false
 brief = "MEMBER BRIEF"
 "#;
+
+/// The files' idle timeout, six seconds, in the world's scaled time.
+fn timeout() -> std::time::Duration {
+    std::time::Duration::from_secs(6).mul_f64(TIME_SCALE)
+}
 
 /// The shop with `file` trusted, its agents declared as `ids` listed.
 fn trusted(file: &str, ids: &[&str]) -> (Shop, HashMap<String, Value>) {
@@ -94,7 +99,7 @@ fn an_idle_agent_its_file_lets_stop_stops_and_its_schedule_or_an_agent_starts_it
     assert_eq!(shop.starts().len(), count);
 
     // One its file keeps running stays past the timeout.
-    wait("past the timeout", || since.elapsed().as_secs() > 2);
+    wait("past the timeout", || since.elapsed() > timeout() * 2);
     assert_eq!(shop.declared("always").unwrap()["pid"], always["pid"]);
 
     // Its file schedule starts it again in its own conversation and prompts it.
@@ -165,7 +170,9 @@ fn a_manager_waits_while_its_team_works_and_stops_once_it_is_idle() {
     shop.world
         .status_of(pid(&lead), json!({"state": "idle", "detail": "Done"}));
     let since = std::time::Instant::now();
-    wait("past the lead's timeout", || since.elapsed().as_secs() > 2);
+    wait("past the lead's timeout", || {
+        since.elapsed() > timeout() * 2
+    });
     assert_eq!(shop.declared("lead").unwrap()["pid"], lead["pid"]);
     assert_eq!(shop.state("lead"), "running");
 
