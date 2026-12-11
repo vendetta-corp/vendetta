@@ -594,8 +594,9 @@ pub enum Command {
     Delete { agent: String },
     /// A live or exited conversation's model, context, cost, and limits.
     Info { agent: String },
-    /// What `create` takes: each provider's suggested models and efforts,
-    /// and what a manager's agents run with by default.
+    /// What `create` takes: each provider's suggested models, efforts, and
+    /// logins, what a manager's agents run with by default, and what
+    /// placement rules deny on each place (`denied`, in words).
     Options,
     /// The slash commands `send` can run in a live or exited conversation.
     Commands { agent: String },
@@ -1131,7 +1132,51 @@ fn run(client: &Client, command: Command) -> Result<Value> {
     };
     without_handles(&mut value);
     with_links(&mut value, replies.as_deref());
+    if method == LaunchOptions::METHOD {
+        with_denials(&mut value);
+    }
     Ok(value)
+}
+
+/// `options`' `placement` in words, one line each, under `denied`:
+/// "mac: claude may not run: Claude stays off the Mac".
+fn with_denials(value: &mut Value) {
+    let Some(places) = value["placement"].as_object() else {
+        return;
+    };
+    let source = |source: &Value| match source.as_str() {
+        Some("coordinator") => "coordinator",
+        _ => "own",
+    };
+    let mut lines = Vec::new();
+    for (place, harnesses) in places {
+        for (harness, verdict) in harnesses.as_object().into_iter().flatten() {
+            if let Some(reason) = verdict["reason"].as_str() {
+                lines.push(format!("{place}: {harness} may not run: {reason}"));
+            }
+            for login in verdict["logins"].as_array().into_iter().flatten() {
+                lines.push(format!(
+                    "{place}: {harness} may not start on {} from its {} source: {}",
+                    login["provider"].as_str().unwrap_or_default(),
+                    source(&login["source"]),
+                    login["reason"].as_str().unwrap_or_default()
+                ));
+            }
+            if let Some(login) = verdict["default_login"].as_object() {
+                lines.push(format!(
+                    "{place}: {harness} starts on {} from its {} source when none is named",
+                    login
+                        .get("provider")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                    source(login.get("source").unwrap_or(&Value::Null))
+                ));
+            }
+        }
+    }
+    if !lines.is_empty() {
+        value["denied"] = json!(lines);
+    }
 }
 
 /// Reference links, which agents write for the owner: each listed agent's
@@ -1649,6 +1694,27 @@ fn stdin() -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn options_say_each_denial_in_words() {
+        let mut options = serde_json::json!({"placement": {"mac": {
+            "claude": {"reason": "Claude stays off the Mac"},
+            "omp": {"logins": [{"provider": "claude", "source": "own", "reason": "shared"}],
+                    "default_login": {"provider": "claude", "source": "coordinator"}}
+        }}});
+        super::with_denials(&mut options);
+        assert_eq!(
+            options["denied"],
+            serde_json::json!([
+                "mac: claude may not run: Claude stays off the Mac",
+                "mac: omp may not start on claude from its own source: shared",
+                "mac: omp starts on claude from its coordinator source when none is named"
+            ])
+        );
+        let mut none = serde_json::json!({"providers": []});
+        super::with_denials(&mut none);
+        assert!(none.get("denied").is_none());
+    }
+
     use super::*;
 
     /// Every `agent` command names the method it prints, one the schema has,
