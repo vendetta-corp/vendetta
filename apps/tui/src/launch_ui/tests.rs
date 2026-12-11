@@ -1091,17 +1091,20 @@ fn the_login_row_offers_each_login_and_placement_grays_what_a_place_denies() {
     press(&mut dialog, KeyCode::Right);
     assert_eq!(dialog.model, "");
     // A denied login shows, grayed with its reason, and refuses the launch;
-    // the next is its own login. A model of another login goes back to default.
+    // the next is its own login. A suggested model of another login goes
+    // back to Default; a typed one stays.
     dialog.model = "openai-codex/gpt".into();
     dialog.field = at(&dialog, Input::Login);
     press(&mut dialog, KeyCode::Right);
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(text.contains("omp's own login"), "{text}");
     assert_eq!(dialog.model, "");
+    dialog.model = "my/typed".into();
     press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.model, "my/typed");
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(
-        text.contains("Claude · This worker · not here: own Claude stays home"),
+        text.contains("Claude · This worker can't be used here: own Claude stay"),
         "{text}"
     );
     press(&mut dialog, KeyCode::Enter);
@@ -1109,17 +1112,21 @@ fn the_login_row_offers_each_login_and_placement_grays_what_a_place_denies() {
     assert!(
         dialog
             .error
-            .contains("may not be used on mac: own Claude stays home"),
+            .contains("Claude · This worker can't be used here: own Claude stays home"),
         "{}",
         dialog.error
     );
-    // So does a denied harness.
+    // So does a denied harness, whose Login row has nothing allowed; changing
+    // harness takes its default login.
     dialog.field = at(&dialog, Input::Provider);
     press(&mut dialog, KeyCode::Right);
     assert_eq!(dialog.provider, "claude");
+    assert_eq!(dialog.login, None);
+    assert_eq!(dialog.model, "");
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(
-        text.contains("Claude · not here: Claude stays off the Mac"),
+        text.contains("Claude can't start here: Claude stays off the Mac")
+            && text.contains("Login  None allowed here"),
         "{text}"
     );
     press(&mut dialog, KeyCode::Enter);
@@ -1127,7 +1134,7 @@ fn the_login_row_offers_each_login_and_placement_grays_what_a_place_denies() {
     assert!(
         dialog
             .error
-            .contains("Claude may not run on mac: Claude stays off the Mac"),
+            .contains("Claude can't start here: Claude stays off the Mac"),
         "{}",
         dialog.error
     );
@@ -1150,4 +1157,30 @@ fn the_login_row_offers_each_login_and_placement_grays_what_a_place_denies() {
     dialog.seed_provider("opencode");
     assert!(!dialog.inputs().contains(&Input::Login));
     assert!(dialog.arguments().unwrap().get("login").is_none());
+}
+
+#[test]
+fn a_refused_start_says_the_servers_message_without_its_code() {
+    for (error, said) in [
+        (
+            "harness_denied: claude may not run on mac: Claude stays off the Mac",
+            "claude may not run on mac: Claude stays off the Mac".to_owned(),
+        ),
+        (
+            "login_denied: claude's own login may not be used on mac: kept home",
+            "claude's own login may not be used on mac: kept home".to_owned(),
+        ),
+        (
+            "Control request create_agent timed out",
+            "Control request create_agent timed out\nLaunch may have started. Inspect before trying again."
+                .to_owned(),
+        ),
+    ] {
+        let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
+        let (sender, receiver) = mpsc::channel();
+        dialog.set_pending_for_test(receiver);
+        sender.send(Err(error.to_owned())).unwrap();
+        assert!(dialog.outcome().unwrap().is_err());
+        assert_eq!(dialog.error, said);
+    }
 }

@@ -60,8 +60,11 @@ These rules are the owner's: change them only when asked, and add new ones here.
   refused place never reaches the confirmation. The Login row (after Provider) and
   placement denials come from `launch_options` per place (`placement_place`: the place
   picked, a sandbox project's `SANDBOX` / `WORKER/SANDBOX`, else `host`); denied choices
-  stay listed, grayed with the reason, and refuse at review; a place change moves a
-  now-denied harness or login to the allowed default.
+  stay listed, grayed ("Claude can't start here: …", "… can't be used here: …"; the row reads
+  "None allowed here" when nothing is), and refuse at review; a place change moves a
+  now-denied harness or login to the allowed default, a harness change takes its default
+  login, and a suggested model the login does not run goes back to Default (a typed one
+  stays). A refused start shows the worker's message without its code.
 - The Folder pre-filled from a selection in another checkout here of its record (a
   worktree an agent runs in) is the host place's `checkout`, the one the worker starts
   in: the main checkout, else the worktree seen last (owner, 2026-12-02), at the same

@@ -130,9 +130,37 @@ enum Input {
     Request,
 }
 
-/// A choice placement denies on the place, grayed, with its reason after it.
-fn denied_words(value: &str, reason: &str) -> String {
-    format!("{value} · not here: {reason}")
+/// A harness placement denies on the place, with its reason.
+fn harness_denied_words(harness: &str, reason: &str) -> String {
+    format!("{harness} can't start here: {reason}")
+}
+
+/// A login placement denies on the place, with its reason.
+fn login_denied_words(label: &str, reason: &str) -> String {
+    format!("{label} can't be used here: {reason}")
+}
+
+/// The codes a start's refusal begins with: the place's and placement's.
+const REFUSALS: [&str; 8] = [
+    "harness_denied",
+    "login_denied",
+    "login_unavailable",
+    refusals::UNKNOWN,
+    refusals::NO_CHECKOUT,
+    refusals::UNREACHABLE,
+    refusals::PLACE_UNKNOWN,
+    refusals::WORKER_UNREACHABLE,
+];
+
+/// A refused start's message without its code; none for other errors.
+fn refused(error: &str) -> Option<&str> {
+    REFUSALS.iter().find_map(|code| {
+        error
+            .strip_prefix(code)?
+            .strip_prefix(':')
+            .map(str::trim)
+            .filter(|said| !said.is_empty())
+    })
 }
 
 /// The provider's suggested model on `login` after `current`, or before it;
@@ -941,20 +969,15 @@ impl Dialog {
             "A manager starts in its project's Agents tab, not a terminal window"
         );
         if let Some(reason) = self.harness_denied() {
-            anyhow::bail!(
-                "{} may not run on {}: {reason}",
-                crate::harnesses::name(&self.provider),
-                self.placement_place()
-            );
+            anyhow::bail!(harness_denied_words(
+                &crate::harnesses::name(&self.provider),
+                &reason
+            ));
         }
         if let Some(login) = self.login()
             && let Some(reason) = &login.denied
         {
-            anyhow::bail!(
-                "{} may not be used on {}: {reason}",
-                login.label,
-                self.placement_place()
-            );
+            anyhow::bail!(login_denied_words(&login.label, reason));
         }
         // Elsewhere: by the project's id, in its checkout there or a clone.
         if let Some((record, choice)) = self.place() {
@@ -1118,9 +1141,14 @@ impl Dialog {
                 }
                 Ok(launched.receipt)
             }
+            // A refusal started nothing: its message, without its code.
             Err(error) => {
-                self.error =
-                    format!("{error}\nLaunch may have started. Inspect before trying again.");
+                self.error = match refused(&error) {
+                    Some(said) => said.to_owned(),
+                    None => {
+                        format!("{error}\nLaunch may have started. Inspect before trying again.")
+                    }
+                };
                 Err(error)
             }
         })
@@ -1377,17 +1405,24 @@ impl Dialog {
         let harness_denied = self.harness_denied();
         let provider_value = harness_denied.as_deref().map_or_else(
             || provider.clone(),
-            |reason| denied_words(&provider, reason),
+            |reason| harness_denied_words(&provider, reason),
         );
         let login_row = self.login_row();
         let login = self.login();
-        // A denied harness's reason is said once, on the Provider.
         let login_value = login
             .as_ref()
             .map_or_else(String::new, |login| match &login.denied {
-                Some(reason) if harness_denied.is_none() => denied_words(&login.label, reason),
-                _ => login.label.clone(),
+                Some(reason) => login_denied_words(&login.label, reason),
+                None => login.label.clone(),
             });
+        // With nothing allowed here, the row says so rather than naming one.
+        let none_allowed = !login_row.logins.is_empty()
+            && login_row.logins.iter().all(|login| login.denied.is_some());
+        let login_value = if none_allowed {
+            "None allowed here".to_owned()
+        } else {
+            login_value
+        };
         let editing = !self.confirming && !self.dispatched;
         let inputs = self.inputs();
         let focused = editing.then(|| self.field.min(inputs.len() - 1));
@@ -1415,11 +1450,12 @@ impl Dialog {
                 }
                 Input::Provider => dialog::Field::choice("Provider", &provider_value)
                     .muted(harness_denied.is_some()),
-                Input::Login if login_row.logins.len() == 1 => {
+                Input::Login if login_row.logins.len() == 1 && !none_allowed => {
                     dialog::Field::fixed("Login", &login_value)
                 }
-                Input::Login => dialog::Field::choice("Login", &login_value)
-                    .muted(login.as_ref().is_some_and(|login| login.denied.is_some())),
+                Input::Login => dialog::Field::choice("Login", &login_value).muted(
+                    none_allowed || login.as_ref().is_some_and(|login| login.denied.is_some()),
+                ),
                 Input::Project if self.window => dialog::Field::fixed("Project", &terminal_project),
                 Input::Project if self.shared.is_some() => {
                     dialog::Field::fixed("Project", &shared_project)
