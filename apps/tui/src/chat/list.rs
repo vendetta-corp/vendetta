@@ -309,12 +309,7 @@ pub(crate) fn chat_line(
             Style::default().fg(MUTED),
         ));
     }
-    let worker = topic
-        .worker
-        .as_ref()
-        .filter(|_| model.workers.len() > 1)
-        .map(|w| w.name.clone());
-    if let Some(worker) = worker {
+    if let Some(worker) = worker_tag(model, topic, icons) {
         spans.push(Span::styled(
             format!("  {worker}"),
             Style::default().fg(MUTED),
@@ -322,6 +317,28 @@ pub(crate) fn chat_line(
     }
     Line::from(spans)
 }
+
+/// A chat's worker at a glance, as the apps draw its icon: the built-in
+/// icon's glyph, the owner's emoji, or, where fonts lack the glyph, the
+/// worker's name cut short. None off a coordinator.
+pub(crate) fn worker_tag(model: &Model, topic: &Topic, icons: &IconSet) -> Option<String> {
+    let icon = model.worker_icon(topic)?;
+    Some(match icons.worker(&icon) {
+        Some(glyph) => glyph.to_owned(),
+        None => {
+            let name = topic.worker.as_ref().map_or("", |w| w.name.as_str());
+            let short: String = name.chars().take(WORKER_TAG).collect();
+            if short.chars().count() < name.chars().count() {
+                format!("{short}…")
+            } else {
+                short
+            }
+        }
+    })
+}
+
+/// The most of a worker's name its tag shows where fonts lack its icon.
+const WORKER_TAG: usize = 6;
 
 /// Where the owner is in the list.
 pub(crate) struct Cursor<'a> {

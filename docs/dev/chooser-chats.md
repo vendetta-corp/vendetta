@@ -11,7 +11,8 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - `apps/tui/src/chat/session.rs`: the link: pairing, the saved device, the endpoint,
   `hello`, inflating frames, pings, backoff, and the fleet's workers (`connect::Endpoints`).
 - `apps/tui/src/chat/model.rs`: the kit's `Chat` fed the link's frames; requests with
-  their ids, sends held until answered, and what changed for drawing.
+  their ids, sends held until answered, what changed for drawing, and the link's
+  `Endpoints` (`Incoming::Endpoint`), which say what is out of reach.
 - `apps/tui/src/chat/list.rs`: the chat list: the kit's tree, search, row hints, and lines.
 - `apps/tui/src/chat/mod.rs`: `ChatView`: focus, keys, dialogs, and the panels;
   `Outcome` hands the chooser New agent, its screens, and a terminal pane.
@@ -33,11 +34,20 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 
 - The chooser pairs once, as "Terminal on HOSTNAME", through the worker's
   `service_call {service: "app", method: "pair"}`, and keeps the token in
-  `tui-app.json` in the state directory, mode 0600. A linked worker's chooser talks to the
-  coordinator's app (`coordinator_status.app_url`), others to the local one. A first
-  pairing, made with this worker, moves to the coordinator's app once paired; its refusals
-  there are tried again for a minute, while the coordinator adopts the device. With the
-  app plugin off, Chats says so and sends nothing.
+  `tui-app.json` in the state directory, mode 0600. It connects to the app it paired with,
+  this worker's, and never moves to the coordinator's (owner, 2026-12-11). Each `snapshot`
+  and `welcome` hands `self_worker` to the kit's `Endpoints::serving`: on a worker, other
+  workers' chats are listed and read, read-only (`Model::unreachable`, the kit's
+  `worker_unreachable` and `unreachable_note`): the note in the composer's place, no card
+  buttons, Ctrl+X, queue, or own-message actions, and the menu's kit keep-list with no
+  plugin items. A coordinator's pairing falls back to a worker while it is down and returns
+  once a retry answers, reading the whole state again. With the app plugin off, Chats says
+  so and sends nothing.
+- A chat's worker shows by its icon (the kit's `worker_icon` over the `workers` list's
+  `os` and `icon`) after its row's marks and before its name in the header: the built-in
+  icon's Nerd Font glyph (`IconSet::worker`), an emoji as it is, else the name cut to 6.
+  The chooser has no Settings → Workers: its Settings tab lists the worker's control-socket
+  pages, while `workers set_icon` is an app-transport request.
 - A send shows at once and goes again once after a dropped link; one still unanswered
   then fails. Only stop and interrupt are asked again; other requests settle as
   uncertain. A send to a starting agent goes to its queue.

@@ -68,15 +68,11 @@ pub(crate) enum Credentials {
     Pair { code: String, device_name: String },
 }
 
-/// How long a coordinator may refuse a device just paired with this worker,
-/// before it has adopted it.
-const ADOPTING: Duration = Duration::from_secs(60);
-
 /// Where and as whom the link connects.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Settings {
-    /// The endpoint it connects to first: the coordinator's app when this
-    /// worker is linked to one, else this worker's.
+    /// The endpoint it paired with, this worker's app; it never leaves a
+    /// worker's, and falls back from a coordinator's only while it is down.
     pub url: String,
     /// This worker's own app endpoint, a fallback beside the fleet's workers.
     pub local: Option<String>,
@@ -85,8 +81,8 @@ pub(crate) struct Settings {
     pub credentials: Credentials,
     /// The device file to keep the pairing in; tests keep none.
     pub keep: bool,
-    /// The coordinator's app, where a pairing made here moves once paired.
-    pub fleet: Option<String>,
+    /// When a coordinator pairing falls back to a worker and tries again.
+    pub timers: Timers,
 }
 
 /// What the chat view starts from, as the worker's control socket says it.
@@ -135,7 +131,7 @@ pub(crate) fn plan() -> Plan {
             own_worker: None,
             credentials: Credentials::Token(token),
             keep: false,
-            fleet: None,
+            timers: Timers::default(),
         });
     }
     match plan_with_worker(load_device()) {
@@ -164,7 +160,7 @@ fn plan_with(control: Result<vendetta_protocol::Client>, saved: Option<Device>) 
                 own_worker: None,
                 credentials: Credentials::Token(saved.token),
                 keep: true,
-                fleet: None,
+                timers: Timers::default(),
             }));
         }
         Err(error) => {
@@ -176,11 +172,6 @@ fn plan_with(control: Result<vendetta_protocol::Client>, saved: Option<Device>) 
     let status = control
         .call("coordinator_status", json!({}))
         .unwrap_or(Value::Null);
-    let linked = status["state"] == "linked";
-    let fleet = linked
-        .then(|| status["app_url"].as_str().map(str::to_owned))
-        .flatten()
-        .filter(|url| !url.is_empty());
     let own_worker = status["worker_id"].as_str().map(str::to_owned);
     if let Some(saved) = saved {
         // The app's address now, should its listen address have moved since pairing.
@@ -193,12 +184,12 @@ fn plan_with(control: Result<vendetta_protocol::Client>, saved: Option<Device>) 
             .and_then(|endpoint| local_url(&endpoint))
             .unwrap_or(saved.url);
         return Ok(Plan::Ready(Settings {
-            url: fleet.unwrap_or_else(|| local.clone()),
+            url: local.clone(),
             local: Some(local),
             own_worker,
             credentials: Credentials::Token(saved.token),
             keep: true,
-            fleet: None,
+            timers: Timers::default(),
         }));
     }
     let paired = control.call(
@@ -222,8 +213,7 @@ fn plan_with(control: Result<vendetta_protocol::Client>, saved: Option<Device>) 
         .as_str()
         .filter(|url| !url.is_empty())
         .context("The app plugin gave no endpoint")?;
-    // The pairing is this worker's: the first link goes there, and later ones
-    // to the coordinator, which knows the device by then.
+    // The pairing is this worker's, and so is every link after it.
     Ok(Plan::Ready(Settings {
         url: url.to_owned(),
         local: Some(url.to_owned()),
@@ -233,7 +223,7 @@ fn plan_with(control: Result<vendetta_protocol::Client>, saved: Option<Device>) 
             device_name: device_name(),
         },
         keep: true,
-        fleet,
+        timers: Timers::default(),
     }))
 }
 
@@ -257,16 +247,23 @@ pub(crate) enum Incoming {
     Link(Link),
     /// A frame the server sent, parsed.
     Frame(Value),
-    /// The endpoint serving now: a worker directly, or none for the paired
-    /// server; with the fleet's workers as the last frame named them.
-    Endpoint {
-        direct: Option<Worker>,
-        workers: Vec<Worker>,
-    },
+    /// The kit's endpoints as they stand: which serves now, the paired
+    /// worker, and the fleet's workers, for what is out of reach.
+    Endpoint(Reach),
     /// The device was paired: its token is kept, or `error` says why not.
     Paired {
         error: Option<String>,
     },
+}
+
+/// The link's [`Endpoints`], as the view asks them what is out of reach.
+#[derive(Clone, Debug)]
+pub(crate) struct Reach(pub Endpoints);
+
+impl PartialEq for Reach {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.save() == other.0.save() && self.0.direct() == other.0.direct()
+    }
 }
 
 /// Where a `hello` resumes, kept by the model as it applies frames.
@@ -473,7 +470,7 @@ enum Ended {
 struct Connection {
     settings: Settings,
     credentials: Credentials,
-    endpoints: Option<Endpoints>,
+    endpoints: Endpoints,
     commands: mpsc::Receiver<Command>,
     reporter: Reporter,
     resume: Arc<Mutex<Resume>>,
@@ -481,12 +478,8 @@ struct Connection {
     url: Arc<Mutex<String>>,
     backoff: Backoff,
     fresh: bool,
-    workers: Vec<Worker>,
     /// A connection trying the coordinator while a worker serves: its outcome.
     trial: Option<mpsc::Receiver<bool>>,
-    /// Until when a refusal is the coordinator not knowing a device just
-    /// paired with this worker yet, and is tried again.
-    adopting: Option<Instant>,
 }
 
 impl Connection {
@@ -496,9 +489,7 @@ impl Connection {
         reporter: Reporter,
         resume: Arc<Mutex<Resume>>,
     ) -> Self {
-        // A pairing connects where it paired; the fleet's endpoints wait for a token.
-        let endpoints = matches!(settings.credentials, Credentials::Token(_))
-            .then(|| Endpoints::new(&settings.url, Timers::default()));
+        let endpoints = Endpoints::new(&settings.url, settings.timers);
         Self {
             credentials: settings.credentials.clone(),
             settings,
@@ -509,9 +500,7 @@ impl Connection {
             url: Arc::default(),
             backoff: Backoff::default(),
             fresh: false,
-            workers: Vec::new(),
             trial: None,
-            adopting: None,
         }
     }
 
@@ -531,15 +520,11 @@ impl Connection {
             match ended {
                 Ended::Stopped => return,
                 Ended::Replaced => continue,
-                Ended::Dropped => {
-                    if let Some(endpoints) = &mut self.endpoints {
-                        endpoints.failed(now_ms());
-                    }
-                }
+                Ended::Dropped => self.endpoints.failed(now_ms()),
             }
             let mut delay = self.backoff.next(jitter());
             // A coordinator pairing tries again soon enough to move to a worker on time.
-            if self.endpoints.as_ref().is_some_and(Endpoints::has_workers) {
+            if self.endpoints.has_workers() {
                 delay = delay.min(2.0);
             }
             if !self.reporter.report(Incoming::Link(Link::Waiting(delay))) {
@@ -569,18 +554,14 @@ impl Connection {
     }
 
     fn target(&mut self) -> String {
-        let Some(endpoints) = &mut self.endpoints else {
-            return self.settings.url.clone();
-        };
-        let target = endpoints.target(now_ms());
+        let target = self.endpoints.target(now_ms());
         // Another endpoint holds other state: it is read whole.
         if target.fresh {
             self.fresh = true;
         }
-        let _ = self.reporter.report(Incoming::Endpoint {
-            direct: target.worker,
-            workers: self.workers.clone(),
-        });
+        let _ = self
+            .reporter
+            .report(Incoming::Endpoint(Reach(self.endpoints.clone())));
         target.url
     }
 
@@ -650,9 +631,8 @@ impl Connection {
                 && let Some(code) = frame["code"].as_str()
                 && ["unauthorized", "pairing", "busy"].contains(&code)
             {
-                // A busy server is temporary; a refused device is not, but for
-                // one the coordinator has yet to hear of from this worker.
-                if code == "busy" || self.adopting.is_some_and(|until| Instant::now() < until) {
+                // A busy server is temporary; a refused device is not.
+                if code == "busy" {
                     return Ended::Dropped;
                 }
                 let message = frame["message"].as_str().unwrap_or("Refused").to_owned();
@@ -677,18 +657,9 @@ impl Connection {
                     .then(|| save_device(&device).err().map(|e| format!("{e:#}")))
                     .flatten();
                 let _ = self.reporter.report(Incoming::Paired { error });
-                // Paired with this worker: its chats alone take input here, so
-                // the link moves to the coordinator's app, which adopts the device.
-                if let Some(fleet) = self.settings.fleet.take() {
-                    self.settings.url = fleet;
-                    self.endpoints = Some(Endpoints::new(&self.settings.url, Timers::default()));
-                    self.adopting = Some(Instant::now() + ADOPTING);
-                    self.fresh = true;
-                    return Ended::Replaced;
-                }
             }
             if matches!(kind.as_str(), "snapshot" | "welcome" | "workers") {
-                self.workers_named(&frame, !authenticated && kind != "workers");
+                self.workers_named(&frame, &kind, !authenticated && kind != "workers");
             }
             if !authenticated && matches!(kind.as_str(), "snapshot" | "welcome") {
                 authenticated = true;
@@ -713,26 +684,25 @@ impl Connection {
         }
     }
 
-    fn workers_named(&mut self, frame: &Value, answered: bool) {
-        let Some(endpoints) = &mut self.endpoints else {
-            return;
-        };
+    /// What a `snapshot`, `welcome`, or `workers` frame says of the fleet:
+    /// its workers, and, but for `workers`, the endpoint's `self_worker`.
+    fn workers_named(&mut self, frame: &Value, kind: &str, answered: bool) {
         let workers = workers_of(
             frame,
             self.settings.own_worker.as_deref(),
             self.settings.local.as_deref(),
         );
-        if !workers.is_empty() {
-            self.workers = workers.clone();
+        let endpoints = &mut self.endpoints;
+        if kind != "workers" {
+            endpoints.serving(frame["self_worker"].as_str());
         }
         endpoints.workers(workers);
         if answered {
             endpoints.answered(now_ms());
         }
-        let _ = self.reporter.report(Incoming::Endpoint {
-            direct: endpoints.direct(),
-            workers: self.workers.clone(),
-        });
+        let _ = self
+            .reporter
+            .report(Incoming::Endpoint(Reach(endpoints.clone())));
     }
 
     /// While a worker serves: once due, a trial connection to the
@@ -742,9 +712,7 @@ impl Connection {
             match trial.try_recv() {
                 Ok(true) => {
                     self.trial = None;
-                    if let Some(endpoints) = &mut self.endpoints {
-                        endpoints.coordinator_answered();
-                    }
+                    self.endpoints.coordinator_answered();
                     return true;
                 }
                 Ok(false) | Err(mpsc::TryRecvError::Disconnected) => self.trial = None,
@@ -754,11 +722,7 @@ impl Connection {
         let Credentials::Token(token) = &self.credentials else {
             return false;
         };
-        let Some(url) = self
-            .endpoints
-            .as_mut()
-            .and_then(|endpoints| endpoints.retry_due(now_ms()))
-        else {
+        let Some(url) = self.endpoints.retry_due(now_ms()) else {
             return false;
         };
         let (sender, receiver) = mpsc::channel();
@@ -851,7 +815,7 @@ mod tests {
     }
 
     #[test]
-    fn a_linked_worker_pairs_here_first_and_moves_to_the_coordinators_app() {
+    fn a_linked_worker_pairs_here_and_stays_here() {
         let (plan, _) = plan_through(
             |worker| {
                 worker
@@ -870,8 +834,28 @@ mod tests {
             panic!("{plan:?}")
         };
         assert_eq!(settings.url, "ws://127.0.0.1:9/v1");
-        assert_eq!(settings.fleet.as_deref(), Some("wss://hub/v1"));
         assert_eq!(settings.own_worker.as_deref(), Some("w1"));
+        // Paired already, it still connects here, never to the coordinator's app.
+        let saved = Device {
+            token: "kept".into(),
+            device: "d".into(),
+            url: "ws://127.0.0.1:9/v1".into(),
+        };
+        let (plan, _) = plan_through(
+            |worker| {
+                worker
+                    .reply(
+                        "coordinator_status",
+                        json!({"state": "linked", "app_url": "wss://hub/v1", "worker_id": "w1"}),
+                    )
+                    .reply("service_call", json!({"listen": "127.0.0.1:2"}));
+            },
+            Some(saved),
+        );
+        let Plan::Ready(settings) = plan else {
+            panic!("{plan:?}")
+        };
+        assert_eq!(settings.url, "ws://127.0.0.1:2/v1");
     }
 
     #[test]

@@ -144,6 +144,17 @@ pub fn nerd_fonts() -> Vec<(u32, u32)> {
         .unwrap_or_default()
 }
 
+/// The built-in worker icons' Nerd Font glyphs (docs/app-protocol.md, "Workers").
+const WORKER_GLYPHS: [(&str, &str); 7] = [
+    ("linux", "\u{f17c}"),        // nf-fa-linux
+    ("apple", "\u{f179}"),        // nf-fa-apple
+    ("desktop", "\u{f108}"),      // nf-fa-desktop
+    ("laptop", "\u{f109}"),       // nf-fa-laptop
+    ("server", "\u{f233}"),       // nf-fa-server
+    ("raspberry-pi", "\u{f315}"), // nf-linux-raspberry_pi
+    ("cloud", "\u{f0c2}"),        // nf-fa-cloud
+];
+
 /// The colour of the generic agent icon.
 const AGENT_COLOR: Rgb = Rgb(127, 132, 156);
 
@@ -238,6 +249,21 @@ impl IconSet {
         (label, Rgb::parse(&icon.color).unwrap_or(AGENT_COLOR))
     }
 
+    /// A worker's icon as the kit names it (`worker_icon`): a built-in one's
+    /// Nerd Font glyph where fonts have it, an emoji as it is; `None` for a
+    /// built-in one the fonts lack, which the client words instead.
+    pub fn worker<'a>(&self, icon: &'a str) -> Option<&'a str> {
+        let Some((_, glyph)) = WORKER_GLYPHS.iter().find(|(name, _)| *name == icon) else {
+            return Some(icon).filter(|icon| !icon.is_empty());
+        };
+        let nerd = match self.mode {
+            Icons::Nerd => true,
+            Icons::Text => false,
+            Icons::Auto => self.coverage.covers(glyph),
+        };
+        nerd.then_some(*glyph)
+    }
+
     pub fn state(&self, state: State) -> &'static str {
         self.get(match state {
             State::Running => Icon::Running,
@@ -292,6 +318,18 @@ mod tests {
         assert_eq!(icons.get(Icon::Collapsed), "▸");
         assert!(nerd_font_coverage("").0.is_empty());
         assert!(nerd_font_coverage("malformed output").0.is_empty());
+    }
+
+    #[test]
+    fn a_worker_icon_is_its_glyph_where_fonts_have_it_and_an_emoji_as_it_is() {
+        let icons = IconSet::resolve(Icons::Auto, nerd_font_coverage("Sym Nerd Font\tf179\n"));
+        assert_eq!(icons.worker("apple"), Some("\u{f179}"));
+        assert_eq!(icons.worker("linux"), None);
+        assert_eq!(icons.worker("🦊"), Some("🦊"));
+        assert_eq!(icons.worker(""), None);
+        let text = IconSet::resolve(Icons::Text, Coverage::default());
+        assert_eq!(text.worker("apple"), None);
+        assert_eq!(text.worker("🦊"), Some("🦊"));
     }
 
     #[test]

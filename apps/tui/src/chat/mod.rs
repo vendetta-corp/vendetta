@@ -1232,7 +1232,13 @@ impl ChatView {
                 }
             }
             ChatAction::Queue => {
-                if let Some(topic) = open {
+                let read_only = open
+                    .as_deref()
+                    .and_then(|topic| self.model.topic(topic))
+                    .and_then(|topic| self.model.unreachable(topic));
+                if let Some(note) = read_only {
+                    self.model.toast = Some((note, true));
+                } else if let Some(topic) = open {
                     self.dialog = Some(Dialog::Queue(queue::QueueDialog::new(&topic)));
                 }
             }
@@ -1702,6 +1708,10 @@ impl ChatView {
         };
         if chat.shared.is_some() {
             self.model.toast = Some(("Stopping it stays with its sharer.".into(), true));
+            return;
+        }
+        if let Some(note) = self.model.unreachable(chat) {
+            self.model.toast = Some((note, true));
             return;
         }
         if chat.state == AgentState::Running && chat.stopping_ms.is_none() {
@@ -2311,8 +2321,7 @@ impl ChatView {
         let link = match (&self.start, &self.model.link) {
             (Start::Live(_), Link::Online) => self
                 .model
-                .direct
-                .as_ref()
+                .direct()
                 .map(|w| (format!("Direct to {}", w.name), YELLOW)),
             (Start::Live(_), Link::Connecting) => Some(("Connecting…".into(), YELLOW)),
             (Start::Live(_), Link::Waiting(seconds)) => Some((
@@ -2471,12 +2480,22 @@ impl ChatView {
         if topic.start.is_some() || topic.history.is_some() {
             return None;
         }
-        if self.model.unreachable(topic).is_some() {
+        if let Some(note) = self.model.unreachable(topic) {
+            // On a worker it pairs with, another's chat is read-only, not down.
+            if self.model.direct().is_none()
+                && self
+                    .model
+                    .endpoints
+                    .as_ref()
+                    .is_some_and(|e| e.paired_worker().is_some())
+            {
+                return Some(("No messages yet".into(), note));
+            }
             let name = topic
                 .worker
                 .as_ref()
                 .map_or("Its worker", |w| w.name.as_str());
-            let why = if self.model.direct.is_some() {
+            let why = if self.model.direct().is_some() {
                 "Its messages show once the coordinator is back."
             } else {
                 "Its messages show once it links again."
@@ -2658,7 +2677,19 @@ impl ChatView {
             .as_ref()
             .and_then(|id| self.model.chat.state.groups.get(id))
             .map(|group| group.name.as_str());
-        let place: Vec<&str> = [project, topic.worker.as_ref().map(|w| w.name.as_str())]
+        // The worker by its icon and name; a tag standing in for the icon is its name.
+        let worker = topic.worker.as_ref().map(|w| {
+            match self
+                .model
+                .worker_icon(topic)
+                .as_deref()
+                .and_then(|i| icons.worker(i))
+            {
+                Some(glyph) => format!("{glyph} {}", w.name),
+                None => w.name.clone(),
+            }
+        });
+        let place: Vec<&str> = [project, worker.as_deref()]
             .into_iter()
             .flatten()
             .filter(|part| !part.is_empty())
@@ -2717,6 +2748,7 @@ impl ChatView {
                 .shared
                 .as_ref()
                 .map(|s| s.state == vendetta_app_wire::PeerState::Linked);
+            view.read_only = self.model.unreachable(topic).is_some();
             view.turn_started_ms = topic.turn_started_ms;
             view.seen_running_ms = (topic.state == AgentState::Running)
                 .then(|| *self.running_seen.entry(topic.id.clone()).or_insert(now));
