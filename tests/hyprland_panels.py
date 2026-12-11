@@ -231,10 +231,6 @@ command = ["python3", {json.dumps(str(root / 'dictation.py'))}, {json.dumps(str(
 
 
 def smoke(owned, binary):
-    # Without a lit monitor Hyprland sends no frame callbacks, so GTK shows its
-    # first frame and never another.
-    assert any(monitor['dpmsStatus'] for monitor in hyprctl('monitors')), \
-        'Every monitor is asleep, so the HUD cannot redraw; wake one and run this again'
     before = set(layers(HUD))
     hud_cli = binary.with_name('vendetta-hud')
     run = lambda *arguments: subprocess.run([str(hud_cli), *arguments], env=owned.env, check=True)
@@ -454,8 +450,6 @@ def pss(pid):
 
 def memory(owned, binary, minutes, renderers):
     """The HUD's PSS per GSK renderer, a minute after it settles and after `minutes`."""
-    assert any(monitor['dpmsStatus'] for monitor in hyprctl('monitors')), \
-        'Every monitor is asleep, so the HUD cannot redraw; wake one and run this again'
     owned.agent('first')
     owned.agent('second')
     for renderer in renderers:
@@ -489,6 +483,11 @@ def main():
     args = parser.parse_args()
     binary = args.binary.resolve()
     assert binary.with_name('vendetta-hud').exists(), 'Build vendetta-hud first'
+    # Without a lit monitor Hyprland sends no frame callbacks, so GTK shows its
+    # first frame and never another: an unattended run cannot check the HUD.
+    if not any(monitor['dpmsStatus'] for monitor in hyprctl('monitors')):
+        print('SKIP every monitor is asleep, so the HUD cannot redraw; it runs with a monitor on')
+        return 77
     with tempfile.TemporaryDirectory(prefix='vendetta-panels-') as directory, \
             tempfile.TemporaryDirectory(prefix='mxp-', dir='/tmp') as runtime:
         owned = Owned(Path(directory), Path(runtime))
