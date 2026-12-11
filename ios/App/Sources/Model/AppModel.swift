@@ -2682,6 +2682,8 @@ final class AppModel {
     func queue(
         _ action: String, topic: String, id: String? = nil, text: String? = nil, index: Int? = nil, mentions: JSON = []
     ) async -> Bool {
+        // A read-only chat's queue is shown, never changed: its worker would refuse it.
+        guard !refusedUnreachable(topic) else { return false }
         var frame: [String: JSON] = ["type": "queue", "action": .string(action), "topic": .string(topic)]
         if let id { frame["id"] = .string(id) }
         if let text { frame["text"] = .string(text) }

@@ -2723,6 +2723,10 @@ extension AppModelTests {
         let message = Message(id: "m-ask", topic: "t-running", from: .agent, ts: 1, kind: .text, text: "Which?")
         model.press(Choice(text: "Yes", data: "y"), on: message)
         XCTAssertEqual(model.toast?.isError, true, "an answer in a read-only chat is refused here")
+        model.toast = nil
+        let cleared = await model.queue("clear", topic: "t-running")
+        XCTAssertFalse(cleared, "its queue is shown, never changed")
+        XCTAssertEqual(model.toast?.text, "vm can't be reached from here, so this chat is read-only.")
 
         // Desk goes down: the app waits for it, never moving to another worker.
         MockFleet.setDown(true)

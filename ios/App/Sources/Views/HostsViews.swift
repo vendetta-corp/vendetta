@@ -612,7 +612,8 @@ struct WorkerIconSheet: View {
 
     /// A row picking `icon`; nil, the default.
     private func choice(_ icon: String?, title: String, glyph: String) -> some View {
-        let current = worker.icon == icon || (icon == nil && worker.icon == nil)
+        // With no pick of its own, its OS's icon is the one it shows.
+        let current = icon.map { $0 == (worker.icon ?? fallback) } ?? false
         return Button {
             save(icon)
         } label: {
