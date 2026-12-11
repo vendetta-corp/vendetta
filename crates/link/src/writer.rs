@@ -167,8 +167,15 @@ mod tests {
             started.elapsed() < Duration::from_secs(10),
             "a send blocked"
         );
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(writer.stalled(Duration::from_millis(100), Duration::from_secs(60)));
+        // The blocked write reads stalled once it has taken longer than asked.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !writer.stalled(Duration::from_millis(100), Duration::from_secs(60)) {
+            assert!(
+                Instant::now() < deadline,
+                "a blocked write never read stalled"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert!(writer.stalled(Duration::from_secs(60), Duration::from_millis(100)));
         writer.heard();
         assert!(!writer.stalled(Duration::from_secs(60), Duration::from_millis(100)));

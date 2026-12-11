@@ -547,13 +547,15 @@ mod tests {
     fn timeouts_are_uncertain() {
         let (_directory, path, server) = serve(|reader, _writer| {
             request(reader);
-            std::thread::sleep(Duration::from_millis(300));
+            // Never answered: held open until the client hangs up.
+            let _ = read_frame(reader);
         });
         let client = Client::connect(&path, "test").unwrap();
         let error = client
             .call_timeout("create_agent", json!({}), Duration::from_millis(50))
             .unwrap_err();
         assert!(uncertain(&error));
+        drop(client);
         server.join().unwrap();
     }
 }
