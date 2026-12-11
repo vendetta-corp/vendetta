@@ -1005,6 +1005,10 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: Self.markSendsKey)
         mediaGrants = [:]
         takeHome(.null)
+        takeWorkers(.null)
+        knownWorkerNames = [:]
+        workerLinks = [:]
+        pairedWorker = nil
         Posters.clear()
         videoCache.clear()
         subtitles.clear()
@@ -1105,11 +1109,16 @@ final class AppModel {
         return (try? JSONDecoder().decode([WireWorkerAddress].self, from: data)) ?? []
     }
 
-    /// A snapshot's, welcome's, or `workers` event's list; an empty one keeps the workers known.
+    /// A snapshot's, welcome's, or `workers` event's list; none or an empty one is no fleet.
     private func takeWorkers(_ value: JSON) {
-        guard let listed = try? value.decode([WireWorkerAddress].self), !listed.isEmpty, listed != workers else { return }
+        let listed = (try? value.decode([WireWorkerAddress].self)) ?? []
+        guard listed != workers else { return }
         workers = listed
-        UserDefaults.standard.set(try? JSONEncoder().encode(listed), forKey: Self.workersKey)
+        if listed.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.workersKey)
+        } else {
+            UserDefaults.standard.set(try? JSONEncoder().encode(listed), forKey: Self.workersKey)
+        }
     }
 
     /// Gives a worker the owner's icon, a built-in one or one emoji, or its default with nil.
@@ -1357,7 +1366,7 @@ final class AppModel {
             takeHome(latest["type"] == "snapshot" ? latest["home"] : latest["pins"])
         }
         if let latest = events.last(where: { ["snapshot", "welcome", "workers"].contains($0["type"].string ?? "") }) {
-            // An empty list keeps the workers known, as the session's endpoints do.
+            // An empty list keeps the links and names known, as the session's endpoints do.
             let listed = Session.workers(latest["workers"])
             let links = Dictionary(listed.map { ($0.id, $0.linked) }, uniquingKeysWith: { a, _ in a })
             if !links.isEmpty, links != workerLinks { workerLinks = links }
@@ -1367,6 +1376,8 @@ final class AppModel {
         // The session told the endpoints first: a server naming `self_worker` is a worker's pairing.
         if events.contains(where: { ["snapshot", "welcome"].contains($0["type"].string ?? "") }) {
             let paired = endpoints?.pairedWorker()
+            // A worker that names no `self_worker` any more left its coordinator: its fleet goes.
+            if pairedWorker != nil, paired == nil { takeWorkers(.null) }
             if paired != pairedWorker { pairedWorker = paired }
         }
         // A snapshot, a resumed connection's welcome, and a features event each

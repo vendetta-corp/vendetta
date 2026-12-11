@@ -16,6 +16,9 @@
 //   /fleet?paired      the paired server is worker desk itself (`self_worker`): its list has no endpoints,
 //                      and vm's chats are read-only there
 //   /fleet?icon-refuse=REASON  `workers set_icon` is refused (admin_only, coordinator_unreachable)
+//   /fleet?empty       a `workers` event lists none
+//   /fleet?left        worker desk left its coordinator: no fleet, every socket closed, so the next snapshot
+//                      names no `self_worker` and no workers
 //   /fleet             how many sockets each endpoint has open
 // A worker names every chat's worker, its own and another's, as a worker with a coordinator does.
 import { emit } from "./engine";
@@ -138,6 +141,12 @@ export function fleetRequest(url: URL, sockets: Set<Socket>): Response | undefin
   if (has("early")) fleet.early = true;
   if (has("paired")) fleet.paired = true;
   if (has("icon-refuse")) fleet.iconRefuse = url.searchParams.get("icon-refuse") ?? "";
+  if (has("empty")) emit({ type: "workers", workers: [] });
+  if (has("left")) {
+    fleet.on = false;
+    fleet.paired = false;
+    for (const ws of [...sockets]) ws.close();
+  }
   const vm = url.searchParams.get("vm");
   if (vm && vm !== fleet.vm) {
     fleet.vm = vm;

@@ -876,8 +876,13 @@ fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value)
                 workers: coordinator.registry.list(),
             })?);
         }
-        // The owner's, whom the asking worker checked.
+        // The owner's, whom the asking worker checked; a host another worker made runs agents
+        // the owner did not vouch for, and sets none.
         "worker_set_icon" => {
+            ensure!(
+                !coordinator.registry.provisioned(id),
+                "admin_only: worker {id} runs on a host another worker made, and sets no icons"
+            );
             let set: WorkerSetIcon = serde_json::from_value(params)?;
             coordinator.registry.set_icon(&set.id, set.icon)?;
             return Ok(json!({}));

@@ -457,6 +457,7 @@ pub(super) fn refusal(code: wire::ErrorCode, message: &str) -> Value {
             code,
             request: None,
             id: None,
+            reason: None,
             message: message.to_owned(),
         },
     )

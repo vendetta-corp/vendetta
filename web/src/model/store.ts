@@ -1041,6 +1041,8 @@ export class AppStore {
           this.carryFrom = this.carryTopics();
           this.carryUntil = 0;
         }
+        // A worker that names no `self_worker` any more left its coordinator: its fleet goes.
+        if (this.pairedWorker && !paired) this.takeWorkers([]);
         this.direct = direct;
         this.coordinator = coordinator;
         this.pairedWorker = paired;
@@ -1048,11 +1050,7 @@ export class AppStore {
       },
       // A worker linked or dropped off: its chats' rows and screens read it.
       onWorkers: (workers) => {
-        // An empty list keeps the workers known, as the endpoints do.
-        if (!workers.length || JSON.stringify(workers) === JSON.stringify(this.workerList)) return;
-        this.workerList = workers;
-        writeLocal("workerList", workers);
-        this.changed();
+        if (this.takeWorkers(workers)) this.changed();
       },
       credentials: creds,
       resume: () => ({ epoch: this.state.epoch, seq: this.state.seq }),
@@ -1111,6 +1109,14 @@ export class AppStore {
     else this.session.nudge();
   }
 
+  /** A snapshot's, welcome's, or `workers` event's list; an empty one is no fleet. True if it changed. */
+  private takeWorkers(workers: readonly WorkerAddress[]): boolean {
+    if (JSON.stringify(workers) === JSON.stringify(this.workerList)) return false;
+    this.workerList = workers;
+    writeLocal("workerList", workers.length ? workers : null);
+    return true;
+  }
+
   /** What modules outside the store keep of this pairing, forgotten as it ends. */
   private unpairHooks: (() => void)[] = [];
   onUnpair(forget: () => void) {
@@ -1167,6 +1173,9 @@ export class AppStore {
     writeLocal("foldedTeams", null);
     this.visits = {};
     writeLocal("visits", null);
+    this.takeWorkers([]);
+    this.pairedWorker = undefined;
+    writeLocal("endpoints", null);
     this.server = undefined;
     this.hasCredentials = false;
     this.link = { kind: "idle" };

@@ -141,8 +141,11 @@ enum MockFleet {
     }
 
     /// The workers list again, on every open socket, as a `workers` event.
-    static func toldWorkers() {
-        for socket in open { socket.push(["type": "workers", "workers": workers]) }
+    static func toldWorkers() { pushWorkers(workers) }
+
+    /// `list` as a `workers` event on every open socket.
+    static func pushWorkers(_ list: JSON) {
+        for socket in open { socket.push(["type": "workers", "workers": list]) }
     }
 
     /// Answers `workers set_icon`; false for any other frame.

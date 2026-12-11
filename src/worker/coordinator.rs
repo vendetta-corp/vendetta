@@ -112,6 +112,26 @@ vendetta_instance::instance_local! {
     static WANT_WORKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 }
 
+vendetta_instance::instance_local! {
+    /// A `list_workers` call is under way: one at a time.
+    static ASKING_WORKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+}
+
+/// Holds `flag` while one call runs; none while another already does.
+struct OneAtATime(&'static std::sync::atomic::AtomicBool);
+
+impl OneAtATime {
+    fn start(flag: &'static std::sync::atomic::AtomicBool) -> Option<Self> {
+        (!flag.swap(true, std::sync::atomic::Ordering::AcqRel)).then_some(Self(flag))
+    }
+}
+
+impl Drop for OneAtATime {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// The coordinator's `workers` event: its list is asked again.
 pub(crate) fn want_workers() {
     WANT_WORKERS.store(true, std::sync::atomic::Ordering::Release);
@@ -135,11 +155,17 @@ fn remember_workers(directory: &Path, workers: &ListWorkersReply) -> Result<bool
 
 /// Asks the coordinator for its workers, on a thread and channel of its
 /// own; kept for `list_workers`, which apps show while the link is down too.
+/// One call at a time: asked while one runs, it asks again once that ends.
 fn ask_workers(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker::fleet::Hooks>) {
+    let Some(asking) = OneAtATime::start(ASKING_WORKERS.instance_value()) else {
+        want_workers();
+        return;
+    };
     let (link, hooks) = (link.clone(), hooks.clone());
     let _ = vendetta_instance::Builder::new()
         .name("coordinator workers".into())
         .spawn(move || {
+            let _asking = asking;
             let told = link
                 .lease()
                 .and_then(|mut lease| {
@@ -842,6 +868,14 @@ fn join_answer(url: &str, join: &Join) -> Result<Own> {
     }
 }
 
+/// Removes what the coordinator told this worker, kept in `directory`: its Master, its app's
+/// address, its workers, and its proxies.
+fn forget_coordinator(directory: &Path) {
+    for file in [MASTER_FILE, APP_FILE, WORKERS_FILE, "proxies.json"] {
+        let _ = std::fs::remove_file(directory.join(file));
+    }
+}
+
 /// `vendetta coordinator leave`.
 pub fn leave(config: Option<PathBuf>) -> Result<()> {
     let path = config_file(config)?;
@@ -874,9 +908,7 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
         std::fs::write(&path, without_table(&raw))
             .with_context(|| format!("Write {}", path.display()))?;
     }
-    let _ = std::fs::remove_file(directory().join(MASTER_FILE));
-    let _ = std::fs::remove_file(directory().join(APP_FILE));
-    let _ = std::fs::remove_file(directory().join("proxies.json"));
+    forget_coordinator(&directory());
     // The schedules this worker ran are its own again; the others' go.
     if let Some(enrolled) = &enrolled
         && let Err(error) = vendetta_scheduler::left(&enrolled.worker_id)
@@ -1031,6 +1063,35 @@ mod tests {
         );
         assert!(remember_app(directory, None).unwrap());
         assert_eq!(told_app(directory), None);
+    }
+
+    #[test]
+    fn one_call_at_a_time() {
+        static FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let first = OneAtATime::start(&FLAG).expect("none under way");
+        assert!(OneAtATime::start(&FLAG).is_none(), "one is under way");
+        drop(first);
+        assert!(OneAtATime::start(&FLAG).is_some(), "the first ended");
+    }
+
+    #[test]
+    fn leaving_forgets_what_the_coordinator_told() {
+        let directory = tempfile::tempdir().unwrap();
+        let directory = directory.path();
+        assert!(remember_app(directory, Some("wss://fleet-app.example/v1")).unwrap());
+        assert!(remember_workers(directory, &ListWorkersReply::default()).unwrap());
+        std::fs::write(directory.join(MASTER_FILE), "{}").unwrap();
+        std::fs::write(directory.join("proxies.json"), "{}").unwrap();
+        std::fs::write(directory.join("enrollment.json"), "{}").unwrap();
+        forget_coordinator(directory);
+        assert_eq!(told_app(directory), None);
+        assert_eq!(told_workers(directory), None);
+        assert!(!directory.join(MASTER_FILE).exists());
+        assert!(!directory.join("proxies.json").exists());
+        assert!(
+            directory.join("enrollment.json").exists(),
+            "leave removes it itself, last"
+        );
     }
 
     #[test]

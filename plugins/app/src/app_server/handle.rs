@@ -13,7 +13,7 @@ pub(super) const ELSEWHERE: &str = "This chat's worker can't be reached from her
 /// worker's own app; the coordinator's app reaches every worker.
 fn refuse_elsewhere(shared: &Shared, topic: &str) -> Result<()> {
     if !super::coordinator::own_app() && shared.hub.lock().elsewhere(topic) {
-        bail!("{ELSEWHERE}");
+        bail!("worker_unreachable: {ELSEWHERE}");
     }
     Ok(())
 }
@@ -28,7 +28,7 @@ fn refuse_elsewhere_key(shared: &Shared, key: &str) -> Result<()> {
     if let (Some(own), Some((worker, _))) = (own, vendetta_protocol::worker_identity(key))
         && worker != own
     {
-        bail!("{ELSEWHERE}");
+        bail!("worker_unreachable: {ELSEWHERE}");
     }
     Ok(())
 }
@@ -133,11 +133,8 @@ pub(super) fn handle(
                 let outcome = (|| -> Result<String> {
                     let topic = send.topic.clone();
                     // Another worker's chat, direct to this one: it would never arrive.
-                    if let Some(topic) = &topic
-                        && !super::coordinator::own_app()
-                        && shared.hub.lock().elsewhere(topic)
-                    {
-                        bail!("worker_unreachable: {ELSEWHERE}");
+                    if let Some(topic) = &topic {
+                        refuse_elsewhere(shared, topic)?;
                     }
                     if let Some(topic) = &topic
                         && starting::starting_chat(shared, topic)
@@ -855,20 +852,24 @@ pub(super) fn handle(
     match result {
         Ok(reply) => reply,
         // Busy ran nothing, so a client may ask again; any other refusal is final.
-        Err(error) => Some(wire::tagged(
-            "error",
-            &wire::ErrorFrame {
-                code: if error.is::<Busy>() {
-                    wire::ErrorCode::Busy
-                } else {
-                    wire::ErrorCode::Request
+        Err(error) => {
+            let (reason, message) = explain(&error);
+            Some(wire::tagged(
+                "error",
+                &wire::ErrorFrame {
+                    code: if error.is::<Busy>() {
+                        wire::ErrorCode::Busy
+                    } else {
+                        wire::ErrorCode::Request
+                    },
+                    request: Some(kind.to_owned()),
+                    // As sent, though the frame may not read as its type.
+                    id: Some(value["request"].clone()),
+                    reason,
+                    message,
                 },
-                request: Some(kind.to_owned()),
-                // As sent, though the frame may not read as its type.
-                id: Some(value["request"].clone()),
-                message: error.to_string(),
-            },
-        )),
+            ))
+        }
     }
 }
 
