@@ -33,5 +33,6 @@ vendetta-tmux = { path = "../tmux" }
 
 [dev-dependencies]
 tempfile.workspace = true
+vendetta-protocol = { path = "../protocol", features = ["test-hooks"] }
 vendetta-layers-testing = { path = "../layers-testing" }
 vendetta-omp-records = { path = "../omp-records" }

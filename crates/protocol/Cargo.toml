@@ -5,6 +5,10 @@ edition = "2024"
 description = "Wire types and client for Vendetta's local control socket"
 license = "AGPL-3.0-only"
 
+[features]
+# A per-thread count of `/proc` opens, for tests and benches.
+test-hooks = []
+
 [dependencies]
 anyhow.workspace = true
 libc.workspace = true
@@ -19,5 +23,6 @@ sha2.workspace = true
 
 [dev-dependencies]
 vendetta-instance = { path = "../instance", features = ["test-hooks"] }
+vendetta-protocol = { path = ".", features = ["test-hooks"] }
 tempfile.workspace = true
 toml.workspace = true

@@ -4839,6 +4839,7 @@ dependencies = [
  "vendetta-app-wire",
  "vendetta-credentials",
  "vendetta-instance",
+ "vendetta-protocol",
  "vendetta-schedule",
 ]
 

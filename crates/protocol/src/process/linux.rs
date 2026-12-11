@@ -109,6 +109,7 @@ pub fn started_ms(start: &str) -> Option<i64> {
 /// size, which `/proc` reports as 0, then reads it 32 bytes and up, several
 /// calls each, and listings read thousands.
 fn read_small(path: &str) -> Option<String> {
+    super::opened();
     let mut text = String::with_capacity(4096);
     fs::File::open(path).ok()?.read_to_string(&mut text).ok()?;
     Some(text)
@@ -119,6 +120,16 @@ fn stat(pid: u32) -> Option<Vec<String>> {
     let stat = read_small(&format!("/proc/{pid}/stat"))?;
     let (_, tail) = stat.rsplit_once(')')?;
     Some(tail.split_whitespace().map(str::to_owned).collect())
+}
+
+/// Its start while it runs, empty once it has ended and waits to be reaped;
+/// `None` when its `stat` cannot be read: one read for both.
+pub fn running_start(pid: u32) -> Option<String> {
+    let fields = stat(pid)?;
+    if matches!(fields.first().map(String::as_str), Some("Z" | "X" | "x")) {
+        return Some(String::new());
+    }
+    fields.into_iter().nth(19)
 }
 
 pub fn zombie(pid: u32) -> bool {
@@ -372,6 +383,7 @@ pub fn table() -> HashMap<u32, (u32, String)> {
         };
         path.clear();
         let _ = std::fmt::Write::write_fmt(&mut path, format_args!("/proc/{pid}/stat"));
+        super::opened();
         let Ok(mut file) = fs::File::open(&path) else {
             continue;
         };
@@ -405,6 +417,7 @@ pub fn table() -> HashMap<u32, (u32, String)> {
 fn read_stat(pid: u32, path: &mut String, buffer: &mut [u8; 4096]) -> Option<(u32, String, u64)> {
     path.clear();
     let _ = std::fmt::Write::write_fmt(path, format_args!("/proc/{pid}/stat"));
+    super::opened();
     let mut file = fs::File::open(&*path).ok()?;
     let mut length = 0;
     while length < buffer.len() {

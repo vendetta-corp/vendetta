@@ -1054,18 +1054,15 @@ fn serve_connection(
                 // after an event, read that scan too; its other calls scan as
                 // their own guards need. The coordinator's link relays other
                 // workers' owner reads of this one's agents, as an app's own
-                // connection would ask them after an event.
+                // connection would ask them after an event, each with the
+                // listing that names the agent for it: on a scan up to a
+                // second old, whatever but a launch changed since.
                 method
                     if crate::control::methods::reads_recent_scan(method)
                         && (subscription.is_some()
+                            || coordinator
                             || (peer.plugin().is_some()
-                                && matches!(method, "list_history" | "idle_agent_status"))
-                            || (coordinator
-                                && (method.starts_with("read_agent_")
-                                    || matches!(
-                                        method,
-                                        "list_history" | "idle_agent_status"
-                                    )))) =>
+                                && matches!(method, "list_history" | "idle_agent_status"))) =>
                 {
                     control.read(|control| control.call(method, params))
                 }
