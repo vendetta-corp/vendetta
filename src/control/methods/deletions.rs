@@ -3,8 +3,8 @@
 use super::*;
 use vendetta_protocol::rpc::control::Done;
 use vendetta_protocol::rpc::deletions::{
-    AutoDeletePlan, DeleteHistory, DeleteSelection, Deletions, DeletionsList,
-    DeletionsRecoverPrepared, DeletionsTransition, HistoryDeletionPlan, HistoryPlan,
+    AutoDeletePlan, BoundChatsDeleted, DeleteBoundChats, DeleteHistory, DeleteSelection, Deletions,
+    DeletionsList, DeletionsRecoverPrepared, DeletionsTransition, HistoryDeletionPlan, HistoryPlan,
     PlanHistoryDeletion, PlanSelection, PlannedSelection, Recovered,
 };
 
@@ -28,7 +28,7 @@ fn delete_bound_chats(control: &mut Control, name: &str, arguments: Value) -> Re
         control.is_coordinator_link(),
         "{name} is the coordinator's link's"
     );
-    let keys: Vec<String> = serde_json::from_value(arguments["keys"].clone())?;
+    let DeleteBoundChats { keys } = serde_json::from_value(arguments)?;
     ensure!(keys.len() <= 256, "At most 256 conversations");
     let mut topics = 0;
     for key in keys
@@ -37,7 +37,7 @@ fn delete_bound_chats(control: &mut Control, name: &str, arguments: Value) -> Re
     {
         topics += control.delete_orphaned_chats(key)?.unwrap_or(0);
     }
-    Ok(json!({"topics": topics}))
+    Ok(serde_json::to_value(BoundChatsDeleted { topics })?)
 }
 
 fn deletions_list(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {

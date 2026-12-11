@@ -76,6 +76,7 @@ pub fn typed_methods() -> Vec<Typed> {
         typed::<rpc::agents::ApproveProjectItem>(),
         typed::<rpc::teams::AssignAgents>(),
         typed::<rpc::deletions::AutoDeletePlan>(),
+        typed::<rpc::deletions::DeleteBoundChats>(),
         typed::<rpc::agents::BindSessionProfile>(),
         typed::<rpc::conversation::CancelPrompt>(),
         typed::<rpc::overview::CanvasColor>(),

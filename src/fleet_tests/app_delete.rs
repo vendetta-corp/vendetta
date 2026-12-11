@@ -190,7 +190,7 @@ fn the_coordinators_app_chat_of_a_deleted_agent_is_deleted_on_its_worker() {
         let conversation = agent["conversation_key"].as_str().unwrap();
         let deleted = app
             .call("delete_agent", json!({"agent": conversation}))
-            .unwrap();
+            .unwrap_or_else(|error| panic!("deleting {thread}: {error:#}"));
         assert_eq!(deleted["deleted"], true, "{deleted}");
         assert_eq!(deleted["topics"], 1, "{deleted}");
         // A's journal holds its chat's deletion, for its router alone.
