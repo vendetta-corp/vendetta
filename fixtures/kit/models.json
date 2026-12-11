@@ -7404,6 +7404,35 @@
      }
     ]
    }
+  },
+  {
+   "attention": false,
+   "currentTool": null,
+   "deletesMs": null,
+   "label": "Ready",
+   "picture": {
+    "generated": "gen-ab"
+   },
+   "read": 0,
+   "state": "idle",
+   "tools": [],
+   "wire": {
+    "avatar": {
+     "generated": true,
+     "image": "gen-ab"
+    },
+    "created_ms": 9,
+    "id": "6",
+    "kept": false,
+    "ephemeral": false,
+    "manager": true,
+    "master": false,
+    "muted": false,
+    "read": "0",
+    "reload_pending": false,
+    "state": "idle",
+    "title": "Drawn"
+   }
   }
  ]
 }

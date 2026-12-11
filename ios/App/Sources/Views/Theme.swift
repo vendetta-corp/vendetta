@@ -57,7 +57,7 @@ struct AgentAvatar: View {
                     case .emoji(let emoji):
                         Circle().fill(Color(uiColor: .secondarySystemBackground))
                             .overlay { Text(emoji).font(.system(size: size * 0.55)) }
-                    case .image(let id):
+                    case .image(let id), .generated(let id):
                         PictureImage(id: id) { mark(size) }
                             .clipShape(Circle())
                     case nil:

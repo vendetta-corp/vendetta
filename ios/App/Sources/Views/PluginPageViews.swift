@@ -2303,7 +2303,7 @@ struct ForwardSheet: View {
             model.forward(draft, to: topic.id)
         } label: {
             HStack(spacing: 12) {
-                RowMark(state: topic.state, picture: topic.picture, size: 40)
+                RowMark(state: topic.state, picture: topic.rowPicture, size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(topic.title).font(.body.weight(.medium)).lineLimit(1).foregroundStyle(Quiet.ink)
                     HStack(spacing: 6) {

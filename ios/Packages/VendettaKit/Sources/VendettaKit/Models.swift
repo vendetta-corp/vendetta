@@ -79,19 +79,36 @@ public struct ProjectGroup: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// The picture the owner gave a chat, shown in place of its initials.
+/// A chat's picture, shown in place of its initials: one the owner gave it,
+/// or one Vendetta drew for it.
 public enum ChatPicture: Codable, Equatable, Sendable {
     case emoji(String)
     /// A blob ID: a square image the server keeps.
     case image(String)
+    /// A blob ID: the square image Vendetta drew from the chat's conversation.
+    case generated(String)
 
     public init?(wire: WireAvatar?) {
         if let emoji = wire?.emoji {
             self = .emoji(emoji)
         } else if let image = wire?.image {
-            self = .image(image)
+            self = wire?.generated == true ? .generated(image) : .image(image)
         } else {
             return nil
+        }
+    }
+
+    /// The owner set it: only theirs can be removed.
+    public var handSet: Bool {
+        if case .generated = self { return false }
+        return true
+    }
+
+    /// An image's blob ID, set or drawn.
+    public var imageId: String? {
+        switch self {
+        case .image(let id), .generated(let id): id
+        case .emoji: nil
         }
     }
 }
@@ -927,4 +944,14 @@ extension WireOrigin {
 
     /// The label as one line, for VoiceOver and quotes.
     public var title: String { originTitle(kind: kind.rawValue, name: name) }
+}
+
+extension Topic {
+    /// A manager without a picture of the owner's shows its team glyph: a
+    /// drawn picture never replaces it.
+    public var showsTeamGlyph: Bool { manager && picture?.handSet != true }
+
+    /// The picture its row draws: the owner's, else the one Vendetta drew,
+    /// unless its team glyph takes the place.
+    public var rowPicture: ChatPicture? { showsTeamGlyph ? nil : picture }
 }
