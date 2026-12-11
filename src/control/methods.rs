@@ -4064,12 +4064,11 @@ impl Control {
         if agent.question_pending || text.len() > 64 * 1024 {
             return Ok(receipt(false)?);
         }
-        // In a sandbox, a provider with no native images gets them as files
-        // written here, as a local agent gets them: the host has no path in it.
-        if vendetta_base::settings::sandboxes::inside()
-            && !vendetta_agents::agents::harness::capabilities(agent.provider.as_str())
-                .native_images
-        {
+        // A provider with no native images gets them as files written here,
+        // as a messaging plugin on this machine writes them: whoever sent the
+        // bytes (a sandbox's host, another worker, the coordinator's app) has
+        // no path on this disk.
+        if !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).native_images {
             let prompt = vendetta_people::people::sandboxes::inside::photo_prompt(images, text)?;
             return self.call("send_message", json!({"id": id, "text": prompt}));
         }

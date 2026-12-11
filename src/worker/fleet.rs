@@ -68,6 +68,7 @@ const BY_ID: &[&str] = &[
     "read_agent_dialog",
     "answer_agent_dialog",
     "send_message",
+    "send_image",
     "interrupt_agent",
     "close_agent",
     "kill_agent",

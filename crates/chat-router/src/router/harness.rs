@@ -272,6 +272,8 @@ pub struct Harness {
     pub sent_images: Vec<(Destination, Vec<u8>, Option<String>)>,
     /// Linked documents attach, as on a chat service, up to 1 KiB each.
     pub takes_files: bool,
+    /// The router runs away from its worker, as the coordinator's app does.
+    pub away_from_worker: bool,
     pub linked_files: Option<crate::linked_files::LinkedFiles>,
     /// Documents sent: their name, bytes, and link's text.
     pub sent_files: Vec<(String, Vec<u8>, String)>,
@@ -457,6 +459,7 @@ impl Transport for FakeTransport {
             question_cards: state.question_cards,
             approval_buttons: state.approval_buttons,
             takes_files: state.takes_files,
+            away_from_worker: state.away_from_worker,
             ..Capabilities::default()
         }
     }
