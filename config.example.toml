@@ -175,7 +175,8 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # the tmux server in [plugins.terminal-tmux] socket, or tmux's default. Restart notify
 # after config edits. See docs/plugins.md, also for writing your own.
 # Each of the three takes its own idle_timeout, voice, and progress tables, shown
-# here for Telegram; idle_timeout stops agents bound to Telegram or the app only.
+# here for Telegram; idle_timeout stops agents bound to Telegram or the app only, and
+# the app reads only `commentary` from its progress table (it always shows the rest).
 # Enable private-chat Topics for your Telegram bot in BotFather first.
 # OMP/Codex selected progress creates then edits one message; no running placeholder. Finals stay separate.
 # Topic titles start with ▶ running / ✓ ready / ■ exited; no automatic ready notices.
