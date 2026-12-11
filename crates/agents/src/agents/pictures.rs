@@ -318,7 +318,7 @@ mod tests {
         let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
         bytes.extend(side.to_be_bytes());
         bytes.extend(side.to_be_bytes());
-        bytes.extend([8, 6, 0, 0, 0, salt]);
+        bytes.extend([8, 6, 0, 0, 0, salt, 0, 0, 0, 0]);
         bytes
     }
 
