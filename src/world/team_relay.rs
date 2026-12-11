@@ -14,6 +14,10 @@ pub(super) const NOTICE: &str = "Vendetta team update";
 /// How every notice ends.
 pub(super) const ENDS: &str = "grouped and summarized with these links.";
 
+/// The alert repeat window (`ALERT_REPEAT`) here: an agent's event within it
+/// of its last alerted one is that one again, told to nobody.
+const REPEAT: std::time::Duration = std::time::Duration::from_millis(1000);
+
 /// A worker and its fixture agents by name, each titled with its name.
 pub(super) struct Team {
     /// Ends its tmux server when dropped (first: its socket is in the
@@ -53,12 +57,13 @@ impl Team {
         place: impl Fn(&Worker, &str) -> (PathBuf, Option<&'static str>),
         timers: &[(&str, &str)],
     ) -> Self {
+        let repeat = REPEAT.as_millis().to_string();
         // SAFETY: set before the worker starts any thread of this test process.
         unsafe {
             for (name, value) in [
                 ("VENDETTA_TEST_RELAY_WINDOW_MS", "500"),
                 ("VENDETTA_TEST_RELAY_IDLE_POLL_MS", "200"),
-                ("VENDETTA_TEST_ALERT_REPEAT_MS", "1000"),
+                ("VENDETTA_TEST_ALERT_REPEAT_MS", repeat.as_str()),
                 ("VENDETTA_TEST_ALERT_HOLD_MS", "250"),
                 ("VENDETTA_TEST_AGENT_SCAN_MS", "100"),
             ]
@@ -491,6 +496,7 @@ fn a_notices_turn_is_quiet_unless_flagged_a_read_reply_is_not_relayed_and_a_refu
     let second = "RELAY_REPLY_TWO: read by the manager already.";
     let before = team.typed("manager").len();
     turn("finisher", second);
+    let second_ended = std::time::Instant::now();
     std::thread::sleep(SCANS);
     let read = team
         .worker
@@ -517,6 +523,8 @@ fn a_notices_turn_is_quiet_unless_flagged_a_read_reply_is_not_relayed_and_a_refu
     );
     wait("the manager asks", || team.state("manager") == "input");
     let before = team.typed("manager").len();
+    // sleep-ok: the finisher's next turn past the repeat window of its last, which it would repeat.
+    std::thread::sleep((REPEAT + SCANS).saturating_sub(second_ended.elapsed()));
     team.turn("finisher", "RELAY_REPLY_THREE");
     let mut fallback = Vec::new();
     wait("the owner gets the refused event", || {
