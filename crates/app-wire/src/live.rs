@@ -47,8 +47,8 @@ pub struct Content {
     /// How many more such projects there are than `projects` lists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more: Option<u32>,
-    /// The status activity's usage: one provider's weekly and 5-hour
-    /// windows, or with several, each one's weekly, the Master's harness
+    /// The status activity's usage: one account's weekly and 5-hour
+    /// windows, or with several, each one's weekly, the Master's account
     /// first, then in the worker's order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub usage: Vec<Usage>,
