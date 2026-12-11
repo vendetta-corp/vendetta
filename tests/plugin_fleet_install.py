@@ -10,7 +10,10 @@ alert-two; a device paired with the coordinator's app sees the fleet row on its 
 asking to install it on a and b, and one Install there installs and runs it on both and pins
 its commit in [[shared]]. Worker C, joining later, installs it under the same confirmation
 with no new entry. Worker D, whose own config pins a commit the repository lacks, reports it
-failed with why, on its page and in the fleet's entry.
+failed with why, on its page and in the fleet's entry. A worker's own app sees the fleet row
+too, whose Install says to confirm it in the app paired with the coordinator. With the
+coordinator down, C, restarted with the plugin removed, installs it again under the
+confirmation it kept.
 
 Usage, after cargo build --profile itest --locked: tests/plugin_fleet_install.py
 """
@@ -128,8 +131,10 @@ def main():
             config.write_text(f'[plugins.alert-log]\npath = {json.dumps(str(temp / name / "alerts.log"))}\n'
                               f'{own}')
             socket = temp / name / 'no-tmux.sock'
-            process = stack.enter_context(owned_worker.worker(BINARY, socket, config, env, temp / f'{name}.log'))
-            worker = dict(env=env, config=config, socket=socket, process=process,
+            own_stack = stack.enter_context(contextlib.ExitStack())
+            process = own_stack.enter_context(owned_worker.worker(BINARY, socket, config, env,
+                                                                  temp / f'{name}.log'))
+            worker = dict(env=env, config=config, socket=socket, process=process, stack=own_stack,
                           data=temp / name / 'd/vendetta/plugins',
                           control=owned_worker.Control(env, f'pfi-{name}'))
             workers[name] = worker
@@ -206,7 +211,13 @@ def main():
             return opened(f'open-{attempt[0]}').get(row)
         shown = waiting.wait(fleet_row, lambda: f'No fleet row on the coordinator\'s page: {log("a")}', 30)
         install = shown['actions'][0]
-        assert shown['status'] == 'Waiting for you', shown
+        assert shown['status'] == 'Confirm it in the app paired with your coordinator.', shown
+        # On a worker's own app the row is there too; its Install says where to confirm.
+        refused = a['control'].send('ui_call', {'plugin': 'vendetta', 'page': 'plugins', 'node': row,
+                                                'item': 0, 'choice': 0})
+        refused = a['control'].receive(refused)
+        assert 'Confirm it in the app paired with your coordinator.' in json.dumps(refused), refused
+        assert not entries('alert-log')[0]['confirmed'], installs()
         assert install['ask']['title'] == 'Install alert-log on a and b?', install
         assert 'a: installs it' in shown['detail'] and 'b: installs it' in shown['detail'], shown
         device.send({'type': 'ui_action', 'request': 'confirm', 'plugin': 'vendetta', 'page': 'plugins',
@@ -252,7 +263,26 @@ def main():
         assert not (d['data'] / 'alert-log').exists()
         print('PASS worker d, pinned to a commit the repository lacks, reports it failed with why')
 
+        # The coordinator down, a worker restarted installs under the confirmation it kept.
         device.close()
+        coordinator.terminate()
+        coordinator.wait(timeout=60)
+        waiting.wait(lambda: not answers(), 'The coordinator still answers', 30)
+        c['control'].close()
+        c['stack'].close()
+        removed = cli(c['env'], c['config'], 'plugin', 'remove', 'alert-log', '--yes')
+        assert removed.returncode == 0, removed
+        # Its own settings again, beside its [coordinator] table.
+        c['config'].write_text(c['config'].read_text()
+                               + f'[plugins.alert-log]\npath = {json.dumps(str(temp / "c" / "alerts.log"))}\n')
+        assert not (c['data'] / 'alert-log').exists()
+        c['stack'].enter_context(owned_worker.worker(BINARY, c['socket'], c['config'], c['env'], temp / 'c.log'))
+        c['control'] = owned_worker.Control(c['env'], 'pfi-c-again')
+        waiting.wait(lambda: 'alert-log=running' in status(c),
+                     lambda: f'c did not install again: {status(c)} {nodes(c).get("want:alert-log")} {log("c")}', 90)
+        assert c['control'].call('coordinator_status').get('state') != 'linked'
+        print('PASS with the coordinator down, a restarted worker installs under the confirmation it kept')
+
         for worker in workers.values():
             worker['control'].close()
 

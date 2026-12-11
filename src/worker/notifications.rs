@@ -589,6 +589,12 @@ pub(crate) fn run(
             let asked = match trigger {
                 crate::worker::config_reload::Trigger::Changed => None,
                 crate::worker::config_reload::Trigger::Asked(reply) => Some(reply),
+                crate::worker::config_reload::Trigger::Rescan => {
+                    if let Some(supervisor) = supervisor.as_mut() {
+                        rescan(&current, supervisor);
+                    }
+                    continue;
+                }
             };
             let result = reload(&watched, &mut current, supervisor.as_mut());
             match &result {
@@ -813,6 +819,22 @@ pub(crate) fn run(
 
 /// Reads the config file and applies it, or, when it is invalid or cannot be
 /// applied, changes nothing. A change only a restart applies is left to it.
+/// Starts the plugins `current` runs that can run now and did not, as a
+/// shipped one whose binary was just installed; the rest are left be.
+fn rescan(
+    current: &crate::worker::config_reload::Loaded,
+    supervisor: &mut Supervisor,
+) -> vendetta_plugins::Changes {
+    let (changes, errors) = supervisor.apply(&current.config.plugins, &current.raw, false);
+    if !changes.started.is_empty() {
+        eprintln!("Plugins installed: started {}", changes.started.join(", "));
+    }
+    for error in errors {
+        eprintln!("Plugins installed: {error}");
+    }
+    changes
+}
+
 fn reload(
     watched: &Path,
     current: &mut crate::worker::config_reload::Loaded,

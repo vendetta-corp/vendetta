@@ -928,6 +928,7 @@ fn forget_coordinator(directory: &Path) {
     for file in [MASTER_FILE, APP_FILE, WORKERS_FILE, "proxies.json"] {
         let _ = std::fs::remove_file(directory.join(file));
     }
+    crate::plugins::install::auto::forget();
 }
 
 /// `vendetta coordinator leave`.

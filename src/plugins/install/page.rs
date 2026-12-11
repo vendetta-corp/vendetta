@@ -15,6 +15,9 @@ use std::{
 };
 
 pub const PAGE: &str = "plugins";
+/// Where a fleet install is confirmed: a worker's page shows its row too, and
+/// its Install is refused there with this.
+const CONFIRM_THERE: &str = "Confirm it in the app paired with your coordinator.";
 /// How long a read index is kept.
 const INDEX_FOR: Duration = Duration::from_secs(10 * 60);
 /// Reviews and installs kept at once.
@@ -461,7 +464,7 @@ fn fleet_row(entry: &vendetta_protocol::rpc::coordinator::FleetInstall) -> Value
         .filter(|worker| matches!(worker.state, InstallState::Failed { .. }))
         .count();
     let (status, tone) = if !entry.confirmed && !entry.commit.is_empty() {
-        ("Waiting for you", "ask")
+        (CONFIRM_THERE, "ask")
     } else if failed > 0 {
         ("Failed", "alarm")
     } else {
@@ -469,7 +472,7 @@ fn fleet_row(entry: &vendetta_protocol::rpc::coordinator::FleetInstall) -> Value
     };
     let mut row = json!({"kind": "toggle_row", "title": clip(&entry.plugin, 120),
         "status": status, "tone": tone, "detail": clip(&workers.join(" · "), 600)});
-    if status == "Waiting for you" {
+    if status == CONFIRM_THERE {
         let names: Vec<&str> = entry
             .workers
             .iter()
@@ -716,9 +719,7 @@ pub fn act(action: &str, args: &Value, fields: &Value) -> Result<Value> {
             Ok(json!({"notice": format!("Fetching {name} again")}))
         }
         // The coordinator's app confirms these (`settings::edit::for_coordinator`).
-        "fleet_install" => bail!(
-            "fleet_only: confirm it in the app paired with your coordinator, for every worker"
-        ),
+        "fleet_install" => bail!("{CONFIRM_THERE}"),
         "discard" => {
             let id = args["job"].as_u64().context("ui_invalid: job")?;
             let mut jobs = JOBS.lock().unwrap();
@@ -1010,7 +1011,10 @@ mod tests {
             .expect("the page passes");
         let node = |key: &str| page["nodes"][key].clone();
         let fleet = node("fleet:4");
-        assert_eq!(fleet["status"], "Waiting for you");
+        assert_eq!(
+            fleet["status"],
+            "Confirm it in the app paired with your coordinator."
+        );
         assert_eq!(
             fleet["detail"],
             "arch: installs it · mac: can't: no macOS build"
@@ -1030,6 +1034,12 @@ mod tests {
             "install_wanted"
         );
         assert_eq!(node("want:pager")["status"], "Failed");
+        assert_eq!(
+            act("fleet_install", &install["on"]["args"], &json!({}))
+                .unwrap_err()
+                .to_string(),
+            "Confirm it in the app paired with your coordinator."
+        );
         assert_eq!(node("want:pager")["actions"][0]["on"]["action"], "retry");
         assert_eq!(
             node("root")["children"],

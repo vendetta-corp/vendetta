@@ -86,7 +86,9 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
   `require_owner_decision`, answers `{install_confirm: args}` and installs nothing; the relay
   records the confirmation only when the answer names that entry as `installs.json` holds it
   (`installs::confirm`), then pins its `source` and `commit` in the untargeted `[[shared]]`.
-  The same row pressed on a worker's own app is refused `fleet_only`.
+  The row shows on every joined worker's page (one page for every viewer), its status
+  "Confirm it in the app paired with your coordinator.", which is also the refusal of its
+  Install pressed on a worker's own app.
 - No loops: a relayed channel sees the fleet; the coordinator's routing channels
   (`coordinator` in `serve_as`) see only the worker's own, and never relay.
 - Failover: when the relayed worker's link ends, the plugin's connection ends and it

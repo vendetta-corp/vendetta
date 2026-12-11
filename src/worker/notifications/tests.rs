@@ -1035,7 +1035,10 @@ fn an_asked_reload_reaches_the_watching_loop_and_returns_its_answer() {
                 reply.send(Ok(outcome.answer())).unwrap();
                 break;
             }
-            Ok(crate::worker::config_reload::Trigger::Changed) => {}
+            Ok(
+                crate::worker::config_reload::Trigger::Changed
+                | crate::worker::config_reload::Trigger::Rescan,
+            ) => {}
             Err(error) => panic!("the ask never reached the loop: {error}"),
         }
     }

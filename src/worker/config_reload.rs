@@ -296,6 +296,9 @@ pub(super) enum Trigger {
     Changed,
     /// `config_reload` asked; the reply is the outcome or the error.
     Asked(SyncSender<Result<vendetta_protocol::rpc::plugins::ConfigReloaded, String>>),
+    /// A plugin's binaries arrived (`rescan`): start what the config runs and
+    /// now can, the file unchanged.
+    Rescan,
 }
 
 vendetta_instance::instance_local! {
@@ -310,6 +313,14 @@ pub(super) fn start(path: PathBuf) -> Result<Receiver<Trigger>> {
         .name("config-watch".into())
         .spawn(move || watch(&path, &sender))?;
     Ok(receiver)
+}
+
+/// Has the worker's loop start the plugins the config runs whose binaries
+/// arrived since it last looked; nothing waits for it.
+pub(crate) fn rescan() {
+    if let Some(sender) = ASKS.lock().unwrap().clone() {
+        let _ = sender.send(Trigger::Rescan);
+    }
 }
 
 /// `config_reload`: has the worker's loop read and apply the file now.

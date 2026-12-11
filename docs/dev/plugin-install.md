@@ -24,6 +24,10 @@ docs/plugins.md, "Installing one" and "Publishing a plugin".
   (`told`) or the page's Install (`confirm_here`). It reports `plugins_state` (`state()`, a
   version the link loop sends on change); failures keep their reason until the want changes
   or Retry. A table with its own `command` and no record is the owner's, never installed over.
+  The coordinator's `installs` copy is kept in the coordinator folder (`installs.json`), so
+  confirmed installs go on while it is down; leaving deletes it. When binaries of Vendetta's
+  own plugins the config runs arrive (an install here, the page's, or the CLI's), it asks
+  the worker's loop to `rescan`, which starts them with the config unchanged.
 - `cli.rs`: `vendetta plugin`. `page.rs`: Settings' Plugins, published as plugin `vendetta`.
 - `first_party.rs`: Vendetta's own plugin groups, `integrations/plugins.txt` compiled in
   (install.sh reads the same file), and `install.toml` beside the config, which install.sh

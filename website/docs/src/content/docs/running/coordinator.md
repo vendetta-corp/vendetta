@@ -505,8 +505,10 @@ the coordinator pins its `source` and `commit` in the untargeted `[[shared]]`, s
 worker installs that commit. A new commit, another source, or new asks need a new Install.
 When every worker that turns it on has it already, nothing asks.
 
-Each worker's own Plugins page shows its progress and failures, with **Retry**. Only you
-confirm, from that app: agents and plugins can't. Turning a plugin off stops it; it stays
+Each worker's own Plugins page shows its progress and failures, with **Retry**, and the
+fleet's row too, which says to confirm it in the app paired with your coordinator. Only you
+confirm, from that app: agents and plugins can't. A worker keeps the confirmations it heard,
+so it installs under them while the coordinator is down. Turning a plugin off stops it; it stays
 installed.
 
 ## When the coordinator is down

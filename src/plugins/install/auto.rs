@@ -58,8 +58,34 @@ vendetta_instance::instance_local! {
     static TRACKED: Mutex<Vec<Tracked>> = Mutex::new(Vec::new());
 }
 vendetta_instance::instance_local! {
-    /// The coordinator's `installs`, as last heard on the link.
-    static FLEET: Mutex<Option<FleetInstalls>> = Mutex::new(None);
+    /// The coordinator's `installs`, as last heard on the link, kept in
+    /// [`FLEET_FILE`] so confirmed installs go on while it is down; read from
+    /// there at first use.
+    static FLEET: Mutex<Option<Option<FleetInstalls>>> = Mutex::new(None);
+}
+vendetta_instance::instance_local! {
+    /// Vendetta's own plugins the config runs whose binaries are here, as last seen.
+    static SHIPPED_HERE: Mutex<Option<std::collections::BTreeSet<String>>> = Mutex::new(None);
+}
+
+/// The worker's copy of the coordinator's `installs`, beside its other
+/// coordinator files; leaving deletes it.
+pub const FLEET_FILE: &str = "installs.json";
+
+fn fleet_path() -> PathBuf {
+    vendetta_base::enrollment::directory().join(FLEET_FILE)
+}
+
+/// The copy last heard, from memory or, the first time, from its file.
+fn fleet_copy() -> Option<FleetInstalls> {
+    let mut fleet = FLEET.lock().unwrap();
+    fleet
+        .get_or_insert_with(|| {
+            vendetta_protocol::load_json::<Option<FleetInstalls>>(&fleet_path(), 16 << 20)
+                .ok()
+                .flatten()
+        })
+        .clone()
 }
 vendetta_instance::instance_local! {
     /// What this worker reports, and its version, raised on each change.
@@ -147,6 +173,22 @@ fn wanted(effective: &toml::Table) -> (Vec<Want>, Vec<InstalledPlugin>) {
         }
     }
     (wants, installed)
+}
+
+/// Vendetta's own plugins `effective` runs (a table not turned off) whose
+/// binaries are beside `vendetta`.
+fn shipped_here(effective: &toml::Table) -> std::collections::BTreeSet<String> {
+    let Some(plugins) = effective.get("plugins").and_then(toml::Value::as_table) else {
+        return Default::default();
+    };
+    plugins
+        .iter()
+        .filter(|(_, table)| table.get("enabled").and_then(toml::Value::as_bool) != Some(false))
+        .filter(|(name, _)| {
+            first_party::group_of(name).is_some_and(|group| first_party::installed(&group))
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
 }
 
 /// Whether `record` is what `want` names.
@@ -240,8 +282,20 @@ pub fn reconcile() {
     let Ok(layers) = vendetta_base::settings::shared::Layers::read(&config_path()) else {
         return;
     };
-    let (wants, installed) = wanted(&layers.effective());
-    let fleet = FLEET.lock().unwrap().clone();
+    let effective = layers.effective();
+    let (wants, installed) = wanted(&effective);
+    // Vendetta's own whose binaries just arrived (installed here, from the
+    // page, or by `vendetta plugin install`): the supervisor starts them.
+    let here = shipped_here(&effective);
+    let arrived = SHIPPED_HERE
+        .lock()
+        .unwrap()
+        .replace(here.clone())
+        .is_some_and(|before| !here.is_subset(&before));
+    if arrived {
+        crate::worker::config_reload::rescan();
+    }
+    let fleet = fleet_copy();
     let (mut to_read, mut to_install) = (Vec::new(), Vec::new());
     {
         let mut tracked = TRACKED.lock().unwrap();
@@ -321,11 +375,9 @@ fn start_install(want: Want, prepared: Prepared) {
                     Prepared::Repository(reviewed) => {
                         super::install(*reviewed, &config_path(), true).map(|_| ())
                     }
+                    // Its binaries in place, `reconcile` has the worker start it.
                     Prepared::Shipped { groups, checkout } => {
-                        first_party::install(&groups, &checkout, true).map(|_| {
-                            // Its binaries are in place: the worker starts it.
-                            let _ = crate::worker::config_reload::ask();
-                        })
+                        first_party::install(&groups, &checkout, true).map(|_| ())
                     }
                 };
                 match done {
@@ -378,9 +430,17 @@ pub fn state() -> (u64, PluginsState) {
     STATE.lock().unwrap().clone()
 }
 
-/// The coordinator's `installs`, heard on the link.
+/// The coordinator's `installs`, heard on the link: kept, then acted on.
 pub fn told(installs: FleetInstalls) {
-    *FLEET.lock().unwrap() = Some(installs);
+    if fleet_copy().as_ref() != Some(&installs) {
+        let written = serde_json::to_vec(&installs)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| vendetta_protocol::write_private(&fleet_path(), &bytes));
+        if let Err(error) = written {
+            eprintln!("Plugin installs: keeping the coordinator's copy: {error:#}");
+        }
+    }
+    *FLEET.lock().unwrap() = Some(Some(installs));
     let _ = vendetta_instance::Builder::new()
         .name("plugin-installs".into())
         .spawn(reconcile);
@@ -389,9 +449,7 @@ pub fn told(installs: FleetInstalls) {
 /// The fleet's installs that the Plugins page shows: those waiting for the
 /// owner, or confirmed and not yet everywhere.
 pub fn fleet() -> Vec<FleetInstall> {
-    FLEET
-        .lock()
-        .unwrap()
+    fleet_copy()
         .as_ref()
         .map(|fleet| {
             fleet
@@ -407,6 +465,12 @@ pub fn fleet() -> Vec<FleetInstall> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Leaving the coordinator: its copy goes, file and all.
+pub fn forget() {
+    let _ = std::fs::remove_file(fleet_path());
+    *FLEET.lock().unwrap() = Some(None);
 }
 
 /// One plugin this worker waits to install, as the Plugins page shows it.
