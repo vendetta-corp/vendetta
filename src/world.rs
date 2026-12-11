@@ -36,6 +36,7 @@ mod sandbox_recreate;
 mod sandbox_schedules;
 mod sandbox_stopped;
 mod secrets;
+mod secrets_people;
 mod sharing_store;
 mod team_create;
 mod team_relay;
