@@ -215,3 +215,44 @@ fn a_stopped_sandboxs_conversations_read_exited_and_resume_inside() {
         "{refused:#}"
     );
 }
+
+/// A stopped sandbox, whose harnesses are known once it runs, is judged
+/// before it starts: a create, or its check, that no harness made for
+/// sandboxes may take there is refused and the sandbox stays stopped; a
+/// malformed `login` is refused, never ignored.
+#[test]
+fn a_stopped_sandbox_is_judged_before_it_starts() {
+    let host = Host::start_with(
+        "host",
+        &[NAME],
+        "[[placement]]\ndeny = \"*\"\non = { kind = \"sandbox\" }\nreason = \"no sandboxes\"\n",
+        &[("VENDETTA_TEST_LINK_REFRESH_MS", "200")],
+    );
+    host.create(NAME);
+    stop(&host);
+    for check_only in [true, false] {
+        let refused = host
+            .worker
+            .call(
+                "create_agent",
+                json!({"project": NAME, "cwd": host.repos[NAME], "check_only": check_only}),
+            )
+            .unwrap_err();
+        let refused = format!("{refused:#}");
+        assert!(
+            refused.starts_with("harness_denied") && refused.ends_with("no sandboxes"),
+            "{refused}"
+        );
+    }
+    let refused = host
+        .worker
+        .call(
+            "create_agent",
+            json!({"project": NAME, "cwd": host.repos[NAME], "provider": "fixture",
+                "login": {"provider": "nobody"}}),
+        )
+        .unwrap_err();
+    assert!(format!("{refused:#}").starts_with("login"), "{refused:#}");
+    let listed = host.worker.call("list_sandboxes", json!({})).unwrap();
+    assert_eq!(listed["sandboxes"][0]["state"], "stopped", "{listed}");
+}

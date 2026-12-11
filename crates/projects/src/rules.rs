@@ -113,13 +113,12 @@ pub fn choices(provider: &str) -> Choices {
 /// login it uses from the source Sharing grants that sandbox (its Claude
 /// login's source while it gets the admin's, Codex's and Google's the
 /// coordinator's where granted), none of them choosable; it starts on the
-/// first it uses.
-fn sandbox_choices(sandbox: &str, provider: &str) -> Choices {
+/// first it uses. Refused while Sharing can't be read: never guessed.
+fn sandbox_choices(sandbox: &str, provider: &str) -> anyhow::Result<Choices> {
     use vendetta_protocol::LoginProvider;
     let target = vendetta_people::claude_proxy::current_targets()
-        .ok()
+        .map_err(|error| anyhow::anyhow!("What Sharing grants {sandbox} can't be read: {error:#}"))?
         .into_iter()
-        .flatten()
         .find(|target| target.instance.is_none() && target.sandbox.as_deref() == Some(sandbox));
     let granted = |yes: bool| if yes { Login::Coordinator } else { Login::Own };
     let source = |login: LoginProvider| match (&target, login) {
@@ -131,7 +130,7 @@ fn sandbox_choices(sandbox: &str, provider: &str) -> Choices {
     let uses = logins::uses(provider);
     let chosen: vendetta_base::logins::Logins =
         uses.iter().map(|login| (*login, source(*login))).collect();
-    Choices {
+    Ok(Choices {
         offered: chosen
             .iter()
             .map(|(login, source)| (*login, *source))
@@ -140,36 +139,38 @@ fn sandbox_choices(sandbox: &str, provider: &str) -> Choices {
             logins: chosen,
             pick: uses.first().copied(),
         },
-    }
+    })
 }
 
 /// What `provider` can start with on a place: a sandbox of this worker's
 /// takes what its Sharing grants, every other place this worker's logins.
-fn choices_at(sandbox: Option<&str>, provider: &str) -> Choices {
+fn choices_at(sandbox: Option<&str>, provider: &str) -> anyhow::Result<Choices> {
     match sandbox {
         Some(sandbox) => sandbox_choices(sandbox, provider),
-        None => choices(provider),
+        None => Ok(choices(provider)),
     }
 }
 
 /// What rules say of `provider` on place `name`; none without rules.
-pub fn verdict(name: &str, provider: &str) -> Option<Verdict> {
+fn verdict(name: &str, provider: &str) -> Option<anyhow::Result<Verdict>> {
     let active = rules::active();
     if active.rules.is_empty() {
         return None;
     }
     let (place, sandbox) = locate(name)?;
-    Some(rules::verdict(
-        active.rules(),
-        &place,
-        provider,
-        &choices_at(sandbox.as_deref(), provider),
-    ))
+    Some(
+        choices_at(sandbox.as_deref(), provider)
+            .map(|choices| rules::verdict(active.rules(), &place, provider, &choices)),
+    )
 }
 
-/// Whether rules deny every start of `provider` on place `name`, saying why.
+/// Whether rules deny every start of `provider` on place `name`, saying why;
+/// a place whose logins can't be judged is denied too.
 pub fn harness_denied(name: &str, provider: &str) -> Option<String> {
-    verdict(name, provider)?.denied
+    match verdict(name, provider)? {
+        Ok(verdict) => verdict.denied,
+        Err(error) => Some(format!("{error:#}")),
+    }
 }
 
 fn taken(start: Start) -> Taken {
@@ -186,7 +187,7 @@ pub fn resolve(name: &str, provider: &str, requested: Option<LoginPick>) -> anyh
     let Some((place, sandbox)) = locate(name) else {
         return logins::resolve(provider, requested);
     };
-    let choices = choices_at(sandbox.as_deref(), provider);
+    let choices = choices_at(sandbox.as_deref(), provider)?;
     // On this worker: its logins, as a create takes them. In one of its
     // sandboxes: what Sharing grants it, the pick's provider named.
     let resolved = match &sandbox {
@@ -239,7 +240,7 @@ pub fn check(name: &str, provider: &str, taken: &Taken) -> anyhow::Result<()> {
     let Some((place, sandbox)) = locate(name) else {
         return Ok(());
     };
-    let choices = choices_at(sandbox.as_deref(), provider);
+    let choices = choices_at(sandbox.as_deref(), provider)?;
     // A sandbox's resume takes what Sharing grants it now.
     let start = match sandbox {
         Some(_) => choices.defaults.clone(),
@@ -279,7 +280,10 @@ pub fn options<'a>(
         };
         let mut there = BTreeMap::new();
         for provider in providers.clone() {
-            let choices = choices_at(sandbox.as_deref(), provider);
+            // Unjudged where Sharing can't be read: a create there is refused.
+            let Ok(choices) = choices_at(sandbox.as_deref(), provider) else {
+                continue;
+            };
             let found = rules::verdict(active.rules(), &place, provider, &choices);
             if !found.restricts() {
                 continue;
