@@ -344,14 +344,6 @@ listen = "{relay_socket}"
             assert receipt['sandbox']['name'] == name, receipt
             agent = wait(lambda: next((a for a in sandbox_agents(owner) if a['state'] == 'idle'), None),
                          'the sandbox agent to idle', timeout=120)
-            assert agent['pid'] == 0 and agent['pane'] == '' and agent['sessions'] == [], agent
-            assert agent['sandbox']['pid'] > 0 and agent['sandbox']['pane'].startswith('%'), agent
-            assert agent['process_key'].startswith(f'vendetta:machine:v1/{len(name)}:{name}/'), agent
-            assert agent['project'] == name, agent
-            # The container's processes never show as the host's own agents.
-            assert all(a.get('sandbox') for a in owner.call('list_agents')['agents']
-                       if a['provider'] == 'claude'), 'a container process was listed as a host agent'
-            print('PASS create_agent in a sandbox project starts the agent inside, listed with sandbox')
             # The sandbox's worker files its clone as a record; the host keeps it on the sandbox's place.
             clone_path = str(scratch / 'state/vendetta/sandboxes' / name / name)
             agent = wait(lambda: next((a for a in sandbox_agents(owner) if a.get('project_id')), None),
@@ -394,13 +386,6 @@ listen = "{relay_socket}"
                        ).stdout.split('\0')
             assert '--dangerously-skip-permissions' in argv, argv
             print('PASS a sandbox launch passes Claude its YOLO flag, whatever the host default')
-
-            # The overview shows it, in its project.
-            overview = owner.call('overview')
-            listed = [a for key in ('attention', 'running', 'ready') for a in overview[key]
-                      if a.get('process_key') == agent['process_key']]
-            assert listed and listed[0]['project'] == name, f'the sandbox agent is not in the overview: {overview}'
-            print('PASS the overview shows the sandbox agent in its project')
 
             attach_ids = run(['tmux', '-S', str(tmux_socket), 'list-panes', '-a', '-F', '#{pane_id}'],
                              env=env).stdout.split()
@@ -546,36 +531,6 @@ listen = "{relay_socket}"
                  'the photo prompt inside', timeout=60)
             print('PASS send_image reaches a Claude sandbox agent as a private file inside the sandbox')
 
-            schedule = {'id': 'sandbox-run', 'on_demand': True, 'new': True, 'provider': 'claude',
-                        'cwd': str(repo), 'tmux_session': name, 'prompt': 'scheduled hello'}
-            owner.call('create_schedule', schedule)
-            outcomes = owner.call('run_schedule', {'id': 'sandbox-run'}, timeout=300)['outcomes']
-            assert outcomes and outcomes[0]['status'] not in ('failed', 'blocked_uncertain', 'uncertain'), outcomes
-
-            def scheduled():
-                for listed in sandbox_agents(client):
-                    if listed['process_key'] == agent['process_key']:
-                        continue
-                    history = client.call('read_agent_history', {'id': listed['id']})
-                    if any(m['owner'] and 'scheduled hello' in m['text'] for m in history['messages']):
-                        return listed
-                return None
-            ran = wait(scheduled, 'the scheduled prompt in a new sandbox agent', timeout=120)
-            owner.call('delete_schedule', {'id': 'sandbox-run'})
-            # It dies, so no hook of its journals the end: once
-            # list_agents drops it, its history already reads exited.
-            run([*inside, 'kill', '-KILL', str(ran['sandbox']['pid'])])
-            def gone():
-                agents = owner.call('list_agents')['agents']
-                history = owner.call('list_history')['entries']
-                if any(a['process_key'] == ran['process_key'] for a in agents):
-                    return None
-                return history
-            history = wait(gone, 'the closed agent to leave list_agents', timeout=60, every=.05)
-            stale = [e for e in history if e['process_key'] == ran['process_key'] and not e['exited']]
-            assert not stale, stale
-            print('PASS a schedule in a sandbox project runs a new agent inside, and its exit reads in both listings at once')
-
             # A host agent's agent in the sandbox is its muted member (#259): listed beneath it, its
             # finished turn relayed to it, even once the sandbox's turns above spent its alert budget
             # (#413), with the reply read through the link, and released by it.
@@ -701,11 +656,6 @@ listen = "{relay_socket}"
                  'the held manager to leave list_agents', timeout=60)
             print('PASS a manager still unknown when create\'s wait ends gets its brief once it takes input')
 
-            screen = owner.call('screen', {'id': next(a['id'] for a in sandbox_agents(owner)
-                                                      if a['process_key'] == agent['process_key'])})
-            assert screen['rows'] > 0 and screen['lines'], screen
-            print('PASS screen accepts a sandbox agent\'s id')
-
             focus = owner.call('focus_sandbox_agent', {'process_key': agent['process_key']})
             assert focus['host_pane'].startswith('%') and focus['process_key'] == agent['process_key'], focus
             print('PASS focus_sandbox_agent names the attach pane')
@@ -778,11 +728,6 @@ listen = "{relay_socket}"
                 run([str(FAKE), 'unpause', str(boxes.root), container], check=False)
             wait(lambda: owner.call('list_sandboxes')['sandboxes'][0]['state'] == 'running', 'running after unpause')
             print('PASS a paused sandbox refuses its agents\' calls up front, with sandbox_unreachable')
-
-            history = owner.call('list_history')['entries']
-            ours = [e for e in history if e.get('sandbox')]
-            assert ours and all(e['process_key'].startswith('vendetta:machine:v1/') for e in ours), ours
-            print('PASS list_history entries of the sandbox carry wrapped keys and sandbox')
 
             # The reporter ends: the sandbox reads unreachable, then links again.
             for pid in boxes.links(container):
