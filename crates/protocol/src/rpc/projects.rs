@@ -28,6 +28,10 @@ pub mod refusals {
     pub const HARNESS_DENIED: &str = "harness_denied";
     /// A placement rule denies the login named on that place.
     pub const LOGIN_DENIED: &str = "login_denied";
+    /// The coordinator does not serve the login named now.
+    pub const LOGIN_UNAVAILABLE: &str = "login_unavailable";
+    /// A sandbox's agents take the logins its Sharing grants, not the one named.
+    pub const LOGIN_SANDBOX: &str = "login_sandbox";
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

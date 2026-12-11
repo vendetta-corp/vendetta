@@ -1287,7 +1287,26 @@ fn serve_connection(
                                 answer?,
                             ))?);
                         }
-                        let answer = if page == vendetta_secrets::page::PAGE {
+                        let answer = if page == vendetta_secrets::page::PAGE
+                            && [
+                                vendetta_base::settings::edit::OVERRIDE_HERE,
+                                vendetta_base::settings::edit::RESET_TO_SHARED,
+                            ]
+                            .contains(&action.as_str())
+                        {
+                            // Override here and Reset to shared on a chat
+                            // plugin's `secret_approvals`: the owner's.
+                            vendetta_people::people::admin::require_admin("ui_call")?;
+                            control.require_owner_decision("ui_call")?;
+                            let done = vendetta_base::settings::edit::act(
+                                &action,
+                                &args,
+                                &vendetta_people::secrets::config_path(),
+                            )
+                            .unwrap_or_else(|| anyhow::bail!("ui_unknown: no action {action}"))?;
+                            vendetta_secrets::page::refresh(vendetta_people::secrets::worker());
+                            done
+                        } else if page == vendetta_secrets::page::PAGE {
                             // As the caller the secret_* methods find, never the worker.
                             let who = secrets_caller(&mut control, &peer, reporter)
                                 .map_err(|why| anyhow::anyhow!("owner_only: {why}"))?;

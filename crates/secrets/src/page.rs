@@ -625,6 +625,15 @@ fn grants(page: &mut Builder, input: &Input) -> Option<String> {
     (!children.is_empty()).then(|| page.section("grants", "Grants", children))
 }
 
+/// What adds where a setting comes from, and the actions that move it between
+/// the config's layers, to a row: the worker's, set once at start.
+static MARK: std::sync::OnceLock<fn(&mut Value, &str)> = std::sync::OnceLock::new();
+
+/// Sets what marks a row with its setting's source ([`MARK`]).
+pub fn mark_with(mark: fn(&mut Value, &str)) {
+    let _ = MARK.set(mark);
+}
+
 fn approvals(page: &mut Builder, chats: &[ChatApprovals]) -> Option<String> {
     let mut children = Vec::new();
     for chat in chats {
@@ -635,6 +644,12 @@ fn approvals(page: &mut Builder, chats: &[ChatApprovals]) -> Option<String> {
         if !chat.config {
             row["locked"] = json!(true);
             row["status"] = json!("in config");
+        }
+        if let Some(mark) = MARK.get() {
+            mark(
+                &mut row,
+                &format!("plugins.{}.secret_approvals", chat.platform),
+            );
         }
         children.push(page.add(&key("approval", &[&chat.platform]), row));
     }

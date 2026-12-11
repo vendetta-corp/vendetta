@@ -84,6 +84,12 @@ pub fn start_page(
     chats: impl Fn() -> Vec<String> + Send + 'static,
     changed: impl Fn() + Send + 'static,
 ) {
+    // A chat's approvals row says where its `secret_approvals` comes from.
+    vendetta_secrets::page::mark_with(|row, key| {
+        if let Ok(layers) = vendetta_base::settings::shared::Layers::read(&config_path()) {
+            vendetta_base::settings::edit::mark(row, &layers, key);
+        }
+    });
     vendetta_secrets::page::start(worker(), chats, changed);
 }
 

@@ -183,11 +183,13 @@ pub fn resolve(
     );
     ensure!(
         !vendetta_base::settings::sandboxes::inside(),
-        "login_sandbox: a sandbox's agents take the logins its Sharing grants"
+        "{}: a sandbox's agents take the logins its Sharing grants",
+        vendetta_protocol::rpc::projects::refusals::LOGIN_SANDBOX
     );
     ensure!(
         source == Login::Own || crate::agents::above::above().coordinator_login(),
-        "login_unavailable: the coordinator does not serve its {} login now",
+        "{}: the coordinator does not serve its {} login now",
+        vendetta_protocol::rpc::projects::refusals::LOGIN_UNAVAILABLE,
         asked.provider.name()
     );
     taken.logins.insert(asked.provider, source);

@@ -284,6 +284,20 @@ fn approval_switches_add_up_with_config_and_config_off_locks() {
     assert!(drawn.page()["nodes"].get("approvals").is_none());
 }
 
+/// Each approvals row is marked with its plugin's `secret_approvals`, as the
+/// worker's mark gives where it comes from.
+#[test]
+fn approval_rows_say_where_their_setting_comes_from() {
+    mark_with(|row, key| row["source"] = json!(key));
+    let page = Drawn::new(false).page();
+    for platform in ["telegram", "discord"] {
+        assert_eq!(
+            page["nodes"][format!("approval:{platform}")]["source"],
+            format!("plugins.{platform}.secret_approvals")
+        );
+    }
+}
+
 #[test]
 fn the_owners_own_read_says_you_once() {
     let entry: AuditEntry = from(json!({"seq": 9, "at_ms": NOW, "action": "reveal",

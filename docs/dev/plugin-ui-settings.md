@@ -36,7 +36,10 @@ worker rewords each minute.
 A `toggle_row` bound to a config key carries `source` (app-wire `SettingSource`): `default`
 (no layer sets it), `coordinator` (the coordinator's shared layer, `shared.toml`), or `here`
 (this worker's config.toml). The row shows it after `status`: "From coordinator", "Set
-here"; `default` shows nothing. An app that does not know a value shows nothing.
+here"; `default` shows nothing. An app that does not know a value shows nothing. Marked:
+the Plugins and Workflows pages' switches (`enabled`), the Secrets page's "Approve from"
+rows (`plugins.NAME.secret_approvals`, marked through `vendetta_secrets::page::mark_with`),
+and `claude.login`.
 
 On a joined worker its `actions` gain, beside the row's own:
 

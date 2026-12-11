@@ -206,7 +206,8 @@ pub fn resolve(name: &str, provider: &str, requested: Option<LoginPick>) -> anyh
                 if let Some(source) = asked.source.map(logins::from_wire) {
                     anyhow::ensure!(
                         start.logins.get(&asked.provider) == Some(&source),
-                        "login_sandbox: a sandbox's agents take the logins its Sharing grants"
+                        "{}: a sandbox's agents take the logins its Sharing grants",
+                        vendetta_protocol::rpc::projects::refusals::LOGIN_SANDBOX
                     );
                 }
             }
