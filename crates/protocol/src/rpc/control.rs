@@ -25,6 +25,7 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<NotifyReply>(),
         typed::<ProjectFiles>(),
         typed::<ResourcesSnapshot>(),
+        typed::<WorkerMemory>(),
         typed::<SetDeclared>(),
         typed::<TeamUpdate>(),
     ]
@@ -130,6 +131,15 @@ pub struct NotifyReply {}
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ResourcesSnapshot {}
+
+/// What holds the worker's heap: glibc's counts and its sampled sites.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerMemory {
+    /// The most sites listed, largest first: 30 when absent.
+    #[serde(default)]
+    pub top: Option<usize>,
+}
 
 /// Every other linked worker's `resources_snapshot`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -276,6 +286,7 @@ pub struct HostResources {
 }
 
 request!(ResourcesSnapshot = "resources_snapshot" => HostResources);
+request!(WorkerMemory = "worker_memory" => crate::heap::Report);
 request!(FleetResources = "fleet_resources" => FleetHosts);
 request!(CallerIdentity = "caller_identity" => Caller);
 request!(NotifyReply = "notify_reply" => Flagged);

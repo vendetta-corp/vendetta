@@ -37,7 +37,8 @@ after on the same kit elements.
   state (change, revision, path, side, line, mark number, message id, `open`,
   `outdated`, `addressed`), never comment text, per the rule that Vendetta persists
   no messages.
-- **Kept forever.** Change records and mirrors are never pruned automatically.
+- **Kept forever.** Change records and pinned revisions are never pruned automatically;
+  hourly, a mirror drops loose objects nothing reaches and packs the rest.
   Deleting a conversation (auto-delete included) keeps its changes, listed under
   the agent's title as it was; the text of its comments goes with its transcript,
   their anchors stay. Agents close their own changes, managers their members';
@@ -84,7 +85,7 @@ Checked on every ref move of the base and each minute for open changes, in the m
 |---|---|
 | merge or fast-forward | the tip is an ancestor of the base (`merge-base --is-ancestor`) |
 | rebase, cherry-pick | every commit's `patch-id --stable` appears in `merge_base..base` (`git cherry`); some → `partial` |
-| squash | `git merge-tree --write-tree base tip` yields the base's own tree: merging adds nothing |
+| squash | `git merge-tree --write-tree base tip` yields the base's own tree: merging adds nothing (its objects go to a scratch store, dropped after) |
 | PR merged on the host | the PR lookup below says merged, whatever the refs say |
 
 A deleted branch with none of these is `open` with "branch gone" until the agent or

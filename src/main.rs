@@ -17,6 +17,11 @@ mod test_support;
 mod world;
 
 use anyhow::{Context, Result};
+
+/// The worker samples its heap as it runs (`vendetta notify memory`); a
+/// command that never starts sampling only counts bytes.
+#[global_allocator]
+static HEAP: vendetta_protocol::heap::Sampled = vendetta_protocol::heap::Sampled;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use std::path::PathBuf;
 

@@ -62,6 +62,16 @@ pub(crate) enum Command {
     /// Send a test alert through every plugin that delivers alerts;
     /// fail if any of them fails.
     Test,
+    /// What holds the running worker's heap: glibc's counts, then the code
+    /// that allocated what is live, sampled, largest first.
+    Memory {
+        /// How many places to list.
+        #[arg(long, default_value_t = 15)]
+        top: usize,
+        /// Print the worker's answer as JSON, its frames unnamed.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub(crate) fn command(
@@ -78,7 +88,9 @@ pub(crate) fn command(
             ensure_worker_enabled(&settings)?;
             start(&paths, config, socket)
         }
+        Command::Memory { top, json } => memory(top, json),
         Command::Run { startup_id } => {
+            vendetta_protocol::heap::start();
             vendetta_protocol::exit_on_panic();
             let settings = Config::load(config.clone())?;
             ensure_worker_enabled(&settings)?;
@@ -126,6 +138,103 @@ pub(crate) fn command(
             Ok(())
         }
     }
+}
+
+/// Prints `worker_memory`: each place with its frames named by `addr2line`
+/// from the binaries' symbols, the allocator's own frames left out.
+fn memory(top: usize, json: bool) -> Result<()> {
+    let report: vendetta_protocol::heap::Report =
+        vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "notify-memory")
+            .context("No worker runs; start it with `vendetta notify start`")?
+            .request(&vendetta_protocol::rpc::control::WorkerMemory { top: Some(top) })?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    let mb = |bytes: u64| bytes as f64 / (1024.0 * 1024.0);
+    println!(
+        "heap: {:.1} MB in use, {:.1} MB free inside it, {:.1} MB in mappings of their own",
+        mb(report.in_use),
+        mb(report.free),
+        mb(report.mapped)
+    );
+    if !report.sampling {
+        println!("This worker does not sample its heap.");
+        return Ok(());
+    }
+    let sampled: u64 = report.sites.iter().map(|site| site.bytes).sum();
+    println!(
+        "top {} places, {:.1} MB of the sampled heap:",
+        report.sites.len(),
+        mb(sampled)
+    );
+    let names = name_frames(&report.sites);
+    for site in &report.sites {
+        println!("\n{:7.1} MB  {} samples", mb(site.bytes), site.samples);
+        let names: Vec<&str> = site
+            .frames
+            .iter()
+            .map(|frame| names.get(frame).map_or(frame.as_str(), String::as_str))
+            .filter(|name| !name.contains("vendetta_protocol::heap"))
+            .collect();
+        // What was allocated, then the Vendetta code that asked for it.
+        if let Some(first) = names.first() {
+            println!("    {}", shorten(first));
+        }
+        for name in names.iter().skip(1).filter(|name| ours(name)).take(6) {
+            println!("    {}", shorten(name));
+        }
+    }
+    Ok(())
+}
+
+/// Whether a frame is Vendetta's own code, not a library's or the standard one.
+fn ours(name: &str) -> bool {
+    let path = name.trim_start_matches('<');
+    path.starts_with("vendetta")
+}
+
+/// A frame's name cut to one line.
+fn shorten(name: &str) -> String {
+    const WIDTH: usize = 160;
+    if name.chars().count() <= WIDTH {
+        return name.to_owned();
+    }
+    let cut: String = name.chars().take(WIDTH).collect();
+    format!("{cut}…")
+}
+
+/// `PATH+0xADDRESS` to its function's name, each file's frames in one `addr2line`.
+fn name_frames(
+    sites: &[vendetta_protocol::heap::Site],
+) -> std::collections::HashMap<String, String> {
+    let mut by_file: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+    for frame in sites.iter().flat_map(|site| &site.frames) {
+        if let Some((path, address)) = frame.rsplit_once('+') {
+            by_file.entry(path).or_default().push(address);
+        }
+    }
+    let mut names = std::collections::HashMap::new();
+    for (path, mut addresses) in by_file {
+        addresses.sort_unstable();
+        addresses.dedup();
+        let Ok(out) = std::process::Command::new("addr2line")
+            .args(["-f", "-C", "-e", path])
+            .args(&addresses)
+            .stderr(std::process::Stdio::null())
+            .output()
+        else {
+            break;
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let lines: Vec<&str> = text.lines().collect();
+        for (address, pair) in addresses.iter().zip(lines.chunks(2)) {
+            if pair[0] != "??" {
+                names.insert(format!("{path}+{address}"), pair[0].to_owned());
+            }
+        }
+    }
+    names
 }
 
 /// The worker serves the chooser and plugins even with no alert backend.

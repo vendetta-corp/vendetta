@@ -104,9 +104,15 @@ fn trim_heap() {
     }
 }
 
+/// The monitor's finished checks, which a test waits on.
+#[cfg(test)]
+static CHECKS: AtomicU64 = AtomicU64::new(0);
+
 fn monitor() {
     let mut trimmed = Instant::now();
     loop {
+        #[cfg(test)]
+        CHECKS.fetch_add(1, Ordering::AcqRel);
         thread::sleep(Duration::from_millis(250));
         if trimmed.elapsed() >= TRIM {
             trim_heap();
@@ -159,6 +165,7 @@ mod tests {
         let _hung = Heartbeat::new("hung", Duration::from_millis(100));
         for _ in 0..100 {
             beating.beat();
+            // sleep-ok: the stand-in loop beats on its own pace while another stays hung.
             thread::sleep(Duration::from_millis(100));
         }
     }
@@ -186,6 +193,12 @@ mod tests {
     #[test]
     fn dropped_heartbeats_are_not_watched() {
         drop(Heartbeat::new("dropped", Duration::ZERO));
-        thread::sleep(Duration::from_millis(600));
+        // A whole check begun after the drop leaves the process running.
+        let after = CHECKS.load(Ordering::Acquire) + 2;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while CHECKS.load(Ordering::Acquire) < after {
+            assert!(Instant::now() < deadline, "the watchdog never checked");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }

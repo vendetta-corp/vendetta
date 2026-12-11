@@ -217,6 +217,7 @@ mod tests {
             let stored = stored.clone();
             move || teams(stored)
         });
+        // sleep-ok: lets the waiter block on the key first; it reads the team either way.
         thread::sleep(Duration::from_millis(50));
         joining.keyed("member");
         let seen = waiter.join().unwrap();

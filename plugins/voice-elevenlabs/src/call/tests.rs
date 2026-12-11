@@ -427,7 +427,6 @@ fn only_a_call_minted_here_signed_with_its_key_connects_once() {
             fake.clone(),
         )))
         .unwrap();
-    std::thread::sleep(Duration::from_millis(2));
     assert!(calls.claim("conv_3", &KEY, out).is_none());
     // Two at once at most.
     assert_eq!(

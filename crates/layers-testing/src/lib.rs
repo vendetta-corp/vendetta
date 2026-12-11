@@ -1,9 +1,11 @@
 //! What the layer crates' and the binary's tests share: the harnesses a test
 //! process serves itself in place of the owner's plugins ([`serve`]), and a
-//! short temporary directory ([`tempdir`]). Only
+//! short temporary directory ([`tempdir`]), and what ends a test's tmux
+//! servers however it ends ([`reaper::OnExit`]). Only
 //! dev-dependencies name this crate, so no build the owner runs has them.
 
 pub mod fixture;
+pub mod reaper;
 
 use std::sync::Once;
 use vendetta_harness::Plugin;

@@ -1998,6 +1998,7 @@ mod tests {
         assert_eq!(changes.restarted, ["one"]);
         assert!(changes.started.is_empty() && changes.stopped.is_empty());
         wait_for("plugin one did not restart", || count("one") == 2);
+        // sleep-ok: a window in which the unchanged plugin must not restart.
         thread::sleep(Duration::from_millis(300));
         assert_eq!(count("two"), 1);
 
@@ -2054,6 +2055,7 @@ mod tests {
         assert_eq!(supervisor.apply(&config, &raw, false).0.restarted, ["one"]);
         wait_for("the new table did not run", || count("new") == 1);
         // The restart it was asked for ended no run of the new table.
+        // sleep-ok: a window past the 1 s backoff the old run waited out, in which no second run may start.
         thread::sleep(Duration::from_millis(1500));
         assert_eq!(count("new"), 1);
         assert_eq!(supervisor.states()["one"], "starting");

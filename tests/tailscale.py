@@ -29,6 +29,8 @@ import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
+# The plugin's spacing between counted misses, shortened from its 5 s.
+MISS_SPACING = 1.5
 sys.path.insert(0, str(HERE))
 import owned_worker  # noqa: E402
 from people_cli import Fixture, check, free_port  # noqa: E402
@@ -248,11 +250,13 @@ def scenario(fixture, control, admin_port):
     # The name stops answering: after three misses, back to the port.
     (base / 'approved').write_text('vendetta.test.ts.net\n')
     sync()
-    time.sleep(1)
+    # Misses count at most once in MISS_SPACING, however many passes events bring.
+    for _ in range(4):
+        sync()
+    time.sleep(.5)  # sleep-ok: a window in which one miss must not switch back
     check(moved(their_state) == name_url, f'one miss switched back: {moved(their_state)}')
-    # Misses count at most once in 5 s, however many passes events bring.
     for _ in range(3):
-        time.sleep(5.5)
+        time.sleep(MISS_SPACING + .5)  # sleep-ok: misses count only this far apart
         sync()
     wait('ana back on the port', lambda: moved(their_state) == port_url, timeout=90)
     check(config.read_text() == their_config, 'their config was rewritten')
@@ -446,6 +450,7 @@ def main():
             (runtime / 'run').mkdir(mode=0o700)
             fixture.env['XDG_RUNTIME_DIR'] = str(runtime / 'run')
             fixture.env['XDG_CONFIG_HOME'] = str(base / 'xdg-config')
+            fixture.env['VENDETTA_TEST_TAILSCALE_MISS_SPACING_MS'] = str(int(MISS_SPACING * 1000))
             with contextlib.ExitStack() as stack:
                 stack.enter_context(owned_worker.worker(
                     binary, runtime / 'no-tmux.sock', fixture.config, fixture.env,

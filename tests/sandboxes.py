@@ -361,12 +361,14 @@ print(",".join(reached))
             launcher = runtime if runtime == 'docker' else f'env XDG_RUNTIME_DIR=/run/user/{os.getuid()} podman'
             assert len(flags) == 1, start
             run(['tmux', '-S', str(tmux_socket), 'new-window', '-d', '-t', name, '-n', 'keys',
-                 f"{launcher} exec -it '{flags[0]}' {container} sh -c 'stty -ixon; cat -v'"], env=env)
-            time.sleep(2)
-            run(['tmux', '-S', str(tmux_socket), 'send-keys', '-t', f'{name}:keys', 'C-p', 'C-q', 'x', 'Enter'],
+                 f"{launcher} exec -it '{flags[0]}' {container} sh -c 'stty -ixon; echo KEYS-READY; cat -v'"],
                 env=env)
             screen_text = lambda: run(['tmux', '-S', str(tmux_socket), 'capture-pane', '-p', '-t',
                                        f'{name}:keys'], env=env, check=False).stdout
+            wait(lambda: 'KEYS-READY' in screen_text(), lambda: 'The keys window did not start:\n' + screen_text(),
+                 timeout=30)
+            run(['tmux', '-S', str(tmux_socket), 'send-keys', '-t', f'{name}:keys', 'C-p', 'C-q', 'x', 'Enter'],
+                env=env)
             try:
                 wait(lambda: '^P^Qx' in screen_text(), 'Ctrl+P Ctrl+Q to reach the sandbox', timeout=10)
             except AssertionError:

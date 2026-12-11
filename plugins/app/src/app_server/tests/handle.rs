@@ -322,6 +322,7 @@ fn a_burst_of_calls_waits_its_turn_and_every_one_is_answered() {
     let socket_path = directory.path().join("control.sock");
     let calls = fake_control(socket_path.clone(), |method, _| match method {
         "scheduler_status" => {
+            // sleep-ok: the stand-in worker's call takes a while, so calls queue
             thread::sleep(Duration::from_millis(20));
             Some(Ok(json!({"running":true,"schedules":[]})))
         }
@@ -374,6 +375,7 @@ fn a_burst_of_calls_waits_its_turn_and_every_one_is_answered() {
         ok.len()
     );
     assert!(ok.is_disjoint(&busy));
+    // sleep-ok: a window in which a refused call must not run
     thread::sleep(Duration::from_millis(100));
     assert_eq!(
         calls.lock().unwrap().len() - before,

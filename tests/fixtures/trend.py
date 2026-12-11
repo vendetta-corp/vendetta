@@ -12,10 +12,12 @@ A time 20% or more over the median, and past a floor that keeps noise out, is re
 `slower:` line naming what grew. `python3 tests/run.py --trend` prints the last round's report.
 """
 
+import fcntl
 import json
 import os
 import re
 import statistics
+import tempfile
 from pathlib import Path
 
 GROWTH = 1.2
@@ -50,17 +52,24 @@ def load(path=None):
 
 
 def record(run, path=None):
-    """Appends one run; keeps the last KEEP."""
+    """Appends one run; keeps the last KEEP. Under a lock beside the file, since every checkout's
+    run.py writes it."""
     path = path or runs_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    runs = load(path)
-    with path.open('a') as file:
-        file.write(json.dumps(run, separators=(',', ':')) + '\n')
-    if len(runs) + 1 > KEEP + 50:
-        kept = (runs + [run])[-KEEP:]
-        temporary = path.with_suffix('.tmp')
-        temporary.write_text(''.join(json.dumps(r, separators=(',', ':')) + '\n' for r in kept))
-        temporary.replace(path)
+    with open(path.with_name(path.name + '.lock'), 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with path.open('a') as file:
+            file.write(json.dumps(run, separators=(',', ':')) + '\n')
+        runs = load(path)
+        if len(runs) > KEEP + 50:
+            handle, name = tempfile.mkstemp(prefix=path.name + '.', suffix='.tmp', dir=path.parent)
+            try:
+                with os.fdopen(handle, 'w') as file:
+                    file.write(''.join(json.dumps(r, separators=(',', ':')) + '\n' for r in runs[-KEEP:]))
+                os.replace(name, path)
+            except BaseException:
+                Path(name).unlink(missing_ok=True)
+                raise
 
 
 def slow_list(config):

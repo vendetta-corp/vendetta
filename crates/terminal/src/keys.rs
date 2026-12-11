@@ -343,8 +343,8 @@ mod tests {
             .unwrap();
         // The terminal restarted: the same bindings load again.
         applied.refresh(true, render, load).unwrap();
-        // A config that does not render keeps the bindings.
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        // A config that does not render keeps the bindings. (Each write
+        // changes the file's length, so its stamp, however close in time.)
         fs::write(&config, "alt+x!").unwrap();
         assert!(
             applied

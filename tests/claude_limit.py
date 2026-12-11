@@ -21,7 +21,7 @@ import sys
 import tempfile
 import threading
 import time
-from fixtures.waiting import wait  # noqa: E402
+from fixtures.waiting import soon, wait  # noqa: E402
 from fixtures import build  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
@@ -137,14 +137,14 @@ def main():
             def typed():
                 if prompt not in screen():
                     tmux('send-keys', '-t', 'limit', '-l', prompt)
-                    time.sleep(1)
-                return prompt in screen()
+                    return soon(lambda: prompt in screen(), 1)
+                return True
             wait(typed, f'Claude did not take the prompt:\n{screen()}')
 
             def submitted():
                 if len(requests) < count:
                     tmux('send-keys', '-t', 'limit', 'Enter')
-                    time.sleep(2)
+                    soon(lambda: len(requests) >= count, 2)
                 return len(requests) >= count
             wait(submitted, f'Claude did not submit the prompt:\n{screen()}')
 

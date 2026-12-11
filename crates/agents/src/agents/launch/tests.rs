@@ -139,6 +139,7 @@ fn rejected_launch_does_not_consume_resume() {
     // A child another test spawns holds a copy of the lock until it execs.
     let reacquired = (0..200).any(|_| {
         ResumeGuard::at(dir.path(), "thread").is_ok() || {
+            // sleep-ok: a step of the poll above, until the lock is free.
             std::thread::sleep(std::time::Duration::from_millis(10));
             false
         }

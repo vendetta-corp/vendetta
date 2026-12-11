@@ -79,7 +79,7 @@ fn a_quiet_device_that_answers_pings_stays_connected_and_a_silent_one_goes() {
             .set_read_timeout(Some(Duration::from_millis(100)))
             .unwrap();
     }
-    let until = Instant::now() + idle + Duration::from_secs(1);
+    let until = Instant::now() + idle + Duration::from_millis(500);
     while Instant::now() < until {
         match quiet.ws.read() {
             Ok(Message::Close(_)) => panic!("a device answering pings was closed as idle"),
@@ -96,16 +96,28 @@ fn a_quiet_device_that_answers_pings_stays_connected_and_a_silent_one_goes() {
     assert_eq!(next_of(&mut quiet, "pong")["type"], "pong");
 
     // One that neither reads nor writes answers no ping: it goes once idle.
+    // Its bytes are read under the WebSocket, so no ping is answered, until
+    // the server closes the connection.
     let (mut silent, _, _) = pair(&fixture);
-    std::thread::sleep(idle + Duration::from_secs(1));
+    let MaybeTlsStream::Plain(stream) = silent.ws.get_mut() else {
+        panic!("a plain connection");
+    };
+    stream
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let until = Instant::now() + idle * 5;
+    let mut bytes = [0; 4096];
     let mut closed = false;
-    for _ in 0..50 {
-        match silent.ws.read() {
-            Ok(Message::Close(_)) | Err(_) => {
-                closed = true;
-                break;
-            }
+    while !closed && Instant::now() < until {
+        match std::io::Read::read(stream, &mut bytes) {
+            Ok(0) => closed = true,
             Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => closed = true,
         }
     }
     assert!(

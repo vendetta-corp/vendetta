@@ -381,7 +381,7 @@ def main():
                                      for device in json.loads(copy.read_text())['devices']),
                          f'The subscription did not reach {name}', 30)
         # The workers' own apps would push to the same subscription: none may.
-        time.sleep(3 * POLL_MS / 1000)
+        time.sleep(3 * POLL_MS / 1000)  # sleep-ok: polls in which the workers' own apps may not push
         alerted = subprocess.run([str(BINARY), 'alert', 'Kettle boiled'],
                                  env={**workers['b']['env'], 'VENDETTA_AGENT': agents['b']['conversation_key']},
                                  capture_output=True, text=True, timeout=30)
@@ -496,7 +496,7 @@ def main():
         for name in ('a', 'b'):
             assert not works(workers[name]['port'], own[name]['token']), f'{name}\'s revoked device still works there'
         # The workers, still linked, do not hand them back.
-        time.sleep(5 * POLL_MS / 1000)
+        time.sleep(5 * POLL_MS / 1000)  # sleep-ok: polls in which the workers must not hand the devices back
         assert listed() == {}
         gone = waiting.wait(lambda: connect(app_port), 'reconnect', 30)
         gone.send({'type': 'hello', 'token': token})

@@ -234,9 +234,9 @@ def measure(control, plugin, repo, base, name, idle):
         except AssertionError as error:
             numbers['patch_error'] = str(error)[-160:]
     # Idle: nothing moves.
-    time.sleep(3)
+    time.sleep(3)  # sleep-ok: the bench settles before its idle window
     cpu, switches = plugin.cpu(), plugin.switches()
-    time.sleep(idle)
+    time.sleep(idle)  # sleep-ok: the idle window measured
     numbers['idle_cpu_ms_per_min'] = (plugin.cpu() - cpu) * 1000 * 60 / idle
     numbers['idle_switches_per_min'] = (plugin.switches() - switches) * 60 / idle
     numbers.update({f'{k.lower()}_mb': v for k, v in plugin.memory().items()})

@@ -9,6 +9,7 @@ pub mod deletion;
 mod dictation;
 pub mod dirs;
 mod harness;
+pub mod heap;
 pub mod history;
 mod keys;
 mod master;

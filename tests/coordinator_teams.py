@@ -228,7 +228,7 @@ def main():
         before = typed()
         (temp / f'b/fixture/state-{member_pid}').write_text(json.dumps(dict(state='running', detail='Working')))
         waiting.wait(lambda: member_state() == 'running', 'The member did not run', 30)
-        time.sleep(.5)
+        time.sleep(.5)  # sleep-ok: the member reads running a while before its turn ends
         now = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
         lines = [{'type': 'session', 'version': 1, 'id': f'relay-{member_pid}', 'timestamp': now, 'cwd': str(project)},
                  {'type': 'message', 'id': 'u0', 'parentId': None, 'timestamp': now,

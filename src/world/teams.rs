@@ -993,11 +993,16 @@ fn a_manager_with_no_request_is_named_from_its_first_prompt_and_an_exited_member
     let records: Value = serde_json::from_slice(&std::fs::read(&observed).unwrap()).unwrap();
     let mut startless = records.as_array().unwrap().last().unwrap().clone();
     startless["process_start"] = json!("");
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    world.write(
-        &format!("history/observed-fixture-{}-.json", member.pid),
-        &json!([startless]),
-    );
+    let name = format!("history/observed-fixture-{}-.json", member.pid);
+    world.write(&name, &json!([startless]));
+    // The newest journal: written after the observed one, whatever the clock's grain.
+    let observed_at = std::fs::metadata(&observed).unwrap().modified().unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(world.state().join(&name))
+        .unwrap()
+        .set_modified(observed_at + std::time::Duration::from_secs(1))
+        .unwrap();
     let mut found = Value::Null;
     wait("the exited member reads exited", || {
         found = world.call("team", json!({"manager": lead})).unwrap()["members"]

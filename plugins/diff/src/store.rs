@@ -161,8 +161,8 @@ pub struct Change {
     #[serde(default)]
     pub active_ms: i64,
     /// The tip and base it was last checked merged at: unmoved, it is not
-    /// checked again.
-    #[serde(skip)]
+    /// checked again, after a restart too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked: Option<(String, String)>,
 }
 
@@ -635,5 +635,70 @@ mod tests {
         crate::git::place(&f.repo).unwrap();
         f.mirror.fetch(&f.change.repo.common).unwrap();
         assert!(!witness.exists(), "a hook ran");
+    }
+
+    fn loose(mirror: &Mirror) -> usize {
+        std::fs::read_dir(mirror.dir.join("objects"))
+            .unwrap()
+            .flatten()
+            .filter(|dir| dir.file_name().len() == 2)
+            .map(|dir| std::fs::read_dir(dir.path()).unwrap().count())
+            .sum()
+    }
+
+    #[test]
+    fn checking_a_merge_writes_nothing_to_the_mirror_and_maintenance_drops_loose_garbage() {
+        let mut f = fixture();
+        f.read();
+        // Both sides change a.txt: checking a squash merges its content.
+        git(&f.repo, &["checkout", "-q", "main"]);
+        commit(&f.repo, "a.txt", "zero\none\n", "elsewhere");
+        f.mirror.fetch(&f.change.repo.common).unwrap();
+        crate::git::run(Some(&f.mirror.dir), &["prune", "--expire=now"], None).unwrap();
+        crate::git::run(Some(&f.mirror.dir), &["repack", "-a", "-d", "-q"], None).unwrap();
+        assert_eq!(loose(&f.mirror), 0);
+        f.read();
+        assert_eq!(f.change.merged, None);
+        assert_eq!(
+            loose(&f.mirror),
+            0,
+            "the merge's objects stay out of the mirror"
+        );
+        assert!(!f.mirror.dir.join("scratch").join("1").exists());
+
+        // What nothing reaches goes once an hour old; the rest is packed.
+        let (_, garbage) = crate::git::run(
+            Some(&f.mirror.dir),
+            &["hash-object", "-w", "--stdin"],
+            Some(b"garbage"),
+        )
+        .unwrap();
+        let garbage = String::from_utf8(garbage).unwrap();
+        let path = f
+            .mirror
+            .dir
+            .join(format!("objects/{}/{}", &garbage[..2], garbage[2..].trim()));
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
+        std::fs::File::open(&path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        git(&f.repo, &["checkout", "-q", "feature"]);
+        commit(&f.repo, "c.txt", "sea\n", "more");
+        f.mirror.fetch(&f.change.repo.common).unwrap();
+        assert!(loose(&f.mirror) > 1);
+        f.mirror.maintain();
+        f.mirror.maintaining.take().unwrap().join().unwrap();
+        assert_eq!(loose(&f.mirror), 0);
+        assert!(!path.exists());
+        assert!(f.mirror.resolve("refs/heads/feature").is_some());
+        f.mirror.maintain();
+        assert!(f.mirror.maintaining.is_none(), "not again within the hour");
+
+        // The pair last checked outlives a restart.
+        let saved: Change =
+            serde_json::from_str(&serde_json::to_string(&f.change).unwrap()).unwrap();
+        assert!(saved.checked.is_some());
+        assert_eq!(saved.checked, f.change.checked);
     }
 }

@@ -51,6 +51,7 @@ async function best<T extends { tasks: { longest: number } }>(measure: () => Pro
 }
 
 /** Waits for the browser to be idle: two frames with nothing between. */
+// sleep-ok: a benchmark lets the page paint and settle between measured steps.
 const settle = (page: Page) => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 50)))));
 
 test("a 50,000-line file and 2,500 files open, expand, and scroll without long tasks", async ({ page }) => {

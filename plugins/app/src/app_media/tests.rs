@@ -1,5 +1,6 @@
 use super::*;
 use std::net::TcpListener;
+use std::sync::mpsc;
 
 #[test]
 fn ranges_follow_rfc_9110() {
@@ -67,6 +68,8 @@ fn grants_expire_and_stay_bounded_per_device() {
 
 struct Server {
     address: std::net::SocketAddr,
+    /// How each connection's serving ended, as it ends.
+    ended: mpsc::Receiver<Result<()>>,
 }
 
 fn server(bytes: &'static [u8]) -> Server {
@@ -76,9 +79,11 @@ fn server(bytes: &'static [u8]) -> Server {
 fn server_within(bytes: &'static [u8], bounds: Bounds) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
+    let (ending, ended) = mpsc::channel();
     thread::spawn(move || {
         for stream in listener.incoming() {
             let stream = stream.unwrap();
+            let ending = ending.clone();
             thread::spawn(move || {
                 assert!(is_media(&stream).unwrap());
                 let served = serve_within(
@@ -113,11 +118,11 @@ fn server_within(bytes: &'static [u8], bounds: Bounds) -> Server {
                     },
                     |token| token == "good",
                 );
-                let _ = served;
+                let _ = ending.send(served);
             });
         }
     });
-    Server { address }
+    Server { address, ended }
 }
 
 /// Sends requests on one connection and reads every response whole.
@@ -383,8 +388,8 @@ fn big(megabytes: usize) -> &'static [u8] {
 fn a_paused_reader_gets_the_rest_and_one_gone_quiet_is_ended() {
     let bytes = big(24);
     let bounds = Bounds {
-        stall: Duration::from_millis(2500),
-        revalidate: Duration::from_millis(50),
+        stall: Duration::from_millis(1000),
+        revalidate: Duration::from_millis(10),
         ..Bounds::default()
     };
     let server = server_within(bytes, bounds);
@@ -393,15 +398,21 @@ fn a_paused_reader_gets_the_rest_and_one_gone_quiet_is_ended() {
     let mut paused = reader(&server);
     let (head, first) = open_response(&mut paused, request, 1024 * 1024);
     assert!(head.starts_with("HTTP/1.1 206"), "{head}");
-    // Far longer than a write's own wait, under the stall bound.
-    thread::sleep(Duration::from_millis(1500));
+    // Far longer than a write's own wait (10 ms), well under the stall bound.
+    // sleep-ok: the paused reader reads nothing for a while
+    thread::sleep(Duration::from_millis(200));
     let mut rest = vec![0; bytes.len() - first.len()];
     paused.read_exact(&mut rest).unwrap();
     assert!(first == bytes[..first.len()] && rest == bytes[first.len()..]);
+    // Its connection ends once it goes, so the next to end is the quiet one's.
+    drop(paused);
+    let _ = server.ended.recv_timeout(Duration::from_secs(20)).unwrap();
 
     let mut quiet = reader(&server);
     open_response(&mut quiet, request, 1024 * 1024);
-    thread::sleep(Duration::from_millis(4000));
+    let ended = server.ended.recv_timeout(Duration::from_secs(20)).unwrap();
+    let error = ended.expect_err("a reader quiet past the bound kept its response");
+    assert!(error.to_string().contains("took nothing"), "{error}");
     let mut rest = Vec::new();
     let _ = quiet.read_to_end(&mut rest);
     assert!(

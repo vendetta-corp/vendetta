@@ -253,7 +253,7 @@ def main():
             assert NOTIFIED not in screen(), f'The subagent ended too soon:\n{screen()}'
             for _ in range(10):
                 assert state('running'), f'With the subagent working, the session read {claude()}:\n{screen()}'
-                time.sleep(.2)
+                time.sleep(.2)  # sleep-ok: the session reads running throughout a window
             assert any('import os, time' in json.dumps(call) for call in calls()), calls()
             # The server it started in the background is judged one from its listening socket.
             work = wait(lambda: (lambda w: w if [(i['kind'], i.get('serving', False)) for i in w]
@@ -305,7 +305,7 @@ def main():
                 agent = state('running')
                 assert agent and (agent.get('background') or {}).get('jobs', 0) >= 1, \
                     f'After the restart and reload, with its job running, the session read {claude()}'
-                time.sleep(.2)
+                time.sleep(.2)  # sleep-ok: the session reads running throughout a window
             assert REST_READ not in screen(), f'The job ended too soon:\n{screen()}'
             JOB_GATE.touch()
 
@@ -316,7 +316,7 @@ def main():
             assert shells() == [True], background()
             for _ in range(10):
                 assert state('idle'), f'With only its server running, the session read {claude()}:\n{screen()}'
-                time.sleep(.2)
+                time.sleep(.2)  # sleep-ok: the session reads idle throughout a window
             assert calls() == [], calls()
         print('PASS a Claude turn that ends while background work runs reads running until it ends, a background server aside')
     finally:

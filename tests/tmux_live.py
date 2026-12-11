@@ -18,6 +18,7 @@ import time
 import zlib
 
 import owned_worker
+from fixtures import pane_input  # noqa: E402
 
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
@@ -70,7 +71,7 @@ def screen(ansi=False):
 
 def key(*keys):
     tmux("send-keys", "-t", chooser, *keys)
-    time.sleep(0.2)
+    pane_input.read_by(tmux, chooser)
     drain()
 
 
@@ -355,6 +356,7 @@ for count in range(900):
             key("Enter")
             wait_for(lambda: re.search(r"Activity history\s+1/1", screen()), "live history did not dedupe the agent's events")
             key("0")
+            pane_input.quiet()
             assert current() == chooser, "history hint opened before confirmation"
             wait_for(lambda: "ANSI COLOR FIXTURE 界" in screen(), "live history preview did not follow selection")
             tmux("resize-window", "-t", chooser, "-x", "40", "-y", "24")
@@ -366,6 +368,7 @@ for count in range(900):
             key("g")
             key("g")
             key("0")
+            pane_input.quiet()
             assert current() == chooser, "compact history hint opened before confirmation"
             tmux("resize-window", "-t", chooser, "-x", str(width), "-y", str(height))
             wait_for(lambda: "VENDETTA" in screen() and "ANSI COLOR FIXTURE 界" in screen(), "live resize lost history selection or preview")
@@ -435,7 +438,7 @@ for count in range(900):
         # Escape shows every project, the non-agent fixture's too. Pause before
         # typing: Escape and "/" in one read are Alt+/, and the search would
         # then arrive as commands.
-        time.sleep(0.5)
+        time.sleep(0.5)  # sleep-ok: Escape alone, not Alt+/ with the search after; the popup is no pane to watch
         # The projects view searches the projects by name; the tree, every row.
         raw(b"/" + (SESSION if projects_view else f"{SESSION} {fixture}").encode())
         raw(b"\r")
@@ -446,7 +449,7 @@ for count in range(900):
         raw(b"\x1b[C")
         if projects_view:
             # Later steps added tabs to the project: search its agents for the fixture's pane.
-            time.sleep(0.5)
+            time.sleep(0.5)  # sleep-ok: the project's agents, which Right opens, must show before "/" searches them; the popup is no pane to watch
             raw(b"/" + fixture.encode())
             raw(b"\r")
         else:
@@ -461,7 +464,7 @@ for count in range(900):
             replay = Path(temp) / "popup.ansi"
             replay.write_bytes(wire)
             replay_pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "replay", "sh -c " + shlex.quote("cat " + shlex.quote(str(replay)) + "; sleep 10"))
-            time.sleep(0.5)
+            time.sleep(0.5)  # sleep-ok: the replay window draws before its capture (diagnostics after a failure)
             print("POPUP SCREEN", tmux("capture-pane", "-p", "-t", replay_pane, "-S", "0", "-E", "10"))
             raise
         print("PASS installed Alt+s binding, search, and exact pane jump on the live server")
@@ -474,13 +477,13 @@ for count in range(900):
         raw(b"g")  # History starts focused; switch to the tree for our non-agent fixture.
         wire.clear()
         raw(b"\x1b")
-        time.sleep(0.5)  # Escape alone, not Alt+/ with the search that follows.
+        time.sleep(0.5)  # sleep-ok: Escape alone, not Alt+/ with the search after; the popup is no pane to watch
         raw(b"/" + (SESSION if projects_view else f"{SESSION} {fixture}").encode())
         raw(b"\r")
         raw(b"\t")
         raw(b"\x1b[C")
         if projects_view:
-            time.sleep(0.5)
+            time.sleep(0.5)  # sleep-ok: the project's agents, which Right opens, must show before "/" searches them; the popup is no pane to watch
             raw(b"/" + fixture.encode())
             raw(b"\r")
         else:

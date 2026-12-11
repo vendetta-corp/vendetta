@@ -684,8 +684,16 @@ mod tests {
         let mut reader = Reader::default();
         let first = reader.read(&paths).skills["a"].hash.clone();
         assert_eq!(reader.read(&paths).skills["a"].hash, first);
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        let file = claude.join("a/SKILL.md");
+        let before = std::fs::metadata(&file).unwrap().modified().unwrap();
         skill(&claude, "a", "Two");
+        // Dated past the first, whatever the file system's clock resolution.
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(before + std::time::Duration::from_secs(1))
+            .unwrap();
         let second = reader.read(&paths);
         assert_ne!(second.skills["a"].hash, first);
         assert_eq!(second.skills["a"].description, "Two");

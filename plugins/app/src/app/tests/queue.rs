@@ -102,10 +102,14 @@ fn a_queued_message_stops_sending_however_the_turn_ends() {
     app.poll(Some(offset), &[], &[]).unwrap();
     assert_eq!(app.poll(Some(offset), &[], &[]).unwrap().len(), 1);
     assert!(hub.lock().queue_json(&id)["sending"].is_string());
-    std::thread::sleep(Duration::from_millis(80));
+    // Let go once its flight limit passes with the agent not running.
     let offset = hub.lock().incoming.back().unwrap().sequence + 1;
-    app.poll(Some(offset), &[], &[]).unwrap();
-    assert!(hub.lock().queue_json(&id)["sending"].is_null());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !hub.lock().queue_json(&id)["sending"].is_null() {
+        assert!(Instant::now() < deadline, "the quick turn never let go");
+        std::thread::sleep(Duration::from_millis(5));
+        app.poll(Some(offset), &[], &[]).unwrap();
+    }
 }
 
 #[test]

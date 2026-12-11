@@ -4,14 +4,25 @@
 
 use super::*;
 use vendetta_protocol::rpc::control::{
-    FleetHosts, FleetResources, HostResources, ResourcesSnapshot, WorkerResources,
+    FleetHosts, FleetResources, HostResources, ResourcesSnapshot, WorkerMemory, WorkerResources,
 };
 
 pub(super) const METHODS: &[Method] = &[
     ("sandbox_stats", sandbox_stats),
     ("resources_snapshot", resources_snapshot),
     ("fleet_resources", fleet_resources),
+    ("worker_memory", worker_memory),
 ];
+
+/// What holds the worker's heap, sampled as it runs: the owner's alone, since
+/// its stacks name the worker's code.
+fn worker_memory(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.require_owner_or_worker(name)?;
+    let args: WorkerMemory = serde_json::from_value(arguments)?;
+    Ok(serde_json::to_value(vendetta_protocol::heap::report(
+        args.top.unwrap_or(30).min(500),
+    ))?)
+}
 
 fn sandbox_stats(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;

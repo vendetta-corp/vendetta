@@ -18,6 +18,7 @@ import time
 
 from tmux_control import assert_native_launch
 import owned_worker
+from fixtures import pane_input  # noqa: E402
 from fixtures import build  # noqa: E402
 
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
@@ -69,7 +70,7 @@ def screen():
 
 def key(*keys):
     tmux("send-keys", "-t", chooser, *keys)
-    time.sleep(0.16)  # Separate Escape from following characters (Alt encoding).
+    pane_input.read_by(tmux, chooser)
     drain()
 
 
@@ -81,7 +82,7 @@ def press(*keys):
 
 def text(value):
     tmux("send-keys", "-t", chooser, "-l", "--", value)
-    time.sleep(0.16)
+    pane_input.read_by(tmux, chooser)
 
 
 def current():
@@ -350,7 +351,8 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         key("g")
         key("Home")
         key("0")  # Beta's latest question is first after deduplication.
-        assert any(re.match(r"^[›]\s+0\s", line) and "beta:" in line for line in screen().splitlines()), screen()
+        wait_for(lambda: any(re.match(r"^[›]\s+0\s", line) and "beta:" in line for line in screen().splitlines()),
+                 "hint 0 did not select beta's latest question")
         assert current().endswith(chooser)
         press("?")
         wait_for(lambda: "Move down" in screen(), "compact help missing shortcuts")
@@ -387,6 +389,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         assert f"Preview · {second}" not in screen(), "exited row previewed its replacement shell"
         before = current()
         key("0")
+        pane_input.quiet()
         assert current() == before, "confirmation-mode hint navigated to the replacement process"
         tmux("kill-pane", "-t", second)
         press("q")
@@ -502,6 +505,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             assert "Preview · %" not in screen(), "archive previewed a reused/closed pane"
             before = current()
             key("0")
+            pane_input.quiet()
             assert current() == before, "confirmation-mode hint opened an exited conversation"
         press("q")
         print("PASS retained stale PID/closed-pane rows, running-first order, and selection without preview or launch")
@@ -523,6 +527,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
                  and "app chat project / Owned app chat" in screen(),
                  "confirmation did not enumerate exact conversation, Telegram topic, and app chat")
         key("Escape")
+        wait_for(lambda: "topic 777" not in screen(), "Escape did not cancel the deletion")
         assert "Activity history  1/1" in screen(), "cancel deleted history"
         assert deletion_receipts() == [], "cancel wrote deletion authority"
         key("x")
@@ -546,6 +551,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         open_history('tui.focus = "history"\n[tui.keys]\nclose = ["F6"]\n')
         search_history(archives[0]["title"])
         key("x")
+        pane_input.quiet()
         assert "Activity history  1/1" in screen(), "remapping left default x enabled"
         key("F6")
         confirm_deletion()
@@ -559,6 +565,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         count_before = re.search(r"Activity history\s+\d/(\d+)", screen()).group(1)
         panes_before = pane_ids()
         key("x")
+        pane_input.quiet()
         assert current() == live_before and pane_ids() == panes_before
         assert re.search(r"Activity history\s+\d/" + count_before, screen())
         assert launches() == [], "restore launched a currently running conversation"
@@ -568,10 +575,10 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         text("alpha")
         key("Enter")
         key("x")
-        assert current() == live_before and pane_ids() == panes_before
         # Closing terminals alone says close; with conversations, delete.
         wait_for(lambda: "Enter close" in screen() or "Enter delete" in screen(),
                  "tree x lost its close confirmation")
+        assert current() == live_before and pane_ids() == panes_before
         key("Escape")
         press("q")
         print("PASS configurable x, live history guards, and preserved tree close confirmation")
@@ -647,6 +654,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             panes_before = pane_ids()
             if remapped:
                 key("Enter")
+                pane_input.quiet()
                 assert len(launches()) == index, "remapping left default Enter enabled"
                 assert current().endswith(chooser)
             press("F5" if remapped else "Enter")
@@ -778,6 +786,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         key("g")
         key("Home")
         key("Down")
+        pane_input.quiet()
         assert "Preview · %" not in screen(), "archive previewed the surviving shell"
         escaped = tmux("capture-pane", "-p", "-e", "-t", chooser)
         assert any("1: ShellArchiveTask" in line and "38;2;127;132;156" in line
@@ -1013,6 +1022,8 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         key("Enter")
         key("Home")
         survivors = pane_ids() - {owned, sibling}
+        # X plans the deletion from the agents the chooser lists: both, first.
+        wait_for(lambda: "Codex ○ 2" in screen(), "the chooser did not list both lifecycle agents")
         key("t")
         press("X")
         wait_for(lambda: "local-deletion-0" in screen() and "local-deletion-1" in screen()
@@ -1028,6 +1039,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         tmux("kill-pane", "-t", replacement)
         # Refresh selection and explicitly accept the same tagged scope anew,
         # once the chooser has seen the replacement close.
+        wait_for(lambda: re.search(rf"\b{len(pane_ids())} panes\b", screen()), "the chooser did not see the replacement close")
         key("Home")
         key("t")
         for _ in range(40):
@@ -1058,6 +1070,11 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
                            env=ENV, capture_output=True)
         subprocess.run(["tmux", "-L", SERVER, "kill-server"], env=ENV, capture_output=True)
         if client:
-            client.wait(timeout=5)
+            # Its last output must not block it on a full terminal.
+            deadline = time.monotonic() + 5
+            while client.poll() is None and time.monotonic() < deadline:
+                drain()
+                time.sleep(.02)
+            client.wait(timeout=1)
         os.close(master)
         os.close(slave)

@@ -172,7 +172,7 @@ impl Worker {
     pub(crate) fn owner(&self) -> Agent {
         let (master, slave) = pty();
         let cwd = self.agents_dir();
-        let pid = detached(&self.launcher(true), &cwd, &[], slave);
+        let pid = terminal_child(&self.launcher(true), &cwd, &[], slave);
         Agent {
             _terminal: Some(master),
             pid,

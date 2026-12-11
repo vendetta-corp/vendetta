@@ -671,6 +671,7 @@ mod tests {
         let read = within(budget, targets, |target, _, left| {
             assert!(left <= budget);
             asked.push(target.to_owned());
+            // sleep-ok: the stand-in usage read is slow by design: it spends the whole budget.
             std::thread::sleep(budget);
             Some(target.to_owned())
         });

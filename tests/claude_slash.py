@@ -79,7 +79,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         elif 'create a detailed summary' in text:
             with lock:
                 requests.append('COMPACT SUMMARY REQUEST')
-            time.sleep(COMPACT_SECONDS)
+            time.sleep(COMPACT_SECONDS)  # sleep-ok: the stand-in model's slow summary, past the helper's deadline
             answer = '<summary>Synthetic compact summary.</summary>'
         else:
             with lock:

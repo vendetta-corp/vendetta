@@ -561,6 +561,7 @@ mod tests {
             let mut client = client.try_clone().unwrap();
             vendetta_instance::spawn(move || client.write_all(&pattern(1, total)).unwrap())
         };
+        // sleep-ok: a window in which a sender not held back would finish its 16 MiB.
         std::thread::sleep(Duration::from_millis(500));
         assert!(!writing.is_finished(), "the sender was not held back");
         assert!(pair.held.load(Ordering::Acquire) <= WINDOW);

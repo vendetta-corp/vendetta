@@ -124,7 +124,7 @@ def main():
             assert tmux('show-environment', '-g') == environment
             assert tmux('display-message', '-p', '-t', first['window'], '#{pane_id}:#{window_zoomed_flag}') == selected
             # A wrongly released gate is observable even if its process starts just after the error.
-            time.sleep(.2)
+            time.sleep(.2)  # sleep-ok: a window in which no provider may start
             assert len(records()) == 33, 'Failed no-room launch executed a provider'
             literal_project = 'literal-#{pid};'
             named = create(literal_project)

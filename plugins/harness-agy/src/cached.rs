@@ -120,6 +120,9 @@ fn run(arguments: &[&str]) -> Option<String> {
             &home,
             &vendetta_protocol::state_directory(),
         ))
+        // Each probe otherwise may start agy's self-updater, about 190 MB, in
+        // the worker's group.
+        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "1")
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

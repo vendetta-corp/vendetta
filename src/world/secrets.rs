@@ -1426,6 +1426,7 @@ fn agents_read_secrets_as_their_grants_say() {
         "secret_request",
         json!({"references": [GITHUB], "request": asked["request"], "wait_ms": 60000}),
     );
+    // sleep-ok: the call is under way and waiting before the owner decides; nothing shows it.
     std::thread::sleep(std::time::Duration::from_millis(200));
     let decided = owner(
         "secret_decide",
@@ -2387,6 +2388,7 @@ fn config_references_read_once_the_owner_confirms_them() {
         "it did not wait: {took:?}"
     );
     let back = vendetta_instance::spawn(|| {
+        // sleep-ok: the provider comes back while the call below already waits for it.
         std::thread::sleep(std::time::Duration::from_millis(300));
         Vault::serve()
     });

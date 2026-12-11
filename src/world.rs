@@ -189,7 +189,8 @@ pub(crate) struct World {
     terminals: Arc<vendetta_agents::terminals::terminal::Terminals>,
     /// The owned tmux server's socket, or a path no server listens on.
     pub(crate) socket: PathBuf,
-    tmux: bool,
+    /// Ends the owned tmux server when the world drops or its test ends.
+    tmux: Option<vendetta_layers_testing::reaper::OnExit>,
     server: std::cell::OnceCell<crate::control::server::Server>,
     /// The plugins its socket's server trusts.
     supervision: vendetta_plugins::Supervision,
@@ -197,9 +198,8 @@ pub(crate) struct World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        if self.tmux {
-            let _ = self.tmux_command(&["kill-server"]);
-        }
+        // Before `dir`, its socket's folder, goes.
+        self.tmux.take();
     }
 }
 
@@ -215,6 +215,7 @@ impl World {
     }
 
     fn make(tmux: bool) -> Self {
+        trace("the world starts", std::time::Instant::now());
         vendetta_instance::set_process_time_scale(TIME_SCALE);
         vendetta_layers_testing::serve();
         crate::control::methods::install_handles();
@@ -230,8 +231,8 @@ impl World {
             owner: Default::default(),
             agents: Default::default(),
             terminals,
+            tmux: tmux.then(|| vendetta_layers_testing::reaper::OnExit::tmux(&socket).unwrap()),
             socket,
-            tmux,
             server: Default::default(),
             supervision: Default::default(),
         };
@@ -600,9 +601,6 @@ impl World {
     }
 }
 
-/// Starts `program` in `cwd` on terminal `slave`, in a session of its own,
-/// orphaned at once as an agent a person started elsewhere is: no ancestor
-/// of this test (a tmux pane it may run in) is its. Its pid.
 /// Merges `changes` into the status record at `path`, as an agent's hooks
 /// would, `updated_ms` now unless it names one.
 fn write_status(path: &Path, changes: Value) {
@@ -635,7 +633,38 @@ fn pty() -> (OwnedFd, OwnedFd) {
     unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) }
 }
 
+/// Starts `program` in `cwd` on terminal `slave`, in a session of its own,
+/// orphaned at once as an agent a person started elsewhere is: no ancestor
+/// of this test (a tmux pane it may run in) is its. Its pid.
 fn detached(program: &Path, cwd: &Path, set: &[(&str, &std::ffi::OsStr)], slave: OwnedFd) -> u32 {
+    started(program, cwd, set, slave, true)
+}
+
+/// As [`detached`], but a child of this test, which holds its terminal's
+/// master: as a shell is its terminal emulator's, so the worker finds the
+/// holder by its parent, not a scan of every process. Reaped when it ends.
+fn terminal_child(
+    program: &Path,
+    cwd: &Path,
+    set: &[(&str, &std::ffi::OsStr)],
+    slave: OwnedFd,
+) -> u32 {
+    let pid = started(program, cwd, set, slave, false);
+    vendetta_instance::spawn(move || {
+        let mut status = 0;
+        // SAFETY: waits for this test's own child.
+        unsafe { libc::waitpid(pid as i32, &mut status, 0) };
+    });
+    pid
+}
+
+fn started(
+    program: &Path,
+    cwd: &Path,
+    set: &[(&str, &std::ffi::OsStr)],
+    slave: OwnedFd,
+    orphan: bool,
+) -> u32 {
     use std::ffi::CString;
     let c = |bytes: &[u8]| CString::new(bytes).unwrap();
     let path = c(program.as_os_str().as_bytes());
@@ -679,7 +708,7 @@ fn detached(program: &Path, cwd: &Path, set: &[(&str, &std::ffi::OsStr)], slave:
     // SAFETY: between fork and exec or _exit, each child calls only
     // async-signal-safe functions on memory prepared above.
     unsafe {
-        let middle = libc::fork();
+        let middle = if orphan { libc::fork() } else { 0 };
         assert!(middle >= 0, "fork");
         if middle == 0 {
             let agent = libc::fork();
@@ -692,6 +721,13 @@ fn detached(program: &Path, cwd: &Path, set: &[(&str, &std::ffi::OsStr)], slave:
                 libc::chdir(cwd.as_ptr());
                 libc::execve(path.as_ptr(), argv.as_ptr(), envp.as_ptr());
                 libc::_exit(127);
+            }
+            if !orphan {
+                assert!(agent > 0, "fork");
+                libc::close(pipe[0]);
+                libc::close(pipe[1]);
+                drop(slave);
+                return agent as u32;
             }
             let bytes = agent.to_ne_bytes();
             libc::write(pipe[1], bytes.as_ptr().cast(), bytes.len());
@@ -787,12 +823,21 @@ pub(crate) fn drain_events(client: &vendetta_protocol::Client) {
 }
 
 /// With `VENDETTA_WORLD_TRACE` set, says how long each call slower than
-/// 100 ms took, and each wait.
+/// 100 ms took, or than the milliseconds it names, and each wait; and when,
+/// since the test's first trace.
 fn trace(what: &str, started: std::time::Instant) {
-    if std::env::var_os("VENDETTA_WORLD_TRACE").is_some()
-        && started.elapsed() > std::time::Duration::from_millis(100)
-    {
-        eprintln!("world: {what} took {:?}", started.elapsed());
+    static FIRST: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let Some(limit) = std::env::var("VENDETTA_WORLD_TRACE").ok() else {
+        return;
+    };
+    let limit = std::time::Duration::from_millis(limit.parse().unwrap_or(100));
+    let at = FIRST.get_or_init(|| started).elapsed();
+    if started.elapsed() > limit {
+        eprintln!(
+            "world: {what} took {:?} (by {:.2} s)",
+            started.elapsed(),
+            at.as_secs_f64()
+        );
     }
 }
 
@@ -826,6 +871,7 @@ pub(crate) fn agent_main() {
     // The owner at a terminal of their own: it only calls, never reports.
     if vendetta_instance::var_os(AGENT_OWNER).is_some() {
         answer_calls(&dir, pid);
+        // sleep-ok: a stand-in process that stays alive until its test ends it.
         std::thread::sleep(std::time::Duration::from_secs(600));
         std::process::exit(0);
     }
@@ -909,6 +955,7 @@ pub(crate) fn agent_main() {
         .and_then(|text| text.trim().parse().ok())
         .unwrap_or(60);
     vendetta_instance::spawn(move || {
+        // sleep-ok: a stand-in agent's lifetime, what the test names.
         std::thread::sleep(std::time::Duration::from_secs(lifetime));
         std::process::exit(0);
     });
@@ -999,7 +1046,10 @@ fn answer_calls(dir: &Path, pid: u32) {
                         let history = asked["method"]
                             .as_str()
                             .is_some_and(|method| method.contains("history"));
-                        let listed = if history {
+                        // Only a call naming a handle needs the listing.
+                        let named = asked["params"].get("id").is_some()
+                            || asked["params"].get("ids").is_some();
+                        let listed = if history || !named {
                             json!({})
                         } else {
                             client.call("list_agents", json!({}))?
@@ -1042,7 +1092,8 @@ fn answer_calls(dir: &Path, pid: u32) {
                 std::fs::write(&partial, written.to_string()).unwrap();
                 std::fs::rename(partial, &answer).unwrap();
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            // sleep-ok: a stand-in's serving loop, which looks for a request each step.
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
     });
 }
@@ -1113,7 +1164,8 @@ fn plugin_main(dir: &Path, name: &str) -> ! {
             std::fs::write(&partial, written.to_string()).unwrap();
             std::fs::rename(partial, &answer).unwrap();
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        // sleep-ok: a stand-in's serving loop, which looks for a request each step.
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 

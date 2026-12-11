@@ -12,7 +12,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from fixtures import anthropic_model, build  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 from fixtures import git_env  # noqa: E402
@@ -67,7 +66,7 @@ def main():
         wait(lambda: '❯' in screen(), lambda: f'Claude did not start:\n{screen()}', timeout=60)
         # Owned pane: type the prompt as the owner would.
         tmux('send-keys', '-t', 'note', '-l', PROMPT)
-        time.sleep(.5)
+        wait(lambda: PROMPT in screen(), lambda: f'The prompt was not typed:\n{screen()}')
         tmux('send-keys', '-t', 'note', 'Enter')
         wait(lambda: REPLY in screen(), lambda: f'The prompt did not run:\n{screen()}', timeout=60)
         # The main turn: the one request with tools. Claude also quotes the prompt in

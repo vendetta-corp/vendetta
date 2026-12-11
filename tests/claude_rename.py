@@ -163,9 +163,12 @@ def main():
         # Later prompts keep the name.
         wait(lambda: next((a for a in call('list_agents')['agents']
                            if a['id'] == lead['id'] and a['state'] == 'idle'), None), 'The manager stayed busy')
-        titles = kinds.count('owner-title')
+        titles, turns = kinds.count('owner-title'), kinds.count('owner')
         call('send_message', {'id': lead['id'], 'text': OWNER + ' again'})
-        time.sleep(3)
+        wait(lambda: kinds.count('owner') > turns, 'The later prompt never ran')
+        wait(lambda: next((a for a in call('list_agents')['agents']
+                           if a['id'] == lead['id'] and a['state'] == 'idle'), None), 'The manager stayed busy')
+        time.sleep(1)  # sleep-ok: a window in which no title may be asked
         assert kinds.count('owner-title') == titles, kinds
         print('PASS a manager with no request keeps no title from its brief and takes its name from the owner\'s first prompt')
 

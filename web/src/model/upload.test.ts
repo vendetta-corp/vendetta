@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MAX_INLINE, UploadFailed, UploadStopped, VideoUploads, uploads, videoMime } from "./upload";
 
 describe("videoMime", () => {
@@ -140,7 +140,7 @@ describe("VideoUploads", () => {
     const h = harness({ chunk: 2 });
     h.setDeaf(true);
     const done = h.uploads.upload("u7", "video", file("abcdef"), "video/mp4", undefined, () => {});
-    await new Promise((r) => setTimeout(r, 5));
+    await vi.waitFor(() => expect(h.sent.some((f) => f.type === "upload_start")).toBe(true));
     h.uploads.stop("u7");
     await expect(done).rejects.toBeInstanceOf(UploadStopped);
     h.setDeaf(false);

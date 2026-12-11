@@ -17,7 +17,7 @@ struct Calls {
 
 struct Fixture {
     served: Arc<Mutex<Vec<(String, String)>>>,
-    /// A slow provider: each reveal takes 300 ms.
+    /// A slow provider: each reveal takes 100 ms.
     slow: Arc<std::sync::atomic::AtomicBool>,
     state: Arc<Mutex<ProviderState>>,
     calls: Arc<Mutex<Calls>>,
@@ -131,7 +131,8 @@ impl Providers for Fixture {
         _: &AtomicBool,
     ) -> Result<SecretValue> {
         if self.slow.load(Ordering::Acquire) {
-            std::thread::sleep(Duration::from_millis(300));
+            // sleep-ok: the stand-in provider is slow by design, so two reads overlap.
+            std::thread::sleep(Duration::from_millis(100));
         }
         self.calls.lock().unwrap().reveal += 1;
         Ok(SecretValue::new(VALUE.into()))
@@ -1096,6 +1097,7 @@ fn a_waiting_call_gets_the_decision_and_no_notice() {
         assert!(started.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(10));
     };
+    // sleep-ok: lets the call start waiting first; it gets the decision either way.
     std::thread::sleep(Duration::from_millis(50));
     decide(&setup, &id, true, None);
     assert_eq!(waiter.join().unwrap().state, RequestState::Granted);

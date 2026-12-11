@@ -65,6 +65,7 @@ function piece(length: number): Blob {
   return blob;
 }
 
+// sleep-ok: no delay, one turn of the event loop for pending promise chains.
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** A Speaker reading through a scripted server: `send` hands on a piece and loads its audio, `end` sends the result. */

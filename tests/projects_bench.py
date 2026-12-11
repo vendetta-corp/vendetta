@@ -55,7 +55,7 @@ def repos(root, count):
 def timed(rpc, method, calls, gap=0):
     times = []
     for _ in range(calls):
-        time.sleep(gap / 1000)
+        time.sleep(gap / 1000)  # sleep-ok: the gap between the bench's calls
         start = time.perf_counter()
         rpc.call(method)
         times.append((time.perf_counter() - start) * 1000)

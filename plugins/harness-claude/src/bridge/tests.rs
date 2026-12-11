@@ -142,7 +142,7 @@ fn heartbeats_keep_the_activity_time_until_the_state_changes() {
     let first = read(&host);
     let inode = host.hook_inode;
     // A poll that changes nothing but the heartbeat leaves the file alone...
-    std::thread::sleep(Duration::from_millis(5));
+    next_ms();
     host.persist().unwrap();
     assert_eq!(host.hook_inode, inode);
     assert_eq!(read(&host).heartbeat_ms, first.heartbeat_ms);
@@ -158,7 +158,7 @@ fn heartbeats_keep_the_activity_time_until_the_state_changes() {
     assert_eq!(beat.updated_ms, first.updated_ms);
     assert!(beat.heartbeat_ms > first.heartbeat_ms);
     // A changed state is written at once.
-    std::thread::sleep(Duration::from_millis(5));
+    next_ms();
     host.snapshot.as_mut().unwrap().state = State::Running;
     host.persist().unwrap();
     let changed = read(&host);
@@ -425,7 +425,7 @@ fn a_quiet_mod_is_recorded_unknown_with_the_state_it_last_knew() {
     running.snapshot.as_mut().unwrap().state = State::Running;
     running.persist().unwrap();
     running.healthy = None;
-    std::thread::sleep(Duration::from_millis(5));
+    next_ms();
     running.persist().unwrap();
     let record: NativeRecord = serde_json::from_slice(&fs::read(&running.hook).unwrap()).unwrap();
     assert_eq!(record.known.unwrap().state, State::Running);
@@ -1463,14 +1463,26 @@ fn helper_shutdown_preserves_uncertain_effects_and_rejects_queued_work() {
 /// the test binary can hold its listener until it execs.
 fn closed(path: &Path) {
     let deadline = Instant::now() + Duration::from_secs(2);
-    while !std::os::unix::net::UnixStream::connect(path)
-        .is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused)
-    {
+    loop {
+        let refused = std::os::unix::net::UnixStream::connect(path)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused);
+        if refused {
+            break;
+        }
         assert!(
             Instant::now() < deadline,
             "The closed socket kept accepting"
         );
         std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Until the millisecond clock the records carry moves on, so two writes
+/// fall in different milliseconds.
+fn next_ms() {
+    let start = chrono::Utc::now().timestamp_millis();
+    while chrono::Utc::now().timestamp_millis() == start {
+        std::thread::sleep(Duration::from_micros(100));
     }
 }
 
@@ -1541,7 +1553,7 @@ fn unknown_keeps_the_last_known_time_and_state() {
     };
     host.persist().unwrap();
     let idle = read(&host);
-    std::thread::sleep(Duration::from_millis(5));
+    next_ms();
     host.invalidate();
     host.persist().unwrap();
     let unknown = read(&host);
@@ -1550,7 +1562,7 @@ fn unknown_keeps_the_last_known_time_and_state() {
     let known = unknown.known.unwrap();
     assert_eq!((known.state, known.question), (State::Idle, false));
     // The Mod back with the same state is no activity.
-    std::thread::sleep(Duration::from_millis(5));
+    next_ms();
     host.healthy = Some(Instant::now());
     host.snapshot = host_snapshot();
     host.persist().unwrap();
@@ -1572,7 +1584,7 @@ fn a_new_helper_carries_its_roots_last_known_time_and_prunes_gone_helpers() {
     earlier.hook = gone.clone();
     earlier.persist().unwrap();
     let at = earlier.observed.as_ref().unwrap().at;
-    std::thread::sleep(Duration::from_millis(5));
+    next_ms();
     earlier.invalidate();
     earlier.hook_inode = None;
     fs::remove_file(&gone).unwrap();
@@ -1590,7 +1602,7 @@ fn a_new_helper_carries_its_roots_last_known_time_and_prunes_gone_helpers() {
     let records = earlier_records(dir.path(), ID, 1, "1", &host.hook);
     assert_eq!(records.len(), 2);
     host.observed = carried(&records, 1, "1");
-    std::thread::sleep(Duration::from_millis(5));
+    next_ms();
     host.persist().unwrap();
     let record: NativeRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
     assert_eq!(record.hook.state, State::Idle);
@@ -1658,7 +1670,7 @@ fn a_dialog_claude_opens_in_place_of_another_is_activity_and_the_same_one_is_not
     };
     host.control("/state", dialog(2, 'a').as_bytes()).unwrap();
     let first = updated(&host);
-    std::thread::sleep(Duration::from_millis(5));
+    next_ms();
     host.control("/state", dialog(3, 'a').as_bytes()).unwrap();
     assert_eq!(
         updated(&host),
@@ -1666,7 +1678,7 @@ fn a_dialog_claude_opens_in_place_of_another_is_activity_and_the_same_one_is_not
         "the same dialog again moved the time"
     );
     // Claude asks again: the agent's listing changes, so the worker reads it.
-    std::thread::sleep(Duration::from_millis(5));
+    next_ms();
     host.control("/state", dialog(4, 'b').as_bytes()).unwrap();
     let second = updated(&host);
     assert!(second > first);
@@ -1678,7 +1690,7 @@ fn a_dialog_claude_opens_in_place_of_another_is_activity_and_the_same_one_is_not
         dialog: None,
         ..observed
     });
-    std::thread::sleep(Duration::from_millis(5));
+    next_ms();
     next.control("/state", dialog(2, 'b').as_bytes()).unwrap();
     assert_eq!(
         updated(&next),

@@ -7,6 +7,7 @@ import re
 import subprocess
 import tempfile
 import time
+import owned_worker  # noqa: E402
 from fixtures import build  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
@@ -194,7 +195,15 @@ while True:
         config.write_text(config.read_text().replace('tab_labels = true', 'tab_labels = false'))
         stop_worker()
         start_worker()
-        time.sleep(1.5)
+        # Once the worker lists the agent, a label for it would follow within a tick (200 ms).
+        first_pid = int(tmux('display-message', '-p', '-t', first, '#{pane_pid}'))
+        rpc = owned_worker.Control(ENV)
+        try:
+            wait_for(lambda: any(agent['pid'] == first_pid for agent in rpc.call('list_agents')['agents']),
+                     'the restarted worker did not list the agent')
+        finally:
+            rpc.close()
+        time.sleep(.8)  # sleep-ok: no label may appear; four ticks of the label loop
         assert label(first) == '', 'tab_labels = false still labels'
         stop_worker()
         print('PASS worker-stop cleanup, restart, tab_labels off, preserved status formats')

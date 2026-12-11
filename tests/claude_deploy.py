@@ -367,7 +367,7 @@ def main():
         before = own()
         helper = int(sorted(before, key=lambda path: path.stat().st_mtime)[-1].stem.split('-')[4])
         os.kill(helper, signal.SIGSTOP)
-        time.sleep(2)
+        time.sleep(2)  # sleep-ok: the helper held stopped while the Mod's requests wait on it
         replace(harness)
         os.kill(helper, signal.SIGCONT)
         wait(lambda: own() - before, f'No new helper after one exited with requests waiting:\n{screen("idle")}',

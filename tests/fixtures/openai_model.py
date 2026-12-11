@@ -62,7 +62,7 @@ def handler(answer, chunk_id='owned', errors=None):
                 self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
                 self.wfile.flush()
                 if pause:
-                    time.sleep(pause[0])
+                    time.sleep(pause[0])  # sleep-ok: the stand-in model's pause, the case its test names.
             self.wfile.write(b'data: [DONE]\n\n')
             self.wfile.flush()
 
