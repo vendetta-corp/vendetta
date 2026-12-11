@@ -511,18 +511,17 @@ impl Backend for Kitty {
                 })
             })
             .map(|tab| tab.id);
-        // The core's commands may begin with VARIABLE=value; `env` reads those.
-        let mut args: Vec<String> = command.iter().map(|part| (*part).to_owned()).collect();
-        if command[0].contains('=') {
-            args.insert(0, "env".to_owned());
-        }
+        let (assigned, args) = split_environment(command);
+        ensure!(!args.is_empty(), "Missing agent command");
+        let mut environment = passed_environment();
+        environment.extend(assigned);
         let mut payload = json!({
             "args": args,
             "cwd": cwd,
             "keep_focus": true,
             "add_to_session": project,
             "var": [format!("{PROJECT_VAR}={project}")],
-            "env": passed_environment(),
+            "env": environment,
         });
         match agents_tab {
             Some(tab) => {
@@ -936,6 +935,25 @@ impl Backend for Kitty {
 
 /// What a launched agent must inherit from this worker rather than from
 /// whatever environment Kitty started with.
+/// The core's command as Kitty launches it: its leading `VARIABLE=value`s,
+/// also after `env [--]`, go in Kitty's own environment for the window, so
+/// the window runs, and is titled after, the harness rather than `env`.
+fn split_environment(command: &[&str]) -> (Vec<String>, Vec<String>) {
+    let mut rest = command;
+    if let ["env", after @ ..] = rest {
+        rest = after.strip_prefix(&["--"][..]).unwrap_or(after);
+    }
+    let assigned = rest
+        .iter()
+        .take_while(|part| {
+            part.split_once('=')
+                .is_some_and(|(name, _)| !name.is_empty() && !name.contains('/'))
+        })
+        .count();
+    let owned = |parts: &[&str]| parts.iter().map(|part| (*part).to_owned()).collect();
+    (owned(&rest[..assigned]), owned(&rest[assigned..]))
+}
+
 fn passed_environment() -> Vec<String> {
     ["XDG_STATE_HOME", "XDG_RUNTIME_DIR", "VENDETTA_CONFIG"]
         .iter()
@@ -946,6 +964,33 @@ fn passed_environment() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launches_take_the_commands_assignments_as_kitty_environment() {
+        let split = |command: &[&str]| split_environment(command);
+        let strings = |parts: &[&str]| {
+            parts
+                .iter()
+                .map(|part| (*part).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            split(&["env", "--", "VENDETTA_LOGIN=codex=own", "codex", "--x=1"]),
+            (
+                strings(&["VENDETTA_LOGIN=codex=own"]),
+                strings(&["codex", "--x=1"])
+            )
+        );
+        assert_eq!(
+            split(&["A=1", "B=2", "codex"]),
+            (strings(&["A=1", "B=2"]), strings(&["codex"]))
+        );
+        assert_eq!(
+            split(&["codex", "A=1"]),
+            (vec![], strings(&["codex", "A=1"]))
+        );
+        assert_eq!(split(&["/bin/a=b"]), (vec![], strings(&["/bin/a=b"])));
+    }
 
     #[test]
     fn viewports_name_their_socket_and_window() {
