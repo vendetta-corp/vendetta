@@ -530,9 +530,10 @@ TABLE_SPAN = re.compile(r'`\[\[?([A-Za-z0-9_.-]+)\]\]?(?: [a-z_][a-z0-9_]*)?`')
 def clauses(text):
     """Each prose clause of a page with its first line, `(line, None)` at a heading:
     paragraphs and list items joined, then split at a sentence's end or a semicolon
-    outside code spans. Code blocks and tables are left out."""
-    lines = re.sub(r'^\s*```.*?^\s*```', lambda m: '\n' * m.group(0).count('\n'), text,
-                   flags=re.S | re.M).split('\n')
+    outside code spans; a table's cells; and of a code block, its TOML table headers
+    alone, as `` `[table]` ``."""
+    lines = text.split('\n')
+    fenced = False
     item, start = [], 0
 
     def split():
@@ -551,6 +552,14 @@ def clauses(text):
 
     for number, line in enumerate(lines, 1):
         stripped = line.strip()
+        if stripped.startswith('```'):
+            fenced = not fenced
+            stripped = ''
+        elif fenced:
+            header = re.match(r'#?\s*\[\[?([A-Za-z0-9_.-]+)\]\]?\s*(?:#.*)?$', stripped)
+            if header:
+                yield number, f'`[{header.group(1)}]`'
+            continue
         boundary = not stripped or stripped.startswith(('|', '#', '<!--'))
         if (boundary or re.match(r'\s*(?:[-*+]|\d+\.)\s', line)) and item:
             yield from split()
