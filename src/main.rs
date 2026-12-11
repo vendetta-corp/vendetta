@@ -2,7 +2,6 @@
 //! chooser is `vendetta tui` (`apps/tui`), a command its plugin registers.
 
 mod chooser;
-#[cfg(test)]
 mod config_keys;
 mod control;
 mod plugins;

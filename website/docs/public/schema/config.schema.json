@@ -543,8 +543,7 @@
                 "type": "null"
               }
             ],
-            "description": "The harnesses it allows, as an exception to an earlier `deny`.",
-            "x-shared": "enforced"
+            "description": "The harnesses it allows, as an exception to an earlier `deny`."
           },
           "deny": {
             "anyOf": [
@@ -566,8 +565,7 @@
                 "type": "null"
               }
             ],
-            "description": "The harnesses it denies: an id, a list of ids, or `\"*\"` for all.",
-            "x-shared": "enforced"
+            "description": "The harnesses it denies: an id, a list of ids, or `\"*\"` for all."
           },
           "login": {
             "additionalProperties": {
@@ -576,12 +574,10 @@
                 "own",
                 "coordinator"
               ],
-              "type": "string",
-              "x-shared": "enforced"
+              "type": "string"
             },
             "description": "The logins it applies to: `{PROVIDER = SOURCE}`, each provider's start\ntaking that source; a harness using none of them never matches.",
-            "type": "object",
-            "x-shared": "enforced"
+            "type": "object"
           },
           "on": {
             "additionalProperties": false,
@@ -597,8 +593,7 @@
                 "type": [
                   "string",
                   "null"
-                ],
-                "x-shared": "enforced"
+                ]
               },
               "os": {
                 "description": "The place's own OS (a sandbox is `linux`).",
@@ -610,39 +605,34 @@
                 "type": [
                   "string",
                   "null"
-                ],
-                "x-shared": "enforced"
+                ]
               },
               "tag": {
                 "description": "One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`).",
                 "type": [
                   "string",
                   "null"
-                ],
-                "x-shared": "enforced"
+                ]
               },
               "worker": {
                 "description": "A worker's name: its host and its sandboxes.",
                 "type": [
                   "string",
                   "null"
-                ],
-                "x-shared": "enforced"
+                ]
               }
             },
             "type": [
               "object",
               "null"
-            ],
-            "x-shared": "enforced"
+            ]
           },
           "reason": {
             "description": "What a refused start says.",
             "type": [
               "string",
               "null"
-            ],
-            "x-shared": "enforced"
+            ]
           }
         },
         "type": "object"

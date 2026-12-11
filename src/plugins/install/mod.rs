@@ -286,11 +286,12 @@ pub fn enable(name: &str, on: bool, config_path: &Path) -> Result<()> {
     config::edit(config_path, |text| config::enable_text(text, name, on))
 }
 
-/// Whether plugin `name`'s table turns it on.
+/// Whether plugin `name` is on, the shared layer counted.
 pub fn enabled(name: &str, config_path: &Path) -> bool {
-    config::table(config_path, name)
+    vendetta_base::settings::shared::Layers::read(config_path)
         .ok()
-        .flatten()
+        .map(|layers| layers.effective())
+        .and_then(|table| table.get("plugins")?.get(name)?.as_table().cloned())
         .is_some_and(|table| table.get("enabled").and_then(toml::Value::as_bool) != Some(false))
 }
 

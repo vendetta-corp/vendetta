@@ -2565,3 +2565,10 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 "web/e2e/shortcuts.spec.ts" = "#364"
 "python3 tests/agent_cli.py" = "#394"
 "python3 tests/sandboxes.py" = "#364"
+
+[[test]]
+run = "python3 tests/coordinator_shared_settings.py"
+tier = "deploy"
+paths = ["crates/base/src/settings/shared.rs", "crates/base/src/settings/edit.rs", "crates/base/src/settings/coordinator_file.rs", "crates/protocol/src/config.rs", "crates/coordinator/src/coordinator/settings.rs", "crates/coordinator/src/coordinator/serve.rs", "src/worker/shared_settings.rs", "src/worker/coordinator.rs", "src/worker/config_reload.rs", "src/worker/config_show.rs", "crates/base/src/link/wire.rs", "tests/coordinator_shared_settings.py"]
+before = ["itest"]
+note = "An owned coordinator and two owned workers: the untargeted [[shared]] reaches both workers' shared.toml and config show marks it coordinator; an os entry for Linux applies and one for macOS does not, a worker entry B alone; A's config.toml overrides a shared value; a key removed from coordinator.toml leaves both; with the coordinator down each keeps shared.toml; leaving deletes it."

@@ -158,9 +158,11 @@ class Row:
     """One key or table of a config file: `head` its table header (`[a.b]`,
     `[[a]]`), `key` its name in that table, empty for the table itself."""
 
-    def __init__(self, head, key, kind, default, words, guide='', top=False, shared=''):
+    def __init__(self, head, key, kind, default, words, guide='', top=False):
         self.head, self.key, self.kind, self.default, self.words = head, key, kind, default, words
-        self.guide, self.top, self.shared = guide, top, shared
+        self.guide, self.top = guide, top
+        # Whether a coordinator may share it: the schema's `x-shared` (src/config_keys.rs).
+        self.shared = ''
 
     @property
     def name(self):
@@ -194,59 +196,61 @@ def walk(schema, root, path, array, dotted, rows):
     named = schema.get('additionalProperties')
     if path and isinstance(named, dict) and is_table(real(named, root)) and not dotted:
         inner = [*path, 'NAME']
-        rows.append(Row('[' + '.'.join(inner) + ']', '', 'table', None, words(real(named, root)),
-                        shared=named.get('x-shared', '')))
+        rows.append(Row('[' + '.'.join(inner) + ']', '', 'table', None, words(real(named, root))))
+        rows[-1].shared = real(named, root).get('x-shared', '')
         walk(real(named, root), root, inner, False, '', rows)
-    # Each field's first row is its own: its Shared mark (`x-shared`) goes there.
-    marks = []
     for name, field in (schema.get('properties') or {}).items():
-        marks.append((len(rows), field.get('x-shared', '')))
-        field_real = as_map(real(field, root), root)
-        text = described(field, root)
-        top = not path
-        key = dotted + name
-        items = real(field_real.get('items', {}), root) if 'array' in kinds(field_real) else None
-        if is_table(field_real):
-            if array or dotted:
-                rows.append(Row(head, key, 'table', None, text, guide(field), top))
-                walk(field_real, root, path, array, key + '.', rows)
-            else:
-                rows.append(Row('[' + '.'.join([*path, name]) + ']', '', 'table', None, text, guide(field), top))
-                walk(field_real, root, [*path, name], False, '', rows)
-            continue
-        if items is not None and is_table(items) and not dotted:
-            inner = [*path, name]
-            rows.append(Row('[[' + '.'.join(inner) + ']]', '', 'list of table', default_of(field_real) or default_of(field),
-                            text, guide(field), top))
-            walk(items, root, inner, True, '', rows)
-            continue
-        entry = field_real.get('additionalProperties')
-        if 'object' in kinds(field_real) and isinstance(entry, dict):
-            entry = real(entry, root)
-            names = (field_real.get('propertyNames') or {}).get('enum')
-            if names:
-                text = (text + ' ' if text else '') + 'NAME is one of ' + ', '.join(f'`{n}`' for n in names) + '.'
-            inner = [*path, name, 'NAME']
-            if array or dotted:
-                rows.append(Row(head, key + '.NAME', kind(entry, root), None, text, guide(field), top))
-            elif is_table(entry):
-                rows.append(Row('[' + '.'.join(inner) + ']', '', 'table', None, text, guide(field), top))
-                walk(entry, root, inner, False, '', rows)
-            else:
-                rows.append(Row('[' + '.'.join(inner) + ']', '', kind(entry, root), None, text, guide(field), top))
-            continue
-        if kind(field, root) == 'table':
-            if array or dotted:
-                rows.append(Row(head, key, 'table', None, text, guide(field), top))
-            else:
-                rows.append(Row('[' + '.'.join([*path, name]) + ']', '', 'table', None, text, guide(field), top))
-            continue
-        rows.append(Row(head, key, kind(field, root), default_of(field) or default_of(field_real), text,
-                        guide(field), top))
-    for index, shared in marks:
-        if shared and index < len(rows):
-            rows[index].shared = shared
+        before = len(rows)
+        walk_field(name, field, root, path, array, dotted, head, rows)
+        if len(rows) > before:
+            rows[before].shared = field.get('x-shared', '') or real(field, root).get('x-shared', '')
     return rows
+
+
+def walk_field(name, field, root, path, array, dotted, head, rows):
+    """The rows of one key of the table `walk` reads, its own row first."""
+    field_real = as_map(real(field, root), root)
+    text = described(field, root)
+    top = not path
+    key = dotted + name
+    items = real(field_real.get('items', {}), root) if 'array' in kinds(field_real) else None
+    if is_table(field_real):
+        if array or dotted:
+            rows.append(Row(head, key, 'table', None, text, guide(field), top))
+            walk(field_real, root, path, array, key + '.', rows)
+        else:
+            rows.append(Row('[' + '.'.join([*path, name]) + ']', '', 'table', None, text, guide(field), top))
+            walk(field_real, root, [*path, name], False, '', rows)
+        return
+    if items is not None and is_table(items) and not dotted:
+        inner = [*path, name]
+        rows.append(Row('[[' + '.'.join(inner) + ']]', '', 'list of table', default_of(field_real) or default_of(field),
+                        text, guide(field), top))
+        walk(items, root, inner, True, '', rows)
+        return
+    entry = field_real.get('additionalProperties')
+    if 'object' in kinds(field_real) and isinstance(entry, dict):
+        entry = real(entry, root)
+        names = (field_real.get('propertyNames') or {}).get('enum')
+        if names:
+            text = (text + ' ' if text else '') + 'NAME is one of ' + ', '.join(f'`{n}`' for n in names) + '.'
+        inner = [*path, name, 'NAME']
+        if array or dotted:
+            rows.append(Row(head, key + '.NAME', kind(entry, root), None, text, guide(field), top))
+        elif is_table(entry):
+            rows.append(Row('[' + '.'.join(inner) + ']', '', 'table', None, text, guide(field), top))
+            walk(entry, root, inner, False, '', rows)
+        else:
+            rows.append(Row('[' + '.'.join(inner) + ']', '', kind(entry, root), None, text, guide(field), top))
+        return
+    if kind(field, root) == 'table':
+        if array or dotted:
+            rows.append(Row(head, key, 'table', None, text, guide(field), top))
+        else:
+            rows.append(Row('[' + '.'.join([*path, name]) + ']', '', 'table', None, text, guide(field), top))
+        return
+    rows.append(Row(head, key, kind(field, root), default_of(field) or default_of(field_real), text,
+                    guide(field), top))
 
 
 def sort_key(row):
@@ -262,14 +266,17 @@ def cell(text):
 
 
 def key_table(rows, shared=False):
+    """The keys of `rows`; with `shared`, whether a coordinator may share each."""
     if shared:
         lines = ['| Key | Type | Default | Shared | What it sets |', '| --- | --- | --- | --- | --- |']
     else:
         lines = ['| Key | Type | Default | What it sets |', '| --- | --- | --- | --- |']
     for row in sorted(rows, key=sort_key):
         default = f'`{row.default}`' if row.default else ''
-        mark = f' {row.shared} |' if shared else ''
-        lines.append(f'| {row.name} | {row.kind} | {default} |{mark} {cell(row.words)} |')
+        if shared:
+            lines.append(f'| {row.name} | {row.kind} | {default} | {row.shared} | {cell(row.words)} |')
+        else:
+            lines.append(f'| {row.name} | {row.kind} | {default} | {cell(row.words)} |')
     return '\n'.join(lines)
 
 
@@ -284,12 +291,13 @@ def keys_page(all_rows):
     sections = []
     for file, title in (('config.toml', 'The worker: config.toml'), ('coordinator.toml', 'The coordinator: coordinator.toml')):
         shared = file == 'config.toml'
-        note = (' Shared says whether a coordinator may set it for every worker '
-                '([shared settings](coordinator.md#shared-settings)): `yes`; `enforced`, only the '
-                'coordinator while joined; `some`, a table with shared keys below it; blank, this '
-                'worker\'s own.') if shared else ''
-        sections.append(f'## {title}\n\nEvery key {WHERE[file]} takes.{note}\n\n'
-                        f'{key_table(all_rows[file], shared)}\n')
+        intro = f'Every key {WHERE[file]} takes.'
+        if shared:
+            intro += (' Shared says whether a coordinator may set it for every joined worker '
+                      '([shared settings](coordinator.md#shared-settings)): `yes`; `enforced`, only the '
+                      'coordinator\'s while joined; `some`, a table with shared keys below it; blank, '
+                      'each worker\'s own.')
+        sections.append(f'## {title}\n\n{intro}\n\n{key_table(all_rows[file], shared)}\n')
     return ('# Configuration keys\n\n'
             f'<!-- Generated from the config types by `{FIX}`. Do not edit. -->\n\n'
             'Every key each config file takes, with its default. A worker reads `config.toml`; '

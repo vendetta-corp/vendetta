@@ -448,6 +448,41 @@ holds what. A worker a [host](/running/hosts/) runs never holds one.
 
 The coordinator keeps the grants in `leases.json` in its state.
 
+## Shared settings
+
+Settings every worker takes go in `coordinator.toml`, each `[[shared]]` entry a
+`settings` table in config.toml's own shape:
+
+```toml
+# coordinator.toml
+[[shared]]                                    # every worker
+settings.auto_delete.enabled = true
+settings.harnesses.claude.models = ["opus", "sonnet"]
+
+[[shared]]
+on = { os = "macos" }                         # worker, os, or tag, as placement's
+settings.launch.terminal = "kitty"
+```
+
+Entries apply in order; a later matching entry wins per key. Each worker gets them when it
+links and whenever the file changes, and writes what applies to it to
+`~/.config/vendetta/shared.toml`. It keeps that file while the coordinator is down and
+deletes it when it leaves. Edits to `shared.toml` are overwritten.
+
+A worker's own `config.toml` wins over a shared value. Flipping a switch in a worker's
+Settings writes that worker's config, and the row says "Set here"; **Reset to shared**
+removes it again, and **Override here** copies a shared value into the worker's config.
+To change a value for every worker, edit `coordinator.toml`, or flip its switch in the
+Settings of an app paired with the coordinator.
+
+Only keys the Shared column of [Configuration keys](/running/configuration-keys/) marks can be
+shared; paths, sockets, devices, and `[coordinator]` stay each worker's. A key that holds a
+credential takes a `pass://` reference, never its value. `vendetta config check` on the
+coordinator refuses any other; a worker ignores one and logs it.
+
+`[[placement]]` in `coordinator.toml` is enforced: a joined worker takes it instead of
+its own.
+
 ## When the coordinator is down
 
 Agents keep running on their workers. An app paired through the coordinator connects to

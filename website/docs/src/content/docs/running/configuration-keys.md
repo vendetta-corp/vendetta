@@ -13,7 +13,7 @@ Every key each config file takes, with its default. A worker reads `config.toml`
 
 ## The worker: config.toml
 
-Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says whether a coordinator may set it for every worker ([shared settings](/running/coordinator/#shared-settings)): `yes`; `enforced`, only the coordinator while joined; `some`, a table with shared keys below it; blank, this worker's own.
+Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says whether a coordinator may set it for every joined worker ([shared settings](/running/coordinator/#shared-settings)): `yes`; `enforced`, only the coordinator's while joined; `some`, a table with shared keys below it; blank, each worker's own.
 
 | Key | Type | Default | Shared | What it sets |
 | --- | --- | --- | --- | --- |
@@ -83,15 +83,15 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[person] name` | string |  |  | Their name: the admin's registry's. |
 | `[person] root` | string |  |  | Their folder, `<admin state>/people/NAME`. |
 | `[[placement]]` | list of table | `[]` | enforced | Which harness, with which logins, may start on which place (`[[placement]]`); a joined worker takes its coordinator's instead. |
-| `[[placement]] allow` | string or list of string |  | enforced | The harnesses it allows, as an exception to an earlier `deny`. |
-| `[[placement]] deny` | string or list of string |  | enforced | The harnesses it denies: an id, a list of ids, or `"*"` for all. |
-| `[[placement]] login.NAME` | `"own"`, `"coordinator"` |  | enforced | The logins it applies to: `{PROVIDER = SOURCE}`, each provider's start taking that source; a harness using none of them never matches. |
-| `[[placement]] on` | table |  | enforced | The places it applies to, every key given matching; absent: every place. |
-| `[[placement]] on.kind` | `"host"`, `"sandbox"`, `null` |  | enforced | A host or a sandbox. |
-| `[[placement]] on.os` | `"linux"`, `"macos"`, `null` |  | enforced | The place's own OS (a sandbox is `linux`). |
-| `[[placement]] on.tag` | string |  | enforced | One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`). |
-| `[[placement]] on.worker` | string |  | enforced | A worker's name: its host and its sandboxes. |
-| `[[placement]] reason` | string |  | enforced | What a refused start says. |
+| `[[placement]] allow` | string or list of string |  |  | The harnesses it allows, as an exception to an earlier `deny`. |
+| `[[placement]] deny` | string or list of string |  |  | The harnesses it denies: an id, a list of ids, or `"*"` for all. |
+| `[[placement]] login.NAME` | `"own"`, `"coordinator"` |  |  | The logins it applies to: `{PROVIDER = SOURCE}`, each provider's start taking that source; a harness using none of them never matches. |
+| `[[placement]] on` | table |  |  | The places it applies to, every key given matching; absent: every place. |
+| `[[placement]] on.kind` | `"host"`, `"sandbox"`, `null` |  |  | A host or a sandbox. |
+| `[[placement]] on.os` | `"linux"`, `"macos"`, `null` |  |  | The place's own OS (a sandbox is `linux`). |
+| `[[placement]] on.tag` | string |  |  | One of the place's tags (`[worker] tags`, a sandbox's `[hosts.NAME] tags`). |
+| `[[placement]] on.worker` | string |  |  | A worker's name: its host and its sandboxes. |
+| `[[placement]] reason` | string |  |  | What a refused start says. |
 | `[plugins.NAME]` | table |  | yes | Turn a plugin on and set it: `enabled`, `command`, and the plugin's own keys. |
 | `[sandboxes]` | table |  |  | Sandbox projects' runtime, image, and limits. |
 | `[sandboxes] checkouts` | string | `"~/projects"` |  | Where new and cloned sandbox projects are made. |

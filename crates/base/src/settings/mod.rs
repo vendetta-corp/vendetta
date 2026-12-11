@@ -4,6 +4,7 @@ pub mod auto_delete;
 pub mod claude;
 pub mod coordinator;
 pub mod coordinator_file;
+pub mod edit;
 pub mod harnesses;
 pub mod launch;
 pub mod notifications;

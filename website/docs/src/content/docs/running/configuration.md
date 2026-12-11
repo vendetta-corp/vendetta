@@ -28,6 +28,22 @@ keys with a comment. Editors that read JSON Schema check each file against
 
 ## The worker: config.toml
 
+### Shared settings
+
+A worker joined to a coordinator reads two files: the coordinator's shared settings, which
+it keeps in `~/.config/vendetta/shared.toml`, and its own `config.toml` over them. A key set
+in both takes this worker's value; tables merge key by key, and a list is replaced whole.
+`[[placement]]` comes only from the coordinator while joined. [Shared
+settings](/running/coordinator/#shared-settings) says what the coordinator shares and how to change
+it; the Shared column of [Configuration keys](/running/configuration-keys/) says which keys it can.
+
+```sh
+vendetta config show              # every value set, and where it comes from
+vendetta config show auto_delete  # one key or table
+```
+
+Each value is marked `default`, `coordinator`, `coordinator, enforced`, or `this worker`.
+
 ### Applying changes
 
 The worker applies the file about a second after you save it:
@@ -42,7 +58,7 @@ A file with an error changes nothing: the worker keeps the last good one, logs w
 sends you an alert.
 
 ```sh
-vendetta config check    # parse and validate the file, [tui] and its profiles included
+vendetta config check    # parse and validate the file, [tui] and its profiles included, and shared.toml
 vendetta config reload   # apply it now and print what changed
 ```
 

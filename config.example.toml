@@ -758,6 +758,10 @@ ephemeral_after = "30m" # 1m to 6d
 # [plugins.tools] keeps running (docs/coordinator.md, Claude and git from the coordinator).
 # [coordinator]
 # url = "https://coordinator.example.ts.net"
+# While joined, the coordinator's [[shared]] settings apply under this file, kept in
+# shared.toml beside it (generated: edits there are overwritten); a key set here wins
+# (docs/coordinator.md, "Shared settings"). `vendetta config show` says where each value
+# comes from.
 
 # People on this host (docs/people.md): each a Vendetta under your account, their
 # agents only in their sandbox projects, in your rootless Podman.

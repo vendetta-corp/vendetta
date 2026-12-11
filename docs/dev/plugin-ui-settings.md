@@ -40,9 +40,9 @@ here"; `default` shows nothing. An app that does not know a value shows nothing.
 
 On a joined worker its `actions` gain, beside the row's own:
 
-- **Override here**, `{action: "override_here", args: {key}}`, on a `coordinator` value:
+- **Override here**, icon `pin`, `{action: "override_here", args: {key}}`, on a `coordinator` value:
   copies it into config.toml, so this worker keeps it whatever the coordinator shares.
-- **Reset to shared**, `{action: "reset_to_shared", args: {key}}`, on a `here` value the
+- **Reset to shared**, icon `undo`, `{action: "reset_to_shared", args: {key}}`, on a `here` value the
   shared layer also has: removes this worker's own, so the shared value applies.
 
 `key` is the dotted config key (`plugins.ntfy.enabled`). They are ordinary row actions:
@@ -50,9 +50,13 @@ an app draws them as it draws any.
 
 Flipping the switch on a worker writes that worker's config.toml whatever the source: a
 shared value becomes this worker's own (`here`). Workers never change the shared layer.
-On the coordinator's own Settings (an app paired with the coordinator), a flip writes
-coordinator.toml's untargeted `[[shared]]` entry and reaches every worker; its rows carry
-`source: coordinator` for what the shared layer sets, and no Override or Reset.
+On the coordinator's own Settings (an app paired with the coordinator, relayed as
+`coordinator-app`), a flip of a plugin's or workflow's switch writes coordinator.toml's
+untargeted `[[shared]]` entry and reaches every worker: the relay worker answers it
+`{shared_set: {key, value}}` without applying it, and the coordinator's relay applies
+that answer to its own app's `ui_call` alone (`settings::edit`). Override here and
+Reset to shared are refused there (`shared_only`). Its rows show the relay worker's
+values and sources.
 
 ## In the chooser
 

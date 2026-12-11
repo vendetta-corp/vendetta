@@ -351,12 +351,33 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
     channel.set_read_timeout(None)?;
     // The plugin's own hello: the worker answers it.
     vendetta_protocol::write_frame(&mut to_worker, &Frame::Request { id, method, params })?;
+    // The app's own `ui_call`s: a worker answers a settings flip of theirs
+    // with `shared_set`, which only the coordinator applies (`settings::edit`).
+    let settings_calls: Arc<Mutex<std::collections::HashSet<u64>>> = Arc::default();
     let back = {
         let writer = writer.clone();
+        let settings_calls = settings_calls.clone();
         vendetta_instance::Builder::new()
             .name("coordinator relay back".into())
             .spawn(move || {
-                while let Ok(Some(line)) = vendetta_link::read_line(&mut from_worker) {
+                while let Ok(Some(mut line)) = vendetta_link::read_line(&mut from_worker) {
+                    if let Ok(Frame::Response {
+                        id,
+                        result: Some(result),
+                        ..
+                    }) = serde_json::from_slice::<Frame>(&line)
+                        && settings_calls.lock().unwrap().remove(&id)
+                        && let Some(applied) = vendetta_base::settings::edit::apply_shared_set(
+                            &super::config_path(),
+                            &result,
+                        )
+                    {
+                        if let Err(error) = &applied {
+                            eprintln!("Coordinator: a shared setting from its app: {error:#}");
+                        }
+                        let frame = Frame::response(id, applied, "The answer is too large");
+                        line = serde_json::to_vec(&frame).unwrap_or_default();
+                    }
                     let mut writer = writer.lock().unwrap();
                     if writer
                         .write_all(&line)
@@ -377,6 +398,17 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
             let frame = Frame::response(id, result, "The answer is too large");
             let _ = vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame);
             continue;
+        }
+        if plugin == "app"
+            && let Ok(Frame::Request { id, method, .. }) = serde_json::from_slice::<Frame>(&line)
+            && method == "ui_call"
+        {
+            let mut calls = settings_calls.lock().unwrap();
+            // A call the worker never answers is forgotten once many follow it.
+            if calls.len() >= 256 {
+                calls.clear();
+            }
+            calls.insert(id);
         }
         if to_worker
             .write_all(&line)

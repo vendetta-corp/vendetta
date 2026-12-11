@@ -33,6 +33,8 @@ pub fn offered(config: &Path) -> Vec<Model> {
                 .map(|(id, name)| Model {
                     id: id.to_owned(),
                     name: name.to_owned(),
+                    login: None,
+                    source: None,
                 })
                 .to_vec()
         });
@@ -48,7 +50,12 @@ pub fn offered(config: &Path) -> Vec<Model> {
             continue;
         }
         let name = extra_name(&id, option, &models);
-        models.push(Model { id, name });
+        models.push(Model {
+            id,
+            name,
+            login: None,
+            source: None,
+        });
     }
     models
 }
@@ -100,7 +107,12 @@ fn claude_catalog(config: &Path, organization: &str) -> Option<Vec<Model>> {
         .filter_map(|model| {
             let id = label(&model["id"])?;
             let name = label(&model["name"]).unwrap_or_else(|| id.clone());
-            Some(Model { id, name })
+            Some(Model {
+                id,
+                name,
+                login: None,
+                source: None,
+            })
         })
         .collect();
     (!main.is_empty()).then_some(main)

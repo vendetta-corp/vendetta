@@ -32,6 +32,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 toml = "0.9"
+toml_edit = "0.25"
 tui-term = "0.3.4"
 unicode-width = "0.2"
 vt100 = "0.16"

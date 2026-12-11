@@ -3,24 +3,147 @@
 //! from their types. `tests/config_docs.py` builds the configuration pages from
 //! them; `config_reference_is_current` keeps them so, `UPDATE_SCHEMA=1` rewrites
 //! them, and `config_examples_are_valid` reads every config example in the docs
-//! as the worker and the coordinator do.
+//! as the worker and the coordinator do. Each key of `config.toml`'s schema
+//! says whether a coordinator may share it (`x-shared`, from
+//! `vendetta_base::settings::shared`), which `vendetta config show` reads too.
 
 use serde_json::Value;
 
+#[cfg(test)]
 /// A schema file, and how to make its schema.
 type SchemaFile = (&'static str, fn() -> Value);
 
+#[cfg(test)]
 /// The worker's and the coordinator's config files, with their schema files.
 const FILES: [SchemaFile; 2] = [
-    ("docs/schema/config.schema.json", || {
-        let mut schema = schema::<vendetta_base::config::Config>();
-        annotate_shared(&mut schema, &[]);
-        schema
-    }),
+    ("docs/schema/config.schema.json", config_schema),
     ("docs/schema/coordinator.schema.json", || {
         schema::<vendetta_base::settings::coordinator_file::Config>()
     }),
 ];
+
+#[cfg(test)]
+/// `config.toml`'s schema, each key marked with whether it is shared.
+fn config_schema() -> Value {
+    let mut schema = schema::<vendetta_base::config::Config>();
+    mark_shared(&mut schema, &mut Vec::new());
+    schema
+}
+
+#[cfg(test)]
+/// Marks each key below `node`, at `path` (`*` any name), `x-shared`: `yes`;
+/// `enforced`, only the coordinator's while joined; `some`, a table with
+/// shared keys below it. A key of this worker's own has none.
+fn mark_shared(node: &mut Value, path: &mut Vec<String>) {
+    use vendetta_base::settings::shared::{Sharing, partly_shared, sharing};
+    if !path.is_empty() {
+        let parts: Vec<&str> = path.iter().map(String::as_str).collect();
+        let shared = match sharing(&parts) {
+            Sharing::Shared => "yes",
+            Sharing::Enforced => "enforced",
+            Sharing::HostOnly if partly_shared(&parts) => "some",
+            Sharing::HostOnly => "",
+        };
+        if !shared.is_empty()
+            && let Some(object) = node.as_object_mut()
+        {
+            object.insert("x-shared".into(), Value::from(shared));
+        }
+    }
+    // What a shared key holds is shared with it.
+    if path.first().is_some_and(|first| first == "placement") {
+        return;
+    }
+    if let Some(properties) = node.get_mut("properties").and_then(Value::as_object_mut) {
+        for (name, field) in properties.iter_mut() {
+            path.push(name.clone());
+            mark_shared(field, path);
+            path.pop();
+        }
+    }
+    if let Some(named) = node
+        .get_mut("additionalProperties")
+        .filter(|named| named.is_object())
+    {
+        path.push("*".into());
+        mark_shared(named, path);
+        path.pop();
+    }
+    for key in ["anyOf", "oneOf"] {
+        if let Some(choices) = node.get_mut(key).and_then(Value::as_array_mut) {
+            for choice in choices {
+                mark_inner(choice, path);
+            }
+        }
+    }
+    if let Some(items) = node.get_mut("items") {
+        mark_inner(items, path);
+    }
+}
+
+#[cfg(test)]
+/// The keys below a variant or a list's entries, at the same `path`.
+fn mark_inner(node: &mut Value, path: &mut Vec<String>) {
+    if let Some(properties) = node.get_mut("properties").and_then(Value::as_object_mut) {
+        for (name, field) in properties.iter_mut() {
+            path.push(name.clone());
+            mark_shared(field, path);
+            path.pop();
+        }
+    }
+    if let Some(named) = node
+        .get_mut("additionalProperties")
+        .filter(|named| named.is_object())
+    {
+        path.push("*".into());
+        mark_shared(named, path);
+        path.pop();
+    }
+}
+
+/// The schema of `config.toml`'s key `key` (dotted, any part a name), if it has one.
+fn key_schema(key: &str) -> Option<Value> {
+    let mut at = schema::<vendetta_base::config::Config>();
+    for part in key.split('.') {
+        let next = [&at]
+            .into_iter()
+            .chain(
+                ["anyOf", "oneOf"]
+                    .iter()
+                    .filter_map(|choice| at[*choice].as_array())
+                    .flatten(),
+            )
+            .find_map(|node| {
+                node["properties"]
+                    .get(part)
+                    .or_else(|| {
+                        node.get("additionalProperties")
+                            .filter(|named| named.is_object())
+                    })
+                    .cloned()
+            })?;
+        at = next;
+    }
+    Some(at)
+}
+
+/// The default of `config.toml`'s key `key` (dotted, any part a name), as
+/// TOML writes it; none when it has none or is unknown.
+pub(crate) fn default_of(key: &str) -> Option<String> {
+    let default = key_schema(key)?.get("default").cloned()?;
+    match default {
+        Value::Null => None,
+        Value::Object(table) if table.is_empty() => None,
+        value => toml::Value::try_from(value)
+            .ok()
+            .map(|value| value.to_string()),
+    }
+}
+
+/// Whether `config.toml` takes the key `key` (dotted, any part a name).
+pub(crate) fn known(key: &str) -> bool {
+    key_schema(key).is_some()
+}
 
 fn schema<T: schemars::JsonSchema>() -> Value {
     let settings = schemars::generate::SchemaSettings::draft2020_12().with(|settings| {
@@ -30,61 +153,6 @@ fn schema<T: schemars::JsonSchema>() -> Value {
         .into_generator()
         .into_root_schema_for::<T>()
         .to_value()
-}
-
-/// Marks each key of `config.toml` a coordinator may set for every worker
-/// with `x-shared` (the pages' Shared column), by the shared layer's registry
-/// (`vendetta_base::settings::shared`): `yes`; `enforced`, only the
-/// coordinator while joined; `some`, a table with shared keys below it.
-fn annotate_shared(schema: &mut Value, path: &[&str]) {
-    let schema = real_mut(schema);
-    if let Some(named) = schema
-        .get_mut("additionalProperties")
-        .filter(|v| v.is_object())
-    {
-        let inner = [path, &["*"]].concat();
-        mark(named, &inner);
-        annotate_shared(named, &inner);
-    }
-    if let Some(items) = schema.get_mut("items").filter(|v| v.is_object()) {
-        annotate_shared(items, path);
-    }
-    let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
-        return;
-    };
-    for (name, field) in props.iter_mut() {
-        let inner = [path, &[name.as_str()]].concat();
-        mark(field, &inner);
-        annotate_shared(field, &inner);
-    }
-}
-
-fn mark(field: &mut Value, path: &[&str]) {
-    use vendetta_base::settings::shared::{Sharing, partly_shared, sharing};
-    let shared = match sharing(path) {
-        Sharing::Shared => "yes",
-        Sharing::Enforced => "enforced",
-        Sharing::HostOnly if partly_shared(path) => "some",
-        Sharing::HostOnly => return,
-    };
-    if let Some(map) = field.as_object_mut() {
-        map.insert("x-shared".into(), shared.into());
-    }
-}
-
-/// A schema without its `null` alternative.
-fn real_mut(schema: &mut Value) -> &mut Value {
-    for key in ["anyOf", "oneOf"] {
-        let index = schema[key].as_array().and_then(|choices| {
-            (choices.len() == 2)
-                .then(|| choices.iter().position(|c| c["type"] != "null"))
-                .flatten()
-        });
-        if let Some(index) = index {
-            return &mut schema[key][index];
-        }
-    }
-    schema
 }
 
 #[cfg(test)]
@@ -211,28 +279,10 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    /// Every key the shared layer's registry names is one the keys page lists
+    /// (a plugin's own keys aside, which its table holds).
     #[test]
-    fn blocks_name_their_file() {
-        let text = "a\n```toml\n# ~/.config/vendetta/coordinator.toml\n[coordinator]\n```\n\
-                    ```toml\n[teams]\n```\n  ```toml\n  # vendetta.toml\n  x = 1\n  ```\n";
-        let found: Vec<_> = blocks(text)
-            .into_iter()
-            .map(|(line, file, _)| (line, file))
-            .collect();
-        assert_eq!(
-            found,
-            [
-                (2, "coordinator.toml".into()),
-                (6, "config.toml".into()),
-                (9, "vendetta.toml".into())
-            ]
-        );
-    }
-
-    /// Every key the shared layer's registry names is one `config.toml`
-    /// takes (a plugin's own keys aside, which its table holds).
-    #[test]
-    fn the_shared_registry_names_real_keys() {
+    fn the_shared_registry_names_documented_keys() {
         use vendetta_base::settings::shared::{HOST_ONLY, SHARED};
         let text = std::fs::read_to_string(root().join("docs/configuration-keys.md")).unwrap();
         for pattern in SHARED.iter().chain(HOST_ONLY) {
@@ -256,5 +306,46 @@ mod tests {
                 "{pattern} names no key of docs/configuration-keys.md"
             );
         }
+    }
+
+    /// Each pattern of the shared registry names a key `config.toml` takes.
+    #[test]
+    fn the_shared_registry_names_real_keys() {
+        use vendetta_base::settings::shared::{HOST_ONLY, SHARED};
+        for pattern in SHARED.iter().chain(HOST_ONLY) {
+            if pattern.starts_with("plugins.") {
+                continue;
+            }
+            assert!(known(pattern), "{pattern} names no key of config.toml");
+        }
+        assert!(!known("auto_delete.nope"));
+        assert_eq!(default_of("auto_delete.after").as_deref(), Some("\"72h\""));
+        assert_eq!(default_of("harnesses.claude.models"), None);
+        let schema = config_schema();
+        assert_eq!(schema["properties"]["placement"]["x-shared"], "enforced");
+        assert_eq!(schema["properties"]["auto_delete"]["x-shared"], "yes");
+        assert!(
+            schema["properties"]["coordinator"]
+                .get("x-shared")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn blocks_name_their_file() {
+        let text = "a\n```toml\n# ~/.config/vendetta/coordinator.toml\n[coordinator]\n```\n\
+                    ```toml\n[teams]\n```\n  ```toml\n  # vendetta.toml\n  x = 1\n  ```\n";
+        let found: Vec<_> = blocks(text)
+            .into_iter()
+            .map(|(line, file, _)| (line, file))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (2, "coordinator.toml".into()),
+                (6, "config.toml".into()),
+                (9, "vendetta.toml".into())
+            ]
+        );
     }
 }

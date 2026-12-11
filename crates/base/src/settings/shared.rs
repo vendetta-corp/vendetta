@@ -381,3 +381,145 @@ mod tests {
         );
     }
 }
+
+/// Where an effective value comes from, as `vendetta config show` and the
+/// settings pages say it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Default,
+    Coordinator,
+    /// The coordinator's, which this worker's own cannot override.
+    Enforced,
+    Here,
+}
+
+impl Source {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Coordinator => "coordinator",
+            Self::Enforced => "coordinator, enforced",
+            Self::Here => "this worker",
+        }
+    }
+
+    /// As a settings row carries it.
+    pub fn wire(self) -> vendetta_protocol::rpc::ui::SettingSource {
+        use vendetta_protocol::rpc::ui::SettingSource;
+        match self {
+            Self::Default => SettingSource::Default,
+            Self::Coordinator | Self::Enforced => SettingSource::Coordinator,
+            Self::Here => SettingSource::Here,
+        }
+    }
+}
+
+/// A worker's two written layers: its own config.toml, and the shared layer
+/// it applies while joined.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Layers {
+    pub own: toml::Table,
+    pub shared: Option<toml::Table>,
+}
+
+/// The value at `path` in `table`, if set.
+pub fn lookup<'a>(table: &'a toml::Table, path: &[&str]) -> Option<&'a toml::Value> {
+    let (last, parents) = path.split_last()?;
+    let mut at = table;
+    for part in parents {
+        at = at.get(*part)?.as_table()?;
+    }
+    at.get(*last)
+}
+
+impl Layers {
+    /// The layers of the config file at `config`; a missing file is empty.
+    pub fn read(config: &std::path::Path) -> anyhow::Result<Self> {
+        use anyhow::Context;
+        let table = |path: &std::path::Path| -> anyhow::Result<Option<toml::Table>> {
+            match std::fs::read_to_string(path) {
+                Ok(text) => Ok(Some(
+                    text.parse()
+                        .with_context(|| format!("Parse {}", path.display()))?,
+                )),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error).with_context(|| format!("Read {}", path.display())),
+            }
+        };
+        let own = table(config)?.unwrap_or_default();
+        let shared = table(&vendetta_protocol::config::shared_path(config))?
+            .filter(|_| own.contains_key("coordinator"));
+        Ok(Self { own, shared })
+    }
+
+    /// The effective table: own over shared, enforced keys the shared layer's.
+    pub fn effective(&self) -> toml::Table {
+        vendetta_protocol::config::layered(self.own.clone(), self.shared.clone())
+    }
+
+    /// Where the value at `path` comes from.
+    pub fn source(&self, path: &[&str]) -> Source {
+        let enforced = path
+            .first()
+            .is_some_and(|first| vendetta_protocol::config::ENFORCED.contains(first));
+        if let Some(shared) = &self.shared {
+            if enforced {
+                return if lookup(shared, path).is_some() {
+                    Source::Enforced
+                } else {
+                    Source::Default
+                };
+            }
+            if lookup(&self.own, path).is_some() {
+                return Source::Here;
+            }
+            if lookup(shared, path).is_some() {
+                return Source::Coordinator;
+            }
+            return Source::Default;
+        }
+        if lookup(&self.own, path).is_some() {
+            Source::Here
+        } else {
+            Source::Default
+        }
+    }
+
+    /// Whether the shared layer sets `path`.
+    pub fn shared_has(&self, path: &[&str]) -> bool {
+        self.shared
+            .as_ref()
+            .is_some_and(|shared| lookup(shared, path).is_some())
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+
+    #[test]
+    fn each_value_says_where_it_comes_from() {
+        let layers = Layers {
+            own: toml::from_str("[coordinator]\nurl = 'x'\n[auto_delete]\nafter = '1d'\n[[placement]]\ndeny = 'a'\n")
+                .unwrap(),
+            shared: Some(
+                toml::from_str("[auto_delete]\nafter = '3d'\nenabled = true\n[[placement]]\ndeny = 'b'\n")
+                    .unwrap(),
+            ),
+        };
+        assert_eq!(layers.source(&["auto_delete", "after"]), Source::Here);
+        assert_eq!(
+            layers.source(&["auto_delete", "enabled"]),
+            Source::Coordinator
+        );
+        assert_eq!(layers.source(&["icons"]), Source::Default);
+        assert_eq!(layers.source(&["placement"]), Source::Enforced);
+        assert!(layers.shared_has(&["auto_delete", "after"]));
+        let alone = Layers {
+            shared: None,
+            ..layers.clone()
+        };
+        assert_eq!(alone.source(&["placement"]), Source::Here);
+        assert_eq!(alone.source(&["auto_delete", "enabled"]), Source::Default);
+    }
+}

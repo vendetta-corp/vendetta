@@ -30,6 +30,8 @@ enum UiSymbol {
         case "columns": return "rectangle.split.3x1"
         case "utensils": return "fork.knife"
         case "calculator": return "plus.forwardslash.minus"
+        case "pin": return "pin"
+        case "undo": return "arrow.uturn.backward"
         default: return ProviderSymbol(symbol ?? "box").systemName
         }
     }
