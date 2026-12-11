@@ -6,6 +6,7 @@ use std::fs;
 #[ignore]
 fn idle_until_killed() {
     if vendetta_instance::var_os("VENDETTA_TEST_IDLE").is_some() {
+        // sleep-ok: a stand-in agent process that idles until the test kills it.
         std::thread::sleep(std::time::Duration::from_secs(30));
     }
 }
@@ -281,6 +282,7 @@ fn agents_in_another_pid_namespace_are_not_listed() {
             std::time::Instant::now() < deadline,
             "isolated agent never started"
         );
+        // sleep-ok: a step of the poll above, until the isolated process shows.
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let listed = find();

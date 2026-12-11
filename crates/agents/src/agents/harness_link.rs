@@ -292,20 +292,27 @@ mod tests {
         let directory = vendetta_layers_testing::tempdir().unwrap();
         let plugins = vec!["harness-late".to_owned()];
         let kept = directory.path().join("late.json");
+        let rereads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        // Kept once two tries have failed: the launch was held across them.
         let writer = {
-            let kept = kept.clone();
+            let (kept, rereads) = (kept.clone(), rereads.clone());
             vendetta_instance::spawn(move || {
-                std::thread::sleep(Duration::from_millis(300));
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while rereads.load(std::sync::atomic::Ordering::Acquire) < 2 {
+                    assert!(std::time::Instant::now() < deadline, "never tried twice");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
                 std::fs::write(kept, "{}").unwrap();
             })
         };
         let started = std::time::Instant::now();
-        let mut rereads = 0;
         let declared = hold_until_kept(
             directory.path(),
             &plugins,
             "late",
-            || rereads += 1,
+            || {
+                rereads.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            },
             || {
                 anyhow::ensure!(kept.exists(), "Unknown harness: late");
                 Ok(())
@@ -313,9 +320,10 @@ mod tests {
         );
         writer.join().unwrap();
         assert!(declared.is_ok(), "{declared:?}");
-        assert!(started.elapsed() >= Duration::from_millis(300));
+        // Held: it waited between its tries.
+        assert!(started.elapsed() >= Duration::from_millis(50));
         assert!(
-            rereads > 1,
+            rereads.load(std::sync::atomic::Ordering::Acquire) > 2,
             "the kept declarations are read again before each try"
         );
         // A harness no enabled plugin serves is refused at once.
