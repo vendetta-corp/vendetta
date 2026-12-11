@@ -79,9 +79,6 @@ struct Settings {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// The git hosts served, each under its lowercase host name
     /// (`[plugins.git-proxy.hosts."github.com"]`); none by default.
     hosts: BTreeMap<String, git::HostSettings>,

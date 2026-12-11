@@ -48,9 +48,6 @@ struct Settings {
     #[serde(rename = "enabled", default)]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command", default)]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// Sources of apps besides the official one and your own.
     #[serde(default)]
     sources: Vec<Added>,

@@ -43,9 +43,6 @@ struct Settings {
     #[serde(rename = "enabled", default)]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command", default)]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
 }
 
 /// One of the worker's notifications; only those with `push` are due.

@@ -53,9 +53,6 @@ struct Settings {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// Sample items on a made-up host, for trying the page and for tests.
     fake: bool,
     /// The forges to read, one table each.

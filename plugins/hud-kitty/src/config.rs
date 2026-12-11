@@ -14,9 +14,6 @@ pub struct Hud {
     /// Read by the worker, which only supervises an enabled plugin.
     #[schemars(skip)]
     pub enabled: bool,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// The most agents it lists, 1 to 20.
     #[schemars(extend("x-shared" = true))]
     #[schemars(range(min = 1, max = 20))]
@@ -42,7 +39,6 @@ impl Default for Hud {
     fn default() -> Self {
         Self {
             enabled: true,
-            _command: None,
             max_agents: 5,
             width_px: 640,
             font_size: None,

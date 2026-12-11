@@ -28,9 +28,6 @@ struct Settings {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// Speech to text: `provider` picks the service, the other keys are its.
     transcription: Option<vendetta_transcription::Settings>,
     /// The voice that reads replies aloud.

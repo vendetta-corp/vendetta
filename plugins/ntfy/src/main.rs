@@ -43,9 +43,6 @@ struct Settings {
     #[serde(rename = "enabled", default)]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command", default)]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// The topic's full HTTPS URL, as `https://HOST/TOPIC`.
     url: String,
     /// The bearer token for a protected topic: from the environment, a command, or
@@ -573,7 +570,6 @@ mod tests {
     fn ntfy(url: String, app_links: bool) -> Ntfy {
         Ntfy::new(Settings {
             _enabled: None,
-            _command: None,
             url,
             token: None,
             app_links,

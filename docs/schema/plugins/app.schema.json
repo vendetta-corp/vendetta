@@ -204,6 +204,11 @@
       "description": "The private `wss://` URL your devices connect to, shown when pairing.",
       "type": "string"
     },
+    "secret_approvals": {
+      "default": true,
+      "description": "Secret requests' approval cards show here; the apps' policy can turn\nthem off too.",
+      "type": "boolean"
+    },
     "voice": {
       "additionalProperties": false,
       "description": "Voice notes' longest, and the services that hold voice calls.",
