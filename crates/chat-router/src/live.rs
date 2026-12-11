@@ -110,10 +110,21 @@ impl Reading {
         self.limits.iter().filter_map(|limit| limit.as_of_ms).max()
     }
 
+    /// The latest moment one of its windows of all use resets.
+    fn resets(&self) -> Option<i64> {
+        self.limits
+            .iter()
+            .filter(|limit| limit.scope.is_none())
+            .filter_map(|limit| limit.resets_at_ms)
+            .max()
+    }
+
     /// Whether `other` reads the same account: the same vendor, and a window
     /// of all use that resets at the same moment, which the vendor sets per
-    /// account.
+    /// account, or whole windows apart (one reading predates a reset).
     fn same_account(&self, other: &Reading) -> bool {
+        /// Vendors may round a reset time this much.
+        const SLACK_MS: i64 = 60_000;
         let windows = |reading: &Reading| -> Vec<(u32, i64)> {
             reading
                 .limits
@@ -123,7 +134,18 @@ impl Reading {
                 .collect()
         };
         let theirs = windows(other);
-        self.vendor == other.vendor && windows(self).iter().any(|window| theirs.contains(window))
+        self.vendor == other.vendor
+            && windows(self).iter().any(|&(minutes, resets)| {
+                theirs.iter().any(|&(their_minutes, their_resets)| {
+                    let window = i64::from(minutes) * 60_000;
+                    let apart = (resets - their_resets).abs();
+                    let off = match window {
+                        0 => apart,
+                        window => (apart % window).min(window - apart % window),
+                    };
+                    minutes == their_minutes && off <= SLACK_MS
+                })
+            })
     }
 }
 
@@ -144,12 +166,13 @@ pub(crate) fn accounts(readings: &[Reading]) -> Vec<(String, Vec<vendetta_kit::l
     let freshest: Vec<&Reading> = groups
         .iter()
         .map(|group| {
-            // The first read wins a tie: the Master's.
+            // A reading past a reset the other predates wins, then the
+            // freshest; the first read wins a tie: the Master's.
             group
                 .iter()
                 .copied()
                 .reduce(|best, next| {
-                    if next.as_of() > best.as_of() {
+                    if (next.resets(), next.as_of()) > (best.resets(), best.as_of()) {
                         next
                     } else {
                         best
@@ -736,14 +759,30 @@ mod tests {
             left(accounts(&[omp.clone(), claude.clone()])),
             [("Claude".into(), 76)]
         );
+        // Read before this week's reset, a week earlier: the same account,
+        // the reading past the reset.
+        let week_ms = 10_080 * 60_000;
+        let before = reading("Claude", None, vec![week(97.0, 900 - week_ms, 70)]);
+        assert_eq!(
+            left(accounts(&[before.clone(), claude.clone()])),
+            [("Claude".into(), 76)]
+        );
+        assert_eq!(
+            left(accounts(&[claude.clone(), before])),
+            [("Claude".into(), 76)]
+        );
         // Another account of that vendor resets at another moment: its own row,
         // the two told apart by plan, else by number.
-        let enterprise = reading("Claude", Some("enterprise"), vec![week(40.0, 700, 60)]);
+        let enterprise = reading(
+            "Claude",
+            Some("enterprise"),
+            vec![week(40.0, 3_600_900, 60)],
+        );
         assert_eq!(
             left(accounts(&[claude.clone(), enterprise.clone(), omp])),
             [("Claude max".into(), 76), ("Claude enterprise".into(), 60)]
         );
-        let unnamed = reading("Claude", None, vec![week(40.0, 700, 60)]);
+        let unnamed = reading("Claude", None, vec![week(40.0, 3_600_900, 60)]);
         let unplanned = reading("Claude", None, vec![week(24.0, 900, 50)]);
         assert_eq!(
             left(accounts(&[unplanned, unnamed])),
