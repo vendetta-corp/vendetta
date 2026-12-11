@@ -301,29 +301,25 @@ public struct LaunchChoices: Equatable, Sendable {
     public var efforts: [String]
     public var live: Bool
     public var team: WireLaunchChoice
-    /// The logins its agents run on, one per provider its harness uses.
-    public var logins: [WireLaunchLogin]
+    /// Every login its agents can run on here, in the server's order.
+    public var loginOptions: [LaunchLogin]
+    /// The `id` of the login a start takes when none is picked.
+    public var defaultLogin: String?
+    /// The login provider each model runs on, by model id.
+    public var modelLogins: [String: String]
 
-    public init(provider: String, models: [WireLaunchModel], efforts: [String] = [], live: Bool = false, team: WireLaunchChoice, logins: [WireLaunchLogin] = []) {
+    public init(
+        provider: String, models: [WireLaunchModel], efforts: [String] = [], live: Bool = false, team: WireLaunchChoice,
+        loginOptions: [LaunchLogin] = [], defaultLogin: String? = nil, modelLogins: [String: String] = [:]
+    ) {
         self.provider = provider
         self.models = models
         self.efforts = efforts
         self.live = live
         self.team = team
-        self.logins = logins
-    }
-
-    /// The logins a new agent may take from elsewhere.
-    public var choosableLogins: [WireLaunchLogin] { logins.filter(\.choose) }
-
-    /// The `create` argument for the logins picked: only those that differ
-    /// from their default; nil when none does.
-    public func loginArgs(_ picked: [WireLoginProvider: WireLoginSource]) -> JSON? {
-        let changed: [JSON] = choosableLogins.compactMap { login in
-            guard let source = picked[login.provider], source != login.default else { return nil }
-            return .object(["provider": .string(login.provider.rawValue), "source": .string(source.rawValue)])
-        }
-        return changed.isEmpty ? nil : .array(changed)
+        self.loginOptions = loginOptions
+        self.defaultLogin = defaultLogin
+        self.modelLogins = modelLogins
     }
 
     /// Whether it suggests model `id`.
@@ -411,18 +407,52 @@ public struct LaunchOptions: Equatable, Sendable {
     /// where they differ from each provider's `team`.
     public var projectTeams: [String: [String: WireLaunchChoice]]
 
-    public init(defaultProvider: String, providers: [LaunchChoices], ephemeralAfterMs: Int64 = 30 * 60_000, projectTeams: [String: [String: WireLaunchChoice]] = [:]) {
+    /// By place, then harness, what it refuses there (`launch_options.placement`).
+    public var placement: JSON
+
+    public init(
+        defaultProvider: String, providers: [LaunchChoices], ephemeralAfterMs: Int64 = 30 * 60_000,
+        projectTeams: [String: [String: WireLaunchChoice]] = [:], placement: JSON = .null
+    ) {
         self.defaultProvider = defaultProvider
         self.providers = providers
         self.ephemeralAfterMs = ephemeralAfterMs
         self.projectTeams = projectTeams
+        self.placement = placement
     }
 
     public init?(_ value: JSON, harnesses: [WireHarness] = []) {
-        guard let wire = try? value.decode(WireLaunchOptions.self) else { return nil }
-        let providers = wire.providers.map { LaunchChoices(provider: $0.provider, models: $0.models, team: $0.team, logins: $0.logins ?? []) }
+        // Logins and placement are read from the value itself.
+        var stripped = value
+        if case .object(var object) = value, let list = value["providers"].array {
+            object["providers"] = .array(list.map { provider in
+                guard case .object(var fields) = provider else { return provider }
+                fields["logins"] = nil
+                fields["default_login"] = nil
+                return .object(fields)
+            })
+            stripped = .object(object)
+        }
+        guard let wire = try? stripped.decode(WireLaunchOptions.self) else { return nil }
+        let raw = value["providers"].array ?? []
+        let providers = wire.providers.map { provider in
+            let fields = raw.first { $0["provider"].string == provider.provider } ?? .null
+            let logins = (fields["logins"].array ?? []).compactMap { login -> LaunchLogin? in
+                guard let name = login["provider"].string, let source = login["source"].string else { return nil }
+                return LaunchLogin(
+                    provider: name, source: source, label: launchLoginLabel(harness: provider.provider, provider: name, source: source))
+            }
+            let fallback = fields["default_login"]
+            let modelLogins = Dictionary(
+                (fields["models"].array ?? []).compactMap { model in
+                    model["id"].string.flatMap { id in model["login"].string.map { (id, $0) } }
+                }, uniquingKeysWith: { first, _ in first })
+            return LaunchChoices(
+                provider: provider.provider, models: provider.models, team: provider.team, loginOptions: logins,
+                defaultLogin: fallback["provider"].string.map { "\($0)=\(fallback["source"].string ?? "own")" }, modelLogins: modelLogins)
+        }
         self.init(defaultProvider: wire.default_provider, providers: providers, ephemeralAfterMs: wire.ephemeral_after_ms,
-                  projectTeams: wire.project_teams ?? [:])
+                  projectTeams: wire.project_teams ?? [:], placement: value["placement"])
         self = with(harnesses: harnesses)
     }
 

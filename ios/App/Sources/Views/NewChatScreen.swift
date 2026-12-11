@@ -28,8 +28,8 @@ struct NewChatScreen: View {
     @State private var kind: NewAgentSheet.Kind = .agent
     @State private var provider = ""
     @State private var pick = LaunchPick()
-    /// Where its logins come from, where picked other than the default.
-    @State private var logins: [WireLoginProvider: WireLoginSource] = [:]
+    /// The login picked (a `LaunchLogin` id); nil takes the row's preselected one.
+    @State private var login: String?
     @State private var typingModel = false
     @State private var typedModel = ""
     @State private var starting = false
@@ -87,6 +87,23 @@ struct NewChatScreen: View {
     private func provider(for session: ProjectSession) -> String? {
         inSandbox(session) ? model.sandboxProvider(provider) : (provider.isEmpty ? nil : provider)
     }
+
+    /// The place placement rules read: the project's picked or default one;
+    /// nil for a project at another person's.
+    private var placeName: String? {
+        guard let session, session.group == nil else { return nil }
+        return session.place(chosenPlace)?.place
+    }
+
+    /// The chosen harness's Login row there; none in a sandbox project, whose logins its Sharing decides.
+    private var loginRow: LoginRow? {
+        guard let options = model.launchOptions, session.map(inSandbox) != true else { return nil }
+        let row = options.loginRow(provider, place: placeName)
+        return row.logins.isEmpty ? nil : row
+    }
+
+    /// The login a start takes.
+    private var pickedLogin: LaunchLogin? { loginRow?.login(login) }
 
     private var effectiveProvider: String {
         if let session, inSandbox(session) { return model.sandboxProvider(provider) ?? "" }
@@ -175,6 +192,20 @@ struct NewChatScreen: View {
         .onChange(of: provider) { old, new in
             let options = model.launchOptions
             pick = pick.kept(from: options?.choices(for: old), to: options?.choices(for: new))
+            // Another harness starts on its own default login.
+            login = nil
+        }
+        // Another place re-grays: a harness or login it refuses gives way to the default allowed one.
+        .onChange(of: PlacementKey(place: placeName, options: model.launchOptions != nil), initial: true) {
+            guard let options = model.launchOptions, session.map(inSandbox) != true else { return }
+            provider = options.allowedProvider(provider, place: placeName)
+            if options.loginRow(provider, place: placeName).refuses(login) { login = nil }
+        }
+        // Models follow the login: one the picked login does not run gives way to Default.
+        .onChange(of: pickedLogin?.provider) {
+            guard let choices = model.launchOptions?.choices(for: provider), let id = pick.model, choices.suggests(id)
+            else { return }
+            if !choices.models(on: pickedLogin?.provider).suggests(id) { pick.model = nil }
         }
         .alert("Other Model", isPresented: $typingModel) {
             TextField("Model", text: $typedModel)
@@ -392,7 +423,7 @@ struct NewChatScreen: View {
     private var choices: some View {
         let options = model.launchOptions
         let sandbox = session.map(inSandbox) ?? false
-        let current = options?.choices(for: sandbox ? effectiveProvider : provider)
+        let current = options?.choices(for: sandbox ? effectiveProvider : provider)?.models(on: pickedLogin?.provider)
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ChoiceChip(value: kind.rawValue, id: "new-chat-kind") {
@@ -413,15 +444,17 @@ struct NewChatScreen: View {
                                 ProviderIcon.item($0, in: model).tag($0 == effectiveProvider ? provider : $0)
                             }
                         } else {
-                            Text(options.map { "Default (\(model.harnessName($0.defaultProvider)))" } ?? "Default").tag("")
-                            ForEach(options?.providers.map(\.provider) ?? model.harnesses.launchable.map(\.id), id: \.self) {
-                                ProviderIcon.item($0, in: model).tag($0)
-                            }
+                            HarnessItems(options: options, place: placeName)
                         }
                     }
                 }
                 .id(model.logos.generation)
                 .task(id: model.harnesses) { model.logos.want(model.harnesses.launchable, dark: scheme == .dark) }
+                if let loginRow {
+                    LoginChoice(row: loginRow, picked: $login) { value, items in
+                        ChoiceChip(value: value, prefix: "Login", id: "new-chat-login") { items }
+                    }
+                }
                 if let current {
                     ChoiceChip(value: pick.model.map(current.name) ?? LaunchPick.defaultLabel(nil), id: "new-chat-model") {
                         Picker("Model", selection: $pick.model) {
@@ -441,13 +474,6 @@ struct NewChatScreen: View {
                             Picker("Effort", selection: $pick.effort) {
                                 Text(LaunchPick.defaultLabel(nil)).tag(String?.none)
                                 ForEach(current.efforts, id: \.self) { Text($0).tag(Optional($0)) }
-                            }
-                        }
-                    }
-                    if !sandbox {
-                        ForEach(current.choosableLogins, id: \.provider) { login in
-                            LoginChoice(login: login, id: "new-chat-login-\(login.provider.rawValue)", logins: $logins) { title, value, id, items in
-                                ChoiceChip(value: value, prefix: title, id: id) { items }
                             }
                         }
                     }
@@ -491,7 +517,7 @@ struct NewChatScreen: View {
             // Vendetta answers at once with the new chat, which opens and shows the start.
             let ok = await model.startAgent(
                 in: session, place: chosenPlace, provider: provider(for: session), pick: pick,
-                logins: model.launchOptions?.choices(for: effectiveProvider).flatMap { $0.loginArgs(logins) }, manager: manager,
+                login: pickedLogin?.wire, manager: manager,
                 task: manager ? first : "", prompt: manager ? "" : first, ephemeral: ephemeral,
                 attachments: manager ? notes : sent, inTeam: inTeam)
             starting = false
