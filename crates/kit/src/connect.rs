@@ -6,6 +6,9 @@
 //!
 //! - A pairing whose server never named `workers` (an ordinary worker) never
 //!   leaves it; once named, an empty list keeps them.
+//! - A server naming `self_worker` ([`Endpoints::serving`]) is a worker: the
+//!   app never leaves it, and every other worker's chat is read-only there.
+//!   A worker's list has no endpoints; it never takes the coordinator's away.
 //! - Once the coordinator has not answered for [`Timers::fallback_ms`], the
 //!   app connects to a worker: the one that served last, else each in the
 //!   list's order until one answers. A move takes a fresh snapshot.
@@ -65,12 +68,17 @@ struct Saved {
     workers: Vec<Worker>,
     #[serde(default)]
     last_worker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paired_worker: Option<String>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Endpoints {
     coordinator: String,
     workers: Vec<Worker>,
+    /// The paired server's `self_worker`: a worker's pairing, which never
+    /// falls back.
+    paired_worker: Option<String>,
     timers: Timers,
     /// The worker connected directly, by id; `None`: the coordinator.
     current: Option<String>,
@@ -92,6 +100,7 @@ impl Endpoints {
         Self {
             coordinator: coordinator.to_owned(),
             workers: Vec::new(),
+            paired_worker: None,
             timers,
             current: None,
             last_worker: None,
@@ -115,6 +124,16 @@ impl Endpoints {
         if workers.is_empty() {
             return;
         }
+        // A worker's list names no endpoints: those the coordinator gave stay.
+        let workers = workers
+            .into_iter()
+            .map(|mut worker| {
+                if worker.url.is_none() {
+                    worker.url = self.worker(&worker.id).and_then(|known| known.url.clone());
+                }
+                worker
+            })
+            .collect();
         self.workers = workers;
         if let Some(id) = &self.current
             && self.worker(id).is_none()
@@ -130,9 +149,28 @@ impl Endpoints {
         }
     }
 
+    /// The `self_worker` a `welcome` or `snapshot` named, absent for none. The
+    /// paired server's makes the pairing a worker's; a direct worker's own is
+    /// the one the app is direct to. A pairing whose worker names none any
+    /// more left its coordinator: its workers go.
+    pub fn serving(&mut self, self_worker: Option<&str>) {
+        if self.current.is_some() {
+            return;
+        }
+        match self_worker {
+            Some(id) => self.paired_worker = Some(id.to_owned()),
+            None if self.paired_worker.take().is_some() => {
+                self.workers.clear();
+                self.last_worker = None;
+            }
+            None => {}
+        }
+    }
+
     /// Where to connect now.
     pub fn target(&mut self, now_ms: i64) -> Target {
         if self.current.is_none()
+            && self.paired_worker.is_none()
             && !self.workers.is_empty()
             && self
                 .down_since
@@ -242,25 +280,40 @@ impl Endpoints {
         &self.coordinator
     }
 
-    /// Whether a chat on `worker` (its `worker` id) is out of reach
-    /// (docs/app-protocol.md, "Workers"): while the app is direct to one
-    /// worker, any other's, since only the coordinator relays to it; on the
-    /// coordinator, one whose state reads unreachable.
+    /// Whether a chat on `worker` (its `worker` id) is out of reach, and
+    /// read-only (docs/app-protocol.md, "Workers"): while the app is on a
+    /// worker, direct or paired with it, any other's, since only the
+    /// coordinator relays to it; on the coordinator, one whose state reads
+    /// unreachable.
     pub fn worker_unreachable(&self, worker: Option<&str>) -> bool {
         let Some(worker) = worker else {
             return false;
         };
-        match &self.current {
-            Some(direct) => worker != direct,
+        match self.current.as_ref().or(self.paired_worker.as_ref()) {
+            Some(serving) => worker != serving,
             None => self
                 .worker(worker)
                 .is_some_and(|known| known.state == WorkerState::Unreachable),
         }
     }
 
+    /// The note in an out-of-reach chat's composer's place, naming its worker.
+    pub fn unreachable_note(&self, name: &str) -> String {
+        if self.current.is_none() && self.paired_worker.is_some() {
+            format!("{name} can't be reached from here, so this chat is read-only.")
+        } else {
+            worker_unreachable_note(name, self.current.is_some())
+        }
+    }
+
     /// Whether the paired server is a coordinator with workers to fall back to.
     pub fn has_workers(&self) -> bool {
-        !self.workers.is_empty()
+        !self.workers.is_empty() && self.paired_worker.is_none()
+    }
+
+    /// The worker the app is paired with, when that is a worker's pairing.
+    pub fn paired_worker(&self) -> Option<&str> {
+        self.paired_worker.as_deref()
     }
 
     /// What to keep between runs, in JSON.
@@ -269,6 +322,7 @@ impl Endpoints {
             coordinator: self.coordinator.clone(),
             workers: self.workers.clone(),
             last_worker: self.last_worker.clone(),
+            paired_worker: self.paired_worker.clone(),
         })
         .unwrap_or_default()
     }
@@ -283,6 +337,7 @@ impl Endpoints {
             return false;
         }
         self.workers = saved.workers;
+        self.paired_worker = saved.paired_worker;
         self.last_worker = saved
             .last_worker
             .filter(|id| self.workers.iter().any(|worker| worker.id == *id));
@@ -462,6 +517,23 @@ mod web {
             self.0.worker_unreachable(worker.as_deref())
         }
 
+        /// `self_worker` as `welcome` and `snapshot` carry it.
+        pub fn serving(&mut self, self_worker: Option<String>) {
+            self.0.serving(self_worker.as_deref());
+        }
+
+        /// The note in an out-of-reach chat's composer's place.
+        #[wasm_bindgen(js_name = unreachableNote)]
+        pub fn unreachable_note(&self, name: &str) -> String {
+            self.0.unreachable_note(name)
+        }
+
+        /// The worker the app is paired with, on a worker's pairing.
+        #[wasm_bindgen(js_name = pairedWorker)]
+        pub fn paired_worker(&self) -> Option<String> {
+            self.0.paired_worker().map(str::to_owned)
+        }
+
         pub fn save(&self) -> String {
             self.0.save()
         }
@@ -588,6 +660,21 @@ mod ffi {
         /// Whether a chat on `worker` (its `worker` id) is out of reach.
         pub fn worker_unreachable(&self, worker: Option<String>) -> bool {
             self.with(|endpoints| endpoints.worker_unreachable(worker.as_deref()))
+        }
+
+        /// `self_worker` as `welcome` and `snapshot` carry it.
+        pub fn serving(&self, self_worker: Option<String>) {
+            self.with(|endpoints| endpoints.serving(self_worker.as_deref()));
+        }
+
+        /// The note in an out-of-reach chat's composer's place.
+        pub fn unreachable_note(&self, name: String) -> String {
+            self.with(|endpoints| endpoints.unreachable_note(&name))
+        }
+
+        /// The worker the app is paired with, on a worker's pairing.
+        pub fn paired_worker(&self) -> Option<String> {
+            self.with(|endpoints| endpoints.paired_worker().map(str::to_owned))
         }
 
         pub fn save(&self) -> String {

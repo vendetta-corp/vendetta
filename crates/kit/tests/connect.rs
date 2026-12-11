@@ -50,6 +50,15 @@ fn endpoints_follow_the_fixture() {
                     expect.as_bool().unwrap(),
                     "{what}"
                 ),
+                "serving" => endpoints.serving(step["worker"].as_str()),
+                "note" => assert_eq!(
+                    endpoints.unreachable_note(step["name"].as_str().unwrap()),
+                    expect.as_str().unwrap(),
+                    "{what}"
+                ),
+                "coordinator" => {
+                    assert_eq!(endpoints.has_workers(), expect.as_bool().unwrap(), "{what}")
+                }
                 "direct" => assert_eq!(
                     endpoints.direct().map(|worker| worker.name).as_deref(),
                     expect.as_str(),

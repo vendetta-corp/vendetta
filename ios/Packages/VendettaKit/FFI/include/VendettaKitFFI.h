@@ -427,6 +427,11 @@ int8_t uniffi_vendetta_kit_fn_method_kitendpoints_has_workers(void*_Nonnull ptr,
 int8_t uniffi_vendetta_kit_fn_method_kitendpoints_load(void*_Nonnull ptr, RustBuffer json, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_PAIRED_WORKER
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_PAIRED_WORKER
+RustBuffer uniffi_vendetta_kit_fn_method_kitendpoints_paired_worker(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_RETRY_DUE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_RETRY_DUE
 RustBuffer uniffi_vendetta_kit_fn_method_kitendpoints_retry_due(void*_Nonnull ptr, int64_t now_ms, RustCallStatus *_Nonnull out_status
@@ -437,9 +442,19 @@ RustBuffer uniffi_vendetta_kit_fn_method_kitendpoints_retry_due(void*_Nonnull pt
 RustBuffer uniffi_vendetta_kit_fn_method_kitendpoints_save(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_SERVING
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_SERVING
+void uniffi_vendetta_kit_fn_method_kitendpoints_serving(void*_Nonnull ptr, RustBuffer self_worker, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_TARGET
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_TARGET
 RustBuffer uniffi_vendetta_kit_fn_method_kitendpoints_target(void*_Nonnull ptr, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_UNREACHABLE_NOTE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_UNREACHABLE_NOTE
+RustBuffer uniffi_vendetta_kit_fn_method_kitendpoints_unreachable_note(void*_Nonnull ptr, RustBuffer name, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITENDPOINTS_WORKER_UNREACHABLE
@@ -1328,6 +1343,22 @@ RustBuffer uniffi_vendetta_kit_fn_func_words_stale_for(int64_t stale_ms, int64_t
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_TOKENS
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_TOKENS
 RustBuffer uniffi_vendetta_kit_fn_func_words_tokens(int64_t count, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORKER_ICON
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORKER_ICON
+RustBuffer uniffi_vendetta_kit_fn_func_worker_icon(RustBuffer os, RustBuffer icon, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORKER_ICON_VALID
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORKER_ICON_VALID
+int8_t uniffi_vendetta_kit_fn_func_worker_icon_valid(RustBuffer icon, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORKER_ICONS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORKER_ICONS
+RustBuffer uniffi_vendetta_kit_fn_func_worker_icons(RustCallStatus *_Nonnull out_status
+    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORKER_UNREACHABLE_NOTE
@@ -2635,6 +2666,24 @@ uint16_t uniffi_vendetta_kit_checksum_func_words_tokens(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORKER_ICON
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORKER_ICON
+uint16_t uniffi_vendetta_kit_checksum_func_worker_icon(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORKER_ICON_VALID
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORKER_ICON_VALID
+uint16_t uniffi_vendetta_kit_checksum_func_worker_icon_valid(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORKER_ICONS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORKER_ICONS
+uint16_t uniffi_vendetta_kit_checksum_func_worker_icons(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORKER_UNREACHABLE_NOTE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORKER_UNREACHABLE_NOTE
 uint16_t uniffi_vendetta_kit_checksum_func_worker_unreachable_note(void
@@ -2815,6 +2864,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_load(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_PAIRED_WORKER
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_PAIRED_WORKER
+uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_paired_worker(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_RETRY_DUE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_RETRY_DUE
 uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_retry_due(void
@@ -2827,9 +2882,21 @@ uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_save(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_SERVING
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_SERVING
+uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_serving(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_TARGET
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_TARGET
 uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_target(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_UNREACHABLE_NOTE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITENDPOINTS_UNREACHABLE_NOTE
+uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_unreachable_note(void
     
 );
 #endif

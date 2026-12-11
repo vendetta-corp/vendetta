@@ -1,5 +1,5 @@
 {
-  "about": "Which endpoint an app connects to: its paired server, a worker directly once the coordinator has been silent 10 s (the one that served last, else each in order until one answers), the coordinator tried every 30 s while direct, and back once it answers. A pairing with no workers never leaves its server. Each step is a call at `at` ms: `target` expects {url, worker (name or null), fresh}; `retry` expects the URL or null; `direct` the worker's name or null; `workers` names them anew, as a `workers` event does; `unreachable` asks whether a chat on `worker` (an id or null) is out of reach. A worker with no `url` is never fallen back to. A chat is out of reach while the app is direct to another worker than its own, and on the coordinator while its worker reads unreachable.",
+  "about": "Which endpoint an app connects to: its paired server, a worker directly once the coordinator has been silent 10 s (the one that served last, else each in order until one answers), the coordinator tried every 30 s while direct, and back once it answers. A pairing with no workers never leaves its server. Each step is a call at `at` ms: `target` expects {url, worker (name or null), fresh}; `retry` expects the URL or null; `direct` the worker's name or null; `workers` names them anew, as a `workers` event does; `unreachable` asks whether a chat on `worker` (an id or null) is out of reach. A worker with no `url` is never fallen back to. A chat is out of reach while the app is direct to another worker than its own, and on the coordinator while its worker reads unreachable. `serving` is a `welcome`'s or `snapshot`'s `self_worker` (`worker`, an id or null): a pairing whose server names one is a worker's, which never leaves it, and where every other worker's chat is out of reach; a worker's list, without `url`s, keeps those the coordinator gave. `note` expects the out-of-reach note for a chat on worker `name`; `coordinator` whether the pairing is a coordinator's with workers to fall back to.",
   "timers": {"fallback_ms": 10000, "retry_ms": 30000},
   "coordinator": "wss://coordinator.example/v1",
   "workers": [
@@ -122,6 +122,75 @@
         {"at": 11000, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": true}},
         {"at": 11000, "do": "failed"},
         {"at": 11000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": true}}
+      ]
+    },
+    {
+      "name": "a worker's pairing never leaves it, and every other worker's chat is read-only there",
+      "workers": [
+        {"id": "00112233aabbccdd", "name": "desk", "state": "linked", "os": "linux"},
+        {"id": "ffeeddccbbaa9988", "name": "lab", "state": "unreachable", "os": "macos", "icon": "🦀"}
+      ],
+      "steps": [
+        {"at": 0, "do": "serving", "worker": "00112233aabbccdd"},
+        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 0, "do": "answered"},
+        {"at": 0, "do": "coordinator", "expect": false},
+        {"at": 0, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
+        {"at": 0, "do": "unreachable", "worker": "00112233aabbccdd", "expect": false},
+        {"at": 0, "do": "unreachable", "worker": null, "expect": false},
+        {"at": 0, "do": "note", "name": "lab", "expect": "lab can't be reached from here, so this chat is read-only."},
+        {"at": 100, "do": "failed"},
+        {"at": 60000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 60000, "do": "reload"},
+        {"at": 60000, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
+        {"at": 60000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}}
+      ]
+    },
+    {
+      "name": "a worker that leaves its coordinator is an ordinary worker's pairing again",
+      "workers": [
+        {"id": "00112233aabbccdd", "name": "desk", "state": "linked", "os": "linux"},
+        {"id": "ffeeddccbbaa9988", "name": "lab", "state": "unreachable", "os": "macos", "icon": "🦀"}
+      ],
+      "steps": [
+        {"at": 0, "do": "serving", "worker": "00112233aabbccdd"},
+        {"at": 0, "do": "answered"},
+        {"at": 0, "do": "serving", "worker": null},
+        {"at": 0, "do": "coordinator", "expect": false},
+        {"at": 0, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": false}
+      ]
+    },
+    {
+      "name": "direct to a worker, its list keeps the coordinator's endpoints to fall back to",
+      "steps": [
+        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 0, "do": "answered"},
+        {"at": 0, "do": "coordinator", "expect": true},
+        {"at": 1000, "do": "failed"},
+        {"at": 11000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}},
+        {"at": 11000, "do": "workers", "workers": [
+          {"id": "00112233aabbccdd", "name": "desk", "state": "linked", "os": "linux"},
+          {"id": "ffeeddccbbaa9988", "name": "lab", "state": "unreachable", "os": "macos", "icon": "🦀"}
+        ]},
+        {"at": 11000, "do": "serving", "worker": "00112233aabbccdd"},
+        {"at": 11000, "do": "answered"},
+        {"at": 11000, "do": "coordinator", "expect": true},
+        {"at": 11000, "do": "note", "name": "lab", "expect": "lab can't be reached while the coordinator is down. What shows is the last it sent; send again once it's back."},
+        {"at": 12000, "do": "failed"},
+        {"at": 12000, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": true}}
+      ]
+    },
+    {
+      "name": "on the coordinator, an unlinked worker's chat is out of reach with why",
+      "workers": [
+        {"id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.example/v1", "state": "linked"},
+        {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://lab.example/v1", "state": "unreachable"}
+      ],
+      "steps": [
+        {"at": 0, "do": "answered"},
+        {"at": 0, "do": "serving", "worker": null},
+        {"at": 0, "do": "unreachable", "worker": "ffeeddccbbaa9988", "expect": true},
+        {"at": 0, "do": "note", "name": "lab", "expect": "lab isn't linked to the coordinator. What shows is the last it sent; send again once it's back."}
       ]
     }
   ]

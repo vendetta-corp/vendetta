@@ -83,13 +83,17 @@ pub struct Worker {
     /// Its app endpoint, where apps go when the coordinator is down.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_url: Option<String>,
+    /// The owner's pick ([`worker_icon_valid`]); absent, the default for `os`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(default)]
     pub sandboxes: Vec<WorkerSandbox>,
     #[serde(default)]
     pub leases: Vec<Lease>,
 }
 
-/// Every enrolled worker. Any client, on the coordinator.
+/// Every enrolled worker. Any client: a worker answers what its coordinator
+/// last said.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListWorkers {}
@@ -129,6 +133,20 @@ pub struct CoordinatorRemove {
 }
 
 request!(CoordinatorRemove = "coordinator_remove" => super::control::Done);
+
+/// Sets a worker's icon, or with none its default. The owner only; a worker
+/// passes it to its coordinator over the link.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerSetIcon {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+request!(WorkerSetIcon = "worker_set_icon" => super::control::Done);
+
+pub use vendetta_app_wire::workers::{WORKER_ICONS, worker_icon, worker_icon_valid};
 
 // A worker's side.
 
@@ -629,6 +647,7 @@ mod tests {
                 build: build(),
                 outdated: false,
                 app_url: Some("wss://arch.example.ts.net/v1".into()),
+                icon: Some("🦀".into()),
                 sandboxes: vec![WorkerSandbox {
                     name: "groceries".into(),
                     state: "running".into(),

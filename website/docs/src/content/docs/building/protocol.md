@@ -1,7 +1,7 @@
 ---
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-11
 lead: false
 ---
 
@@ -2095,7 +2095,8 @@ and its own methods below, and refuses the rest.
 | Method | Callers | Result |
 |---|---|---|
 | `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, worker_name?, since_ms?, leases, master?: {id, name}, proxies?: {claude, git}, app_url?}`: its link, its name in the fleet as the coordinator last said, the [leases](#leases) it holds, the worker that runs the Master as the coordinator last said, the coordinator's [proxies](#the-coordinators-proxies) this worker uses (`git` their hosts), absent when none, and the coordinator's own app as it last answered `coordinator_app` (`wss://…/v1`), absent when it runs none. Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
-| `list_workers {}` | any, on the coordinator | `{workers: [{id, name, os, workstation, tags, state: "linked"\|"unreachable", last_seen_ms, version, revision?, build, outdated, app_url?, sandboxes: [{name, state, version?, outdated}], leases}]}`. `outdated`: another build than the coordinator's; a sandbox's, another than its worker's (recreate it to update). Event `workers`. |
+| `list_workers {}` | any | `{workers: [{id, name, os, workstation, tags, state: "linked"\|"unreachable", last_seen_ms, version, revision?, build, outdated, app_url?, icon?, sandboxes: [{name, state, version?, outdated}], leases}]}`. `outdated`: another build than the coordinator's; a sandbox's, another than its worker's (recreate it to update). `icon`: the owner's pick, one of `linux`, `apple`, `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, the default for its `os`. On a worker, the list its coordinator last gave it (kept in `coordinator/workers.json`), every other worker `unreachable` while its link is down; `{workers: []}` with no coordinator. Event `workers`. |
+| `worker_set_icon {id, icon?}` | the owner | `{}`: sets worker `id`'s icon, none for its default; refused `invalid icon:` outside the set and not one emoji. The coordinator keeps it in its registry; a worker passes it on over its link, refused `coordinator_unreachable:` while its link is down. Event `workers`. |
 | `coordinator_invite {name?}` | the owner, on the coordinator | `{code, expires_ms}`: valid 10 minutes, 5 tries. |
 | `coordinator_invite_for {name, provisioned_by}` | a worker, on its link | As `coordinator_invite`, for a [host](#hosts) the asking worker makes (`provisioned_by` its own id): the worker that joins with it is `provisioned_by` it. Such a worker is never sealed a synced credential (an approval re-wrapping one to it is refused `provisioned_host`), never granted a lease, and makes no hosts. The worker asks it only for its owner's `host_create`. |
 | `coordinator_provisioned {}` | a worker, on its link | `{workers: [{id, name, linked}]}`: the workers it made. |
@@ -2183,7 +2184,7 @@ linked worker whose call failed as `{id, name, error}`),
 `fleet_call {key, history, method, params}`, `fleet_create {worker, params}`,
 `fleet_host {worker, method, params}` (a [host](#hosts) method or `jobs` on the worker
 named `worker`, for the owner, whom the asking worker checked),
-`coordinator_app {}` (`{app_url?}`, the coordinator's own app, its `[plugins.app] public_url` as `wss://…/v1`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_master {method, params}` (`start_master {}` or `master_feed {text, name}`, for
+`list_workers {}` (the coordinator's `list_workers`, asked at link and on each `workers` event the coordinator sends every linked worker on channel 0 as its registry changes), `worker_set_icon {id, icon?}` (for the owner, whom the asking worker checked), `coordinator_app {}` (`{app_url?}`, the coordinator's own app, its `[plugins.app] public_url` as `wss://…/v1`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_master {method, params}` (`start_master {}` or `master_feed {text, name}`, for
 the worker that runs the Master, below), `fleet_schedule {worker, method, params}`
 (`run_schedule` on the worker a [schedule](#schedules) runs on), the project calls below,
 and its [lease](#leases) and schedule calls.
@@ -2222,7 +2223,7 @@ enrolled: the coordinator opens a channel, says `hello {plugin: "relay:NAME"}`, 
 passes the plugin's frames through. The worker serves the channel in its own process
 as the supervised plugin `coordinator-NAME` with the shipped plugin's manifest, so its calls carry that plugin's rights and see the fleet; the channels the
 coordinator opens for routing stay owner calls that see only that worker's own. The
-coordinator answers `list_workers` itself. When the relayed worker's link ends, so does
+coordinator answers `list_workers` and `worker_set_icon` itself. When the relayed worker's link ends, so does
 the plugin's connection, and it connects again through the next linked worker.
 
 The relay hello also carries `references`: every `{ secret = REF }` in

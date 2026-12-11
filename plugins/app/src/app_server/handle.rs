@@ -5,9 +5,48 @@ use super::*;
 /// The most chats one `read` marks.
 pub(super) const MAX_READS: usize = 2000;
 
-/// A prompt for a chat another worker of the fleet runs, sent directly to this one.
-pub(super) const ELSEWHERE: &str =
-    "This chat's worker cannot be reached from here; nothing was sent.";
+/// Input for a chat another worker of the fleet runs, sent directly to this
+/// one: read-only here (docs/app-protocol.md, "Workers").
+pub(super) const ELSEWHERE: &str = "This chat's worker can't be reached from here.";
+
+/// Refuses input for `topic` when it is another worker's chat on this
+/// worker's own app; the coordinator's app reaches every worker.
+fn refuse_elsewhere(shared: &Shared, topic: &str) -> Result<()> {
+    if !super::coordinator::own_app() && shared.hub.lock().elsewhere(topic) {
+        bail!("{ELSEWHERE}");
+    }
+    Ok(())
+}
+
+/// As [`refuse_elsewhere`], for a conversation named by its key, as a
+/// history entry is: another worker's is wrapped with its id.
+fn refuse_elsewhere_key(shared: &Shared, key: &str) -> Result<()> {
+    if super::coordinator::own_app() {
+        return Ok(());
+    }
+    let own = shared.hub.lock().worker_id.clone();
+    if let (Some(own), Some((worker, _))) = (own, vendetta_protocol::worker_identity(key))
+        && worker != own
+    {
+        bail!("{ELSEWHERE}");
+    }
+    Ok(())
+}
+
+/// The chats an `agents` request that changes something names: `topic`,
+/// `topics`, `manager`, `members`, and `managers`.
+fn named_chats(args: &Value) -> Vec<&str> {
+    let mut chats: Vec<&str> = ["topic", "manager"]
+        .into_iter()
+        .filter_map(|field| args[field].as_str())
+        .collect();
+    for field in ["topics", "members", "managers"] {
+        if let Some(list) = args[field].as_array() {
+            chats.extend(list.iter().filter_map(Value::as_str));
+        }
+    }
+    chats
+}
 
 /// A request's short ID: a string of 1 to 64 bytes.
 fn short_field<'a>(value: Option<&'a str>, missing: &'static str) -> Result<&'a str> {
@@ -98,7 +137,7 @@ pub(super) fn handle(
                         && !super::coordinator::own_app()
                         && shared.hub.lock().elsewhere(topic)
                     {
-                        bail!("{ELSEWHERE}");
+                        bail!("worker_unreachable: {ELSEWHERE}");
                     }
                     if let Some(topic) = &topic
                         && starting::starting_chat(shared, topic)
@@ -225,6 +264,9 @@ pub(super) fn handle(
                     && shared.hub.lock().command(device, request).is_some()
                 {
                     return Ok(None);
+                }
+                if let Some(topic) = &press.topic {
+                    refuse_elsewhere(shared, topic)?;
                 }
                 shared.hub.press(
                     connection,
@@ -635,6 +677,7 @@ pub(super) fn handle(
                     .topic
                     .as_deref()
                     .context("Only agent chats have a queue")?;
+                refuse_elsewhere(shared, topic)?;
                 let id = edit
                     .id
                     .as_deref()
@@ -723,7 +766,7 @@ pub(super) fn handle(
                 ui::action(shared, connection, read_frame(value, "Invalid action")?)?;
                 Ok(None)
             }
-            "people" | "sharing" | "projects" | "hosts" | "shares" | "jobs" => {
+            "people" | "sharing" | "projects" | "hosts" | "shares" | "jobs" | "workers" => {
                 let frame: wire::ActionRequest = read_frame(value, "Invalid request")?;
                 let request =
                     short_field(frame.request.as_deref(), "Missing request ID")?.to_owned();
@@ -747,6 +790,16 @@ pub(super) fn handle(
                     return command_request(
                         shared, connection, device, kind, request, &action, args, None,
                     );
+                }
+                // Mute is the owner's own; whatever else changes another
+                // worker's chat is refused here, before it is recorded.
+                if kind == "agents" && action != "mute" {
+                    for topic in named_chats(args) {
+                        refuse_elsewhere(shared, topic)?;
+                    }
+                    if let Some(key) = args["conversation_key"].as_str() {
+                        refuse_elsewhere_key(shared, key)?;
+                    }
                 }
                 // The same request again, after a dropped link: its first
                 // result, or that once it ends; it runs once.

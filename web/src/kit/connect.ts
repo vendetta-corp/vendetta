@@ -56,9 +56,24 @@ export class Endpoints {
     return JSON.parse(this.inner.direct()) as WorkerAddress | null;
   }
 
-  /** Whether a chat on `worker` (its `worker` id) is out of reach: direct to another worker, or its worker unreachable. */
+  /** The `self_worker` a `welcome` or `snapshot` carried: a worker's pairing, which never falls back. */
+  serving(selfWorker: string | undefined) {
+    this.inner.serving(selfWorker);
+  }
+
+  /** Whether a chat on `worker` (its `worker` id) is out of reach, and read-only: on another worker, or its worker unreachable. */
   workerUnreachable(worker: string | undefined): boolean {
     return this.inner.workerUnreachable(worker);
+  }
+
+  /** The note in an out-of-reach chat's composer's place. */
+  unreachableNote(name: string): string {
+    return this.inner.unreachableNote(name);
+  }
+
+  /** The worker the app is paired with, on a worker's pairing. */
+  pairedWorker(): string | undefined {
+    return this.inner.pairedWorker() ?? undefined;
   }
 
   /** Whether the paired server is a coordinator with workers to fall back to. */

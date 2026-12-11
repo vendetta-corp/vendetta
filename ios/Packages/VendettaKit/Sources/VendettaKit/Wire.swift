@@ -2868,15 +2868,22 @@ public enum WireWorkerState: String, Codable, Equatable, Sendable {
 public struct WireWorkerAddress: Codable, Equatable, Sendable {
 	public let id: String
 	public let name: String
-	/// Its `wss://…/v1`; absent for a worker with no app endpoint, which
-	/// apps never fall back to.
+	/// Its OS, as `std::env::consts::OS` names it (`linux`, `macos`).
+	public let os: String?
+	/// The owner's pick: a built-in icon's name or one emoji
+	/// (`vendetta_protocol::worker_icon`); absent, the default for `os`.
+	public let icon: String?
+	/// Its `wss://…/v1`, on the coordinator's app only; absent for a worker
+	/// with no app endpoint, which apps never fall back to.
 	public let url: String?
 	/// Whether the coordinator hears it now.
 	public let state: WireWorkerState
 
-	public init(id: String, name: String, url: String?, state: WireWorkerState) {
+	public init(id: String, name: String, os: String?, icon: String?, url: String?, state: WireWorkerState) {
 		self.id = id
 		self.name = name
+		self.os = os
+		self.icon = icon
 		self.url = url
 		self.state = state
 	}
@@ -2905,10 +2912,15 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// directly, with the same token, while the coordinator does not answer.
 	/// Empty from a worker with no coordinator.
 	public let workers: [WireWorkerAddress]?
+	/// The id of the worker this endpoint is, while it has a coordinator:
+	/// a client paired with it never falls back from it, and reads another
+	/// worker's chats read-only. Absent on the coordinator's app and on a
+	/// worker with no coordinator.
+	public let self_worker: String?
 	/// The owner's Home Screen pins, as the `home` event carries them.
 	public let home: [WireHomePin]?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?, workers: [WireWorkerAddress]?, home: [WireHomePin]?) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?, workers: [WireWorkerAddress]?, self_worker: String?, home: [WireHomePin]?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
@@ -2922,6 +2934,7 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 		self.progress = progress
 		self.older = older
 		self.workers = workers
+		self.self_worker = self_worker
 		self.home = home
 	}
 }
@@ -2975,14 +2988,17 @@ public struct WireWelcome: Codable, Equatable, Sendable {
 	public let harnesses: [WireHarness]?
 	/// As the snapshot's.
 	public let workers: [WireWorkerAddress]?
+	/// As the snapshot's.
+	public let self_worker: String?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, workers: [WireWorkerAddress]?) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, workers: [WireWorkerAddress]?, self_worker: String?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
 		self.features = features
 		self.harnesses = harnesses
 		self.workers = workers
+		self.self_worker = self_worker
 	}
 }
 
@@ -3534,4 +3550,8 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case hostBusy = "host_busy"
 	/// Making a host on a worker joined to no coordinator.
 	case hostNeedsCoordinator = "host_needs_coordinator"
+	/// Another worker's chat, on a worker's own app: read-only there.
+	case workerUnreachable = "worker_unreachable"
+	/// What only the coordinator does, while this worker's link is down.
+	case coordinatorUnreachable = "coordinator_unreachable"
 }

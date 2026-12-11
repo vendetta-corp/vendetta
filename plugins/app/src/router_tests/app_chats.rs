@@ -312,7 +312,7 @@ fn a_workers_own_app_names_its_own_chats_with_itself() {
 }
 
 #[test]
-fn only_chats_the_relaying_worker_lists_as_its_own_take_its_name() {
+fn a_chat_keeps_the_worker_it_last_named_once_the_listings_lack_it() {
     let desk = crate::app_wire::TopicWorker {
         id: "00112233aabbccdd".into(),
         name: "desk".into(),
@@ -323,7 +323,7 @@ fn only_chats_the_relaying_worker_lists_as_its_own_take_its_name() {
         hub.lock().set_own_worker(Some(desk.clone()));
         assert_eq!(app_topic(&hub)["worker"]["name"], "desk");
         // Its agent gone: its history keeps it the relaying worker's own; a chat
-        // listed nowhere, as a copy keyed apart from its agent, is no one's known.
+        // listed nowhere keeps the worker it last named.
         let mut harness = harness.lock();
         let key = harness.agents[0]["conversation_key"].clone();
         harness.agents.clear();
@@ -333,11 +333,7 @@ fn only_chats_the_relaying_worker_lists_as_its_own_take_its_name() {
         drop(harness);
         router.tick().unwrap();
         let topic = app_topic(&hub);
-        if own {
-            assert_eq!(topic["worker"]["name"], "desk", "{topic}");
-        } else {
-            assert!(topic.get("worker").is_none(), "{topic}");
-        }
+        assert_eq!(topic["worker"]["name"], "desk", "{topic}");
     }
 }
 

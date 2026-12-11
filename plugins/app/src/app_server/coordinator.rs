@@ -2,7 +2,8 @@
 //! app sends no push while the worker is linked, since the coordinator's app
 //! pushes for every worker; once unlinked, it pushes again. The
 //! coordinator's own app (started with `VENDETTA_COORDINATOR_PLUGIN`) always
-//! pushes, and gives devices the workers' app endpoints to fall back to.
+//! pushes, and gives devices the workers' app endpoints to fall back to; a
+//! worker's names the fleet's workers as the coordinator last told it.
 use super::*;
 use vendetta_protocol::rpc::coordinator::{CoordinatorStatus, LinkState, ListWorkers, WorkerState};
 
@@ -16,16 +17,22 @@ struct Fleet {
     relay: Option<wire::TopicWorker>,
 }
 
-/// The coordinator's own app: its fleet, from one registry read; none when it
+/// The fleet, from one registry read: on the coordinator's own app
+/// its registry's, on a worker's what the coordinator last told it, with no
+/// endpoint to fall back to (docs/app-protocol.md, "Workers"). None when it
 /// cannot be read, as just after a restart.
-fn fleet(connected: &vendetta_protocol::Client) -> Option<Fleet> {
+fn fleet(connected: &vendetta_protocol::Client, coordinator: bool) -> Option<Fleet> {
     let listed = connected
         .request_timeout(&ListWorkers {}, CALL_TIMEOUT)
         .ok()?;
-    let relay = connected
-        .request_timeout(&CoordinatorStatus {}, CALL_TIMEOUT)
-        .ok()
-        .and_then(|status| status.worker_id);
+    let relay = coordinator
+        .then(|| {
+            connected
+                .request_timeout(&CoordinatorStatus {}, CALL_TIMEOUT)
+                .ok()
+                .and_then(|status| status.worker_id)
+        })
+        .flatten();
     let own = listed
         .workers
         .iter()
@@ -42,9 +49,11 @@ fn fleet(connected: &vendetta_protocol::Client) -> Option<Fleet> {
                 WorkerState::Linked => wire::WorkerState::Linked,
                 WorkerState::Unreachable => wire::WorkerState::Unreachable,
             },
-            url: worker.app_url,
+            url: worker.app_url.filter(|_| coordinator),
             id: worker.id,
             name: worker.name,
+            os: worker.os,
+            icon: worker.icon,
         })
         .collect();
     Some(Fleet {
@@ -148,11 +157,7 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
                         .is_some_and(|status| status.state == LinkState::Linked);
                     // Workers not read keep the ones known: a device that hears
                     // none forgets where to fall back to.
-                    let fleet = if own {
-                        fleet(connected)
-                    } else {
-                        Some(Fleet::default())
-                    };
+                    let fleet = fleet(connected, own);
                     let mut state = shared.hub.lock();
                     state.quiet = quiet;
                     // Its chats' `fleet_key`s name this worker by its id; a

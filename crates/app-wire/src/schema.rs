@@ -103,6 +103,7 @@ pub const REQUESTS: &[&str] = &[
     "voice_stop",
     "web_push_subscribe",
     "web_push_unsubscribe",
+    "workers",
 ];
 
 /// The type a request frame is read as.
@@ -142,7 +143,7 @@ fn request(name: &str) -> Option<fn(&mut SchemaGenerator) -> Value> {
         "voice_provider" => of::<VoiceCallProvider>(),
         "voice_stop" => of::<VoiceCallStop>(),
         "agents" | "schedule" | "task" | "people" | "sharing" | "projects" | "hosts" | "shares"
-        | "jobs" => of::<ActionRequest>(),
+        | "jobs" | "workers" => of::<ActionRequest>(),
         _ => return None,
     })
 }
