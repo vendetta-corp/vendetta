@@ -49,13 +49,16 @@ def differing(seed, checkout):
     return between | dirty(seed) | dirty(checkout)
 
 
+def warm(path):
+    return (path / 'target/debug/.fixed-root').is_file() and (path / 'target/debug/build').is_dir()
+
+
 def candidates(checkout):
     out = git(checkout, 'worktree', 'list', '--porcelain').decode()
     for line in out.splitlines():
         if line.startswith('worktree '):
             path = Path(line[len('worktree '):])
-            if path.resolve() != checkout.resolve() and (path / 'target/debug/.fixed-root').is_file() \
-                    and (path / 'target/debug/.fingerprint').is_dir():
+            if path.resolve() != checkout.resolve() and warm(path):
                 yield path
 
 
@@ -68,7 +71,7 @@ def choose(checkout):
             continue
         if names is None:
             continue
-        built = (path / 'target/debug/.fingerprint').stat().st_mtime
+        built = (path / 'target/debug/.fixed-root').stat().st_mtime
         key = (len(names), -built)
         if best is None or key < best[0]:
             best = (key, path, names)
@@ -95,7 +98,7 @@ def main():
         return 0
     if seed:
         names = differing(seed, checkout)
-        if names is None or not (seed / 'target/debug/.fingerprint').is_dir():
+        if names is None or not (seed / 'target/debug/build').is_dir():
             sys.exit(f'{seed}: no warm target/debug at a commit this checkout knows')
     else:
         found = choose(checkout)
