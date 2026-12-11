@@ -1,0 +1,15 @@
+#!/bin/bash
+# tests/fixtures/rustc-wrapper RUSTC ARGS...: RUSTC_WRAPPER inside tests/fixtures/fixed-root.
+# Our crates (incremental, which sccache never caches) compile here directly. Everything else goes
+# to sccache, whose shared server runs outside the namespace: the fixed path becomes the checkout's
+# real path, which names the same files on both sides, in the arguments, the environment, and the
+# working folder.
+for arg in "$@"; do
+  case $arg in incremental=*|-Cincremental=*) exec "$@" ;; esac
+done
+fixed=$VENDETTA_FIXED_ROOT real=$VENDETTA_FIXED_REAL
+for name in $(compgen -e); do
+  case ${!name} in *"$fixed"*) export "$name=${!name//"$fixed"/"$real"}" ;; esac
+done
+case $PWD/ in "$fixed"/*) cd "$real${PWD#"$fixed"}" || exit 1 ;; esac
+exec "$VENDETTA_SCCACHE" "${@//"$fixed"/"$real"}"

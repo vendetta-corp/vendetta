@@ -1,0 +1,38 @@
+#!/bin/bash
+# tests/fixtures/fixed-root CMD...: runs CMD with this checkout mounted at one fixed path,
+# VENDETTA_FIXED_ROOT (~/.cache/vendetta/checkout), in a mount namespace of its own (bwrap).
+# Every checkout builds at the same path, so rustc's incremental caches and cargo's fingerprints
+# in one checkout's target/debug stay valid in another's: tests/worktree seeds a new worktree with
+# a reflink copy of a warm one's, and its first build compiles only what differs. Builds that name
+# a release-code profile (itest, release, wasm) run bare: what they build runs outside.
+# Dependencies still compile in the shared sccache server, outside the namespace, at the checkout's
+# real path (tests/fixtures/rustc-wrapper). VENDETTA_FIXED_ROOT=0, or no bwrap, runs CMD bare.
+set -u
+fixed=${VENDETTA_FIXED_ROOT:-${XDG_CACHE_HOME:-$HOME/.cache}/vendetta/checkout}
+bare() { exec "$@"; }
+[ "$fixed" = 0 ] || [ -n "${VENDETTA_FIXED_REAL:-}" ] && bare "$@"
+command -v bwrap >/dev/null || bare "$@"
+case " $* " in
+  *" --release "*|*"--profile itest"*|*"--profile=itest"*|*"--profile release"*|*"--profile=release"*|*"--profile wasm"*|*"--profile=wasm"*) bare "$@" ;;
+esac
+# The checkout CMD runs in: this script's own when the working folder is outside every checkout.
+real=$(git rev-parse --show-toplevel 2>/dev/null) || real=
+here=$(cd "$(dirname "$0")/../.." && pwd -P)
+[ -n "$real" ] && [ -f "$real/tests/fixtures/fixed-root" ] || real=$here
+real=$(cd "$real" && pwd -P)
+cwd=$(pwd -P)
+case $cwd/ in "$real"/*) inside=$fixed${cwd#"$real"} ;; *) inside=$cwd ;; esac
+mkdir -p "$fixed" "$real/target/debug" || bare "$@"
+# A target built here is a seed for tests/worktree.
+: > "$real/target/debug/.fixed-root"
+args=(--dev-bind / / --bind "$real" "$fixed" --chdir "$inside" --die-with-parent
+  --setenv VENDETTA_FIXED_REAL "$real" --setenv VENDETTA_FIXED_ROOT "$fixed")
+if [ -n "${RUSTC_WRAPPER:-}" ]; then
+  args+=(--setenv VENDETTA_SCCACHE "$RUSTC_WRAPPER" --setenv RUSTC_WRAPPER "$fixed/tests/fixtures/rustc-wrapper")
+fi
+# A path naming the checkout names it at the fixed path: cargo and rustc see one path.
+for name in CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR; do
+  value=${!name:-}
+  case $value/ in "$real"/*) args+=(--setenv "$name" "$fixed${value#"$real"}") ;; esac
+done
+exec bwrap "${args[@]}" -- "$@"

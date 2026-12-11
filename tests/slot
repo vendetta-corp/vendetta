@@ -227,9 +227,18 @@ if [ "${1:-}" = "--gate" ]; then
   shift
   pool=gate n=${VENDETTA_GATE_SLOTS:-4} pause=1
 fi
+# Builds run with the checkout at one fixed path (tests/fixtures/fixed-root), so a new worktree's
+# target/debug, seeded with a reflink copy of a warm checkout's (tests/fixtures/seed_target.py,
+# tests/worktree), stays valid: its first build compiles only what differs.
+fixed=$(cd "$(dirname "$0")" && pwd)/fixtures/fixed-root
+top=$(git rev-parse --show-toplevel 2>/dev/null) || top=
+if [ -n "$top" ] && [ ! -e "$top/target/debug" ] && [ -f "$top/tests/fixtures/seed_target.py" ] \
+  && [ "${VENDETTA_FIXED_ROOT:-}" != 0 ]; then
+  python3 "$top/tests/fixtures/seed_target.py" "$top" >&2
+fi
 while :; do
   for i in $(seq 1 "$n"); do
-    flock -n -E 200 "$dir/$pool$i" "$@"; rc=$?
+    flock -n -E 200 "$dir/$pool$i" "$fixed" "$@"; rc=$?
     [ "$rc" -ne 200 ] && exit "$rc"
   done
   sleep "$pause"
