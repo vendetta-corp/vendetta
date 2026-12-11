@@ -71,6 +71,8 @@ LIGHT_BEFORE = {'bun', 'web'}
 # The gate's Rust checks, which it cuts to what changed (narrow_rust).
 RUST_NARROWED = ('cargo fmt --all --check', 'tests/rust-tests', 'cargo clippy --workspace --all-targets --locked -- -D warnings')
 IMPACT_SPECS = 10
+# The lint of fixed sleeps in test code, given the change's base.
+SLEEPS = 'python3 tests/sleeps.py'
 # A light gate check (not cargo's) taking longer than this fails the gate, unless its map entry
 # gives its own `budget`; one over it runs again alone first, and fails only if over it there too.
 LIGHT_BUDGET = float(os.environ.get('VENDETTA_GATE_CHECK_BUDGET') or 20)
@@ -164,7 +166,7 @@ def matches(entry, path):
     `except`. A Rust test-only file needs only the Rust checks, and an entry that names it."""
     if any(pattern(glob).match(path) for glob in entry.get('except', [])):
         return False
-    if rust_test_only(path) and not builds_rust_tests(entry):
+    if rust_test_only(path) and not builds_rust_tests(entry) and not entry.get('test_code'):
         return path in entry['paths']
     return any(pattern(glob).match(path) for glob in entry['paths'])
 
@@ -198,7 +200,7 @@ def select(paths, config):
         seen.add(path)
         hub = hub_checks(path, config)
         for entry in tests:
-            if matches(entry, path) and (hub is None or entry['run'] in hub or not test_files(entry)):
+            if matches(entry, path) and (hub is None or entry['run'] in hub or not test_files(entry) or entry.get('test_code')):
                 add(entry, origin)
         for entry in by_file.get(path, []):
             add(entry, origin)
@@ -619,6 +621,8 @@ def main():
                 entry = narrow_rust(entry, paths)
             elif tier == 'gate' and entry['run'] == 'cd web && bun run test:related':
                 entry = narrow_web(entry, paths)
+            elif entry['run'] == SLEEPS:
+                entry = {**entry, 'run': f'{SLEEPS} --base {base}', 'impact': f'the lines added since {base[:10]}'}
             if entry is not None:
                 narrowed.append((entry, why))
         selected = narrowed

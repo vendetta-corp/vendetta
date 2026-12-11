@@ -36,6 +36,12 @@ moves it to Deploy, in the same change, where review sees it: a Rust test's line
 `.config/nextest.toml`'s gate filter (`scripts/build-speed/gate_slow_tests.py --add BINARY
 TEST`), a check's `tier = "deploy"`.
 
+`tests/sleeps.py` fails on a fixed sleep a change adds to test code (`#[cfg(test)]` modules and
+test files: `thread::sleep`, tokio's `sleep`, `time.sleep`, `waitForTimeout`, a `setTimeout`
+promise). A sleep in a loop that checks a condition each step (a `while`, or one that breaks or
+returns) is polling, and fine. A wait the test needs, such as a window in which nothing may happen,
+carries `sleep-ok: WHY` on its line or the line above.
+
 Never in the gate: the `itest` build, python tests that start a worker, web e2e, website
 builds, iOS builds, Podman, VMs. They are `tier = "deploy"`, which Deploy runs once a round
 (`run.py --tier deploy`) with the gate's checks over the whole workspace.
