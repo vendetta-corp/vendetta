@@ -46,7 +46,8 @@ test files: `thread::sleep`, tokio's `sleep`, `time.sleep`, `waitForTimeout`, a 
 promise). A sleep in a loop that checks a condition each step (a `while`, or one that breaks or
 returns) is polling, and fine. A wait the test needs, such as a window in which nothing may happen,
 carries `sleep-ok: WHY` on its line or the line above. What it cannot tell, by design: a `while`
-loop counts as polling whatever it checks; a `break` or `return` anywhere in a loop's body, even
+loop, or a C-style `for` whose condition checks more than its counter, counts as polling whatever
+it checks; a `break` or `return` anywhere in a loop's body, even
 in an inner loop, does too; the loop is found by indentation, so a sleep on a line of its own
 inside a one-line loop is read alone; a sleep behind a helper of another name is not seen.
 

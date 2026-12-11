@@ -45,6 +45,10 @@ def sleeps_cases():
     check('a for loop that only waits is not', flagged('tests/x.py', 'for _ in range(5):\n    poke()\n    time.sleep(1)\n') == [3])
     check('a loop whose if does not leave it is not polling',
           flagged('tests/x.py', 'for x in items:\n    if x:\n        poke(x)\n    time.sleep(1)\n') == [4])
+    check('a bounded C-style for that checks a condition is polling',
+          flagged('web/e2e/a.spec.ts', 'for (let i = 0; i < 50 && !ready(); i++) await delay(5);\nfor (let i = 0; i < 5; i++) await delay(5);\n') == [2])
+    check('Rust: a while whose condition spans lines is polling',
+          flagged('crates/x/src/a/tests.rs', 'fn t() {\n    while a\n        && !b()\n    {\n        thread::sleep(D);\n    }\n}\n') == [])
     check('a diff names quoted and spaced paths',
           sleeps.diff_path('"b/caf\\303\\251.py"') == 'café.py' and sleeps.diff_path('b/a b.py\t') == 'a b.py'
           and sleeps.diff_path('/dev/null') is None)

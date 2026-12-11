@@ -469,6 +469,7 @@ def memory(owned, binary, minutes, renderers):
                            'No HUD process under the worker')[0]
             samples = []
             for at in (1, minutes):
+                # sleep-ok: memory is sampled at set minutes of the HUD's life.
                 time.sleep(60 * at - (60 * samples[-1][0] if samples else 0))
                 samples.append((at, pss(hud)))
             print(f'HUD PSS GSK_RENDERER={renderer}: '
