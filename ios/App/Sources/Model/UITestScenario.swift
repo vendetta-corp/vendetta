@@ -703,24 +703,54 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     static func efforts(_ provider: String) -> [JSON] {
         harnesses.array?.first { $0["id"].string == provider }?["efforts"].array ?? []
     }
-    /// What new agents can run with, as `agents options` lists it.
+    /// What new agents can run with, as `agents options` lists it: each
+    /// harness's logins, and placement rules: gpu-box keeps Codex off and
+    /// omp off this worker's Claude login; the fleet's mac keeps Claude off.
     static let launchOptions: JSON = [
         "default_provider": "claude",
         "ephemeral_after_ms": 1_800_000,
         "providers": [
             ["provider": "claude", "models": [
-                ["id": "claude-opus-5-5", "name": "Opus 5.5"],
-                ["id": "claude-fable-5-2", "name": "Fable 5.2"],
-                ["id": "claude-sonnet-5-5", "name": "Sonnet 5.5"],
-                ["id": "claude-haiku-5-5", "name": "Haiku 5.5"],
-                ["id": "claude-fable-5-2[1m]", "name": "Fable 5.2 (1M context)"],
-            ], "team": ["model": "sonnet", "effort": "high"]],
-            ["provider": "codex", "models": [], "team": ["effort": "medium"]],
-            ["provider": "omp", "models": [], "team": [:], "logins": [
-                ["provider": "claude", "default": "own", "choose": true],
-                ["provider": "codex", "default": "coordinator", "choose": true],
-            ]],
-            ["provider": "opencode", "models": [], "team": [:]],
+                ["id": "claude-opus-5-5", "name": "Opus 5.5", "login": "claude"],
+                ["id": "claude-fable-5-2", "name": "Fable 5.2", "login": "claude"],
+                ["id": "claude-sonnet-5-5", "name": "Sonnet 5.5", "login": "claude"],
+                ["id": "claude-haiku-5-5", "name": "Haiku 5.5", "login": "claude"],
+                ["id": "claude-fable-5-2[1m]", "name": "Fable 5.2 (1M context)", "login": "claude"],
+            ], "team": ["model": "sonnet", "effort": "high"],
+             "logins": [
+                ["provider": "claude", "source": "own", "label": "Claude · This worker"],
+                ["provider": "claude", "source": "coordinator", "label": "Claude · Coordinator"],
+             ],
+             "default_login": ["provider": "claude", "source": "own"]],
+            ["provider": "codex", "models": [], "team": ["effort": "medium"],
+             "logins": [["provider": "codex", "source": "own", "label": "ChatGPT · This worker"]],
+             "default_login": ["provider": "codex", "source": "own"]],
+            ["provider": "omp", "models": [
+                ["id": "anthropic/claude-opus-5-5", "name": "Opus 5.5", "login": "claude"],
+                ["id": "anthropic/claude-sonnet-5-5", "name": "Sonnet 5.5", "login": "claude"],
+                ["id": "openai-codex/gpt-5.5", "name": "GPT-5.5", "login": "codex"],
+                ["id": "ollama/qwen3-coder", "name": "Qwen3 Coder", "login": "native"],
+            ], "team": [:],
+             "logins": [
+                ["provider": "claude", "source": "own", "label": "Claude · This worker"],
+                ["provider": "claude", "source": "coordinator", "label": "Claude · Coordinator"],
+                ["provider": "codex", "source": "coordinator", "label": "ChatGPT · Coordinator"],
+                ["provider": "native", "source": "own", "label": "omp's own login"],
+             ],
+             "default_login": ["provider": "claude", "source": "own"]],
+            ["provider": "opencode", "models": [], "team": [:],
+             "logins": [["provider": "native", "source": "own", "label": "opencode's own login"]],
+             "default_login": ["provider": "native", "source": "own"]],
+        ],
+        "placement": [
+            "gpu-box": [
+                "codex": ["reason": "Codex stays off the GPU box"],
+                "omp": [
+                    "logins": [["provider": "claude", "source": "own", "reason": "The GPU box takes Claude only from the coordinator"]],
+                    "default_login": ["provider": "claude", "source": "coordinator"],
+                ],
+            ],
+            "mac": ["claude": ["reason": "Claude stays off the Mac"]],
         ],
     ]
     /// Where each agent the create action started takes its logins.
@@ -1944,16 +1974,21 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let shared = args["group"].string != nil
             let id = "t-new-\(Int64(Date().timeIntervalSince1970 * 1000))"
             if args["ephemeral"] == true { Self.ephemeral.insert("conv-\(id)") }
-            // As the worker: each login the harness uses, the one named or its default.
-            let launching = Self.launchOptions["providers"].array?.first {
-                $0["provider"].string == (args["provider"].string ?? Self.launchOptions["default_provider"].string)
+            // As the worker: the place's placement rules, then the login named, else the default.
+            let harness = args["provider"].string ?? Self.launchOptions["default_provider"].string ?? ""
+            let launching = Self.launchOptions["providers"].array?.first { $0["provider"].string == harness }
+            let at = args["place"].string ?? record?.defaultPlace ?? "host"
+            let rules = Self.launchOptions["placement"][at][harness]
+            if let reason = rules["reason"].string { return refuse("harness_denied: \(harness) may not run on \(at): \(reason)") }
+            let login = args["login"].isNull ? (rules["default_login"].isNull ? launching?["default_login"] : rules["default_login"]) : args["login"]
+            if let login, let refused = rules["logins"].array?.first(where: {
+                $0["provider"] == login["provider"] && $0["source"] == login["source"]
+            }) {
+                let name = login["provider"].string ?? ""
+                return refuse("login_denied: \(name)'s \(login["source"].string ?? "") login may not be used on \(at): \(refused["reason"].string ?? "")")
             }
-            if let offered = launching?["logins"].array, !offered.isEmpty {
-                let asked = args["logins"].array ?? []
-                Self.createdLogins[id] = .array(offered.map { login in
-                    let named = asked.first { $0["provider"] == login["provider"] }
-                    return ["provider": login["provider"], "source": named?["source"] ?? login["default"]]
-                })
+            if let login, login["provider"].string != "native" {
+                Self.createdLogins[id] = [["provider": login["provider"], "source": login["source"]]]
             }
             if shared {
                 MockSharing.shared.adopt(id, title: named, group: group)

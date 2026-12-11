@@ -301,29 +301,12 @@ public struct LaunchChoices: Equatable, Sendable {
     public var efforts: [String]
     public var live: Bool
     public var team: WireLaunchChoice
-    /// The logins its agents run on, one per provider its harness uses.
-    public var logins: [WireLaunchLogin]
-
-    public init(provider: String, models: [WireLaunchModel], efforts: [String] = [], live: Bool = false, team: WireLaunchChoice, logins: [WireLaunchLogin] = []) {
+    public init(provider: String, models: [WireLaunchModel], efforts: [String] = [], live: Bool = false, team: WireLaunchChoice) {
         self.provider = provider
         self.models = models
         self.efforts = efforts
         self.live = live
         self.team = team
-        self.logins = logins
-    }
-
-    /// The logins a new agent may take from elsewhere.
-    public var choosableLogins: [WireLaunchLogin] { logins.filter(\.choose) }
-
-    /// The `create` argument for the logins picked: only those that differ
-    /// from their default; nil when none does.
-    public func loginArgs(_ picked: [WireLoginProvider: WireLoginSource]) -> JSON? {
-        let changed: [JSON] = choosableLogins.compactMap { login in
-            guard let source = picked[login.provider], source != login.default else { return nil }
-            return .object(["provider": .string(login.provider.rawValue), "source": .string(source.rawValue)])
-        }
-        return changed.isEmpty ? nil : .array(changed)
     }
 
     /// Whether it suggests model `id`.
@@ -411,18 +394,25 @@ public struct LaunchOptions: Equatable, Sendable {
     /// where they differ from each provider's `team`.
     public var projectTeams: [String: [String: WireLaunchChoice]]
 
-    public init(defaultProvider: String, providers: [LaunchChoices], ephemeralAfterMs: Int64 = 30 * 60_000, projectTeams: [String: [String: WireLaunchChoice]] = [:]) {
+    /// The options as received, which the kit's Login row and placement read.
+    public var json: String
+
+    public init(
+        defaultProvider: String, providers: [LaunchChoices], ephemeralAfterMs: Int64 = 30 * 60_000,
+        projectTeams: [String: [String: WireLaunchChoice]] = [:], json: String = "{}"
+    ) {
         self.defaultProvider = defaultProvider
         self.providers = providers
         self.ephemeralAfterMs = ephemeralAfterMs
         self.projectTeams = projectTeams
+        self.json = json
     }
 
     public init?(_ value: JSON, harnesses: [WireHarness] = []) {
         guard let wire = try? value.decode(WireLaunchOptions.self) else { return nil }
-        let providers = wire.providers.map { LaunchChoices(provider: $0.provider, models: $0.models, team: $0.team, logins: $0.logins ?? []) }
+        let providers = wire.providers.map { LaunchChoices(provider: $0.provider, models: $0.models, team: $0.team) }
         self.init(defaultProvider: wire.default_provider, providers: providers, ephemeralAfterMs: wire.ephemeral_after_ms,
-                  projectTeams: wire.project_teams ?? [:])
+                  projectTeams: wire.project_teams ?? [:], json: value.serialized())
         self = with(harnesses: harnesses)
     }
 
@@ -452,6 +442,7 @@ public func loginName(_ provider: WireLoginProvider) -> String {
     case .claude: "Claude"
     case .codex: "Codex"
     case .google: "Google"
+    case .native: "Its own"
     }
 }
 

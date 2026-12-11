@@ -1623,6 +1623,49 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(MockSocket.lastCreate?["model"].string, "opus")
     }
 
+    /// On a place with placement rules the sheet grays what it refuses and
+    /// preselects its default login; a start sends the login picked, and one
+    /// the place refuses starts nothing, with why.
+    func testPlacementGraysAndTheLoginPickIsSent() async throws {
+        defer {
+            MockSocket.created = []
+            MockSocket.newGroups = [:]
+            MockSocket.lastCreate = nil
+            MockSocket.createdLogins = [:]
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        await model.refreshProjects()
+        let options = try XCTUnwrap(model.launchOptions)
+        let shop = try XCTUnwrap(model.projects.first { $0.name == "shop" })
+        let gpu = try XCTUnwrap(shop.place(nil)?.place)
+        XCTAssertEqual(options.harnessDenied("codex", place: gpu), "Codex stays off the GPU box")
+        XCTAssertNil(options.harnessDenied("codex", place: "host"))
+        XCTAssertEqual(options.allowedProvider("codex", place: gpu), "")
+        let omp = options.loginRow("omp", place: gpu)
+        XCTAssertEqual(
+            omp.logins.map(\.label),
+            ["Claude · This worker", "Claude · Coordinator", "ChatGPT · Coordinator", "omp's own login"])
+        XCTAssertEqual(omp.logins.first?.reason, "The GPU box takes Claude only from the coordinator")
+        XCTAssertEqual(omp.preselected?.label, "Claude · Coordinator")
+        XCTAssertEqual(options.loginRow("omp", place: "host").preselected?.label, "Claude · This worker")
+        XCTAssertEqual(
+            options.choices(for: "omp", on: omp.login("codex=coordinator"))?.models.map(\.id), ["openai-codex/gpt-5.5"])
+
+        let started = await model.startAgent(in: shop, provider: "omp", login: omp.login("codex=coordinator")?.wire)
+        XCTAssertTrue(started)
+        XCTAssertEqual(MockSocket.lastCreate?["login"], ["provider": "codex", "source": "coordinator"])
+        let refused = await model.startAgent(in: shop, provider: "omp", login: ["provider": "claude", "source": "own"])
+        XCTAssertFalse(refused)
+        XCTAssertEqual(
+            model.toast?.text,
+            "claude's own login may not be used on gpu-box: The GPU box takes Claude only from the coordinator")
+        let denied = await model.startAgent(in: shop, provider: "codex")
+        XCTAssertFalse(denied)
+        XCTAssertEqual(model.toast?.text, "codex may not run on gpu-box: Codex stays off the GPU box")
+    }
+
     /// A record's agent starts by its id on its default place, or the place
     /// picked; a place that refuses starts nothing, with why.
     func testANewAgentStartsOnTheProjectsPlace() async throws {

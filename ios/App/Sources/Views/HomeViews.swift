@@ -508,8 +508,8 @@ struct NewAgentSheet: View {
     @State private var provider = ""
     /// The model and effort chosen; nil leaves the provider's own.
     @State private var pick = LaunchPick()
-    /// Where its logins come from, where picked other than the default.
-    @State private var logins: [WireLoginProvider: WireLoginSource] = [:]
+    /// The login picked (a `LaunchLogin` id); nil takes the row's preselected one.
+    @State private var login: String?
     /// What a new manager's agents of its provider run with; nil leaves the config's.
     @State private var teamPick = LaunchPick()
     @State private var typingModel = false
@@ -613,8 +613,27 @@ struct NewAgentSheet: View {
             }
             .onChange(of: provider) { old, new in
                 let options = model.launchOptions
+                // A harness the place refuses takes no pick, wherever a menu lets it through.
+                if options?.harnessDenied(new, place: placeName) != nil, options?.harnessDenied(old, place: placeName) == nil {
+                    provider = old
+                    return
+                }
                 pick = pick.kept(from: options?.choices(for: old), to: options?.choices(for: new))
                 teamPick = teamPick.kept(from: options?.choices(for: old), to: options?.choices(for: new))
+                // Another harness starts on its own default login.
+                login = nil
+            }
+            // Another place re-grays: a harness or login it refuses gives way to the default allowed one.
+            .onChange(of: PlacementKey(place: placeName, options: model.launchOptions != nil), initial: true) {
+                guard let options = model.launchOptions, !inSandbox else { return }
+                provider = options.allowedProvider(provider, place: placeName)
+                if options.loginRow(provider, place: placeName).refuses(login) { login = nil }
+            }
+            // Models follow the login: one the picked login does not run gives way to Default.
+            .onChange(of: pickedLogin) {
+                guard let options = model.launchOptions, let id = pick.model, options.choices(for: provider)?.suggests(id) == true
+                else { return }
+                if options.choices(for: provider, on: pickedLogin)?.suggests(id) != true { pick.model = nil }
             }
             .alert(typingTeam ? "Other Team Model" : "Other Model", isPresented: $typingModel) {
                 TextField("Model", text: $typedModel)
@@ -741,6 +760,24 @@ struct NewAgentSheet: View {
         }
     }
 
+    /// The place the chosen project's agent starts on, which placement rules
+    /// read; nil with no project chosen, or one at another person's.
+    private var placeName: String? {
+        guard let session = chosenSession, session.group == nil else { return nil }
+        return session.place(chosenPlace)?.place
+    }
+
+    /// The chosen harness's Login row on the chosen place; none in a sandbox
+    /// project, whose logins its Sharing decides, or in Simple mode.
+    private var loginRow: LoginRow? {
+        guard !simple, !inSandbox, chosenSession.map { inSandbox($0) } != true, let options = model.launchOptions else { return nil }
+        let row = options.loginRow(provider, place: placeName)
+        return row.logins.isEmpty ? nil : row
+    }
+
+    /// The login a start takes.
+    private var pickedLogin: LaunchLogin? { loginRow?.login(login) }
+
     /// The provider the choices are for: the chosen one, or the default.
     private var effectiveProvider: String {
         provider.isEmpty ? (model.launchOptions?.defaultProvider ?? "") : provider
@@ -784,30 +821,39 @@ struct NewAgentSheet: View {
                             ProviderIcon.item($0, in: model).tag($0)
                         }
                     } else {
-                        Text(options.map { "Default (\(model.harnessName($0.defaultProvider)))" } ?? "Default").tag("")
-                        ForEach(options?.providers.map(\.provider) ?? model.harnesses.launchable.map(\.id), id: \.self) {
-                            ProviderIcon.item($0, in: model).tag($0)
-                        }
+                        HarnessItems(options: options, place: placeName)
                     }
                 }
             }
             .id(model.logos.generation)
             .task(id: model.harnesses) { model.logos.want(model.harnesses.launchable, dark: scheme == .dark) }
-            if let choices {
+            if let loginRow {
+                LoginChoice(row: loginRow, picked: $login) { value, items in
+                    LaunchChoice(title: "Login", value: value, id: "new-agent-login") { items }
+                }
+            }
+        }
+        if let options, !inSandbox, chosenSession.map({ inSandbox($0) }) != true {
+            let notes = options.placementNotes(provider, place: placeName, name: model.harnessName)
+            if !notes.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(notes, id: \.self) { Text($0) }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 4)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("new-agent-placement")
+            }
+        }
+        if let choices = options?.choices(for: provider, on: pickedLogin) {
+            layout {
                 ModelChoice(title: "Model", id: "new-agent-model", choices: choices, model: $pick.model) {
                     typeModel(pick.model, of: choices, team: false)
                 }
                 if !choices.efforts.isEmpty {
                     EffortChoice(title: "Effort", id: "new-agent-effort", choices: choices, effort: $pick.effort)
-                }
-            }
-        }
-        if let choices, !inSandbox, !choices.choosableLogins.isEmpty {
-            layout {
-                ForEach(choices.choosableLogins, id: \.provider) { login in
-                    LoginChoice(login: login, id: "new-agent-login-\(login.provider.rawValue)", logins: $logins) { title, value, id, items in
-                        LaunchChoice(title: title, value: value, id: id) { items }
-                    }
                 }
             }
         }
@@ -1039,7 +1085,7 @@ struct NewAgentSheet: View {
         Task {
             let started = await model.startAgent(
                 in: session, place: session.name == chosen ? chosenPlace : nil, provider: provider(for: session), pick: pick,
-                logins: simple ? nil : model.launchOptions?.choices(for: provider).flatMap { $0.loginArgs(logins) },
+                login: pickedLogin?.wire,
                 prompt: simple ? first : "")
             guard starting == session.id else { return }
             starting = nil
@@ -1056,7 +1102,7 @@ struct NewAgentSheet: View {
         Task {
             let started = await model.startAgent(
                 in: session, place: session.name == chosen ? chosenPlace : nil, provider: provider(for: session), pick: pick,
-                logins: model.launchOptions?.choices(for: provider).flatMap { $0.loginArgs(logins) },
+                login: pickedLogin?.wire,
                 manager: true, members: team,
                 task: request, team: teamPick)
             guard starting == session.name else { return }
@@ -1069,23 +1115,48 @@ struct NewAgentSheet: View {
     }
 }
 
-/// Where a new agent takes one login: This worker or Coordinator, its
-/// default marked, in the menu `menu` makes of its title, value, id, and items.
-struct LoginChoice<Menu: View>: View {
-    var login: WireLaunchLogin
-    var id: String
-    @Binding var logins: [WireLoginProvider: WireLoginSource]
-    var menu: (String, String, String, AnyView) -> Menu
+/// The harnesses a new agent can run, Default first, each one the chosen
+/// place refuses grayed with why, for a harness picker's items.
+struct HarnessItems: View {
+    @Environment(AppModel.self) private var model
+    var options: LaunchOptions?
+    var place: String?
 
     var body: some View {
-        let chosen = Binding(get: { logins[login.provider] ?? login.default }, set: { logins[login.provider] = $0 })
-        menu("\(loginName(login.provider)) login", loginSourceName(chosen.wrappedValue), id, AnyView(
-            Picker("\(loginName(login.provider)) login", selection: chosen) {
-                ForEach([WireLoginSource.own, .coordinator], id: \.self) { source in
-                    Text(source == login.default ? "\(loginSourceName(source)) (default)" : loginSourceName(source)).tag(source)
+        let refused = options?.harnessDenied("", place: place)
+        MenuItemText(title: options.map { "Default (\(model.harnessName($0.defaultProvider)))" } ?? "Default", detail: refused)
+            .tag("")
+            .disabled(refused != nil)
+        ForEach(options?.providers.map(\.provider) ?? model.harnesses.launchable.map(\.id), id: \.self) { id in
+            let reason = options?.harnessDenied(id, place: place)
+            ProviderIcon.item(id, in: model, detail: reason).tag(id).disabled(reason != nil)
+        }
+    }
+}
+
+/// The login a new agent runs on, in the menu `menu` makes of the picked
+/// one's name and the items: each login the harness can run on, those the
+/// place refuses grayed with why.
+struct LoginChoice<Menu: View>: View {
+    var row: LoginRow
+    @Binding var picked: String?
+    var menu: (String, AnyView) -> Menu
+
+    var body: some View {
+        let current = row.login(picked)
+        menu(current?.label ?? "None allowed here", AnyView(
+            Picker("Login", selection: Binding(get: { current?.id ?? "" }, set: { picked = $0 })) {
+                ForEach(row.logins) { login in
+                    MenuItemText(title: login.label, detail: login.reason).tag(login.id).disabled(login.denied)
                 }
             }))
     }
+}
+
+/// Where the chosen place and launch options stand, so a change of either re-grays.
+struct PlacementKey: Equatable {
+    var place: String?
+    var options: Bool
 }
 
 /// One of a new agent's choices as a compact menu: what it is, above what is chosen.

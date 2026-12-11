@@ -1063,12 +1063,13 @@ struct ProviderIcon: View {
 
     /// A harness as a menu or picker item: its logo and its name.
     @ViewBuilder
-    static func item(_ provider: String, in model: AppModel, title: String? = nil) -> some View {
+    /// `detail`, a line under its name: why it cannot be picked.
+    static func item(_ provider: String, in model: AppModel, title: String? = nil, detail: String? = nil) -> some View {
         let title = title ?? model.harnessName(provider)
         if let image = model.logos.menuImage(model.harnesses.harness(provider)) {
-            Label { Text(title) } icon: { Image(uiImage: image) }
+            Label { MenuItemText(title: title, detail: detail) } icon: { Image(uiImage: image) }
         } else {
-            Label(title, systemImage: generic)
+            Label { MenuItemText(title: title, detail: detail) } icon: { Image(systemName: generic) }
         }
     }
 
@@ -1118,5 +1119,17 @@ struct ProjectMeta: View {
         .font(Quiet.Fonts.meta)
         .foregroundStyle(Quiet.muted)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A menu item's name, and under it, when given, a line on why it cannot be
+/// picked: a menu shows a second text as the item's subtitle.
+struct MenuItemText: View {
+    var title: String
+    var detail: String?
+
+    var body: some View {
+        Text(title)
+        if let detail { Text(detail) }
     }
 }

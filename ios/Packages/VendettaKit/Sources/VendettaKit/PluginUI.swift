@@ -594,7 +594,18 @@ public struct UiToggleRow: Equatable, Sendable {
     public var ask: UiAsk?
     /// The sentence asked before flipping it off: "Turn off TITLE?", Cancel, Turn off.
     public var confirmOff: String?
+    /// Where a setting's value comes from; nil for one this app does not know.
+    public var source: WireSettingSource?
     public var actions: [Action]
+
+    /// After its status: "From coordinator", "Set here"; nothing for the default.
+    public var sourceLabel: String? {
+        switch source {
+        case .coordinator: "From coordinator"
+        case .here: "Set here"
+        case .default, nil: nil
+        }
+    }
 
     public init(_ node: JSON) {
         title = node["title"].string ?? ""
@@ -607,6 +618,7 @@ public struct UiToggleRow: Equatable, Sendable {
         busy = node["busy"] == true
         ask = UiAsk(node["ask"])
         confirmOff = node["confirm_off"].string.flatMap { $0.isEmpty ? nil : $0 }
+        source = node["source"].string.flatMap(WireSettingSource.init(rawValue:))
         actions = (node["actions"].array ?? []).enumerated().compactMap { item, action in
             guard let label = action["label"].string, let on = UiOn(action["on"]) else { return nil }
             return Action(

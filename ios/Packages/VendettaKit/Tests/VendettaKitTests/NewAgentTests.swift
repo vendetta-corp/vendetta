@@ -11,23 +11,85 @@ final class NewAgentTests: XCTestCase {
         ProjectSession(name: "Vendetta", cwd: "/Users/me/projects/vendetta"),
     ]
 
-    /// A new agent's logins: those a create may choose, sent only when
-    /// changed, and a running agent's as its details say them.
-    func testLoginsAreSentOnlyWhereChanged() throws {
-        let value: JSON = [
-            "default_provider": "omp", "ephemeral_after_ms": 1,
-            "providers": [["provider": "omp", "models": [], "team": [:], "logins": [
-                ["provider": "claude", "default": "own", "choose": true],
-                ["provider": "codex", "default": "coordinator", "choose": false],
-            ]]],
-        ]
-        let omp = try XCTUnwrap(LaunchOptions(value)?.choices(for: ""))
-        XCTAssertEqual(omp.choosableLogins.map(\.provider), [.claude])
-        XCTAssertNil(omp.loginArgs([:]))
-        XCTAssertNil(omp.loginArgs([.claude: .own]))
+    static let placed: JSON = [
+        "default_provider": "claude", "ephemeral_after_ms": 1,
+        "providers": [
+            ["provider": "claude", "models": [["id": "opus", "name": "Opus", "login": "claude"]], "team": [:],
+             "logins": [
+                ["provider": "claude", "source": "own", "label": "Claude · This worker"],
+                ["provider": "claude", "source": "coordinator", "label": "Claude · Coordinator"],
+             ],
+             "default_login": ["provider": "claude", "source": "own"]],
+            ["provider": "omp", "models": [
+                ["id": "anthropic/opus", "name": "Opus", "login": "claude"],
+                ["id": "openai-codex/gpt-5.5", "name": "GPT-5.5", "login": "codex"],
+                ["id": "local/qwen", "name": "Qwen", "login": "native"],
+            ], "team": [:],
+             "logins": [
+                ["provider": "claude", "source": "own", "label": "Claude · This worker"],
+                ["provider": "claude", "source": "coordinator", "label": "Claude · Coordinator"],
+                ["provider": "codex", "source": "coordinator", "label": "ChatGPT · Coordinator"],
+                ["provider": "native", "source": "own", "label": "omp's own login"],
+             ],
+             "default_login": ["provider": "claude", "source": "own"]],
+        ],
+        "placement": ["gpu-box": [
+            "claude": ["reason": "Claude stays off the GPU box"],
+            "omp": ["logins": [["provider": "claude", "source": "own", "reason": "Own Claude stays home"]],
+                    "default_login": ["provider": "codex", "source": "coordinator"]],
+        ]],
+    ]
+
+    /// The Login row: every login, the place's refusals with their reasons,
+    /// its default preselected, and a refused pick giving way to it.
+    func testLoginRowFollowsThePlace() throws {
+        let options = try XCTUnwrap(LaunchOptions(Self.placed))
+        let home = options.loginRow("omp", place: "host")
         XCTAssertEqual(
-            omp.loginArgs([.claude: .coordinator, .codex: .own]),
-            .array([["provider": "claude", "source": "coordinator"]]))
+            home.logins.map(\.label),
+            ["Claude · This worker", "Claude · Coordinator", "ChatGPT · Coordinator", "omp's own login"])
+        XCTAssertEqual(home.preselected?.id, "claude=own")
+        XCTAssertEqual(home.login("native=own")?.wire, ["provider": "native", "source": "own"])
+        let gpu = options.loginRow("omp", place: "gpu-box")
+        XCTAssertEqual(gpu.logins.map(\.reason), ["Own Claude stays home", nil, nil, nil])
+        XCTAssertEqual(gpu.preselected?.id, "codex=coordinator")
+        XCTAssertTrue(gpu.refuses("claude=own"))
+        XCTAssertEqual(gpu.login("claude=own")?.id, "codex=coordinator")
+        XCTAssertEqual(gpu.login("claude=coordinator")?.id, "claude=coordinator")
+        XCTAssertEqual(options.loginRow("claude", place: nil).preselected?.label, "Claude · This worker")
+    }
+
+    /// A refused harness says why, and the sheet moves to an allowed one.
+    func testRefusedHarnessGivesWay() throws {
+        let options = try XCTUnwrap(LaunchOptions(Self.placed))
+        XCTAssertEqual(options.harnessDenied("", place: "gpu-box"), "Claude stays off the GPU box")
+        XCTAssertNil(options.harnessDenied("omp", place: "gpu-box"))
+        XCTAssertNil(options.harnessDenied("claude", place: "host"))
+        XCTAssertEqual(options.allowedProvider("", place: "gpu-box"), "omp")
+        XCTAssertEqual(options.allowedProvider("claude", place: "host"), "claude")
+    }
+
+    /// Under the choices, one line per refusal: harnesses, then the chosen one's logins.
+    func testPlacementNotesSayWhatThePlaceRefuses() throws {
+        let options = try XCTUnwrap(LaunchOptions(Self.placed))
+        XCTAssertEqual(
+            options.placementNotes("omp", place: "gpu-box") { $0 },
+            ["claude can't start here: Claude stays off the GPU box",
+             "Claude · This worker can't be used here: Own Claude stays home"])
+        XCTAssertEqual(options.placementNotes("omp", place: "host") { $0 }, [])
+    }
+
+    /// The models shown are the picked login's.
+    func testModelsFollowTheLogin() throws {
+        let options = try XCTUnwrap(LaunchOptions(Self.placed))
+        let row = options.loginRow("omp", place: nil)
+        XCTAssertEqual(options.choices(for: "omp", on: row.login("codex=coordinator"))?.models.map(\.id), ["openai-codex/gpt-5.5"])
+        XCTAssertEqual(options.choices(for: "omp", on: row.login("native=own"))?.models.map(\.id), ["local/qwen"])
+        XCTAssertEqual(options.choices(for: "omp", on: nil)?.models.count, 3)
+    }
+
+    /// A running agent's logins as its details say them.
+    func testRunningAgentsLogins() throws {
         let reply: JSON = ["provider": "omp", "logins": [
             ["provider": "claude", "source": "coordinator"], ["provider": "codex", "source": "own"],
         ]]
@@ -497,7 +559,7 @@ final class NewAgentTests: XCTestCase {
 
     func testARunningAgentsModelChangesWhereItsProviderTakesIt() {
         let team = WireLaunchChoice(model: nil, effort: nil)
-        let claude = LaunchChoices(provider: "claude", models: [WireLaunchModel(id: "opus", name: "Opus (latest)")], efforts: ["low"], live: true, team: team)
+        let claude = LaunchChoices(provider: "claude", models: [WireLaunchModel(id: "opus", name: "Opus (latest)", login: nil, source: nil)], efforts: ["low"], live: true, team: team)
         let codex = LaunchChoices(provider: "codex", models: [], efforts: ["low"], live: false, team: team)
         XCTAssertTrue(AgentChoice.offered(Topic(id: "t", title: "Fix", state: .running), claude))
         XCTAssertTrue(AgentChoice.offered(Topic(id: "t", title: "Fix", state: .idle), claude))
