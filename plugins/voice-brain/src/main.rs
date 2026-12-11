@@ -31,20 +31,33 @@ const PROMPT: &str = include_str!("prompt.md");
 /// How often the call's ticker runs.
 const TICK: Duration = Duration::from_millis(250);
 
-/// `[plugins.voice-brain]`.
-#[derive(Default, Deserialize)]
+/// A voice call's brain: the model that decides what the voice says, from the
+/// agent's work.
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Table {
     #[serde(rename = "enabled")]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
-    /// Any harness that declares `talks`. (`harness` is the worker's own
-    /// key in every plugin table.)
+    /// The harness whose model holds the call: `claude`, or another that can,
+    /// such as `omp`.
+    // Any harness that declares `talks`. (`harness` is the worker's own key in
+    // every plugin table.)
+    #[schemars(extend("default" = "claude"))]
     model_harness: Option<String>,
+    /// The model; with a harness other than Claude, that harness's own default
+    /// when unset.
+    #[schemars(extend("default" = "sonnet"))]
     model: Option<String>,
+    /// How hard the model thinks; with a harness other than Claude, that
+    /// harness's own default when unset.
+    #[schemars(extend("default" = "low"))]
     effort: Option<String>,
-    /// 15 to 300.
+    /// How often it tells you how the work goes, in seconds, 15 to 300.
+    #[schemars(extend("default" = 45))]
     progress_seconds: Option<u64>,
 }
 
@@ -195,6 +208,14 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Table>(
+            "voice-brain",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     #[test]
     fn settings_default_to_claude_sonnet_low_and_bound_progress() {

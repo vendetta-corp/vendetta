@@ -85,15 +85,19 @@ pub const MAX_PROGRESS_TEXT_BYTES: usize = 16 * 1024;
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProgressContent {
+    /// The agent's commentary between tool calls.
     pub commentary: bool,
+    /// The reasoning the provider records, which may hold sensitive context.
     pub reasoning: bool,
     /// One line per tool call, as a terminal agent shows it: the tool and a short
     /// summary of its input. Tool output never appears. Off by default.
     pub tool_calls: bool,
-    /// Begin each separate assistant response with U+2029 so a client can
-    /// show them as separate messages, as the provider's own interface does.
-    /// Reasoning then is a response of its own, unquoted: U+2029 and
-    /// [`THINKING`] before its text, U+2029 after it.
+    /// Show each of the agent's responses as a message of its own, as the
+    /// provider's own interface does.
+    ///
+    /// Each separate assistant response begins with U+2029 so a client can
+    /// show them as separate messages. Reasoning then is a response of its
+    /// own, unquoted: U+2029 and [`THINKING`] before its text, U+2029 after it.
     pub separate_responses: bool,
 }
 

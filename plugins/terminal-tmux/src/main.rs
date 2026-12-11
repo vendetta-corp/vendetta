@@ -38,16 +38,18 @@ struct Cli {
     config: Option<PathBuf>,
 }
 
-/// `[plugins.terminal-tmux]`.
-#[derive(Deserialize)]
+/// tmux as a terminal: the server Vendetta uses, window titles, and shortcuts.
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
     /// Read by the worker, which only supervises an enabled plugin.
     #[serde(rename = "enabled")]
+    #[schemars(skip)]
     _enabled: bool,
     #[serde(rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
-    /// Read by the core, which tells this plugin the server it serves.
+    /// The tmux server's socket, an absolute path; tmux's default server when unset.
     #[serde(rename = "socket")]
     _socket: Option<PathBuf>,
     /// Title windows after the agents in them.
@@ -344,6 +346,14 @@ fn keys(table: &GlobalKeys, program: &[String]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "terminal-tmux",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     #[test]
     fn settings_belong_to_the_plugin_and_typos_are_refused() {

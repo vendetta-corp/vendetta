@@ -1,0 +1,47 @@
+{
+  "additionalProperties": false,
+  "description": "Your own GitHub account: your repositories for new projects, and GitHub git for you and your sandboxes from your token.",
+  "properties": {
+    "api": {
+      "default": null,
+      "description": "For tests only: a stand-in for the GitHub API, on loopback.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "client_id": {
+      "default": null,
+      "description": "The client ID of the GitHub OAuth App you sign in through; it is public, as\ndevice sign-in needs no secret. GitHub cannot be connected while it is unset.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "git": {
+      "default": null,
+      "description": "For tests only: a stand-in for GitHub's git server, on loopback.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "host": {
+      "default": "github.com",
+      "description": "The GitHub to connect: `github.com`, or a GitHub Enterprise Server's host name.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "web": {
+      "default": null,
+      "description": "For tests only: a stand-in for the GitHub website, on loopback.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "type": "object"
+}

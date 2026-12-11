@@ -1,0 +1,5 @@
+{
+  "additionalProperties": false,
+  "description": "omp's agents: launched, resumed, their transcripts read, and their questions and images answered.",
+  "type": "object"
+}

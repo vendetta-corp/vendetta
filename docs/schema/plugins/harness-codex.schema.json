@@ -1,0 +1,5 @@
+{
+  "additionalProperties": false,
+  "description": "Codex's agents: their state, conversations, usage, and launches.",
+  "type": "object"
+}

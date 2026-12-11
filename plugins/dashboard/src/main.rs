@@ -24,14 +24,16 @@ const CALL_TIME: Duration = Duration::from_secs(30);
 /// How often the Resources card's figures are read, while that plugin runs.
 const RESOURCES: Duration = Duration::from_secs(10);
 
-/// `[plugins.dashboard]`: nothing of its own yet.
-#[derive(Default, Deserialize)]
+/// The apps' Overview: your agents in lanes by what they need, with filters and notices.
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Settings {
     /// Read by the worker, which only supervises an enabled plugin.
     #[serde(rename = "enabled", default)]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command", default)]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
 }
 
@@ -120,4 +122,17 @@ fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "dashboard",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 }

@@ -16,12 +16,16 @@ const STOP_INTERVAL: Duration = Duration::from_millis(10);
 /// The language hint, when one is configured.
 const LANGUAGE_ENV: &str = "VENDETTA_TRANSCRIPTION_LANGUAGE";
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
-    /// Literal argv; no shell.
+    /// The program and its arguments, never a shell line: it reads a 16-bit mono
+    /// WAV recording on stdin and prints the transcript.
     pub command: Vec<String>,
+    /// The language spoken, as a code such as `en`, passed to the program in
+    /// `VENDETTA_TRANSCRIPTION_LANGUAGE`; detected when unset.
     pub language: Option<String>,
+    /// How long each part of a recording may take, in seconds, 1 to 300.
     #[serde(default = "crate::default_timeout")]
     pub timeout_seconds: u64,
 }

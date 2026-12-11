@@ -6,56 +6,80 @@ use serde::Deserialize;
 use std::{collections::HashSet, path::Path};
 use vendetta_ui_common::{icons::Icons, plugin::load_config};
 
-#[derive(Clone, Deserialize)]
+/// A column of cards over every window: your agents, alerts, tasks, a running
+/// dictation, and sections of your own.
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Hud {
     /// Read by the worker, which only supervises an enabled plugin.
     #[serde(rename = "enabled")]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
+    /// The column's width in pixels, 200 to 1200.
     pub width_px: u32,
-    /// How opaque the cards' background is, from 0 to 1.
+    /// How opaque the cards' background is, from 0 to 1; text stays solid.
     pub opacity: f64,
-    /// The rows' text size in pixels, before Noctalia's scale.
+    /// The rows' text size in pixels, 6 to 36; titles and notes follow it.
     pub font_size: f64,
     /// A connector name such as "DP-2"; the focused monitor otherwise.
     pub monitor: Option<String>,
+    /// Where the cards sit among windows: `top` stays under fullscreen windows,
+    /// `overlay` above everything.
     pub layer: Layer,
     /// Whether cards open only while hovered, unless kept open.
     pub collapse: Collapse,
-    /// Which desktop's HUD runs; `auto` picks the one it finds.
+    /// Which desktop's HUD runs: `hyprland` or `macos`; `auto` picks the one it finds.
     pub platform: Platform,
+    /// The cards, top to bottom, up to 20; a running dictation's card goes first
+    /// unless a `dictation` entry places it.
+    #[schemars(extend("default" = [{"type": "agents"}, {"type": "notifications"}]))]
     pub sections: Vec<Section>,
 }
 
 /// Where the cards sit among windows: `top` stays under fullscreen windows,
 /// `overlay` above everything.
-#[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Layer {
+    /// Under fullscreen windows.
     #[default]
     Top,
+    /// Above everything.
     Overlay,
 }
 
 /// `manual`: a card shows its rows until its button minimizes it. `hover`:
 /// cards show only their headers, a card's rows while the pointer is over
 /// it, and its button keeps them open.
-#[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Collapse {
+    /// A card shows its rows until its button minimizes it.
     #[default]
     Manual,
+    /// Cards show only their headers, a card's rows while the pointer is over it.
     Hover,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+/// Which desktop's HUD runs.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Platform {
+    /// The desktop it finds.
     #[default]
     Auto,
+    /// Hyprland's.
     Hyprland,
+    /// The macOS app's.
     Macos,
 }
 
@@ -79,11 +103,15 @@ impl Default for Hud {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+/// One card: `type` picks it, the other keys are its own.
+#[derive(Clone, Debug, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Section {
+    /// Your agents, running first, then the most recent.
     Agents(Agents),
+    /// The Personal Hub's tasks; needs a plugin serving tasks, such as `personal-hub`.
     Todo(Todo),
+    /// A program of your own that prints its section as JSON lines.
     Command(Command),
     /// Where a running dictation's card goes; on top when not listed.
     Dictation(Dictation),
@@ -143,21 +171,25 @@ impl Hud {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+/// Where a running dictation's card goes.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Dictation {}
 
 /// The worker's alerts: each shows for `seconds`; hovering shows the
 /// newest `max`, `visible` rows tall before they scroll.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Notifications {
+    /// How long each alert shows while the card is folded, in seconds, 1 to 3600.
     pub seconds: u64,
+    /// How many alerts the history keeps, 1 to 100.
     pub max: usize,
+    /// History rows shown before the rest scroll, 1 to 50.
     pub visible: usize,
-    /// How many lines of what an agent said each shows.
+    /// How many lines of what an agent said each shows, 1 to 50.
     pub lines: usize,
-    /// The card's own text size, instead of the HUD's.
+    /// The card's own text size, 6 to 36, instead of the HUD's.
     pub font_size: Option<f64>,
 }
 
@@ -173,9 +205,11 @@ impl Default for Notifications {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+/// Your agents, running first, then the most recent.
+#[derive(Clone, Debug, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Agents {
+    /// The most rows it shows, 1 to 50.
     pub max: usize,
 }
 
@@ -186,9 +220,10 @@ impl Default for Agents {
 }
 
 /// The Personal Hub's tasks; needs `[plugins.personal-hub]`.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Todo {
+    /// The most rows it shows, 1 to 50.
     pub max: usize,
 }
 
@@ -199,14 +234,15 @@ impl Default for Todo {
 }
 
 /// A program that prints its section as JSON lines; see docs/hud-sections.md.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Command {
-    /// Names the card, for `toggle` and the program's VENDETTA_HUD_SECTION.
+    /// Names the card, for `toggle` and the program's `VENDETTA_HUD_SECTION`:
+    /// lowercase letters, digits, and hyphens.
     pub name: String,
-    /// An argv, never a shell line.
+    /// The program and its arguments, never a shell line.
     pub command: Vec<String>,
-    /// How long after the program exits it runs again.
+    /// How long after the program exits it runs again, in seconds, 1 to 86400.
     #[serde(default = "interval")]
     pub interval_seconds: u64,
 }
@@ -333,6 +369,14 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Hud>(
+            "hud",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     #[test]
     fn sections_come_in_order_and_once() {

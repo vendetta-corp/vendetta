@@ -1,0 +1,5 @@
+{
+  "additionalProperties": false,
+  "description": "Claude Code's agents: their transcripts, usage and limits, launches, and the Mod's helper.",
+  "type": "object"
+}

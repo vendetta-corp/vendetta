@@ -918,6 +918,11 @@ fn calls(value: &Value) -> Vec<(Option<&str>, &str, &Value)> {
         .collect()
 }
 
+/// Claude Code's agents: their transcripts, usage and limits, launches, and the Mod's helper.
+#[derive(Default, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct Settings {}
+
 #[cfg(test)]
 mod tests;
 

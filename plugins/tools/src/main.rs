@@ -16,6 +16,7 @@ use std::{
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
 use vendetta_tools::{
     listen::{Spot, raise_open_files},
+    settings::Settings,
     share::{self, Picked, Sharing},
 };
 use vendetta_ui_common::plugin::plugin_table;
@@ -43,28 +44,6 @@ struct Cli {
     /// The tmux client `vendetta` was given; unused.
     #[arg(long, global = true, hide = true)]
     client: Option<String>,
-}
-
-/// `[plugins.tools]`.
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct Settings {
-    #[serde(rename = "enabled")]
-    _enabled: Option<bool>,
-    #[serde(rename = "command")]
-    _command: Option<Vec<String>>,
-    /// Claude's credentials file: the admin's own sign-ins to HTTP servers.
-    credentials: Option<PathBuf>,
-    claude_dir: Option<PathBuf>,
-    agents_dir: Option<PathBuf>,
-    claude_json: Option<PathBuf>,
-    /// Files the admin cleared after the scan flagged them.
-    reviewed: Vec<String>,
-    /// Servers added by hand: `[plugins.tools.upstreams.NAME]`.
-    upstreams: BTreeMap<String, share::added::Added>,
-    /// Whether this gateway's own servers and skills are offered to the
-    /// fleet's other gateways (nothing reaches a target there until picked).
-    offer: Option<bool>,
 }
 
 /// One target as the worker names it.

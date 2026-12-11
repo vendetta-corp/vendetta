@@ -1,0 +1,129 @@
+{
+  "additionalProperties": false,
+  "description": "URLs that run a schedule when a service calls them, such as a forge's webhook.",
+  "properties": {
+    "hooks": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "A hook: the schedule it runs and how a request proves it comes from the service.",
+        "properties": {
+          "auth": {
+            "default": "bearer",
+            "description": "How a request proves it knows the secret.",
+            "oneOf": [
+              {
+                "const": "bearer",
+                "description": "The secret itself, as `Authorization: Bearer SECRET`.",
+                "type": "string"
+              },
+              {
+                "const": "github",
+                "description": "GitHub's signature of the body, `X-Hub-Signature-256: sha256=HEX`.",
+                "type": "string"
+              },
+              {
+                "const": "hmac",
+                "description": "A signature of the body with the secret, `sha256=HEX` or the bare hex, in\n`signature_header`.",
+                "type": "string"
+              }
+            ]
+          },
+          "body": {
+            "default": false,
+            "description": "Pass the request body on to the agent, after the schedule's prompt.",
+            "type": "boolean"
+          },
+          "events": {
+            "default": [],
+            "description": "The forge events that run it, at most 32, as `EVENT` or `EVENT.ACTION`\n(`pull_request.opened`): the event from `X-GitHub-Event` (or Forgejo's,\nGitea's), the action from the body's `action`. Empty: every request.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "per_minute": {
+            "default": 6,
+            "description": "Runs accepted per minute, 1 to 60.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "schedule": {
+            "description": "The schedule a request runs, by name.",
+            "type": "string"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "description": "The token in an environment variable.",
+                "properties": {
+                  "env": {
+                    "description": "The environment variable that holds the token.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "env"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "The token a command prints.",
+                "properties": {
+                  "command": {
+                    "description": "The command, program and arguments, whose output is the token.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "command"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+                "properties": {
+                  "secret": {
+                    "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "secret"
+                ],
+                "type": "object"
+              }
+            ],
+            "description": "The shared secret, at least 16 bytes: from an environment variable, a\ncommand, or the password manager."
+          },
+          "signature_header": {
+            "description": "For `auth = \"hmac\"`: the header carrying the signature; unset,\n`X-Vendetta-Signature-256`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "schedule",
+          "secret"
+        ],
+        "type": "object"
+      },
+      "description": "Each hook by its name, the last part of its path, `/hooks/NAME`: 1 to 64\nlowercase letters, digits, `-`, or `_`.",
+      "type": "object"
+    },
+    "listen": {
+      "default": "127.0.0.1:8787",
+      "description": "The loopback address and port the hooks are served on; expose it with\n`tailscale serve` or Funnel.",
+      "type": "string"
+    }
+  },
+  "type": "object"
+}

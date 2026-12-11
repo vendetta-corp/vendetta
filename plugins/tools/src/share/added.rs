@@ -22,19 +22,22 @@ use vendetta_credentials::TokenSource;
 const RETRY: Duration = Duration::from_secs(30);
 const REFRESH: Duration = Duration::from_secs(10 * 60);
 
-/// One server added by hand.
-#[derive(Clone, Deserialize)]
+/// One MCP server added by hand: an HTTP server by `url`, or a stdio server by `command`.
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Added {
-    /// An HTTP server's address.
+    /// An HTTP server's address; it wins over `command`.
     pub url: Option<String>,
     /// A stdio server's command and arguments.
     pub command: Option<Vec<String>>,
+    /// Environment variables a stdio server starts with.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
-    /// The token an HTTP server takes.
+    /// The token an HTTP server takes: `{ secret = "pass://Vault/Item" }`,
+    /// `{ env = "..." }`, or `{ command = [...] }`.
     pub token: Option<TokenSource>,
-    /// The header the token goes in: `Authorization` (as `Bearer TOKEN`) by default.
+    /// The header the token goes in; in `Authorization` it is sent as `Bearer TOKEN`.
+    #[schemars(extend("default" = "Authorization"))]
     pub header: Option<String>,
 }
 

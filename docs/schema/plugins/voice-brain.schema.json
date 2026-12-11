@@ -1,0 +1,41 @@
+{
+  "additionalProperties": false,
+  "description": "A voice call's brain: the model that decides what the voice says, from the\nagent's work.",
+  "properties": {
+    "effort": {
+      "default": "low",
+      "description": "How hard the model thinks; with a harness other than Claude, that\nharness's own default when unset.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "model": {
+      "default": "sonnet",
+      "description": "The model; with a harness other than Claude, that harness's own default\nwhen unset.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "model_harness": {
+      "default": "claude",
+      "description": "The harness whose model holds the call: `claude`, or another that can,\nsuch as `omp`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "progress_seconds": {
+      "default": 45,
+      "description": "How often it tells you how the work goes, in seconds, 15 to 300.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "type": "object"
+}

@@ -100,5 +100,10 @@ fn extension_in(dir: &Path) -> Extension {
     }
 }
 
+/// OpenCode's agents: launched and resumed, their questions and images answered.
+#[derive(Default, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct Settings {}
+
 #[cfg(test)]
 mod tests;

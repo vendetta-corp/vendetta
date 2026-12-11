@@ -63,13 +63,16 @@ pub fn data_directory() -> PathBuf {
         .join(".local/share/vendetta")
 }
 
-/// A source the owner added, or the config names.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+/// A source of apps, added by you or named in the config.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Added {
+    /// The source's name: a lowercase letter, then lowercase letters, digits, and
+    /// dashes, at most 19 characters; never `vendetta` or `local`.
     pub name: String,
+    /// The https URL of the source's index.
     pub url: String,
-    /// Each app waits for the owner's Allow before agents use it.
+    /// Each of the source's apps waits for your Allow before agents use it.
     #[serde(default)]
     pub review: bool,
 }

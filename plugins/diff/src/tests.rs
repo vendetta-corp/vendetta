@@ -10,6 +10,14 @@ use std::{
     thread,
 };
 
+#[test]
+fn settings_schema_is_current() {
+    vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+        "diff",
+        env!("CARGO_MANIFEST_DIR"),
+    );
+}
+
 /// What the stand-in worker serves and what the plugin sent it.
 #[derive(Default)]
 struct Worker {

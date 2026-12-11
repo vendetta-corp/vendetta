@@ -72,15 +72,18 @@ enum Command {
     },
 }
 
-/// `[plugins.git-proxy]`.
-#[derive(Default, Deserialize)]
+/// Your git login for your sandboxes and people's: clone, fetch, and push to the hosts you name, the token kept on your side.
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
     #[serde(rename = "enabled")]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
-    /// `[plugins.git-proxy.hosts."HOST"]`.
+    /// The git hosts served, each under its lowercase host name
+    /// (`[plugins.git-proxy.hosts."github.com"]`); none by default.
     hosts: BTreeMap<String, git::HostSettings>,
 }
 
@@ -308,6 +311,14 @@ mod tests {
     fn hosts(git: &str) -> Arc<Vec<git::Host>> {
         let settings: git::Settings = toml::from_str(git).unwrap();
         Arc::new(git::hosts(settings).unwrap())
+    }
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "git-proxy",
+            env!("CARGO_MANIFEST_DIR"),
+        );
     }
 
     #[test]

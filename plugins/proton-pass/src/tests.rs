@@ -109,6 +109,14 @@ fn tools(root: &std::path::Path, bus: bool) -> Tools {
     }
 }
 
+#[test]
+fn settings_schema_is_current() {
+    vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+        "proton-pass",
+        env!("CARGO_MANIFEST_DIR"),
+    );
+}
+
 fn test_keyring() -> Vec<(String, String)> {
     vec![
         ("application".into(), "vendetta".into()),

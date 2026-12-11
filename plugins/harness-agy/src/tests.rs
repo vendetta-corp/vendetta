@@ -226,3 +226,11 @@ fn a_running_conversation_not_yet_indexed_is_found() {
         ))
     );
 }
+
+#[test]
+fn settings_schema_is_current() {
+    vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+        "harness-agy",
+        env!("CARGO_MANIFEST_DIR"),
+    );
+}

@@ -34,20 +34,23 @@ const DEADLINE: Duration = Duration::from_secs(60);
 const SAVE_ARGS: usize = 1024 * 1024;
 const LOCK_POLL: Duration = Duration::from_millis(20);
 
-/// `[plugins.proton-pass]`.
-#[derive(Default, Deserialize)]
+/// Your Proton Pass vaults as secrets, through `pass-cli` with a token of its own.
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
     /// Read by the worker, which only supervises an enabled plugin.
     #[serde(rename = "enabled")]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
-    /// pass-cli: a path, `~/` for your home, or a name on PATH; default
-    /// `pass-cli` on PATH, else `~/.local/bin/pass-cli`.
+    /// The `pass-cli` program: an absolute path, `~/` for your home, or a name on
+    /// `PATH`. Unset, `pass-cli` on `PATH`, else `~/.local/bin/pass-cli`.
     pass_cli: Option<String>,
-    /// The attributes the plugin's token is stored under in the GNOME
-    /// keyring, as `secret-tool store` took them.
+    /// The attributes the plugin's Proton Pass token is stored under in the
+    /// GNOME keyring, as `secret-tool store` took them: one to eight.
+    #[schemars(extend("default" = {"application": "vendetta", "credential": "proton-pass"}))]
     keyring: Option<BTreeMap<String, String>>,
 }
 

@@ -8,10 +8,12 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 /// A command as a plugin's table declares it (docs/plugins.md).
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Declared {
+    /// The command, `vendetta NAME`.
     pub(crate) name: String,
+    /// Its one-line description in `vendetta --help`.
     pub(crate) description: String,
     /// Fixed arguments after the plugin's own argv.
     #[serde(default)]

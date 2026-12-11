@@ -29,17 +29,21 @@ const PREVIEW_CHARS: usize = 150;
 const TOKEN_LIFETIME: Duration = Duration::from_secs(40 * 60);
 const REQUEST_TIMEOUT: &str = "15";
 
-#[derive(Clone, Deserialize)]
+/// `[plugins.app.apns]`: push notifications to the iPhone app through Apple.
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApnsSettings {
+    /// Your Apple Developer team ID, 10 characters.
     pub team_id: String,
+    /// The APNs key's ID, 10 characters.
     pub key_id: String,
     /// The apps' bundle identifiers. A device pushes under the one it registered
     /// from; a device that did not say gets the first.
     pub topics: Vec<String>,
-    /// The `.p8` provider key in PEM form.
+    /// The APNs `.p8` key, in PEM form: from the environment, a command, or the
+    /// password manager.
     pub key: TokenSource,
-    /// Include a short message preview; otherwise only the topic and kind.
+    /// Include a short message preview; otherwise only the chat and what happened.
     #[serde(default = "preview_default")]
     pub preview: bool,
     /// A loopback `http://` stand-in pushes go to instead of Apple: a test's own.

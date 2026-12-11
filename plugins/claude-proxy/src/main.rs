@@ -88,36 +88,46 @@ enum Command {
     },
 }
 
-/// `[plugins.claude-proxy]`.
-#[derive(Default, Deserialize)]
+/// Your Claude login, and your Codex and Antigravity logins, for your sandboxes and people's, the tokens kept on your side.
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
     #[serde(rename = "enabled")]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
-    /// The admin's Claude credentials file.
+    /// Your Claude's credentials file, which holds the login.
+    #[schemars(extend("default" = "~/.claude/.credentials.json"))]
     credentials: Option<PathBuf>,
-    /// The admin's Claude, run as one minimal `claude -p` request to refresh; by default
-    /// `claude` on `PATH`, else where Claude's installer puts it.
+    /// Your Claude, run as one minimal `claude -p` request to refresh the login;
+    /// by default `claude` on `PATH`, else `~/.local/bin/claude`.
     claude: Option<PathBuf>,
-    /// The API: `https://api.anthropic.com`, or `http://` to loopback for tests.
+    /// The Claude API's address; `http://` only to loopback, for tests.
+    #[schemars(extend("default" = "https://api.anthropic.com"))]
     upstream: Option<String>,
-    /// The admin's Codex login (#298), `~/.codex/auth.json` by default.
+    /// Your Codex login.
+    #[schemars(extend("default" = "~/.codex/auth.json"))]
     codex_auth: Option<PathBuf>,
-    /// The admin's Codex, run as `codex app-server` to refresh; by default
+    /// Your Codex, run as `codex app-server` to refresh the login; by default
     /// `codex` on `PATH`.
     codex: Option<PathBuf>,
-    /// ChatGPT: `https://chatgpt.com`, or `http://` to loopback for tests.
+    /// ChatGPT's address, for Codex; `http://` only to loopback, for tests.
+    #[schemars(extend("default" = "https://chatgpt.com"))]
     codex_upstream: Option<String>,
-    /// The admin's Antigravity login (#299): `keyring`, or agy's token file;
-    /// by default the keyring, else `~/.gemini/antigravity-cli/antigravity-oauth-token`.
+    /// Your Antigravity login: `keyring`, or agy's token file. By default the
+    /// keyring when `secret-tool` is on `PATH`, falling back to
+    /// `~/.gemini/antigravity-cli/antigravity-oauth-token`.
     agy_auth: Option<PathBuf>,
-    /// The admin's agy, run as `agy usage --json` to refresh; by default `agy` on `PATH`.
+    /// Your agy, run as `agy usage --json` to refresh the login; by default `agy`
+    /// on `PATH`, else `~/.local/bin/agy`.
     agy: Option<PathBuf>,
-    /// Cloud Code: `https://daily-cloudcode-pa.googleapis.com`, or `http://` to loopback for tests.
+    /// Cloud Code's address, for Antigravity; `http://` only to loopback, for tests.
+    #[schemars(extend("default" = "https://daily-cloudcode-pa.googleapis.com"))]
     agy_upstream: Option<String>,
-    /// Google's user info: `https://www.googleapis.com`, or `http://` to loopback for tests.
+    /// Google's user info address, for Antigravity; `http://` only to loopback, for tests.
+    #[schemars(extend("default" = "https://www.googleapis.com"))]
     agy_userinfo_upstream: Option<String>,
 }
 
@@ -708,6 +718,14 @@ mod tests {
     use super::*;
     use std::{os::unix::net::UnixStream, sync::atomic::AtomicUsize};
     use vendetta_claude_proxy::listen::{admitted, bind};
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "claude-proxy",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     #[test]
     fn claude_is_found_on_path_else_where_its_installer_puts_it() {

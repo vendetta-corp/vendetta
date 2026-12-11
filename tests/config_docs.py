@@ -5,15 +5,21 @@
   python3 tests/config_docs.py           check only: reads committed files, no cargo
   python3 tests/config_docs.py --staged  check what is staged (.githooks/pre-commit)
 
-`--write` runs `UPDATE_SCHEMA=1 cargo test -p vendetta --bin vendetta config_keys::tests::config_reference_is_current`,
-which writes docs/schema/config.schema.json (the worker's config.toml) and
-docs/schema/coordinator.schema.json (coordinator.toml) from the config types; then it
+`--write` runs, with `UPDATE_SCHEMA=1`, each shipped plugin's `settings_schema_is_current`,
+which writes docs/schema/plugins/NAME.schema.json from its settings type, then
+`cargo test -p vendetta --bin vendetta config_keys::tests::config_reference_is_current`,
+which writes docs/schema/config.schema.json (the worker's config.toml, each plugin's keys
+folded in under `[plugins.NAME]`) and docs/schema/coordinator.schema.json
+(coordinator.toml) from the config types; then it
 writes docs/configuration-keys.md and every `<!-- generated: config-… -->` block in docs/
 from those schemas, and syncs the docs site (`bun scripts/sync.ts` in website/docs).
 
 The check fails when a generated page or block differs from the schemas, when a page in
 docs/ or the docs site, or config.example.toml, names a `[table] key` neither file takes,
-when a key table states a default the schema does not have, when an active value in
+when a key table or a sentence states a default the schema does not have (a sentence's
+claim: ``default `V` ``, ``defaults to `V` ``, or `` `V` by default `` after a code span naming
+the key, `[table] key`, or `key` of the last `[table]` its section names), when
+config.schema.json does not hold a plugin's schema file as written, when an active value in
 config.example.toml is not its key's default, or when a TOML example does not validate
 against its file's schema. A ```toml block is config.toml's unless its first line is a
 comment naming another file (`# coordinator.toml`, `# vendetta.toml`). The cargo test
@@ -41,6 +47,7 @@ WHERE = {
     'config.toml': 'the worker\'s `~/.config/vendetta/config.toml`',
     'coordinator.toml': 'the coordinator\'s `~/.config/vendetta/coordinator.toml`',
 }
+PLUGINS = ROOT / 'docs/schema/plugins'
 KEYS_PAGE = ROOT / 'docs/configuration-keys.md'
 EXAMPLE = ROOT / 'config.example.toml'
 SITE = ROOT / 'website/docs/src/content/docs'
@@ -73,8 +80,56 @@ def real(schema, root):
         if isinstance(choices, list):
             rest = [c for c in choices if resolve(c, root).get('type') != 'null']
             if len(rest) == 1:
-                return {**{k: v for k, v in schema.items() if k != key}, **resolve(rest[0], root)}
-    return schema
+                return real({**{k: v for k, v in schema.items() if k != key}, **resolve(rest[0], root)}, root)
+    return tagged(schema, root)
+
+
+def first_sentence(text):
+    text = ' '.join((text or '').split('\n\n')[0].split())
+    found = re.match(r'(.+?\.)(?:\s|$)', text)
+    return (found.group(1) if found else text).rstrip('.')
+
+
+def tagged(schema, root):
+    """A table that is one of several kinds, a key such as `type` naming which, as
+    one table of all their keys: the tag lists the kinds, and a key that only some
+    take, or takes differently, says which."""
+    choices = [resolve(c, root) for c in schema.get('oneOf') or []]
+    if len(choices) < 2 or not all(is_table(c) for c in choices):
+        return schema
+    tags = [name for name, field in choices[0]['properties'].items()
+            if all('const' in resolve((c['properties'].get(name) or {}), root) for c in choices)]
+    if not tags:
+        return schema
+    tag = tags[0]
+    names = [resolve(c['properties'][tag], root)['const'] for c in choices]
+    kinds_text = '; '.join(f'`{n}`: {first_sentence(c.get("description"))}' if c.get('description') else f'`{n}`'
+                           for n, c in zip(names, choices))
+    properties = {tag: {'type': 'string', 'enum': names, 'description': f'Which kind: {kinds_text}.'}}
+    seen = {}
+    for name, choice in zip(names, choices):
+        for key, field in choice['properties'].items():
+            if key != tag:
+                seen.setdefault(key, []).append((name, field))
+    for key, fields in seen.items():
+        field = dict(fields[0][1])
+        alike = all(json.dumps(f, sort_keys=True) == json.dumps(field, sort_keys=True) for _, f in fields)
+        if alike:
+            if len(fields) < len(choices):
+                which = ', '.join(f'`{n}`' for n, _ in fields)
+                field['description'] = f'{field.get("description", "")} (only {which})'.strip()
+        else:
+            field.pop('default', None)
+            parts = []
+            for n, f in fields:
+                default = default_of(f)
+                parts.append(f'`{n}`' + (f' `{default}`' if default else ''))
+            field['description'] = f'{field.get("description", "")} (default by kind: {", ".join(parts)})'.strip()
+        properties[key] = field
+    merged = {k: v for k, v in schema.items() if k != 'oneOf'}
+    merged.update({'type': 'object', 'properties': properties, 'additionalProperties': False,
+                   'description': schema.get('description') or ''})
+    return merged
 
 
 def kinds(schema):
@@ -492,6 +547,186 @@ def check_tables(path, text, schemas, problems):
                 break
 
 
+# A default stated in a sentence: `default `V``, `default: V`, `defaults to `V``,
+# `default is `V``, `(default `V`)`, or `` `V` by default ``; V a code span, or a
+# number (with a unit of time for a key in seconds, minutes, or milliseconds), true, or false.
+BARE = r'-?\d+(?:\.\d+)?(?: (?:ms|milliseconds?|seconds?|s|minutes?|min|hours?|h|days?))?\b|true\b|false\b'
+CLAIM = re.compile(rf'\bdefaults?(?: is| to)?:? (`[^`\n]+`|{BARE})'
+                   rf'|(`[^`\n]+`|{BARE}),? (?:\(?the default\)?|by default)')
+UNITS = {'ms': 0.001, 'millisecond': 0.001, 's': 1, 'second': 1, 'min': 60, 'minute': 60,
+         'h': 3600, 'hour': 3600, 'day': 86400}
+
+
+def in_key_unit(stated, key):
+    """A number with a unit of time, in the unit `key` names (`_ms`, `_seconds`,
+    `_minutes`); None when either has none."""
+    found = re.fullmatch(r'(-?\d+(?:\.\d+)?) (\w+?)s?', stated)
+    if not found:
+        return stated
+    unit = re.search(r'_(ms|secs?|seconds|minutes|mins|hours)$', key)
+    if not unit or found.group(2) not in UNITS:
+        return None
+    per = {'ms': 0.001, 'sec': 1, 'secs': 1, 'seconds': 1, 'minutes': 60, 'mins': 60, 'hours': 3600}[unit.group(1)]
+    value = float(found.group(1)) * UNITS[found.group(2)] / per
+    return str(int(value)) if value == int(value) else str(value)
+
+
+KEY_SPAN = re.compile(r'`(?:\[([A-Za-z0-9_.-]+)\] )?([a-z_][a-z0-9_]*)`')
+TABLE_SPAN = re.compile(r'`\[\[?([A-Za-z0-9_.-]+)\]\]?(?: [a-z_][a-z0-9_]*)?`')
+
+
+SENTENCE_END = re.compile(r'(?<=\.)\s+(?=[A-Z])|;\s+')
+CODE_SPLIT = re.compile(r'(`[^`]*`)')
+TOML_HEADER = re.compile(r'#?\s*\[\[?([A-Za-z0-9_.-]+)\]\]?\s*(?:#.*)?$')
+LIST_ITEM = re.compile(r'\s*(?:[-*+]|\d+\.)\s')
+
+
+def paragraphs_of(text):
+    """Each prose paragraph or list item of a page, joined, with its first line;
+    `(line, None)` at a heading; a table's cells; and of a code block, its TOML table
+    headers alone, as `` `[table]` ``."""
+    fenced = False
+    item, start = [], 0
+    for number, line in enumerate(text.split('\n'), 1):
+        stripped = line.strip()
+        if stripped.startswith('```'):
+            fenced = not fenced
+            stripped = ''
+        elif fenced:
+            header = TOML_HEADER.match(stripped) if '[' in stripped else None
+            if header:
+                yield number, f'`[{header.group(1)}]`'
+            continue
+        boundary = not stripped or stripped[0] in '|#<'
+        if item and (boundary or LIST_ITEM.match(line)):
+            yield start, ' '.join(item)
+            item = []
+        if stripped.startswith('#'):
+            yield number, None
+        elif stripped.startswith('|'):
+            for cell in stripped.strip('|').split('|'):
+                if cell.strip() and not set(cell.strip()) <= set('-: '):
+                    yield number, cell.strip()
+        if boundary:
+            continue
+        if not item:
+            start = number
+        item.append(stripped)
+    if item:
+        yield start, ' '.join(item)
+
+
+def sentences(paragraph):
+    """A paragraph's clauses: split at a sentence's end or a semicolon outside code spans."""
+    pieces, current = [], ''
+    for part in CODE_SPLIT.split(paragraph):
+        if part.startswith('`'):
+            current += part
+            continue
+        bits = SENTENCE_END.split(part)
+        current += bits[0]
+        for bit in bits[1:]:
+            pieces.append(current)
+            current = bit
+    pieces.append(current)
+    return pieces
+
+
+def claims(text):
+    """Each default a sentence states: its line, `[table]` (None when no table was
+    named in its section), the key, and the value. The key is the nearest code span
+    before the value naming one: `[table] key`, or `key` of the table last named in
+    the section."""
+    table = None
+    for number, paragraph in paragraphs_of(text):
+        if paragraph is None:
+            table = None
+            continue
+        if 'default' not in paragraph:
+            for named in TABLE_SPAN.finditer(paragraph):
+                table = named.group(1)
+            continue
+        for clause in sentences(paragraph):
+            for found in CLAIM.finditer(clause):
+                value = found.group(1) or found.group(2)
+                before = clause[:found.start() if found.group(1) else found.start(2)]
+                if not value.startswith('`') and before.rstrip().endswith('('):
+                    before = before.rstrip()[:-1]
+                spans = list(KEY_SPAN.finditer(before))
+                if not spans or value.startswith('`['):
+                    continue
+                context = table
+                for named in TABLE_SPAN.finditer(before[:spans[-1].start()]):
+                    context = named.group(1)
+                yield number, spans[-1].group(1) or context, spans[-1].group(2), value.strip('`')
+            for named in TABLE_SPAN.finditer(clause):
+                table = named.group(1)
+
+
+def check_sentences(path, text, schemas, problems):
+    where = path.relative_to(ROOT)
+    for number, table, key, stated in claims(text):
+        parts = [*table.split('.'), key] if table else [key]
+        for schema in schemas.values():
+            field = schema.at(parts)
+            if not field or is_table(field) or (not table and schema.file != page_file(path)):
+                continue
+            value = in_key_unit(stated, key)
+            if value is None:
+                break
+            actual = default_of(field)
+            if actual is None or not same_default(value, actual):
+                name = f'`[{table}] {key}`' if table else f'`{key}`'
+                problems.append(f'{where}:{number}: {name} defaults to {actual or "nothing"}, not {stated}')
+            break
+
+
+def page_file(path):
+    """The config file whose top-level keys a page's bare keys are."""
+    return 'coordinator.toml' if path.stem == 'coordinator' else 'config.toml'
+
+
+def key_parts(dotted):
+    """A TOML dotted key's parts: `a."b.c"` → a, b.c."""
+    return [quoted or bare for quoted, bare in re.findall(r'"([^"]*)"|([A-Za-z0-9_-]+)', dotted)]
+
+
+def check_lines(text, schema, where, first, problems, defaults):
+    """Every `key = value` line of a TOML text, commented out too, against `schema`:
+    a key it takes, a value it takes; with `defaults`, an active line's value is
+    its key's default where the key has one. `first` is the text's first line."""
+    table = []
+    for number, line in enumerate(text.split('\n'), first):
+        stripped = line.strip()
+        commented = stripped.startswith('#')
+        body = stripped.lstrip('#').strip() if commented else stripped
+        header = re.fullmatch(r'\[\[?([A-Za-z0-9_."-]+)\]\]?(?:\s+#.*)?', body)
+        if header:
+            table = key_parts(header.group(1))
+            continue
+        assign = re.match(r'([A-Za-z0-9_"-]+(?:\.[A-Za-z0-9_"-]+)*)\s*=\s*\S', body)
+        if not assign:
+            continue
+        try:
+            value = tomllib.loads(body)
+        except tomllib.TOMLDecodeError:
+            continue  # prose, or a value over several lines: the text is validated whole
+        key = key_parts(assign.group(1))
+        field = schema.at([*table, *key])
+        name = f'[{".".join(table)}] {".".join(key)}' if table else '.'.join(key)
+        if field is None:
+            problems.append(f'{where}:{number}: {schema.file} takes no `{name}`')
+            continue
+        inner = value
+        for part in key:
+            inner = inner[part]
+        problems += [f'{where}:{number}: {p}' for p in schema.validate(inner, field, name)]
+        if defaults and not commented and field and default_of(field) is not None \
+                and not same_default(toml_value(inner), default_of(field)):
+            problems.append(f'{where}:{number}: `{name}` defaults to {default_of(field)}; '
+                            f'an active line shows the default (comment out other values)')
+
+
 def check_example(schemas, problems):
     """config.example.toml: valid, every key it names (commented out too) taken,
     and each active value its key's default where the key has one."""
@@ -503,35 +738,7 @@ def check_example(schemas, problems):
         problems.append(f'config.example.toml: {error}')
         return
     problems += [f'config.example.toml: {p}' for p in schema.validate(data)]
-    table = []
-    for number, line in enumerate(text.split('\n'), 1):
-        stripped = line.strip()
-        commented = stripped.startswith('#')
-        body = stripped.lstrip('#').strip() if commented else stripped
-        header = re.fullmatch(r'\[\[?([A-Za-z0-9_."-]+)\]\]?(?:\s+#.*)?', body)
-        if header:
-            table = [p.strip('"') for p in header.group(1).split('.')]
-            continue
-        assign = re.match(r'([A-Za-z0-9_"-]+(?:\.[A-Za-z0-9_"-]+)*)\s*=\s*\S', body)
-        if not assign:
-            continue
-        try:
-            value = tomllib.loads(body)
-        except tomllib.TOMLDecodeError:
-            continue  # prose, or a value over several lines: the file is validated whole above
-        key = [p.strip('"') for p in assign.group(1).split('.')]
-        field = schema.at([*table, *key])
-        name = f'[{".".join(table)}] {".".join(key)}' if table else '.'.join(key)
-        if field is None:
-            problems.append(f'config.example.toml:{number}: config.toml takes no `{name}`')
-            continue
-        inner = value
-        for part in key:
-            inner = inner[part]
-        problems += [f'config.example.toml:{number}: {p}' for p in schema.validate(inner, field, name)]
-        if not commented and field and default_of(field) is not None and not same_default(toml_value(inner), default_of(field)):
-            problems.append(f'config.example.toml:{number}: `{name}` defaults to {default_of(field)}; '
-                            f'an active line shows the default (comment out other values)')
+    check_lines(text, schema, 'config.example.toml', 1, problems, defaults=True)
 
 
 def check_pages(schemas, problems):
@@ -545,6 +752,7 @@ def check_pages(schemas, problems):
                 if not known(schemas, table, key):
                     problems.append(f'{where}:{number}: no config key `{span}` in config.toml or coordinator.toml')
         check_tables(path, text, schemas, problems)
+        check_sentences(path, text, schemas, problems)
         for line, file, body in toml_blocks(text):
             if file not in schemas:
                 continue
@@ -554,27 +762,68 @@ def check_pages(schemas, problems):
                 problems.append(f'{where}:{line}: {file} example: {error}')
                 continue
             problems += [f'{where}:{line}: {file} example: {p}' for p in schemas[file].validate(data)]
+            check_lines(body, schemas[file], where, line + 1, problems, defaults=False)
 
 
 # ---------------------------------------------------------------------------
 
+def plugin_packages():
+    """The packages whose `settings_schema_is_current` writes a plugin's schema."""
+    found = []
+    for manifest in sorted(ROOT.glob('plugins/*/Cargo.toml')):
+        sources = manifest.parent / 'src'
+        if any('check_settings_schema' in path.read_text() for path in sources.rglob('*.rs')):
+            found.append(tomllib.loads(manifest.read_text())['package']['name'])
+    return found
+
+
 def regenerate_schemas():
+    """Each plugin's schema, then the config files', which fold the plugins' in."""
     slot = ROOT / 'tests/slot'
-    command = ['cargo', 'test', '--locked', '-p', 'vendetta', '--bin', 'vendetta', 'config_keys::tests::config_reference_is_current']
-    if slot.exists() and shutil.which('systemd-run'):
-        command = [str(slot), *command]
-    subprocess.run(command, cwd=ROOT, check=True, env={**os.environ, 'UPDATE_SCHEMA': '1'})
+    packages = [arg for name in plugin_packages() for arg in ('-p', name)]
+    commands = [
+        ['cargo', 'test', '--locked', *packages, 'settings_schema_is_current'],
+        ['cargo', 'test', '--locked', '-p', 'vendetta', '--bin', 'vendetta', 'config_keys::tests::config_reference_is_current'],
+    ]
+    for command in commands:
+        if slot.exists() and shutil.which('systemd-run'):
+            command = [str(slot), *command]
+        subprocess.run(command, cwd=ROOT, check=True, env={**os.environ, 'UPDATE_SCHEMA': '1'})
+
+
+def check_plugin_files(problems):
+    """config.schema.json holds each docs/schema/plugins/NAME.schema.json as written."""
+    named = load('config.toml')['properties']['plugins'].get('properties') or {}
+    files = {path.name[:-len('.schema.json')]: path for path in PLUGINS.glob('*.schema.json')}
+    for name, path in sorted(files.items()):
+        own = json.loads(path.read_text())
+        folded = named.get(name)
+        if folded is None:
+            problems.append(f'{path.relative_to(ROOT)}: Vendetta ships no plugin {name}; remove the file')
+            continue
+        properties = {k: v for k, v in folded['properties'].items() if k not in ('command', 'enabled')}
+        if properties != (own.get('properties') or {}) or folded.get('description') != own.get('description'):
+            problems.append(f'docs/schema/config.schema.json is stale for {path.relative_to(ROOT)}')
+    for name in sorted(set(named) - set(files)):
+        problems.append(f'docs/schema/plugins/{name}.schema.json is missing')
 
 
 def sync_site(check):
+    """Starts the docs site's sync (its check, with `check`); `finish` waits for it:
+    None when it went well, 'stale', or what went wrong."""
     bun = shutil.which('bun')
     if not bun:
-        return f'bun not found: the docs site was not {"checked" if check else "synced"}'
+        return lambda: f'bun not found: the docs site was not {"checked" if check else "synced"}'
     command = [bun, 'scripts/sync.ts', *(['--check'] if check else [])]
-    result = subprocess.run(command, cwd=ROOT / 'website/docs', capture_output=True, text=True)
-    if result.returncode:
-        return 'stale' if check else result.stderr.strip()
-    return None
+    process = subprocess.Popen(command, cwd=ROOT / 'website/docs', stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True)
+
+    def finish():
+        _, stderr = process.communicate()
+        if process.returncode:
+            return 'stale' if check else stderr.strip()
+        return None
+    return finish
 
 
 def staged():
@@ -609,6 +858,7 @@ def main():
     write = '--write' in args
     if write and '--no-cargo' not in args:
         regenerate_schemas()
+    site = sync_site(check=True) if not write and '--no-site' not in args else None
     all_rows = {file: rows_of(file) for file in FILES}
     expected = {KEYS_PAGE: keys_page(all_rows)}
     for path in pages():
@@ -627,7 +877,9 @@ def main():
             print(f'wrote {path.relative_to(ROOT)}')
         else:
             problems.append(f'{path.relative_to(ROOT)} is stale')
-    site = sync_site(check=not write) if '--no-site' not in args else None
+    if write and '--no-site' not in args:
+        site = sync_site(check=False)
+    site = site() if site else None
     if site == 'stale':
         problems.append('the docs site\'s copies of docs/ are stale')
     elif site:
@@ -640,6 +892,7 @@ def main():
                 problems.append(f'{file}: {row.name} has no description: give its field a doc comment')
             elif re.search(r'crate::|\[`', row.words):
                 problems.append(f'{file}: {row.name}: its doc comment names code; say what it sets')
+    check_plugin_files(problems)
     schemas = {file: Schema(file) for file in FILES}
     check_example(schemas, problems)
     check_pages(schemas, problems)
