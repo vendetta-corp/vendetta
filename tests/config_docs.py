@@ -638,19 +638,12 @@ def page_file(path):
     return 'coordinator.toml' if path.stem == 'coordinator' else 'config.toml'
 
 
-def check_example(schemas, problems):
-    """config.example.toml: valid, every key it names (commented out too) taken,
-    and each active value its key's default where the key has one."""
-    text = EXAMPLE.read_text()
-    schema = schemas['config.toml']
-    try:
-        data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as error:
-        problems.append(f'config.example.toml: {error}')
-        return
-    problems += [f'config.example.toml: {p}' for p in schema.validate(data)]
+def check_lines(text, schema, where, first, problems, defaults):
+    """Every `key = value` line of a TOML text, commented out too, against `schema`:
+    a key it takes, a value it takes; with `defaults`, an active line's value is
+    its key's default where the key has one. `first` is the text's first line."""
     table = []
-    for number, line in enumerate(text.split('\n'), 1):
+    for number, line in enumerate(text.split('\n'), first):
         stripped = line.strip()
         commented = stripped.startswith('#')
         body = stripped.lstrip('#').strip() if commented else stripped
@@ -664,20 +657,35 @@ def check_example(schemas, problems):
         try:
             value = tomllib.loads(body)
         except tomllib.TOMLDecodeError:
-            continue  # prose, or a value over several lines: the file is validated whole above
+            continue  # prose, or a value over several lines: the text is validated whole
         key = [p.strip('"') for p in assign.group(1).split('.')]
         field = schema.at([*table, *key])
         name = f'[{".".join(table)}] {".".join(key)}' if table else '.'.join(key)
         if field is None:
-            problems.append(f'config.example.toml:{number}: config.toml takes no `{name}`')
+            problems.append(f'{where}:{number}: {schema.file} takes no `{name}`')
             continue
         inner = value
         for part in key:
             inner = inner[part]
-        problems += [f'config.example.toml:{number}: {p}' for p in schema.validate(inner, field, name)]
-        if not commented and field and default_of(field) is not None and not same_default(toml_value(inner), default_of(field)):
-            problems.append(f'config.example.toml:{number}: `{name}` defaults to {default_of(field)}; '
+        problems += [f'{where}:{number}: {p}' for p in schema.validate(inner, field, name)]
+        if defaults and not commented and field and default_of(field) is not None \
+                and not same_default(toml_value(inner), default_of(field)):
+            problems.append(f'{where}:{number}: `{name}` defaults to {default_of(field)}; '
                             f'an active line shows the default (comment out other values)')
+
+
+def check_example(schemas, problems):
+    """config.example.toml: valid, every key it names (commented out too) taken,
+    and each active value its key's default where the key has one."""
+    text = EXAMPLE.read_text()
+    schema = schemas['config.toml']
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        problems.append(f'config.example.toml: {error}')
+        return
+    problems += [f'config.example.toml: {p}' for p in schema.validate(data)]
+    check_lines(text, schema, 'config.example.toml', 1, problems, defaults=True)
 
 
 def check_pages(schemas, problems):
@@ -701,6 +709,7 @@ def check_pages(schemas, problems):
                 problems.append(f'{where}:{line}: {file} example: {error}')
                 continue
             problems += [f'{where}:{line}: {file} example: {p}' for p in schemas[file].validate(data)]
+            check_lines(body, schemas[file], where, line + 1, problems, defaults=False)
 
 
 # ---------------------------------------------------------------------------
