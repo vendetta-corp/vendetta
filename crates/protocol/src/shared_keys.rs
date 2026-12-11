@@ -429,6 +429,20 @@ impl Registry {
                 "{key} names a URL with user info, which may hold a credential: it is never shared"
             ));
         }
+        // The core's keys [`SHARED`] admits for every plugin take a fixed kind;
+        // the install still checks a commit's 40 hex digits.
+        if let ["plugins", _, core] = parts.as_slice()
+            && let Some(kind) = match *core {
+                "enabled" | "secret_approvals" => Some(Kind::Bool),
+                "source" | "commit" => Some(Kind::Text),
+                _ => None,
+            }
+        {
+            if !kind.takes(value) {
+                return Some(format!("{key} takes {}, not {value}", kind.words()));
+            }
+            return None;
+        }
         if let ["plugins", name, leaf @ ..] = parts.as_slice()
             && let Some(kind) = self.leaf(name, leaf)
         {
@@ -779,6 +793,55 @@ mod tests {
             assert_eq!(
                 kept,
                 "[plugins.notes]\ntheme = 'dark'\nsync = { size = 7 }\n"
+                    .parse::<toml::Table>()
+                    .unwrap()
+            );
+            assert_eq!(ignored.len(), 1, "{ignored:?}");
+        }
+    }
+
+    /// The core's keys every plugin shares take a fixed kind, shipped or not:
+    /// a wrong one is logged and dropped, never handed to the plugin.
+    #[test]
+    fn the_cores_shared_plugin_keys_take_their_kind() {
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        for registry in [
+            Registry::worker().with_shipped(shipped()),
+            Registry::coordinator().with_shipped(shipped()),
+        ] {
+            for plugin in ["telegram", "notes", "not-shipped"] {
+                let key = |leaf: &str| format!("plugins.{plugin}.{leaf}");
+                for (leaf, value) in [
+                    ("enabled", toml::Value::from(true)),
+                    ("secret_approvals", false.into()),
+                    ("source", "shipped".into()),
+                    ("commit", commit.into()),
+                ] {
+                    assert_eq!(registry.refusal(&path(&key(leaf)), &value), None, "{leaf}");
+                }
+                for (leaf, value) in [
+                    ("enabled", toml::Value::from("yes")),
+                    ("secret_approvals", "off".into()),
+                    ("secret_approvals", 0.into()),
+                    ("source", true.into()),
+                    ("commit", 123.into()),
+                ] {
+                    assert!(
+                        registry
+                            .refusal(&path(&key(leaf)), &value)
+                            .is_some_and(|why| why.contains("takes")),
+                        "{leaf} = {value}"
+                    );
+                }
+            }
+            let (kept, ignored) = registry.keep_shareable(
+                &"[plugins.telegram]\nenabled = true\nsecret_approvals = 'off'\n"
+                    .parse()
+                    .unwrap(),
+            );
+            assert_eq!(
+                kept,
+                "[plugins.telegram]\nenabled = true\n"
                     .parse::<toml::Table>()
                     .unwrap()
             );
