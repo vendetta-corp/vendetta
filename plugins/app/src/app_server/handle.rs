@@ -766,7 +766,7 @@ pub(super) fn handle(
                 ui::action(shared, connection, read_frame(value, "Invalid action")?)?;
                 Ok(None)
             }
-            "people" | "sharing" | "projects" | "hosts" | "shares" | "jobs" => {
+            "people" | "sharing" | "projects" | "hosts" | "shares" | "jobs" | "workers" => {
                 let frame: wire::ActionRequest = read_frame(value, "Invalid request")?;
                 let request =
                     short_field(frame.request.as_deref(), "Missing request ID")?.to_owned();

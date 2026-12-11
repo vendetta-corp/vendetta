@@ -23,7 +23,8 @@ const RECHECK: Duration = Duration::from_secs(60);
 
 const ADMIN_ONLY: &str = "admin_only: Only the admin's devices can do this.";
 
-/// One request: `people`, `sharing`, `projects`, `hosts`, `shares`, or `jobs`.
+/// One request: `people`, `sharing`, `projects`, `hosts`, `shares`, `jobs`,
+/// or `workers`.
 pub(super) fn request(
     shared: &Arc<Shared>,
     connection: u64,
@@ -213,6 +214,17 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
             "list" => Ok(("jobs", picked(&["at"]))),
             _ => bail!("Unsupported jobs action"),
         },
+        // The icons the coordinator keeps: a worker passes it on.
+        "workers" => {
+            ensure!(admin, ADMIN_ONLY);
+            match action {
+                "set_icon" => Ok((
+                    "worker_set_icon",
+                    json!({"id": text("id")?, "icon": args["icon"].as_str()}),
+                )),
+                _ => bail!("Unsupported workers action"),
+            }
+        }
         _ => bail!("Unsupported request"),
     }
 }
@@ -689,6 +701,29 @@ mod tests {
             );
         }
         assert!(call("hosts", "shell", &json!({"name": "box"}), true).is_err());
+        // A worker's icon, the admin's only: passed on as set, none for its default.
+        let error = call(
+            "workers",
+            "set_icon",
+            &json!({"id": "a1", "icon": "cloud"}),
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), ADMIN_ONLY);
+        assert_eq!(
+            call(
+                "workers",
+                "set_icon",
+                &json!({"id": "a1", "icon": "cloud"}),
+                true
+            )
+            .unwrap(),
+            ("worker_set_icon", json!({"id": "a1", "icon": "cloud"}))
+        );
+        assert_eq!(
+            call("workers", "set_icon", &json!({"id": "a1"}), true).unwrap(),
+            ("worker_set_icon", json!({"id": "a1", "icon": null}))
+        );
         // A refused destroy keeps its reason and the agents it names.
         let (reason, sentence) =
             wire::Refusal::parse("host_busy: agents run on box: fix-bug, docs. Stop them first")
