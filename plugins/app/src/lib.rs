@@ -30,46 +30,90 @@ use std::sync::Arc;
 /// This plugin's name, its `[plugins.app]` table, and its platform.
 pub const PLUGIN: &str = "app";
 
-/// The plugin-owned `[plugins.app]` table: the native app endpoint on a
-/// loopback address. `command` and `enabled` are recognized by the core's
-/// supervisor.
-#[derive(Clone, Deserialize)]
+/// The iPhone and web apps' endpoint: your agents and their chats, pages, and
+/// calls on your devices.
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    /// Where the endpoint listens, a loopback address; Tailscale or a reverse
+    /// proxy carries it to your devices.
     #[serde(default = "app_listen")]
+    #[schemars(with = "String")]
     pub listen: std::net::SocketAddr,
-    /// The private `wss://` URL devices use, shown when pairing.
+    /// The private `wss://` URL your devices connect to, shown when pairing.
     pub public_url: String,
+    /// Push notifications to the iPhone app through Apple; off unless set.
     pub apns: Option<apns::ApnsSettings>,
-    /// Web Push for browsers that subscribe; on by default.
+    /// Web Push to browsers that subscribe from their Settings.
     #[serde(default)]
     pub web_push: web_push::WebPushSettings,
     /// The built web client's folder, served on the same port. Without it, the
     /// default install location is served when it holds a built client.
+    #[schemars(extend("default" = "~/.local/share/vendetta/web"))]
     pub web: Option<std::path::PathBuf>,
+    /// How replies are read aloud in the app's voice.
     #[serde(default)]
     pub(crate) narration: NarrationSettings,
-    /// What progress shows besides the response, thinking, and tool calls the
-    /// app always gets, for each device to show or hide.
+    /// What a running turn's progress shows; each device shows or hides it.
     #[serde(default)]
+    #[schemars(
+        with = "ProgressKeys",
+        extend("default" = {
+            "commentary": true,
+            "reasoning": true,
+            "separate_responses": true,
+            "tool_calls": true
+        })
+    )]
     pub(crate) progress: vendetta_protocol::ProgressContent,
+    /// When the worker stops idle managed agents bound to the app's chats.
     #[serde(default)]
     pub idle_timeout: IdleTimeoutSettings,
+    /// Voice notes' longest, and the services that hold voice calls.
     #[serde(default)]
     pub voice: voice::VoiceSettings,
     /// Read by the core's supervisor.
     #[serde(default, rename = "command")]
+    #[schemars(skip)]
     _command: serde::de::IgnoredAny,
     #[serde(default, rename = "enabled")]
+    #[schemars(skip)]
     _enabled: serde::de::IgnoredAny,
+}
+
+/// `[plugins.app.progress]` as the app takes it: thinking, tool calls, and
+/// separate responses are always on, whatever the table says.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+struct ProgressKeys {
+    /// Show the agent's commentary between tool calls.
+    commentary: bool,
+    /// Show the agent's thinking; always on in the app.
+    reasoning: bool,
+    /// Show one line per tool call; always on in the app.
+    tool_calls: bool,
+    /// Show each response as its own message; always on in the app.
+    separate_responses: bool,
+}
+
+impl Default for ProgressKeys {
+    fn default() -> Self {
+        Self {
+            commentary: vendetta_protocol::ProgressContent::default().commentary,
+            reasoning: true,
+            tool_calls: true,
+            separate_responses: true,
+        }
+    }
 }
 
 /// `[plugins.app.narration]`: how the app's replies are read aloud with the
 /// speech service's voice.
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct NarrationSettings {
-    /// A small model that first turns each reply into something made for listening.
+    /// A small model that first turns each reply into something made for
+    /// listening; replies are read as they are when unset.
     pub rewrite: Option<crate::narration::RewriteSettings>,
 }
 
@@ -221,6 +265,14 @@ pub fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "app",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     #[test]
     fn pair_answers_a_code_that_redeems_and_the_loopback_address() {

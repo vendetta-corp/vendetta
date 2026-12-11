@@ -136,7 +136,7 @@ always) gets `claude.sock` in a folder of its own ([sandboxes](/running/sandboxe
 # Your git login for a host, for every sandbox project with Git (your own always).
 [plugins.git-proxy.hosts."git.example.dev"]
 username = "you"
-token = { command = ["/home/you/bin/forge-token"] }  # prints the token; or { env = "NAME" }
+token = { command = ["/home/you/bin/forge-token"] }  # prints the token; or { env = "NAME" }, { secret = "pass://..." }
 env = { PROTON_PASS_AGENT_REASON = "Vendetta git proxy" }  # set for the command only
 push = true                                    # false: clone and fetch only
 ```

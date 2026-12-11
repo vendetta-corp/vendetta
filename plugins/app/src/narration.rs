@@ -57,19 +57,23 @@ const MAX_AUDIO_BYTES: u64 = 16 * 1024 * 1024;
 /// Which model rewrites replies for listening: a harness that answers one
 /// prompt headless (`completes`), or a command that reads the instructions
 /// and reply on stdin and prints the rewritten text.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RewriteSettings {
-    /// The harness whose command rewrites, by id; the worker's default
-    /// harness when neither it nor `command` is set.
+    /// The harness that rewrites, by id, such as `claude`; the default harness
+    /// when neither it nor `command` is set.
     #[serde(default)]
     pub provider: Option<String>,
+    /// The model the harness rewrites with; its own default when unset.
     pub model: Option<String>,
-    /// Reasoning effort for a harness; rewriting needs little.
+    /// Reasoning effort for the harness: `minimal`, `low`, `medium`, or `high`.
     #[serde(default = "default_effort")]
     pub effort: String,
+    /// A command that rewrites instead of a harness: it reads the instructions and
+    /// the reply on its input and prints the rewritten text.
     #[serde(default)]
     pub command: Vec<String>,
+    /// The longest one rewrite may take, in seconds: 5 to 120.
     #[serde(default = "default_rewrite_timeout")]
     pub timeout_seconds: u64,
 }

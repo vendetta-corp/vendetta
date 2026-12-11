@@ -1,0 +1,5 @@
+{
+  "additionalProperties": false,
+  "description": "Antigravity CLI's agents and their state, from its plugin's hooks.",
+  "type": "object"
+}

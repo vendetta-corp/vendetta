@@ -12,13 +12,14 @@ use std::{
 
 /// A terminal's `keys` table: each action's key, as `alt+s` or `alt+shift+a`. An
 /// action the table does not name, or names with an empty key, is unbound.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct GlobalKeys {
     /// The chooser.
     pub chooser: String,
     /// The chooser with its history in focus.
     pub history: String,
+    /// The overview.
     pub overview: String,
     /// Open the Master agent.
     pub master: String,

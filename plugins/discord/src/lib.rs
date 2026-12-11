@@ -20,20 +20,33 @@ use vendetta_credentials::TokenSource;
 /// This plugin's name, its `[plugins.discord]` table, and its platform.
 pub const PLUGIN: &str = "discord";
 
-/// The plugin-owned `[plugins.discord]` table. `command` and `enabled` are
-/// recognized by the core's supervisor.
-#[derive(Clone, Deserialize)]
+/// A Discord channel for each conversation, with status cards, through your own bot.
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    /// Your Discord user ID, a quoted decimal string: only your messages reach
+    /// agents.
     pub owner_id: String,
+    /// The ID of the Discord server (guild) the bot works in, a quoted decimal
+    /// string.
     pub guild_id: String,
+    /// The ID of a private category, open only to you and the bot, whose
+    /// permissions each project's category copies, a quoted decimal string.
     pub category_id: String,
+    /// The ID of the control text channel in that category, a quoted decimal
+    /// string.
     pub channel_id: String,
+    /// The bot's token: from an environment variable, a command, or the password
+    /// manager.
     pub token: TokenSource,
+    /// What agents' progress messages show.
     #[serde(default)]
     pub progress: vendetta_protocol::ProgressContent,
+    /// Accepted and checked, but Discord-bound agents never stop idle: only
+    /// Telegram- and app-bound ones do.
     #[serde(default)]
     pub idle_timeout: IdleTimeoutSettings,
+    /// Your voice notes.
     #[serde(default)]
     pub voice: VoiceSettings,
     /// Secret requests' approval cards show here; the apps' policy can turn
@@ -42,8 +55,10 @@ pub struct Settings {
     pub secret_approvals: bool,
     /// Read by the core's supervisor.
     #[serde(default, rename = "command")]
+    #[schemars(skip)]
     _command: serde::de::IgnoredAny,
     #[serde(default, rename = "enabled")]
+    #[schemars(skip)]
     _enabled: serde::de::IgnoredAny,
 }
 
@@ -130,6 +145,14 @@ pub fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            PLUGIN,
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     fn discord_settings() -> (Settings, vendetta_protocol::Master) {
         (

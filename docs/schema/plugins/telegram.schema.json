@@ -1,0 +1,137 @@
+{
+  "additionalProperties": false,
+  "description": "A Telegram topic for each conversation, through your own bot.",
+  "properties": {
+    "idle_timeout": {
+      "additionalProperties": false,
+      "description": "Stopping managed agents bound to Telegram after they sit idle.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Stop managed agents bound to these chats after they sit idle, with no\nquestion or approval open.",
+          "type": "boolean"
+        },
+        "timeout_secs": {
+          "default": 21600,
+          "description": "How long without activity, in seconds, before such an agent is stopped.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "owner_id": {
+      "description": "Your Telegram user ID: only your messages reach agents.",
+      "format": "int64",
+      "type": "integer"
+    },
+    "progress": {
+      "additionalProperties": false,
+      "default": {
+        "commentary": true,
+        "reasoning": true,
+        "separate_responses": false,
+        "tool_calls": false
+      },
+      "description": "What agents' progress messages show.",
+      "properties": {
+        "commentary": {
+          "default": true,
+          "description": "The agent's commentary between tool calls.",
+          "type": "boolean"
+        },
+        "reasoning": {
+          "default": true,
+          "description": "The reasoning the provider records, which may hold sensitive context.",
+          "type": "boolean"
+        },
+        "separate_responses": {
+          "default": false,
+          "description": "Show each of the agent's responses as a message of its own, as the\nprovider's own interface does.\n\nEach separate assistant response begins with U+2029 so a client can\nshow them as separate messages. Reasoning then is a response of its\nown, unquoted: U+2029 and [`THINKING`] before its text, U+2029 after it.",
+          "type": "boolean"
+        },
+        "tool_calls": {
+          "default": false,
+          "description": "One line per tool call, as a terminal agent shows it: the tool and a short\nsummary of its input. Tool output never appears. Off by default.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "secret_approvals": {
+      "default": true,
+      "description": "Secret requests' approval cards show here; the apps' policy can turn\nthem off too.",
+      "type": "boolean"
+    },
+    "token": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "description": "The token in an environment variable.",
+          "properties": {
+            "env": {
+              "description": "The environment variable that holds the token.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "env"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The token a command prints.",
+          "properties": {
+            "command": {
+              "description": "The command, program and arguments, whose output is the token.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`{ secret = \"SCHEME://VAULT/ITEM[/FIELD]\" }`: read through the worker,\nonce you confirmed the config naming it.",
+          "properties": {
+            "secret": {
+              "description": "A password manager item's field: `SCHEME://VAULT/ITEM[/FIELD]`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "secret"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "The bot's token: from an environment variable, a command, or the password\nmanager."
+    },
+    "voice": {
+      "additionalProperties": false,
+      "description": "Your voice notes.",
+      "properties": {
+        "max_seconds": {
+          "default": 900,
+          "description": "The most of one voice note, or of all a send's voice together, that is\ntranscribed, in seconds, 60 to 1800. Apps stop recording there; a longer\nnote is cut.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "owner_id",
+    "token"
+  ],
+  "type": "object"
+}

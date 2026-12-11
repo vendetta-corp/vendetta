@@ -79,6 +79,9 @@ pub struct BoundTopic {
     pub name: String,
     /// The process it is bound to.
     pub process_key: String,
+    /// The service that answered, which the worker sets, never the plugin.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub service: String,
 }
 
 /// Who may call a method. The worker itself may always call.

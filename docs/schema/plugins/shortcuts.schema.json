@@ -1,0 +1,44 @@
+{
+  "additionalProperties": false,
+  "description": "Desktop-wide keys for the actions Vendetta and its plugins offer, on Hyprland\nor macOS.",
+  "properties": {
+    "keys": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "description": "Each action's key, by the action's name, such as\n`\"dictation:toggle\" = \"super+d\"`.",
+      "type": "object"
+    },
+    "platform": {
+      "anyOf": [
+        {
+          "description": "The desktop that binds the keys.",
+          "oneOf": [
+            {
+              "const": "auto",
+              "description": "macOS on a Mac, Hyprland elsewhere.",
+              "type": "string"
+            },
+            {
+              "const": "hyprland",
+              "description": "Hyprland.",
+              "type": "string"
+            },
+            {
+              "const": "macos",
+              "description": "The Vendetta macOS app.",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": "auto",
+      "description": "The desktop that holds the keys: `hyprland` or `macos`; `auto` picks this\nsystem's."
+    }
+  },
+  "type": "object"
+}

@@ -262,17 +262,29 @@ function firstSentence(body: string): string {
 }
 
 // The author date of the last commit that changed docs/FILE, which a rebase keeps; today
-// while the file has changes not committed yet, the date its commit will carry.
+// while the file has changes not committed yet, the date its commit will carry. Read for
+// every page at once: two git calls, not two a page.
+let changes: { dates: Map<string, string>; dirty: Set<string> } | undefined;
 function lastChange(file: string): string | undefined {
-  const git = (...args: string[]) =>
-    execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  try {
-    if (git("status", "--porcelain", "--", `docs/${file}`) !== "") return new Date().toLocaleDateString("sv-SE");
-    const date = git("log", "-1", "--format=%as", "--", `docs/${file}`);
-    return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
-  } catch {
-    return undefined;
+  if (!changes) {
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    changes = { dates: new Map(), dirty: new Set() };
+    try {
+      for (const line of git("status", "--porcelain", "--no-renames", "--", "docs/").split("\n")) {
+        if (line.length > 3) changes.dirty.add(line.slice(3).trim());
+      }
+      for (const commit of git("log", "--format=%x00%as", "--name-only", "--diff-merges=combined", "--", "docs/").split("\0")) {
+        const [date, ...names] = commit.split("\n");
+        if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+        for (const name of names) if (name && !changes.dates.has(name)) changes.dates.set(name, date);
+      }
+    } catch {
+      // No repository: no dates.
+    }
   }
+  if (changes.dirty.has(`docs/${file}`)) return new Date().toLocaleDateString("sv-SE");
+  return changes.dates.get(`docs/${file}`);
 }
 
 /** Title and body; a second heading that repeats the title goes too. `dropped` gets the anchor the title had. */

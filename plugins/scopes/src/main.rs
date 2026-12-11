@@ -27,25 +27,29 @@ const SWEEP: Duration = Duration::from_secs(60);
 /// The slice a scope goes in when its agent's own cannot be read.
 const SLICE: &str = "app.slice";
 
-/// `[plugins.scopes]`: each agent scope's limits.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+/// Each agent in a systemd user scope of its own, with CPU, IO, task, and memory limits.
+#[derive(Clone, Debug, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
     /// Read by the worker, which only supervises an enabled plugin.
     #[serde(rename = "enabled")]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
-    /// systemd's `CPUWeight` (1–10000; the desktop's apps have 100).
+    /// An agent's share of CPU time, systemd's `CPUWeight`: 1 to 10000; the
+    /// desktop's apps have 100.
     cpu_weight: u64,
-    /// systemd's `IOWeight` (1–10000).
+    /// An agent's share of disk IO, systemd's `IOWeight`: 1 to 10000.
     io_weight: u64,
-    /// The most processes and threads at once.
+    /// The most processes and threads an agent runs at once, at least 16.
     tasks_max: u64,
     /// Above this the kernel reclaims the agent's memory hard: bytes with K,
     /// M, G or T, a percentage of the host's memory, or "infinity".
     memory_high: String,
-    /// The kernel kills inside the scope past this.
+    /// Past this the kernel kills processes in the agent's scope: bytes with K,
+    /// M, G or T, a percentage of the host's memory, or "infinity".
     memory_max: String,
 }
 
@@ -462,6 +466,14 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "scopes",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     #[test]
     fn an_agent_whose_scope_is_loaded_already_is_not_said_outside_one() {

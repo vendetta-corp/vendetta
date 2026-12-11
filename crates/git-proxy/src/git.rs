@@ -57,21 +57,22 @@ pub struct Settings {
     pub hosts: BTreeMap<String, HostSettings>,
 }
 
-/// `[plugins.git-proxy.hosts."HOST"]`.
-#[derive(Deserialize)]
+/// One git host your sandboxes reach with your login, named by its host name.
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostSettings {
     /// The account the token belongs to, sent with it.
     pub username: String,
-    /// Where the token comes from: `{ command = [...] }` or `{ env = "..." }`.
+    /// Where the token comes from: `{ command = [...] }`, `{ env = "..." }`, or
+    /// `{ secret = "pass://Vault/Item" }`.
     pub token: TokenSource,
     /// Whether pushes go through; clone and fetch always do.
     #[serde(default = "yes")]
     pub push: bool,
-    /// Set for the token command, over the plugin's own environment.
+    /// Environment variables set for the token command, over the plugin's own.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
-    /// Tests only: `http://` to a loopback address instead of `https://HOST`.
+    /// For tests only: `http://` to a loopback address instead of `https://HOST`.
     pub upstream: Option<String>,
 }
 

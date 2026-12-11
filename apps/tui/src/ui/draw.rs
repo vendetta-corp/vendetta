@@ -284,6 +284,16 @@ impl App {
                     "release",
                 )
             }
+            Mode::DeleteElsewhere(agents) => (
+                match agents.as_slice() {
+                    [agent] => format!("Delete {}?", crate::dialog::head(&agent.name, 40)),
+                    _ => format!("Delete {} agents?", agents.len()),
+                },
+                agents.clone(),
+                "It runs on another worker, which stops it if idle and deletes its conversation, chats, and topics there and here. Its files stay.".to_owned(),
+                crate::dialog::RED,
+                "delete",
+            ),
             _ => return,
         };
         let manager = match &self.mode {
@@ -1045,7 +1055,9 @@ impl App {
                 let switcher = switcher.clone();
                 self.draw_switcher(frame, &switcher);
             }
-            Mode::Absorb { .. } | Mode::Release(_) => self.draw_team(frame),
+            Mode::Absorb { .. } | Mode::Release(_) | Mode::DeleteElsewhere(_) => {
+                self.draw_team(frame)
+            }
             Mode::ProjectFile(_) => self.draw_project_file(frame),
             Mode::FileInfo(_) => self.draw_file_info(frame),
             _ => {}

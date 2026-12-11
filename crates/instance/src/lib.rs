@@ -270,6 +270,69 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     command
 }
 
+/// `command`, to run in a transient systemd scope of its own under
+/// `vendetta-jobs.slice`, named for `name`, when this process runs under
+/// systemd and `systemd-run --scope` works here: heavy work (image builds,
+/// pulls, git maintenance) is neither charged to nor bounded by the service
+/// that started it, page cache included. The child is the same process, its
+/// pipes and exit status as before; elsewhere `command` is returned as it is.
+pub fn own_unit(command: Command, name: &str) -> Command {
+    if !scopes_work() {
+        return command;
+    }
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let unit: String = format!("vendetta-{name}-{}-{n}", std::process::id())
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    #[allow(clippy::disallowed_methods)]
+    let mut scoped = Command::new("systemd-run");
+    scoped
+        .args(["--user", "--scope", "--quiet", "--collect"])
+        .arg("--slice=vendetta-jobs.slice")
+        .arg(format!("--unit={unit}"))
+        .arg("--")
+        .arg(command.get_program())
+        .args(command.get_args());
+    for (key, value) in command.get_envs() {
+        match value {
+            Some(value) => scoped.env(key, value),
+            None => scoped.env_remove(key),
+        };
+    }
+    if let Some(dir) = command.get_current_dir() {
+        scoped.current_dir(dir);
+    }
+    scoped
+}
+
+/// Whether [`own_unit`] puts a command in a scope of its own: under a
+/// systemd service, where one tried scope worked. Asked once.
+fn scopes_work() -> bool {
+    static WORKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WORKS.get_or_init(|| {
+        std::env::var_os("INVOCATION_ID").is_some() && {
+            #[allow(clippy::disallowed_methods)]
+            let tried = Command::new("systemd-run")
+                .args(["--user", "--scope", "--quiet", "--collect"])
+                .arg("--slice=vendetta-jobs.slice")
+                .arg("true")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            tried.is_ok_and(|status| status.success())
+        }
+    })
+}
+
 /// Gives `command`'s child the calling thread's instance's environment.
 pub fn apply(command: &mut Command) {
     let Some(instance) = current() else {

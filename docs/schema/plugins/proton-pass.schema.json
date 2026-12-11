@@ -1,0 +1,29 @@
+{
+  "additionalProperties": false,
+  "description": "Your Proton Pass vaults as secrets, through `pass-cli` with a token of its own.",
+  "properties": {
+    "keyring": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {
+        "application": "vendetta",
+        "credential": "proton-pass"
+      },
+      "description": "The attributes the plugin's Proton Pass token is stored under in the\nGNOME keyring, as `secret-tool store` took them: one to eight.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "pass_cli": {
+      "default": null,
+      "description": "The `pass-cli` program: an absolute path, `~/` for your home, or a name on\n`PATH`. Unset, `pass-cli` on `PATH`, else `~/.local/bin/pass-cli`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "type": "object"
+}

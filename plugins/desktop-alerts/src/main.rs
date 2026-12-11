@@ -35,14 +35,16 @@ const NOTIFIER: &str = "notify-send";
 #[cfg(target_os = "macos")]
 const NOTIFIER: &str = "osascript";
 
-/// `[plugins.desktop-alerts]`: nothing of its own yet.
-#[derive(Deserialize)]
+/// Alerts as desktop notifications when an agent finishes, asks a question, or waits for an approval.
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Settings {
     /// Read by the worker, which only supervises an enabled plugin.
     #[serde(rename = "enabled", default)]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command", default)]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
 }
 
@@ -292,6 +294,14 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "desktop-alerts",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     fn push(expires_ms: i64) -> Push {
         Push {

@@ -1,0 +1,245 @@
+{
+  "additionalProperties": false,
+  "description": "A column of cards over every window: your agents, alerts, tasks, a running\ndictation, and sections of your own.",
+  "properties": {
+    "collapse": {
+      "default": "manual",
+      "description": "Whether cards open only while hovered, unless kept open.",
+      "oneOf": [
+        {
+          "const": "manual",
+          "description": "A card shows its rows until its button minimizes it.",
+          "type": "string"
+        },
+        {
+          "const": "hover",
+          "description": "Cards show only their headers, a card's rows while the pointer is over it.",
+          "type": "string"
+        }
+      ]
+    },
+    "font_size": {
+      "default": 15.0,
+      "description": "The rows' text size in pixels, 6 to 36; titles and notes follow it.",
+      "format": "double",
+      "type": "number"
+    },
+    "layer": {
+      "default": "top",
+      "description": "Where the cards sit among windows: `top` stays under fullscreen windows,\n`overlay` above everything.",
+      "oneOf": [
+        {
+          "const": "top",
+          "description": "Under fullscreen windows.",
+          "type": "string"
+        },
+        {
+          "const": "overlay",
+          "description": "Above everything.",
+          "type": "string"
+        }
+      ]
+    },
+    "monitor": {
+      "default": null,
+      "description": "A connector name such as \"DP-2\"; the focused monitor otherwise.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "opacity": {
+      "default": 0.75,
+      "description": "How opaque the cards' background is, from 0 to 1; text stays solid.",
+      "format": "double",
+      "type": "number"
+    },
+    "platform": {
+      "default": "auto",
+      "description": "Which desktop's HUD runs: `hyprland` or `macos`; `auto` picks the one it finds.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "The desktop it finds.",
+          "type": "string"
+        },
+        {
+          "const": "hyprland",
+          "description": "Hyprland's.",
+          "type": "string"
+        },
+        {
+          "const": "macos",
+          "description": "The macOS app's.",
+          "type": "string"
+        }
+      ]
+    },
+    "sections": {
+      "default": [
+        {
+          "type": "agents"
+        },
+        {
+          "type": "notifications"
+        }
+      ],
+      "description": "The cards, top to bottom, up to 20; a running dictation's card goes first\nunless a `dictation` entry places it.",
+      "items": {
+        "description": "One card: `type` picks it, the other keys are its own.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Your agents, running first, then the most recent.",
+            "properties": {
+              "max": {
+                "default": 8,
+                "description": "The most rows it shows, 1 to 50.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": {
+                "const": "agents",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The Personal Hub's tasks; needs a plugin serving tasks, such as `personal-hub`.",
+            "properties": {
+              "max": {
+                "default": 10,
+                "description": "The most rows it shows, 1 to 50.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": {
+                "const": "todo",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A program of your own that prints its section as JSON lines.",
+            "properties": {
+              "command": {
+                "description": "The program and its arguments, never a shell line.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "interval_seconds": {
+                "default": 30,
+                "description": "How long after the program exits it runs again, in seconds, 1 to 86400.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "name": {
+                "description": "Names the card, for `toggle` and the program's `VENDETTA_HUD_SECTION`:\nlowercase letters, digits, and hyphens.",
+                "type": "string"
+              },
+              "type": {
+                "const": "command",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "name",
+              "command"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Where a running dictation's card goes; on top when not listed.",
+            "properties": {
+              "type": {
+                "const": "dictation",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The worker's alerts, each shown for `seconds`, with their history.",
+            "properties": {
+              "font_size": {
+                "default": null,
+                "description": "The card's own text size, 6 to 36, instead of the HUD's.",
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "lines": {
+                "default": 6,
+                "description": "How many lines of what an agent said each shows, 1 to 50.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "max": {
+                "default": 50,
+                "description": "How many alerts the history keeps, 1 to 100.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "seconds": {
+                "default": 10,
+                "description": "How long each alert shows while the card is folded, in seconds, 1 to 3600.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": {
+                "const": "notifications",
+                "type": "string"
+              },
+              "visible": {
+                "default": 8,
+                "description": "History rows shown before the rest scroll, 1 to 50.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "type": "array"
+    },
+    "width_px": {
+      "default": 380,
+      "description": "The column's width in pixels, 200 to 1200.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "type": "object"
+}

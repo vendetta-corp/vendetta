@@ -122,6 +122,8 @@ mod secrets;
 mod session_wizard;
 #[path = "shared.rs"]
 mod shared;
+#[path = "staging.rs"]
+mod staging;
 #[path = "status.rs"]
 pub mod status;
 #[path = "targets.rs"]
@@ -1596,6 +1598,9 @@ pub struct Router {
     /// Retry buttons on voice failures, in memory only, newest last.
     voice_retries: Vec<VoiceRetry>,
     local_deletions: HashSet<String>,
+    /// The service its plugin declares `bound_topics` under
+    /// (`service::name`): only deletions of chats that service named are its.
+    service: String,
     sessions: vendetta_protocol::SessionSettings,
     /// The harness new sessions start with, when the worker names one.
     default_provider: Option<ProviderId>,
@@ -1716,6 +1721,7 @@ impl Router {
         }
         let mut transport = transport;
         transport.offer_transcription(transcriber.is_some());
+        let service = transport.platform().to_owned();
         Ok(Self {
             store,
             state,
@@ -1769,6 +1775,7 @@ impl Router {
             delete_confirmations: HashMap::new(),
             voice_retries: Vec::new(),
             local_deletions: HashSet::new(),
+            service,
             sessions: vendetta_protocol::SessionSettings::default(),
             default_provider: None,
             launch_providers: Vec::new(),
@@ -1848,6 +1855,12 @@ impl Router {
 
     pub(crate) fn configure_progress(&mut self, content: vendetta_protocol::ProgressContent) {
         self.progress_content = content;
+    }
+
+    /// The service its plugin declares `bound_topics` under, when not its
+    /// platform's: the coordinator's own plugin's (`service::name`).
+    pub fn configure_service(&mut self, service: String) {
+        self.service = service;
     }
 
     /// Whether secret requests' approval cards show here.
@@ -3484,18 +3497,26 @@ impl Router {
     }
 }
 
-fn reply_images(message: &Message, agent: &Agent, local_root: Option<&Path>) -> Result<Vec<Image>> {
+/// A reply's images; `remote` when this router's disk is not its agent's
+/// worker's, whose worker loaded them (`load_images`).
+fn reply_images(
+    message: &Message,
+    agent: &Agent,
+    remote: bool,
+    local_root: Option<&Path>,
+) -> Result<Vec<Image>> {
     ensure!(message.images.len() <= 10, "Too many native images");
-    // A sandbox loads its agent's images itself: the image files, artifact
-    // root, and working directory of its response name nothing here, and are
-    // never opened, whatever it sends.
+    // A sandbox, or another machine's worker, loads its agent's images
+    // itself: the image files, artifact root, and working directory of its
+    // response name nothing here, and are never opened, whatever it sends.
+    let elsewhere = agent.sandbox.is_some() || remote;
     ensure!(
-        agent.sandbox.is_none() || message.image_refs.is_empty(),
-        "A sandbox reply named image files"
+        !elsewhere || message.image_refs.is_empty(),
+        "A reply from another machine named image files"
     );
     ensure!(
         message.images_error.is_none(),
-        "The sandbox could not load the reply's images"
+        "The agent's worker could not load the reply's images"
     );
     let cwd = &agent.cwd;
     let mut images = Vec::new();
@@ -3511,7 +3532,7 @@ fn reply_images(message: &Message, agent: &Agent, local_root: Option<&Path>) -> 
         );
         images.push(decoded);
     }
-    if agent.sandbox.is_some() {
+    if elsewhere {
         return Ok(images);
     }
     let linked = super::replies::load(&message.image_refs, cwd, local_root)?;

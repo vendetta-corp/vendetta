@@ -55,7 +55,7 @@ If the server's voice fails or a reply is over its limit, the device's voice rea
 
 ### A rewrite for listening
 
-The admin can have a small model rewrite each reply for the ear before it is read. Nothing in the apps turns it on or off. When the rewrite fails before anything was heard, the reply's own prose is read. [Reading aloud](/using/voice/#reading-aloud) has the setting, `[plugins.messaging.narration.rewrite]`.
+The admin can have a small model rewrite each reply for the ear before it is read. Nothing in the apps turns it on or off. When the rewrite fails before anything was heard, the reply's own prose is read. [Reading aloud](/using/voice/#reading-aloud) has the setting, `[plugins.app.narration.rewrite]`.
 
 ## Voice mode
 

@@ -46,31 +46,38 @@ const DETAIL_FRESH_MS: u64 = 2 * 60 * 1000;
 /// After a failed read, this long.
 const DETAIL_RETRY_MS: u64 = 15 * 1000;
 
-/// `[plugins.forges]`.
-#[derive(Default, Deserialize)]
+/// Issues and pull requests from GitHub, GitLab, and Forgejo for your projects' repositories.
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
     #[serde(rename = "enabled")]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
     /// Sample items on a made-up host, for trying the page and for tests.
     fake: bool,
+    /// The forges to read, one table each.
     hosts: Vec<HostSettings>,
 }
 
-/// `[[plugins.forges.hosts]]`.
-#[derive(Deserialize)]
+/// One forge host to read issues and pull requests from.
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct HostSettings {
+    /// Which forge the host runs: `github`, `gitlab`, or `forgejo`.
     kind: ForgeKind,
-    /// Default: `github.com` for GitHub; required for the others.
+    /// The forge's host name: `github.com` for GitHub and `gitlab.com` for GitLab
+    /// when unset; a Forgejo host must name it.
     host: Option<String>,
-    /// The API's base, when not the kind's default for the host.
+    /// The API's base URL, when not the forge's usual one for the host.
     api: Option<String>,
-    /// Default for GitHub: the `github` plugin's connection.
+    /// The token to read the forge with; for GitHub, your GitHub connection when unset.
+    /// Required for GitLab and Forgejo.
+    #[schemars(with = "Option<vendetta_credentials::TokenSource>")]
     token: Option<HostToken>,
-    /// Repos (`OWNER/REPO`) to list besides the projects' remotes.
+    /// Repositories, as `OWNER/REPO`, to list besides those your projects' remotes name.
     #[serde(default)]
     repos: Vec<String>,
 }
@@ -735,4 +742,17 @@ fn run() -> Result<()> {
     }
     save(&state, &cache_path);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "forges",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 }

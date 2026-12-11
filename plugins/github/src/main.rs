@@ -46,21 +46,27 @@ const GIT_LIMITS: Limits = Limits {
     in_all: 64,
 };
 
-/// `[plugins.github]`.
-#[derive(Default, Deserialize)]
+/// Your own GitHub account: your repositories for new projects, and GitHub git for you and your sandboxes from your token.
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
     #[serde(rename = "enabled")]
+    #[schemars(skip)]
     _enabled: Option<bool>,
     #[serde(rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
-    /// The OAuth App's client ID (public; device flow needs no secret).
+    /// The client ID of the GitHub OAuth App you sign in through; it is public, as
+    /// device sign-in needs no secret. GitHub cannot be connected while it is unset.
     client_id: Option<String>,
-    /// `github.com`, or a GitHub Enterprise Server's host name.
+    /// The GitHub to connect: `github.com`, or a GitHub Enterprise Server's host name.
+    #[schemars(extend("default" = "github.com"))]
     host: Option<String>,
-    /// Tests only: stand-ins for github.com, its API, and its git, on loopback.
+    /// For tests only: a stand-in for the GitHub website, on loopback.
     web: Option<String>,
+    /// For tests only: a stand-in for the GitHub API, on loopback.
     api: Option<String>,
+    /// For tests only: a stand-in for GitHub's git server, on loopback.
     git: Option<String>,
 }
 
@@ -751,6 +757,14 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "github",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     fn shared(api: bool) -> Shared {
         Shared {

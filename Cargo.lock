@@ -4172,6 +4172,7 @@ dependencies = [
  "png",
  "pulldown-cmark",
  "ring",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
@@ -4208,6 +4209,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
@@ -4256,6 +4258,7 @@ dependencies = [
  "parking_lot",
  "png",
  "pulldown-cmark",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
@@ -4277,6 +4280,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -4332,6 +4336,7 @@ name = "vendetta-dashboard"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "schemars",
  "serde",
  "serde_json",
  "vendetta-app-wire",
@@ -4346,6 +4351,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "vendetta-protocol",
@@ -4360,6 +4366,7 @@ dependencies = [
  "chrono",
  "cpal",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -4374,10 +4381,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
  "vendetta-dictation",
+ "vendetta-protocol",
 ]
 
 [[package]]
@@ -4387,6 +4396,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -4404,10 +4414,12 @@ dependencies = [
  "anyhow",
  "clap",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
+ "vendetta-instance",
  "vendetta-protocol",
  "vendetta-ui-common",
 ]
@@ -4421,6 +4433,7 @@ dependencies = [
  "parking_lot",
  "png",
  "pulldown-cmark",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -4438,6 +4451,7 @@ dependencies = [
 name = "vendetta-forge"
 version = "0.1.0"
 dependencies = [
+ "schemars",
  "serde",
  "serde_json",
  "vendetta-instance",
@@ -4450,6 +4464,7 @@ dependencies = [
  "anyhow",
  "libc",
  "percent-encoding",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -4469,6 +4484,7 @@ dependencies = [
  "httparse",
  "libc",
  "rustls",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -4486,6 +4502,7 @@ dependencies = [
  "anyhow",
  "clap",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -4501,6 +4518,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "ureq",
@@ -4533,9 +4551,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "schemars",
  "serde_json",
  "tempfile",
  "vendetta-harness",
+ "vendetta-instance",
  "vendetta-protocol",
 ]
 
@@ -4548,6 +4568,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
@@ -4562,6 +4583,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "schemars",
  "serde_json",
  "tempfile",
  "vendetta-harness",
@@ -4576,6 +4598,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "libc",
+ "schemars",
  "serde_json",
  "sha2",
  "tempfile",
@@ -4589,6 +4612,7 @@ name = "vendetta-harness-opencode"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "schemars",
  "tempfile",
  "vendetta-harness",
  "vendetta-protocol",
@@ -4612,6 +4636,7 @@ dependencies = [
  "gtk4",
  "libc",
  "pulldown-cmark",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -4630,6 +4655,7 @@ dependencies = [
  "clap",
  "crossterm",
  "ratatui",
+ "schemars",
  "serde",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
@@ -4718,6 +4744,7 @@ name = "vendetta-ntfy"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "schemars",
  "serde",
  "serde_json",
  "ureq",
@@ -4774,6 +4801,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
@@ -4802,6 +4830,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -4862,6 +4891,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
@@ -4961,6 +4991,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "vendetta-app-wire",
@@ -5006,6 +5037,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "vendetta-protocol",
@@ -5052,6 +5084,7 @@ name = "vendetta-shortcuts"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -5066,6 +5099,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "schemars",
  "serde",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
@@ -5081,6 +5115,7 @@ name = "vendetta-tailscale"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "schemars",
  "serde",
  "serde_json",
  "vendetta-protocol",
@@ -5098,6 +5133,7 @@ dependencies = [
  "parking_lot",
  "png",
  "pulldown-cmark",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -5116,6 +5152,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -5129,6 +5166,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -5145,6 +5183,7 @@ dependencies = [
  "anyhow",
  "clap",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
@@ -5177,6 +5216,7 @@ dependencies = [
  "clap",
  "libc",
  "regex",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
@@ -5196,6 +5236,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -5284,6 +5325,7 @@ name = "vendetta-voice"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",
@@ -5300,6 +5342,7 @@ name = "vendetta-voice-brain"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "schemars",
  "serde",
  "serde_json",
  "vendetta-kit",
@@ -5314,6 +5357,7 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "ring",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
@@ -5333,6 +5377,7 @@ dependencies = [
  "clap",
  "httparse",
  "ring",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",

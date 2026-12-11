@@ -1,0 +1,38 @@
+{
+  "additionalProperties": false,
+  "description": "Each agent in a systemd user scope of its own, with CPU, IO, task, and memory limits.",
+  "properties": {
+    "cpu_weight": {
+      "default": 50,
+      "description": "An agent's share of CPU time, systemd's `CPUWeight`: 1 to 10000; the\ndesktop's apps have 100.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "io_weight": {
+      "default": 50,
+      "description": "An agent's share of disk IO, systemd's `IOWeight`: 1 to 10000.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "memory_high": {
+      "default": "20%",
+      "description": "Above this the kernel reclaims the agent's memory hard: bytes with K,\nM, G or T, a percentage of the host's memory, or \"infinity\".",
+      "type": "string"
+    },
+    "memory_max": {
+      "default": "30%",
+      "description": "Past this the kernel kills processes in the agent's scope: bytes with K,\nM, G or T, a percentage of the host's memory, or \"infinity\".",
+      "type": "string"
+    },
+    "tasks_max": {
+      "default": 4096,
+      "description": "The most processes and threads an agent runs at once, at least 16.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "type": "object"
+}

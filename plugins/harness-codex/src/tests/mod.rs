@@ -183,3 +183,11 @@ fn a_hook_run_under_the_configured_program_or_plain_codex_is_codexs_agent() {
     detect::write_programs(&state, &BTreeMap::new()).unwrap();
     assert!(detect::own(&Codex).is_none());
 }
+
+#[test]
+fn settings_schema_is_current() {
+    vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+        "harness-codex",
+        env!("CARGO_MANIFEST_DIR"),
+    );
+}

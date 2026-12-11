@@ -89,6 +89,15 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
   worker sends them whole on its link (`reads`), the coordinator merges them
   (`plugins.rs` `take_reads`, `app-fleet-reads.json`), and its app reads its chats up to
   them (`State::take_fleet_reads`). The format is `vendetta_protocol::app_reads`.
+- Its chats in a Delete: its router's service declares `bound_topics` alone, as
+  `coordinator-app` (`chat_router::service::name`), which the relay worker registers
+  while refusing any other service of a relayed plugin (`server.rs` `set_services`). A
+  deletion planned there (its own agent's, or another worker's after that worker deleted
+  it) names its chat in the relay worker's journal, tagged with that service, and only
+  its router acts on it (`reset.rs`). A worker that deletes conversations of its own
+  (`deletion::carry_out`, any path) tells the coordinator (`fleet::tell_deleted`,
+  `fleet_chats_deleted`), which has the relay worker delete its plugins' chats of them
+  (`delete_bound_chats`), unless the relay worker deleted them itself.
 - A worker's newer link closes its older one at once (`Router::add`), and a channel
   number used again belongs to the newest stream alone (`Link::open_stream`).
 
@@ -122,4 +131,5 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
 Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 `python3 tests/coordinator_apps.py` (the coordinator's own app, a device, and a stand-in push service).
+In process: `fleet_tests::app_delete`, a stand-in relayed app's chats deleted with B's agent and A's own, and with one B deletes itself.
 `python3 tests/coordinator_webhooks.py` (the coordinator's webhooks running a schedule on its worker, and a worker's own).

@@ -462,5 +462,10 @@ pub fn models(text: &str) -> Vec<vendetta_harness::wire::OfferedModel> {
         .collect()
 }
 
+/// Antigravity CLI's agents and their state, from its plugin's hooks.
+#[derive(Default, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct Settings {}
+
 #[cfg(test)]
 mod tests;

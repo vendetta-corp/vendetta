@@ -7,15 +7,17 @@ use serde::Deserialize;
 pub const DEFAULT_SIGNATURE_HEADER: &str = "X-Vendetta-Signature-256";
 const GITHUB_HEADER: &str = "X-Hub-Signature-256";
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+/// How a request proves it knows a hook's secret.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
-    /// `Authorization: Bearer SECRET`.
+    /// The secret itself, as `Authorization: Bearer SECRET`.
     #[default]
     Bearer,
-    /// GitHub's `X-Hub-Signature-256: sha256=HEX`.
+    /// GitHub's signature of the body, `X-Hub-Signature-256: sha256=HEX`.
     Github,
-    /// `sha256=HEX`, or the bare hex, in `signature_header`.
+    /// A signature of the body with the secret, `sha256=HEX` or the bare hex, in
+    /// `signature_header`.
     Hmac,
 }
 

@@ -48,16 +48,24 @@ struct Plugins {
     _others: toml::Table,
 }
 
-#[derive(Deserialize)]
+/// Your Personal Hub tasks in the chooser, apps, and HUD, and its reminders and
+/// captures as the Master's schedules.
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
+    /// The `personal-hub` program: a name on `PATH` or an absolute path.
     executable: PathBuf,
+    /// Your Personal Hub vault's folder, an absolute path. Required.
+    #[schemars(extend("default" = null))]
     vault: PathBuf,
+    /// How often the vault is checked for changes, in seconds, 1 to 3600.
     poll_seconds: u64,
     // The worker's own keys for every plugin.
     #[serde(rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
     #[serde(rename = "enabled")]
+    #[schemars(skip)]
     _enabled: Option<bool>,
 }
 
@@ -548,6 +556,14 @@ fn answer(service: &Client, plugin: &Plugin, call: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "personal-hub",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     #[test]
     fn settings_need_a_vault_and_the_master() {

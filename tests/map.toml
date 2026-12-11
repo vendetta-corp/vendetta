@@ -1874,12 +1874,12 @@ note = "Fails when a generated reference or a skill's generated block is stale, 
 [[test]]
 run = "cargo test --locked -p vendetta --bin vendetta config_keys::"
 within = "tests/rust-tests"
-paths = ["crates/base/src/config.rs", "crates/base/src/settings/**", "src/config_keys.rs", "src/**/*.rs", "crates/{base,agents,people,projects,coordinator}/src/**/*.rs", "crates/protocol/src/**/*.rs", "crates/plugins/src/**/*.rs", "crates/provision/src/vm_settings.rs", "docs/schema/config.schema.json", "docs/schema/coordinator.schema.json", "docs/*.md", "config.example.toml", "website/docs/src/content/docs/**"]
+paths = ["crates/base/src/config.rs", "crates/base/src/settings/**", "src/config_keys.rs", "src/**/*.rs", "crates/{base,agents,people,projects,coordinator}/src/**/*.rs", "crates/protocol/src/**/*.rs", "crates/plugins/src/**/*.rs", "crates/provision/src/vm_settings.rs", "docs/schema/config.schema.json", "docs/schema/coordinator.schema.json", "docs/schema/plugins/*.schema.json", "docs/*.md", "config.example.toml", "website/docs/src/content/docs/**"]
 note = "Fails when docs/schema/{config,coordinator}.schema.json differ from the config types, or a config example in docs/, the docs site, or config.example.toml is not read as the worker or coordinator reads it: python3 tests/config_docs.py --write, then fix the example."
 
 [[test]]
 run = "python3 tests/config_docs.py"
-paths = ["tests/config_docs.py", "docs/*.md", "docs/schema/config.schema.json", "docs/schema/coordinator.schema.json", "config.example.toml", "website/docs/src/content/docs/**", "website/docs/scripts/sync.ts", ".githooks/pre-commit"]
+paths = ["tests/config_docs.py", "docs/*.md", "docs/schema/config.schema.json", "docs/schema/coordinator.schema.json", "docs/schema/plugins/*.schema.json", "config.example.toml", "website/docs/src/content/docs/**", "website/docs/scripts/sync.ts", ".githooks/pre-commit"]
 note = "Fails when the configuration pages differ from the config schemas, or a page or config.example.toml names a key, default, or example the config types do not take: python3 tests/config_docs.py --write, then fix what it lists."
 
 [[test]]

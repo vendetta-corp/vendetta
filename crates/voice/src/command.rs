@@ -22,11 +22,13 @@ pub const OUTPUT: &str = "{output}";
 const STOP_INTERVAL: Duration = Duration::from_millis(10);
 
 /// `provider = "command"`.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CommandSettings {
-    /// Literal argv; no shell.
+    /// The program and its arguments, never a shell line: it reads a piece of text
+    /// on stdin and writes MP3 to stdout, or to the file an `{output}` argument names.
     pub command: Vec<String>,
+    /// How long each piece may take, in seconds, 5 to 300.
     #[serde(default = "crate::default_timeout")]
     pub timeout_seconds: u64,
 }

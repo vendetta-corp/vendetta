@@ -35,16 +35,20 @@ struct Cli {
     config: Option<PathBuf>,
 }
 
-/// `[plugins.terminal-kitty]`.
-#[derive(Deserialize)]
+/// Kitty as a terminal: its windows and tabs, the chooser over them, tab titles,
+/// and shortcuts.
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
     /// Read by the worker, which only supervises an enabled plugin.
     #[serde(rename = "enabled")]
+    #[schemars(skip)]
     _enabled: bool,
     #[serde(rename = "command")]
+    #[schemars(skip)]
     _command: Option<Vec<String>>,
-    /// Kitty sockets to use, each `unix:/path`. Empty finds running Kitties.
+    /// Kitty sockets to use, each `unix:/path`. Empty finds running Kitties on
+    /// Linux; macOS needs them named.
     sockets: Vec<String>,
     /// How the chooser opens over a Kitty window.
     popup: kitty::Popup,
@@ -177,6 +181,14 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_schema_is_current() {
+        vendetta_protocol::plugin_settings::check_settings_schema::<Settings>(
+            "terminal-kitty",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+    }
 
     pub(crate) fn parse(text: &str) -> Result<Settings, toml::de::Error> {
         Ok(
