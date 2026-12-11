@@ -155,7 +155,7 @@ def later_passes(path, shown, backoff=0):
     shows. With `backoff`, both passes begin that long after now: past a test worker's
     restart pacing and the pass it waits for."""
     if backoff:
-        time.sleep(backoff)
+        time.sleep(backoff)  # sleep-ok: past a test worker's restart pacing
     text, before = path.read_text(), shown()
     path.write_text(text + '\n# a later pass\n')
     wait_for(lambda: shown() != before, 'The reconciler did not read the file again')
@@ -383,7 +383,7 @@ def run(temp, env, shop, sessions, socket, config, log):
     quit = json.loads(wait_for(lambda: (temp / 'quit.json').exists() and (temp / 'quit.json').read_text(),
                                'The bystander did not try to quit the declared agent'))
     assert quit['result']['rejected'] is True and 'declared' in quit['result']['reason'], quit
-    time.sleep(1)
+    time.sleep(1)  # sleep-ok: a window in which the declared agent must not quit
     assert '/exit' not in typed(lead['session_id']) and declared('lead')['pid'] == lead['pid']
     print('PASS an agent cannot quit a declared agent')
 
@@ -393,7 +393,7 @@ def run(temp, env, shop, sessions, socket, config, log):
         'cwd': folder, 'tmux_session': 'shop', 'prompt': '/exit'})
     assert quitter, quitter
     owner.call('run_schedule', {'id': 'quitter'}, timeout=90)
-    time.sleep(2)
+    time.sleep(2)  # sleep-ok: a window in which the schedule must not quit the declared agent
     assert declared('lead')['pid'] == lead['pid'] and '/exit' not in typed(lead['session_id']), 'A schedule quit it'
     owner.call('delete_schedule', {'id': 'quitter'})
     print('PASS a schedule cannot quit a declared agent')
@@ -493,7 +493,7 @@ brief = "NEWBIE BRIEF"
     started = wait_for(lambda: next((s for s in starts() if s['pid'] == resumed['pid']), None),
                        'The resumed agent recorded no start')
     assert '--resume' in started['args'], started
-    time.sleep(1)
+    time.sleep(1)  # sleep-ok: a window in which the brief must not go again
     assert typed(helper['session_id']).count('HELPER BRIEF') == 1, 'A resume sent the brief again'
     print('PASS a killed declared agent is resumed in its own conversation')
 
@@ -581,7 +581,7 @@ brief = "NEWBIE BRIEF"
     resume = json.loads(wait_for(lambda: (temp / 'resume.json').exists() and (temp / 'resume.json').read_text(),
                                  'The bystander did not try to resume the declared agent'))
     assert 'declared' in (resume.get('error') or ''), resume
-    time.sleep(2)
+    time.sleep(2)  # sleep-ok: a window in which the paused agent must not resume
     assert declared('helper') is None, 'An agent resumed a paused declared agent'
     print('PASS an agent cannot resume a paused declared agent')
     owner.call('resume_agent', {'id': entry['id']}, timeout=90)
@@ -708,7 +708,7 @@ brief = "NEWBIE BRIEF"
         (shop / 'vendetta.toml').write_text(valid + '\n[agents.uncommitted]\nprovider = "omp"\n')
         owned_worker.git(shop, 'switch', '-q', '-c', 'feature')
         owned_worker.git(shop, 'commit', '-q', '-am', 'on a branch')
-        time.sleep(2)
+        time.sleep(2)  # sleep-ok: reconciler passes in which the branch's file must not be taken
         assert ours()['hash'] == shown and 'uncommitted' not in {a['id'] for a in ours()['agents']}, ours()
         owned_worker.git(shop, 'switch', '-q', 'main')
         print('PASS the file is read from its default branch: uncommitted edits and other branches change nothing')

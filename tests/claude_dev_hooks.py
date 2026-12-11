@@ -141,19 +141,19 @@ def main():
             thread.start()
             wait(lambda: 'SYNTHETIC SECOND ANSWER' in screen(), lambda: f'The turn was not sent back:\n{screen()}', timeout=60)
             wait(lambda: states and states[-1] == 'idle', lambda: f'The turn did not end: {states[-20:]}', timeout=20)
-            time.sleep(1.5)
+            told = SEEN.get('sent_back', '')
+            assert 'mine.txt' in told and 'theirs.txt' not in told, told
+            wait(lambda: control.call('read_agent_messages', {'id': agent['id'], 'cursor': cursor})['messages'],
+                 'No reply was read', timeout=20)
+            # One window for both: no second turn ends, no other reply is read.
+            time.sleep(3)  # sleep-ok: a window in which nothing more may happen
             done.set()
             thread.join()
             watcher.close()
-            told = SEEN.get('sent_back', '')
-            assert 'mine.txt' in told and 'theirs.txt' not in told, told
             started = next(i for i, s in enumerate(states) if s == 'running')
             ends = sum(1 for before, after in zip(states[started:], states[started + 1:])
                        if before != 'idle' and after == 'idle')
             assert ends == 1, f'One sent-back turn ended {ends} times: {states}'
-            replies = wait(lambda: control.call('read_agent_messages', {'id': agent['id'], 'cursor': cursor})['messages'],
-                           'No reply was read', timeout=20)
-            time.sleep(6)
             replies = control.call('read_agent_messages', {'id': agent['id'], 'cursor': cursor})['messages']
             texts = [m['text'] for m in replies if m['text'] != 'SYNTHETIC BUILD ANSWER']
             assert texts == ['SYNTHETIC SECOND ANSWER, left for review'], replies

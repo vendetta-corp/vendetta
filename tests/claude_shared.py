@@ -306,8 +306,10 @@ def main():
             """Types `text` in the owned pane, as Claude lists skills only for a
             typed prompt; the turn's request that has `want`, or none."""
             seen = len(requests)
+            shown = lambda: tmux_of('shop', 'capture-pane', '-p', '-t', name).count(text)
+            before = shown()
             tmux_of('shop', 'send-keys', '-t', name, '-l', text)
-            time.sleep(.5)
+            wait(lambda: shown() > before, f'{name} never showed {text!r} typed')
             sent_ms = time.time() * 1000
             tmux_of('shop', 'send-keys', '-t', name, 'Enter')
             wait(lambda: any(text in text_of(r) for r in requests[seen:]),
@@ -402,7 +404,7 @@ def main():
                      f'{tmux_of("shop", "capture-pane", "-p", "-t", "two")}')
         notes_before = len(inner.call('agent_notes')['notes'])
         # A process's start reads to the second (the boot time's), so the server comes clearly later.
-        time.sleep(2)
+        time.sleep(2)  # sleep-ok: a later start second
         state_json = shop / 'shared/state.json'
         mcp_before = json.loads(state_json.read_text())['mcp']
         georgi.call('sharing_set', {'to': 'person:ana', 'what': 'mcp:stand', 'on': True}, timeout=90)
@@ -446,7 +448,7 @@ def main():
         again = reload(inner)
         assert [s['state'] for s in again['sessions']] == ['restart'], again
         # Three of the reloader's passes.
-        time.sleep(3 * TICK + 1)
+        time.sleep(3 * TICK + 1)  # sleep-ok: passes in which nobody may be told again
         told = [n for n in inner.call('agent_notes')['notes'][notes_before:] if n['text'] == restart]
         assert [n['conversation_key'] for n in told] == [three_key], told
         print('PASS a session with no Mod is told once to restart for the new tools, never again, '

@@ -168,7 +168,7 @@ def main():
                 extension.write_text(extension.read_text() + '\nimport { appendFileSync as noteLoad } from "node:fs";\n'
                                      f'noteLoad({json.dumps(str(loads))}, "load\\n");\n')
                 # Mid-turn, past the idle wait and many checks: never restarted.
-                time.sleep((IDLE_MS + 4 * CHECK_MS) / 1000)
+                time.sleep((IDLE_MS + 4 * CHECK_MS) / 1000)  # sleep-ok: past the idle wait and several checks, in which omp must not restart
                 assert not loads.exists(), 'omp was restarted mid-turn'
                 assert (agent() or {}).get('pid') == found['pid'], agent()
                 release.set()
@@ -181,7 +181,7 @@ def main():
                 wait(lambda: any(last.rstrip().endswith(PROMPT + ' again') for last in prompts) and ready(),
                      lambda: f'The restarted agent did not answer: {agent()}\n{screens()}', timeout=60)
                 # Idle again past the wait: the new extension is the one on disk, so it stays.
-                time.sleep((IDLE_MS + 4 * CHECK_MS) / 1000)
+                time.sleep((IDLE_MS + 4 * CHECK_MS) / 1000)  # sleep-ok: past the idle wait and several checks, in which omp must not restart
                 assert loads.read_text() == 'load\n', loads.read_text()
                 assert (agent() or {}).get('pid') == after['pid'], agent()
             print('PASS a deployed omp extension: idle omp is restarted onto it once, never mid-turn')

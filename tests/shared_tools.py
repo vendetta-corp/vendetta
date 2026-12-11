@@ -240,7 +240,7 @@ def join_coordinator(scratch, env, config, stack, worker):
     # comm is cut at 15 characters.
     wait(lambda: 'vendetta-claude' not in children(worker.pid),
          lambda: f'the worker still runs its own Claude proxy: {children(worker.pid)}')
-    time.sleep(1)
+    time.sleep(1)  # sleep-ok: a window in which the worker must not start its own proxy again
     assert 'vendetta-claude' not in children(worker.pid), children(worker.pid)
     assert 'vendetta-tools' in children(worker.pid), children(worker.pid)
     control.close()

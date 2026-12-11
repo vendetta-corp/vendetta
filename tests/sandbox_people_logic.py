@@ -243,7 +243,7 @@ listen = "{relay_socket}"
                                         if f['folder'] == folder), None)
         found = wait(lambda: file_of(hers), 'her project file', timeout=120)
         assert found['state'] == 'untrusted' and found['project'] == 'demo', found
-        time.sleep(3)
+        time.sleep(3)  # sleep-ok: a window in which the untrusted file must not start an agent
         solo = lambda: next((a for a in hers.call('list_agents')['agents']
                              if (a.get('declared') or {}).get('id') == 'solo'), None)
         assert not solo(), 'her untrusted file started an agent'

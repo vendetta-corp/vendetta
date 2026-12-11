@@ -109,7 +109,7 @@ def hyprland():
 
                 arms = len(desktop.arms)
                 write({**KEYS, 'vendetta:chooser': 'alt+x', 'vendetta:history': 'alt+x'})
-                time.sleep(2)
+                time.sleep(2)  # sleep-ok: a window in which a key set twice must not change the binds
                 assert len(desktop.arms) == arms, 'A key set twice changed the binds'
                 write({**KEYS, 'vendetta:chooser': 'alt+x'})
                 # Applied now, and the restart it asks for over before going on: a call

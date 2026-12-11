@@ -182,7 +182,7 @@ def main():
                 assert isinstance(refused['reason'], str) and refused['reason'], (answers, refused)
             assert 'cannot be used with' in cli('answer', key, question['id'], json.dumps(good),
                                                 '--cancel', code=2)
-            time.sleep(.5)
+            time.sleep(.5)  # sleep-ok: a window in which a refused answer must not reach the model
             assert len(requests) == answered, 'A rejected answer reached the model'
             assert cli('question', key)['question']['id'] == question['id']
             print('PASS stale, partial, unknown-label, and over-selected answers are refused unanswered')
@@ -247,7 +247,7 @@ def main():
             assert cli('answer', key, read['question']['id'], '--cancel') == {'submitted': True}
             wait_for(lambda: agent_in('idle', 'input') and not asking(),
                      'OMP did not close the cancelled question')
-            time.sleep(1)
+            time.sleep(1)  # sleep-ok: a window in which the cancelled turn must not continue
             assert len(requests) == asked, 'A cancelled question continued the turn'
             print('PASS answer --cancel dismisses the question natively and ends the turn')
         finally:

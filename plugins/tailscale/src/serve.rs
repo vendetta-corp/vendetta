@@ -20,7 +20,8 @@ const LIMIT: Duration = Duration::from_secs(20);
 const OUTPUT: u64 = 16 * 1024 * 1024;
 /// A name that answered reads as lost only after this many misses in a row.
 const MISSES: u32 = 3;
-/// Misses closer together than this count as one.
+/// Misses closer together than this count as one;
+/// `VENDETTA_TEST_TAILSCALE_MISS_SPACING_MS` in a test.
 const MISS_SPACING: Duration = Duration::from_secs(5);
 
 /// The target of this computer's coordinator (`[plugins.tailscale] coordinator`).
@@ -471,7 +472,10 @@ impl Server {
                             missed: None,
                         };
                     } else if seen.answering
-                        && seen.missed.is_none_or(|at| at.elapsed() >= MISS_SPACING)
+                        && seen.missed.is_none_or(|at| {
+                            at.elapsed()
+                                >= vendetta_protocol::timer("TAILSCALE_MISS_SPACING", MISS_SPACING)
+                        })
                     {
                         seen.misses += 1;
                         seen.missed = Some(Instant::now());

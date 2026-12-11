@@ -174,11 +174,11 @@ def main():
 
             # A device looking at the chat: nobody is pushed.
             client.send({'type': 'presence', 'foreground': True, 'topic': chat['id']})
-            time.sleep(.3)
+            time.sleep(.3)  # sleep-ok: the presence is in before the reply
             worker.say('Seen live.')
             live = client.until(lambda f: f['type'] == 'message' and f['message']['text'] == 'Seen live.',
                                 'the live reply')['message']
-            time.sleep(1.5)
+            time.sleep(1.5)  # sleep-ok: a window in which no push may go
             assert len(service.requests) == 1, service.requests
             client.send({'type': 'presence', 'foreground': False})
             print('PASS a device looking at the chat gets no push')
@@ -186,7 +186,7 @@ def main():
             # Read: browsers get no silent push (they must show each one); an open page closes the notices.
             client.send({'type': 'read', 'topic': chat['id'], 'upto': live['id']})
             client.until(lambda f: f['type'] == 'read' and f.get('topic') == chat['id'], 'the read event')
-            time.sleep(1.5)
+            time.sleep(1.5)  # sleep-ok: a window in which no push may go
             assert len(service.requests) == 1, service.requests
             print('PASS a read sends browsers no push: they must show every one')
 
@@ -223,7 +223,7 @@ def main():
             worker.say('After unsubscribing.')
             client.until(lambda f: f['type'] == 'message' and f['message']['text'] == 'After unsubscribing.',
                          'the last reply')
-            time.sleep(1.5)
+            time.sleep(1.5)  # sleep-ok: a window in which no push may go
             assert len(service.requests) == 3, service.requests
             print('PASS an unsubscribed browser gets nothing more')
             client.close()

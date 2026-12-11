@@ -431,7 +431,7 @@ for path in {paths!r}:
         def quiet(control):
             """One alert per conversation in the repeat window: waits that out after the newest."""
             newest = max([n['at_ms'] for n in control.call('notifications')['notifications']], default=0)
-            time.sleep(max(0, newest / 1000 + REPEAT + 1 - time.time()))
+            time.sleep(max(0, newest / 1000 + REPEAT + 1 - time.time()))  # sleep-ok: past the alert repeat window
 
         def idle(process_key):
             return any(a['state'] == 'idle' for a in owner.call('list_agents')['agents']
@@ -446,7 +446,7 @@ for path in {paths!r}:
         idle_at = time.time()
         quiet(ana)
         # The turns above ended by now; the sandbox tells the next once its window passed.
-        time.sleep(max(0, idle_at + REPEAT + 1 - time.time()))
+        time.sleep(max(0, idle_at + REPEAT + 1 - time.time()))  # sleep-ok: past the alert repeat window
         before = (len(alerts(ana, 'finished')), len(alerts(owner, 'finished')))
         owner.call('send_message', {'id': own[first]['id'], 'text': 'a slow turn'})
         seen_states = []
@@ -510,7 +510,7 @@ for path in {paths!r}:
         before = (len(of_first()), len(alerts(owner, 'finished')))
         owner.call('send_message', {'id': own[first]['id'], 'text': 'another slow turn'})
         wait(lambda: len(alerts(owner, 'finished')) > before[1], 'georgi\'s own alert', timeout=120)
-        time.sleep(5)
+        time.sleep(5)  # sleep-ok: a window in which the muted agent must not alert her
         assert len(of_first()) == before[0], ('a shared agent ana muted alerted her',
                                              ana.call('notifications')['notifications'][-4:])
         print('PASS ana\'s mute of a shared agent silences her alerts only')

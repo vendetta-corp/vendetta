@@ -891,7 +891,7 @@ def call(rpc, hub, speeches, screen, dry):
         first = wait(lambda: upstream.since(asked, 'audio'), 'no answer to what is it doing', 45)[0][0]
         times.append(first - asked)
         print(f'{first - asked:6.2f} s  doing: {TURNS["doing"]!r}')
-        time.sleep(.6)
+        time.sleep(.6)  # sleep-ok: speaks over the answer while it plays
         assert time.monotonic() < upstream.playing_until, 'the answer ended before the barge-in'
         barged = upstream.say(speeches['barge-in'])
         wait(lambda: upstream.since(asked, 'interruption'), 'speaking over the answer did not interrupt it', 15)

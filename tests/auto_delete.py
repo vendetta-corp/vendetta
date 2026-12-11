@@ -23,7 +23,7 @@ import teams  # noqa: E402
 
 os.environ.pop('VENDETTA_SESSION_PROFILE', None)
 BINARY = build.BIN / 'vendetta'
-FIRST_PASS = 3
+FIRST_PASS = 1
 TUI = BINARY.with_name('vendetta-tui')
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 DAY = 24 * 60 * 60 * 1000
@@ -251,6 +251,7 @@ def main():
                 print('PASS the dry run lists what a pass would delete and why each other conversation stays')
 
                 # Past the worker's first pass, with auto-delete off: nothing goes.
+                # sleep-ok: past the first pass, which must delete nothing
                 time.sleep(max(0, FIRST_PASS + 5 - (time.monotonic() - started)))
                 assert requests() == [], requests()
                 assert all(value in listed() for value in conversation.values())
