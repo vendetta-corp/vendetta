@@ -479,7 +479,9 @@ Only keys the Shared column of [Configuration keys](/running/configuration-keys/
 shared; paths, sockets, devices, and `[coordinator]` stay each worker's. Of a plugin's
 table only `enabled` and `secret_approvals` can be shared, never its program or files. A key that holds a
 credential takes a `pass://` reference, never its value. `vendetta config check` on the
-coordinator refuses any other; a worker ignores one and logs it.
+coordinator refuses any other; a worker ignores one and logs it. A worker also leaves out,
+and logs, a value it can't take, such as a plugin or default harness not installed there;
+the rest applies.
 
 `[[placement]]` in `coordinator.toml` is enforced: a joined worker takes it instead of
 its own.
