@@ -70,7 +70,12 @@ def main():
         time.sleep(.5)
         tmux('send-keys', '-t', 'note', 'Enter')
         wait(lambda: REPLY in screen(), lambda: f'The prompt did not run:\n{screen()}', timeout=60)
-        request = next(item for item in reversed(requests) if PROMPT in json.dumps(item.get('messages')))
+        # The main turn: the one request with tools. Claude also quotes the prompt in
+        # tool-less side requests, such as naming the session.
+        turns = [item for item in requests
+                 if item.get('tools') and PROMPT in json.dumps(item.get('messages'))]
+        assert len(turns) == 1, f'{len(turns)} main turns carry the prompt'
+        request = turns[0]
         system = json.dumps(request.get('system'))
         assert system.count(NOTE) == 1, f'The Mod\'s note is not in the system prompt once: {system[-600:]}'
         listing = [line for line in json.dumps(request['messages']).split('\\n') if line.startswith('- vendetta:')]
