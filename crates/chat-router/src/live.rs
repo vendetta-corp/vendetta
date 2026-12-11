@@ -119,12 +119,16 @@ impl Reading {
             .max()
     }
 
-    /// Whether `other` reads the same account: the same vendor, and a window
-    /// of all use that resets at the same moment, which the vendor sets per
-    /// account, or whole windows apart (one reading predates a reset).
+    /// Whether `other` reads the same account: the same vendor, and the longest window of all
+    /// use both read resets at the same moment, which the vendor sets per account. A window of a
+    /// day or more keeps its cadence, so whole windows apart match too (one reading predates a
+    /// reset); a shorter one starts at an account's first use after it ends, so it matches only
+    /// at the same moment, and only when the two share no longer window.
     fn same_account(&self, other: &Reading) -> bool {
         /// Vendors may round a reset time this much.
         const SLACK_MS: i64 = 60_000;
+        /// Windows at least this long reset on a fixed cadence.
+        const CADENCE_MINUTES: u32 = 24 * 60;
         let windows = |reading: &Reading| -> Vec<(u32, i64)> {
             reading
                 .limits
@@ -134,18 +138,24 @@ impl Reading {
                 .collect()
         };
         let theirs = windows(other);
-        self.vendor == other.vendor
-            && windows(self).iter().any(|&(minutes, resets)| {
-                theirs.iter().any(|&(their_minutes, their_resets)| {
-                    let window = i64::from(minutes) * 60_000;
-                    let apart = (resets - their_resets).abs();
-                    let off = match window {
-                        0 => apart,
-                        window => (apart % window).min(window - apart % window),
-                    };
-                    minutes == their_minutes && off <= SLACK_MS
-                })
+        let longest = windows(self)
+            .into_iter()
+            .filter_map(|(minutes, resets)| {
+                let (_, their_resets) = theirs.iter().find(|(their, _)| *their == minutes)?;
+                Some((minutes, resets, *their_resets))
             })
+            .max_by_key(|&(minutes, _, _)| minutes);
+        let Some((minutes, resets, their_resets)) = longest else {
+            return false;
+        };
+        let apart = (resets - their_resets).abs();
+        let off = if minutes >= CADENCE_MINUTES {
+            let window = i64::from(minutes) * 60_000;
+            (apart % window).min(window - apart % window)
+        } else {
+            apart
+        };
+        self.vendor == other.vendor && off <= SLACK_MS
     }
 }
 
@@ -798,6 +808,41 @@ mod tests {
             ])),
             [("Claude".into(), 76), ("OpenAI".into(), 50)]
         );
+    }
+
+    #[test]
+    fn five_hour_windows_never_join_two_accounts() {
+        use vendetta_kit::live::Limit;
+        let hour = 60 * 60_000;
+        let limit = |minutes: u32, resets: i64| Limit {
+            name: "limit".into(),
+            used_percent: 10.0,
+            window_minutes: Some(minutes),
+            resets_at_ms: Some(resets),
+            as_of_ms: Some(1),
+            ..Limit::default()
+        };
+        let reading = |limits| Reading {
+            vendor: "Claude".into(),
+            plan: None,
+            limits,
+        };
+        let count = |a: &Reading, b: &Reading| accounts(&[a.clone(), b.clone()]).len();
+        // Five-hour windows whole windows apart are two accounts, not one read before a reset.
+        let a = reading(vec![limit(300, 20 * hour)]);
+        let b = reading(vec![limit(300, 25 * hour)]);
+        assert_eq!(count(&a, &b), 2);
+        assert_eq!(count(&a, &a.clone()), 1);
+        // The same five-hour reset, rounded to the hour, but other weeks: two accounts.
+        let a = reading(vec![limit(300, 20 * hour), limit(10_080, 100 * hour)]);
+        let b = reading(vec![limit(300, 20 * hour), limit(10_080, 130 * hour)]);
+        assert_eq!(count(&a, &b), 2);
+        // The same week, read before a reset of both: one account.
+        let before = reading(vec![
+            limit(300, 3 * hour),
+            limit(10_080, 100 * hour - 168 * hour),
+        ]);
+        assert_eq!(count(&a, &before), 1);
     }
 
     #[test]
