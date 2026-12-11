@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } from "../kit/support";
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
+import { WorkersPanel } from "./Workers";
 import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
 import { ConnectionsPanel } from "./Connections";
 import { HomeScreenPanel } from "./HomePins";
@@ -275,6 +276,7 @@ export function Settings({ section }: { section?: "connections" | "shortcuts" })
               </div>
             )}
           </section>
+          <WorkersPanel />
           {admin && <FleetPanel />}
           <ConnectionsPanel />
           <PluginSettings />

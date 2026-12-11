@@ -1,5 +1,5 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
-import { BellOff, Bookmark, Flame, Check as CheckIcon, Container, Cpu, Crown, FileCog, Folder, Loader2, Palette, RefreshCw, Server, Users } from "lucide-react";
+import { Apple, BellOff, Bookmark, Cloud, Flame, Check as CheckIcon, Container, Cpu, Crown, FileCog, Folder, Laptop, Loader2, Monitor, Palette, RefreshCw, Server, Terminal, Users } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentPlace, AgentSandbox, AgentState, Avatar as ChatAvatar, SandboxState } from "../kit/models";
@@ -387,24 +387,42 @@ const SANDBOX_TITLE: Record<SandboxState, string> = {
 };
 
 /** The worker an agent, or a project's agents, run on, while chats run on more than one. */
-export function WorkerMark({ names, unreachable, className }: { names: string[]; unreachable?: boolean; className?: string }) {
+export function WorkerMark({ names, unreachable, className, symbol = true }: { names: string[]; unreachable?: boolean; className?: string; symbol?: boolean }) {
   if (!names.length) return null;
   const list = names.join(", ");
   return (
     <span className={cx("worker-mark", unreachable && "is-down", className)} title={unreachable ? `Runs on ${list}, which can't be reached now` : `Runs on ${list}`} aria-label={`On ${list}${unreachable ? ", unreachable" : ""}`} role="img">
-      <Server size={12} aria-hidden />
+      {symbol && <Server size={12} aria-hidden />}
       <span className="worker-mark__name">{list}</span>
       {unreachable && <span className="sandbox-mark__state">unreachable</span>}
     </span>
   );
 }
 
+const WORKER_GLYPHS: Record<string, typeof Server> = { linux: Terminal, apple: Apple, desktop: Monitor, laptop: Laptop, server: Server, "raspberry-pi": Cpu, cloud: Cloud };
+
+/** A worker's icon as the kit names it (`workerIcon`): a built-in one's glyph, or the owner's emoji. */
+export function WorkerGlyph({ icon, size = 12 }: { icon: string; size?: number }) {
+  const Glyph = WORKER_GLYPHS[icon];
+  return Glyph ? <Glyph size={size} aria-hidden /> : <span className="worker-glyph__emoji" style={{ fontSize: size }} aria-hidden>{icon}</span>;
+}
+
+/** The worker a chat runs on, at a glance by its icon; hovering names it. */
+export function WorkerIcon({ worker, size = 12, className }: { worker: { id: string; name: string }; size?: number; className?: string }) {
+  const icon = useApp((s) => s.workerIconOf(worker.id));
+  return (
+    <span className={cx("worker-icon", className)} title={worker.name} aria-label={`Worker ${worker.name}`} role="img" data-icon={icon} data-worker={worker.name}>
+      <WorkerGlyph icon={icon} size={size} />
+    </span>
+  );
+}
+
 /** Where an agent runs (#381), quietly: a rack and its worker's name, or a box and its sandbox's (`arch`, `arch/home`). */
-export function PlaceMark({ place, className }: { place: AgentPlace; className?: string }) {
+export function PlaceMark({ place, className, symbol = true }: { place: AgentPlace; className?: string; symbol?: boolean }) {
   const Icon = place.sandbox ? Container : Server;
   return (
     <span className={cx("place-mark", className)} title={`Runs on ${place.full}`} aria-label={`On ${place.full}`} role="img" data-place={place.short}>
-      <Icon size={12} aria-hidden />
+      {symbol && <Icon size={12} aria-hidden />}
       <span className="place-mark__name">{place.short}</span>
     </span>
   );

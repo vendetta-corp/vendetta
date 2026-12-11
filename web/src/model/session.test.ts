@@ -464,3 +464,145 @@ describe("a coordinator pairing's endpoints", () => {
     s.stop();
   });
 });
+
+describe("a coordinator pairing's way back (#390)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeSocket.all = [];
+    vi.stubGlobal("WebSocket", FakeSocket);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const WORKERS = [
+    { id: "00112233aabbccdd", name: "desk", os: "linux", url: "ws://desk", state: "linked" },
+    { id: "ffeeddccbbaa9988", name: "mac", os: "macos", url: "ws://mac", state: "linked" },
+  ];
+
+  async function directToDesk() {
+    const { Endpoints } = await import("../kit/connect");
+    const endpoints = new Endpoints("ws://coordinator", { fallback: 10_000, retry: 30_000 });
+    const directs: (string | null)[] = [];
+    const s = new Session({
+      url: "ws://coordinator",
+      endpoints,
+      credentials: { kind: "token", token: "t" },
+      pingInterval: 1000,
+      resume: () => ({ epoch: "e", seq: 1 }),
+      onFrame: () => {},
+      onState: () => {},
+      onEndpoint: (worker) => directs.push(worker?.name ?? null),
+    });
+    s.start();
+    latest().readyState = FakeSocket.OPEN;
+    latest().onopen?.();
+    latest().frame({ type: "welcome", epoch: "e", seq: 1, workers: WORKERS });
+    latest().close();
+    for (let i = 0; i < 10 && latest().url !== "ws://desk"; i++) {
+      await vi.advanceTimersByTimeAsync(2000);
+      if (latest().url === "ws://coordinator" && latest().readyState === FakeSocket.CONNECTING) latest().close();
+    }
+    expect(latest().url).toBe("ws://desk");
+    const desk = latest();
+    desk.readyState = FakeSocket.OPEN;
+    desk.onopen?.();
+    // desk names itself and the list it last heard, with no endpoints.
+    desk.frame({ type: "snapshot", epoch: "d", seq: 1, self_worker: "00112233aabbccdd", workers: WORKERS.map(({ url: _, ...w }) => ({ ...w, state: w.name === "desk" ? "linked" : "unreachable" })) });
+    expect(endpoints.direct()?.name).toBe("desk");
+    return { s, endpoints, desk, directs };
+  }
+
+  it("tries the coordinator every 30 s while direct and moves back once it answers", async () => {
+    const { s, endpoints, desk } = await directToDesk();
+    // Still down: the trial goes unanswered, and desk keeps serving.
+    await vi.advanceTimersByTimeAsync(30_000);
+    const first = FakeSocket.all.find((socket) => socket.url === "ws://coordinator" && socket !== FakeSocket.all[0] && socket.sent.length === 0 && socket.readyState === FakeSocket.CONNECTING);
+    expect(first).toBeDefined();
+    first!.close();
+    expect(endpoints.direct()?.name).toBe("desk");
+    // Back: the next trial is welcomed, and the session moves to the coordinator.
+    const before = FakeSocket.all.length;
+    await vi.advanceTimersByTimeAsync(31_000);
+    const trial = FakeSocket.all.slice(before).find((socket) => socket.url === "ws://coordinator");
+    expect(trial).toBeDefined();
+    trial!.readyState = FakeSocket.OPEN;
+    trial!.onopen?.();
+    expect(trial!.sent[0]).toMatchObject({ type: "hello", token: "t" });
+    trial!.frame({ type: "snapshot", epoch: "c", seq: 1, workers: WORKERS });
+    expect(desk.readyState).toBe(FakeSocket.CLOSED);
+    expect(latest().url).toBe("ws://coordinator");
+    expect(endpoints.direct()).toBeNull();
+    latest().readyState = FakeSocket.OPEN;
+    latest().onopen?.();
+    expect(latest().sent[0]).toMatchObject({ type: "hello", epoch: "" });
+    latest().frame({ type: "snapshot", epoch: "c", seq: 1, workers: WORKERS });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(latest().url).toBe("ws://coordinator");
+    expect(endpoints.direct()).toBeNull();
+    s.stop();
+  });
+});
+
+describe("a page that comes back while direct (#390)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeSocket.all = [];
+    vi.stubGlobal("WebSocket", FakeSocket);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const WORKERS = [{ id: "00112233aabbccdd", name: "desk", os: "linux", url: "ws://desk", state: "linked" }];
+
+  it("tries the coordinator at once, its timers having been frozen, and moves back when it answers", async () => {
+    const { Endpoints } = await import("../kit/connect");
+    const endpoints = new Endpoints("ws://coordinator", { fallback: 10_000, retry: 30_000 });
+    const s = new Session({ url: "ws://coordinator", endpoints, credentials: { kind: "token", token: "t" }, pingInterval: 1000, resume: () => ({ epoch: "e", seq: 1 }), onFrame: () => {}, onState: () => {} });
+    s.start();
+    latest().readyState = FakeSocket.OPEN;
+    latest().onopen?.();
+    latest().frame({ type: "welcome", epoch: "e", seq: 1, workers: WORKERS });
+    latest().close();
+    for (let i = 0; i < 10 && latest().url !== "ws://desk"; i++) {
+      await vi.advanceTimersByTimeAsync(2000);
+      if (latest().url === "ws://coordinator" && latest().readyState === FakeSocket.CONNECTING) latest().close();
+    }
+    latest().welcome();
+    expect(endpoints.direct()?.name).toBe("desk");
+    // Back from the background before the retry is due: the trial goes out with the reconnect.
+    const before = FakeSocket.all.length;
+    s.reconnect();
+    const made = FakeSocket.all.slice(before).map((socket) => socket.url);
+    expect(made).toContain("ws://coordinator");
+    const trial = FakeSocket.all.slice(before).find((socket) => socket.url === "ws://coordinator")!;
+    trial.readyState = FakeSocket.OPEN;
+    trial.onopen?.();
+    trial.frame({ type: "snapshot", epoch: "c", seq: 1, workers: WORKERS });
+    expect(endpoints.direct()).toBeNull();
+    expect(latest().url).toBe("ws://coordinator");
+    s.stop();
+  });
+
+  it("a worker's pairing names itself and never falls back, nor tries a coordinator", async () => {
+    const { Endpoints } = await import("../kit/connect");
+    const endpoints = new Endpoints("ws://desk", { fallback: 10_000, retry: 30_000 });
+    const s = new Session({ url: "ws://desk", endpoints, credentials: { kind: "token", token: "t" }, pingInterval: 1000, resume: () => ({ epoch: "e", seq: 1 }), onFrame: () => {}, onState: () => {} });
+    s.start();
+    latest().readyState = FakeSocket.OPEN;
+    latest().onopen?.();
+    latest().frame({ type: "welcome", epoch: "e", seq: 1, self_worker: "00112233aabbccdd", workers: [{ id: "00112233aabbccdd", name: "desk", os: "linux", state: "linked" }, { id: "ffeeddccbbaa9988", name: "mac", os: "macos", state: "linked" }] });
+    expect(endpoints.pairedWorker()).toBe("00112233aabbccdd");
+    expect(endpoints.workerUnreachable("ffeeddccbbaa9988")).toBe(true);
+    latest().close();
+    for (let i = 0; i < 20; i++) {
+      await vi.advanceTimersByTimeAsync(2000);
+      if (latest().readyState === FakeSocket.CONNECTING) latest().close();
+    }
+    expect(new Set(FakeSocket.all.map((socket) => socket.url))).toEqual(new Set(["ws://desk"]));
+    s.stop();
+  });
+});

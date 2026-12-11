@@ -225,6 +225,8 @@ const REFUSALS: Wire.Refusal[] = [
   "starting",
   "host_busy",
   "host_needs_coordinator",
+  "worker_unreachable",
+  "coordinator_unreachable",
 ];
 
 /** A refusal's reason, when a failure carries one this client knows. */
@@ -758,9 +760,9 @@ export function workerNames(topics: readonly Topic[]): string[] {
   return [...new Set(topics.flatMap((topic) => (topic.worker ? [topic.worker.name] : [])))].sort();
 }
 
-/** The worker a chat's agent runs on while it is out of reach: the app is direct to another worker, or the coordinator does not hear it.
- *  `saved` is the worker the coordinator named for it, for a worker direct names none for another's chats. */
-export function unreachableWorker(topic: { worker?: Wire.TopicWorker } | undefined, endpoints: { workerUnreachable(worker: string | undefined): boolean } | undefined, saved?: Wire.TopicWorker): Wire.TopicWorker | undefined {
-  const worker = topic?.worker ?? (topic ? saved : undefined);
+/** The worker a chat's agent runs on while it is out of reach, and read-only: the app is on another worker (paired with it, or
+ *  direct while the coordinator is down), or the coordinator does not hear it. */
+export function unreachableWorker(topic: { worker?: Wire.TopicWorker } | undefined, endpoints: { workerUnreachable(worker: string | undefined): boolean } | undefined): Wire.TopicWorker | undefined {
+  const worker = topic?.worker;
   return worker && endpoints?.workerUnreachable(worker.id) ? worker : undefined;
 }

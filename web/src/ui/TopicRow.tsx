@@ -8,7 +8,7 @@ import { isResolvedMenu } from "../kit/question";
 import { type TeamFold, count, isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { StartStatus } from "./Start";
-import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, PlaceMark, SandboxMark, WorkerMark, ReloadMark, MutedMark, StaleFor, LimitedWords, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
+import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, PlaceMark, SandboxMark, WorkerIcon, WorkerMark, ReloadMark, MutedMark, StaleFor, LimitedWords, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
 import { useSwipeActions } from "./touch";
 import { SharedMark, SharesMark } from "./Sharing";
 import { useChatActions, useUpdateLabel } from "./chatActions";
@@ -93,7 +93,7 @@ function RowWhere({ checkout, place }: { checkout: Topic["checkout"]; place?: Ag
       {/* Where it runs leads, whole: the folder gives way first. */}
       {place && (
         <>
-          <PlaceMark place={place} className="row__where-place" />
+          <PlaceMark place={place} symbol={place.sandbox} className="row__where-place" />
           <span className="row__where-dot"> · </span>
         </>
       )}
@@ -171,12 +171,11 @@ export const TopicRow = memo(function TopicRow({
   const simpleMode = useApp((s) => s.simple);
   const topic = useMemo(() => (simpleMode ? { ...given, state: simpleState(given.state), sandbox: simpleSandbox(given.sandbox) } : given), [simpleMode, given]);
   const latest = useApp((s) => chat.latest(s.state, topic.id));
-  // Another worker's while the app is direct: its last state is no longer known.
-  const awayOn = useApp((s) => unreachableWorker(topic, s.endpoints, s.savedWorker(topic)));
+  // Another worker's, out of reach: its last state is no longer known, and it is read-only.
+  const awayOn = useApp((s) => unreachableWorker(topic, s.endpoints));
   const away = !!awayOn;
   // Where it runs (#381): before its folder, else beside its name; out of reach, its worker says so instead.
-  const savedOn = useApp((s) => s.savedWorker(topic));
-  const place = useMemo(() => (away ? undefined : topicPlace(topic, savedOn)), [away, topic, savedOn]);
+  const place = useMemo(() => (away ? undefined : topicPlace(topic)), [away, topic]);
   const hasWhere = !!rowWhere(topic.checkout);
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
   // A draft of only attachments says what they are.
@@ -219,8 +218,10 @@ export const TopicRow = memo(function TopicRow({
           <span className="row__marks">
             {/* The place names the sandbox: its mark shows only while down, unnamed. */}
             {sandboxDown(topic.sandbox) && <SandboxMark sandbox={topic.sandbox} named={false} className="row__sandbox" />}
-            {awayOn && <WorkerMark names={[awayOn.name]} unreachable className="row__sandbox" />}
-            {place && !hasWhere && <PlaceMark place={place} className="row__sandbox" />}
+            {/* Its worker at a glance, before its place; hovering names it. */}
+            {topic.worker && <WorkerIcon worker={topic.worker} />}
+            {awayOn && <WorkerMark names={[awayOn.name]} unreachable symbol={false} className="row__sandbox" />}
+            {place && !hasWhere && <PlaceMark place={place} symbol={place.sandbox} className="row__sandbox" />}
             <SharedMark shared={topic.shared} className="row__shared" />
             <SharesMark shares={topic.shares} className="row__shared" />
             {topic.muted && <MutedMark className="row__muted" />}

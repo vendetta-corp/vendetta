@@ -97,10 +97,9 @@ export function Inspector({ topic }: { topic?: string }) {
   const forcing = useApp((s) => !!topic && s.forceStopping.has(topic));
   const stopControl = useStopControl(info?.stoppingMs);
   const restarting = useApp((s) => !!topic && s.restarting.has(topic));
-  // Another worker's while the app is direct: its last state is no longer known.
-  const away = useApp((s) => !!unreachableWorker(info, s.endpoints, s.savedWorker(info)));
-  const savedOn = useApp((s) => s.savedWorker(info));
-  const place = info ? topicPlace(info, savedOn) : undefined;
+  // Another worker's out of reach: its last state is no longer known, and it is read-only.
+  const away = useApp((s) => !!unreachableWorker(info, s.endpoints));
+  const place = info ? topicPlace(info) : undefined;
   const [queueOpen, setQueueOpen] = useState(false);
   const [confirm, setConfirm] = useState<Confirmation>();
   const gallery = useMemo(() => chatMedia(list ?? [], topic), [list, topic]);
@@ -182,12 +181,12 @@ export function Inspector({ topic }: { topic?: string }) {
             Terminal
           </Button>
         )}
-        {!info.master && (
+        {!info.master && !away && (
           <Button size="sm" icon={<Users size={15} />} onClick={() => store.showInspectorView(view === "team" ? undefined : "team", topic)} pressed={view === "team"}>
             Team
           </Button>
         )}
-        {voiceOn && !info.start && (
+        {voiceOn && !info.start && !away && (
           <Button size="sm" icon={<AudioLines size={15} />} onClick={() => store.startVoiceMode(topic)}>
             Voice
           </Button>
@@ -261,9 +260,9 @@ export function Inspector({ topic }: { topic?: string }) {
         <section className="inspector__section">
           <header>
             <h3>Queue</h3>
-            <Button variant="ghost" size="sm" icon={<ListOrdered size={14} />} onClick={() => setQueueOpen(true)}>
+            {!away && <Button variant="ghost" size="sm" icon={<ListOrdered size={14} />} onClick={() => setQueueOpen(true)}>
               Edit
-            </Button>
+            </Button>}
           </header>
           {queue.items.length ? (
             <ol className="inspector__queue">

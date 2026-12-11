@@ -2,7 +2,7 @@
 import { AlertCircle, AppWindow, Highlighter, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Share, Trash2, User, Volume2, Puzzle, Terminal } from "lucide-react";
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
-import { type Blob, type Message, type Origin, isFinal, originLabel, originTitle, senderName, sourceLabel, takesInput } from "../kit/models";
+import { type Blob, type Message, type Origin, isFinal, originLabel, originTitle, senderName, sourceLabel, takesInput, unreachableWorker } from "../kit/models";
 import { isVideo, isVisual } from "../kit/media";
 import { noteForMe, noteHeading, photoLink } from "../kit/mentions";
 import type { Note, SharedFrom } from "../kit/wire";
@@ -603,7 +603,9 @@ export const MessageRow = memo(function MessageRow({
   const owner = !!message.isOwn;
   const card = message.format === "question" ? questionCard(message) : undefined;
   const approval = owner ? undefined : cardOf(message.approval);
-  const buttons = showsButtons(message, shared);
+  // Another worker's chat out of reach is read-only: its questions and approvals take no answer here.
+  const readOnly = useApp((s) => !!message.topic && !!unreachableWorker(s.state.topics[message.topic], s.endpoints));
+  const buttons = showsButtons(message, shared) && !readOnly;
   const imagesOnly = (message.kind === "image" || message.kind === "video" || message.kind === "album") && !message.text && message.blobs.every(isVisual);
   const canListen = !!message.mayBeSpoken;
   // Read aloud as the chat shows it: without its tool lines while the chat hides them.
@@ -720,7 +722,7 @@ export const MessageRow = memo(function MessageRow({
           </span>
         )}
         {bubble}
-        {message.buttons.length > 0 && !approval && !message.secret && (card ? <QuestionCard card={card} message={message} buttons={buttons} onReply={onReply} /> : <ChoiceButtons message={message} />)}
+        {message.buttons.length > 0 && !approval && !message.secret && (card ? <QuestionCard card={card} message={message} buttons={buttons} onReply={readOnly ? undefined : onReply} /> : !readOnly && <ChoiceButtons message={message} />)}
         {message.replyPrompt && onReply && (
           <button type="button" className="btn btn--secondary btn--sm reply-prompt" onClick={() => onReply(message)}>
             <CornerUpLeft size={14} aria-hidden /> Reply

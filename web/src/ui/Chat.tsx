@@ -4,7 +4,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, latestLine, sandboxDown, parseToolLine, rowMessages, sameRun, simpleSandbox, simpleState, simpleWorking, startable, stateLabel, topicPlace, turnStart, unreachableWorker } from "../kit/models";
-import { workerUnreachableNote } from "../kit/rust";
 import { isResolvedMenu, showsButtons } from "../kit/question";
 import type * as Wire from "../kit/wire";
 import { groupPlaces } from "../kit/approval";
@@ -13,7 +12,7 @@ import { store, useApp, voiceModeOn, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
 import { belowButton } from "../kit/press";
 import { useShortcut } from "./shortcuts";
-import { Button, ChatMark, Chip, LimitedWords, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, SandboxMark, Menu, ProviderIcon, reloadWords, Spinner, StaleFor, UnreadBadge, TeamTags, WorkerMark, cx, separator, useMenu } from "./common";
+import { Button, ChatMark, Chip, LimitedWords, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, SandboxMark, Menu, ProviderIcon, reloadWords, Spinner, StaleFor, UnreadBadge, TeamTags, WorkerIcon, WorkerMark, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText, ToolLine } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
@@ -182,12 +181,13 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const shared = info?.shared;
   const can = (action: ShareAction) => allows(shared, action);
   const blocked = inputBlocked(shared);
-  // Another worker's while the app is direct, or one the coordinator does not hear: nothing reaches it until it is back.
-  const away = useApp((s) => unreachableWorker(info, s.endpoints, s.savedWorker(info)));
+  // Another worker's while the app is on a worker, or one the coordinator does not hear: read-only until it can be reached.
+  const away = useApp((s) => unreachableWorker(info, s.endpoints));
   // Where it runs (#381), in full: out of reach, its worker says so instead.
-  const savedOn = useApp((s) => s.savedWorker(info));
-  const place = info && !away ? topicPlace(info, savedOn) : undefined;
+  const place = info && !away ? topicPlace(info) : undefined;
   const direct = useApp((s) => !!s.direct);
+  const pairedWorker = useApp((s) => s.pairedWorker);
+  const awayNote = useApp((s) => (away ? (s.endpoints?.unreachableNote(away.name) ?? "") : ""));
   const received = useReceived(shared ? info?.group : undefined);
   const [sharing, setSharing] = useState(false);
   const provider = useApp((s) => (topic ? s.history?.find((e) => e.topic === topic)?.provider : undefined));
@@ -539,9 +539,9 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const pluginItems = useChatMenuItems(topic, info ? info.state !== "exited" : true);
   const allMenuItems = [
     // First in an agent's chat and always there, so its place never moves; it works only mid-turn.
-    ...(topic && can("interrupt") && !info?.start ? [{ label: "Interrupt", icon: <Hand size={15} />, disabled: !running || interrupting, onSelect: () => void store.interruptAgent(topic) }, separator] : []),
-    ...(topic && shareableChat(info) ? [{ label: "Share project…", icon: <Share2 size={15} />, onSelect: () => setSharing(true) }, separator] : []),
-    ...(voiceOn && can("send") ? [{ label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) }] : []),
+    ...(topic && can("interrupt") && !info?.start && !away ? [{ label: "Interrupt", icon: <Hand size={15} />, disabled: !running || interrupting, onSelect: () => void store.interruptAgent(topic) }, separator] : []),
+    ...(topic && shareableChat(info) && !away ? [{ label: "Share project…", icon: <Share2 size={15} />, onSelect: () => setSharing(true) }, separator] : []),
+    ...(voiceOn && can("send") && !away ? [{ label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) }] : []),
     { label: "Search in chat", icon: <Search size={15} />, onSelect: () => setFinding("") },
     { label: "Photos and Videos", icon: <Images size={15} />, onSelect: () => setPhotos(true) },
     { label: "Refresh", icon: <RotateCw size={15} />, onSelect: () => refreshPull.trigger() },
@@ -551,19 +551,20 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
           { label: "Usage & Context", icon: <Gauge size={15} />, onSelect: () => setUsage(true) },
           ...(away ? [] : [{ label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect(topic) }]),
           // A declared agent's file names it.
-          ...(info?.master || info?.declared || shared ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => setConfirm(renameConfirmation(topic)) }]),
-          ...(shared ? [] : [{ label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) }]),
+          ...(info?.master || info?.declared || shared || away ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => setConfirm(renameConfirmation(topic)) }]),
+          ...(shared || away ? [] : [{ label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) }]),
           // What the agents a manager starts run on.
-          ...(info?.manager && !info.master && !shared ? [{ label: "Team model & effort…", icon: <SlidersHorizontal size={15} />, onSelect: () => setTeamChoices(true) }] : []),
-          ...(info?.manager && !info.master && !shared && !simple ? [{ label: "New agent in team…", icon: <UserPlus size={15} />, onSelect: () => setAddingToTeam(true) }] : []),
+          ...(info?.manager && !info.master && !shared && !away ? [{ label: "Team model & effort…", icon: <SlidersHorizontal size={15} />, onSelect: () => setTeamChoices(true) }] : []),
+          ...(info?.manager && !info.master && !shared && !simple && !away ? [{ label: "New agent in team…", icon: <UserPlus size={15} />, onSelect: () => setAddingToTeam(true) }] : []),
           {
             label: info?.muted ? "Unmute" : "Mute",
             icon: info?.muted ? <Bell size={15} /> : <BellOff size={15} />,
             disabled: busy === "Muting" || busy === "Unmuting",
             onSelect: () => void store.muteAgent(topic, !info?.muted),
           },
-          // Auto-delete never removes the Master; a shared chat's keeping is its sharer's.
-          ...(info?.master || shared
+          // Auto-delete never removes the Master; a shared chat's keeping is its sharer's. Read-only, its
+          // worker out of reach: nothing below changes it.
+          ...(info?.master || shared || away
             ? []
             : [
                 {
@@ -585,7 +586,9 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
                     ]),
               ]),
           // Stopping and deleting stay with the sharer; the person may only leave.
-          ...(shared
+          ...(away
+            ? []
+            : shared
             ? received
               ? [separator, { label: `Leave ${received.by}’s project`, icon: <ArrowLeftRight size={15} />, danger: true, onSelect: () => setConfirm(leaveConfirmation(received, leave)) }]
               : []
@@ -673,7 +676,9 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
             {!tagBelow && <TeamTags topic={topic} opens className="chat__tag" />}
             {/* Its place below names the sandbox. */}
             <SandboxMark sandbox={simple ? simpleSandbox(info?.sandbox) : info?.sandbox} named={false} />
-            {away && <WorkerMark names={[away.name]} unreachable />}
+            {/* Its worker at a glance; hovering names it. */}
+            {info?.worker && <WorkerIcon worker={info.worker} size={13} className="chat__worker" />}
+            {away && <WorkerMark names={[away.name]} unreachable symbol={false} />}
             <SharedMark shared={shared} />
             <DeclaredMark declared={info?.declared} />
             {info?.muted && (
@@ -761,15 +766,15 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
               Restart
             </Button>
           )}
-          {stoppedEntry && can("resume") && (
+          {stoppedEntry && can("resume") && !away && (
             <Button size="sm" icon={<Play size={14} />} onClick={() => void store.resumeAgent(stoppedEntry)}>
               Start
             </Button>
           )}
           {received && <LeaveButton id={received.id} by={received.by} project={received.project} compact />}
           {/* Simple mode: the title and ⋯, which holds search and sharing. */}
-          {!simple && topic && shareableChat(info) && <Button variant="ghost" label="Share project" icon={<Share2 size={18} />} onClick={() => setSharing(true)} />}
-          {!simple && voiceOn && can("send") && !info?.start && <Button variant="ghost" label="Voice mode" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(topic)} />}
+          {!simple && topic && shareableChat(info) && !away && <Button variant="ghost" label="Share project" icon={<Share2 size={18} />} onClick={() => setSharing(true)} />}
+          {!simple && voiceOn && can("send") && !info?.start && !away && <Button variant="ghost" label="Voice mode" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(topic)} />}
           {!simple && <Button variant="ghost" label="Search in chat" icon={<Search size={18} />} onClick={() => setFinding((f) => (f === null ? "" : null))} pressed={finding !== null} />}
           {!simple && topic && !inspector && !away && <Button variant="ghost" label="View terminal" icon={<SquareTerminal size={18} />} onClick={() => store.inspect(topic)} />}
           {topic && inspectorRoom && (
@@ -846,7 +851,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
           )}
           {topic && info?.history && <HistoryUnread topic={topic} state={info.history} above={messages.length > 0} />}
           {!messages.length && !info?.history && loading && <Empty icon={<Spinner size={22} label={loading} />} title={loading} />}
-          {!messages.length && !info?.history && !loading && away && <Empty title={`${away.name} can't be reached`}>{direct ? "Its messages show once the coordinator is back." : "Its messages show once it links again."}</Empty>}
+          {!messages.length && !info?.history && !loading && away && <Empty title={`${away.name} can't be reached`}>{pairedWorker ? undefined : direct ? "Its messages show once the coordinator is back." : "Its messages show once it links again."}</Empty>}
           {!messages.length && !info?.history && !loading && !info?.start && !away && (
             <Empty title="No messages yet">
               {!topic ? "Vendetta commands go here." : info?.ended ? null : "Send a prompt to start."}
@@ -931,7 +936,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         {voiceElsewhere && <VoicePill />}
         {speakingHere && !voiceHere && !command && !beside && <ListenBar />}
         {topic && info?.start && <StartCard topic={topic} start={info.start} />}
-        {topic && hasQueue && !running && <QueueBar topic={topic} />}
+        {topic && hasQueue && !running && !away && <QueueBar topic={topic} />}
         {((simple ? !!simpleLine : running) || !!progress) && <WorkingBar working={simple ? !!simpleLine : running} label={simple ? simpleLine : undefined} since={running ? since : undefined} progress={progress} topic={topic} queued={topic && hasQueue && running ? topic : undefined} background={simple ? undefined : background} accessory={!voiceHere && !blocked && !away && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
         {topic && info?.subagents?.length ? <SubagentStrip subagents={info.subagents} /> : null}
         {topic && info?.ended && info.state === "exited" ? (
@@ -944,7 +949,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         ) : away ? (
           <div className="shared-line" role="status">
             <Server size={14} aria-hidden />
-            <span>{workerUnreachableNote(away.name, direct)}</span>
+            <span>{awayNote}</span>
           </div>
         ) : shared && blocked ? (
           <SharedInputLine shared={shared} />

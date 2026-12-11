@@ -307,12 +307,12 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
   };
   // Simple offers Stop only while the agent works, as the composer does.
   const working = topic.state === "running" || topic.state === "starting";
-  const away = useApp((s) => !!unreachableWorker(topic, s.endpoints, s.savedWorker(topic)));
+  const away = useApp((s) => !!unreachableWorker(topic, s.endpoints));
   // A finger's swipe on its row, as the iOS chat list: Read to the right; Delete, Stop, Pin, and Voice Note to the left.
   const swipes: { leading: SwipeAction[]; trailing: SwipeAction[] } = {
     leading: unreadCount > 0 ? [{ label: "Read", icon: <MailOpen size={18} />, onSelect: () => store.markRead(topic.id) }] : [],
     trailing: [
-      ...(!topic.master && !topic.shared ? [{ label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => !deleting && onConfirm(deleteConfirmation([chatTarget(topic.id)])) }] : []),
+      ...(!topic.master && !topic.shared && !away ? [{ label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => !deleting && onConfirm(deleteConfirmation([chatTarget(topic.id)])) }] : []),
       ...(topic.state !== "exited" && !topic.shared && !topic.start && !away && (!simple || working) ? [
             control.phase === "stop"
               ? { label: topic.declared ? "Pause" : "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }
@@ -321,13 +321,14 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
                 : { label: control.label, icon: <OctagonX size={18} />, tone: "danger" as const, onSelect: () => !forcing && onConfirm(forceStopConfirmation(topic.id)) },
           ] : []),
       ...(simple ? [] : [{ label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={18} /> : <Pin size={18} />, onSelect: () => store.pinChat(topic.id, !pinned) }]),
-      ...(voiceOn && allows(topic.shared, "send") && !topic.start ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
+      ...(voiceOn && allows(topic.shared, "send") && !topic.start && !away ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
     ],
   };
   const pluginItems = useChatMenuItems(topic.id, topic.state !== "exited");
   const leads = useApp((s) => (s.simple ? "" : memberTags(s.state, topic.id, under).map((t) => `${t.id}\t${t.name}`).join("\n")));
   const actions = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0 || (topic.manager && store.hasUnread({ chats: [topic.id] })), master: topic.master, live: topic.state !== "exited", member: managerList.length > 0, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working, starting: !!topic.start, unreachable: away }).map((action) => (action === RULE ? separator : item(action)));
-  const items = withPluginItems(withManagerItems(actions, leads), pluginItems);
+  // Read-only, its worker out of reach: the kit's menu alone, nothing a plugin or a team adds.
+  const items = away ? actions : withPluginItems(withManagerItems(actions, leads), pluginItems);
   return {
     swipes,
     onContextMenu: menu.fromContext,
@@ -336,7 +337,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     /** Opens the menu at a point on screen. */
     openAt: menu.openAt,
     voice: (className: string) =>
-      voiceOn && !topic.start && (
+      voiceOn && !topic.start && !away && (
       <button type="button" className={cx(className, "icon-button")} onClick={() => setRecording(true)} aria-label={`Voice note to ${title}`} title="Send a voice note">
         <Mic size={16} />
       </button>

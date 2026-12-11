@@ -142,6 +142,7 @@ export class Session {
   nudge() {
     if (this.stopped || this.state.kind === "refused") return;
     this.backoff.reset();
+    this.tryCoordinator(true);
     if (this.state.kind === "waiting") {
       clearTimeout(this.timer);
       this.connect();
@@ -177,6 +178,7 @@ export class Session {
   reconnect() {
     if (this.stopped || this.state.kind === "refused") return;
     this.backoff.reset();
+    this.tryCoordinator(true);
     const old = this.socket;
     if (!old) return this.nudge();
     // The old socket's close must not schedule a retry of its own, nor count against its endpoint.
@@ -301,11 +303,12 @@ export class Session {
     return target.url;
   }
 
-  /** While a worker serves: once due, a connection to the coordinator, and back to it if it answers. */
-  private tryCoordinator() {
+  /** While a worker serves: once due, or `now` (the page came back, its timers maybe frozen
+   *  meanwhile), a connection to the coordinator, and back to it if it answers. */
+  private tryCoordinator(now = false) {
     const endpoints = this.options.endpoints;
     if (this.stopped || !endpoints || this.trial || this.credentials.kind !== "token") return;
-    const url = endpoints.retryDue(Date.now());
+    const url = now ? (endpoints.direct() ? endpoints.coordinator : undefined) : endpoints.retryDue(Date.now());
     if (!url) return;
     let trial: WebSocket;
     try {
@@ -462,6 +465,8 @@ export class Session {
       if (type === "paired" && typeof frame.token === "string") this.credentials = { kind: "token", token: frame.token };
       const endpoints = this.options.endpoints;
       if (endpoints && (type === "snapshot" || type === "welcome")) {
+        // Before its list: a worker's pairing reads it for showing only.
+        endpoints.serving(typeof frame.self_worker === "string" ? frame.self_worker : undefined);
         endpoints.workers(frame.workers);
         if (!this.authenticated) endpoints.answered(Date.now());
         this.options.onEndpoint?.(endpoints.direct());

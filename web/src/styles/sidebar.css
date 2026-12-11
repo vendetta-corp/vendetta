@@ -1148,3 +1148,14 @@ a.team-tag--member:hover {
 .hinted--layout .key-hint--caption {
   top: calc(100% + 1px);
 }
+/* A chat's worker at a glance: its icon, named on hover. */
+.worker-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--color-muted);
+  line-height: 1;
+}
+.worker-glyph__emoji {
+  line-height: 1;
+}
