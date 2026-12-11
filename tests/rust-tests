@@ -14,9 +14,13 @@ for name in GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR; do
   fi
 done
 # --gate: the gate's run, less the tests .config/nextest.toml's `gate` profile leaves to Deploy
-# (those of 2 s or more, scripts/build-speed/gate_slow_tests.py).
+# (those of 2 s or more, scripts/build-speed/gate_slow_tests.py); then its budget: a test it ran
+# for 2 s or more, again alone, fails it (tests/fixtures/gate_budget.py). Without, the `whole`
+# profile, whose JUnit report Deploy's trend reads (tests/fixtures/trend.py).
+gate=
 if [ "${1:-}" = --gate ]; then
   shift
+  gate=1
   export NEXTEST_PROFILE=gate
 fi
 scope=--workspace
@@ -24,7 +28,14 @@ for arg in "$@"; do
   case $arg in -p|--package|-p*|--package=*) scope= ;; esac
 done
 if cargo nextest --version >/dev/null 2>&1; then
-  cargo nextest run $scope --locked --no-fail-fast "$@"
+  [ -n "$gate" ] || export NEXTEST_PROFILE=${NEXTEST_PROFILE:-whole}
+  since=$(date +%s)
+  code=0
+  cargo nextest run $scope --locked --no-fail-fast "$@" || code=$?
+  if [ -n "$gate" ]; then
+    python3 "$(dirname "$0")/fixtures/gate_budget.py" --since "$since" || { [ $code != 0 ] || code=1; }
+  fi
+  exit $code
 else
   cargo test $scope --locked --lib --bins --tests "$@"
 fi

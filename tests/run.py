@@ -9,6 +9,7 @@
     python3 tests/run.py --tier nightly     every mapped check (--all)
     python3 tests/run.py ... --run          run them through tests/slot, which shares build slots between checkouts
     python3 tests/run.py --check            the map covers every test and its globs match files
+    python3 tests/run.py --trend            the last Deploy round against the rounds before it
 
 Each map entry has a `tier`: `gate` (the default), `deploy`, or `nightly`. Paths select from the
 gate, or with `--tier deploy` from the gate and deploy tiers; `--tier nightly` adds every tier.
@@ -41,6 +42,11 @@ entry with `exclusive = true` alone), the longest expected first by the timings 
 cargo checks wait for every build. A test's output prints when it ends. It goes on past
 failures; then it runs each failed check once more, alone: one that passes is reported as a flake
 (add it to `[quarantine]` with its issue), one that fails again fails the run.
+
+The gate's budgets (docs/dev/gate.md): a light check over 20 s, or its entry's `budget`, runs again
+alone and fails the run if over there too; tests/rust-tests --gate fails on a Rust test of 2 s or
+more. Each run is kept for the trend (tests/fixtures/trend.py); a whole Deploy round ends with
+`slower:` lines for what grew 20% or more over the median of recent rounds.
 """
 
 import argparse
@@ -51,6 +57,7 @@ import os
 import re
 import shutil
 import shlex
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -61,7 +68,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fixtures import reaper
+from fixtures import gate_budget, reaper, trend
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP = ROOT / 'tests/map.toml'
@@ -71,6 +78,11 @@ LIGHT_BEFORE = {'bun', 'web'}
 # The gate's Rust checks, which it cuts to what changed (narrow_rust).
 RUST_NARROWED = ('cargo fmt --all --check', 'tests/rust-tests', 'cargo clippy --workspace --all-targets --locked -- -D warnings')
 IMPACT_SPECS = 10
+# The lint of fixed sleeps in test code, given the change's base.
+SLEEPS = 'python3 tests/sleeps.py'
+# A light gate check (not cargo's) taking longer than this fails the gate, unless its map entry
+# gives its own `budget`; one over it runs again alone first, and fails only if over it there too.
+LIGHT_BUDGET = float(os.environ.get('VENDETTA_GATE_CHECK_BUDGET') or 20)
 
 
 def load():
@@ -161,7 +173,7 @@ def matches(entry, path):
     `except`. A Rust test-only file needs only the Rust checks, and an entry that names it."""
     if any(pattern(glob).match(path) for glob in entry.get('except', [])):
         return False
-    if rust_test_only(path) and not builds_rust_tests(entry):
+    if rust_test_only(path) and not builds_rust_tests(entry) and not entry.get('test_code'):
         return path in entry['paths']
     return any(pattern(glob).match(path) for glob in entry['paths'])
 
@@ -195,7 +207,7 @@ def select(paths, config):
         seen.add(path)
         hub = hub_checks(path, config)
         for entry in tests:
-            if matches(entry, path) and (hub is None or entry['run'] in hub or not test_files(entry)):
+            if matches(entry, path) and (hub is None or entry['run'] in hub or not test_files(entry) or entry.get('test_code')):
                 add(entry, origin)
         for entry in by_file.get(path, []):
             add(entry, origin)
@@ -386,7 +398,7 @@ def timings_file():
 
 
 def run(command, integration, timings, exclusive=False, capture=False, real_dirs=False, light=None):
-    """Runs `command` in a slot; returns its exit code and records its time. The time
+    """Runs `command` in a slot; returns its timing (`code`, `seconds`) and records it. The time
     counts from when the slot let it start, so waiting behind other checkouts is apart."""
     handle, name = tempfile.mkstemp(prefix='vendetta-run-')
     os.close(handle)
@@ -427,7 +439,7 @@ def run(command, integration, timings, exclusive=False, capture=False, real_dirs
         print(f'[{timing["seconds"]:.1f}s{f", waited {timing["waited"]:.0f}s" if timing["waited"] >= 1 else ""}'
           f', load {timing["load"]:.1f}] {"ok" if code == 0 else f"exit {code}"}: {command}', flush=True)
         record(timing)
-    return code
+    return timing
 
 
 def record(timing):
@@ -518,6 +530,9 @@ def check(config):
                 problems.append(f'{entry["run"]}: no [before] {name}')
         if entry.get('within') and entry['within'] not in {other['run'] for other in config['test']}:
             problems.append(f'{entry["run"]}: within names no entry')
+        if 'budget' in entry and (entry.get('tier', 'gate') != 'gate' or not isinstance(entry['budget'], (int, float))
+                                  or entry['budget'] <= 0):
+            problems.append(f'{entry["run"]}: budget is a gate check\'s seconds')
         if entry.get('tier', 'gate') not in TIERS:
             problems.append(f'{entry["run"]}: tier is one of {", ".join(TIERS)}')
         if entry.get('tier', 'gate') == 'gate' and (entry.get('dirs') or entry.get('exclusive')
@@ -561,9 +576,12 @@ def main():
                         help='checks run at once (1: one by one, output as it comes)')
     parser.add_argument('--record-impact', action='store_true',
                         help='the web e2e records what each spec ran into web/e2e/impact.jsonl')
+    parser.add_argument('--trend', action='store_true', help='the last Deploy round against the rounds before it')
     parser.add_argument('paths', nargs='*')
     args = parser.parse_args()
     config = load()
+    if args.trend:
+        return print_trend()
     if args.record_impact:
         # Recording rewrites a tracked file: only when asked.
         for entry in config['test']:
@@ -613,6 +631,8 @@ def main():
                 entry = narrow_rust(entry, paths)
             elif tier == 'gate' and entry['run'] == 'cd web && bun run test:related':
                 entry = narrow_web(entry, paths)
+            elif entry['run'] == SLEEPS:
+                entry = {**entry, 'run': f'{SLEEPS} --base {base}', 'impact': f'the lines added since {base[:10]}'}
             if entry is not None:
                 narrowed.append((entry, why))
         selected = narrowed
@@ -648,7 +668,9 @@ def main():
             print(f'      for: {", ".join(sorted(set(why))[:3])}{" …" if len(set(why)) > 3 else ""}')
         return 0
     failed = []
+    over_budget = []
     timings = []
+    began = time.time()
     sweep()
     order_tests(selected, config)
     done = {}  # before name -> passed
@@ -657,7 +679,7 @@ def main():
     def builds():
         for name in befores:
             # Installs build nothing: no slot to wait for.
-            ok = run(config['before'][name], integration=False, timings=timings, light='light' if name in LIGHT_BEFORE else None) == 0
+            ok = run(config['before'][name], integration=False, timings=timings, light='light' if name in LIGHT_BEFORE else None)['code'] == 0
             if not ok:
                 failed.append(config['before'][name])
             with wake:
@@ -690,10 +712,12 @@ def main():
         exclusive = entry.get('exclusive') or False
         try:
             with cargo if light(entry) == 'gate' else contextlib.nullcontext():
-                failed_now = run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1,
-                                 real_dirs=entry.get('dirs') == 'real', light=light(entry))
-            if failed_now:
+                timing = run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1,
+                             real_dirs=entry.get('dirs') == 'real', light=light(entry))
+            if timing['code']:
                 failed.append(entry['run'])
+            elif light(entry) == 'light' and timing['seconds'] > budget(entry):
+                over_budget.append(entry['run'])
         finally:
             with wake:
                 running.discard(entry['run'])
@@ -739,9 +763,19 @@ def main():
     for command in retry:
         entry = entries[command]
         if run(command, not builds_rust_tests(entry), timings, exclusive=entry.get('exclusive') or True,
-               real_dirs=entry.get('dirs') == 'real', light=light(entry)) == 0:
+               real_dirs=entry.get('dirs') == 'real', light=light(entry))['code'] == 0:
             failed.remove(command)
             flakes.append(command)
+    # Each check over its budget once more, alone: load stretches a check, rarely alone.
+    over = []
+    if over_budget:
+        print(f'\nRunning the {len(over_budget)} check{"s" * (len(over_budget) > 1)} over budget again, alone:', flush=True)
+    for command in over_budget:
+        entry = entries[command]
+        again = run(command, True, timings, exclusive=True, light=light(entry))
+        if again['code'] or again['seconds'] > budget(entry):
+            failed.append(command)
+            over.append((command, again['seconds'], budget(entry)))
     summary(timings)
     sweep()
     print(f'\n{sum(entry["run"] not in failed for entry, _ in selected)} of {len(selected)} passed')
@@ -749,6 +783,9 @@ def main():
         print(f'flaky (failed, then passed alone; report it, and quarantine it in tests/map.toml with its issue): {command}')
     for command in failed:
         print(f'failed: {command}')
+    if over:
+        print(over_budget_message(over))
+    keep_run(tier, not paths, timings, failed, began)
     return 1 if failed else 0
 
 
@@ -775,6 +812,62 @@ def without_missing(selected):
         else:
             kept.append((entry, why))
     return kept
+
+
+def keep_run(tier, whole, timings, failed, began):
+    """Keeps this run for the trend (tests/fixtures/trend.py); after a whole Deploy round, prints
+    what grew 20% or more over the median of the rounds before."""
+    checks = {}
+    for timing in timings:
+        if timing['code'] == 0 and timing['command'] not in failed:
+            checks[timing['command']] = round(max(timing['seconds'], checks.get(timing['command'], 0.0)), 1)
+    current = {'when': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'checkout': ROOT.name,
+               'branch': git('rev-parse', '--abbrev-ref', 'HEAD')[0], 'commit': git('rev-parse', 'HEAD')[0],
+               'tier': tier, 'whole': whole, 'checks': checks,
+               'load': round(statistics.mean([timing['load'] for timing in timings]), 1) if timings else 0.0}
+    junit = gate_budget.junit('whole') if whole and 'tests/rust-tests' in checks else None
+    if junit and junit.exists() and junit.stat().st_mtime >= began:
+        slow = {f'{binary} {test}' for binary, test in trend.slow_list(ROOT / '.config/nextest.toml')}
+        try:
+            current['gate_tests'] = {name: round(seconds, 2) for name, seconds in trend.junit_times(junit).items()
+                                     if name not in slow}
+        except Exception as error:  # a damaged report leaves the round without test times
+            print(f'(the round\'s test times were not read: {error})', file=sys.stderr)
+    runs = trend.load()
+    if tier == 'deploy' and whole:
+        print('\nTrend:')
+        for line in trend.report(current, runs):
+            print(line)
+    try:
+        trend.record(current)
+    except OSError as error:
+        print(f'(run not kept for the trend: {error})', file=sys.stderr)
+
+
+def print_trend():
+    runs = trend.load()
+    last = max((i for i, run in enumerate(runs) if run.get('tier') == 'deploy' and run.get('whole')), default=None)
+    if last is None:
+        print(f'trend: no Deploy round recorded in {trend.runs_file()}')
+        return 0
+    print(f'Trend of the Deploy round of {runs[last]["when"]} ({runs[last]["commit"][:10]}):')
+    for line in trend.report(runs[last], runs[:last]):
+        print(line)
+    return 0
+
+
+def budget(entry):
+    """A light gate check's budget in seconds: its map entry's `budget`, or LIGHT_BUDGET."""
+    return float(entry.get('budget', LIGHT_BUDGET))
+
+
+def over_budget_message(over):
+    lines = ['Over the gate\'s budget, in the gate and again alone:']
+    lines += [f'  {seconds:.1f} s of {limit:g} s: {command}' for command, seconds, limit in over]
+    lines += ['Every member\'s gate runs these. Make each faster: wait on events instead of fixed sleeps, shorten',
+              'the timers it waits out (VENDETTA_TEST_<NAME>_MS), start less. Or move it to Deploy: tier = "deploy"',
+              'in its tests/map.toml entry (or a larger `budget = SECONDS` there, if the gate needs it).']
+    return '\n'.join(lines)
 
 
 def skipped_build(entry, done):

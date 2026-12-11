@@ -8,14 +8,15 @@
 # is how to run it; `within = "RUN"` skips it when the entry RUN, which checks all it does, is
 # selected too; `exclusive = true` runs it alone, `exclusive = "NAME"` one at a time among checks naming NAME (tests/slot says why); `dirs = "real"`
 # keeps the real XDG folders, for a check that runs rootless Podman (every other gets its own). A test with no
-# paths is run by hand. Each Validation paragraph in the area files says the same in prose.
+# paths is run by hand. `test_code = true` also takes Rust test-only files. Each Validation paragraph in the area files says the same in prose.
 # `tier` is when it runs: "gate" (the default) for every change that needs it, light checks only
 # (formatting, clippy and unit tests of the changed packages and their direct dependents, web types
 # and related unit tests, doc caps), about a minute; "deploy" (every integration test, the web e2e,
 # real harnesses, containers, VMs, the desktop, isim smoke) once per Deploy round
 # (`run.py --tier deploy`), with the gate's checks over the whole workspace; "nightly" only nightly
 # (`run.py --tier nightly`). A check that builds `itest`, spawns a worker, a browser, a container
-# or a VM is never "gate". `core = true` marks the web e2e specs Deploy runs.
+# or a VM is never "gate". `core = true` marks the web e2e specs Deploy runs. A gate check (not
+# cargo's) taking over 20 s, or its `budget = SECONDS`, there and again alone, fails the gate.
 # Keep a file's gate checks to about five: a hub file every layer touches names only the checks
 # about it, not every check that passes through it.
 #
@@ -110,6 +111,17 @@ paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
 run = "python3 tests/agents_docs.py"
 paths = ["**/AGENTS.md", "docs/dev/*.md", "tests/map.toml", "tests/run.py", "tests/agents_docs.py"]
 note = "The instruction files' size caps and the map's coverage; builds nothing."
+
+[[test]]
+run = "python3 tests/sleeps.py"
+paths = ["**/*.{rs,py,ts,tsx,js,mjs,cjs}"]
+test_code = true  # Rust test-only files too
+note = "No new fixed sleep in test code (`sleep-ok: WHY` allows one); reads the diff, builds nothing."
+
+[[test]]
+run = "python3 tests/gate_guards.py"
+paths = ["tests/gate_guards.py", "tests/sleeps.py", "tests/run.py", "tests/rust-tests", "tests/fixtures/gate_budget.py", "tests/fixtures/trend.py", "scripts/build-speed/gate_slow_tests.py", ".config/nextest.toml"]
+note = "The gate's guards: test and check budgets, the sleep lint, Deploy's trend report. Builds nothing."
 
 [[test]]
 run = "cargo nextest run -p vendetta-instance"
@@ -705,6 +717,7 @@ except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS b
 within = "cd web && bun run check"
 before = ["web"]
 note = "tsc, incremental, against a debug build of the kit."
+budget = 120  # it builds the kit (cargo) when crates/kit changed
 
 [[test]]
 run = "cd web && bun run test:related"
@@ -713,6 +726,7 @@ except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS b
 within = "cd web && bun run test"
 before = ["web"]
 note = "The Node unit tests importing a changed web/src file (vitest related), or all of them for the kit and fixtures, and a changed app-rendering test (`*.test.tsx`); `bun run test` runs every one at Deploy."
+budget = 120  # grows with the changed files; ~12 s an app-rendering test
 
 [[test]]
 run = "cd web && bun run e2e"

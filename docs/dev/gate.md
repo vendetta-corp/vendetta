@@ -21,6 +21,33 @@ only Deploy does heavy work.
   few light scripts left at `tier = "gate"` (`run.py --check` refuses a gate entry that needs
   an itest or release build, a fixed port, the desktop, a container or VM, isim, or the e2e).
 
+## Budgets
+
+A new slow test slows every member's gate, so the gate fails on one:
+
+- A Rust test the gate runs taking 2 s or more (`tests/fixtures/gate_budget.py`, from nextest's
+  JUnit report). It runs again alone, twice at most; it fails only if over 2 s each time.
+- A light check (not cargo's) taking over 20 s, or its map entry's `budget = SECONDS`; it runs
+  again alone first.
+
+Make it faster: wait on the event, not a fixed sleep; shorten the timer it waits out
+(`VENDETTA_TEST_<NAME>_MS`); in the World, let `TIME_SCALE` pace it. Or mark it slow, which
+moves it to Deploy, in the same change, where review sees it: a Rust test's line in
+`.config/nextest.toml`'s gate filter (`scripts/build-speed/gate_slow_tests.py --add BINARY
+TEST`), a check's `tier = "deploy"`.
+
+`tests/sleeps.py` fails on a fixed sleep a change adds to test code (`#[cfg(test)]` modules and
+test files: `thread::sleep`, tokio's `sleep`, `time.sleep`, `waitForTimeout`, a `setTimeout`
+promise). A sleep in a loop that checks a condition each step (a `while`, or one that breaks or
+returns) is polling, and fine. A wait the test needs, such as a window in which nothing may happen,
+carries `sleep-ok: WHY` on its line or the line above.
+
+Each `run.py --run` is kept in `~/.local/state/vendetta-tests/runs.jsonl`
+(`tests/fixtures/trend.py`). After a Deploy round, run.py prints `slower:` lines for what is 20% or
+more over the median of the last five rounds, past a floor for noise: the deploy tier and its
+checks, the gate's Rust tests as the round's whole run timed them, and the members' gates since
+the last round by kind of check. `run.py --trend` prints the last round's again.
+
 Never in the gate: the `itest` build, python tests that start a worker, web e2e, website
 builds, iOS builds, Podman, VMs. They are `tier = "deploy"`, which Deploy runs once a round
 (`run.py --tier deploy`) with the gate's checks over the whole workspace.
