@@ -23,7 +23,7 @@ impl Worker {
 
     /// The script that starts a fixture agent of this worker, or with
     /// `owner` the owner's helper; both made once.
-    fn launcher(&self, owner: bool) -> PathBuf {
+    pub(crate) fn launcher(&self, owner: bool) -> PathBuf {
         let dir = self.agents_dir();
         let launcher = dir.join(if owner {
             "launch-owner"
@@ -199,6 +199,32 @@ impl Worker {
             pid: record["pid"].as_u64().unwrap() as u32,
             start: record["process_start"].as_str().unwrap().to_owned(),
             session: session.to_owned(),
+            dir: self.agents_dir(),
+        }
+    }
+
+    /// The fixture agent this worker launched as `pid`, once it reported.
+    pub(crate) fn agent_at(&self, pid: u32) -> Agent {
+        let (hooks, native) = self.run(|| {
+            (
+                vendetta_agents::agents::hooks::directory(),
+                vendetta_agents::agents::interactive::directory().unwrap(),
+            )
+        });
+        let record = hooks.join(format!("{pid}.json"));
+        wait("the agent reports", || record.exists());
+        let record: Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+        let start = record["process_start"].as_str().unwrap().to_owned();
+        let socket = native.join(format!(
+            "{}-{pid}-{start}.sock",
+            vendetta_layers_testing::fixture::ID
+        ));
+        wait("the agent's bridge", || socket.exists());
+        Agent {
+            _terminal: None,
+            pid,
+            start,
+            session: record["session_id"].as_str().unwrap().to_owned(),
             dir: self.agents_dir(),
         }
     }

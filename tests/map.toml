@@ -313,10 +313,10 @@ note = "Nightly: the in-process `fleet_tests::credentials` covers syncing, seali
 
 [[test]]
 run = "python3 tests/coordinator.py"
-tier = "deploy"
+tier = "nightly"
 paths = ["crates/coordinator/src/coordinator/**", "src/worker/coordinator.rs", "crates/base/src/enrollment.rs", "crates/people/src/identity.rs", "src/worker/fleet.rs", "crates/people/src/people/remote.rs", "src/control/server.rs", "src/control/methods/coordinator.rs", "crates/protocol/src/rpc/coordinator.rs", "crates/link/**", "src/worker/notifications.rs", "crates/base/src/config.rs", "tests/coordinator.py", "crates/base/src/settings/coordinator.rs", "crates/base/src/settings/notifications.rs", "crates/base/src/settings/mod.rs", "crates/base/src/lib.rs", "crates/base/src/peer.rs", "crates/base/src/files.rs", "crates/base/src/settings/coordinator_file.rs", "crates/base/src/worker_state.rs", "crates/coordinator/src/coordinator/client.rs"]
 before = ["itest"]
-note = "One owned coordinator and owned workers: invite, join, link, another worker's agent listed and reached through the coordinator, kill, remove, leave, and a worker with no [coordinator] table that never dials."
+note = "Nightly: the in-process `fleet_tests::coordinator` covers invite, join, links, the Master's worker, private keys, another worker's agents listed, prompted, renamed, stopped and started, its project, leave and rejoin, unreachable, removal, and a worker with no table; this keeps the CLI's `coordinator status` text, signals, and real processes. One owned coordinator and owned workers: invite, join, link, another worker's agent listed and reached through the coordinator, kill, remove, leave, and a worker with no [coordinator] table that never dials."
 
 [[test]]
 run = "python3 tests/coordinator_sandboxes.py"
