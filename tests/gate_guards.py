@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The gate's guards against slow tests: a Rust test the gate runs fails it at 2 s or more, and 3 s
 alone (tests/fixtures/gate_budget.py); a light check fails it over its budget, alone too (run.py);
-tests/sleeps.py refuses a fixed sleep added to test code; and Deploy's trend names the checks and
+tests/sleeps.py refuses a fixed sleep added to test code; run.py stops a check past its time limit
+and holds one back while another of its checks holds its resource; and Deploy's trend names the checks and
 tests 20% slower than the median of recent rounds (tests/fixtures/trend.py). Builds nothing: the
 checks run in temporary repositories, with stand-in tests and timings.
 
@@ -278,10 +279,53 @@ def trend_cases():
         del os.environ['VENDETTA_RUNS']
 
 
+def run_cases():
+    """run.py's time limit on a check, and its waiting for a resource out of its slot."""
+    import run
+    usual = {'python3 tests/a.py': 1000.0, 'python3 tests/b.py': 10.0}
+    check('a check\'s time limit: its entry\'s timeout, else three times its usual time, at least the floor',
+          run.time_limit({'run': 'python3 tests/a.py', 'timeout': 50}, usual) == 50
+          and run.time_limit({'run': 'python3 tests/a.py'}, usual) == 3000
+          and run.time_limit({'run': 'python3 tests/b.py'}, usual) == run.TIMEOUT_FLOOR
+          and run.time_limit({'run': 'python3 tests/new.py'}, usual) == run.TIMEOUT_FLOOR)
+    running = {'python3 tests/vm.py': 'kvm', 'python3 tests/alone.py': True}
+    check('a check waits for a resource another running check holds, and only then',
+          run.held({'exclusive': 'kvm'}, running) and not run.held({'exclusive': 'desktop'}, running)
+          and not run.held({'exclusive': True}, running) and not run.held({}, running))
+    with tempfile.TemporaryDirectory() as folder:
+        slot = Path(folder) / 'slot'
+        # A stand-in tests/slot: drops its own flags and runs the command.
+        slot.write_text('#!/bin/sh\nwhile [ "${1#--}" != "$1" ]; do shift; done\nexec "$@"\n')
+        slot.chmod(0o755)
+        saved = os.environ.get('VENDETTA_SLOT'), os.environ.get('VENDETTA_TIMINGS')
+        os.environ['VENDETTA_SLOT'], os.environ['VENDETTA_TIMINGS'] = str(slot), str(Path(folder) / 'timings.tsv')
+        try:
+            import contextlib
+            import io
+            import time
+            began = time.monotonic()
+            printed = io.TextIOWrapper(io.BytesIO())
+            with contextlib.redirect_stdout(printed):
+                timing = run.run('sleep 30', True, [], capture=True, timeout=1)
+            took = time.monotonic() - began
+            printed.flush()
+            said = printed.buffer.getvalue().decode()
+        finally:
+            for name, value in zip(('VENDETTA_SLOT', 'VENDETTA_TIMINGS'), saved):
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+        check('a check past its time limit is stopped and fails',
+              timing['code'] == run.TIMED_OUT and took < 15
+              and 'its time limit' in said, (timing, took, said))
+
+
 def main():
     sleeps_cases()
     budget_cases()
     trend_cases()
+    run_cases()
     print(f'\n{len(FAILED)} failed' if FAILED else '\ngate_guards: all passed')
     return 1 if FAILED else 0
 

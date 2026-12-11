@@ -6,7 +6,8 @@
 # cargo checks and entries that name it exactly; `before`
 # names [before] commands it needs first; `needs` is what the host must have; `note`
 # is how to run it; `within = "RUN"` skips it when the entry RUN, which checks all it does, is
-# selected too; `exclusive = true` runs it alone, `exclusive = "NAME"` one at a time among checks naming NAME (tests/slot says why); `dirs = "real"`
+# selected too; `exclusive = true` runs it alone, `exclusive = "NAME"` one at a time among checks naming NAME (tests/slot says why); `timeout = SECONDS`
+# stops it as failed past that (by default three times its usual time, at least 30 minutes); `dirs = "real"`
 # keeps the real XDG folders, for a check that runs rootless Podman (every other gets its own). A test with no
 # paths is run by hand. `test_code = true` also takes Rust test-only files. Each Validation paragraph in the area files says the same in prose.
 # `tier` is when it runs: "gate" (the default) for every change that needs it, light checks only

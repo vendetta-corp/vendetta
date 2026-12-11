@@ -40,9 +40,11 @@ changed (ios/scripts/isim-impact.py), or the build alone; `--all` runs all. A te
 paths in the map is run by hand and never selected. `--run` runs the `before` commands one
 by one and each test as soon as its own are built, several at once (`--jobs`, default
 VENDETTA_INTEGRATION_SLOTS or 6; tests/slot caps how many run across checkouts and runs a map
-entry with `exclusive = true` alone), the longest expected first by the timings file; the
+entry with `exclusive = true` alone; one whose `exclusive = "NAME"` another of its checks holds
+waits for it here, leaving its place to one that can run), the longest expected first by the timings file; the
 cargo checks wait for every build. A test's output prints when it ends. It goes on past
-failures; then it runs each failed check once more, alone: one that passes is reported as a flake
+failures, and stops a check running past its time limit (its entry's `timeout = SECONDS`, else three
+times its usual time and at least 30 minutes), which fails; then it runs each failed check once more, alone: one that passes is reported as a flake
 (add it to `[quarantine]` with its issue), one that fails again fails the run.
 
 The gate's budgets (docs/dev/gate.md): a light check over 20 s, or its entry's `budget`, runs again
@@ -408,9 +410,26 @@ SKIPPED = 77
 STAMP = 'date +%s.%N' if sys.platform == 'linux' else 'python3 -c "import time; print(time.time())"'
 
 
-def run(command, integration, timings, exclusive=False, capture=False, real_dirs=False, light=None):
+# A check still running this long after its slot let it start is stopped as failed: its map
+# entry's `timeout = SECONDS`, else three times its usual time, at least TIMEOUT_FLOOR.
+TIMEOUT_FLOOR = 1800
+TIMED_OUT = 124
+
+
+def time_limit(entry, seconds):
+    return float(entry.get('timeout') or max(TIMEOUT_FLOOR, 3 * seconds.get(entry['run'], 0.0)))
+
+
+def held(entry, running):
+    """Whether another running check (command -> its `exclusive`) holds `entry`'s resource."""
+    resource = entry.get('exclusive')
+    return isinstance(resource, str) and resource in running.values()
+
+
+def run(command, integration, timings, exclusive=False, capture=False, real_dirs=False, light=None, timeout=None):
     """Runs `command` in a slot; returns its timing (`code`, `seconds`) and records it. The time
-    counts from when the slot let it start, so waiting behind other checkouts is apart."""
+    counts from when the slot let it start, so waiting behind other checkouts is apart, as does
+    `timeout`, past which what it runs is stopped and it fails."""
     handle, name = tempfile.mkstemp(prefix='vendetta-run-')
     os.close(handle)
     started = Path(name)
@@ -422,22 +441,34 @@ def run(command, integration, timings, exclusive=False, capture=False, real_dirs
         print(f'\n$ {command}', flush=True)
     asked = time.time()
     token = uuid.uuid4().hex
+    timed_out = False
     try:
-        done = subprocess.run(argv, cwd=ROOT, stdin=subprocess.DEVNULL, env={**os.environ, reaper.RUN: token},
-                              **({'stdout': subprocess.PIPE, 'stderr': subprocess.STDOUT} if capture else {}))
+        process = subprocess.Popen(argv, cwd=ROOT, stdin=subprocess.DEVNULL, env={**os.environ, reaper.RUN: token},
+                                   **({'stdout': subprocess.PIPE, 'stderr': subprocess.STDOUT} if capture else {}))
+        while True:
+            try:
+                output, _ = process.communicate(timeout=1)
+                break
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError, ValueError):
+                    if timeout and not timed_out and time.time() - float(started.read_text()) > timeout:
+                        timed_out = True
+                        reaper.kill_marked(reaper.RUN, token)
     finally:
         # What the check left running: a web server's grandchild, a tmux server it forgot.
         left = reaper.kill_marked(reaper.RUN, token)
     if left:
         names = ', '.join(f'{pid} {comm}' for pid, comm in sorted(left.items()))
         print(f'(stopped what {command!r} left running: {names})', flush=True)
-    code = done.returncode
+    code = TIMED_OUT if timed_out else process.returncode
     ended = time.time()
     if capture:
         with PRINTING:
             print(f'\n$ {command}', flush=True)
-            sys.stdout.buffer.write(done.stdout)
+            sys.stdout.buffer.write(output)
             sys.stdout.flush()
+    if timed_out:
+        print(f'(stopped {command!r}: still running after {timeout:.0f} s, its time limit)', flush=True)
     try:
         began = float(started.read_text())
     except (OSError, ValueError):
@@ -542,6 +573,8 @@ def check(config):
                 problems.append(f'{entry["run"]}: no [before] {name}')
         if entry.get('within') and entry['within'] not in {other['run'] for other in config['test']}:
             problems.append(f'{entry["run"]}: within names no entry')
+        if 'timeout' in entry and (not isinstance(entry['timeout'], (int, float)) or entry['timeout'] <= 0):
+            problems.append(f'{entry["run"]}: timeout is seconds')
         if 'budget' in entry and (entry.get('tier', 'gate') != 'gate' or not isinstance(entry['budget'], (int, float))
                                   or entry['budget'] <= 0):
             problems.append(f'{entry["run"]}: budget is a gate check\'s seconds')
@@ -720,13 +753,16 @@ def main():
     # they take one gate slot between them, one after another.
     cargo = threading.Lock()
 
+    usual = expected()
+
     def one(entry):
         integration = not builds_rust_tests(entry)
         exclusive = entry.get('exclusive') or False
         try:
             with cargo if light(entry) == 'gate' else contextlib.nullcontext():
                 timing = run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1,
-                             real_dirs=entry.get('dirs') == 'real', light=light(entry))
+                             real_dirs=entry.get('dirs') == 'real', light=light(entry),
+                             timeout=time_limit(entry, usual))
             if timing['code'] == SKIPPED:
                 skipped_now.append(entry['run'])
             elif timing['code']:
@@ -735,13 +771,17 @@ def main():
                 over_budget.append(entry['run'])
         finally:
             with wake:
-                running.discard(entry['run'])
+                running.pop(entry['run'], None)
                 wake.notify_all()
 
     def ready():
-        """A test whose builds are done, longest expected first; drops those whose builds failed."""
+        """A test whose builds are done, longest expected first; drops those whose builds failed.
+        One whose resource (`exclusive = "NAME"`) another check of this run holds waits here, not in
+        its slot, so it leaves its place to a check that can run now."""
         for entry in list(pending):
             state = [done.get(name) for name in needs(entry)]
+            if held(entry, running) and False not in state:
+                continue
             if False in state:
                 pending.remove(entry)
                 failed.append(entry['run'])
@@ -754,7 +794,7 @@ def main():
     # Each test starts once its own [before] commands are built, not after all of them.
     threading.Thread(target=builds, daemon=True).start()
     pending = [entry for entry, _ in selected]
-    running = set()
+    running = {}  # command -> its `exclusive`
     threads = []
     with wake:
         while pending or running:
@@ -764,7 +804,7 @@ def main():
                     wake.wait()
                 continue
             pending.remove(entry)
-            running.add(entry['run'])
+            running[entry['run']] = entry.get('exclusive')
             threads.append(threading.Thread(target=one, args=(entry,), daemon=True))
             threads[-1].start()
     for thread in threads:
@@ -778,7 +818,7 @@ def main():
     for command in retry:
         entry = entries[command]
         again = run(command, not builds_rust_tests(entry), timings, exclusive=entry.get('exclusive') or True,
-                    real_dirs=entry.get('dirs') == 'real', light=light(entry))
+                    real_dirs=entry.get('dirs') == 'real', light=light(entry), timeout=time_limit(entry, usual))
         again['rerun'] = True
         if again['code'] == 0:
             failed.remove(command)
@@ -789,7 +829,7 @@ def main():
         print(f'\nRunning the {len(over_budget)} check{"s" * (len(over_budget) > 1)} over budget again, alone:', flush=True)
     for command in over_budget:
         entry = entries[command]
-        again = run(command, True, timings, exclusive=True, light=light(entry))
+        again = run(command, True, timings, exclusive=True, light=light(entry), timeout=time_limit(entry, usual))
         again['rerun'] = True
         if again['code']:
             # It passed in the gate: a flake, as one that failed and then passed; its time alone is unknown.
