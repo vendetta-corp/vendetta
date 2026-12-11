@@ -985,6 +985,43 @@ mod tests {
             split(&["A=1", "B=2", "codex"]),
             (strings(&["A=1", "B=2"]), strings(&["codex"]))
         );
+        // The Master's: several assignments, values with `=` and `/`, some empty.
+        assert_eq!(
+            split(&[
+                "VENDETTA_MASTER_CWD=/home/me/master",
+                "VENDETTA_LOGINS=claude=own,codex=own",
+                "VENDETTA_LOGIN=",
+                "claude",
+                "--resume",
+                "x=y",
+            ]),
+            (
+                strings(&[
+                    "VENDETTA_MASTER_CWD=/home/me/master",
+                    "VENDETTA_LOGINS=claude=own,codex=own",
+                    "VENDETTA_LOGIN=",
+                ]),
+                strings(&["claude", "--resume", "x=y"])
+            )
+        );
+        assert_eq!(
+            split(&[
+                "env",
+                "--",
+                "VENDETTA_LOGINS=",
+                "VENDETTA_LOGIN=",
+                "/bin/codex"
+            ]),
+            (
+                strings(&["VENDETTA_LOGINS=", "VENDETTA_LOGIN="]),
+                strings(&["/bin/codex"])
+            )
+        );
+        assert_eq!(
+            split(&["env", "A=1", "codex"]),
+            (strings(&["A=1"]), strings(&["codex"]))
+        );
+        assert_eq!(split(&["=x", "codex"]), (vec![], strings(&["=x", "codex"])));
         assert_eq!(
             split(&["codex", "A=1"]),
             (vec![], strings(&["codex", "A=1"]))
