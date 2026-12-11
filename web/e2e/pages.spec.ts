@@ -1,7 +1,7 @@
 // The web client against the mock endpoint: photos, interactive pages, pins, and page links.
 import { readFileSync } from "node:fs";
 import { expect } from "@playwright/test";
-import { MOCK, chatAtRest, open, sentFrames, settled, test } from "./helpers";
+import { MOCK, chatAtRest, open, pageShown, sentFrames, settled, test } from "./helpers";
 
 test("opens photos in the viewer and steps through them", async ({ page }) => {
   await open(page, "#/topic/t5");
@@ -91,6 +91,7 @@ test("the pages skill's starter page saves each set and sends the session from a
   await expect(page.locator(".page-card")).toHaveCount(3);
   await page.locator(".page-card").last().getByRole("button", { name: "Open full size" }).click();
   const viewer = page.getByRole("dialog").last();
+  await pageShown(viewer);
   const frame = viewer.frameLocator("iframe");
   const row = frame.locator('[data-key="0-1"]');
   await row.getByLabel("kg").fill("102.5");
@@ -102,6 +103,7 @@ test("the pages skill's starter page saves each set and sends the session from a
   await page.locator(".page-card").last().getByRole("button", { name: "Open full size" }).click();
   await expect(page.getByRole("dialog").last().frameLocator("iframe").locator('[data-key="0-1"].is-done [data-field="kg"]')).toHaveValue("102.5");
   const again = page.getByRole("dialog").last();
+  await pageShown(again);
   await again.frameLocator("iframe").getByRole("button", { name: "Send" }).click();
   await expect(again.frameLocator("iframe").locator("#status")).toHaveText("Sent");
   const panel = again.getByRole("region", { name: "Sent from this page" });
@@ -115,8 +117,8 @@ test("the viewer shows what a page sent, then the agent's work and reply, and op
   const viewer = page.getByRole("dialog", { name: "Training log" });
   const frame = viewer.frameLocator("iframe");
   await expect(frame.getByText("No sets yet")).toBeVisible();
-  // The page's own script, at the end of its body, defines what its buttons call.
-  await expect.poll(() => frame.locator("html").evaluate(() => document.readyState)).toBe("complete");
+  // Shown once loaded: the page's own script, at the end of its body, has defined what its buttons call.
+  await pageShown(viewer);
   await frame.getByRole("button", { name: "Log set" }).click();
   await expect(frame.getByRole("status")).toHaveText("Saved");
   await frame.getByRole("button", { name: "Send to coach" }).click();
@@ -139,7 +141,9 @@ test("a page's saved state comes back when it is opened again, here and after a 
   await open(page, "#/topic/t7");
   const openLog = async () => {
     await page.locator(".page-card", { hasText: "Training log" }).getByRole("button", { name: "Open full size" }).click();
-    return page.getByRole("dialog", { name: "Training log" });
+    const viewer = page.getByRole("dialog", { name: "Training log" });
+    await pageShown(viewer);
+    return viewer;
   };
   let viewer = await openLog();
   let frame = viewer.frameLocator("iframe");

@@ -2,7 +2,7 @@
 // attaches, Settings scrolled to Connections, and a page's own script in full size. Mentions,
 // slash commands, settings, and links: src/ui/composer-settings.test.tsx.
 import { expect } from "@playwright/test";
-import { chatAtRest, open, settled, test } from "./helpers";
+import { chatAtRest, open, pageShown, settled, test } from "./helpers";
 
 test("opens a chat fully scrolled to its newest message", async ({ page }) => {
   await open(page, "#/topic/t1");
@@ -85,8 +85,8 @@ test("a page's reply from full size sends it, keeps the page open, and leaves th
   await page.getByRole("button", { name: "Open full size" }).click();
   const frame = page.frameLocator("dialog iframe");
   await expect(frame.getByRole("button", { name: "Top right" })).toBeVisible();
-  // The page's own script, at the end of its body, defines what the button calls.
-  await expect.poll(() => frame.locator("html").evaluate(() => document.readyState)).toBe("complete");
+  // Shown once loaded: the page's own script, at the end of its body, has defined what the button calls.
+  await pageShown(page.getByRole("dialog"));
   expect((await page.locator("dialog iframe").boundingBox())!.height).toBeGreaterThan(400);
   await frame.getByRole("button", { name: "Top right" }).click();
   const panel = page.getByRole("dialog").getByRole("region", { name: "Sent from this page" });
