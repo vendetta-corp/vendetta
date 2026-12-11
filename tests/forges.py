@@ -353,7 +353,7 @@ git = "http://127.0.0.1:{cls.port}"
 # Read in this order each pass.
 FORGES = [Forgejo, Gitlab, Github]
 # Seconds a Refresh skips a repo read this recently: 30 for the owner.
-MIN_REFRESH = 1.5
+MIN_REFRESH = 3
 
 
 def main():
