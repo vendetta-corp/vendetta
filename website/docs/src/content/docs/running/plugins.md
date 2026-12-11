@@ -381,7 +381,9 @@ The plugin serves the worker your Proton Pass vaults as `secrets-pass`, so refer
 [pass-cli](https://protonpass.github.io/pass-cli/) with a token of its own, read from your
 GNOME keyring, in its own session under `~/.local/state/vendetta/proton-pass`; your own
 pass-cli session is never touched. It needs that keyring over D-Bus, so it is Linux-only:
-on macOS each call fails saying so.
+on macOS each call fails saying so. It runs on demand: a secret call starts it and waits
+for it, and it stops after 10 minutes without one; meanwhile the Secrets page shows what it
+said last.
 
 Make the token once, from a pass-cli you are signed in to, and store it without showing it:
 
@@ -570,7 +572,12 @@ vendetta notify status
 | `starting` | It has not reported yet. |
 | `running` | It reported that it is ready. |
 | `unavailable` | It exited and is waiting to restart, could not start, or reported this itself. |
-| `standby` | Another worker holds its [lease](#leases). |
+| `standby` | Another worker holds its [lease](#leases), or it runs on demand and nothing has asked for it. |
+
+`harness-codex`, `harness-omp`, `harness-opencode`, and `harness-agy` run on demand: one
+starts when the worker first calls its harness (a launch, a transcript, a session list) or
+finds one of its agents running, and stops after 10 minutes with neither. The first call
+waits while it starts.
 
 A plugin's stderr goes to the worker's log,
 `~/.local/state/vendetta/notifications/worker.log`, which each `notify start` empties,

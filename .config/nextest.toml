@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 101 slow tests to Deploy, which runs every test.
+# leaves these 81 slow tests to Deploy, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
@@ -14,35 +14,16 @@ default-filter = """not (
   (binary_id(=vendetta-agents) & test(=agents::master_start::tests::invalid_boot_identity_does_not_retire_receipt)) |
   (binary_id(=vendetta-agents) & test(=agents::master_start::tests::malformed_or_nonprivate_receipt_fails_closed)) |
   (binary_id(=vendetta-agents) & test(=agents::master_start::tests::previous_boot_receipt_retries_even_with_reused_live_pid)) |
-  (binary_id(=vendetta-app) & test(=app_devices::tests::expired_codes_are_rejected_and_revocation_removes_access)) |
-  (binary_id(=vendetta-app) & test(=app_devices::tests::wrong_codes_discard_the_pending_pairing)) |
-  (binary_id(=vendetta-app) & test(=app_media::tests::a_paused_reader_gets_the_rest_and_one_gone_quiet_is_ended)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::agents::a_chats_commands_are_its_agents_and_the_routers_own)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::agents::a_stop_the_agent_outlives_reads_stopping_and_force_stop_ends_that_run_alone)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::agents::agent_history_projects_create_and_resume_reach_their_tools)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::agents::changes_sent_again_after_a_dropped_link_run_once_and_reads_run_again)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::handle::chat_pictures_are_set_shown_to_every_device_and_fetched)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::handle::videos_and_large_documents_upload_in_pieces_and_send_as_kept_files)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::jobs::jobs_and_the_people_overview_reach_devices_as_the_worker_changes_them)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::page_state::followers_hear_state_changes_but_never_their_own_save)) |
+  (binary_id(=vendetta-app) & test(=app_server::tests::live_activity::a_question_updates_the_status_at_once_and_a_disowned_token_starts_it_again)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::page_state::followers_hear_state_changes_from_file_times)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::projections::photo_mentions_name_the_album_member_the_agent_gets)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::schedule::schedule_runs_link_to_the_chat_they_started)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::schedule::schedules_reach_the_scheduler_tools_once_and_lost_replies_stay_uncertain)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::schedule::tasks_are_structured_with_hashes_and_edits_go_through_the_hub_mutation)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::serve::a_hello_that_asks_gets_one_deflate_stream_after_the_first_frame)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::serve::a_quiet_device_that_answers_pings_stays_connected_and_a_silent_one_goes)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::serve::long_frames_go_deflated)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::serve::media_urls_say_gone_only_for_removed_copies_and_end_on_revocation)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::serve::other_paths_are_refused_before_any_message)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::serve::repeated_failures_throttle_new_attempts)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::starting::a_chat_whose_agent_exits_before_the_router_binds_it_reads_exited)) |
   (binary_id(=vendetta-app) & test(=app_server::tests::transport::a_device_pairs_resumes_and_catches_up_through_the_router)) |
-  (binary_id(=vendetta-app) & test(=app_server::tests::voice_call::a_voice_call_relays_between_the_device_the_provider_and_the_brain)) |
   (binary_id(=vendetta-app) & test(=media_store::tests::removes_the_oldest_and_reports_them_gone)) |
   (binary_id(=vendetta-app) & test(=narration::tests::pieces_are_read_while_the_rewrite_is_still_writing)) |
   (binary_id(=vendetta-app) & test(=narration::tests::until_the_rewrite_ends_it_is_expected_to_run_as_long_as_the_prose)) |
-  (binary_id(=vendetta-chat-router) & test(=photo_cache::tests::document_size_and_shared_capacity_fail_without_partial_files)) |
   (binary_id(=vendetta-chat-router) & test(=router::tests::personal::personal_progress_is_not_capped_and_errors_replace_the_old_projection)) |
   (binary_id(=vendetta-chat-router) & test(=router::tests::wizard::auto_session_voice_and_reply_media_wait_for_yes_and_exact_target)) |
   (binary_id(=vendetta-chat-router) & test(=router::tests::wizard::session_wizard_full_receipt_history_remains_usable_and_evicted_replies_fail_closed)) |
@@ -52,7 +33,6 @@ default-filter = """not (
   (binary_id(=vendetta-harness) & test(=rpc::tests::a_call_past_its_deadline_is_unavailable)) |
   (binary_id(=vendetta-harness-claude) & test(=tests::trust_marks_only_the_root_and_keeps_everything_else)) |
   (binary_id(=vendetta-people) & test(=people::sharing::store::tests::changes_go_through_the_file_and_wait_for_the_lock)) |
-  (binary_id(=vendetta-telegram) & test(=router_tests::platform::delete_controls_and_reactions_over_the_bot_api)) |
   (binary_id(=vendetta-telegram) & test(=telegram::tests::core_events_cut_a_long_poll_short_and_its_reply_is_used_once)) |
   (binary_id(=vendetta-tools) & test(=gateway::tests::a_target_lists_its_picks_calls_them_and_hears_of_changes)) |
   (binary_id(=vendetta-tools) & test(=share::oauth::tests::a_save_writes_only_that_sign_in)) |

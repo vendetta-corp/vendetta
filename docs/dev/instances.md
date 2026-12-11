@@ -21,6 +21,11 @@ no dependencies, so every crate can use it.
 - A process of no instance, as every installed one, keeps one of each local: nothing
   changes outside tests.
 
+- Heavy work the worker or a plugin starts (image builds and pulls, git maintenance and merge
+  checks, a harness's model probe) runs through `vendetta_instance::own_unit`: under systemd,
+  a transient scope in `vendetta-jobs.slice`, so neither its memory nor its page cache is
+  charged to the worker's service; elsewhere the command as it was.
+
 ## Workers in a test
 
 `world::worker::Worker::start(name, toml)` (in the `vendetta` crate's tests) starts a

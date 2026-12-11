@@ -94,6 +94,9 @@ pub fn target_of(agent: &AgentRef) -> Option<String> {
 pub struct Asker {
     pub context: Context,
     pub project: Option<String>,
+    /// A background read, as the Secrets page's: it starts no provider that
+    /// runs on demand, nor keeps one running.
+    pub quiet: bool,
 }
 
 impl Asker {
@@ -108,6 +111,7 @@ impl Asker {
                 Who::Agent(agent) => target_of(agent),
                 _ => None,
             },
+            quiet: false,
         }
     }
 

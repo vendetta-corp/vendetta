@@ -4419,6 +4419,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "vendetta-instance",
  "vendetta-protocol",
  "vendetta-ui-common",
 ]
@@ -4554,6 +4555,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "vendetta-harness",
+ "vendetta-instance",
  "vendetta-protocol",
 ]
 

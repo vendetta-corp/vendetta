@@ -791,6 +791,17 @@ impl Control {
         self.monitor.reuse_table(within);
     }
 
+    /// Lets go of what only serves reads in the next moments, the last scan,
+    /// its process table, and the panes kept with it, once the connection
+    /// has been idle past every window that reuses them.
+    pub(crate) fn release_idle(&mut self) {
+        if self.scope.is_none() {
+            self.recent = None;
+        }
+        self.monitor.forget_table();
+        self.terminals.forget_old_panes();
+    }
+
     /// The next scan reads the host afresh.
     pub(crate) fn forget_scan(&mut self) {
         self.recent = None;
@@ -2555,9 +2566,41 @@ impl Control {
                 Some(caller)
             }
         };
+        let teams = vendetta_agents::agents::teams::current();
+        // Another worker's agent: that worker deletes it, as it deletes its
+        // own, once this one checked a manager's rights on the shared teams.
+        if vendetta_protocol::worker_identity(key).is_some() {
+            if let Some(caller) = &caller {
+                if !teams.manages(caller, key) {
+                    return Ok(rejected("A manager deletes only members of its own team"));
+                }
+                if teams.managers_of(key).len() > 1 {
+                    return Ok(rejected(
+                        "Another manager leads it too; release it from your team instead",
+                    ));
+                }
+            }
+            let mut deleted: vendetta_protocol::rpc::teams::AgentDeleted = serde_json::from_value(
+                crate::worker::fleet::agent_call(key, "delete_agent", json!({"agent": key}))?,
+            )?;
+            // Its conversation as this worker names it.
+            if let Some((worker, _)) = vendetta_protocol::worker_identity(key)
+                && vendetta_protocol::worker_identity(&deleted.agent).is_none()
+                && let Some(wrapped) = vendetta_protocol::worker_key(worker, &deleted.agent)
+            {
+                deleted.agent = wrapped;
+            }
+            // Its chats on this worker's own plugins are this worker's to
+            // delete once that worker deleted it.
+            if deleted.deleted
+                && let Some(topics) = self.delete_orphaned_chats(&deleted.agent)?
+            {
+                deleted.topics = Some(deleted.topics.unwrap_or(0) + topics);
+            }
+            return Ok(deleted);
+        }
         let live = self.call("list_agents", json!({}))?;
         let history = self.call("list_history", json!({"limit": 2000}))?;
-        let teams = vendetta_agents::agents::teams::current();
         // A conversation that never took a prompt is in no listing once it
         // ended, only in its team; one whose history entry is gone, only in
         // its chats.
@@ -2701,20 +2744,7 @@ impl Control {
                     // Its history entry is gone, aged out or deleted, but
                     // chats are still bound to it: they go as an exited
                     // conversation's do.
-                    let orphaned = vendetta_agents::agents::lifecycle::orphaned(conversation)?;
-                    if !orphaned.is_empty() {
-                        let plan = vendetta_agents::agents::deletion::planned(
-                            &self.terminals.server_key()?,
-                            Vec::new(),
-                            &[],
-                            orphaned,
-                        )?;
-                        let topics = plan.entries.iter().map(|(_, bound)| bound.len()).sum();
-                        vendetta_agents::agents::deletion::carry_out(
-                            &plan,
-                            &self.terminals,
-                            self.caller(),
-                        )?;
+                    if let Some(topics) = self.delete_orphaned_chats(conversation)? {
                         return Ok(Ok(topics));
                     }
                     let processes: Vec<String> = running
@@ -2746,6 +2776,25 @@ impl Control {
         let topics = plan.entries[0].1.len();
         vendetta_agents::agents::deletion::carry_out(&plan, &self.terminals, self.caller())?;
         Ok(Ok(topics))
+    }
+
+    /// Deletes the chats still bound to `conversation`, which no live agent
+    /// or history entry here knows, as an exited conversation's: the number
+    /// of chats and topics, or `None` when none are.
+    fn delete_orphaned_chats(&mut self, conversation: &str) -> Result<Option<usize>> {
+        let orphaned = vendetta_agents::agents::lifecycle::orphaned(conversation)?;
+        if orphaned.is_empty() {
+            return Ok(None);
+        }
+        let plan = vendetta_agents::agents::deletion::planned(
+            &self.terminals.server_key()?,
+            Vec::new(),
+            &[],
+            orphaned,
+        )?;
+        let topics = plan.entries.iter().map(|(_, bound)| bound.len()).sum();
+        vendetta_agents::agents::deletion::carry_out(&plan, &self.terminals, self.caller())?;
+        Ok(Some(topics))
     }
 
     /// Keeps or stops keeping conversations named by conversation or process
@@ -4853,6 +4902,7 @@ mod resources;
 mod restart;
 mod schedules;
 mod teams;
+mod uploads;
 mod workflows;
 
 /// One worker method: its handler gets the method's name and arguments.
@@ -4875,6 +4925,7 @@ const METHODS: &[&[Method]] = &[
     resources::METHODS,
     schedules::METHODS,
     teams::METHODS,
+    uploads::METHODS,
     workflows::METHODS,
 ];
 

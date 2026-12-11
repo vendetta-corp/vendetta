@@ -746,8 +746,10 @@ impl Router {
                 );
                 current.cwd.join(path)
             };
-            let image = if current.sandbox.is_some() {
-                self.sandbox_photo(&current, &path)?
+            // Read where its agent runs: in its sandbox, or on its worker
+            // when this router's disk is not that worker's.
+            let image = if current.sandbox.is_some() || self.files_unreachable(&current) {
+                self.agent_photo(&current, &path)?
             } else {
                 Image::read(&path)?
             };
@@ -1010,17 +1012,6 @@ impl Router {
                         )
                 })
         {
-            if self.files_unreachable(&current) {
-                return self.rejected_input(
-                    update,
-                    Refusal::ElsewhereDocuments,
-                    if document.video {
-                        "Videos cannot reach an agent on another machine yet. Nothing was submitted."
-                    } else {
-                        "Documents cannot reach an agent on another machine yet. Nothing was submitted."
-                    },
-                );
-            }
             if current.sandbox.is_some() {
                 return self.rejected_input(
                     update,
@@ -1046,15 +1037,27 @@ impl Router {
                 self.beat();
                 let source = self.transport.unrecorded().kept_file(document);
                 let source = self.input_preflight(update, source)?;
-                let path = self.media.put_file(
-                    &source,
-                    document.video,
-                    document
-                        .mime_type
-                        .as_deref()
-                        .unwrap_or("application/octet-stream"),
-                    document.file_name.as_deref(),
-                );
+                let mime = document
+                    .mime_type
+                    .as_deref()
+                    .unwrap_or("application/octet-stream");
+                // Written where its agent reads it: here, or on its worker.
+                let path = if self.files_unreachable(&current) {
+                    self.stage_kept(
+                        &current,
+                        &source,
+                        document.video,
+                        mime,
+                        document.file_name.as_deref(),
+                    )
+                } else {
+                    self.media.put_file(
+                        &source,
+                        document.video,
+                        mime,
+                        document.file_name.as_deref(),
+                    )
+                };
                 let path = self.input_preflight(update, path)?;
                 let validated =
                     self.validate_attachment_target(update, &current, root && initial.is_none());
@@ -1103,9 +1106,20 @@ impl Router {
             let validated =
                 self.validate_attachment_target(update, &current, root && initial.is_none());
             self.input_preflight(update, validated)?;
-            let path = self
-                .media
-                .put_document(&bytes, document.file_name.as_deref());
+            let path = if self.files_unreachable(&current) {
+                let extension =
+                    crate::photo_cache::document_extension(document.file_name.as_deref());
+                self.stage_file(
+                    &current,
+                    &mut bytes.as_slice(),
+                    bytes.len() as u64,
+                    false,
+                    extension,
+                )
+            } else {
+                self.media
+                    .put_document(&bytes, document.file_name.as_deref())
+            };
             let path = self.input_preflight(update, path)?;
             let validated =
                 self.validate_attachment_target(update, &current, root && initial.is_none());
