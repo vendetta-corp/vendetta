@@ -3,15 +3,15 @@
 //! agents run with, and whether agents start in a terminal window of their own.
 //! Efforts are the harness's (`crate::harnesses`). The chooser keeps the last it read.
 use std::sync::RwLock;
-use vendetta_app_wire::{LaunchLogin, LaunchModel, LaunchOptions};
+use vendetta_app_wire::{LaunchModel, LaunchOptions};
 use vendetta_protocol::rpc::launch::Choice;
 
 #[derive(Clone)]
 struct Options {
     default_provider: String,
     providers: Vec<(String, Vec<LaunchModel>, Choice)>,
-    /// Each provider's logins, as `logins` gives them.
-    logins: std::collections::HashMap<String, Vec<LaunchLogin>>,
+    /// The options as read, for the kit's Login row.
+    launch: Option<LaunchOptions>,
     /// Per project, by provider, the team model and effort its workflows set
     /// where they differ from each provider's.
     project_teams: std::collections::HashMap<String, std::collections::HashMap<String, Choice>>,
@@ -51,11 +51,7 @@ fn set(launch: &LaunchOptions, window: bool, terminal: String) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Options {
         default_provider: launch.default_provider.clone(),
         providers,
-        logins: launch
-            .providers
-            .iter()
-            .map(|listed| (listed.provider.clone(), listed.logins.clone()))
-            .collect(),
+        launch: Some(launch.clone()),
         project_teams: launch
             .project_teams
             .iter()
@@ -91,7 +87,7 @@ fn with<R>(read: impl FnOnce(&Options) -> R) -> R {
         None => read(&Options {
             default_provider: String::new(),
             providers: Vec::new(),
-            logins: Default::default(),
+            launch: None,
             project_teams: Default::default(),
             window: false,
             terminal: vendetta_terminal::TMUX.to_owned(),
@@ -111,20 +107,14 @@ pub(crate) fn default_provider() -> String {
     }
 }
 
-/// The logins a new agent of `provider` may take from elsewhere: each with
-/// its default, while the worker offers a choice.
-pub(crate) fn logins(provider: &str) -> Vec<LaunchLogin> {
+/// `provider`'s Login row on `place` (`host` or empty for this host), as
+/// the kit builds it.
+pub(crate) fn login_row(place: &str, provider: &str) -> Vec<vendetta_kit::logins::KitLoginEntry> {
     with(|options| {
         options
-            .logins
-            .get(provider)
-            .map(|logins| {
-                logins
-                    .iter()
-                    .copied()
-                    .filter(|login| login.choose)
-                    .collect()
-            })
+            .launch
+            .as_ref()
+            .map(|launch| vendetta_kit::logins::row(launch, place, provider))
             .unwrap_or_default()
     })
 }
@@ -208,6 +198,8 @@ pub(crate) mod tests {
                     .map(|(id, name)| LaunchModel {
                         id: (*id).into(),
                         name: (*name).into(),
+                        login: None,
+                        source: None,
                     })
                     .collect(),
                 team: LaunchChoice {
@@ -215,6 +207,7 @@ pub(crate) mod tests {
                     effort: None,
                 },
                 logins: Vec::new(),
+                default_login: None,
             })
             .collect();
         super::set(
@@ -223,6 +216,7 @@ pub(crate) mod tests {
                 ephemeral_after_ms: 0,
                 providers,
                 project_teams: Default::default(),
+                placement: Default::default(),
             },
             false,
             vendetta_terminal::TMUX.to_owned(),

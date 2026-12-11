@@ -194,3 +194,85 @@ The sheet shows a Login row after Harness: each login as "Claude · This worker"
 the chosen place when present); denied ones grayed with the reason; the model list
 filters to the picked login. TUI, web, iOS alike; the kit builds the row
 (`logins::row(options, place, provider)`).
+
+## Delta: shared settings (placement is its first enforced setting)
+
+### Layers
+
+Each worker resolves `default < coordinator's shared layer < its own config.toml`, per key
+(deep merge of tables; an array or scalar is replaced whole). Enforced keys come only from
+the coordinator and config.toml can't override them; today that is `[[placement]]` alone.
+A worker with no `[coordinator]` has no shared layer and reads its own `[[placement]]`.
+
+### On the coordinator: coordinator.toml
+
+```toml
+[[shared]]                                     # every worker
+settings.harnesses.claude.team = { model = "opus", effort = "medium" }
+settings.auto_delete.ephemeral_after = "30m"
+
+[[shared]]
+on = { os = "macos" }                          # worker / os / tag, as placement
+settings.launch.terminal = "kitty"
+
+[[placement]]
+deny = "claude"
+on = { os = "macos" }
+```
+
+- `[[shared]]`: optional `on`, and `settings`, a table in config.toml's own shape.
+  Entries are read in order; a later matching entry wins per key.
+- `on`: `worker`, `os`, `tag` (no `kind`: sandboxes have no config).
+- `[[placement]]` moves here from the worker's config for joined workers (as approved).
+
+### Sync
+
+- Link message `shared_settings {version, entries, placement}`: sent on link-up and on each
+  change (a coordinator.toml reload or an edit). The worker applies `on` with its own
+  name, OS, and tags.
+- The worker writes `~/.config/vendetta/shared.toml`: its resolved shared layer plus the
+  rules, with a header "generated from the coordinator; edits are overwritten", written
+  atomically, the whole file each time (a removed key leaves it). It is used while the
+  coordinator is down and across restarts; config.toml is never written by the sync. A
+  written shared.toml reloads config as a config.toml change does.
+- Leaving the coordinator deletes shared.toml.
+
+### Shareable or host-only
+
+- `crates/base` keeps one registry of key patterns marked `shared` (e.g.
+  `harnesses.*.{team,model,effort,login,logins}`, `claude.login`, `auto_delete.*`,
+  `plugins.*.enabled` and their settings, skills/MCP, `tui.*` preferences, `teams.*`,
+  `notifications.*`). Everything else is host-only: paths, sockets, `tmux` socket, audio
+  devices, monitors, sandbox runtime, `[worker]`, `[coordinator]`, any key naming a local
+  file.
+- A host-only key in `[[shared]]` is a config error (coordinator side, `config check`);
+  a worker that receives one ignores it and logs it.
+- configuration-keys.md gains a Shared column; a test checks it against the registry.
+- Secrets: a key marked secret takes only a `pass://` reference in the shared layer; a
+  value is a config error.
+
+### Provenance and editing
+
+- `vendetta config show [KEY]` prints each effective value with its source: `default`,
+  `coordinator`, `this worker` (and the enforced ones marked `coordinator, enforced`).
+  `config check` validates shared.toml and, on a coordinator, `[[shared]]`.
+- Settings pages (plugin UI): a `toggle_row` bound to a config key gains
+  `source: default | coordinator | here`; the row shows it ("From coordinator", "Set here"),
+  and its `actions` gain **Override here** (copy to config.toml, on a shared value) and
+  **Reset to shared** (remove from config.toml, when the shared layer has it).
+- Flipping a switch on a worker writes that worker's config.toml, whatever the value's
+  source: a shared value becomes an override there, shown "Set here". **Reset to shared**
+  (a row action on an override the shared layer also has) removes it. Workers offer no way
+  to change the shared layer.
+- Only the coordinator's own Settings (a coordinator pairing) change the shared layer: an
+  edit there goes to coordinator.toml's untargeted `[[shared]]` entry (toml_edit, comments
+  kept) and is pushed to every worker. Only rows that exist today; no new pages.
+- Enforced rules are not editable from the apps.
+
+### Build split
+
+- A new member builds the layer (crates/base config loading, registry, shared.toml,
+  link message, `shared_set`, `config show`/`check`, the toggle_row `source` + actions in
+  the worker's pages); the placement core reads rules from the resolved config.
+- The TUI, web, and iOS members then render `source` and the two actions.
+- Migration of arch's config: by me after it ships, before/after shown to you first.

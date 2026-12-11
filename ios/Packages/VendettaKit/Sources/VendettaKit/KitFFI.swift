@@ -3858,6 +3858,149 @@ public func FfiConverterTypeKitLiveAndEnded_lower(_ value: KitLiveAndEnded) -> R
 
 
 /**
+ * One entry of the Login row.
+ */
+public struct KitLoginEntry {
+    /**
+     * `claude`, `codex`, `google`, or `native`.
+     */
+    public var provider: String
+    /**
+     * `own` or `coordinator`.
+     */
+    public var source: String
+    /**
+     * "Claude · This worker".
+     */
+    public var label: String
+    /**
+     * Whether it may be picked on the place; a denied one shows grayed.
+     */
+    public var allowed: Bool
+    /**
+     * Why it is denied, shown under it.
+     */
+    public var reason: String?
+    /**
+     * The one to preselect: the place's default, else the harness's, else
+     * the first allowed.
+     */
+    public var selected: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * `claude`, `codex`, `google`, or `native`.
+         */provider: String, 
+        /**
+         * `own` or `coordinator`.
+         */source: String, 
+        /**
+         * "Claude · This worker".
+         */label: String, 
+        /**
+         * Whether it may be picked on the place; a denied one shows grayed.
+         */allowed: Bool, 
+        /**
+         * Why it is denied, shown under it.
+         */reason: String?, 
+        /**
+         * The one to preselect: the place's default, else the harness's, else
+         * the first allowed.
+         */selected: Bool) {
+        self.provider = provider
+        self.source = source
+        self.label = label
+        self.allowed = allowed
+        self.reason = reason
+        self.selected = selected
+    }
+}
+
+#if compiler(>=6)
+extension KitLoginEntry: Sendable {}
+#endif
+
+
+extension KitLoginEntry: Equatable, Hashable {
+    public static func ==(lhs: KitLoginEntry, rhs: KitLoginEntry) -> Bool {
+        if lhs.provider != rhs.provider {
+            return false
+        }
+        if lhs.source != rhs.source {
+            return false
+        }
+        if lhs.label != rhs.label {
+            return false
+        }
+        if lhs.allowed != rhs.allowed {
+            return false
+        }
+        if lhs.reason != rhs.reason {
+            return false
+        }
+        if lhs.selected != rhs.selected {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(provider)
+        hasher.combine(source)
+        hasher.combine(label)
+        hasher.combine(allowed)
+        hasher.combine(reason)
+        hasher.combine(selected)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitLoginEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitLoginEntry {
+        return
+            try KitLoginEntry(
+                provider: FfiConverterString.read(from: &buf), 
+                source: FfiConverterString.read(from: &buf), 
+                label: FfiConverterString.read(from: &buf), 
+                allowed: FfiConverterBool.read(from: &buf), 
+                reason: FfiConverterOptionString.read(from: &buf), 
+                selected: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitLoginEntry, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.provider, into: &buf)
+        FfiConverterString.write(value.source, into: &buf)
+        FfiConverterString.write(value.label, into: &buf)
+        FfiConverterBool.write(value.allowed, into: &buf)
+        FfiConverterOptionString.write(value.reason, into: &buf)
+        FfiConverterBool.write(value.selected, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitLoginEntry_lift(_ buf: RustBuffer) throws -> KitLoginEntry {
+    return try FfiConverterTypeKitLoginEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitLoginEntry_lower(_ value: KitLoginEntry) -> RustBuffer {
+    return FfiConverterTypeKitLoginEntry.lower(value)
+}
+
+
+/**
  * A read marker to send, if one advanced, and the report.
  */
 public struct KitMarked {
@@ -4934,6 +5077,99 @@ public func FfiConverterTypeKitPin_lift(_ buf: RustBuffer) throws -> KitPin {
 #endif
 public func FfiConverterTypeKitPin_lower(_ value: KitPin) -> RustBuffer {
     return FfiConverterTypeKitPin.lower(value)
+}
+
+
+/**
+ * What placement rules say of a harness on a place.
+ */
+public struct KitPlacementVerdict {
+    /**
+     * The harness may not start there: show it grayed with `reason`.
+     */
+    public var denied: Bool
+    public var reason: String?
+    /**
+     * Its Login row there.
+     */
+    public var logins: [KitLoginEntry]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The harness may not start there: show it grayed with `reason`.
+         */denied: Bool, reason: String?, 
+        /**
+         * Its Login row there.
+         */logins: [KitLoginEntry]) {
+        self.denied = denied
+        self.reason = reason
+        self.logins = logins
+    }
+}
+
+#if compiler(>=6)
+extension KitPlacementVerdict: Sendable {}
+#endif
+
+
+extension KitPlacementVerdict: Equatable, Hashable {
+    public static func ==(lhs: KitPlacementVerdict, rhs: KitPlacementVerdict) -> Bool {
+        if lhs.denied != rhs.denied {
+            return false
+        }
+        if lhs.reason != rhs.reason {
+            return false
+        }
+        if lhs.logins != rhs.logins {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(denied)
+        hasher.combine(reason)
+        hasher.combine(logins)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitPlacementVerdict: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitPlacementVerdict {
+        return
+            try KitPlacementVerdict(
+                denied: FfiConverterBool.read(from: &buf), 
+                reason: FfiConverterOptionString.read(from: &buf), 
+                logins: FfiConverterSequenceTypeKitLoginEntry.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitPlacementVerdict, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.denied, into: &buf)
+        FfiConverterOptionString.write(value.reason, into: &buf)
+        FfiConverterSequenceTypeKitLoginEntry.write(value.logins, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitPlacementVerdict_lift(_ buf: RustBuffer) throws -> KitPlacementVerdict {
+    return try FfiConverterTypeKitPlacementVerdict.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitPlacementVerdict_lower(_ value: KitPlacementVerdict) -> RustBuffer {
+    return FfiConverterTypeKitPlacementVerdict.lower(value)
 }
 
 
@@ -8885,6 +9121,30 @@ fileprivate struct FfiConverterOptionTypeKitPageView: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeKitPlacementVerdict: FfiConverterRustBuffer {
+    typealias SwiftType = KitPlacementVerdict?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitPlacementVerdict.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitPlacementVerdict.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeKitRange: FfiConverterRustBuffer {
     typealias SwiftType = KitRange?
 
@@ -9566,6 +9826,31 @@ fileprivate struct FfiConverterSequenceTypeKitJobStep: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeKitJobStep.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeKitLoginEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [KitLoginEntry]
+
+    public static func write(_ value: [KitLoginEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKitLoginEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KitLoginEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KitLoginEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKitLoginEntry.read(from: &buf))
         }
         return seq
     }
@@ -10501,6 +10786,34 @@ public func latestLine(text: String) -> String  {
     )
 })
 }
+/**
+ * The indexes of a harness's models offered on the picked login
+ * (`logins::models`).
+ */
+public func loginsModels(options: String, provider: String, login: String, source: String) -> [UInt32]  {
+    return try!  FfiConverterSequenceUInt32.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_logins_models(
+        FfiConverterString.lower(options),
+        FfiConverterString.lower(provider),
+        FfiConverterString.lower(login),
+        FfiConverterString.lower(source),$0
+    )
+})
+}
+/**
+ * A harness's Login row on a place (`logins::row`); `options` is
+ * `agents options`' JSON, `place` empty for the host. Empty when the
+ * options do not read.
+ */
+public func loginsRow(options: String, place: String, provider: String) -> [KitLoginEntry]  {
+    return try!  FfiConverterSequenceTypeKitLoginEntry.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_logins_row(
+        FfiConverterString.lower(options),
+        FfiConverterString.lower(place),
+        FfiConverterString.lower(provider),$0
+    )
+})
+}
 public func markFitted(note: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_mark_fitted(
@@ -10918,6 +11231,19 @@ public func placeShort(worker: String?, sandbox: String?) -> String?  {
     uniffi_vendetta_kit_fn_func_place_short(
         FfiConverterOptionString.lower(worker),
         FfiConverterOptionString.lower(sandbox),$0
+    )
+})
+}
+/**
+ * What placement rules deny a harness on a place (`placement::verdict`);
+ * none when the options do not read.
+ */
+public func placementVerdict(options: String, place: String, provider: String) -> KitPlacementVerdict?  {
+    return try!  FfiConverterOptionTypeKitPlacementVerdict.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_placement_verdict(
+        FfiConverterString.lower(options),
+        FfiConverterString.lower(place),
+        FfiConverterString.lower(provider),$0
     )
 })
 }
@@ -12087,6 +12413,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_latest_line() != 11857) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_logins_models() != 61550) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_logins_row() != 37949) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_mark_fitted() != 40155) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -12211,6 +12543,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_place_short() != 19396) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_placement_verdict() != 25180) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_project_color_name() != 33809) {

@@ -1547,19 +1547,30 @@ worktrees, `gone` once its folder is), `project_set {id, name?, color?, default_
 (`project_set`: sets each field given, `color` 0 to 11, `default_place` one of its
 `places`; replies `{}`, and a `projects` event and the group's `group` event follow),
 `options` (`launch_options`, replied as
-`{default_provider, ephemeral_after_ms, providers:[{provider, models, team:{model?, effort?}, logins?:[{provider, default, choose}]}], project_teams?}`:
+`{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?}], team:{model?, effort?}, logins?:[{provider, source, label}], default_login?:{provider, source}}], project_teams?, placement?}`:
 what `create` may take, `project_teams` (`{PROJECT: {PROVIDER: {model?, effort?}}}`) a
 project's team settings where its workflows set others than `team`; its efforts are the [harness](#harnesses)'s, and a running agent of one
-with `changes_model_live` takes `set_choice`), `history` (`list_history`,
+with `changes_model_live` takes `set_choice`. `logins` is every login a new agent of the
+provider can start on here (`provider` `claude`, `codex`, `google`, or `native`, the
+harness's own; `source` `own` or `coordinator`, coordinator ones only while joined and
+served; `label` the Login row's words), `default_login` the one a create naming none takes;
+a model's `login` is the login it runs on (absent: every one), `source` set when only that
+source has it, so the model list shows the picked login's. `placement`
+(`{PLACE: {PROVIDER: {reason?, logins?:[{provider, source, reason}], default_login?}}}`, only
+places and harnesses with something denied; `PLACE` as `projects` names places, `host` for
+this worker) is what [placement rules](configuration.md#placement) deny: `reason` the harness
+there, `logins` those logins there, `default_login` what a start there takes when it differs.
+The kit's `logins::row` and `placement::verdict` read it for every app), `history` (`list_history`,
 replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,muted,kept,ephemeral,deletes_ms?}]`,
 live agents first with running ones leading, then by recent activity; an entry
 with an app chat carries it as `topic`; `muted` marks an agent the owner or its manager
 muted, which clients list below the rest and rank after them in searches; no event says history changed, so a client
 holding it reads it again when a chat appears, goes, or changes `state`), `create` (an optional
-`model` and `effort` from `options` start it on them; `logins`
-(`[{provider, source}]`, each a login its provider's `logins` lists with `choose`, `source`
-`own` or `coordinator`) where it takes those logins, the rest their `default`; `info` adds a
-running agent's `logins`; `project_id`, a project's `id`
+`model` and `effort` from `options` start it on them; `login` (`{provider, source}`, one of
+its provider's `logins`) the login it starts on, its harness's other logins routed as
+configured; absent, `default_login`, or placement's for the place; refused `login_denied` or
+`harness_denied` where a placement rule denies it; `info` adds a running agent's `login` and
+`logins`; `project_id`, a project's `id`
 from `projects`, starts it in that project's checkout on `place` (its `default_place` when
 absent), in `subdir` within it, cloned there first when the place is `clonable`, and
 takes no `cwd`; `group`, a received shared

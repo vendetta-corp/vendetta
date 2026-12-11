@@ -1790,16 +1790,31 @@ pub enum LoginProvider {
     Codex,
     /// The Google login Antigravity uses.
     Google,
+    /// The harness's own login or provider config (its `/login`): its
+    /// source is always `own`.
+    Native,
 }
 
 impl LoginProvider {
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Google];
+    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Google, Self::Native];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Google => "google",
+            Self::Native => "native",
+        }
+    }
+
+    /// How the apps name it: "Claude", "ChatGPT", "Google"; the harness's
+    /// own is named with its harness.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "ChatGPT",
+            Self::Google => "Google",
+            Self::Native => "Its own login",
         }
     }
 
@@ -1810,8 +1825,9 @@ impl LoginProvider {
     }
 }
 
-/// Where an agent takes one provider's login: `agents create`'s `logins`,
-/// and a running agent's in `agents info`.
+/// A login: a provider and where it comes from. `agents create`'s
+/// `login` (the one a new agent starts on), a running agent's `login` and
+/// `logins` in `agents info`.
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentLogin {
@@ -1819,15 +1835,39 @@ pub struct AgentLogin {
     pub source: LoginSource,
 }
 
-/// A login a new agent of a harness runs on: where it comes from unless the
-/// create names another, and whether it may (`choose`: only while the
-/// coordinator serves that login).
+/// A login a new agent of a harness can start on here, as the Login row
+/// names it ("Claude · This worker").
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LaunchLogin {
     pub provider: LoginProvider,
-    pub default: LoginSource,
-    pub choose: bool,
+    pub source: LoginSource,
+    pub label: String,
+}
+
+/// What placement rules deny one harness on one place (`options.placement`).
+#[typeshare]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PlacementVerdict {
+    /// Set: the harness may not start there, saying why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The logins it may not start on there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logins: Vec<DeniedLogin>,
+    /// What a start there takes when it differs from the harness's
+    /// `default_login`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_login: Option<AgentLogin>,
+}
+
+/// A login a placement rule denies, and why.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct DeniedLogin {
+    pub provider: LoginProvider,
+    pub source: LoginSource,
+    pub reason: String,
 }
 
 /// A Claude item's source: `sharing` `login` changes it on the list's own target.
@@ -3287,9 +3327,13 @@ pub struct LaunchProvider {
     pub provider: String,
     pub models: Vec<LaunchModel>,
     pub team: LaunchChoice,
-    /// The logins its agents run on, one per provider its harness uses.
+    /// Every login a new agent of it can start on here: coordinator ones
+    /// only while joined and served; a sandbox's, what its Sharing grants.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub logins: Vec<LaunchLogin>,
+    /// The login a start naming none takes, placement aside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_login: Option<AgentLogin>,
 }
 
 /// A model a provider's picker offers: `id`, what a launch or a change takes,
@@ -3299,6 +3343,13 @@ pub struct LaunchProvider {
 pub struct LaunchModel {
     pub id: String,
     pub name: String,
+    /// The login it runs on; the Login row's pick shows only its models.
+    /// Absent: offered on every login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<LoginProvider>,
+    /// Set when only that source of its login has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<LoginSource>,
 }
 
 /// `agents set_choice`: the model and effort a chat's running agent was
@@ -3469,6 +3520,12 @@ pub struct LaunchOptions {
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub project_teams:
         std::collections::HashMap<String, std::collections::HashMap<String, LaunchChoice>>,
+    /// Per place (`host`, a sandbox, `WORKER`, `WORKER/SANDBOX`), per
+    /// harness, what placement rules deny there: only places and harnesses
+    /// with something denied.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub placement:
+        std::collections::HashMap<String, std::collections::HashMap<String, PlacementVerdict>>,
 }
 
 #[typeshare]

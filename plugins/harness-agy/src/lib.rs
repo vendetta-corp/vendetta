@@ -458,6 +458,8 @@ pub fn models(text: &str) -> Vec<vendetta_harness::wire::OfferedModel> {
         .map(|(id, name)| vendetta_harness::wire::OfferedModel {
             id: id.into(),
             name: name.chars().take(128).collect(),
+            login: None,
+            source: None,
         })
         .collect()
 }
