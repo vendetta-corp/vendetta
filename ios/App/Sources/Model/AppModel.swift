@@ -40,6 +40,8 @@ enum Route: Hashable {
     case plugin(plugin: String, page: String)
     /// The fleet's workers and the hosts they made.
     case hosts
+    /// The coordinator's workers, each with its OS and icon.
+    case workers
     /// A host a fleet worker made: `at` that worker's name, nil for the one the app is relayed through.
     case madeHost(at: String?, name: String)
 
@@ -66,6 +68,7 @@ enum Route: Hashable {
         case .providerItems(let plugin, let page, let node): return "items/\(plugin)/\(page)/\(node)"
         case .plugin(let plugin, let page): return "p/\(plugin)/\(page)"
         case .hosts: return "hosts"
+        case .workers: return "workers"
         case .madeHost(let at?, let name): return "hosts/\(at)/\(name)"
         case .madeHost(nil, let name): return "hosts/\(name)"
         }
@@ -99,6 +102,7 @@ enum Route: Hashable {
             guard (1...2).contains(rest.count), !rest.contains(where: \.isEmpty) else { return nil }
             self = .madeHost(at: rest.count == 2 ? rest[0] : nil, name: rest.last!)
         case "hosts": self = .hosts
+        case "workers": self = .workers
         case "items" where parts.count == 2:
             let rest = parts[1].split(separator: "/", maxSplits: 2).map(String.init)
             guard rest.count == 3, !rest.contains(where: \.isEmpty) else { return nil }
@@ -314,6 +318,12 @@ final class AppModel {
     /// Whether the coordinator hears each of its workers, by id, as its latest list says;
     /// a chat on one it does not hear is out of reach.
     private(set) var workerLinks: [String: Bool] = [:]
+    /// The coordinator's workers with their OS and icon, as its latest list gives them, kept
+    /// between runs so icons draw before the first snapshot; empty off a coordinator.
+    private(set) var workers: [WireWorkerAddress] = AppModel.savedWorkers()
+    /// The worker the app is paired with, on a worker's pairing (`self_worker`): it never falls
+    /// back, and every other worker's chat is read-only.
+    private(set) var pairedWorker: String?
     /// The paired server's endpoints, the session's.
     @ObservationIgnored private var endpoints: KitEndpoints?
     private(set) var server: URL?
@@ -910,6 +920,7 @@ final class AppModel {
         self.endpoints = endpoints
         direct = nil
         workerLinks = [:]
+        pairedWorker = endpoints.pairedWorker()
         let session = Session(
             factory: factory, url: url, credentials: credentials,
             resume: { [weak self] in
@@ -1047,8 +1058,9 @@ final class AppModel {
     /// The worker a chat's agent runs on while it is out of reach: the app is direct
     /// to another worker, which only the coordinator relays to (`workerUnreachable`).
     func unreachableWorker(_ topic: Topic?) -> WireTopicWorker? {
-        // Read so a view redraws as the app goes direct or the worker drops off.
+        // Read so a view redraws as the app goes direct, the pairing turns out a worker's, or the worker drops off.
         _ = direct
+        _ = pairedWorker
         guard let topic, let worker = worker(of: topic) else { return nil }
         _ = workerLinks[worker.id]
         guard endpoints?.workerUnreachable(worker: worker.id) == true else { return nil }
@@ -1061,6 +1073,59 @@ final class AppModel {
     var unreachableDirect: Bool {
         _ = direct
         return endpoints?.direct() != nil
+    }
+
+    /// The note in a read-only chat's composer's place, naming its worker, worded for why
+    /// it is out of reach: another worker's chat on a worker's pairing, the app direct to
+    /// another worker, or the coordinator not hearing it.
+    func unreachableNote(_ name: String) -> String {
+        _ = direct
+        _ = pairedWorker
+        return endpoints?.unreachableNote(name: name) ?? workerUnreachableNote(name: name, direct: false)
+    }
+
+    /// The worker a chat's icon shows: as the chat names it, else, direct to a worker,
+    /// as the coordinator named it; nil off a fleet.
+    func iconWorker(of topic: Topic) -> WireTopicWorker? {
+        // Off a fleet only the chat names its worker: no endpoint lookup for each row's draw.
+        guard let worker = topic.worker ?? (onWorkers ? worker(of: topic) : nil) else { return nil }
+        return WireTopicWorker(id: worker.id, name: Self.displayName(worker, names: knownWorkerNames))
+    }
+
+    /// The icon `worker` is drawn with (the kit's `workerIcon`): the owner's pick, else by its OS.
+    func workerIcon(_ worker: String) -> String {
+        let listed = workers.first { $0.id == worker }
+        return VendettaKit.workerIcon(os: listed?.os ?? "", icon: listed?.icon)
+    }
+
+    static let workersKey = "workerList"
+
+    private static func savedWorkers() -> [WireWorkerAddress] {
+        guard let data = UserDefaults.standard.object(forKey: workersKey) as? Data else { return [] }
+        return (try? JSONDecoder().decode([WireWorkerAddress].self, from: data)) ?? []
+    }
+
+    /// A snapshot's, welcome's, or `workers` event's list; an empty one keeps the workers known.
+    private func takeWorkers(_ value: JSON) {
+        guard let listed = try? value.decode([WireWorkerAddress].self), !listed.isEmpty, listed != workers else { return }
+        workers = listed
+        UserDefaults.standard.set(try? JSONEncoder().encode(listed), forKey: Self.workersKey)
+    }
+
+    /// Gives a worker the owner's icon, a built-in one or one emoji, or its default with nil.
+    /// Nil once the coordinator took it, else what to show.
+    func setWorkerIcon(_ worker: String, icon: String?) async -> String? {
+        if let icon, !VendettaKit.workerIconValid(icon: icon) { return "Pick one of the icons or a single emoji." }
+        let id = UUID().uuidString
+        switch await request(["type": "workers", "action": "set_icon", "args": ["id": .string(worker), "icon": icon.map(JSON.string) ?? .null]], id: id) {
+        case .done:
+            refusals[id] = nil
+            return nil
+        case .failed(let message), .uncertain(let message):
+            let refusal = refusals.removeValue(forKey: id)
+            if refusal == .coordinatorUnreachable { return "The coordinator can't be reached, so icons can't change until it is back." }
+            return message
+        }
     }
 
     func workerNames(_ topics: [Topic]) -> [String] {
@@ -1297,6 +1362,12 @@ final class AppModel {
             let links = Dictionary(listed.map { ($0.id, $0.linked) }, uniquingKeysWith: { a, _ in a })
             if !links.isEmpty, links != workerLinks { workerLinks = links }
             for worker in listed where worker.name != worker.id { knownWorkerNames[worker.id] = worker.name }
+            takeWorkers(latest["workers"])
+        }
+        // The session told the endpoints first: a server naming `self_worker` is a worker's pairing.
+        if events.contains(where: { ["snapshot", "welcome"].contains($0["type"].string ?? "") }) {
+            let paired = endpoints?.pairedWorker()
+            if paired != pairedWorker { pairedWorker = paired }
         }
         // A snapshot, a resumed connection's welcome, and a features event each
         // say whether the server takes the `live` frame.
@@ -1679,7 +1750,7 @@ final class AppModel {
     /// sent and never arrive. True, and the reason in a toast, when `topic`'s is out of reach.
     private func refusedUnreachable(_ topic: String?) -> Bool {
         guard let away = unreachableWorker(topic.flatMap { state.topics[$0] }) else { return false }
-        toast = Toast(text: workerUnreachableNote(name: away.name, direct: unreachableDirect), isError: true)
+        toast = Toast(text: unreachableNote(away.name), isError: true)
         return true
     }
 
@@ -2164,6 +2235,8 @@ final class AppModel {
     /// A message's button; `vault` with a secret request's choice, the save's vault the owner saw picked;
     /// `value` with an ask's Send, what the owner typed, kept nowhere but this frame.
     func press(_ button: Choice, on message: Message, vault: String? = nil, value: String? = nil) {
+        // A read-only chat takes no answers: its worker would refuse them.
+        guard !refusedUnreachable(message.topic) else { return }
         Haptics.select()
         // Its own ID, so Vendetta runs it once however often it arrives.
         var frame: [String: JSON] = [
@@ -2609,6 +2682,8 @@ final class AppModel {
     func queue(
         _ action: String, topic: String, id: String? = nil, text: String? = nil, index: Int? = nil, mentions: JSON = []
     ) async -> Bool {
+        // A read-only chat's queue is shown, never changed: its worker would refuse it.
+        guard !refusedUnreachable(topic) else { return false }
         var frame: [String: JSON] = ["type": "queue", "action": .string(action), "topic": .string(topic)]
         if let id { frame["id"] = .string(id) }
         if let text { frame["text"] = .string(text) }

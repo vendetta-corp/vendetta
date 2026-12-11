@@ -1345,7 +1345,9 @@ struct ChatActions: ViewModifier {
                 }
             }
             .swipeActions(edge: .trailing) {
-                if !topic.master && topic.access.manages {
+                // A read-only chat, its worker out of reach, keeps only its pin.
+                let away = model.unreachableWorker(topic) != nil
+                if !topic.master && topic.access.manages && !away {
                     Button { deleting = true } label: { Label("Delete", systemImage: "trash") }
                         .tint(.red)
                 }
@@ -1371,7 +1373,7 @@ struct ChatActions: ViewModifier {
                     }
                     .tint(.orange)
                 }
-                if topic.access.drives && !topic.starting {
+                if topic.access.drives && !topic.starting && !away {
                     Button {
                         Haptics.select()
                         recording = true
@@ -1396,7 +1398,9 @@ struct ChatActions: ViewModifier {
         ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
             if index > 0 { Divider() }
             // The plugins' items, a group of their own before the last (stopping and deleting).
-            if index == sections.count - 1 { PluginMenuItems(topic: topic.id, live: topic.state != .exited, trailing: true) }
+            if index == sections.count - 1 && model.unreachableWorker(topic) == nil {
+                PluginMenuItems(topic: topic.id, live: topic.state != .exited, trailing: true)
+            }
             ForEach(section, id: \.self) { action in
                 if action == .stop || action == .pause, case let control = stopControl(topic, now: now), control.phase != "stop" {
                     // Stopping counts, then Force stop, which asks first as Stop does.
@@ -2072,11 +2076,13 @@ struct TopicRow: View {
                     ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
                     SandboxMark(sandbox: topic.sandbox?.dimmed == true && !model.simple ? topic.sandbox : nil, name: false)
+                    // Its worker at a glance, before its place.
+                    if let worker = model.iconWorker(of: topic) { WorkerIcon(worker: worker) }
                     if let away {
-                        WorkerMark(name: away.name, unreachable: true)
+                        WorkerMark(name: away.name, unreachable: true, symbol: false)
                     } else if CheckoutLine(topic.checkout) == nil, let place = model.place(of: topic) {
-                        // No folder line to lead: the place goes beside the name.
-                        PlaceMark(place: place)
+                        // No folder line to lead: the place goes beside the name, its worker's icon before it.
+                        PlaceMark(place: place, symbol: place.sandbox)
                     }
                     SharedMark(shared: topic.shared)
                     SharesMark(shares: topic.shares)
@@ -2130,11 +2136,13 @@ struct TopicRow: View {
                     ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
                     SandboxMark(sandbox: topic.sandbox?.dimmed == true && !model.simple ? topic.sandbox : nil, name: false)
+                    // Its worker at a glance, before its place.
+                    if let worker = model.iconWorker(of: topic) { WorkerIcon(worker: worker) }
                     if let away {
-                        WorkerMark(name: away.name, unreachable: true)
+                        WorkerMark(name: away.name, unreachable: true, symbol: false)
                     } else if CheckoutLine(topic.checkout) == nil, let place = model.place(of: topic) {
-                        // No folder line to lead: the place goes beside the name.
-                        PlaceMark(place: place)
+                        // No folder line to lead: the place goes beside the name, its worker's icon before it.
+                        PlaceMark(place: place, symbol: place.sandbox)
                     }
                     SharedMark(shared: topic.shared, name: false)
                     SharesMark(shares: topic.shares)
@@ -2766,6 +2774,72 @@ struct SandboxMark: View {
     }
 }
 
+/// A worker's icon, as the kit names it (`workerIcon`): a built-in one as its symbol, or
+/// the owner's emoji.
+struct WorkerGlyph: View {
+    var icon: String
+    var size: CGFloat = 12
+
+    /// The SF Symbol of a built-in icon; nil for an emoji.
+    static func symbol(_ icon: String) -> String? {
+        switch icon {
+        case "linux": "terminal"
+        case "apple": "apple.logo"
+        case "desktop": "desktopcomputer"
+        case "laptop": "laptopcomputer"
+        case "server": "server.rack"
+        case "raspberry-pi": "cpu"
+        case "cloud": "cloud"
+        default: nil
+        }
+    }
+
+    /// A built-in icon's name in words.
+    static func title(_ icon: String) -> String {
+        switch icon {
+        case "linux": "Linux"
+        case "apple": "Apple"
+        case "desktop": "Desktop"
+        case "laptop": "Laptop"
+        case "server": "Server"
+        case "raspberry-pi": "Raspberry Pi"
+        case "cloud": "Cloud"
+        default: icon
+        }
+    }
+
+    var body: some View {
+        if let symbol = Self.symbol(icon) {
+            Image(systemName: symbol).font(.system(size: size, weight: .regular))
+        } else {
+            Text(icon).font(.system(size: size))
+        }
+    }
+}
+
+/// The worker a chat runs on, at a glance by its icon; a long press shows its name.
+struct WorkerIcon: View {
+    @Environment(AppModel.self) private var model
+    var worker: WireTopicWorker
+    var size: CGFloat = 12
+
+    var body: some View {
+        let name = worker.name
+        WorkerGlyph(icon: model.workerIcon(worker.id), size: size)
+            .foregroundStyle(Quiet.faint)
+            .padding(4)
+            .contentShape(Rectangle())
+            .padding(-4)
+            .contextMenu {
+                Text("On \(name)")
+            }
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("On \(name)")
+            .accessibilityIdentifier("worker-icon-\(name)")
+    }
+}
+
 /// Which of the coordinator's workers an agent runs on, or a project's agents do: a
 /// quiet label, shown only while there is more than one worker.
 struct WorkerMark: View {
@@ -2774,11 +2848,14 @@ struct WorkerMark: View {
     var unreachable = false
     /// Where a header says "Unreachable" on the line below, the name alone.
     var state = true
+    /// Beside its worker's icon, no rack of its own.
+    var symbol = true
 
-    init(name: String?, unreachable: Bool = false, state: Bool = true) {
+    init(name: String?, unreachable: Bool = false, state: Bool = true, symbol: Bool = true) {
         names = name.map { [$0] } ?? []
         self.unreachable = unreachable
         self.state = state
+        self.symbol = symbol
     }
     init(names: [String]) { self.names = names }
 
@@ -2786,7 +2863,7 @@ struct WorkerMark: View {
         if !names.isEmpty {
             let list = names.joined(separator: ", ")
             HStack(spacing: 2) {
-                Image(systemName: "server.rack")
+                if symbol { Image(systemName: "server.rack") }
                 Text(list).lineLimit(1)
                 // The name gives way first: the state always shows.
                 if unreachable && state { Text("· unreachable").lineLimit(1).fixedSize() }
@@ -3227,10 +3304,12 @@ struct PlaceMark: View {
     var place: AgentPlace
     /// Before a folder on the same line: a separator follows.
     var separated = false
+    /// Its symbol; none for a host beside its worker's icon.
+    var symbol = true
 
     var body: some View {
         HStack(spacing: 2) {
-            Image(systemName: place.symbol)
+            if symbol { Image(systemName: place.symbol) }
             Text(place.short).lineLimit(1)
             if separated { Text("·").padding(.leading, 2) }
         }
