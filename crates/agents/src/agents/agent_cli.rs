@@ -403,8 +403,9 @@ pub enum Command {
         #[arg(long)]
         effort: Option<String>,
         /// The login it starts on: a PROVIDER `vendetta agent options` lists for
-        /// the harness, then =own or =coordinator for its source (default: as
-        /// configured; no --login, its `[harnesses.ID] login`).
+        /// the harness, and =own or =coordinator for its source (default: the
+        /// configured source). Without --login: `[harnesses.ID] login`, else
+        /// the harness's first, or the place's default where its rules deny that.
         #[arg(long = "login", value_name = "PROVIDER[=SOURCE]", value_parser = login_argument, conflicts_with = "person")]
         login: Option<Value>,
         /// An immutable session profile, as JSON, for a harness that takes
@@ -1332,7 +1333,7 @@ fn plan_item(text: &str, status: TodoStatus) -> Result<TodoItem> {
     Ok(item)
 }
 
-/// `--login PROVIDER=SOURCE`, as `create_agent` takes it.
+/// `--login PROVIDER[=SOURCE]`, as `create_agent` takes it.
 fn login_argument(text: &str) -> std::result::Result<Value, String> {
     let (provider, source) = match text.split_once('=') {
         Some((provider, source)) => (provider, Some(source)),

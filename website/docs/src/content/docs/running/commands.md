@@ -136,7 +136,7 @@ Options:
 
 ```text
 Prints the `list_agents` answer as JSON:
-{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, checkout: {path, place}, conversation_key, cwd, declared: {failed, folder, id, idle_stopped, paused}, deletes_ms, ephemeral, id, idle_member_ms, kept, launch_token, limit_resets_ms, managed, manager, managers, master, muted, pane, pane_index, pid, process_key, project, project_id, project_name, provider, question_pending, quiet, sandbox: {host_pane, name, pane, pid, session, state, window}, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}]}
+{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, checkout: {path, place}, conversation_key, cwd, declared: {failed, folder, id, idle_stopped, paused}, deletes_ms, ephemeral, id, idle_member_ms, kept, launch_token, limit_resets_ms, managed, manager, managers, master, muted, pane, pane_index, picture, pid, process_key, project, project_id, project_name, provider, question_pending, quiet, sandbox: {host_pane, name, pane, pid, session, state, window}, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}]}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -235,7 +235,7 @@ Options:
 
 ```text
 Prints the `list_history` answer as JSON:
-{entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, conversation_key, cwd, declared: {failed, folder, id, idle_stopped, paused}, deletes_ms, detail, ephemeral, exited, id, kept, managed, manager, managers, master, muted, named, pane, pid, process_key, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}]}
+{entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, conversation_key, cwd, declared: {failed, folder, id, idle_stopped, paused}, deletes_ms, detail, ephemeral, exited, id, kept, managed, manager, managers, master, muted, named, pane, picture, pid, process_key, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}]}
 Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
@@ -700,8 +700,8 @@ Options:
           The provider's model, such as opus or gpt-5.5 (default: the provider's, or for a manager's agent, its workflows' team setting)
       --effort <EFFORT>
           The provider's effort, such as high; `vendetta agent options` lists each provider's (default: as --model)
-      --login <PROVIDER=SOURCE>
-          Where it takes one login its harness uses: PROVIDER=own|coordinator; repeat for more. `vendetta agent options` lists each harness's (default: its `[harnesses.ID] logins`)
+      --login <PROVIDER[=SOURCE]>
+          The login it starts on: a PROVIDER `vendetta agent options` lists for the harness, and =own or =coordinator for its source (default: the configured source). Without --login: `[harnesses.ID] login`, else the harness's first, or the place's default where its rules deny that
       --profile <PROFILE>
           An immutable session profile, as JSON, for a harness that takes one
       --manager
@@ -1281,12 +1281,12 @@ Options:
 
 ```text
 Prints the `agent_info` answer as JSON:
-{as_of_ms, context: {used, window}, conversation_key, credits: {balance, unlimited}, id, limits: [{as_of_ms, name, resets_at_ms, scope, used_percent, window_minutes}], logins: [{provider, source}], model: {detail, effort, id, name, provider, provider_name}, plan, provider, session: {cache_read, cache_write, cost_usd, input, output, reasoning, responses}, supported}
+{as_of_ms, context: {used, window}, conversation_key, credits: {balance, unlimited}, id, limits: [{as_of_ms, name, resets_at_ms, scope, used_percent, window_minutes}], login: {provider, source}, logins: [{provider, source}], model: {detail, effort, id, name, provider, provider_name}, plan, provider, session: {cache_read, cache_write, cost_usd, input, output, reasoning, responses}, supported}
 ```
 
 ### `vendetta agent options`
 
-What `create` takes: each provider's suggested models and efforts, and what a manager's agents run with by default
+What `create` takes: each provider's suggested models, efforts, and logins, what a manager's agents run with by default, and what placement rules deny on each place (`denied`, in words)
 
 ```text
 vendetta agent options [OPTIONS]
@@ -1304,7 +1304,7 @@ Options:
 
 ```text
 Prints the `launch_options` answer as JSON:
-{default_provider, ephemeral_after_ms, master_start, places, project_teams: {NAME: {NAME: {effort, model}}}, providers: [{logins: [{choose, default, provider}], models: [{id, name}], provider, team: {effort, model}}], terminal, window}
+{default_provider, ephemeral_after_ms, master_start, placement: {NAME: {NAME: {default_login: {…}, logins: [{…}], reason}}}, places, project_teams: {NAME: {NAME: {effort, model}}}, providers: [{default_login: {provider, source}, logins: [{label, provider, source}], models: [{id, login, name, source}], provider, team: {effort, model}}], terminal, window}
 ```
 
 ### `vendetta agent commands`
@@ -2812,10 +2812,23 @@ vendetta config [OPTIONS] <COMMAND>
 
 ### `vendetta config check`
 
-Parse and validate the config file without applying it
+Parse and validate the config file, with the coordinator's shared layer and, on a coordinator, coordinator.toml's [[shared]], without applying it
 
 ```text
 vendetta config check [OPTIONS]
+```
+
+### `vendetta config show`
+
+Each value this worker runs with and where it comes from: default, coordinator, or this worker
+
+```text
+vendetta config show [OPTIONS] [KEY]
+```
+
+```text
+Arguments:
+  [KEY]  One key or table, dotted: `auto_delete.after`, `plugins.ntfy`
 ```
 
 ### `vendetta config reload`
