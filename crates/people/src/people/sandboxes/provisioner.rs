@@ -547,22 +547,36 @@ impl Runtime {
         )
     }
 
-    /// An image as a tar stream on stdout.
+    /// An image as a tar stream on stdout, in a scope of its own.
     pub fn save_command(&self, reference: &str) -> Result<Command> {
-        self.driver.command(
+        let command = self.driver.command(
             Request::SaveCommand {
                 reference: reference.into(),
             },
             DEADLINE,
-        )
+        )?;
+        Ok(vendetta_instance::own_unit(command, "image-save"))
     }
 
-    /// Loads an image's tar stream from stdin.
+    /// Loads an image's tar stream from stdin, in a scope of its own.
     pub fn load_command(&self) -> Result<Command> {
-        self.driver.command(Request::LoadCommand, DEADLINE)
+        let command = self.driver.command(Request::LoadCommand, DEADLINE)?;
+        Ok(vendetta_instance::own_unit(command, "image-load"))
     }
 
+    /// Builds an image, in a scope of its own: a build compiles, and its
+    /// layers' page cache is no service's.
     pub fn build_command(
+        &self,
+        tag: &str,
+        context: &Path,
+        args: Vec<(String, String)>,
+    ) -> Result<Command> {
+        let command = self.build_argv(tag, context, args)?;
+        Ok(vendetta_instance::own_unit(command, "image-build"))
+    }
+
+    fn build_argv(
         &self,
         tag: &str,
         context: &Path,
@@ -594,13 +608,15 @@ impl Runtime {
         )
     }
 
+    /// Pulls an image, in a scope of its own.
     pub fn pull_command(&self, reference: &str) -> Result<Command> {
-        self.driver.command(
+        let command = self.driver.command(
             Request::PullCommand {
                 reference: reference.into(),
             },
             DEADLINE,
-        )
+        )?;
+        Ok(vendetta_instance::own_unit(command, "image-pull"))
     }
 
     /// The runtime's Engine API socket here, for a reporter with no CLI
