@@ -109,7 +109,7 @@ final class HomeProjectsTests: XCTestCase {
         XCTAssertTrue(home.sections.last?.topics.isEmpty ?? false)
         let ended = HistoryEntry(wire: WireHistoryEntry(
             id: "h1", title: "calendar sync", provider: "claude", project: "shkolo-calendar", state: .exited, updated_ms: 1, topic: nil,
-            conversation_key: "c1", muted: false, kept: false, ephemeral: false, deletes_ms: nil, sandbox: nil, declared: nil, shared: nil))
+            conversation_key: "c1", muted: false, kept: false, ephemeral: false, deletes_ms: nil, sandbox: nil, declared: nil, shared: nil, avatar: nil))
         let summaries = ProjectSummary.list(tree: home, history: [ended])
         XCTAssertEqual(summaries.map(\.name), [chats, "shop", "shkolo-calendar"])
         XCTAssertEqual(summaries.last?.exited, 1)
@@ -141,7 +141,7 @@ final class HomeProjectsTests: XCTestCase {
         let history = [
             HistoryEntry(wire: WireHistoryEntry(
                 id: "h1", title: "notes", provider: "claude", project: "notes", state: .exited, updated_ms: 5, topic: nil,
-                conversation_key: "c1", muted: false, kept: false, ephemeral: false, deletes_ms: nil, sandbox: nil, declared: nil, shared: nil))
+                conversation_key: "c1", muted: false, kept: false, ephemeral: false, deletes_ms: nil, sandbox: nil, declared: nil, shared: nil, avatar: nil))
         ]
         let home = listing.home(pins: pins, sandboxes: [sandboxProject("garden")], jobs: Jobs(), history: history)
         let order = [chats, "pinned", "vendetta", "shop", "garden", "calendar", "notes"]
