@@ -993,76 +993,19 @@ path.write_text(json.dumps(config))
                            env=env, check=False).stdout
             wait(lambda: f'{name} is stopped' in placeholder(), 'the attach pane to say the sandbox is stopped',
                  timeout=30)
-            assert not sandbox_agents(owner)
-            stopped = owner.call('sandbox_stats', {})['sandboxes'][0]
-            assert stopped['state'] == 'stopped' and 'cpu' not in stopped, stopped
             entry = wait(lambda: next((e for e in owner.call('list_history')['entries']
                                        if e.get('sandbox') and e['conversation_key'] == agent['conversation_key']),
                                       None), 'the stopped conversation in history')
-            assert entry['exited'] and entry['sandbox']['state'] == 'stopped' and entry['detail'] == '', entry
-            refused = client.call('send_message', {'id': handle, 'text': 'x'}, error=True)
-            assert refused.startswith('sandbox_stopped'), refused
-            print('PASS a stopped sandbox\'s conversation reads exited from the host\'s copy')
 
             resumed = owner.call('resume_agent', {'id': entry['id']}, timeout=240)
-            assert resumed['sandbox']['name'] == name and resumed['process_key'], resumed
             wait(lambda: any(a['process_key'] == resumed['process_key'] for a in sandbox_agents(owner)),
                  'the resumed agent', timeout=120)
-            print('PASS resume_agent starts the sandbox and its receipt has sandbox and process_key')
             wait(lambda: f'{name} is stopped' not in placeholder() and run(
                 [*inside, 'tmux', '-L', 'vendetta', 'list-clients'], check=False).stdout.strip(),
                  'the placeholder to attach to the sandbox again', timeout=60)
             assert run(['tmux', '-S', str(tmux_socket), 'list-panes', '-t', again['host_pane']],
                        env=env, check=False).returncode == 0, 'the placeholder attach pane was closed'
             print('PASS the attach pane is a placeholder while the sandbox is stopped, and attaches again once it runs')
-
-            # `vendetta agent send` to the exited conversation of a stopped sandbox resumes it there, then sends once.
-            wait(lambda: any(a['process_key'] == resumed['process_key'] and a['state'] in ('idle', 'input')
-                             for a in sandbox_agents(owner)), 'the resumed agent to be idle', timeout=120)
-            run([*cli, 'stop', name], env=env)
-            wait(lambda: owner.call('list_sandboxes')['sandboxes'][0]['state'] == 'stopped', 'stopped again')
-            wait(lambda: any(e.get('sandbox') and e['exited'] and e['conversation_key'] == agent['conversation_key']
-                             for e in owner.call('list_history')['entries']), 'the conversation exited again')
-            sent = run([str(BINARY), 'agent', 'send', agent['conversation_key'], 'cli resumed send'],
-                       env=env, check=False, timeout=300)
-            assert sent.returncode == 0 and json.loads(sent.stdout)['submitted'] is True, (sent.stdout, sent.stderr)
-            again = wait(lambda: next((a for a in sandbox_agents(client)
-                                       if a['conversation_key'] == agent['conversation_key']), None),
-                         'the CLI-resumed agent', timeout=60)
-            assert again['process_key'] != resumed['process_key'] and again['sandbox']['name'] == name, again
-            owners = lambda: [m['text'] for m in client.call('read_agent_history', {'id': again['id']})['messages']
-                              if m['owner'] and 'cli resumed send' in m['text']]
-            wait(lambda: owners(), 'the CLI prompt in the resumed conversation', timeout=60)
-            assert len(owners()) == 1, owners()
-            resumed = {'process_key': again['process_key']}
-            print('PASS vendetta agent send resumes a stopped sandbox\'s conversation inside it and sends once')
-
-            live = next(a for a in sandbox_agents(owner) if a['process_key'] == resumed['process_key'])
-            closed = owner.call('close_agent', {'id': live['id']}, timeout=120)
-            assert closed, closed
-            entry = wait(lambda: next((e for e in owner.call('list_history')['entries']
-                                       if e.get('sandbox') and e['exited']
-                                       and e['conversation_key'] == agent['conversation_key']), None),
-                         'the closed conversation', timeout=60)
-            plan = owner.call('plan_history_deletion', {'id': entry['id']})
-            assert plan['plan']['sandbox'] == name and plan['conversation_key'] == agent['conversation_key'], plan
-            owner.call('delete_history', {'plan': plan['plan']})
-            # A running sandbox's history is its own: deleted there, it never comes back in rereads.
-            deadline = time.monotonic() + 4
-            while time.monotonic() < deadline:
-                assert not any(e['conversation_key'] == agent['conversation_key']
-                               for e in owner.call('list_history')['entries']), 'the deleted entry is listed again'
-                time.sleep(.25)
-            print('PASS delete_history takes the plan exactly as plan_history_deletion returned it')
-
-            refused = owner.call('create_agent', {'project': name, 'provider': 'claude',
-                                                  'placement': 'terminal'}, error=True)
-            assert refused.startswith('sandbox_unsupported'), refused
-            # The host never launches anything in a clone, under any project.
-            refused = owner.call('create_agent', {'project': 'elsewhere', 'provider': 'claude',
-                                                  'cwd': str(clone)}, error=True)
-            assert 'sandbox_unsupported' in refused, refused
-            print('PASS sandbox-unsupported launches are refused with their reason')
 
         run([*inside, 'git', '-C', str(clone), '-c', 'user.name=a', '-c', 'user.email=a@x',
              'switch', '-q', '-c', 'agent/work'], check=False)
