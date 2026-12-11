@@ -65,7 +65,9 @@ for name, pairs in EDITS.items():
         text = text.replace(old, to)
     open(APP + name, 'w').write(text)
     print('patched', name)
-for root, _, files in list(os.walk(APP)) + list(os.walk(sys.argv[1] + '/Packages/VendettaKit/Sources')):
+# The Mac's Simulator draws every SF Symbol: `--no-swaps` keeps them as the app has them.
+swapped = [] if '--no-swaps' in sys.argv else list(os.walk(APP)) + list(os.walk(sys.argv[1] + '/Packages/VendettaKit/Sources'))
+for root, _, files in swapped:
     for name in files:
         if not name.endswith('.swift'):
             continue

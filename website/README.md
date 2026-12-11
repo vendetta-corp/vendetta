@@ -59,13 +59,13 @@ Built from these plans; see [CONTRACT.md](CONTRACT.md) for the layout.
 | --- | --- | --- |
 | Marketing site, 19 pages | `site/` | Deployed to Cloudflare Pages |
 | Docs, 64 pages | `docs/` | Deployed to Cloudflare Pages |
-| Captures: web, terminal, iPhone (isim) | `media/capture/`, `site/public/media/` (videos in R2) | Re-run commands in `media/README.md` |
+| Captures: web, terminal, iPhone (Mac Simulator; isim for clips) | `media/capture/`, `site/public/media/` (videos in R2) | Re-run commands in `media/README.md` |
 | Films, ten | `media/films/` | `bun run render` |
 | What the product really does, against the plan | [plan/gaps.md](plan/gaps.md) | Open |
 
 Missing media: dictation, a custom HUD section, lock screen, Live Activity, share
 sheet, Telegram. Product branches made for capture, unmerged: `site-media` (web mock
-worlds), `site-ios` (app mock world).
+worlds), `site-ios` (app mock world; `site-ios-mac` has it on a newer main for the Mac Simulator).
 
 ## Media
 

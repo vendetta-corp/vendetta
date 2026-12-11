@@ -305,5 +305,81 @@
    "\"mock-device\"",
    "\"Dessi’s iPhone\""
   ]
- ]
+ ],
+ "people_overview": {
+  "me": {
+   "name": "dessi",
+   "display_name": "Dessi",
+   "admin": true,
+   "line": "1 project · shared with Tom, Rui",
+   "projects": [
+    {
+     "name": "trail-maps",
+     "sandbox": true,
+     "state": "running",
+     "shared_with": [
+      {
+       "person": "tom",
+       "display_name": "Tom",
+       "share": "s-trail-maps-tom"
+      },
+      {
+       "person": "rui",
+       "display_name": "Rui",
+       "share": "s-trail-maps-rui"
+      }
+     ]
+    }
+   ]
+  },
+  "people": [
+   {
+    "name": "tom",
+    "display_name": "Tom",
+    "status": "online",
+    "setup": null,
+    "fix": null,
+    "account": null,
+    "address": {
+     "state": "live",
+     "url": "https://vendetta-tom.example.ts.net/"
+    },
+    "line": "Claude · Git · Voice · 1 project",
+    "project_sharing": {},
+    "projects": [
+     {
+      "name": "trail-maps",
+      "owner": "me",
+      "share": "s-trail-maps-tom",
+      "state": "running"
+     }
+    ]
+   },
+   {
+    "name": "rui",
+    "display_name": "Rui",
+    "status": "online",
+    "setup": null,
+    "fix": null,
+    "account": null,
+    "address": {
+     "state": "live",
+     "url": "https://vendetta-rui.example.ts.net/"
+    },
+    "line": "Claude · Git · Voice · 1 project",
+    "project_sharing": {},
+    "projects": [
+     {
+      "name": "trail-maps",
+      "owner": "me",
+      "share": "s-trail-maps-rui",
+      "state": "running"
+     }
+    ]
+   }
+  ],
+  "projects": {
+   "trail-maps": []
+  }
+ }
 }

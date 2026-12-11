@@ -435,13 +435,36 @@ dev_voice = dict(dev, messages=[m for m in dev["messages"] if not (m["topic"] ==
 video_review = dict(video, messages=[m for m in video["messages"] if not (m["topic"] == "t-media" and m["n"] > 4)], tools={},
                     topics=[topic("t-master", "Master", "idle", "g-hub", master=True), topic("t-media", "Teaser cut", "idle", "g-film"),
                             topic("t-sound", "Sound effects", "idle", "g-film")])
+
+def overview(me, display, project, shares, people):
+    """The People page's overview (the app's MockPeople): ME sharing PROJECT with SHARES
+    (name, display name) among PEOPLE (name, display name)."""
+    shared = {name for name, _ in shares}
+    return {
+        "me": {"name": me, "display_name": display, "admin": True,
+               "line": "1 project" + (f" · shared with {', '.join(d for _, d in shares)}" if shares else ""),
+               "projects": [{"name": project, "sandbox": True, "state": "running", "shared_with": [
+                   {"person": name, "display_name": d, "share": f"s-{project}-{name}"} for name, d in shares]}]},
+        "people": [{"name": name, "display_name": d, "status": "online", "setup": None, "fix": None, "account": None,
+                    "address": {"state": "live", "url": f"https://vendetta-{name}.example.ts.net/"},
+                    "line": "Claude · Git · Voice" + (" · 1 project" if name in shared else ""), "project_sharing": {},
+                    "projects": [{"name": project, "owner": "me", "share": f"s-{project}-{name}", "state": "running"}] if name in shared else []}
+                   for name, d in people],
+        "projects": {project: []},
+    }
+
+
+family["people_overview"] = overview("peter", "Peter", "groceries", [("ani", "Ani")], [("ani", "Ani")])
+friends["people_overview"] = overview("dessi", "Dessi", "trail-maps", [("tom", "Tom"), ("rui", "Rui")], [("tom", "Tom"), ("rui", "Rui")])
 # Before Rui has the project, for the share sheet.
 friends_share = dict(friends, given=friends["given"][:1],
-                     projects={"dessi": [container("trail-maps", "dessi", [("s-trail-tom", "Tom")], agents=2)], "tom": [], "rui": []})
+                     projects={"dessi": [container("trail-maps", "dessi", [("s-trail-tom", "Tom")], agents=2)], "tom": [], "rui": []},
+                     people_overview=overview("dessi", "Dessi", "trail-maps", [("tom", "Tom")], [("tom", "Tom"), ("rui", "Rui")]))
 
 # Before Ani is added, for the Add Person sheet.
 family_new = dict(family, people=family["people"][:1], given=[], instances=[],
-                  projects={"peter": [container("groceries", "peter", agents=2)]}, shared_projects={})
+                  projects={"peter": [container("groceries", "peter", agents=2)]}, shared_projects={},
+                  people_overview=overview("peter", "Peter", "groceries", [], []))
 
 WORLDS = {"family-new": family_new, "dev": dev, "dev-ask": dev_ask, "dev-voice": dev_voice, "dev-hero": dev_hero, "family": family, "friends": friends, "friends-share": friends_share, "video": video,
           "video-review": video_review, "company": company}
