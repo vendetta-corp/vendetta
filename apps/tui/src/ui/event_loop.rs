@@ -782,6 +782,7 @@ pub fn run(
                 event
             };
             if matches!(&event, Event::Key(key) if key.kind != KeyEventKind::Release)
+                && !app.rows.is_empty()
                 && initial_project.as_ref().is_none_or(Option::is_some)
             {
                 keyed_before_origin = true;
