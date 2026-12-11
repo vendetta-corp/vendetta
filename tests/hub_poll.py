@@ -126,10 +126,10 @@ def main():
                                           'schedule', 'run'], env=env, stdin=subprocess.DEVNULL,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             # Settled: nothing the hub reads changes, so passes stop reading it.
-            time.sleep(3)
+            time.sleep(3)  # sleep-ok: the scheduler starts and the hub settles before the quiet window
             quiet = time.time()
             assert quiet + QUIET < due, 'the reminder is due before the quiet window ends'
-            time.sleep(QUIET)
+            time.sleep(QUIET)  # sleep-ok: the quiet window measured
             read = scans(quiet)
             assert read <= 1, f'{read} hub scans in {QUIET} quiet seconds at poll_seconds = 1'
             print(f'PASS: {read} hub scans in {QUIET} quiet seconds (poll_seconds = 1)')

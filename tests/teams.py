@@ -195,7 +195,7 @@ def main():
             assert lead.startswith('vendetta:conversation:'), receipt
             brief = wait_for(lambda: 'Ship the release' in typed(receipt['pane']) and typed(receipt['pane']),
                              lambda: f'The manager got no brief: {typed(receipt["pane"])!r}')
-            time.sleep(1)
+            time.sleep(1)  # sleep-ok: a window in which the brief must not go twice
             assert typed(receipt['pane']).count('Ship the release') == 1, 'The brief was sent twice'
             for text in ('You are the manager for the', 'manager for the work project',
                          key['a'], key['b'], "The owner's request:"):
@@ -285,7 +285,7 @@ def main():
             assert first['conversation_key'].startswith('vendetta:conversation:'), first
             wait_for(lambda: 'Plan the groceries' in typed(first['pane']),
                      lambda: f'The agent got no first message: {typed(first["pane"])!r}')
-            time.sleep(1)
+            time.sleep(1)  # sleep-ok: a window in which the first message must not go twice
             assert typed(first['pane']).count('Plan the groceries') == 1, 'The first message was sent twice'
             for refused, reason in (
                 ({'manager': True, 'prompt': 'x'}, 'request (task)'),
@@ -334,7 +334,7 @@ def main():
             told = wait_for(lambda: typed(fixtures['c'][0])[len(before):], 'The manager was not told')
             assert 'left your team' in told and key['b'] in told, told
             assert {a['conversation_key']: a for a in agents().values()}[key['b']]['managers'] == [lead]
-            time.sleep(1)
+            time.sleep(1)  # sleep-ok: a window in which the other manager must not be told
             assert 'left your team' not in typed(receipt['pane'])[len(lead_before):]
             print('PASS release by one manager keeps the other, and a cycle through either refuses')
 
@@ -540,7 +540,7 @@ def main():
             observed = hooks / 'history' / f"observed-omp-{third['pid']}-{third['process_key'].rsplit(':', 1)[1]}.json"
             startless = json.loads(observed.read_text())[-1]
             startless['process_start'] = ''
-            time.sleep(0.05)
+            time.sleep(0.05)  # sleep-ok: the new journal's modification time is later
             (hooks / 'history' / f"observed-omp-{third['pid']}-.json").write_text(json.dumps([startless]))
             member = wait_for(lambda: next((m for m in rpc.call('team', {'manager': lead})['members']
                                             if m['conversation_key'] == third_key and m.get('exited')),

@@ -57,7 +57,7 @@ def reply(text, request):
         kinds.append('working')
         # The main loop works on while the subagent runs, until its report is queued.
         reported.wait(60)
-        time.sleep(2)
+        time.sleep(2)  # sleep-ok: the stand-in model works on while the subagent's report is queued
         tool = (READ_ID, 'Read', {'file_path': str(notes[0])})
         answer = ''
     elif PROMPT in text:

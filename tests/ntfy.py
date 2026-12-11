@@ -131,7 +131,7 @@ app_links = true
             os.kill(int(old), 15)
             wait_for(lambda: plugins(temp) not in ([], [old]) and 'ntfy=running' in status(),
                      f'The plugin never came back: {status()}', timeout=60)
-            time.sleep(2)
+            time.sleep(2)  # sleep-ok: a window in which the restarted plugin must not replay an alert
             assert len(posted()) == before, 'an old alert was replayed after a restart'
             sent = test()
             assert sent.returncode == 0, (sent.stdout, sent.stderr)

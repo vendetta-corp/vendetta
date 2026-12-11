@@ -245,7 +245,7 @@ def main():
                                                         and f.get('gone')), 'the notes page closing')
             device.until(lambda f: frames.append(f) or (f['type'] == 'ui' and not any(
                 c['plugin'] == 'notes' for c in f['contributions'])), 'the notes contributions going')
-            time.sleep(3)
+            time.sleep(3)  # sleep-ok: a window in which a closed page must get no patch
             device.sock.settimeout(.5)
             try:
                 while True:

@@ -150,6 +150,7 @@ test("omp writes its account's plan limits and a usage limit's reset", async () 
   const emit = async (name: string, event = {}) => handlers.get(name)!(event, ctx);
   const limitsFile = join(dir, "vendetta", "omp-limits.json");
   const state = () => JSON.parse(readFileSync(join(dir, "vendetta", `omp-${process.pid}.json`), "utf8"));
+  // sleep-ok: polls the check each step, up to a second
   const settle = async (check: () => boolean) => { for (let i = 0; i < 100 && !check(); i++) await delay(10); };
   try {
     extension(api as unknown as Parameters<typeof extension>[0]);

@@ -287,7 +287,7 @@ def run(temp, env, shop):
     wait_for(lambda: NOTICE in typed(lead['session_id'])[before:],
              'The woken manager did not get its team update', timeout=60)
     assert 'WHICH BRANCH?' in typed(lead['session_id'])[before:], typed(lead['session_id'])[before:]
-    time.sleep(1)
+    time.sleep(1)  # sleep-ok: a window in which the team update must not go twice
     assert typed(lead['session_id'])[before:].count(NOTICE) == 1, typed(lead['session_id'])[before:]
     print('PASS a manager stops once its team is idle, and a member\'s question starts it, its team update given once')
 

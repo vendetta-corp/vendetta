@@ -246,7 +246,7 @@ def main():
         told('bounce', due)
         waiting.wait(lambda: not json.loads(b['state'].read_text()).get('unsynced'),
                      'B still holds the claim it told', WAIT)
-        time.sleep(1)
+        time.sleep(1)  # sleep-ok: a window in which no second run may fire
         assert len(runs(b, 'bounce')) == 1 and runs(a, 'bounce') == [], (runs(b, 'bounce'), runs(a, 'bounce'))
         print('PASS with the coordinator bounced, B fires it once from its cache and tells the claim on relink')
 

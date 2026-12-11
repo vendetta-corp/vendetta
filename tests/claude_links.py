@@ -113,7 +113,7 @@ def main():
             wait(lambda: FIXED in screen(), lambda: f'The reply was not sent back and answered again:\n{screen()}',
                  timeout=60)
             wait(lambda: states and states[-1] == 'idle', lambda: f'The turn did not end: {states[-20:]}', timeout=20)
-            time.sleep(1.5)
+            time.sleep(1.5)  # sleep-ok: a window in which no second turn may end
             done.set()
             thread.join()
             watcher.close()

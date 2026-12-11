@@ -203,7 +203,7 @@ def main():
                       'The retried first message was not taken')
                 until(lambda: bound(second), 'The router did not bind the retried agent to its chat')
                 assert bound(second) != bound(topic)
-                time.sleep(1)
+                time.sleep(1)  # sleep-ok: a window in which the first message must not go twice
                 assert typed('Second task') == 1, 'the first message went twice'
                 assert len(rpc.call('list_agents')['agents']) == 2
                 print('PASS Retry starts it again in the same chat, the message delivered once')

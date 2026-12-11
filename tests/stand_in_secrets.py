@@ -370,7 +370,7 @@ def serve(directory, scheme, plugin, open_callers):
             record(method, taken.get('caller'), shown(method, args))
             delay = directory / 'delay_ms'
             if delay.exists():
-                time.sleep(int(delay.read_text()) / 1000)
+                time.sleep(int(delay.read_text()) / 1000)  # sleep-ok: the stand-in provider's delay as told
             reply = {'result': answer(method, args)}
         except Refused as refused:
             reply = {'error': str(refused.args[0])}
