@@ -64,7 +64,11 @@ fn idler(dir: &std::path::Path, name: Option<&str>) -> std::process::Command {
     );
     if cfg!(target_os = "macos") {
         command
-            .args(["--exact", "codex::tests::idle_until_killed", "--ignored"])
+            .args([
+                "--exact",
+                "agents::discovery::tests::idle_until_killed",
+                "--ignored",
+            ])
             .env("VENDETTA_TEST_IDLE", "1")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -540,4 +544,84 @@ fn a_status_record_counts_only_for_its_own_harness_process_and_start() {
         child.kill().unwrap();
         child.wait().unwrap();
     }
+}
+
+/// An omp started by hand in a terminal, outside tmux, has no pane title:
+/// its title is the one omp writes into the transcript it holds open, named
+/// `<time>_<id>.jsonl` with no prefix the harness declares, never its
+/// folder's name. The fixture harness keeps omp's transcripts and titles.
+#[test]
+fn an_agent_outside_tmux_is_titled_from_the_transcript_it_holds_open() {
+    vendetta_layers_testing::serve();
+    vendetta_base::serving();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let id = "01a269e4-f29c-757b-8963-aced61ccb3d1";
+    let transcript = dir
+        .path()
+        .join(format!("2026-12-12T10-55-41-724Z_{id}.jsonl"));
+    let title = serde_json::json!({"type": "title", "v": 1, "title": "Install Helix"});
+    let header = serde_json::json!({"type": "session", "id": id, "cwd": dir.path()});
+    fs::write(&transcript, format!("{title}\n{header}\n")).unwrap();
+    // Started by a shell that exits at once: its ancestry holds no tmux this
+    // test may itself run under.
+    let idle = idler(dir.path(), Some("fixture"));
+    let mut shell = vendetta_instance::command("/bin/sh");
+    shell
+        .args([
+            "-c",
+            "\"$@\" < \"$TRANSCRIPT\" > /dev/null 2>&1 & echo $!",
+            "sh",
+        ])
+        .arg(idle.get_program())
+        .args(idle.get_args())
+        .env("TRANSCRIPT", &transcript)
+        .current_dir(dir.path());
+    for (name, value) in idle.get_envs() {
+        match value {
+            Some(value) => shell.env(name, value),
+            None => shell.env_remove(name),
+        };
+    }
+    let output = shell.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let pid: u32 = String::from_utf8(output.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let state = crate::agents::hooks::directory();
+    fs::create_dir_all(&state).unwrap();
+    let record = serde_json::json!({
+        "provider": "fixture", "pid": pid, "process_start": process_start(pid),
+        "session_id": id, "state": "idle", "detail": "Ready",
+        "updated_ms": chrono::Utc::now().timestamp_millis(),
+    });
+    fs::write(
+        state.join(format!("fixture-{pid}.json")),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    let mut monitor = Monitor::default();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let titled = loop {
+        // The first pass asks; a later one reads the answer.
+        let found = monitor
+            .all_agents()
+            .into_iter()
+            .find(|found| found.agent.pid == pid && found.agent.session_id == id);
+        if let Some(found) = &found
+            && found.agent.title == "Install Helix"
+        {
+            break Some(found.clone());
+        }
+        if std::time::Instant::now() > deadline {
+            break found;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    // SAFETY: kill takes no pointers; the pid is the orphan this test started.
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    let titled = titled.expect("discovered with its conversation");
+    assert!(!titled.multiplexed);
+    assert_eq!(titled.agent.title, "Install Helix");
 }

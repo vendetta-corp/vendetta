@@ -82,9 +82,11 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - A model or effort change goes natively (`choice`: `ctx.models.resolve`, `setModel`,
   `setThinkingLevel`), even mid-turn and outside tmux; refused while a question or approval is open.
 - omp writes an empty title slot at its transcript's head and rewrites it in place once it
-  names the conversation, after the worker first asked. The worker asks again whenever a
-  transcript it asked of changes, at most every 5 s (`agents::discovery::live`): an agent
-  outside tmux has no pane title to fall back on and would keep its folder's name.
+  names the conversation, after the worker first asked. An omp outside tmux has no pane title
+  to fall back on and would keep its folder's name, so the worker asks its harness for the
+  title of the transcript it holds open, named for its conversation (`<time>_<id>.jsonl`; omp
+  declares no `open_transcript_prefix`), and again whenever that file changes, at most every
+  5 s (`agents::discovery::live`). In tmux omp's pane title stands, and nothing is asked.
 - A name given at launch is `--vendetta-name=NAME`, one token, which the extension registers
   and gives the new root session with `setSessionName` once, unless it has a name.
 - The model picker offers what omp's root sessions could run (`ctx.models.list()` at each

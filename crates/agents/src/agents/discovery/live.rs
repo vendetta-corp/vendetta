@@ -1,7 +1,7 @@
 //! What the scan asks live agents' harnesses, which it never waits on: the
 //! transcripts each harness watches for its agents' status, and
-//! conversations' titles from a title index. Both go to the `harness-calls`
-//! thread; the scan reads what came back on a later pass.
+//! conversations' titles from their transcripts or a title index. Both go to
+//! the `harness-calls` thread; the scan reads what came back on a later pass.
 
 use crate::agents::harness_link;
 use std::{
@@ -77,7 +77,8 @@ struct Known {
     /// The files whose change asks again, as they were then: the
     /// transcripts asked about and any the harness named, such as a title
     /// index. omp rewrites its transcript's title slot in place once it names
-    /// the conversation, after the first ask.
+    /// the conversation, after the first ask. Empty while no transcript was
+    /// open to ask of: listed again each [`RECHECK`].
     watch: Vec<(PathBuf, Stamp)>,
     asking: bool,
     /// When it was last asked; a transcript that changes on every streamed
@@ -96,7 +97,7 @@ impl Known {
         };
         !self.asking
             && now.saturating_duration_since(asked) >= RECHECK
-            && self.watch.iter().any(|(path, was)| stamp(path) != *was)
+            && (self.watch.is_empty() || self.watch.iter().any(|(path, was)| stamp(path) != *was))
     }
 
     /// The harness's `answer` about `session_id`, asked of the transcripts
@@ -119,10 +120,15 @@ vendetta_instance::instance_local! {
 }
 
 /// Conversation `session_id`'s title as harness `id` keeps it, in a title
-/// index or the transcript itself, from one of its transcripts `paths`;
-/// asked again when one of them or a file the harness named changed.
-pub(super) fn title(id: &str, session_id: &str, paths: &[PathBuf]) -> Option<String> {
-    if !vendetta_base::in_worker() || paths.is_empty() {
+/// index or the transcript itself, from one of the transcripts `paths` lists,
+/// called only when it is time to ask; asked again when one of them or a
+/// file the harness named changed.
+pub(super) fn title(
+    id: &str,
+    session_id: &str,
+    paths: impl FnOnce() -> Vec<PathBuf>,
+) -> Option<String> {
+    if !vendetta_base::in_worker() {
         return None;
     }
     let key = (id.to_owned(), session_id.to_owned());
@@ -133,9 +139,13 @@ pub(super) fn title(id: &str, session_id: &str, paths: &[PathBuf]) -> Option<Str
         .or_default();
     let now = Instant::now();
     if known.due(now) {
-        known.asking = true;
         known.asked = Some(now);
-        let paths = paths.to_vec();
+        let paths = paths();
+        if paths.is_empty() {
+            known.watch.clear();
+            return known.title.clone();
+        }
+        known.asking = true;
         let queries: Vec<TitleQuery> = paths
             .iter()
             .map(|path| TitleQuery {
