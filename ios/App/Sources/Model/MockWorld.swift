@@ -723,6 +723,8 @@ extension MockSocket {
 /// with both, whose row shows the owner's.
 extension MockSocket {
     nonisolated(unsafe) static var drawsPictures = ProcessInfo.processInfo.environment["MUX_PICTURES"] != nil
+    /// Drawn pictures' fetches are refused, as the app plugin refuses one its worker cannot read while it restarts.
+    nonisolated(unsafe) static var picturesWithheld = false
 
     /// The chats with a drawn picture.
     static let drawnChats: [String] = [

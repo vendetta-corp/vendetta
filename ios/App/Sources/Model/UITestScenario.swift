@@ -1203,6 +1203,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             push(["type": "blob", "blob": .string(blob), "mime": "audio/mp4", "data": .string(Self.voiceData[blob]!.base64EncodedString())])
         case "fetch":
             let blob = frame["blob"].string ?? ""
+            if Self.picturesWithheld, blob.hasPrefix("gen-") {
+                push(["type": "error", "code": "request", "request": "fetch", "id": frame["request"], "message": "The attachment is no longer available"])
+                return
+            }
             if let picture = Self.pictureData[blob] {
                 push(["type": "blob", "blob": .string(blob), "mime": "image/jpeg", "data": .string(picture.base64EncodedString())])
                 return
