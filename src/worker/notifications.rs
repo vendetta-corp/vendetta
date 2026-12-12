@@ -808,6 +808,9 @@ pub(crate) fn run(
         stopping.watch(&state_dir);
         stopping.sleep(Instant::now(), Instant::now() + poll);
     }
+    // A call as the plugins stop (a client's listing reading titles) must not
+    // wait for an on-demand harness that will not start again.
+    vendetta_agents::agents::harness_plugins::stopping();
     drop(supervisor);
     drop(control);
     drop(guard);
