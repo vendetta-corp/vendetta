@@ -103,8 +103,16 @@ extension MockSocket {
     /// The contributions as last sent.
     nonisolated(unsafe) static var uiContributions: [JSON]?
     /// The socket the app reads now: only it gets the plugins' frames, so a
-    /// socket a finished test left behind piles up nothing.
-    nonisolated(unsafe) static weak var uiOwner: MockSocket?
+    /// socket a finished test left behind piles up nothing. Sockets claim it on
+    /// their sessions' threads while tests read it on the main one: a weak
+    /// reference loaded while it is stored frees its side table twice, so it is
+    /// held behind a lock.
+    static var uiOwner: MockSocket? {
+        get { uiOwnerLock.withLock { uiOwnerHeld } }
+        set { uiOwnerLock.withLock { uiOwnerHeld = newValue } }
+    }
+    private static let uiOwnerLock = NSLock()
+    nonisolated(unsafe) private static weak var uiOwnerHeld: MockSocket?
     /// A reread is waiting: events within half a second make one.
     nonisolated(unsafe) static var uiPending = false
 
@@ -129,8 +137,10 @@ extension MockSocket {
     /// test left running reconnects and reopens its pages, and must not take them from the
     /// model in use, whose patches would then go to it.
     func claimUi() {
-        if let owner = Self.uiOwner, owner !== self, owner.generation > generation { return }
-        Self.uiOwner = self
+        Self.uiOwnerLock.withLock {
+            if let owner = Self.uiOwnerHeld, owner !== self, owner.generation > generation { return }
+            Self.uiOwnerHeld = self
+        }
     }
 
     /// The `ui` frame.
