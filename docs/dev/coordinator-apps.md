@@ -140,6 +140,11 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
   it adds the digest to the revoked list and drops the device in one step under the app's device lock,
   which a worker's report merges under too. Each `devices` line carries the revoked list, and
   every worker drops it.
+- One holder per token: an APNs token, push-to-start token, or web push endpoint is one
+  install's. A phone paired again keeps its tokens, so the old pairing may still hold them
+  on another worker, seen at the same time as the copy that cleared them. Every merge
+  (`app_devices::merged`) and every read of the app's registry (`Devices::one_holder_each`)
+  leaves each with the device seen last, so it is pushed to once.
 
 ## Validation
 

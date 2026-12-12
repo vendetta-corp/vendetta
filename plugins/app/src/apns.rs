@@ -598,6 +598,150 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_install_paired_twice_gets_one_push() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let (pem, _) = key();
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("notifications");
+        std::fs::create_dir(&state).unwrap();
+        std::fs::set_permissions(&state, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        let shared = "ab".repeat(32);
+        let other = "cd".repeat(32);
+        let device = |id: &str, seen: i64, token: &str| crate::app_devices::Device {
+            id: id.into(),
+            name: id.into(),
+            token_sha256: "0".repeat(64),
+            created_ms: 1,
+            last_seen_ms: seen,
+            push: Some(crate::app_devices::PushToken {
+                token: token.into(),
+                sandbox: false,
+                bundle: None,
+            }),
+            web_push: None,
+            live: None,
+        };
+        // As the coordinator's registry held them: the phone's old pairing
+        // still with the token its new one registered, then another phone.
+        let devices = crate::app_devices::Devices {
+            devices: vec![
+                device("old", 5, &shared),
+                device("new", 9, &shared),
+                device("other", 1, &other),
+            ],
+            ..Default::default()
+        };
+        std::fs::write(
+            state.join("app-devices.json"),
+            serde_json::to_vec(&devices).unwrap(),
+        )
+        .unwrap();
+        std::fs::set_permissions(
+            state.join("app-devices.json"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o600),
+        )
+        .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let settings = ApnsSettings {
+            team_id: "TEAM123456".into(),
+            key_id: "KEY1234567".into(),
+            topics: vec!["dev.example.app".into()],
+            key: TokenSource::Command {
+                command: vec!["/bin/echo".into(), pem.trim().into()],
+            },
+            preview: true,
+            stand_in: Some(format!("http://{}", listener.local_addr().unwrap())),
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let signer = signer_with(
+            settings.key.clone(),
+            stop.clone(),
+            KeyRetry {
+                bound: Duration::from_secs(10),
+                first: Duration::from_millis(50),
+                max: Duration::from_millis(200),
+            },
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while signer.lock().unwrap().token(&settings).is_err() {
+            assert!(Instant::now() < deadline, "the key never loaded");
+            thread::sleep(Duration::from_millis(20));
+        }
+        let sender = start(
+            settings,
+            crate::app_devices::Store::new(state),
+            signer,
+            stop.clone(),
+        )
+        .unwrap();
+        sender
+            .send(Notice {
+                title: "Agent".into(),
+                body: "Done".into(),
+                topic: None,
+                fleet_key: None,
+                question: false,
+                badge: 1,
+                sound: None,
+                except: Vec::new(),
+                mention: None,
+                subtitle: None,
+                message: None,
+                clear: Vec::new(),
+                quiet: false,
+            })
+            .unwrap();
+        // Pushes go in the registry's order: the other phone's comes last.
+        let (told, heard) = std::sync::mpsc::channel();
+        let other_token = other.clone();
+        thread::spawn(move || {
+            let other = other_token;
+            let mut tokens = Vec::new();
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let mut length = 0;
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).unwrap();
+                    if header.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:")
+                    {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                reader.read_exact(&mut vec![0; length]).unwrap();
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                    .unwrap();
+                let token = line
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap()
+                    .rsplit('/')
+                    .next()
+                    .unwrap()
+                    .to_owned();
+                let last = token == other;
+                tokens.push(token);
+                if last {
+                    break;
+                }
+            }
+            let _ = told.send(tokens);
+        });
+        let tokens = heard.recv_timeout(Duration::from_secs(10));
+        stop.store(true, Ordering::Release);
+        assert_eq!(tokens.expect("the pushes never came"), [shared, other]);
+    }
+
+    #[test]
     fn a_stale_pairing_is_named_once_per_device() {
         let mut told = std::collections::HashSet::new();
         let first = skipped_once(&mut told, "f8EC-Ce67D9xRest").unwrap();
