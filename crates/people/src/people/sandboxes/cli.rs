@@ -1695,16 +1695,25 @@ fn checks(context: &Sandboxes, tag: &str, claude: Option<&str>) -> Result<()> {
     if std::env::var_os("VENDETTA_TEST_SKIP_IMAGE_CHECKS").is_some() {
         return Ok(());
     }
+    // Or the one its test is about (`claude`, `omp`, or `codex`), each some
+    // 3 s a build.
+    #[cfg(feature = "test-hooks")]
+    let only = std::env::var("VENDETTA_TEST_IMAGE_CHECK").ok();
+    #[cfg(not(feature = "test-hooks"))]
+    let only: Option<String> = None;
+    let wanted = |name: &str| only.as_deref().is_none_or(|only| only == name);
     // Claude's socket mode (or token mode) must still reach the proxy.
     let scratch = super::proxy_check::scratch();
     let stand = super::proxy_check::Stand::start(&scratch);
     let checked = stand.map(|stand| {
-        let socket_mode = stand.check(&context.runtime, tag, mode, &scratch);
-        let omp = socket_mode
-            .is_ok()
+        let socket_mode = if wanted("claude") {
+            stand.check(&context.runtime, tag, mode, &scratch)
+        } else {
+            Ok(())
+        };
+        let omp = (socket_mode.is_ok() && wanted("omp"))
             .then(|| stand.check_omp(&context.runtime, tag, &scratch));
-        let codex = socket_mode
-            .is_ok()
+        let codex = (socket_mode.is_ok() && wanted("codex"))
             .then(|| stand.check_codex(&context.runtime, tag, &scratch));
         (socket_mode, omp, codex)
     });
@@ -1727,18 +1736,26 @@ fn checks(context: &Sandboxes, tag: &str, claude: Option<&str>) -> Result<()> {
             }
         );
     }
-    println!("Checked the Claude proxy's {} mode", mode.name());
+    if wanted("claude") {
+        println!("Checked the Claude proxy's {} mode", mode.name());
+    }
     // omp, through the same socket, on the shared login.
-    if let Some(Err(error)) = omp {
-        bail!("omp in the image does not reach Vendetta's Claude proxy: {error:#}");
+    match omp {
+        Some(Err(error)) => {
+            bail!("omp in the image does not reach Vendetta's Claude proxy: {error:#}")
+        }
+        Some(Ok(())) => println!("Checked omp on the Claude proxy"),
+        None => {}
     }
-    println!("Checked omp on the Claude proxy");
     // Codex, on the base URLs a sandbox's login bridge gives it (#342).
-    if let Some(Err(error)) = codex {
-        reject(context, tag);
-        bail!("Codex in the image does not take Vendetta's login bridge: {error:#}");
+    match codex {
+        Some(Err(error)) => {
+            reject(context, tag);
+            bail!("Codex in the image does not take Vendetta's login bridge: {error:#}");
+        }
+        Some(Ok(())) => println!("Checked Codex on the login bridge"),
+        None => {}
     }
-    println!("Checked Codex on the login bridge");
     Ok(())
 }
 
