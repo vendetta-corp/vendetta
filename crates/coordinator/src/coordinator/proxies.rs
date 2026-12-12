@@ -62,7 +62,6 @@ pub fn offered(plugins: &toml::Table) -> Proxies {
     Proxies {
         claude: on(CLAUDE),
         tools: on(TOOLS),
-        serves_agy: false,
         git: if on(GIT) {
             plugins[GIT]
                 .get("hosts")
@@ -73,22 +72,6 @@ pub fn offered(plugins: &toml::Table) -> Proxies {
             Vec::new()
         },
     }
-}
-
-/// The linked worker whose own Antigravity login the Claude proxy's agy
-/// part serves the fleet (`[plugins.claude-proxy] agy_worker`), by name:
-/// the coordinator pipes each worker's `agy.sock` connection to that
-/// worker's own proxy, and never reads a login on its own host.
-pub fn agy_worker(plugins: &toml::Table) -> Option<String> {
-    let table = plugins.get(CLAUDE)?;
-    if table.get("enabled").and_then(toml::Value::as_bool) == Some(false) {
-        return None;
-    }
-    table
-        .get("agy_worker")
-        .and_then(toml::Value::as_str)
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
 }
 
 /// Whether `plugin` is one of the coordinator's proxies, or its tools
@@ -230,17 +213,6 @@ impl Targets {
         self.known.lock().unwrap().contains_key(worker)
     }
 
-    /// Whether worker `worker`'s target `id` gets the Antigravity login.
-    fn agy(&self, worker: &str, id: &str) -> bool {
-        let known = self.known.lock().unwrap();
-        known.get(worker).is_some_and(|known| {
-            known
-                .claude
-                .iter()
-                .any(|target| target["id"] == id && target["agy"] == true)
-        })
-    }
-
     fn has(&self, worker: &str, git: bool, id: &str) -> bool {
         let known = self.known.lock().unwrap();
         known.get(worker).is_some_and(|known| {
@@ -269,48 +241,6 @@ pub fn socket(
     };
     (offered && coordinator.proxy_targets.has(worker, git, target))
         .then(|| folder(worker, target).join(socket))
-}
-
-/// A worker's pipe to `socket` of its target `target`: joined to that
-/// socket here, or, for `agy.sock` while `agy_worker` names the worker
-/// whose login serves it, piped on to that worker's own proxy.
-pub fn connect(
-    coordinator: &Coordinator,
-    worker: &str,
-    link: &Arc<super::link::Link>,
-    s: u32,
-    target: &str,
-    socket: &str,
-) {
-    use vendetta_base::proxies::{AGY_FLEET, AGY_SOCKET};
-    let Some(serving) = coordinator
-        .agy_worker
-        .as_deref()
-        .filter(|_| socket == AGY_SOCKET && coordinator.proxies.claude)
-    else {
-        return link.join_pipe(s, self::socket(coordinator, worker, target, socket));
-    };
-    if !coordinator.proxy_targets.agy(worker, target) {
-        return link.refuse_pipe(s, "No such socket");
-    }
-    let Some((_, _, theirs)) = coordinator
-        .router
-        .all()
-        .into_iter()
-        .find(|(_, name, _)| name == serving)
-    else {
-        return link.refuse_pipe(
-            s,
-            &format!("The Antigravity login comes from {serving}, which is not linked"),
-        );
-    };
-    let Ok((near, far)) = UnixStream::pair() else {
-        return link.refuse_pipe(s, "Could not connect");
-    };
-    if let Err(error) = theirs.open_pipe(AGY_FLEET, AGY_SOCKET, far) {
-        return link.refuse_pipe(s, &format!("{serving}: {error:#}"));
-    }
-    link.join_stream(s, near);
 }
 
 // Asking a worker.
@@ -399,14 +329,7 @@ fn targets(coordinator: &Coordinator, plugin: &str) -> Value {
             of.of(plugin)
                 .iter()
                 .cloned()
-                .filter_map(|target| wrap(id, target))
-                // Served by `agy_worker`'s own proxy: this host's login is never read.
-                .map(|mut target| {
-                    if plugin == CLAUDE && coordinator.agy_worker.is_some() {
-                        target["agy"] = json!(false);
-                    }
-                    target
-                }),
+                .filter_map(|target| wrap(id, target)),
         );
     }
     json!({ "targets": wrapped })
@@ -636,16 +559,7 @@ impl Told {
         let ids = coordinator.proxy_targets.ids(id);
         let mut now = BTreeMap::new();
         for target in ids {
-            let mut scanned = scan(&folder(id, &target));
-            // Piped on to `agy_worker`'s proxy, not served in the folder.
-            let agy = vendetta_base::proxies::AGY_SOCKET;
-            if coordinator.agy_worker.is_some()
-                && coordinator.proxy_targets.agy(id, &target)
-                && !scanned.sockets.iter().any(|socket| socket == agy)
-            {
-                scanned.sockets.push(agy.to_owned());
-                scanned.sockets.sort();
-            }
+            let scanned = scan(&folder(id, &target));
             now.insert(target, (scanned.sockets, scanned.stamp));
         }
         if self.first && now == self.folders {
@@ -711,20 +625,12 @@ mod tests {
                 claude: true,
                 git: vec!["git.example.dev".into()],
                 tools: false,
-                serves_agy: false,
             }
         );
         let off: toml::Table =
             toml::from_str("[claude-proxy]\nenabled = false\n[git-proxy]\n").unwrap();
         assert!(!offered(&off).any());
         assert!(!offered(&toml::Table::new()).any());
-        // The worker whose own Antigravity login serves the fleet.
-        let named: toml::Table = toml::from_str("[claude-proxy]\nagy_worker = \"arch\"\n").unwrap();
-        assert_eq!(agy_worker(&named).as_deref(), Some("arch"));
-        assert_eq!(agy_worker(&plugins), None);
-        let off: toml::Table =
-            toml::from_str("[claude-proxy]\nenabled = false\nagy_worker = \"arch\"\n").unwrap();
-        assert_eq!(agy_worker(&off), None);
     }
 
     #[test]

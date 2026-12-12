@@ -34,14 +34,6 @@
         "null"
       ]
     },
-    "agy_worker": {
-      "default": null,
-      "description": "On a coordinator: the linked worker whose own Antigravity login serves\nevery worker's agents that take the coordinator's, by name; its own Claude\nproxy reads and refreshes it, and this host's is never read.",
-      "type": [
-        "string",
-        "null"
-      ]
-    },
     "claude": {
       "default": null,
       "description": "Your Claude, run as one minimal `claude -p` request to refresh the login;\nby default `claude` on `PATH`, else `~/.local/bin/claude`.",

@@ -497,22 +497,9 @@ fn linked(
                 // The coordinator's pipe from another gateway to this one's.
                 Own::Connect { s, target, socket } => link.join_pipe(
                     s,
-                    if target == crate::tools::fleet::TARGET
-                        && socket == crate::tools::fleet::SOCKET
-                    {
-                        Some(crate::tools::fleet::provide_socket())
-                    } else if target == vendetta_base::proxies::AGY_FLEET
-                        && socket == vendetta_base::proxies::AGY_SOCKET
-                        && vendetta_base::proxies::serves_agy()
-                    {
-                        // A fleet agent's agy, on this worker's own login.
-                        Some(
-                            vendetta_base::proxies::agy_fleet_dir()
-                                .join(vendetta_base::proxies::AGY_SOCKET),
-                        )
-                    } else {
-                        None
-                    },
+                    (target == crate::tools::fleet::TARGET
+                        && socket == crate::tools::fleet::SOCKET)
+                        .then(crate::tools::fleet::provide_socket),
                 ),
                 Own::Refused { error } => bail!("The coordinator ended the link: {error}"),
                 other => bail!("Unexpected line from the coordinator: {other:?}"),

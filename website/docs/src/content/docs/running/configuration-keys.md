@@ -164,7 +164,6 @@ Every key the worker's `~/.config/vendetta/config.toml` takes. Shared says wheth
 | `[plugins.claude-proxy] agy_auth` | string |  |  | Your Antigravity login: `keyring`, or agy's token file. By default the keyring when `secret-tool` is on `PATH`, falling back to `~/.gemini/antigravity-cli/antigravity-oauth-token`. |
 | `[plugins.claude-proxy] agy_upstream` | string | `"https://daily-cloudcode-pa.googleapis.com"` |  | Cloud Code's address, for Antigravity; `http://` only to loopback, for tests. |
 | `[plugins.claude-proxy] agy_userinfo_upstream` | string | `"https://www.googleapis.com"` |  | Google's user info address, for Antigravity; `http://` only to loopback, for tests. |
-| `[plugins.claude-proxy] agy_worker` | string |  |  | On a coordinator: the linked worker whose own Antigravity login serves every worker's agents that take the coordinator's, by name; its own Claude proxy reads and refreshes it, and this host's is never read. |
 | `[plugins.claude-proxy] claude` | string |  |  | Your Claude, run as one minimal `claude -p` request to refresh the login; by default `claude` on `PATH`, else `~/.local/bin/claude`. |
 | `[plugins.claude-proxy] codex` | string |  |  | Your Codex, run as `codex app-server` to refresh the login; by default `codex` on `PATH`. |
 | `[plugins.claude-proxy] codex_auth` | string | `"~/.codex/auth.json"` |  | Your Codex login. |

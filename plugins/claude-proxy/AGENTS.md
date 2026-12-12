@@ -92,8 +92,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   the host takes its own login again. The harness's own `agy usage` and `agy models` go to
   the bridge while the file holds the key (`plugins/harness-agy/src/cached.rs`). The proxy
   reads only the access token and expiry, never writes the keyring or file (agy refreshes
-  it, within 4 minutes of expiry, only on the coordinator, or on the worker `agy_worker`
-  names, whose login then serves the fleet: `docs/dev/coordinator-proxies.md`), and forwards only `POST
+  it, within 4 minutes of expiry, only on the coordinator), and forwards only `POST
   /v1internal:METHOD` for `agy::METHODS` to Cloud Code (`daily-cloudcode-pa`) and `GET
   /userinfo` to Google's user info.
 - A target gets the Codex and Antigravity logins only where its `codex` and `agy` flags

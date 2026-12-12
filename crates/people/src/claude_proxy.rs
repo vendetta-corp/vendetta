@@ -303,25 +303,6 @@ pub fn current_targets() -> Result<Vec<Target>> {
             bridge: None,
         });
     }
-    // The fleet's Antigravity login, this worker's own, while the
-    // coordinator names it for it: its agy connections are piped here.
-    if vendetta_base::proxies::serves_agy() {
-        let dir = vendetta_base::proxies::agy_fleet_dir();
-        targets.push(Target {
-            id: vendetta_base::proxies::AGY_FLEET.into(),
-            kind: "fleet",
-            instance: None,
-            sandbox: None,
-            inside: dir.clone(),
-            dir,
-            claude: false,
-            codex: false,
-            agy: true,
-            login: Login::Own,
-            shared: std::default::Default::default(),
-            bridge: None,
-        });
-    }
     // The agents this worker starts on its own host: what the owner
     // picked for `host`, from the tools plugin alone.
     {

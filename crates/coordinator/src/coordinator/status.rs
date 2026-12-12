@@ -146,7 +146,6 @@ mod tests {
                 claude: true,
                 git: vec!["git.example.dev".into()],
                 tools: false,
-                serves_agy: false,
             }),
             app_url: Some("wss://fleet-app.example/v1".into()),
         };

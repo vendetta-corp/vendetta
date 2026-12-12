@@ -216,10 +216,6 @@ pub struct Proxies {
     /// Its own tools plugin offers its gateway to the fleet (`@coordinator`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tools: bool,
-    /// This worker's own Antigravity login is the one the coordinator's
-    /// source serves the fleet (`[plugins.claude-proxy] agy_worker`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub serves_agy: bool,
 }
 
 impl Proxies {
@@ -793,7 +789,6 @@ mod tests {
                 claude: true,
                 git: vec!["git.example.dev".into()],
                 tools: true,
-                serves_agy: false,
             }),
             app_url: Some("wss://coordinator-app/v1".into()),
         });
