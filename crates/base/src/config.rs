@@ -227,6 +227,93 @@ pub fn path(explicit: Option<PathBuf>) -> Result<Option<PathBuf>> {
     Ok(Some(std::path::absolute(path)?))
 }
 
+/// `raw`, the config file at `path`, with the shared layer beside it, as
+/// text ([`vendetta_protocol::config::layered_text`]). The layer was checked
+/// against the config as it was when written: a shared setting the config
+/// as it is now doesn't load with is left out and logged, so a later edit of
+/// the config never stops it loading.
+pub fn layered_text(path: &std::path::Path, raw: &str) -> Result<String> {
+    let text = vendetta_protocol::config::layered_text(path, raw)?;
+    if text == raw || Config::parse(&text, path).is_ok() {
+        return Ok(text);
+    }
+    let Ok(own) = toml::from_str::<toml::Table>(raw) else {
+        return Ok(text);
+    };
+    let shared_path = vendetta_protocol::config::shared_path(path);
+    let shared = match std::fs::read_to_string(&shared_path) {
+        Ok(shared) => shared
+            .parse::<toml::Table>()
+            .with_context(|| format!("Parse {}", shared_path.display()))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+        Err(error) => {
+            return Err(error).with_context(|| format!("Read {}", shared_path.display()));
+        }
+    };
+    let (kept, ignored) = fitting(&own, vendetta_protocol::config::shareable(shared));
+    for reason in ignored {
+        eprintln!(
+            "{}: a shared setting ignored: {reason}",
+            shared_path.display()
+        );
+    }
+    Ok(toml::to_string(&vendetta_protocol::config::layered(
+        own,
+        Some(kept),
+    ))?)
+}
+
+/// What of the shared `layer` the config `own` loads under, each setting
+/// checked alone when the whole doesn't, and why each other was left out.
+pub fn fitting(own: &toml::Table, layer: toml::Table) -> (toml::Table, Vec<String>) {
+    if loads(own, &layer).is_ok() {
+        return (layer, Vec::new());
+    }
+    let mut found = Vec::new();
+    vendetta_protocol::shared_keys::leaves(&layer, &mut Vec::new(), &mut found);
+    let mut taken = toml::Table::new();
+    let mut ignored = Vec::new();
+    for (path, value) in found {
+        let mut one = toml::Table::new();
+        insert(&mut one, &path, value.clone());
+        match loads(own, &one) {
+            Ok(()) => insert(&mut taken, &path, value.clone()),
+            Err(error) => {
+                ignored.push(format!("{} does not apply here: {error:#}", path.join(".")))
+            }
+        }
+    }
+    if let Err(error) = loads(own, &taken) {
+        ignored.push(format!("the rest together: {error:#}"));
+        taken = toml::Table::new();
+    }
+    (taken, ignored)
+}
+
+/// Whether the config `own` loads under the shared `layer`.
+pub fn loads(own: &toml::Table, layer: &toml::Table) -> Result<()> {
+    let merged = vendetta_protocol::config::layered(own.clone(), Some(layer.clone()));
+    Config::parse(
+        &toml::to_string(&merged)?,
+        std::path::Path::new(vendetta_protocol::config::SHARED_FILE),
+    )
+    .map(drop)
+}
+
+/// `value` at `path` in `table`, tables made on the way.
+fn insert(table: &mut toml::Table, path: &[String], value: toml::Value) {
+    let (last, parents) = path.split_last().expect("a key has a name");
+    let mut at = table;
+    for part in parents {
+        at = at
+            .entry(part.clone())
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .expect("leaves never sit under a value");
+    }
+    at.insert(last.clone(), value);
+}
+
 impl Config {
     /// What the core reads of `[plugins.terminal-tmux]`, which `load` validated.
     pub fn terminal_tmux(&self) -> vendetta_protocol::TerminalTmux {
@@ -249,10 +336,7 @@ impl Config {
         }
         let raw =
             std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
-        Self::parse(
-            &vendetta_protocol::config::layered_text(&path, &raw)?,
-            &path,
-        )
+        Self::parse(&layered_text(&path, &raw)?, &path)
     }
 
     /// The configuration `raw`, read from `path`, parsed and validated whole.
