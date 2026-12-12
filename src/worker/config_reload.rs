@@ -165,7 +165,7 @@ impl Loaded {
     /// The file at `path`, or the defaults while there is none.
     pub(super) fn read(path: &Path) -> Result<Self> {
         let text = match std::fs::read_to_string(path) {
-            Ok(text) => vendetta_base::config::layered_text(path, &text)?,
+            Ok(text) => vendetta_base::config::layered(path, &text)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Self {
                     config: Config::default(),
@@ -174,7 +174,7 @@ impl Loaded {
             }
             Err(error) => return Err(error).with_context(|| format!("Read {}", path.display())),
         };
-        let config = Config::parse(&text, path)?;
+        let (text, config) = text;
         let raw = text
             .parse::<toml::Table>()
             .with_context(|| format!("Parse {}", path.display()))?;

@@ -5,7 +5,7 @@
 //! restarts; `coordinator leave` removes it. config.toml is never written.
 //! A setting this worker can't take (a plugin or harness not installed here)
 //! is left out and logged; the rest applies; every load of the config checks
-//! it again (`vendetta_base::config::layered_text`). A layer whose write failed is
+//! it again (`vendetta_base::config::layered`). A layer whose write failed is
 //! retried until it is written or the next arrives.
 
 use anyhow::{Context, Result};
@@ -338,6 +338,19 @@ mod tests {
         assert!(loaded.harnesses.default.is_none());
         let reloaded = crate::worker::config_reload::Loaded::read(&config).unwrap();
         assert_eq!(reloaded.config.icons, vendetta_protocol::Icons::Nerd);
+        // A config broken on its own is no measure of the layer: its own
+        // error comes back, and no shared setting is tried or blamed.
+        std::fs::write(
+            &config,
+            "[coordinator]\nurl = 'https://c.example'\nicons = 5\n",
+        )
+        .unwrap();
+        let Err(error) = vendetta_base::config::Config::load(Some(config.clone())) else {
+            panic!("a broken config loaded");
+        };
+        let error = format!("{error:#}");
+        assert!(error.contains("config.toml"), "{error}");
+        assert!(!error.contains("shared"), "{error}");
     }
 
     /// A plugin's own keys reach this worker as it declares them: a shipped

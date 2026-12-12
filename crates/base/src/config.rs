@@ -228,18 +228,28 @@ pub fn path(explicit: Option<PathBuf>) -> Result<Option<PathBuf>> {
 }
 
 /// `raw`, the config file at `path`, with the shared layer beside it, as
-/// text ([`vendetta_protocol::config::layered_text`]). The layer was checked
-/// against the config as it was when written: a shared setting the config
-/// as it is now doesn't load with is left out and logged, so a later edit of
-/// the config never stops it loading.
-pub fn layered_text(path: &std::path::Path, raw: &str) -> Result<String> {
+/// text ([`vendetta_protocol::config::layered_text`]), and that text parsed.
+/// The layer was checked against the config as it was when written: a shared
+/// setting the config as it is now doesn't load with is left out and logged,
+/// so a later edit of the config never stops it loading. A config that
+/// doesn't load on its own is no measure of the layer: its own error is
+/// returned, and no shared setting is blamed. The text is parsed once when
+/// the layer fits.
+pub fn layered(path: &std::path::Path, raw: &str) -> Result<(String, Config)> {
     let text = vendetta_protocol::config::layered_text(path, raw)?;
-    if text == raw || Config::parse(&text, path).is_ok() {
-        return Ok(text);
+    let error = match Config::parse(&text, path) {
+        Ok(config) => return Ok((text, config)),
+        Err(error) => error,
+    };
+    if text == raw {
+        return Err(error);
     }
     let Ok(own) = toml::from_str::<toml::Table>(raw) else {
-        return Ok(text);
+        return Err(error);
     };
+    if loads(&own, &toml::Table::new()).is_err() {
+        return Err(error);
+    }
     let shared_path = vendetta_protocol::config::shared_path(path);
     let shared = match std::fs::read_to_string(&shared_path) {
         Ok(shared) => shared
@@ -257,10 +267,9 @@ pub fn layered_text(path: &std::path::Path, raw: &str) -> Result<String> {
             shared_path.display()
         );
     }
-    Ok(toml::to_string(&vendetta_protocol::config::layered(
-        own,
-        Some(kept),
-    ))?)
+    let text = toml::to_string(&vendetta_protocol::config::layered(own, Some(kept)))?;
+    let config = Config::parse(&text, path)?;
+    Ok((text, config))
 }
 
 /// What of the shared `layer` the config `own` loads under, each setting
@@ -336,7 +345,7 @@ impl Config {
         }
         let raw =
             std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
-        Self::parse(&layered_text(&path, &raw)?, &path)
+        Ok(layered(&path, &raw)?.1)
     }
 
     /// The configuration `raw`, read from `path`, parsed and validated whole.
