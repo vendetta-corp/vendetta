@@ -652,7 +652,8 @@ pub struct Removal {
 }
 
 /// The plan names its project, whether its folder goes, and a digest of the
-/// lines: removal goes ahead only while they are the same. The container,
+/// lines, each conversation's by its key: removal goes ahead only while they
+/// are the same. The container,
 /// its volumes, and its clone always go; the folder too for a project
 /// Vendetta made, and for one the person brought only when they ask.
 pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Result<Removal> {
@@ -688,7 +689,18 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
     let running = owned
         .as_ref()
         .is_some_and(|container| container.status == Status::Running);
+    // A conversation is in the plan by its key and whether it runs: its
+    // title comes with its first turn, and a new title is the same consent.
+    let mut keyed = Vec::new();
     for entry in conversations(&sandbox, running) {
+        keyed.push((
+            lines.len(),
+            format!(
+                "conversation {} {}",
+                vendetta_agents::agents::lifecycle::conversation(&entry),
+                if entry.exited { "ended" } else { "runs" }
+            ),
+        ));
         let title = entry.title.clone();
         let title = if title.trim().is_empty() {
             entry.provider.clone()
@@ -750,8 +762,12 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
         warnings.push(clone_warning(changed, &unfetched));
     }
     lines.extend(warnings.iter().cloned());
+    let mut consented = lines.clone();
+    for (at, line) in keyed {
+        consented[at] = line;
+    }
     Ok(Removal {
-        plan: format!("{name}:{}:{}", u8::from(delete_folder), digest(&lines)),
+        plan: format!("{name}:{}:{}", u8::from(delete_folder), digest(&consented)),
         lines,
         warnings,
         folder: entry.repo,

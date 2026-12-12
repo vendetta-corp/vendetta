@@ -428,7 +428,10 @@ listen = "{relay_socket}"
             ran('run: vendetta diff open "Fix it in the sandbox"')
             changes = wait(lambda: [c for c in client.call('plugin_call', {'plugin': 'diff', 'action': 'list',
                                                                             'args': {'all': True}})['changes']
-                                    if c['title'] == 'Fix it in the sandbox'], 'the sandbox agent\'s change')
+                                    if c['title'] == 'Fix it in the sandbox'],
+                           lambda: 'the sandbox agent\'s change; the model saw:\n'
+                           + '\n'.join((scratch / 'model.log').read_text().splitlines()[-30:])
+                           + '\nits messages: ' + json.dumps(client.call('read_agent_history', {'id': handle}))[-3000:])
             change = changes[0]
             assert change['owner'] == agent['conversation_key'] and change['branch'] == 'sandbox-fix', change
             assert change['commits'] == 1, change
@@ -846,20 +849,22 @@ path.write_text(json.dumps(config))
                 assert made.removesuffix('.git') == f'https://{git_proxy.HOST}/owner/gitdemo', made
 
                 # Removed as planned, it takes its conversations, the running one stopped first.
-                # Its conversation's title comes with its first turn, changing the plan: one that
-                # changed meanwhile is refused, and read again, as the app does.
+                # A plan names a conversation by its key, so the title its first turn brings keeps
+                # the plan (#508); one that changed meanwhile is refused, and read again, as the app does.
                 def removed():
                     plan = owner.call('sandbox_project_remove_plan', {'name': 'gitdemo'})
                     if not any('which runs: it stops' in line for line in plan['lines']):
                         return None
+                    confirmed.append(plan['lines'])
                     frame = owner.receive(owner.send('sandbox_project_remove', {'plan': plan['plan']}), 60)
                     if 'The plan changed' in (frame.get('error') or ''):
                         return None
                     assert frame.get('error') is None, frame
                     return frame['result']
+                confirmed = []
                 job = wait(removed, 'a removal by a plan naming the running conversation', timeout=60)['job']['id']
                 done = wait(finished, 'the removal job', timeout=300)
-                assert done['state'] == 'done', done
+                assert done['state'] == 'done', (done, 'confirmed', confirmed[-1])
                 assert not [e for e in owner.call('list_history')['entries']
                             if (e.get('sandbox') or {}).get('name') == 'gitdemo'], 'its conversations stayed'
                 assert not [a for a in sandbox_agents(owner) if a['sandbox']['name'] == 'gitdemo']
