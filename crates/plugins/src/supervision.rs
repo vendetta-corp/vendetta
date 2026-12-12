@@ -24,6 +24,8 @@ pub struct Supervision {
     harness: Option<Arc<HarnessHooks>>,
     leases: Option<Arc<LeaseGate>>,
     elsewhere: Option<(&'static [&'static str], Arc<Elsewhere>)>,
+    /// Told each time a plugin's reported health changes.
+    changed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// Whether this worker holds a job's lease now, asked by the plugin that
@@ -65,6 +67,13 @@ impl Supervision {
     /// The worker's, with plugins `names` run elsewhere while `gate` says so.
     pub fn with_elsewhere(mut self, names: &'static [&'static str], gate: Arc<Elsewhere>) -> Self {
         self.elsewhere = Some((names, gate));
+        self
+    }
+
+    /// The worker's, with `changed` told each time a plugin's health changes,
+    /// so its loop writes the plugins' states then, not a tick later.
+    pub fn with_health_changed(mut self, changed: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.changed = Some(changed);
         self
     }
 
@@ -168,10 +177,16 @@ impl Supervision {
             HEALTH_STATES.contains(&state),
             "Health must be starting, running, or unavailable"
         );
-        self.health
+        let before = self
+            .health
             .lock()
             .unwrap()
             .insert(plugin.to_owned(), state.to_owned());
+        if before.as_deref() != Some(state)
+            && let Some(changed) = &self.changed
+        {
+            changed();
+        }
         Ok(())
     }
 
