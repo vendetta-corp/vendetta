@@ -849,7 +849,7 @@ path.write_text(json.dumps(config))
                 assert made.removesuffix('.git') == f'https://{git_proxy.HOST}/owner/gitdemo', made
 
                 # Removed as planned, it takes its conversations, the running one stopped first.
-                # A plan names a conversation by its key, so the title its first turn brings keeps
+                # A plan names a conversation by its process, so the title and session its first turn bring keep
                 # the plan (#508); one that changed meanwhile is refused, and read again, as the app does.
                 def removed():
                     plan = owner.call('sandbox_project_remove_plan', {'name': 'gitdemo'})

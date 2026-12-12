@@ -652,7 +652,7 @@ pub struct Removal {
 }
 
 /// The plan names its project, whether its folder goes, and a digest of the
-/// lines, each conversation's by its key: removal goes ahead only while they
+/// lines, each conversation's by its process: removal goes ahead only while they
 /// are the same. The container,
 /// its volumes, and its clone always go; the folder too for a project
 /// Vendetta made, and for one the person brought only when they ask.
@@ -689,15 +689,15 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
     let running = owned
         .as_ref()
         .is_some_and(|container| container.status == Status::Running);
-    // A conversation is in the plan by its key and whether it runs: its
-    // title comes with its first turn, and a new title is the same consent.
+    // A conversation is in the plan by its process and whether it runs: its
+    // title and session id come with its first turn, the same consent.
     let mut keyed = Vec::new();
     for entry in conversations(&sandbox, running) {
         keyed.push((
             lines.len(),
             format!(
                 "conversation {} {}",
-                vendetta_agents::agents::lifecycle::conversation(&entry),
+                entry.process(),
                 if entry.exited { "ended" } else { "runs" }
             ),
         ));
