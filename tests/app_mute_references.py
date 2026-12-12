@@ -331,6 +331,12 @@ def main():
             raise
         finally:
             subprocess.run(tmux + ['kill-server'], env=env, capture_output=True, timeout=10)
+            # The plugin's own stop waits out the slow disk for each write (checked above); the
+            # teardown kills it, so the worker's stop does not.
+            for pid in subprocess.run(['pgrep', '-P', str(worker.pid), '-x', 'vendetta-app'],
+                                      capture_output=True, text=True).stdout.split():
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(int(pid), signal.SIGKILL)
             subprocess.run(notify + ['stop'], env=env, capture_output=True, timeout=30)
             worker.wait(timeout=30)
             server.shutdown()

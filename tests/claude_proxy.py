@@ -224,7 +224,9 @@ prefix = "vendetta-test-proxy-"
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
         env.update(XDG_STATE_HOME=str(state), XDG_RUNTIME_DIR=str(runtime), VENDETTA_CONFIG=str(config),
-                   DISABLE_AUTOUPDATER='1')
+                   DISABLE_AUTOUPDATER='1',
+                   # The listing is written here, with no worker event: the plugin reads it again each 0.5 s, not 10 s.
+                   VENDETTA_TEST_PROXY_RESYNC_MS='500')
         owned_worker.sandbox_projects(env, {'fixture': repo})
         target = state / 'vendetta/sandboxes/fixture/claude'
         socket = target / 'claude.sock'

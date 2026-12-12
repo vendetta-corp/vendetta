@@ -47,7 +47,8 @@ const SOCKET: &str = "claude.sock";
 const CODEX_SOCKET: &str = "codex.sock";
 const AGY_SOCKET: &str = "agy.sock";
 /// Targets are read again on the worker's events (`claude_proxy`, a sandbox's
-/// or a person's change), and this often besides.
+/// or a person's change), and this often besides; `VENDETTA_TEST_PROXY_RESYNC_MS`
+/// in a test.
 const RESYNC: Duration = Duration::from_secs(10);
 /// The refresh-ahead check.
 const CHECK: Duration = Duration::from_secs(30);
@@ -617,7 +618,8 @@ fn run() -> Result<()> {
     client.call("report_health", json!({"state": "running"}))?;
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
     let mut last_used = read_last_used();
-    let mut synced = Instant::now() - RESYNC;
+    let resync = vendetta_claude_proxy::timer("PROXY_RESYNC", RESYNC);
+    let mut synced = Instant::now() - resync;
     let mut checked = Instant::now();
     let mut reported = String::new();
     let mut saved = String::new();
@@ -631,7 +633,7 @@ fn run() -> Result<()> {
         if let Some(Event::UiCall { .. } | Event::UiWanted { .. }) = &event {
             continue;
         }
-        if event.is_some() || synced.elapsed() >= RESYNC {
+        if event.is_some() || synced.elapsed() >= resync {
             synced = Instant::now();
             let listed = client.call("proxy_targets", json!({}))?;
             let wanted: Vec<Target> = serde_json::from_value(listed["targets"].clone())

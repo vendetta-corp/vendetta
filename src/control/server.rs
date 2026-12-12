@@ -630,6 +630,8 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        // A connection waiting on the host would hold the stop until its call's time.
+        vendetta_people::people::sandboxes::host_calls::close();
         // Wake the blocking accept, then every connection's reader.
         let _ = UnixStream::connect(&self.path);
         for (_, stream) in self.connections.lock().unwrap().drain() {

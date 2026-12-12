@@ -45,7 +45,8 @@ class Worker(StandIn):
     def say(self, text):
         with self.lock:
             self.replies.append({'id': f'reply-{len(self.replies) + 1}', 'text': text})
-        self.emit('transcript')
+        # Naming the agent, as the worker's event does: the plugin reads it at once.
+        self.emit('transcript', process_key=self.agent()['process_key'])
 
     def answer(self, method, params, connection, counter):
         if method == 'alerts':
@@ -144,6 +145,12 @@ def main():
             client.until(lambda f: f['type'] == 'web_push_registered', 'web_push_registered')
             print('PASS a subscription for another key is refused, one for the server\'s is registered')
 
+            def after(count):
+                """The body of push `count`, once it is the last one."""
+                _, _, opened = pushed(count)
+                assert len(service.requests) == count, service.requests
+                return json.loads(opened['plaintext'])['body']
+
             def pushed(count):
                 wait_for(lambda: len(service.requests) >= count, 'no push arrived', timeout=30)
                 path, headers, body = service.requests[count - 1]
@@ -178,22 +185,23 @@ def main():
             worker.say('Seen live.')
             live = client.until(lambda f: f['type'] == 'message' and f['message']['text'] == 'Seen live.',
                                 'the live reply')['message']
-            time.sleep(1.5)  # sleep-ok: a window in which no push may go
-            assert len(service.requests) == 1, service.requests
             client.send({'type': 'presence', 'foreground': False})
+            # Pushes go out in order: the next one pushed is the reply after, none before it.
+            worker.say('Looked away.')
+            assert after(2) == 'Looked away.'
             print('PASS a device looking at the chat gets no push')
 
             # Read: browsers get no silent push (they must show each one); an open page closes the notices.
             client.send({'type': 'read', 'topic': chat['id'], 'upto': live['id']})
             client.until(lambda f: f['type'] == 'read' and f.get('topic') == chat['id'], 'the read event')
-            time.sleep(1.5)  # sleep-ok: a window in which no push may go
-            assert len(service.requests) == 1, service.requests
+            worker.say('After the read.')
+            assert after(3) == 'After the read.'
             print('PASS a read sends browsers no push: they must show every one')
 
             # The service says the browser is gone: the subscription goes, the device stays.
             service.status = 410
             worker.say('Gone?')
-            pushed(2)
+            pushed(4)
             devices = Path(env['XDG_STATE_HOME']).rglob('app-devices.json')
             [devices] = list(devices)
             wait_for(lambda: all('web_push' not in device for device in json.loads(devices.read_text())['devices']),
@@ -212,7 +220,7 @@ def main():
                 worker.alerts = [{'id': 1, 'text': 'Print done', 'sound': 'chime', 'set_ms': now, 'at_ms': now,
                                   'state': 'fired', 'origin': {'kind': 'process', 'name': 'bambu-watch-p1p'}}]
             worker.emit('alerts')
-            _, _, opened = pushed(3)
+            _, _, opened = pushed(5)
             notice = json.loads(opened['plaintext'])
             assert (notice['title'], notice['body'], notice.get('topic'), notice['alert']) == (
                 'From bambu-watch-p1p', 'Print done', None, 'chime'), notice
@@ -223,8 +231,8 @@ def main():
             worker.say('After unsubscribing.')
             client.until(lambda f: f['type'] == 'message' and f['message']['text'] == 'After unsubscribing.',
                          'the last reply')
-            time.sleep(1.5)  # sleep-ok: a window in which no push may go
-            assert len(service.requests) == 3, service.requests
+            time.sleep(1.5)  # sleep-ok: a window in which no push may go; with no subscription left, no later push can mark it
+            assert len(service.requests) == 5, service.requests
             print('PASS an unsubscribed browser gets nothing more')
             client.close()
             print('web push smoke passed')

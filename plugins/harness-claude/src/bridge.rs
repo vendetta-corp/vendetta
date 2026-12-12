@@ -34,7 +34,8 @@ const FRESH: Duration = Duration::from_secs(5);
 /// the worker's own 5 s freshness (`crates/agents/src/agents/native.rs`): at 5 s, a record
 /// went stale for a moment before each beat, and its chat flipped stale and back.
 const BEAT: Duration = Duration::from_secs(2);
-/// How often a helper removes records its root's gone helpers left.
+/// How often a helper removes records its root's gone helpers left;
+/// `VENDETTA_TEST_CLAUDE_PRUNE_MS` in a test.
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
 const COMMAND_TIME: Duration = Duration::from_secs(2);
 /// A slash command run while idle: Claude may take a while over one, and the
@@ -1916,7 +1917,8 @@ pub(crate) fn run() -> Result<()> {
         .filter(|(path, _)| !handing_over(path))
         .collect();
     prune(&earlier);
-    let mut prune_deadline = Instant::now() + PRUNE_EVERY;
+    let prune_every = vendetta_protocol::timer("CLAUDE_PRUNE", PRUNE_EVERY);
+    let mut prune_deadline = Instant::now() + prune_every;
     // A session named at launch keeps its name; the mod never retitles it.
     let named = vendetta_protocol::process::command_line(root).is_some_and(|args| named(&args));
     println!(
@@ -1948,7 +1950,7 @@ pub(crate) fn run() -> Result<()> {
             // A helper this one replaced may still have been exiting at start.
             if Instant::now() >= prune_deadline {
                 prune(&earlier_records(&hooks, ID, root, &start, &host.hook));
-                prune_deadline = Instant::now() + PRUNE_EVERY;
+                prune_deadline = Instant::now() + prune_every;
             }
         }
         if host.healthy.is_some() && !host.fresh() {

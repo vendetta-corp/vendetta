@@ -26,7 +26,7 @@ use vendetta_ui_common::plugin::{plugin_table, terminating};
 const QUEUE: usize = 32;
 /// Attempts per alert, within its expiry.
 const ATTEMPTS: u32 = 3;
-/// The longest one attempt may take.
+/// The longest one attempt may take; `VENDETTA_TEST_NOTIFY_ATTEMPT_MS` in a test.
 const ATTEMPT_LIMIT: Duration = Duration::from_secs(3);
 
 /// The desktop's notifier: `notify-send` on Linux, AppleScript on macOS.
@@ -154,12 +154,13 @@ fn run_child(process: &mut Command, deadline: Instant) -> bool {
 /// Up to [`ATTEMPTS`] tries, each within [`ATTEMPT_LIMIT`], while the alert is
 /// worth showing.
 fn deliver(notifier: &Path, push: &Push) -> bool {
+    let limit = vendetta_protocol::timer("NOTIFY_ATTEMPT", ATTEMPT_LIMIT);
     for attempt in 0..ATTEMPTS {
         let left = push.expires_ms.saturating_sub(now_ms());
         if left <= 0 || terminating() {
             return false;
         }
-        let deadline = Instant::now() + ATTEMPT_LIMIT.min(Duration::from_millis(left as u64));
+        let deadline = Instant::now() + limit.min(Duration::from_millis(left as u64));
         let mut process = Command::new(notifier);
         arguments(&mut process, push);
         if run_child(&mut process, deadline) {

@@ -92,7 +92,9 @@ def main():
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=server.base_url,
                    XDG_STATE_HOME=str(root / 'state'), VENDETTA_CONFIG=str(root / 'config.toml'),
-                   DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+                   DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
+                   # Helpers prune the records gone helpers left each second, not each minute.
+                   VENDETTA_TEST_CLAUDE_PRUNE_MS='1000')
         subprocess.run([str(bin_dir / 'vendetta-harness-claude'), 'install'], check=True, env=env, capture_output=True)
         projects = json.loads((config / '.claude.json').read_text())
         projects['projects'][str(project)] = {'hasTrustDialogAccepted': True}

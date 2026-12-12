@@ -21,6 +21,9 @@ import owned_worker
 from fixtures import build  # noqa: E402
 
 WAIT = int(os.environ.get('VENDETTA_TEST_DESKTOP_ALERTS_MS', '30000')) / 1000
+# Each attempt's limit: 3 s, here 1.5 s (a loaded python3 fake still starts well within it),
+# so a hung notifier costs the test 4.5 s, not 9.
+ATTEMPT_MS = 1500
 
 FAKE = '''#!/usr/bin/env python3
 import json, os, sys, time
@@ -72,7 +75,7 @@ def main():
                if key not in ('TMUX', 'TMUX_PANE', 'DBUS_SESSION_BUS_ADDRESS')}
         env.update(XDG_STATE_HOME=str(temp / 'state'), XDG_RUNTIME_DIR=str(temp / 'runtime'),
                    XDG_CONFIG_HOME=str(temp / 'config'), FAKE_NOTIFY_DIR=str(fake),
-                   PATH=f'{fake}:{os.environ["PATH"]}')
+                   PATH=f'{fake}:{os.environ["PATH"]}', VENDETTA_TEST_NOTIFY_ATTEMPT_MS=str(ATTEMPT_MS))
         config = temp / 'config.toml'
         config.write_text('[plugins.desktop-alerts]\n')
         log = temp / 'worker.log'
@@ -118,10 +121,10 @@ def main():
             assert failed.returncode != 0 and 'desktop-alerts' in failed.stderr, failed.stderr
             hung = calls()[before:]
             assert len(hung) == 3, hung
-            assert elapsed < 3 * 3 + 6, f'attempts are 3 s each, took {elapsed:.1f} s'
+            assert elapsed < 3 * ATTEMPT_MS / 1000 + 6, f'attempts are {ATTEMPT_MS} ms each, took {elapsed:.1f} s'
             wait_for(lambda: not any(alive(call['pid']) for call in hung),
                      'a hung notifier outlived its attempt')
-            print('PASS a hung notifier is killed after 3 s per attempt')
+            print('PASS a hung notifier is killed after its time per attempt')
 
             # Restarting the plugin shows nothing that was due before it started.
             (fake / 'mode').write_text('ok')
