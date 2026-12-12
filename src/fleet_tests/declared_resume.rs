@@ -2,7 +2,8 @@
 //! conversation there after it exits quiet past the week that worker's
 //! history lists (or pushed out of its newest journals): A asks B for the
 //! conversation by its key, through the coordinator, never judging it gone
-//! from a listing that no longer holds it.
+//! from a listing that no longer holds it. Several of B's conversations
+//! named in one `list_history` are each answered.
 
 use super::*;
 
@@ -141,6 +142,19 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
         },
     );
     let inner = agent["conversation_key"].as_str().unwrap().to_owned();
+    // B's other agent, the one that filed the project, with its own record.
+    let other = wait(
+        || format!("B's other agent recorded: {:?}", agents(&b)),
+        || {
+            let key = agents(&b).into_iter().find_map(|agent| {
+                agent["conversation_key"]
+                    .as_str()
+                    .filter(|key| !key.is_empty() && *key != inner)
+                    .map(str::to_owned)
+            })?;
+            (!history(&b, &key, true).is_empty()).then_some(key)
+        },
+    );
 
     // The coordinator down, it exits on B and goes quiet past the week.
     coordinator.cut();
@@ -206,4 +220,22 @@ fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_wee
                 .then_some(())
         },
     );
+
+    // Both of B's conversations named in one read are each answered.
+    let (id, _) = vendetta_protocol::worker_identity(&bound).unwrap();
+    let both = [
+        bound.clone(),
+        vendetta_protocol::worker_key(id, &other).unwrap(),
+    ];
+    let listing = a.call("list_history", json!({"conversation_keys": both}));
+    for key in &both {
+        assert!(
+            listing["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["conversation_key"] == key.as_str()),
+            "{key} not answered: {listing}"
+        );
+    }
 }
