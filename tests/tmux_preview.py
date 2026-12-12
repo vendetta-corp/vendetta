@@ -150,6 +150,38 @@ while True:
                  f'the chooser did not close: {screen()}')
         wait_for(lambda: shown().split() == before.split(), f'the Agents window was not put back: {shown()} != {before}')
         print('PASS an Agents window its client shows is sized to the preview, then put back', flush=True)
+
+        # Opening an agent pane previewed there shows that pane: the window is
+        # put back before the open, never after it, which zoomed on the pane
+        # active before, a manager's.
+        def process_start(pid):
+            return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+
+        owner = tmux('show-options', '-wqv', '-t', agents, '@vendetta_agents')
+        panes = tmux('list-panes', '-t', agents, '-F', '#{pane_id} #{pane_pid}').splitlines()
+        for line in panes:
+            pane, pid = line.split()
+            tmux('set-option', '-p', '-t', pane, '@vendetta_launch',
+                 f'{{"owner":"{owner}","project":"agents-fixture","pid":{pid},"start":"{process_start(pid)}"}}')
+        lead, member = (line.split()[0] for line in panes)
+        tmux('select-pane', '-t', lead)
+        tmux('select-window', '-t', agents)
+        chooser = tmux('new-window', '-d', '-t', name + ':', '-P', '-F', '#{pane_id}',
+                       str(binary.with_name("vendetta-tui")), '--socket', socket, '--client', client_name, '--config', str(config))
+        wait_for(lambda: 'VENDETTA' in screen(), 'chooser did not render again')
+        tmux('send-keys', '-t', chooser, '/')
+        tmux('send-keys', '-t', chooser, '-l', member)
+        tmux('send-keys', '-t', chooser, 'Enter', 'End')
+        wait_for(lambda: shown().split()[1:3] == ['1', member],
+                 f'the previewed member pane was not zoomed: {shown()}\n{screen()}')
+        tmux('send-keys', '-t', chooser, 'Enter')
+        wait_for(lambda: chooser not in tmux('list-panes', '-s', '-t', name, '-F', '#{pane_id}').split(),
+                 f'the chooser did not open the pane: {screen()}')
+        opened = lambda: tmux('display-message', '-p', '-t', agents,
+                              '#{window_zoomed_flag} #{pane_id} #{@vendetta_fit_restore}')
+        # The chooser puts the window back before it exits, so this is final.
+        assert opened().split() == ['1', member], f'the open showed another pane: {opened()}'
+        print('PASS opening a previewed agent pane shows it, not the pane active before', flush=True)
     finally:
         if host:
             host.__exit__(None, None, None)
