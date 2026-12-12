@@ -106,6 +106,8 @@ while not select.select([sys.stdin], [], [], 0.1)[0] or sys.stdin.read(1):
     elif phase and phase != reported:
         # A phase alone, or a whole state as JSON.
         call('report_dictation', {'state': json.loads(phase) if phase.startswith('{') else {'phase': phase}})
+        # The worker took it, and offers it to the HUD.
+        (state.parent / 'reported').write_text(phase)
     reported = phase
 '''
 
@@ -270,27 +272,29 @@ def smoke(owned, binary):
         assert two['todo']['h'] > 80, two
         print('PASS the agents and to-do cards follow the worker and keep stacked')
 
-        # A long title ellipsizes instead of widening the card.
+        def listed():
+            result = subprocess.run([str(binary), 'agent', 'list'], env=owned.env, capture_output=True,
+                                    text=True, timeout=20)
+            return {agent['project']: agent for agent in json.loads(result.stdout)['agents']}
+
+        # A long title ellipsizes instead of widening the card. The HUD rereads
+        # the worker's agents within 200 ms of a change, inside settling's half second.
         subprocess.run(owned.tmux + ['select-pane', '-t', 'first', '-T', 'A very long agent title ' * 8],
                        env=owned.env, check=True)
-        time.sleep(1.5)  # sleep-ok: the HUD redraws for the new title before it settles
+        wait_for(lambda: 'A very long agent title' in listed()['first']['title'],
+                 'The worker did not list the new title')
         wide = wait_for(cards, 'The HUD did not settle after the title changed')
         assert (wide['agents']['w'], wide['agents']['h']) == (two['agents']['w'], two['agents']['h']), (wide, two)
         print('PASS long titles keep the configured width')
 
         # A team: the manager's name leads with [Manager], and the member's row names
         # its manager after its own, the longest a tag gets, still in the same width.
-        def listed():
-            result = subprocess.run([str(binary), 'agent', 'list'], env=owned.env, capture_output=True,
-                                    text=True, timeout=20)
-            return {agent['project']: agent for agent in json.loads(result.stdout)['agents']}
         keys = {project: agent['conversation_key'] for project, agent in listed().items()}
         # The manager is told by a prompt the fixture ignores; the team holds either way.
         subprocess.run([str(binary), 'agent', 'assign', keys['first'], keys['second']], env=owned.env,
                        capture_output=True, timeout=30)
         wait_for(lambda: listed()['second'].get('managers') == [keys['first']],
                  'The worker did not put the second agent in the first one\'s team')
-        time.sleep(1.5)  # sleep-ok: the HUD redraws for the team before it settles
         teamed = wait_for(cards, 'The HUD did not settle after the team formed')
         assert teamed['agents']['w'] == two['agents']['w'], (teamed, two)
         print('PASS a team\'s tags keep the configured width')
@@ -361,12 +365,16 @@ def smoke(owned, binary):
         picture = owned.root / 'snapshots' / f'{HUD}.dictation.png'
         wait_for(lambda: picture.exists() and picture.stat().st_size > 1000,
                  'The HUD did not save a picture of the dictation card')
-        phase.write_text('transcribing')
-        time.sleep(1)  # sleep-ok: the card stays through the phase change
+        reported = owned.root / 'dictation/reported'
+
+        def say(state):
+            phase.write_text(state)
+            wait_for(lambda: reported.exists() and reported.read_text() == state,
+                     report(f'The worker did not take the dictation {state}'))
+        say('transcribing')
         transcribing = settled(before, len(NAMES) + 1)
         assert transcribing, 'The dictation card left while transcribing'
-        phase.write_text(json.dumps({'phase': 'sending', 'agent': 'Fix the build'}))
-        time.sleep(1)  # sleep-ok: the card stays through the phase change
+        say(json.dumps({'phase': 'sending', 'agent': 'Fix the build'}))
         assert settled(before, len(NAMES) + 1), 'The dictation card left while sending'
         # A long ending wraps to be read whole.
         phase.write_text(json.dumps({'phase': 'completed', 'title': 'Queued',
@@ -385,7 +393,6 @@ def smoke(owned, binary):
             picture = owned.root / 'snapshots' / f'{HUD}.{card}.png'
             wait_for(lambda: picture.exists() and picture.stat().st_size > 1000,
                      f'The HUD did not save a picture of its {card} card')
-        time.sleep(1)  # sleep-ok: the cards stay up a while before the worker stops
     wait_for(lambda: not {address for address in layers(HUD) if address not in before},
              'The HUD stayed after the worker stopped')
     print('PASS the HUD closes with the worker')
@@ -426,7 +433,11 @@ def smoke(owned, binary):
         owned.agent('alerting')
         pid = int(subprocess.run(owned.tmux + ['display-message', '-p', '-t', 'alerting', '#{pane_pid}'],
                                  env=owned.env, capture_output=True, text=True, check=True).stdout)
-        time.sleep(3)  # sleep-ok: the worker sees it idle first, so approval is a change.
+        wait_for(lambda: any(agent['project'] == 'alerting' and agent['state'] == 'idle'
+                             for agent in json.loads(subprocess.run(
+                                 [str(binary), 'agent', 'list'], env=owned.env, capture_output=True,
+                                 text=True, timeout=20).stdout)['agents']),
+                 'The worker did not list the alerting agent idle')
         os.kill(pid, signal.SIGUSR1)
         card = lambda: (settled(before, 2) or {}).get(bottom)
         fresh = wait_for(lambda: (now := card()) and now['h'] > quiet['h'] and now,
