@@ -300,7 +300,7 @@ def main():
             world.reset()
             world.policy(**visible)
             marker = world.root / 'marker-pending'
-            result = a1.cli('exec', '--wait', '1', '--reason', 'deploy', '--env', f'T={CLOUDFLARE}', '--',
+            result = a1.cli('exec', '--wait', '0', '--reason', 'deploy', '--env', f'T={CLOUDFLARE}', '--',
                             python, scripts / 'mark.py', marker)
             assert result['code'] == PENDING_EXIT, world.redact(result)
             [request] = world.requests()
@@ -322,7 +322,7 @@ def main():
             clean(result)
             assert result['code'] == 0 and 'allow' in result['stdout'], world.redact(result)
             world.policy(**visible)
-            result = a1.cli('request', CLOUDFLARE, '--wait', '1', '--reason', 'deploy soon')
+            result = a1.cli('request', CLOUDFLARE, '--wait', '0', '--reason', 'deploy soon')
             clean(result)
             assert result['code'] == PENDING_EXIT, world.redact(result)
             [asked] = world.requests()
@@ -348,7 +348,7 @@ def main():
             world.policy(**visible)
             marker = world.root / 'marker-once'
             run = ['exec', '--env', f'T={CLOUDFLARE}', '--', python, scripts / 'mark.py', marker]
-            result = a1.cli(run[0], '--wait', '1', *run[1:])
+            result = a1.cli(run[0], '--wait', '0', *run[1:])
             assert result['code'] == PENDING_EXIT, world.redact(result)
             [once] = world.requests()
             world.owner('secret_decide', {'request': once['id'], 'allow': True, 'scope': 'once'})
@@ -362,7 +362,7 @@ def main():
                 assert result['code'] not in (0, PENDING_EXIT) and not marker.exists(), world.redact(result)
                 assert 'expired' in (result['stdout'] + result['stderr']).lower(), result
             # Without --request it asks anew.
-            result = a1.cli(run[0], '--wait', '1', *run[1:])
+            result = a1.cli(run[0], '--wait', '0', *run[1:])
             assert result['code'] == PENDING_EXIT and not marker.exists(), world.redact(result)
             [session] = world.requests()
             world.owner('secret_decide', {'request': session['id'], 'allow': True})
@@ -376,7 +376,7 @@ def main():
         def request_keeps_its_references():
             world.reset()
             world.policy(**visible)
-            result = a1.cli('exec', '--wait', '1', '--env', f'A={CLOUDFLARE}', '--env', f'B={NPM}', '--', python,
+            result = a1.cli('exec', '--wait', '0', '--env', f'A={CLOUDFLARE}', '--env', f'B={NPM}', '--', python,
                             scripts / 'show_two.py')
             assert result['code'] == PENDING_EXIT, world.redact(result)
             [asked] = world.requests()
@@ -400,7 +400,7 @@ def main():
             world.reset()
             world.policy(**visible)
             marker = world.root / 'marker-denied'
-            result = a1.cli('exec', '--wait', '1', '--env', f'T={CLOUDFLARE}', '--', python, scripts / 'mark.py',
+            result = a1.cli('exec', '--wait', '0', '--env', f'T={CLOUDFLARE}', '--', python, scripts / 'mark.py',
                             marker)
             assert result['code'] == PENDING_EXIT, world.redact(result)
             [request] = world.requests()
@@ -479,7 +479,7 @@ def main():
             runs.unlink()
             mint = ['save', '--vault', 'Personal', '--title', 'Minted once', '--from', '--', python,
                     scripts / 'mint.py', source, runs]
-            result = a1.cli(mint[0], '--wait', '1', *mint[1:])
+            result = a1.cli(mint[0], '--wait', '0', *mint[1:])
             clean(result)
             assert result['code'] == PENDING_EXIT, result
             [request] = world.requests()
@@ -522,7 +522,7 @@ def main():
             world.reset()
             world.policy(**visible)
             run = ['--env', 'T', '--env', 'S', '--', python, scripts / 'show_env.py']
-            result = a1.cli('ask', '--label', 'GitHub 2FA code', '--reason', 'sign in', '--wait', '1', *run)
+            result = a1.cli('ask', '--label', 'GitHub 2FA code', '--reason', 'sign in', '--wait', '0', *run)
             assert result['code'] == PENDING_EXIT, world.redact(result)
             [asked] = world.requests()
             assert asked['id'] in result['stdout'] + result['stderr'], result
@@ -546,7 +546,7 @@ def main():
             assert entry['label'] == 'GitHub 2FA code' and entry['program'] == Path(python).name, entry
             # A denied ask runs nothing.
             marker = world.root / 'marker-asked'
-            result = a1.cli('ask', '--label', 'PIN', '--wait', '1', '--stdin', '--', python, scripts / 'mark.py', marker)
+            result = a1.cli('ask', '--label', 'PIN', '--wait', '0', '--stdin', '--', python, scripts / 'mark.py', marker)
             assert result['code'] == PENDING_EXIT, world.redact(result)
             [denied] = world.requests()
             world.owner('secret_decide', {'request': denied['id'], 'allow': False})
