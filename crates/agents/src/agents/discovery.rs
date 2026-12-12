@@ -520,8 +520,8 @@ impl Monitor {
                 found_foreign.push((pid, (name.clone(), start.clone())));
                 continue;
             }
-            // The transcripts it holds open: its harness reads its status
-            // from them, and they name its conversation's title.
+            // The transcripts it holds open by its harness's prefix: its
+            // harness reads its status from them.
             let transcripts: Vec<PathBuf> = harness
                 .declaration
                 .open_transcript_prefix
@@ -586,17 +586,10 @@ impl Monitor {
                 })
                 .map(|hook| hook.heartbeat_ms);
             let bridge_stale_ms = stale_since(pid, &start, &session_id, bridge_stale_ms);
-            let conversation_title = (harness.capabilities.index_titles && !session_id.is_empty())
-                .then(|| {
-                    titled.insert((harness.id().to_string(), session_id.clone()));
-                    live::title(harness.id().as_str(), &session_id, &transcripts)
-                })
-                .flatten();
             let cwd = vendetta_protocol::process::cwd(pid)
                 .and_then(|path| path.to_str().map(String::from))
                 .unwrap_or_default();
             let terminal = vendetta_protocol::process::terminal(pid);
-            let title = conversation_title.clone().unwrap_or_else(|| project(&cwd));
             let ancestry = ancestry(pid, &processes);
             let multiplexed = ancestry
                 .iter()
@@ -606,6 +599,30 @@ impl Monitor {
                         .get(pid)
                         .is_some_and(|(_, name)| matches!(name.as_str(), "tmux:" | "tmux"))
                 });
+            // Its conversation's own title, where its pane's cannot stand for
+            // it: outside tmux (omp started by hand in a terminal), or where
+            // the harness's pane title may be a generic name. Read from the
+            // transcripts it holds open: those its prefix names, else those
+            // named for the conversation (omp's `<time>_<id>.jsonl`); the
+            // harness verifies each header is that conversation's.
+            let conversation_title = (harness.capabilities.conversation_titles
+                && !session_id.is_empty()
+                && (!multiplexed || harness.declaration.pane_title.generic.is_some()))
+            .then(|| {
+                titled.insert((harness.id().to_string(), session_id.clone()));
+                let prefixed = harness.declaration.open_transcript_prefix.is_some();
+                live::title(harness.id().as_str(), &session_id, || {
+                    if prefixed {
+                        return transcripts;
+                    }
+                    vendetta_protocol::process::open_files(pid)
+                        .into_iter()
+                        .filter(|path| names_conversation(path, &session_id))
+                        .collect()
+                })
+            })
+            .flatten();
+            let title = conversation_title.clone().unwrap_or_else(|| project(&cwd));
             discovered.push(Discovered {
                 agent: Agent {
                     provider: harness.id().clone(),
@@ -681,6 +698,13 @@ fn open_transcript(path: &Path, prefix: &str) -> bool {
         }
         None => name(path).is_some_and(|name| name.starts_with(prefix)),
     }
+}
+
+/// Whether an open file's name holds conversation `session_id`'s id, as
+/// the transcript of a harness that declares no prefix is named.
+fn names_conversation(path: &Path, session_id: &str) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().contains(session_id))
 }
 
 #[cfg(test)]
