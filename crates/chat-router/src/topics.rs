@@ -317,10 +317,11 @@ impl Router {
         // A conversation whose topic was deleted gets a new one only once it is
         // resumed: its deleted process exited and another, live process of the
         // same provider holds it. The deleted topic itself is never recreated.
-        let revived =
-            self.state.topics.iter().position(|topic| {
-                topic.deleted && topic.conversation_key == agent.conversation_key
-            });
+        // A retired second topic is not the conversation's: listed again under
+        // its form, the topic that holds the conversation takes that form back.
+        let revived = self.state.topics.iter().position(|topic| {
+            topic.deleted && !topic.superseded && topic.conversation_key == agent.conversation_key
+        });
         if let Some(index) = revived {
             let topic = &self.state.topics[index];
             if !topic.session_known
@@ -343,10 +344,9 @@ impl Router {
         let exact = revived
             .is_none()
             .then(|| {
-                self.state
-                    .topics
-                    .iter()
-                    .position(|topic| topic.conversation_key == agent.conversation_key)
+                self.state.topics.iter().position(|topic| {
+                    !topic.superseded && topic.conversation_key == agent.conversation_key
+                })
             })
             .flatten();
         // The same conversation under the other form of its key, as the relay
@@ -356,11 +356,23 @@ impl Router {
             && let Some(other) = self.same_conversation(agent, exact)
         {
             if let Some(newer) = exact {
-                self.retire_duplicate(newer, other)?;
+                let older_key = self.state.topics[other].conversation_key.clone();
+                self.retire_duplicate(newer, older_key)?;
             }
             self.rekey(other, &agent.conversation_key);
             self.save()?;
             return self.adopt(agent, master);
+        }
+        // Two such topics where the older already holds the key listed now: the
+        // newer, made while the relay named it the other way, goes, keeping
+        // that other form, which no listing names now.
+        if revived.is_none()
+            && let Some(older) = exact
+            && let Some(newer) = self.newer_conversation(agent, older)
+        {
+            let own = self.state.topics[newer].conversation_key.clone();
+            self.retire_duplicate(newer, own)?;
+            self.save()?;
         }
         let provisional = (!agent.session_id.is_empty())
             .then(|| {
@@ -403,6 +415,14 @@ impl Router {
                 self.state.topics[index].provider == agent.provider,
                 "Conversation provider changed; routing is blocked"
             );
+            // A topic bound by an unwrapped key before the relay's id was known
+            // is that relay's own: recorded, so the wrapped form finds it later.
+            if self.state.topics[index].worker.is_none()
+                && let Some(worker) = self.own_worker(&agent.conversation_key)
+            {
+                self.state.topics[index].worker = Some(worker);
+                self.save()?;
+            }
             let topic = &mut self.state.topics[index];
             if let Some(Pending::Input { sequence }) = topic.pending
                 && topic.session_known
@@ -675,22 +695,37 @@ impl Router {
     /// The live topic, older than `exact` when there is one, of `agent`'s
     /// conversation under another form of its key.
     fn same_conversation(&self, agent: &Agent, exact: Option<usize>) -> Option<usize> {
-        let form = fleet_form(&agent.conversation_key, self.fleet_id.as_deref());
-        let usable = |index: usize| {
-            let topic = &self.state.topics[index];
-            !topic.deleted
-                && !topic.superseded
-                && topic.pending.is_none()
-                && topic.provider == agent.provider
-        };
-        if exact.is_some_and(|index| !usable(index)) {
+        if exact.is_some_and(|index| !self.usable_for(agent, index)) {
             return None;
         }
-        (0..exact.unwrap_or(self.state.topics.len())).find(|&index| {
-            usable(index)
-                && self.state.topics[index].conversation_key != agent.conversation_key
-                && self.topic_fleet_form(index) == form
-        })
+        (0..exact.unwrap_or(self.state.topics.len()))
+            .find(|&index| self.other_form_of(agent, index))
+    }
+
+    /// A live topic newer than `older`, which holds `agent`'s key, of its
+    /// conversation under another form of the key.
+    fn newer_conversation(&self, agent: &Agent, older: usize) -> Option<usize> {
+        if !self.usable_for(agent, older) {
+            return None;
+        }
+        (older + 1..self.state.topics.len()).find(|&index| self.other_form_of(agent, index))
+    }
+
+    /// Whether topic `index` may stand for `agent`'s conversation.
+    fn usable_for(&self, agent: &Agent, index: usize) -> bool {
+        let topic = &self.state.topics[index];
+        !topic.deleted
+            && !topic.superseded
+            && topic.pending.is_none()
+            && topic.provider == agent.provider
+    }
+
+    /// Whether topic `index` holds `agent`'s conversation under another form of its key.
+    fn other_form_of(&self, agent: &Agent, index: usize) -> bool {
+        self.usable_for(agent, index)
+            && self.state.topics[index].conversation_key != agent.conversation_key
+            && self.topic_fleet_form(index)
+                == fleet_form(&agent.conversation_key, self.fleet_id.as_deref())
     }
 
     /// Topic `index` now goes by `key`: what it keeps by its key follows, and
@@ -718,10 +753,10 @@ impl Router {
         self.live_text.remove(&old);
     }
 
-    /// Topic `newer`, a second one of the conversation topic `older` holds:
-    /// its chat is deleted, and it keeps `older`'s old key, which no listing
-    /// names, so it is never revived for the conversation.
-    fn retire_duplicate(&mut self, newer: usize, older: usize) -> Result<()> {
+    /// Topic `newer`, a second one of a conversation an older topic holds: its
+    /// chat is deleted, and it keeps `keep`, a form of the key no listing names
+    /// now, so it is never revived for the conversation.
+    fn retire_duplicate(&mut self, newer: usize, keep: String) -> Result<()> {
         if let Some(destination) = self.state.topics[newer].destination.clone() {
             self.active()?;
             self.effect()?
@@ -729,17 +764,16 @@ impl Router {
                 .context("Deleting a second chat of one conversation")?;
         }
         let key = self.state.topics[newer].conversation_key.clone();
-        let older_key = self.state.topics[older].conversation_key.clone();
         // What its deleted chat held goes with it; a root binding names its new key.
         if let Some(destination) = self.state.topics[newer].destination.clone() {
             self.state.drop_idle_records(&destination, &key);
-            self.state.rekey_launch(&destination, &key, &older_key);
+            self.state.rekey_launch(&destination, &key, &keep);
         }
         let topic = &mut self.state.topics[newer];
         if !topic.session_known {
-            older_key.clone_into(&mut topic.process_key);
+            keep.clone_into(&mut topic.process_key);
         }
-        topic.conversation_key = older_key;
+        topic.conversation_key = keep;
         topic.deleted = true;
         topic.superseded = true;
         topic.forget_delivery();

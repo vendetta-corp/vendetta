@@ -70,6 +70,41 @@ fn two_topics_of_one_conversation_become_the_older_one() {
     assert_eq!(live(&router).len(), 1);
 }
 
+/// The other order, as the coordinator's app held it (2026-12-12): the older
+/// topic holds the key listed now, and the newer, made while the relay named
+/// it wrapped, read exited beside it.
+#[test]
+fn two_topics_of_one_conversation_become_the_older_one_when_it_holds_the_listed_key() {
+    let (_directory, harness, mut router) = fixture("idle");
+    listed_as(&harness, &inner());
+    router.tick().unwrap();
+    listed_as(&harness, &on_b());
+    router.tick().unwrap();
+    assert_eq!(live(&router).len(), 2);
+    let older = router.state.topics[0].destination.clone();
+    let newer = router.state.topics[1].destination.clone().unwrap();
+    harness.lock().fleet_id = Some(B.into());
+    listed_as(&harness, &inner());
+    router.tick().unwrap();
+    let topics = live(&router);
+    assert_eq!(topics.len(), 1);
+    assert_eq!(topics[0].destination, older);
+    assert_eq!(topics[0].conversation_key, inner());
+    assert_eq!(harness.lock().deleted_topics, std::slice::from_ref(&newer));
+    // Relayed through another worker again, the older topic takes the wrapped
+    // form back: the retired one is never revived, and no third is made.
+    harness.lock().fleet_id = Some(A.into());
+    listed_as(&harness, &on_b());
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let topics = live(&router);
+    assert_eq!(topics.len(), 1, "one topic for the conversation");
+    assert_eq!(topics[0].destination, older);
+    assert_eq!(topics[0].conversation_key, on_b());
+    assert_eq!(router.state.topics.len(), 2);
+    assert_eq!(harness.lock().deleted_topics, [newer]);
+}
+
 /// B's final as the coordinator's app records it: read through worker B.
 fn final_on_b(directory: &std::path::Path) -> vendetta_protocol::FinalReference {
     vendetta_protocol::FinalReference {
