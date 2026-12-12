@@ -667,17 +667,19 @@ pub(crate) fn run(
                     // Named by its project's record, which a worktree shares.
                     let shown = vendetta_projects::projects::registry::shown_name(&entry.cwd)
                         .unwrap_or_else(|| entry.project.clone());
+                    let process = vendetta_protocol::process_key(
+                        &entry.boot,
+                        &entry.provider,
+                        entry.pid,
+                        &entry.process_start,
+                    );
+                    let title = shown_title(&entry.title, &key, transitions.listed.get(&process));
                     let happened = Happened {
-                        process: vendetta_protocol::process_key(
-                            &entry.boot,
-                            &entry.provider,
-                            entry.pid,
-                            &entry.process_start,
-                        ),
+                        process,
                         key: key.clone(),
                         provider: &entry.provider,
                         activity,
-                        title: &entry.title,
+                        title: &title,
                         project: &shown,
                         master: vendetta_agents::agents::master_start::is_master(
                             router.master,
@@ -1822,6 +1824,17 @@ struct Alert {
     message: Arc<Message>,
     hud: Option<vendetta_protocol::rpc::plugins::Notification>,
     expiry: Duration,
+}
+
+/// What a hook record's agent is called: its name, else as the worker last
+/// listed it, else the record's title. agy's records carry no title.
+fn shown_title(recorded: &str, key: &str, listed: Option<&Observed>) -> String {
+    vendetta_agents::agents::names::current()
+        .get(key)
+        .cloned()
+        .or_else(|| listed.map(|listed| listed.title.clone()))
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| recorded.to_owned())
 }
 
 /// Where an agent's alert goes: to the owner, nowhere when the owner muted

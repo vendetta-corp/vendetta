@@ -112,9 +112,9 @@ These rules are the owner's: change them only when asked, and add new ones here,
   Then forward keys and bracketed paste only to the pinned pane/process; Ctrl+C
   belongs to that terminal. The configured entry key toggles back to navigation;
   it and the additional return key stay local. Preserve list
-  selection, reject closed/restarted targets, clean up temporary paste buffers,
+  selection, reject closed/restarted targets, clean up temp paste buffers,
   and fit only an owned Agents window not sized by hand, zoomed on the agent; one
-  its client shows is restored after (owner, 12-06). Compact interaction uses the full content area.
+  its client shows is restored (owner, 12-06) before any open. Compact interaction uses the full content area.
   Keep its configurable frame rate independent of agent scanning; don't add input
   polling or capture time to the frame interval. Pause capture when hidden or in help.
   Keep prompt/footer rows beneath the cursor visible when following near the bottom.

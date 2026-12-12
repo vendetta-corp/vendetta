@@ -260,3 +260,36 @@ fn a_model_naming_its_effort_takes_no_effort_flag() {
     );
     assert_eq!(args(None, Some("low")), ["--effort=low"]);
 }
+
+#[test]
+fn transcript_entries_carry_the_time_agy_wrote_them() {
+    // agy stamps a record `created_at`; a reply read as written at 0 is
+    // stale at once, and a turn's end reached managers with no reply.
+    let path = transcript(&index::data_dir(None).unwrap(), ID);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let state = vendetta_protocol::state_directory();
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join(format!("7-{ID}.json")), r#"{"cwd": "/w/app"}"#).unwrap();
+    let input = json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+        "created_at": "2026-12-08T20:03:04Z", "content": "<USER_REQUEST>\nhi\n</USER_REQUEST>"});
+    let reply = json!({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+        "created_at": "2026-12-08T20:03:09Z", "content": "Done."});
+    std::fs::write(&path, format!("{input}\n{reply}\n")).unwrap();
+    let entries = vendetta_harness::testing::history_of(
+        vendetta_harness::testing::harness(&Agy),
+        ID,
+        Some(&path),
+        10,
+        vendetta_harness::wire::HistoryContent {
+            responses: false,
+            reasoning: false,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    let times: Vec<_> = entries
+        .iter()
+        .map(|entry| (entry.owner, entry.ts_ms))
+        .collect();
+    assert_eq!(times, [(true, 1796760184000), (false, 1796760189000)]);
+}

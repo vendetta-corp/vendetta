@@ -357,6 +357,7 @@ pub fn run(
                 }
                 if let Some(target) = target {
                     app.visit_target(&target);
+                    put_back_fit(&mut app, &terminals);
                     if let Err(error) = terminals.show(client.as_deref(), &target) {
                         app.error = error.to_string();
                     }
@@ -938,6 +939,9 @@ pub fn run(
     if let Ok(Some(target)) = &result {
         app.visit_target(target);
     }
+    // Before the open: put back after it, the window zoomed again on the
+    // pane active before, a manager's, not the agent opened.
+    put_back_fit(&mut app, &terminals);
     let shown = (|| {
         if let Some(target) = result? {
             terminals.show(client.as_deref(), &target)?;
@@ -1048,8 +1052,19 @@ fn window_of(location: &TerminalRef) -> Option<&str> {
         .and_then(|(_, window, _)| window)
 }
 
-/// Puts back the window the preview held sized for the chooser's own viewport
-/// as the chooser closes, however it does: before what it opens is shown.
+/// Puts back the window the preview held sized for the chooser's own viewport,
+/// as it was, before the chooser shows a pane: the open then decides what that
+/// window shows. The preview fits it again if it still shows one there.
+fn put_back_fit(app: &mut App, terminals: &crate::terminal::Terminals) {
+    let held = app.held_fit.borrow_mut().take();
+    if let Some(held) = held {
+        let _ = terminals.unfit(&held, true);
+    }
+    app.preview_fit = None;
+}
+
+/// Puts back the window the preview held as the chooser closes on an error
+/// or a panic; a chooser that opens something puts it back first.
 pub(super) struct Unfit(
     Terminals,
     std::rc::Rc<std::cell::RefCell<Option<TerminalRef>>>,
