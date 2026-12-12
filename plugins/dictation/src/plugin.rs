@@ -30,7 +30,7 @@ use vendetta_dictation::{
     Ended, Message, Paste, Phase, Recipient, Session, Source, Status,
     frontend::{Control, Event, Output},
     kept::{Destination, Item, Store},
-    recorder::Microphone,
+    recorder::microphone,
 };
 use vendetta_protocol::{Action, Client};
 use vendetta_transcription::{Transcriber, Worker};
@@ -486,11 +486,11 @@ fn session(
             return Err(error);
         }
     };
-    let mut recorder = Microphone::new(shared.recording.device.clone());
+    let mut recorder = microphone(shared.recording.device.clone());
     let source = match start {
         Start::Record { .. } => Source::Microphone {
             recording: &shared.recording,
-            recorder: &mut recorder,
+            recorder: &mut *recorder,
             store: shared.store.as_ref().ok(),
         },
         Start::Replay(item) => Source::Kept(item),

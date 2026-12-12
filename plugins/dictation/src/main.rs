@@ -22,7 +22,7 @@ use vendetta_dictation::{
     Paste, Session, Source, Status,
     frontend::Control,
     kept::{self, Store},
-    recorder::Microphone,
+    recorder::microphone,
 };
 
 #[derive(Parser)]
@@ -172,7 +172,7 @@ fn standalone(path: &Path) -> Result<()> {
     let (messages, inputs) = mpsc::channel();
     frontend::read(BufReader::new(std::io::stdin()), messages)?;
     let mut stdout = frontend::Stdout::new();
-    let mut recorder = Microphone::new(config.recording.device.clone());
+    let mut recorder = microphone(config.recording.device.clone());
     let status = Mutex::new(Status::default());
     // A failed dictation stays in the store, named in its `error` event.
     let store = Store::open_default()
@@ -181,7 +181,7 @@ fn standalone(path: &Path) -> Result<()> {
     Session {
         source: Source::Microphone {
             recording: &config.recording,
-            recorder: &mut recorder,
+            recorder: &mut *recorder,
             store: store.as_ref(),
         },
         transcriber,

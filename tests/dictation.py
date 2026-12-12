@@ -2,16 +2,18 @@
 """Dictation plugin smoke on an owned worker, microphone, frontend, and agents.
 
 The worker supervises the real `vendetta-dictation` plugin with a `command`
-transcription backend. The microphone is a PipeWire loopback source this test
-creates and plays a tone into; the frontend is a script that speaks the line
-protocol, reports the focus it is told, and logs it. The agents are harmless
-fixtures in panes of an owned tmux server, one shown by an attached client in
-an owned pseudo-terminal. A recording whose transcription fails is kept in the
-owned state directory and sent again with `retry`. The user's audio defaults,
+transcription backend. The microphone is the plugin's stand-in tone
+(`VENDETTA_TEST_MICROPHONE=tone`), or with `--pipewire` a PipeWire loopback
+source this test creates and plays a tone into, which runs only the checks that
+record it; the frontend is a script that speaks the line protocol, reports the
+focus it is told, and logs it. The agents are harmless fixtures in panes of an
+owned tmux server, one shown by an attached client in an owned
+pseudo-terminal. A recording whose transcription fails is kept in the owned
+state directory and sent again with `retry`. The user's audio defaults,
 clipboard, windows, and agents are untouched, and the loopback is removed
 afterwards.
 
-Run: python3 tests/dictation.py [--binary target/itest/vendetta]
+Run: python3 tests/dictation.py [--pipewire] [--binary target/itest/vendetta]
 """
 import argparse
 import contextlib
@@ -93,6 +95,8 @@ print(f'synthetic transcript of {len(audio)} bytes')
 '''
 
 RETRY = 'SUPER + SHIFT + CTRL + ALT + R'
+# Past the plugin's shortest recording, 350 ms, with room for PipeWire's start.
+TONE_SECONDS = 1.0
 
 
 def wait_for(predicate, message, timeout=20):
@@ -105,7 +109,7 @@ def wait_for(predicate, message, timeout=20):
     raise AssertionError(message() if callable(message) else message)
 
 
-def tone(path, seconds=3.0, rate=48_000):
+def tone(path, seconds=TONE_SECONDS, rate=48_000):
     with wave.open(str(path), 'wb') as file:
         file.setnchannels(1)
         file.setsampwidth(2)
@@ -134,10 +138,11 @@ def microphone():
 class Owned:
     """An isolated config, state, tmux server, and frontend log."""
 
-    def __init__(self, root, dictation, source):
+    def __init__(self, root, dictation, source, sink):
         self.root = root
         self.dictation = dictation
         self.source = source
+        self.sink = sink
         for name in ('state/vendetta', 'config/vendetta', 'cache'):
             (root / name).mkdir(parents=True)
         (root / 'state/vendetta').chmod(0o700)
@@ -160,12 +165,16 @@ class Owned:
         self.env = {**os.environ, 'XDG_STATE_HOME': str(root / 'state'),
                     'XDG_CONFIG_HOME': str(root / 'config'), 'XDG_CACHE_HOME': str(root / 'cache'),
                     'XDG_DATA_HOME': str(root / 'data')}
-        for key in ('VENDETTA_CONFIG', 'VENDETTA_CONTROL_SOCKET', 'TMUX', 'TMUX_PANE'):
+        for key in ('VENDETTA_CONFIG', 'VENDETTA_CONTROL_SOCKET', 'TMUX', 'TMUX_PANE',
+                    'VENDETTA_TEST_MICROPHONE'):
             self.env.pop(key, None)
+        if not source:
+            self.env['VENDETTA_TEST_MICROPHONE'] = 'tone'
         self.tmux = ['tmux', '-S', self.socket]
 
     def configure(self, delivery):
-        root, source = self.root, self.source
+        root = self.root
+        device = f'device = "pipewire:{self.source}"' if self.source else ''
         self.config.write_text(f'''
 [plugins.terminal-tmux]
 socket = {json.dumps(self.socket)}
@@ -180,7 +189,7 @@ command = ["python3", {json.dumps(str(root / 'transcribe.py'))}, {json.dumps(str
 delivery = "{delivery}"
 
 [plugins.dictation.recording]
-device = "pipewire:{source}"
+{device}
 max_seconds = 30
 
 [plugins.dictation.frontend]
@@ -261,6 +270,16 @@ command = {json.dumps(['env', *[f'{name}={value}' for name, value in self.hyprla
                 else line['request']['kind'] if line.get('type') == 'request'
                 else line.get('type') for line in self.lines(start) if 'settings' not in line]
 
+    def speak(self):
+        """Something said into the recording microphone: the tone played into
+        the loopback, or the stand-in's tone left to record as long."""
+        if self.sink:
+            subprocess.run(['pw-play', '--target', self.sink, str(self.root / 'tone.wav')],
+                           check=True, timeout=20)
+        else:
+            wait_for(lambda: json.loads(self.cli('status').stdout)['status']['recording_ms']
+                     >= TONE_SECONDS * 1000, 'The stand-in microphone did not record')
+
     def report(self, message):
         worker = (self.root / 'worker.log')
         return lambda: (f'{message}: {self.lines()[-6:]}\n'
@@ -306,12 +325,12 @@ class Display(threading.Thread):
                     self.phases.append(phase)
 
 
-def dictate(owned, sink, *arguments, env=None):
+def dictate(owned, *arguments, env=None):
     """One recording of the tone, started with `arguments`; its frontend lines."""
     start = len(owned.lines())
     owned.cli('toggle', *arguments, env=env)
     wait_for(lambda: 'listening' in owned.phases(start), owned.report('The session did not listen'))
-    subprocess.run(['pw-play', '--target', sink, str(owned.root / 'tone.wav')], check=True, timeout=20)
+    owned.speak()
     owned.cli('toggle')
     wait_for(lambda: 'finished' in owned.phases(start), owned.report('The session did not finish'))
     wait_for(lambda: json.loads(owned.cli('status').stdout)['status']['phase'] == 'idle',
@@ -327,12 +346,12 @@ def delivered(lines):
     return next(line['request'] for line in lines if line.get('request', {}).get('kind') == 'deliver')
 
 
-def keep_and_replay(owned, sink, work, master, focus, display, bound):
+def keep_and_replay(owned, work, master, focus, display, bound):
     """A recording whose transcription fails is kept privately for the agent it
     was meant for, and `retry` sends it there once the service is back."""
     owned.failing.touch()
     before = (work.read_bytes(), master.read_bytes())
-    lines = dictate(owned, sink, env={'DICTATION_TEST_FOCUS': str(focus)})
+    lines = dictate(owned, env={'DICTATION_TEST_FOCUS': str(focus)})
     error = event(lines, 'error')
     name = error.get('kept')
     assert name and error['message'].startswith('Transcription failed: ') \
@@ -385,7 +404,7 @@ def keep_and_replay(owned, sink, work, master, focus, display, bound):
           'then deletes it')
 
 
-def smoke(owned, binary, sink, work, master, focus):
+def smoke(owned, binary, work, master, focus):
     with owned_worker.worker(binary, owned.socket, owned.config, owned.env, owned.root / 'worker.log'):
         status = wait_for(lambda: (r := owned.cli('status', check=False)).returncode == 0 and r.stdout,
                           owned.report('The dictation plugin did not start'))
@@ -406,7 +425,7 @@ def smoke(owned, binary, sink, work, master, focus):
         owned.cli('toggle')
         wait_for(lambda: 'listening' in owned.phases(start), owned.report('The session did not listen'))
         wait_for(lambda: bound('Escape'), 'The cancel key was not bound while recording')
-        subprocess.run(['pw-play', '--target', sink, str(owned.root / 'tone.wav')], check=True, timeout=20)
+        owned.speak()
         listening = json.loads(owned.cli('status').stdout)['status']
         assert listening['phase'] == 'listening' and listening['recording_ms'] > 0, listening
         owned.cli('toggle')
@@ -421,7 +440,9 @@ def smoke(owned, binary, sink, work, master, focus):
         deliver = delivered(lines)
         assert deliver['intent'] == 'captured_target'
         transcript = deliver['transcript']
-        assert transcript.startswith('synthetic transcript of ') and int(transcript.split()[3]) > 48_000
+        # At least half the tone at 24 kHz, 16-bit.
+        assert transcript.startswith('synthetic transcript of ') \
+            and int(transcript.split()[3]) > TONE_SECONDS * 24_000, transcript
         assert event(lines, 'completed')['title'] == 'Pasted'
         wait_for(lambda: json.loads(owned.cli('status').stdout)['status']['phase'] == 'idle',
                  'The plugin did not return to idle')
@@ -438,70 +459,14 @@ def smoke(owned, binary, sink, work, master, focus):
         assert display.phases in (['listening', 'transcribing', 'completed'],
                                   ['listening', 'completed']), display.phases
         print('PASS the worker offers each change of the session to displays')
-
-        wait_for(lambda: {(agent['project'], agent.get('master', False)) for agent in owned.agents(binary)}
-                 >= {('work', False), (MASTER, True)},
-                 'The worker did not list the fixture agents, the Master marked')
-        lines = dictate(owned, sink, env={'DICTATION_TEST_FOCUS': str(focus)})
-        deliver = delivered(lines)
-        assert deliver['intent'] == 'clipboard_only', deliver
-        completed = event(lines, 'completed')
-        assert completed['title'] == 'Sent', owned.report(f'Not sent: {completed}')()
-        wait_for(lambda: deliver['transcript'].encode() in work.read_bytes(),
-                 lambda: f'The focused agent did not get the prompt: {work.read_bytes()!r}')
-        assert work.read_bytes().endswith(b'\r'), work.read_bytes()
-        assert any((line.get('event', {}).get('message') or '').startswith('Press the shortcut again to send to ')
-                   for line in lines)
-        assert master.read_bytes() == b''
-        print('PASS the agent the focused terminal shows gets the transcript as a submitted prompt and '
-              'the clipboard a copy')
-
-        before = work.read_bytes()
-        lines = dictate(owned, sink, '--master', env={'DICTATION_TEST_FOCUS': str(focus)})
-        deliver = delivered(lines)
-        assert deliver['intent'] == 'clipboard_only', deliver
-        assert event(lines, 'completed')['message'] == 'Sent the transcript to Master and copied it'
-        assert any(line.get('event', {}).get('message') == 'Press the shortcut again to send to Master'
-                   for line in lines)
-        wait_for(lambda: deliver['transcript'].encode() in master.read_bytes(),
-                 lambda: f'Master did not get the prompt: {master.read_bytes()!r}')
-        assert work.read_bytes() == before, 'The focused agent got a Master prompt'
-        print('PASS --master sends to Master whatever has focus')
-
-        # Another app has focus, such as a browser: a process with no tmux
-        # client in it. The agent of the client used last gets the prompt.
-        browser = subprocess.Popen(['sleep', '60'])
-        try:
-            before = (work.read_bytes(), master.read_bytes())
-            lines = dictate(owned, sink, env={'DICTATION_TEST_FOCUS': str(browser.pid)})
-            deliver = delivered(lines)
-            assert deliver['intent'] == 'clipboard_only', deliver
-            assert event(lines, 'completed')['title'] == 'Sent', owned.report('Not sent to the last agent')()
-            wait_for(lambda: deliver['transcript'].encode() in work.read_bytes()[len(before[0]):],
-                     lambda: f'The last used agent did not get the prompt: {work.read_bytes()!r}')
-            assert master.read_bytes() == before[1], 'Master got the prompt'
-        finally:
-            browser.kill()
-        print('PASS with no terminal focused, the agent of the tmux client used last gets the transcript')
-
-        start = len(owned.lines())
-        owned.cli('start')
-        wait_for(lambda: 'listening' in owned.phases(start), owned.report('The canceling session did not listen'))
-        owned.cli('cancel')
-        wait_for(lambda: 'finished' in owned.phases(start), owned.report('The canceled session did not finish'))
-        assert [p for p in owned.phases(start) if p != 'listening'] == ['canceled', 'finished']
-        wait_for(lambda: display.phases[-1:] == ['canceled'],
-                 lambda: f'The display did not see the cancel: {display.phases}')
-        assert owned.kept() == {} and not bound(RETRY)
-        print('PASS cancel discards the recording without transcribing or delivering')
-
-        keep_and_replay(owned, sink, work, master, focus, display, bound)
+        if not owned.sink:
+            routing(owned, binary, work, master, focus, display, bound)
 
         # The worker stops mid-recording: what was said is kept, not lost.
         start = len(owned.lines())
         owned.cli('start')
         wait_for(lambda: 'listening' in owned.phases(start), owned.report('The last session did not listen'))
-        subprocess.run(['pw-play', '--target', sink, str(owned.root / 'tone.wav')], check=True, timeout=20)
+        owned.speak()
     kept = owned.kept()
     assert len(kept) == 1, kept
     [(name, line)] = kept.items()
@@ -512,13 +477,79 @@ def smoke(owned, binary, sink, work, master, focus):
     refused = owned.cli('discard', name, check=False)
     assert refused.returncode == 1 and f'No recording {name} is kept' in refused.stderr, refused.stderr
     print('PASS a recording running as the worker stops is kept whole, and discard deletes it')
+    if not owned.sink:
+        paste(owned, binary, work, master, focus)
 
+
+def routing(owned, binary, work, master, focus, display, bound):
+    """Which agent, if any, gets the transcript; cancel; and a kept recording.
+    None of it needs the real microphone, so `--pipewire` leaves it out."""
+    wait_for(lambda: {(agent['project'], agent.get('master', False)) for agent in owned.agents(binary)}
+             >= {('work', False), (MASTER, True)},
+             'The worker did not list the fixture agents, the Master marked')
+    lines = dictate(owned, env={'DICTATION_TEST_FOCUS': str(focus)})
+    deliver = delivered(lines)
+    assert deliver['intent'] == 'clipboard_only', deliver
+    completed = event(lines, 'completed')
+    assert completed['title'] == 'Sent', owned.report(f'Not sent: {completed}')()
+    wait_for(lambda: deliver['transcript'].encode() in work.read_bytes(),
+             lambda: f'The focused agent did not get the prompt: {work.read_bytes()!r}')
+    assert work.read_bytes().endswith(b'\r'), work.read_bytes()
+    assert any((line.get('event', {}).get('message') or '').startswith('Press the shortcut again to send to ')
+               for line in lines)
+    assert master.read_bytes() == b''
+    print('PASS the agent the focused terminal shows gets the transcript as a submitted prompt and '
+          'the clipboard a copy')
+
+    before = work.read_bytes()
+    lines = dictate(owned, '--master', env={'DICTATION_TEST_FOCUS': str(focus)})
+    deliver = delivered(lines)
+    assert deliver['intent'] == 'clipboard_only', deliver
+    assert event(lines, 'completed')['message'] == 'Sent the transcript to Master and copied it'
+    assert any(line.get('event', {}).get('message') == 'Press the shortcut again to send to Master'
+               for line in lines)
+    wait_for(lambda: deliver['transcript'].encode() in master.read_bytes(),
+             lambda: f'Master did not get the prompt: {master.read_bytes()!r}')
+    assert work.read_bytes() == before, 'The focused agent got a Master prompt'
+    print('PASS --master sends to Master whatever has focus')
+
+    # Another app has focus, such as a browser: a process with no tmux
+    # client in it. The agent of the client used last gets the prompt.
+    browser = subprocess.Popen(['sleep', '60'])
+    try:
+        before = (work.read_bytes(), master.read_bytes())
+        lines = dictate(owned, env={'DICTATION_TEST_FOCUS': str(browser.pid)})
+        deliver = delivered(lines)
+        assert deliver['intent'] == 'clipboard_only', deliver
+        assert event(lines, 'completed')['title'] == 'Sent', owned.report('Not sent to the last agent')()
+        wait_for(lambda: deliver['transcript'].encode() in work.read_bytes()[len(before[0]):],
+                 lambda: f'The last used agent did not get the prompt: {work.read_bytes()!r}')
+        assert master.read_bytes() == before[1], 'Master got the prompt'
+    finally:
+        browser.kill()
+    print('PASS with no terminal focused, the agent of the tmux client used last gets the transcript')
+
+    start = len(owned.lines())
+    owned.cli('start')
+    wait_for(lambda: 'listening' in owned.phases(start), owned.report('The canceling session did not listen'))
+    owned.cli('cancel')
+    wait_for(lambda: 'finished' in owned.phases(start), owned.report('The canceled session did not finish'))
+    assert [p for p in owned.phases(start) if p != 'listening'] == ['canceled', 'finished']
+    wait_for(lambda: display.phases[-1:] == ['canceled'],
+             lambda: f'The display did not see the cancel: {display.phases}')
+    assert owned.kept() == {} and not bound(RETRY)
+    print('PASS cancel discards the recording without transcribing or delivering')
+
+    keep_and_replay(owned, work, master, focus, display, bound)
+
+
+def paste(owned, binary, work, master, focus):
     owned.configure('paste')
     before = (work.read_bytes(), master.read_bytes())
     with owned_worker.worker(binary, owned.socket, owned.config, owned.env, owned.root / 'worker.log'):
         wait_for(lambda: owned.cli('status', check=False).returncode == 0,
                  owned.report('The dictation plugin did not restart'))
-        lines = dictate(owned, sink, env={'DICTATION_TEST_FOCUS': str(focus)})
+        lines = dictate(owned, env={'DICTATION_TEST_FOCUS': str(focus)})
         assert delivered(lines)['intent'] == 'captured_target'
         assert event(lines, 'completed')['title'] == 'Pasted'
         assert (work.read_bytes(), master.read_bytes()) == before, 'delivery = "paste" sent a prompt'
@@ -528,20 +559,22 @@ def smoke(owned, binary, sink, work, master, focus):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
+    parser.add_argument('--pipewire', action='store_true',
+                        help='record a PipeWire loopback source, only in the checks that need it')
     args = parser.parse_args()
     binary = args.binary.resolve()
     dictation = binary.with_name('vendetta-dictation')
     assert dictation.exists(), f'Build {dictation} first'
-    with microphone() as (source, sink), \
+    with (microphone() if args.pipewire else contextlib.nullcontext((None, None))) as (source, sink), \
             tempfile.TemporaryDirectory(prefix='vt-d-') as directory:
-        owned = Owned(Path(directory), dictation, source)
+        owned = Owned(Path(directory), dictation, source, sink)
         terminal = None
         try:
             work = owned.agent('work')
             # The Master: in Chats, in its folder.
             master = owned.agent(MASTER, owned_worker.master_directory(owned.env, make=True))
             terminal = owned.terminal('work')
-            smoke(owned, binary, sink, work, master, terminal.pid)
+            smoke(owned, binary, work, master, terminal.pid)
             # Where each session's time went after the recording stopped.
             for line in (owned.root / 'worker.log').read_text(errors='replace').splitlines():
                 if line.startswith('Dictation ') and ' s' in line:

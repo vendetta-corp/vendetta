@@ -90,6 +90,81 @@ fn records_sound(host: &cpal::Host, device: &cpal::Device) -> bool {
     true
 }
 
+/// The microphone `device` names, or with `VENDETTA_TEST_MICROPHONE=tone` a
+/// stand-in that records a steady tone, so tests need no audio device.
+pub fn microphone(device: Option<String>) -> Box<dyn Recorder> {
+    if std::env::var_os("VENDETTA_TEST_MICROPHONE").is_some_and(|value| value == "tone") {
+        Box::new(Tone::default())
+    } else {
+        Box::new(Microphone::new(device))
+    }
+}
+
+/// A stand-in microphone: a 440 Hz tone at the preferred rate for as long as
+/// it records, cut and stopped by the same rules as [`Microphone`].
+#[derive(Default)]
+pub struct Tone {
+    /// When recording started, and when the current segment did.
+    started: Option<(Instant, Instant)>,
+}
+
+impl Tone {
+    fn take(&mut self) -> Result<Vec<i16>> {
+        let (_, segment) = self
+            .started
+            .as_mut()
+            .ok_or_else(|| anyhow!("No recording is active"))?;
+        let count = maximum_samples(PREFERRED_RATE, segment.elapsed())?;
+        *segment = Instant::now();
+        Ok((0..count)
+            .map(|n| {
+                let phase = 2.0 * std::f64::consts::PI * 440.0 * n as f64;
+                (12_000.0 * (phase / f64::from(PREFERRED_RATE)).sin()) as i16
+            })
+            .collect())
+    }
+}
+
+impl Recorder for Tone {
+    fn start(&mut self) -> Result<String> {
+        ensure!(self.started.is_none(), "A recording is already active");
+        let now = Instant::now();
+        self.started = Some((now, now));
+        Ok("Test tone".into())
+    }
+
+    fn segment(&mut self) -> Result<Option<Vec<u8>>> {
+        let samples = self.take()?;
+        speech(&samples, PREFERRED_RATE)
+    }
+
+    fn segment_limit(&self) -> Duration {
+        hold(PREFERRED_RATE).saturating_sub(SEGMENT_MARGIN)
+    }
+
+    fn stop(&mut self) -> Result<Option<Vec<u8>>> {
+        let samples = self.take()?;
+        let (started, _) = self.started.take().expect("taken above");
+        ensure!(
+            started.elapsed() >= MIN_DURATION,
+            "The shortcut was released too quickly"
+        );
+        speech(&samples, PREFERRED_RATE)
+    }
+
+    fn cancel(&mut self) {
+        self.started = None;
+    }
+
+    fn level(&self) -> u16 {
+        if self.started.is_some() {
+            perceptual_level(&[8_485])
+        } else {
+            0
+        }
+    }
+}
+
 pub struct Microphone {
     device: Option<String>,
     level: Arc<AtomicU16>,
@@ -451,6 +526,22 @@ mod tests {
         );
         assert_eq!(recording.len(), 50);
         vendetta_transcription::Audio::from_bytes(wav(&[0; 480], 48_000).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_stand_in_tone_records_speech_for_as_long_as_it_runs() {
+        let mut tone = Tone::default();
+        assert!(tone.stop().is_err() && tone.level() == 0);
+        tone.start().unwrap();
+        assert!(tone.start().is_err() && tone.level() > 0);
+        let started = tone.started.unwrap().0;
+        tone.started = Some((started - MIN_DURATION, started - MIN_DURATION));
+        let recording = tone.stop().unwrap().unwrap();
+        // 350 ms at 24 kHz, 16-bit, after the 44-byte header.
+        assert!(recording.len() >= 44 + 2 * 8_400, "{}", recording.len());
+        assert_eq!(tone.level(), 0);
+        tone.start().unwrap();
+        assert!(tone.stop().unwrap_err().to_string().contains("too quickly"));
     }
 
     #[test]

@@ -36,9 +36,12 @@ These rules are the owner's: change them only when asked, and add new ones here,
 Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 Dictation or transcription changes also run `python3 tests/dictation.py`, which has an
-owned worker supervise the real plugin, records an owned PipeWire loopback source,
-logs a scripted frontend, and prompts fixture agents on an owned tmux server through an
-owned terminal, keeping and sending again a dictation whose transcription fails; it never uses the user's microphone, clipboard, windows, or agents.
+owned worker supervise the real plugin, records the plugin's stand-in tone
+(`VENDETTA_TEST_MICROPHONE=tone`), logs a scripted frontend, and prompts fixture agents on an
+owned tmux server through an owned terminal, keeping and sending again a dictation whose
+transcription fails; recorder or session changes also run `python3 tests/dictation.py --pipewire`,
+which records an owned PipeWire loopback source. Neither uses the user's microphone, clipboard,
+windows, or agents.
 Speech plugin changes also run `python3 tests/voice_people.py`, `python3 tests/dictation.py`,
 `python3 tests/app_media.py`, and `python3 tests/tmux_telegram_lifecycle.py`, whose owned workers
 supervise the release `vendetta-speech` beside `vendetta`.
