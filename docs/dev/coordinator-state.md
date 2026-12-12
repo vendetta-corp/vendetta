@@ -69,7 +69,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
   holds `[[shared]]` and `[[placement]]` with a version, reread each main-loop pass
   (an invalid file keeps the last); links get `shared_settings` on each version.
   `worker::shared_settings` resolves `on` and writes `shared.toml` whole, only when it
-  changed; leaving deletes it. The sync never writes `config.toml`. Layers and the
+  changed; leaving deletes it. Every load checks the layer against `config.toml` as it
+  is then (`config::layered_text`, `config::fitting`): a setting it no longer loads with is
+  left out and logged. The sync never writes `config.toml`. Layers and the
   registry of shareable keys: `vendetta_protocol::config` (merge) and
   `settings::shared`; `settings::edit` changes one key in place (worker rows' Override
   here / Reset to shared, `[[shared]]`). A plugin's own keys (`shared_keys::Registry`):

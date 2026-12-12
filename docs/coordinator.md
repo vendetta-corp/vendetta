@@ -479,8 +479,8 @@ off unless the coordinator also shares `enabled = true`. A key that holds a
 credential takes a `pass://` reference, never its value. `vendetta config check` on the
 coordinator refuses any other (for a plugin it doesn't ship, only the never-list's); a
 worker ignores one and logs it. A worker also leaves out,
-and logs, a value it can't take, such as a plugin or default harness not installed there;
-the rest applies.
+and logs, a value it can't take, such as a plugin or default harness not installed there,
+also when its own `config.toml` changes after the layer arrived; the rest applies.
 
 `[[placement]]` in `coordinator.toml` is enforced: a joined worker takes it instead of
 its own.

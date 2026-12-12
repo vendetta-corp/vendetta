@@ -21,7 +21,7 @@ struct Options {
 }
 
 static OPTIONS: RwLock<Option<Options>> = RwLock::new(None);
-/// Counts the options read, so a dialog can tell they changed.
+/// Counts the reads that changed the options, so a dialog can tell they changed.
 static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Which read of the options is current.
@@ -43,6 +43,16 @@ pub(crate) fn read(server: &crate::server::Server) -> anyhow::Result<()> {
 }
 
 fn set(launch: &LaunchOptions, window: bool, terminal: String) {
+    let mut stored = OPTIONS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if stored.as_ref().is_some_and(|options| {
+        options.launch.as_ref() == Some(launch)
+            && options.window == window
+            && options.terminal == terminal
+    }) {
+        return;
+    }
     let providers = launch
         .providers
         .iter()
@@ -54,9 +64,7 @@ fn set(launch: &LaunchOptions, window: bool, terminal: String) {
             (listed.provider.clone(), listed.models.clone(), team)
         })
         .collect();
-    *OPTIONS
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Options {
+    *stored = Some(Options {
         default_provider: launch.default_provider.clone(),
         providers,
         launch: Some(launch.clone()),
@@ -302,5 +310,19 @@ pub(crate) mod tests {
         }
         options["placement"] = wire["placement"].clone();
         set(options);
+    }
+
+    /// Reading the same options again is no change, so a dialog keeps a
+    /// denied pick the user stepped onto; different options are one.
+    #[test]
+    fn only_a_changed_read_is_a_new_generation() {
+        defaults();
+        let first = super::generation();
+        defaults();
+        assert_eq!(super::generation(), first);
+        let mut wire = default_wire();
+        wire["default_provider"] = "codex".into();
+        set(wire);
+        assert_eq!(super::generation(), first + 1);
     }
 }

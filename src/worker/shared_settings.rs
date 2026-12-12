@@ -4,7 +4,8 @@
 //! reload then applies. Kept while the coordinator is down and across
 //! restarts; `coordinator leave` removes it. config.toml is never written.
 //! A setting this worker can't take (a plugin or harness not installed here)
-//! is left out and logged; the rest applies. A layer whose write failed is
+//! is left out and logged; the rest applies; every load of the config checks
+//! it again (`vendetta_base::config::layered_text`). A layer whose write failed is
 //! retried until it is written or the next arrives.
 
 use anyhow::{Context, Result};
@@ -86,13 +87,6 @@ fn own(config: &Path) -> toml::Table {
         .unwrap_or_default()
 }
 
-/// Whether this worker's config, `own` under `layer`, loads.
-fn loads(own: &toml::Table, layer: &toml::Table) -> Result<()> {
-    let merged = vendetta_protocol::config::layered(own.clone(), Some(layer.clone()));
-    vendetta_base::config::Config::parse(&toml::to_string(&merged)?, Path::new("shared.toml"))
-        .map(drop)
-}
-
 /// The `shared.toml` text `entries` and `placement` give the worker whose
 /// config is at `config`: each setting its config loads with, every other
 /// left out and logged, so one it can't take never stops the rest. Refused
@@ -111,34 +105,17 @@ pub(crate) fn text(
         .and_then(|tags| tags.clone().try_into().ok())
         .unwrap_or_default();
     // Its own config as it loads alone: one that doesn't is no measure.
-    if loads(&own, &toml::Table::new()).is_err() {
+    if vendetta_base::config::loads(&own, &toml::Table::new()).is_err() {
         own = toml::Table::new();
     }
     let layer = vendetta_base::settings::shared::resolve(entries, name, os, &tags);
-    let (mut kept, ignored) = vendetta_base::settings::shared::keep_shareable(&layer);
+    let (kept, ignored) = vendetta_base::settings::shared::keep_shareable(&layer);
     for reason in ignored {
         eprintln!("Coordinator: a shared setting ignored: {reason}");
     }
-    if loads(&own, &kept).is_err() {
-        let mut found = Vec::new();
-        vendetta_protocol::shared_keys::leaves(&kept, &mut Vec::new(), &mut found);
-        let mut taken = toml::Table::new();
-        for (path, value) in found {
-            let mut one = toml::Table::new();
-            insert(&mut one, &path, value.clone());
-            match loads(&own, &one) {
-                Ok(()) => insert(&mut taken, &path, value.clone()),
-                Err(error) => eprintln!(
-                    "Coordinator: a shared setting ignored: {} does not apply here: {error:#}",
-                    path.join(".")
-                ),
-            }
-        }
-        kept = taken;
-        if let Err(error) = loads(&own, &kept) {
-            eprintln!("Coordinator: shared settings ignored together: {error:#}");
-            kept = toml::Table::new();
-        }
+    let (mut kept, ignored) = vendetta_base::config::fitting(&own, kept);
+    for reason in ignored {
+        eprintln!("Coordinator: a shared setting ignored: {reason}");
     }
     // The rules by shape alone: a harness unknown here never matches.
     vendetta_base::settings::placement::shape(placement)?;
@@ -146,20 +123,6 @@ pub(crate) fn text(
         kept.insert("placement".into(), toml::Value::try_from(placement)?);
     }
     Ok(format!("{HEADER}{}", toml::to_string(&kept)?))
-}
-
-/// `value` at `path` in `table`, tables made on the way.
-fn insert(table: &mut toml::Table, path: &[String], value: toml::Value) {
-    let (last, parents) = path.split_last().expect("a key has a name");
-    let mut at = table;
-    for part in parents {
-        at = at
-            .entry(part.clone())
-            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
-            .as_table_mut()
-            .expect("leaves never sit under a value");
-    }
-    at.insert(last.clone(), value);
 }
 
 /// Writes the shared layer beside `config` when it changed; whether it did.
@@ -342,6 +305,39 @@ mod tests {
             "{written}"
         );
         assert!(!written.contains("default"), "{written}");
+    }
+
+    /// The layer was checked against the config as it was when written: an
+    /// edit of the config afterwards that a shared setting no longer loads
+    /// with leaves that setting out on every read, and the rest still applies.
+    #[test]
+    fn a_shared_setting_the_config_no_longer_takes_is_left_out_when_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("config.toml");
+        let installed = temp.path().join("plugin");
+        std::fs::write(&installed, "").unwrap();
+        std::fs::write(
+            &config,
+            format!(
+                "[coordinator]\nurl = 'https://c.example'\n\
+                 [plugins.harness-mine]\ncommand = [{:?}]\nharness = true\n",
+                installed.display().to_string()
+            ),
+        )
+        .unwrap();
+        let shared =
+            entries("[[shared]]\nsettings.icons = 'nerd'\nsettings.harnesses.default = 'mine'\n");
+        assert!(write(&config, "box", &shared, &[]).unwrap());
+        let written =
+            std::fs::read_to_string(vendetta_protocol::config::shared_path(&config)).unwrap();
+        assert!(written.contains("default = \"mine\""), "{written}");
+        // The owner removes the harness; the layer stays as written.
+        std::fs::write(&config, "[coordinator]\nurl = 'https://c.example'\n").unwrap();
+        let loaded = vendetta_base::config::Config::load(Some(config.clone())).unwrap();
+        assert_eq!(loaded.icons, vendetta_protocol::Icons::Nerd);
+        assert!(loaded.harnesses.default.is_none());
+        let reloaded = crate::worker::config_reload::Loaded::read(&config).unwrap();
+        assert_eq!(reloaded.config.icons, vendetta_protocol::Icons::Nerd);
     }
 
     /// A plugin's own keys reach this worker as it declares them: a shipped

@@ -109,8 +109,10 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
   it) names its chat in the relay worker's journal, tagged with that service, and only
   its router acts on it (`reset.rs`). A worker that deletes conversations of its own
   (`deletion::carry_out`, any path) tells the coordinator (`fleet::tell_deleted`,
-  `fleet_chats_deleted`), which has the relay worker delete its plugins' chats of them
-  (`delete_bound_chats`), unless the relay worker deleted them itself.
+  `fleet_chats_deleted`, 256 keys a call; keys it did not answer are told again at the
+  next deletion or link), which has the relay worker delete its plugins' chats of them
+  (`delete_bound_chats`, one key that fails logged and the rest deleted), unless the
+  relay worker deleted them itself.
 - A worker's newer link closes its older one at once (`Router::add`), and a channel
   number used again belongs to the newest stream alone (`Link::open_stream`).
 

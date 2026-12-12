@@ -67,3 +67,26 @@ extension AppModelTests {
         XCTAssertEqual(MockPlugins.calls.last?["action"].string, "retry")
     }
 }
+
+/// The mock's `uiOwner`, claimed on sockets' threads while tests read it.
+extension AppModelTests {
+    /// Sockets claiming and dropping the owner on many threads while others
+    /// read it: an unguarded weak reference frees its side table twice and
+    /// crashes the test host.
+    func testTheMockUiOwnerIsSafeAcrossThreads() {
+        addTeardownBlock { @MainActor in MockSocket.uiOwner = nil }
+        DispatchQueue.concurrentPerform(iterations: 20_000, execute: Self.churnUiOwner)
+        let socket = MockSocket()
+        socket.claimUi()
+        XCTAssertTrue(MockSocket.uiOwner === socket, "the newest socket claims it")
+    }
+
+    /// One thread's turn: claim, set or clear, or read the owner.
+    nonisolated static func churnUiOwner(_ index: Int) {
+        switch index % 3 {
+        case 0: MockSocket().claimUi()
+        case 1: MockSocket.uiOwner = index % 2 == 0 ? MockSocket() : nil
+        default: _ = MockSocket.uiOwner?.generation
+        }
+    }
+}
