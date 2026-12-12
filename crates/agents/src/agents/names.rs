@@ -182,30 +182,35 @@ fn request_in(dir: &Path, key: &str, name: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// Moves requested names from each `(from, to)` key: a process key whose
-/// provider has since named its conversation.
+/// Moves the names on each `(from, to)` key, the owner's and requested
+/// ones: a process key whose provider has since named its conversation.
+/// A name the conversation already has stays.
 pub fn rename(pairs: &[(String, String)]) -> Result<()> {
     rename_in(&directory(), pairs)
 }
 
 fn rename_in(dir: &Path, pairs: &[(String, String)]) -> Result<()> {
-    if !pairs.iter().any(|(from, _)| {
-        read_file(dir, REQUESTED).is_ok_and(|requested| requested.contains_key(from))
-    }) {
+    let holds = |file| {
+        read_file(dir, file)
+            .is_ok_and(|names| pairs.iter().any(|(from, _)| names.contains_key(from)))
+    };
+    if !holds(FILE) && !holds(REQUESTED) {
         return Ok(());
     }
     let lock = vendetta_protocol::open_state_file(dir, "names.lock", true)?;
     lock.lock()?;
-    let mut requested = read_file(dir, REQUESTED)?;
-    let mut changed = false;
-    for (from, to) in pairs {
-        if let Some(name) = requested.remove(from) {
-            requested.entry(to.clone()).or_insert(name);
-            changed = true;
+    for file in [FILE, REQUESTED] {
+        let mut names = read_file(dir, file)?;
+        let mut changed = false;
+        for (from, to) in pairs {
+            if let Some(name) = names.remove(from) {
+                names.entry(to.clone()).or_insert(name);
+                changed = true;
+            }
         }
-    }
-    if changed {
-        write_file(dir, REQUESTED, &requested)?;
+        if changed {
+            write_file(dir, file, &names)?;
+        }
     }
     Ok(())
 }
@@ -302,5 +307,26 @@ mod tests {
         assert!(!request_in(dir, "other", "Requested").unwrap());
         assert_eq!(shown(dir)["other"], "Mine");
         assert!(!request_in(dir, "blank", "  ").unwrap());
+    }
+
+    #[test]
+    fn an_owners_name_on_a_process_follows_its_conversation() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = &temp.path().join("state");
+        set_in(dir, "process", "Neon plan").unwrap();
+        set_in(dir, "named", "Kept").unwrap();
+        set_in(dir, "later", "Dropped").unwrap();
+        rename_in(
+            dir,
+            &[
+                ("process".into(), "conv".into()),
+                ("later".into(), "named".into()),
+            ],
+        )
+        .unwrap();
+        let names = read(dir).unwrap();
+        assert_eq!(names["conv"], "Neon plan");
+        assert_eq!(names["named"], "Kept");
+        assert!(!names.contains_key("process") && !names.contains_key("later"));
     }
 }

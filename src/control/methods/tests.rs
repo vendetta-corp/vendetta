@@ -31,11 +31,17 @@ fn a_key_names_one_conversation_and_listings_say_whether_it_is_muted() {
 }
 
 #[test]
-fn only_a_harness_naming_at_launch_takes_a_one_line_name() {
+fn a_name_is_one_line_and_only_a_harness_naming_at_launch_takes_it_as_arguments() {
     vendetta_layers_testing::serve();
     use vendetta_layers_testing::BRIDGED;
     assert!(name_arguments("codex", None).unwrap().is_empty());
-    assert!(name_arguments("fixture", Some("Gym refund")).is_err());
+    // Named in the names store once it starts instead.
+    assert!(
+        name_arguments("fixture", Some("Gym refund"))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(name_arguments("fixture", Some("two\nlines")).is_err());
     assert_eq!(
         name_arguments(vendetta_layers_testing::STRICT, Some("Gym refund")).unwrap(),
         ["--name", "Gym refund"]
