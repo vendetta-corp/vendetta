@@ -481,6 +481,11 @@ def people_main(options):
     env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
     # The admin reads sandboxes' and people's own names, which win over its shared ones, every 15 s.
     env['VENDETTA_TEST_SHARED_STATUS_MS'] = '2000'
+    # The admin's worker reads its people every 5 s: a person just added links to it after that.
+    env['VENDETTA_TEST_PEER_RELOAD_MS'] = '250'
+    # People's image's Claude, omp, and Codex checks are those of the image without --people,
+    # sandbox_omp.py's, and sandbox_codex_agy.py's.
+    env['VENDETTA_TEST_SKIP_IMAGE_CHECKS'] = '1'
     # The official apps as install.sh puts them, and one app of the admin's own, in the
     # test's marketplace: the data folder stays the user's, where rootless Podman keeps
     # every person's containers.

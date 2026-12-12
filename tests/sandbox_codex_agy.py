@@ -64,6 +64,8 @@ def main():
     env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
     runtime_dir = Path(tempfile.mkdtemp(prefix='mxv-'))
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '6000'
+    # The image build checks Codex alone: Claude's and omp's are tests/sandboxes.py's and sandbox_omp.py's.
+    env['VENDETTA_TEST_IMAGE_CHECK'] = 'codex'
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_FAST_RESTARTS='1')
     boxes = Boxes(runtime, scratch, env)
