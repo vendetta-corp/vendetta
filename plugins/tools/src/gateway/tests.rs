@@ -179,3 +179,81 @@ fn a_target_lists_its_picks_calls_them_and_hears_of_changes() {
     assert!(other.find("search").is_some(), "{other:?}");
     gateway.stop();
 }
+
+/// A session that lists just after a pick, before the upstream was listed:
+/// its answer waits for the listing, on a target's gateway and on a fleet
+/// connection alike (#428).
+#[test]
+fn a_first_listing_waits_for_an_upstream_not_listed_yet() {
+    if std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("no python3: skipped");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let tools = dir.path().join("one.json");
+    std::fs::write(&tools, r#"["cping"]"#).unwrap();
+    let mut inventory = Inventory::default();
+    inventory
+        .servers
+        .insert("one".into(), server("one", &tools));
+    let gateway = Gateway::new(
+        Arc::new(RwLock::new(inventory)),
+        Arc::new(Store::new(dir.path().join("credentials.json"))),
+        Failed::default(),
+        dir.path(),
+    );
+    let picks = vec!["one".to_owned()];
+    let view = gateway.view("host", &picks, &[]);
+    assert!(view.pending && view.tools.is_empty(), "{view:?}");
+    let gate = Gate::new("host");
+    gate.set_view(view);
+    let peer = gateway.next_peer();
+    let connect = |peer: Option<u64>| {
+        let (near, far) = UnixStream::pair().unwrap();
+        let (gate, gateway) = (gate.clone(), gateway.clone());
+        thread::spawn(move || session::serve(far, gate, gateway, peer));
+        Client {
+            writer: near.try_clone().unwrap(),
+            reader: BufReader::new(near),
+        }
+    };
+    let (mut target, mut fleet) = (connect(None), connect(Some(peer)));
+    fleet.send(
+        json!({"jsonrpc": "2.0", "method": "notifications/vendetta/wanted",
+        "params": {"servers": ["one"]}}),
+    );
+    // Both ask before anything was listed; the answers wait for the listing.
+    target.send(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}));
+    fleet.send(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}));
+    // The plugin's loop: lists what is wanted and sets the target's view.
+    let looping = Arc::new(AtomicBool::new(true));
+    {
+        let (gateway, gate, looping) = (gateway.clone(), gate.clone(), looping.clone());
+        thread::spawn(move || {
+            while looping.load(Ordering::Acquire) {
+                gateway.upkeep(&["one".to_owned()].into(), &BTreeSet::new(), None);
+                gate.set_view(gateway.view("host", &["one".to_owned()], &[]));
+                thread::sleep(Duration::from_millis(50));
+            }
+        });
+    }
+    let names = |listed: &Value| -> Vec<String> {
+        listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let listed = target.until(|message| message["id"] == 1);
+    assert_eq!(names(&listed), ["cping"]);
+    let listed = fleet.until(|message| message["id"] == 1);
+    assert_eq!(names(&listed), ["one/cping"]);
+    assert!(!gate.view().pending);
+    looping.store(false, Ordering::Release);
+    gateway.stop();
+}

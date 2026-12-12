@@ -410,12 +410,9 @@ listen = "{relay_socket}"
             print('PASS the sandbox\'s Claude reaches the API only through the Claude proxy, with the admin\'s token')
 
             # vendetta diff inside the sandbox: the agent's own command reaches the host's plugin.
-            agent_git = [*enter(container), 'git', '-C', str(clone),
-                         '-c', 'user.name=a', '-c', 'user.email=a@example.invalid', '-c', 'commit.gpgsign=false']
-            run([*agent_git, 'checkout', '-q', '-b', 'sandbox-fix'])
-            run([*enter(container), 'sh', '-c', f'echo fixed > {clone}/fix.txt'])
-            run([*agent_git, 'add', 'fix.txt'])
-            run([*agent_git, 'commit', '-q', '-m', 'Fix it in the sandbox'])
+            # It commits in the same turn: a commit on a branch in no change after a turn ended
+            # is that turn's, whose change opens itself under its title before this asks (#508).
+            git_as = f'git -C {clone} -c user.name=a -c user.email=a@example.invalid -c commit.gpgsign=false'
 
             def ran(text):
                 before = client.call('read_agent_messages', {'id': handle})['cursor']
@@ -425,10 +422,15 @@ listen = "{relay_socket}"
                                      and True)([a for a in sandbox_agents(client) if a['process_key'] == agent['process_key']]),
                             f'the agent to run {text}', timeout=120)
 
-            ran('run: vendetta diff open "Fix it in the sandbox"')
+            ran(f'run: {git_as} checkout -q -b sandbox-fix && echo fixed > {clone}/fix.txt && '
+                f'{git_as} add fix.txt && {git_as} commit -q -m "Fix it in the sandbox" && '
+                'vendetta diff open "Fix it in the sandbox"')
             changes = wait(lambda: [c for c in client.call('plugin_call', {'plugin': 'diff', 'action': 'list',
                                                                             'args': {'all': True}})['changes']
-                                    if c['title'] == 'Fix it in the sandbox'], 'the sandbox agent\'s change')
+                                    if c['title'] == 'Fix it in the sandbox'],
+                           lambda: 'the sandbox agent\'s change; the model saw:\n'
+                           + '\n'.join((scratch / 'model.log').read_text().splitlines()[-30:])
+                           + '\nits messages: ' + json.dumps(client.call('read_agent_history', {'id': handle}))[-3000:])
             change = changes[0]
             assert change['owner'] == agent['conversation_key'] and change['branch'] == 'sandbox-fix', change
             assert change['commits'] == 1, change
@@ -473,7 +475,6 @@ listen = "{relay_socket}"
             print('PASS a sandbox agent reads the host\'s workflows for the sandbox\'s project')
 
             # A turn that commits on a branch in no change: the change opens itself.
-            git_as = f'git -C {clone} -c user.name=a -c user.email=a@example.invalid -c commit.gpgsign=false'
             ran(f'run: {git_as} checkout -q -b sandbox-other && echo more > {clone}/more.txt && '
                 f'{git_as} add more.txt && {git_as} commit -q -m "More work"')
             other = wait(lambda: [c for c in client.call('plugin_call', {'plugin': 'diff', 'action': 'list',
@@ -846,20 +847,22 @@ path.write_text(json.dumps(config))
                 assert made.removesuffix('.git') == f'https://{git_proxy.HOST}/owner/gitdemo', made
 
                 # Removed as planned, it takes its conversations, the running one stopped first.
-                # Its conversation's title comes with its first turn, changing the plan: one that
-                # changed meanwhile is refused, and read again, as the app does.
+                # A plan names a conversation by its process, so the title and session its first turn bring keep
+                # the plan (#508); one that changed meanwhile is refused, and read again, as the app does.
                 def removed():
                     plan = owner.call('sandbox_project_remove_plan', {'name': 'gitdemo'})
                     if not any('which runs: it stops' in line for line in plan['lines']):
                         return None
+                    confirmed.append(plan['lines'])
                     frame = owner.receive(owner.send('sandbox_project_remove', {'plan': plan['plan']}), 60)
                     if 'The plan changed' in (frame.get('error') or ''):
                         return None
                     assert frame.get('error') is None, frame
                     return frame['result']
+                confirmed = []
                 job = wait(removed, 'a removal by a plan naming the running conversation', timeout=60)['job']['id']
                 done = wait(finished, 'the removal job', timeout=300)
-                assert done['state'] == 'done', done
+                assert done['state'] == 'done', (done, 'confirmed', confirmed[-1])
                 assert not [e for e in owner.call('list_history')['entries']
                             if (e.get('sandbox') or {}).get('name') == 'gitdemo'], 'its conversations stayed'
                 assert not [a for a in sandbox_agents(owner) if a['sandbox']['name'] == 'gitdemo']

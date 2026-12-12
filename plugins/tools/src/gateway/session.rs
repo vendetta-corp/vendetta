@@ -20,9 +20,11 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+/// How often a first listing looks whether its upstreams were listed.
+const FIRST_LIST_POLL: Duration = Duration::from_millis(50);
 /// How long one call may run.
 const CALL: Duration = Duration::from_secs(30 * 60);
 /// Calls one session runs at once; more are refused until one ends.
@@ -255,7 +257,24 @@ pub fn serve(
                 }),
             ),
             "ping" => answer(id, json!({})),
-            "tools/list" => answer(id, json!({"tools": gate.view().listed()})),
+            "tools/list" => {
+                // An upstream picked a moment ago may be listing still: its
+                // tools come in this answer, not in a later `list_changed`
+                // that a turn already under way would miss.
+                let deadline = Instant::now() + super::FIRST_LIST;
+                let listed = || match peer {
+                    Some(peer) => gateway.peer_listed(peer),
+                    None => !gate.view().pending,
+                };
+                while !listed() && Instant::now() < deadline {
+                    thread::sleep(FIRST_LIST_POLL);
+                }
+                let tools = match peer {
+                    Some(_) => gateway.peer_view().listed(),
+                    None => gate.view().listed(),
+                };
+                answer(id, json!({"tools": tools}))
+            }
             "resources/list" => answer(id, json!({"resources": []})),
             "resources/templates/list" => answer(id, json!({"resourceTemplates": []})),
             "prompts/list" => answer(id, json!({"prompts": []})),
