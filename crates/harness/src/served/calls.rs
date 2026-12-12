@@ -45,18 +45,7 @@ pub(super) fn launch(kit: &Kit, launch: &LaunchRequest) -> Result<Arguments> {
         arguments.extend(kit.instructions_arguments(text));
     }
     let choice = &launch.choice;
-    arguments.extend(
-        choice
-            .model
-            .as_deref()
-            .map(|model| kit.model_argument(model)),
-    );
-    arguments.extend(
-        choice
-            .effort
-            .as_deref()
-            .and_then(|effort| kit.effort_argument(effort)),
-    );
+    arguments.extend(kit.choice_arguments(choice.model.as_deref(), choice.effort.as_deref()));
     if let Some(profile) = &launch.profile {
         check_profile(kit, profile)?;
         arguments

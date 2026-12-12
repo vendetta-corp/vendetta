@@ -6,7 +6,8 @@ Rules for `plugins/harness-agy`: the Antigravity CLI (`agy`).
 
 - `src/lib.rs`: agy as a harness: its declaration (launched, transcripts, quota, titles, live
   model and effort, workflows through its hooks), how its processes are told apart (`agy`, its
-  subcommands excluded), resume (`--conversation ID`), `--model`/`--effort`, the unattended
+  subcommands excluded), resume (`--conversation ID`), `--model`/`--effort` (an id naming its effort, `gemini-4-neon-medium`, takes
+  no `--effort`: the effort picks the listed id at it), the unattended
   `--dangerously-skip-permissions`, and its transcript records
   (`~/.gemini/antigravity-cli/brain/ID/.system_generated/logs/transcript_full.jsonl`: `USER_INPUT`,
   `PLANNER_RESPONSE`, `SYSTEM_MESSAGE`). `src/main.rs` runs `hook` itself, else `run`.

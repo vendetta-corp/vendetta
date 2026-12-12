@@ -234,3 +234,29 @@ fn settings_schema_is_current() {
         env!("CARGO_MANIFEST_DIR"),
     );
 }
+
+#[test]
+fn a_model_naming_its_effort_takes_no_effort_flag() {
+    let listed = |id: &str| ["gemini-4-neon-medium", "gemini-4-neon-high"].contains(&id);
+    let args = |model, effort| crate::choice_arguments(model, effort, listed);
+    // The effort picks the listed id at that effort.
+    assert_eq!(
+        args(Some("gemini-4-neon-medium"), Some("high")),
+        ["--model=gemini-4-neon-high"]
+    );
+    // One not listed keeps the model asked for, still without --effort.
+    assert_eq!(
+        args(Some("gemini-4-neon-medium"), Some("max")),
+        ["--model=gemini-4-neon-medium"]
+    );
+    assert_eq!(
+        args(Some("gemini-4-neon-medium"), None),
+        ["--model=gemini-4-neon-medium"]
+    );
+    // A model whose id names no effort takes the flag.
+    assert_eq!(
+        args(Some("gemini-pro-orchestrator"), Some("high")),
+        ["--model=gemini-pro-orchestrator", "--effort=high"]
+    );
+    assert_eq!(args(None, Some("low")), ["--effort=low"]);
+}
