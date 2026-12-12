@@ -73,7 +73,49 @@ pub fn merged(
             None => {}
         }
     }
+    one_holder_each(local);
     *local != before
+}
+
+/// A push token, push-to-start token, or web push subscription is one app
+/// install's: it stays with the device seen last and leaves the others, as
+/// the app plugin reads them. Without this, two workers that hold the old
+/// pairing seen at one time, one with the token and one without, would hand
+/// it back and forth, and the coordinator would push to both pairings.
+fn one_holder_each(devices: &mut [Value]) {
+    let mut order: Vec<usize> = (0..devices.len()).collect();
+    let rank = |device: &Value| {
+        (
+            device["last_seen_ms"].as_i64().unwrap_or(0),
+            device["created_ms"].as_i64().unwrap_or(0),
+        )
+    };
+    order.sort_by_key(|&at| std::cmp::Reverse(rank(&devices[at])));
+    let mut held = HashSet::new();
+    for at in order {
+        for (path, field) in [
+            ("push", "token"),
+            ("live", "start"),
+            ("web_push", "endpoint"),
+        ] {
+            let Some(value) = devices[at][path][field].as_str().map(str::to_owned) else {
+                continue;
+            };
+            if held.insert((path, value)) {
+                continue;
+            }
+            let Some(parent) = devices[at].as_object_mut() else {
+                continue;
+            };
+            if path == "live" {
+                if let Some(live) = parent.get_mut(path).and_then(Value::as_object_mut) {
+                    live.remove(field);
+                }
+            } else {
+                parent.remove(path);
+            }
+        }
+    }
 }
 
 /// Merges `given` into the app's devices in `directory`, under its lock,
@@ -302,5 +344,31 @@ mod tests {
             TAKE
         ));
         assert_eq!(local.len(), 1);
+    }
+
+    #[test]
+    fn an_installs_tokens_stay_with_its_pairing_seen_last_whichever_worker_tells() {
+        let tokens = |mut device: Value| {
+            device["push"] = json!({"token": "apns"});
+            device["live"] = json!({"start": "start", "activities": []});
+            device
+        };
+        // The install paired again: its new pairing registered the tokens,
+        // and one worker cleared them from the old one, another did not.
+        let mut local = vec![tokens(device("old", "o", 5)), tokens(device("new", "n", 9))];
+        let mut cleared = device("old", "o", 5);
+        cleared["live"] = json!({"activities": []});
+        let stale = tokens(device("old", "o", 5));
+        let ties = Merge {
+            add: true,
+            ties: true,
+        };
+        assert!(merged(&mut local, &[cleared], &HashSet::new(), ties));
+        // The worker that kept them changes nothing: no push to the old pairing.
+        assert!(!merged(&mut local, &[stale], &HashSet::new(), ties));
+        assert!(local[0].get("push").is_none());
+        assert!(local[0]["live"].get("start").is_none());
+        assert_eq!(local[1]["push"]["token"], "apns");
+        assert_eq!(local[1]["live"]["start"], "start");
     }
 }

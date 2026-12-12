@@ -185,6 +185,8 @@ impl Store {
             "Invalid app device registry",
         )?;
         devices.validate()?;
+        let mut devices = devices;
+        devices.one_holder_each();
         Ok(devices)
     }
 
@@ -293,6 +295,40 @@ impl Store {
 }
 
 impl Devices {
+    /// A push token, push-to-start token, or web push subscription is one
+    /// app install's: it stays with the device seen last and leaves the
+    /// others, so a pairing an install replaced is never pushed to twice
+    /// over, whichever copy a fleet merge kept.
+    fn one_holder_each(&mut self) {
+        let mut order: Vec<usize> = (0..self.devices.len()).collect();
+        order.sort_by_key(|&at| {
+            let device = &self.devices[at];
+            std::cmp::Reverse((device.last_seen_ms, device.created_ms))
+        });
+        let mut pushes = std::collections::HashSet::new();
+        let mut starts = std::collections::HashSet::new();
+        let mut subscriptions = std::collections::HashSet::new();
+        for at in order {
+            let device = &mut self.devices[at];
+            if let Some(push) = &device.push
+                && !pushes.insert(push.token.clone())
+            {
+                device.push = None;
+            }
+            if let Some(live) = &mut device.live
+                && let Some(start) = &live.start
+                && !starts.insert(start.clone())
+            {
+                live.start = None;
+            }
+            if let Some(subscription) = &device.web_push
+                && !subscriptions.insert(subscription.endpoint.clone())
+            {
+                device.web_push = None;
+            }
+        }
+    }
+
     fn validate(&self) -> Result<()> {
         ensure!(self.devices.len() <= MAX_DEVICES, "Too many app devices");
         let mut ids = std::collections::HashSet::new();
@@ -458,5 +494,51 @@ mod tests {
         let (id, token) = store.redeem(&code, "x").unwrap();
         assert!(store.revoke(&id).unwrap());
         assert!(store.read().unwrap().authenticate(&token).is_none());
+    }
+
+    #[test]
+    fn a_token_two_pairings_hold_is_read_only_on_the_one_seen_last() {
+        let (_dir, store) = store();
+        let mut ids = Vec::new();
+        for name in ["old", "new"] {
+            let code = store.begin_pairing().unwrap();
+            ids.push(store.redeem(&code, name).unwrap().0);
+        }
+        let token = "ab".repeat(32);
+        // As a fleet merge left them: the install's old pairing still holds
+        // the tokens its new one registered.
+        store
+            .update(|devices| {
+                for (seen, device) in devices.devices.iter_mut().enumerate() {
+                    device.last_seen_ms = 1_000 + seen as i64;
+                    device.push = Some(PushToken {
+                        token: token.clone(),
+                        sandbox: false,
+                        bundle: None,
+                    });
+                    device.live = Some(LiveTokens {
+                        start: Some("cd".repeat(32)),
+                        ..LiveTokens::default()
+                    });
+                }
+                Ok(())
+            })
+            .unwrap();
+        let read = store.read().unwrap();
+        let holders = |has: fn(&Device) -> bool| {
+            read.devices
+                .iter()
+                .filter(|device| has(device))
+                .map(|device| device.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(holders(|device| device.push.is_some()), [ids[1].clone()]);
+        assert_eq!(
+            holders(|device| device
+                .live
+                .as_ref()
+                .is_some_and(|live| live.start.is_some())),
+            [ids[1].clone()]
+        );
     }
 }
