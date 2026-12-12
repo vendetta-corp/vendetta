@@ -105,6 +105,20 @@ fn launch_environment(
     public: &Tmux,
     destination: &LaunchDestination<'_>,
 ) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
+    let mut environment = session_environment(public, destination)?;
+    environment.retain(|(name, _)| !SSH_KEYS.iter().any(|key| name == key));
+    Ok(environment)
+}
+
+/// What says a process runs in an SSH session. Agents run on this host, not
+/// in the session of the client that last attached (a phone over SSH): agy
+/// takes one for a host without a keyring and reads its login from a file.
+const SSH_KEYS: [&str; 3] = ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"];
+
+fn session_environment(
+    public: &Tmux,
+    destination: &LaunchDestination<'_>,
+) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
     if !public.server_running()? {
         return Ok(std::env::vars_os()
             .filter(|(key, _)| key != "TMUX" && key != "TMUX_PANE")
@@ -858,6 +872,8 @@ mod tests {
         run(&["set-environment", "-g", "VENDETTA_TEST_GONE", "global"]);
         run(&["set-environment", "-t", "work", "VENDETTA_TEST_OVER", value]);
         run(&["set-environment", "-t", "work", "-r", "VENDETTA_TEST_GONE"]);
+        // A phone's SSH attach leaves its session's mark; agents never take it.
+        run(&["set-environment", "-t", "work", "SSH_CONNECTION", "1 2 3 4"]);
         let session = String::from_utf8(
             tmux.command()
                 .args(["display-message", "-p", "-t", "work", "#{session_id}"])
@@ -884,6 +900,7 @@ mod tests {
                 .map(|(_, found)| found.to_string_lossy().into_owned())
         };
         assert_eq!(get("VENDETTA_TEST_KEPT").as_deref(), Some("global"));
+        assert_eq!(get("SSH_CONNECTION"), None);
         assert_eq!(get("VENDETTA_TEST_OVER").as_deref(), Some(value));
         assert_eq!(get("VENDETTA_TEST_GONE"), None);
         assert!(environment.iter().all(|(key, _)| key != "TMUX"));
