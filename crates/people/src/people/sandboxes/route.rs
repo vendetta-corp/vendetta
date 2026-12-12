@@ -1484,12 +1484,54 @@ fn history_entry(
     Some(entry)
 }
 
+/// How long a running sandbox may take to answer for conversations named by key.
+const NAMED_CALL: Duration = Duration::from_secs(10);
+
+/// The sandbox's entries of the conversations `keys` names (its own keys):
+/// a running one is asked, as its listing holds only its newest journals of
+/// the week while it resumes one of any age; another's from the host's copy.
+fn sandbox_named(link: &Link, keys: &[&str]) -> Result<(SandboxState, Vec<Value>)> {
+    match link.known().state {
+        Some(state @ SandboxState::Running) => {
+            let mut entries = Vec::new();
+            for keys in keys.chunks(256) {
+                let listed = link.call(
+                    "list_history",
+                    json!({"conversation_keys": keys}),
+                    NAMED_CALL,
+                )?;
+                entries.extend(listed["entries"].as_array().cloned().unwrap_or_default());
+            }
+            Ok((state, entries))
+        }
+        _ => {
+            let (state, mut entries) = sandbox_history(link, usize::MAX);
+            entries.retain(|entry| keys.contains(&text(entry, "conversation_key")));
+            Ok((state, entries))
+        }
+    }
+}
+
 fn list_history(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<Value> {
     let mut listing = control.call("list_history", args.clone())?;
     let limit = args["limit"].as_u64().unwrap_or(256).clamp(1, 2000) as usize;
     let mut added = Vec::new();
+    let named = crate::people::remote::keys_in(args, &["conversation_key", "conversation_keys"]);
     for link in links.all() {
-        let (state, entries) = sandbox_history(&link, limit);
+        let (state, entries) = if named.is_empty() {
+            sandbox_history(&link, limit)
+        } else {
+            let inner: Vec<&str> = named
+                .iter()
+                .filter_map(|key| sandbox_identity(key))
+                .filter(|(name, _)| *name == link.sandbox.name)
+                .map(|(_, inner)| inner)
+                .collect();
+            if inner.is_empty() {
+                continue;
+            }
+            sandbox_named(&link, &inner)?
+        };
         for entry in entries {
             if let Some(entry) = history_entry(control, &link, state, entry) {
                 added.push(entry);

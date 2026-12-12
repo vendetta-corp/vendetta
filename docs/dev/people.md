@@ -111,7 +111,9 @@ These rules are the owner's: change them only when asked, and add new ones here,
   every project's (`docs/dev/projects.md`), never the clone; trust and starts are the host's,
   never a sandbox's. Declared sandbox agents get the host's guards and the sandbox's (`set_declared`).
   A person's own sandbox projects get them too, trusted by that person; a share never
-  trusts or resumes one.
+  trusts or resumes one. A declared agent's conversation is gone only when its running
+  sandbox, asked for it by key, keeps no record of it: a listing holds only the newest
+  journals of the week, and a recreate or update must never start a fresh one in its place.
 
 - Notes between people (owner, 2026-11-15): a message in a shared chat that mentions a
   person of it is a note for the chat's people and never reaches the agent, its transcript,

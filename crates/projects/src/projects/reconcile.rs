@@ -45,6 +45,8 @@ const MAX_ROOTS: usize = 512;
 const TELL_AGAIN: Duration = Duration::from_secs(30);
 /// A sandbox's agent starts in its container and is listed through its link.
 const SANDBOX_STARTUP: Duration = Duration::from_secs(60);
+/// How long a running sandbox may take to say whether it keeps a conversation.
+const SANDBOX_HISTORY_CALL: Duration = Duration::from_secs(10);
 /// How often an agent that may stop while idle is checked.
 const IDLE_CHECK: Duration = Duration::from_secs(30);
 /// How long team updates held for a woken manager wait for it to take input.
@@ -1751,29 +1753,45 @@ impl Reconciler {
             .clone()
             .context("No conversation recorded to resume")
             .map_err(Failed::Certain)?;
-        // Only a history the sandbox has reported says what is gone.
-        let read = vendetta_people::people::sandboxes::link::links()
+        // Only the running sandbox, asked for this conversation, says it is
+        // gone: its listing holds only its newest journals of the week, while
+        // it resumes one of any age whose transcript it keeps.
+        let link = vendetta_people::people::sandboxes::link::links()
             .and_then(|links| links.get(sandbox))
-            .is_some_and(|link| link.history_read());
-        if !read {
-            return Err(Failed::Certain(anyhow::anyhow!(
-                "{sandbox}'s history has not been read yet"
+            .filter(|link| link.known().state == Some(vendetta_protocol::SandboxState::Running))
+            .ok_or_else(|| Failed::Certain(anyhow::anyhow!("{sandbox} is not running")))?;
+        let inner = vendetta_protocol::sandbox_identity(&conversation)
+            .filter(|(name, _)| *name == sandbox)
+            .map(|(_, inner)| inner.to_owned())
+            .context("Its conversation is not one of its sandbox's")
+            .map_err(Failed::Certain)?;
+        let kept = link
+            .call(
+                "list_history",
+                json!({"conversation_key": inner}),
+                SANDBOX_HISTORY_CALL,
+            )
+            .map_err(Failed::Certain)?;
+        let listed = |history: &Value, key: &str| {
+            history["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|entry| entry["conversation_key"] == key)
+                .cloned()
+        };
+        if listed(&kept, &inner).is_none() {
+            return Err(Failed::Gone(anyhow::anyhow!(
+                "its conversation is no longer in {sandbox}'s history"
             )));
         }
         let control = self.routed().map_err(Failed::Certain)?;
         let history = control
-            .call("list_history", json!({"limit": 2000}))
+            .call("list_history", json!({"conversation_key": conversation}))
             .map_err(Failed::Certain)?;
-        let Some(entry) = history["entries"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|entry| entry["conversation_key"] == conversation.as_str())
-        else {
-            return Err(Failed::Gone(anyhow::anyhow!(
-                "its conversation is no longer in {sandbox}'s history"
-            )));
-        };
+        let entry = listed(&history, &conversation)
+            .context("The host does not list its conversation yet")
+            .map_err(Failed::Certain)?;
         let id = entry["id"].as_str().unwrap_or_default().to_owned();
         control
             .call("resume_agent", json!({"id": id}))

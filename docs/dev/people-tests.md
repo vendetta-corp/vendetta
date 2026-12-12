@@ -49,7 +49,8 @@ It and the other sandbox checks (`sandbox_codex_agy`,
 Docker or Podman. Sandboxes' logic with fixture agents runs in process on `world::sandbox`'s runtime
 (`docs/dev/instances.md`): `world::sandbox_recreate` is `recreate --stop`'s, `world::sandbox_schedules`
 a sandbox's own schedules (one that fires, one missed while stopped), `world::sandbox_project_file`
-a sandbox project's trusted `vendetta.toml` running its team and schedules inside, `world::sandbox_agents`
+a sandbox project's trusted `vendetta.toml` running its team and schedules inside, `world::sandbox_declared_recreate`
+its declared agents resumed on their own conversations after a quiet sandbox is recreated, `world::sandbox_agents`
 the host's view of a sandbox's agents (listing, filed checkout, overview, schedules, history), `world::sandbox_stopped`
 a stopped sandbox's conversations (exited, resumed by `resume_agent` and `agent send`, deleted by plan), `world::sandbox_link`
 a frozen, paused, or ended reporter (`Boxes::{freeze,pause,end_reporters}`), `world::sandbox_host_agents`
