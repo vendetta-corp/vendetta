@@ -8,6 +8,9 @@
 //! cannot be reached now keeps its tools listed, its calls refused. Names
 //! are each target's (`names`), kept in `tools/names/`. A change in what a
 //! target sees is told to its sessions as `notifications/tools/list_changed`.
+//! A session's listing waits, up to [`FIRST_LIST`], for each upstream its
+//! target allows to be listed once, so an agent started just after a pick
+//! sees its tools.
 pub mod fleet;
 pub mod names;
 pub mod session;
@@ -40,6 +43,9 @@ pub const SERVER: &str = "vendetta";
 pub const RELIST: Duration = Duration::from_secs(60);
 /// How long a listing that failed waits before the next.
 const RETRY: Duration = Duration::from_secs(30);
+/// How long a session's `tools/list` waits for an allowed upstream not
+/// listed yet: Claude counts the server as connecting meanwhile.
+pub const FIRST_LIST: Duration = Duration::from_secs(10);
 
 /// [`RETRY`]; `VENDETTA_TEST_GATEWAY_RETRY_MS` in a test.
 fn retry() -> Duration {
@@ -77,6 +83,8 @@ struct Catalog {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
     pub tools: Vec<Exposed>,
+    /// An upstream the target allows has not been listed yet.
+    pub pending: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -128,7 +136,11 @@ impl Gate {
             if **current == view {
                 return false;
             }
+            let same = current.tools == view.tools;
             *current = Arc::new(view);
+            if same {
+                return false;
+            }
         }
         for session in self.live_sessions() {
             session.list_changed();
@@ -635,7 +647,57 @@ impl Gateway {
                 });
             }
         }
-        View { tools }
+        View {
+            tools,
+            pending: false,
+        }
+    }
+
+    /// Whether each of this gateway's servers a fleet connection wants was
+    /// listed once, or failed to be: what its `tools/list` waits for.
+    pub fn peer_listed(&self, peer: u64) -> bool {
+        let wanted = self
+            .peer_wanted
+            .lock()
+            .unwrap()
+            .get(&peer)
+            .map(|(servers, _)| servers.clone())
+            .unwrap_or_default();
+        let catalogs = self.catalogs.lock().unwrap();
+        wanted
+            .iter()
+            .all(|name| fleet::remote(name).is_some() || self.listed_once(&catalogs, name))
+    }
+
+    /// Whether upstream `key` (a server here, or `SERVER@PROVIDER`) was
+    /// listed once at its definition, or its listing failed: a cached
+    /// listing counts.
+    fn listed_once(&self, catalogs: &BTreeMap<String, Catalog>, key: &str) -> bool {
+        if let Some((server, provider)) = fleet::remote(key) {
+            let prefix = format!("{server}/");
+            return catalogs
+                .get(&format!("@{provider}"))
+                .is_some_and(|catalog| {
+                    catalog.error.is_some()
+                        || (catalog.listed_at.is_some() && catalog.asked.0.contains(server))
+                        || catalog.tools.iter().any(|tool| {
+                            tool["name"]
+                                .as_str()
+                                .is_some_and(|name| name.starts_with(&prefix))
+                        })
+                });
+        }
+        let Some(server) = self.server(key) else {
+            return true;
+        };
+        catalogs.get(key).is_some_and(|catalog| {
+            catalog
+                .retry_at
+                .as_ref()
+                .is_some_and(|(_, hash)| *hash == server.hash)
+                || (catalog.hash == server.hash
+                    && (catalog.listed_at.is_some() || !catalog.tools.is_empty()))
+        })
     }
 
     pub fn state(&self) -> &Path {
@@ -766,6 +828,15 @@ impl Gateway {
     /// whole, and each tool picked on its own, as listed.
     pub fn view(&self, id: &str, servers: &[String], tools: &[String]) -> View {
         let catalogs = self.catalogs.lock().unwrap();
+        let pending = servers
+            .iter()
+            .map(String::as_str)
+            .chain(
+                tools
+                    .iter()
+                    .filter_map(|pick| Some(pick.split_once('/')?.0)),
+            )
+            .any(|key| !self.listed_once(&catalogs, key));
         let mut wanted = Vec::new();
         let mut definitions = BTreeMap::new();
         let mut add = |upstream: &str, tool: &Value| {
@@ -857,6 +928,7 @@ impl Gateway {
                     })
                 })
                 .collect(),
+            pending,
         }
     }
 

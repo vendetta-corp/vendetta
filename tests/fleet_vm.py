@@ -177,6 +177,9 @@ DIAGNOSE = r'''PATH=$HOME/.local/bin:$PATH
 echo '## worker'; journalctl --user -u vendetta-notify -n 80 --no-pager -o cat
 echo '## agents'; vendetta agent list
 echo '## shim'; cat /var/log/macshim.log 2>/dev/null
+echo '## tools'; vendetta tools status 2>&1 | tail -40; cat ~/.local/state/vendetta/tools/host/shared/plugin/.mcp.json; ls -la ~/.local/state/vendetta/tools/host/shared/mcp/
+echo '## worker tools'; journalctl --user -u vendetta-notify --no-pager -o cat | grep -i 'tools\|gateway\|mcp' | tail -40
+for log in $(ls -d ~/.cache/claude-cli-nodejs/*/mcp-logs-* 2>/dev/null); do echo "## $log"; tail -c 3000 "$log"/* ; done
 for socket in $(ls -d /tmp/tmux-$(id -u)/* "$XDG_RUNTIME_DIR"/vendetta/*tmux* 2>/dev/null); do
   [ -S "$socket" ] || continue
   for pane in $(tmux -S "$socket" list-panes -a -F '#{session_name}:#{window_index}.#{pane_index}' 2>/dev/null); do
@@ -423,7 +426,8 @@ class Model:
             with open(self.log, 'a') as out:
                 at = text.find('cping')
                 out.write(json.dumps({'newest': newest, 'tools': tools[:80], 'mcp': sorted(set(re.findall(
-                    r'mcp__[A-Za-z0-9_-]+', text)))[:20], 'cping': text[max(0, at - 400):at + 80] if at >= 0 else None})
+                    r'mcp__[A-Za-z0-9_-]+', text)))[:20], 'cping': text[max(0, at - 400):at + 80] if at >= 0 else None,
+                    'result': text[text.rfind('TOOL-RESULT:'):][:600] if 'TOOL-RESULT:' in text else None})
                           + '\n')
         if not tools:
             # Claude's own side requests, such as a session's title, which quote the prompt.
