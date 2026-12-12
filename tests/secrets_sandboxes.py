@@ -58,6 +58,8 @@ def main():
            if not key.startswith(('TMUX', 'VENDETTA', 'PROTON_PASS'))}
     runtime_dir = Path(tempfile.mkdtemp(prefix='mxv-'))
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '6000'
+    # The image's Claude, omp, and Codex checks are tests/sandboxes.py's, sandbox_omp.py's, and sandbox_codex_agy.py's.
+    env['VENDETTA_TEST_SKIP_IMAGE_CHECKS'] = '1'
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_FAST_RESTARTS='1')
     boxes = Boxes(runtime, scratch, env)

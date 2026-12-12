@@ -42,6 +42,18 @@ pub struct Listener {
     pub open: Arc<AtomicUsize>,
     pub refused_ms: Arc<AtomicU64>,
     pub thread: Option<thread::JoinHandle<()>>,
+    /// Its socket's path.
+    pub path: PathBuf,
+}
+
+impl Listener {
+    /// Whether its socket is still there: a target's folder removed and made
+    /// again, as a sandbox project removed and remade by its name, takes it,
+    /// and the target is then served again.
+    pub fn present(&self) -> bool {
+        std::fs::symlink_metadata(&self.path)
+            .is_ok_and(|meta| std::os::unix::fs::FileTypeExt::is_socket(&meta.file_type()))
+    }
 }
 
 /// The connections a listener serves now, by a number of their own.
@@ -267,6 +279,7 @@ pub fn listen(
         open: Arc::new(AtomicUsize::new(0)),
         refused_ms: Arc::new(AtomicU64::new(0)),
         thread: None,
+        path: spot.dir.join(socket),
     };
     let accepting = Accepting {
         id: spot.id.clone(),

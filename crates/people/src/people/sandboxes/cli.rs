@@ -1688,6 +1688,13 @@ fn checks(context: &Sandboxes, tag: &str, claude: Option<&str>) -> Result<()> {
             check.stderr.trim()
         );
     }
+    // A test that is not about these checks leaves them to those that are
+    // (tests/sandboxes.py, sandbox_omp.py, sandbox_codex_agy.py): each runs
+    // Claude, omp, and Codex in the image, some 10 s a build.
+    #[cfg(feature = "test-hooks")]
+    if std::env::var_os("VENDETTA_TEST_SKIP_IMAGE_CHECKS").is_some() {
+        return Ok(());
+    }
     // Claude's socket mode (or token mode) must still reach the proxy.
     let scratch = super::proxy_check::scratch();
     let stand = super::proxy_check::Stand::start(&scratch);

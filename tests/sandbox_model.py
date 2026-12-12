@@ -4,7 +4,8 @@ with an image reference when the prompt says "send image", and a link to the
 sandbox's page `plan` when it says "send page". "ask question" asks one with
 AskUserQuestion, "run: COMMAND" runs the rest of its line with Bash, and "slow"
 makes the turn take three seconds. While the file SANDBOX_MODEL_POLICY_HOLD names
-holds a Unix time still ahead, Claude's policy request is answered only then.
+holds a Unix time still ahead, Claude's policy request is answered only then, or once the file
+holds an earlier one.
 
 Usage: model.py [HOST] [PORT]   (default 127.0.0.1 8765). Logs one line per request.
 """
@@ -38,11 +39,16 @@ class Model(http.server.BaseHTTPRequestHandler):
         print('GET', self.path, flush=True)
         if self.path.startswith('/api/claude_code/policy_limits'):
             hold = os.environ.get('SANDBOX_MODEL_POLICY_HOLD')
-            try:
-                until = float(open(hold).read()) if hold else 0
-            except (OSError, ValueError):
-                until = 0
-            time.sleep(max(0, min(until - time.time(), 60)))  # sleep-ok: the stand-in API holds the policy request as told
+            # Read again as it waits: a test releases the hold early by writing an earlier time.
+            given = time.time() + 60
+            while time.time() < given:
+                try:
+                    until = float(open(hold).read()) if hold else 0
+                except (OSError, ValueError):
+                    until = 0
+                if time.time() >= until:
+                    break
+                time.sleep(0.05)
             # What the API answers an account with no organization policy.
             return self.reply('application/json', b'{"restrictions":{}}')
         self.reply('application/json', b'{"data":[]}')

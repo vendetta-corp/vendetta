@@ -59,6 +59,8 @@ def main():
                XDG_RUNTIME_DIR=str(runtime_dir))
     # A linked sandbox is read again every 5 s when nothing changed; here every second.
     env['VENDETTA_TEST_LINK_REFRESH_MS'] = '1000'
+    # The image's Claude, omp, and Codex checks are tests/sandboxes.py's, sandbox_omp.py's, and sandbox_codex_agy.py's.
+    env['VENDETTA_TEST_SKIP_IMAGE_CHECKS'] = '1'
     boxes = Boxes(runtime, scratch, env)
     tmux_socket = runtime_dir / 'tmux.sock'
     repo = scratch / name

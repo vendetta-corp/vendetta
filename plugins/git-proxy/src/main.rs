@@ -119,6 +119,14 @@ struct Live {
     error: Option<String>,
 }
 
+impl Live {
+    /// Whether its socket is served and still there: one its folder lost,
+    /// as a sandbox project removed and remade by its name, is served again.
+    fn serving(&self) -> bool {
+        self.listener.as_ref().is_some_and(Listener::present)
+    }
+}
+
 /// Serves a target: its socket, then its `gitconfig`, so a gitconfig always
 /// names a socket that is there. With no hosts, nothing.
 fn start(target: Target, hosts: &Arc<Vec<git::Host>>, slots: &Arc<Slots>) -> Live {
@@ -267,8 +275,7 @@ fn run() -> Result<()> {
             let gone: Vec<String> = targets
                 .iter()
                 .filter(|(id, live)| {
-                    wanted.get(*id) != Some(&live.target)
-                        || (live.listener.is_none() && !hosts.is_empty())
+                    wanted.get(*id) != Some(&live.target) || (!hosts.is_empty() && !live.serving())
                 })
                 .map(|(id, _)| id.clone())
                 .collect();
@@ -383,6 +390,14 @@ mod tests {
         let live = start(target.clone(), &with_hosts, &slots);
         stop(live, true);
         assert!(!target.dir.join(git::SOCKET).exists() && !target.dir.join(git::CONFIG).exists());
+        // Its folder removed and made again, as a sandbox project removed and remade by its
+        // name: no longer served, so the next sync serves it again.
+        let live = start(target.clone(), &with_hosts, &slots);
+        assert!(live.serving());
+        std::fs::remove_dir_all(&target.dir).unwrap();
+        std::fs::create_dir(&target.dir).unwrap();
+        assert!(!live.serving());
+        stop(live, true);
         // No hosts configured: nothing served, nothing left.
         let live = start(target.clone(), &hosts(""), &slots);
         assert!(live.listener.is_none() && live.error.is_none());

@@ -203,11 +203,14 @@ struct Live {
 }
 
 impl Live {
-    /// Whether every socket it should have is served.
+    /// Whether every socket it should have is served, and still there.
     fn complete(&self) -> bool {
-        (!self.target.claude || self.claude.is_some())
-            && (!self.target.codex || self.codex.is_some())
-            && (!self.target.agy || self.agy.is_some())
+        let served = |wanted: bool, listener: &Option<Listener>| {
+            !wanted || listener.as_ref().is_some_and(Listener::present)
+        };
+        served(self.target.claude, &self.claude)
+            && served(self.target.codex, &self.codex)
+            && served(self.target.agy, &self.agy)
     }
 
     fn refused_ms(&self) -> u64 {
@@ -876,6 +879,11 @@ mod tests {
         assert_eq!(mode, 0o600);
         // No git of any kind: that is the git proxy's.
         assert!(!target.dir.join("git.sock").exists() && !target.dir.join("gitconfig").exists());
+        // Its folder removed and made again, as a sandbox project removed and remade by its
+        // name: no longer complete, so the next sync serves it again.
+        std::fs::remove_dir_all(&target.dir).unwrap();
+        std::fs::create_dir(&target.dir).unwrap();
+        assert!(!live.complete());
         stop(live);
         // Claude's login alone, as a person shared Claude gets it (#341).
         let claude_only = Target {
