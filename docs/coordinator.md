@@ -159,6 +159,9 @@ vendetta coordinator remove desk       # on the coordinator: its token is refuse
 vendetta coordinator leave             # on the worker: revoke its token and work alone
 ```
 
+A worker on another commit than the coordinator reads `outdated`; a build from a checkout with
+changes has no commit, so its build is compared instead, and that differs on every platform.
+
 `leave` removes the `[coordinator]` table and the enrollment and keeps the rest of the
 config. When the coordinator can't be reached, the worker still leaves, and `leave`
 tells you to run `remove` on the coordinator.
