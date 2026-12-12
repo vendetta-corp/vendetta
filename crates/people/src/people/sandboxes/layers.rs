@@ -1,17 +1,18 @@
 //! An image's tar stream with the layers a host already has left empty: both
 //! runtimes' `load` take a layer they hold from their own store without
-//! reading its file, so only the layers the host lacks cross. Which file holds
-//! which layer is the archive's own `manifest.json` and config, read first.
+//! reading its file, so only the layers the host lacks cross. Both runtimes'
+//! `save` name each uncompressed layer file by its own digest, the layer's
+//! (`HEX.tar`, `blobs/sha256/HEX`), so the stream is read once, as it goes:
+//! a file named by a layer the host holds is that layer. One named otherwise
+//! crosses whole.
 
 use anyhow::{Context, Result, bail};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     io::{Read, Write},
 };
 
 const BLOCK: usize = 512;
-/// The most an entry kept while scanning holds: manifests and configs.
-const SMALL: u64 = 4 << 20;
 
 /// A layer digest's hex: `sha256:HEX` → `HEX`.
 pub fn hex(digest: &str) -> &str {
@@ -90,29 +91,37 @@ fn data(input: &mut impl Read, output: &mut impl Write, size: u64, keep: bool) -
     Ok(())
 }
 
-/// What a reading does with each regular file.
-enum Mode<'a> {
-    /// Copies the stream, the files named here made empty.
-    Copy(&'a HashSet<String>),
-    /// Keeps the small files, writing nothing.
-    Scan(&'a mut HashMap<String, Vec<u8>>),
+/// The layer a file of a save holds, by its name: `HEX.tar` (Podman) or
+/// `blobs/sha256/HEX` (Docker), its own sha256.
+pub fn layer_of(name: &str) -> Option<&str> {
+    let name = clean(name);
+    let hex = name
+        .strip_suffix(".tar")
+        .or_else(|| name.strip_prefix("blobs/sha256/"))?;
+    (hex.len() == 64
+        && hex
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
+    .then_some(hex)
 }
 
-/// Reads an image's tar stream once. Returns how many files it emptied.
-fn read(mut input: impl Read, mut output: impl Write, mut mode: Mode) -> Result<usize> {
+/// Copies an image's tar stream, each regular file holding a layer in
+/// `present` (hex) made empty. Returns how many were.
+pub fn filter(
+    mut input: impl Read,
+    mut output: impl Write,
+    present: &HashSet<String>,
+) -> Result<usize> {
     let mut block = [0; BLOCK];
     let mut long_name: Option<String> = None;
     // A pax header naming a size keeps the next entry whole.
     let mut pax_size = false;
     let mut count = 0;
-    let copying = matches!(mode, Mode::Copy(_));
     while read_block(&mut input, &mut block)? {
         if block.iter().all(|byte| *byte == 0) {
             // The end: the rest is padding, copied as it is.
-            if copying {
-                output.write_all(&block)?;
-                std::io::copy(&mut input, &mut output)?;
-            }
+            output.write_all(&block)?;
+            std::io::copy(&mut input, &mut output)?;
             break;
         }
         let size = octal(&block[124..136]).context("The image stream has a malformed header")?;
@@ -133,11 +142,9 @@ fn read(mut input: impl Read, mut output: impl Write, mut mode: Mode) -> Result<
                     pax_size |= value.starts_with("size=");
                 }
             }
-            if copying {
-                output.write_all(&block)?;
-                output.write_all(&extended)?;
-                output.write_all(&pad)?;
-            }
+            output.write_all(&block)?;
+            output.write_all(&extended)?;
+            output.write_all(&pad)?;
             continue;
         }
         let name = long_name.take().unwrap_or_else(|| {
@@ -153,71 +160,20 @@ fn read(mut input: impl Read, mut output: impl Write, mut mode: Mode) -> Result<
                 format!("{prefix}/{name}")
             }
         });
-        let name = clean(&name).to_owned();
         let regular = (kind == b'0' || kind == 0) && !pax_size;
         pax_size = false;
-        match &mut mode {
-            Mode::Copy(empty) => {
-                let skip = regular && size > 0 && empty.contains(&name);
-                if skip {
-                    output.write_all(&emptied(&block))?;
-                    count += 1;
-                } else {
-                    output.write_all(&block)?;
-                }
-                data(&mut input, &mut output, size, !skip)?;
-            }
-            Mode::Scan(kept) if regular && size <= SMALL => {
-                let mut bytes = vec![0; padded(size) as usize];
-                input.read_exact(&mut bytes)?;
-                bytes.truncate(size as usize);
-                kept.insert(name, bytes);
-            }
-            Mode::Scan(_) => data(&mut input, &mut std::io::sink(), size, false)?,
+        let skip =
+            regular && size > 0 && layer_of(&name).is_some_and(|layer| present.contains(layer));
+        if skip {
+            output.write_all(&emptied(&block))?;
+            count += 1;
+        } else {
+            output.write_all(&block)?;
         }
+        data(&mut input, &mut output, size, !skip)?;
     }
     output.flush()?;
     Ok(count)
-}
-
-/// Each layer file of an image's tar stream and the layer it holds (hex),
-/// as its `manifest.json` lists the files and its config their digests.
-pub fn scan(input: impl Read) -> Result<HashMap<String, String>> {
-    let mut small = HashMap::new();
-    read(input, std::io::sink(), Mode::Scan(&mut small))?;
-    let manifest: serde_json::Value = serde_json::from_slice(
-        small
-            .get("manifest.json")
-            .context("The image stream has no manifest.json")?,
-    )
-    .context("The image stream's manifest.json")?;
-    let mut layers = HashMap::new();
-    for image in manifest.as_array().into_iter().flatten() {
-        let Some(config) = image["Config"]
-            .as_str()
-            .and_then(|path| small.get(clean(path)))
-        else {
-            continue;
-        };
-        let config: serde_json::Value = serde_json::from_slice(config)?;
-        let digests = config["rootfs"]["diff_ids"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let files = image["Layers"].as_array().cloned().unwrap_or_default();
-        for (file, digest) in files.iter().zip(digests) {
-            if let (Some(file), Some(digest)) = (file.as_str(), digest.as_str()) {
-                layers.insert(clean(file).to_owned(), hex(digest).to_owned());
-            }
-        }
-    }
-    Ok(layers)
-}
-
-/// Copies an image's tar stream, each regular file in `empty` made empty.
-/// Returns how many were.
-pub fn filter(input: impl Read, output: impl Write, empty: &HashSet<String>) -> Result<usize> {
-    read(input, output, Mode::Copy(empty))
 }
 
 #[cfg(test)]
@@ -270,41 +226,58 @@ mod tests {
         found
     }
 
-    /// `docker save`'s layout: compressed blobs named by their own digest.
+    const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const C: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+
+    /// Podman's layout (`HEX.tar`) and Docker's (`blobs/sha256/HEX`), and a
+    /// legacy one named by no digest.
     fn image() -> Vec<u8> {
-        let manifest = br#"[{"Config":"blobs/sha256/cfg","Layers":["blobs/sha256/za","blobs/sha256/zb","c.tar"]}]"#;
-        let config =
-            br#"{"rootfs":{"type":"layers","diff_ids":["sha256:aa","sha256:bb","sha256:cc"]}}"#;
         archive(&[
-            ("blobs/sha256/za", &[1; 1500]),
-            ("blobs/sha256/zb", &[2; 700]),
-            ("c.tar", &[3; 10]),
-            ("blobs/sha256/cfg", config),
-            ("manifest.json", manifest),
+            (&format!("{A}.tar"), &[1; 1500]),
+            (&format!("blobs/sha256/{B}"), &[2; 700]),
+            (&format!("{C}/layer.tar"), &[3; 10]),
+            ("blobs/sha256/cfg", b"{}"),
+            ("manifest.json", b"[]"),
         ])
     }
 
     #[test]
-    fn the_manifest_and_config_say_which_file_holds_which_layer() {
-        let layers = scan(&image()[..]).unwrap();
-        assert_eq!(layers["blobs/sha256/za"], "aa");
-        assert_eq!(layers["blobs/sha256/zb"], "bb");
-        assert_eq!(layers["c.tar"], "cc");
-        assert_eq!(layers.len(), 3);
+    fn a_layer_file_is_named_by_its_digest() {
+        assert_eq!(layer_of(&format!("{A}.tar")), Some(A));
+        assert_eq!(layer_of(&format!("./{A}.tar")), Some(A));
+        assert_eq!(layer_of(&format!("blobs/sha256/{B}")), Some(B));
+        assert_eq!(layer_of(&format!("{C}/layer.tar")), None);
+        assert_eq!(layer_of("blobs/sha256/cfg"), None);
+        assert_eq!(layer_of("manifest.json"), None);
+        assert_eq!(layer_of(&format!("{}.tar", A.to_uppercase())), None);
+        assert_eq!(layer_of(&format!("{}.tar", &A[1..])), None);
     }
 
     #[test]
     fn layers_the_box_has_cross_as_empty_files_and_the_rest_whole() {
         let input = image();
-        let empty: HashSet<String> = ["blobs/sha256/za".into(), "blobs/sha256/zb".into()].into();
+        let present: HashSet<String> = [A.into(), B.into(), C.into()].into();
         let mut output = Vec::new();
-        assert_eq!(filter(&input[..], &mut output, &empty).unwrap(), 2);
+        assert_eq!(filter(&input[..], &mut output, &present).unwrap(), 2);
         let read = entries(&output);
-        assert_eq!(read[0], ("blobs/sha256/za".into(), Vec::new()));
-        assert_eq!(read[1], ("blobs/sha256/zb".into(), Vec::new()));
-        assert_eq!(read[2], ("c.tar".into(), vec![3; 10]));
+        assert_eq!(read[0], (format!("{A}.tar"), Vec::new()));
+        assert_eq!(read[1], (format!("blobs/sha256/{B}"), Vec::new()));
+        assert_eq!(read[2], (format!("{C}/layer.tar"), vec![3; 10]));
+        assert_eq!(read[3], ("blobs/sha256/cfg".into(), b"{}".to_vec()));
         assert_eq!(read[4].0, "manifest.json");
         assert!(output.len() < input.len());
+    }
+
+    #[test]
+    fn a_layer_the_box_lacks_crosses_whole() {
+        let input = image();
+        let present: HashSet<String> = [B.into()].into();
+        let mut output = Vec::new();
+        assert_eq!(filter(&input[..], &mut output, &present).unwrap(), 1);
+        let read = entries(&output);
+        assert_eq!(read[0], (format!("{A}.tar"), vec![1; 1500]));
+        assert_eq!(read[1], (format!("blobs/sha256/{B}"), Vec::new()));
     }
 
     #[test]

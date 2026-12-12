@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import git_proxy  # noqa: E402
@@ -284,6 +285,7 @@ listen = "{relay_socket}"
             built = json.loads(built_file.read_text())
             built.update(tag=newer, id=run([runtime, 'image', 'inspect', '--format', '{{.Id}}', newer]).stdout.strip())
             built_file.write_text(json.dumps(built))
+            update_started = time.monotonic()
             # The remote's other sandbox, while this one is made again, never reads unavailable.
             other_states = []
             watching = threading.Event()
@@ -303,6 +305,7 @@ listen = "{relay_socket}"
             print('PASS a sandbox behind the install\'s image reads updating while the worker makes it again')
             updated = lambda: listed().get('state') == 'running' and listed().get('image_current')
             wait(updated, lambda: f'the sandbox on the new image: {listed()}', timeout=600)
+            update_took = time.monotonic() - update_started
             assert run([*inside, 'cat', '/etc/vendetta-newer'], env=boxed).stdout.strip() == 'newer'
             assert run([*inside, 'cat', '/home/agent/.claude/kept'], env=boxed).stdout.strip() == 'kept'
             owners = run([*inside, 'find', '/home/agent/.claude', '!', '-user', 'agent'], env=boxed).stdout
@@ -328,7 +331,7 @@ listen = "{relay_socket}"
             again = run([*cli, 'update-all', '--wait'], env=env, timeout=120)
             assert 'job' in again.stdout, again.stdout
             tag = newer
-            print(f'PASS the worker moves the idle sandbox onto the new image by itself: {grown} KiB '
+            print(f'PASS the worker moves the idle sandbox onto the new image by itself in {update_took:.1f} s: {grown} KiB '
                   'reached the remote, its volumes kept, its agent resumed, the old image removed here and there, the remote\'s other '
                   'sandbox never unavailable meanwhile')
 

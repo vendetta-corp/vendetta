@@ -12,7 +12,7 @@ use super::{Sandbox, provisioner::Runtime};
 use anyhow::{Context, Result, bail, ensure};
 use sha2::Digest;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     fs::File,
     io::Read,
     os::unix::process::CommandExt,
@@ -111,24 +111,25 @@ fn record(state: &Path, on_host: &str, tag: &str, id: &str) -> Result<()> {
     )
 }
 
-/// Each layer file of `tag`'s save and the layer it holds.
-fn scan(local: &Runtime, tag: &str) -> Result<HashMap<String, String>> {
-    let mut save = local
-        .save_command(tag)?
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .context("Saving the image")?;
-    let out = save.stdout.take().context("No image stream")?;
-    let scanned = super::layers::scan(out);
-    let saved = save.wait()?;
-    ensure!(saved.success(), "Saving the image {tag} failed");
-    scanned
+/// `tag`'s layers here (hex), bottom first, as its runtime lists them.
+fn image_layers(local: &Runtime, tag: &str) -> Result<Vec<String>> {
+    let id = local
+        .image_id(tag)?
+        .with_context(|| format!("No image {tag} here"))?;
+    let image = local
+        .images()?
+        .into_iter()
+        .find(|image| same_image(&image.id, &id))
+        .with_context(|| format!("No image {tag} here"))?;
+    Ok(image
+        .layers
+        .iter()
+        .map(|layer| super::layers::hex(layer).to_owned())
+        .collect())
 }
 
-/// `tag` saved here into the host's load, the files in `empty` emptied.
-fn copy(local: &Runtime, remote: &Runtime, tag: &str, empty: &HashSet<String>) -> Result<()> {
+/// `tag` saved here into the host's load, the layers in `present` emptied.
+fn copy(local: &Runtime, remote: &Runtime, tag: &str, present: &HashSet<String>) -> Result<()> {
     let mut save = local
         .save_command(tag)?
         .stdin(Stdio::null())
@@ -145,8 +146,8 @@ fn copy(local: &Runtime, remote: &Runtime, tag: &str, empty: &HashSet<String>) -
         .spawn()
         .context("Loading the image on the host")?;
     let into = load.stdin.take().context("No load stream")?;
-    let empty = empty.clone();
-    let filtered = vendetta_instance::spawn(move || super::layers::filter(out, into, &empty));
+    let present = present.clone();
+    let filtered = vendetta_instance::spawn(move || super::layers::filter(out, into, &present));
     let loaded = load.wait().context("Loading the image on the host");
     let filtered = filtered.join();
     let saved = save.wait();
@@ -178,34 +179,32 @@ pub(crate) fn ensure_image(
     if let Some(id) = remote.image_id(tag)? {
         return record(&state, on_host, tag, &id);
     }
-    // Layers the host holds under any image cross as empty files: which file
-    // is which layer, the save's own manifest says, read once first.
+    // Layers the host holds under any image cross as empty files, found by
+    // their files' names as the save streams by: one save, no reading first.
     let present: HashSet<String> = remote
         .images()?
         .iter()
         .flat_map(|image| &image.layers)
         .map(|layer| super::layers::hex(layer).to_owned())
         .collect();
-    let files = if present.is_empty() {
-        HashMap::new()
-    } else {
-        scan(local, tag).unwrap_or_else(|error| {
-            println!("Copying the whole image: reading its layers failed: {error:#}");
-            HashMap::new()
-        })
+    // Whether any file may be emptied: unknown layers here may be.
+    let shared = match image_layers(local, tag) {
+        Ok(layers) => {
+            let lacking = layers.iter().filter(|layer| !present.contains(*layer));
+            println!(
+                "Copying the image {tag} to the host: {} of {} layers, the rest are there",
+                lacking.count(),
+                layers.len()
+            );
+            layers.iter().any(|layer| present.contains(layer))
+        }
+        Err(error) => {
+            println!("Copying the image {tag} to the host, its layers unlisted: {error:#}");
+            !present.is_empty()
+        }
     };
-    let empty: HashSet<String> = files
-        .iter()
-        .filter(|(_, layer)| present.contains(*layer))
-        .map(|(file, _)| file.clone())
-        .collect();
-    println!(
-        "Copying the image {tag} to the host: {} of {} layers, the rest are there",
-        files.len() - empty.len(),
-        files.len()
-    );
-    if let Err(error) = copy(local, remote, tag, &empty) {
-        ensure!(!empty.is_empty(), error);
+    if let Err(error) = copy(local, remote, tag, &present) {
+        ensure!(shared, error);
         println!("Copying the whole image: the host refused it without its layers ({error:#})");
         copy(local, remote, tag, &HashSet::new())?;
     }
