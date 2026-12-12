@@ -417,6 +417,16 @@ fn a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b() {
     let solo_id = solo_record["id"].as_str().unwrap().to_owned();
     assert!(solo_id.starts_with("local:"), "{solo_id}");
     assert_eq!(solo_record["default_place"], "b", "{solo_record}");
+    // B's own launch listed before counting: the project is known before its agent.
+    wait(
+        || format!("B lists its agent in solo: {:?}", agents(&b)),
+        || {
+            agents(&b)
+                .iter()
+                .any(|agent| agent["cwd"] == path(&solo).as_str())
+                .then_some(())
+        },
+    );
     let before = agents(&b).len();
     for launch in [
         json!({"provider": "fixture", "project_id": solo_id}),

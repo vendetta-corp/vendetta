@@ -179,7 +179,8 @@ def main():
 
         # Refused, with the login unchanged: listed, never restarted.
         refuse.set()
-        assert call('send_message', {'id': agent['id'], 'text': FAILED}).get('submitted') is True
+        sent = call('send_message', {'id': agent['id'], 'text': FAILED})
+        assert sent.get('submitted') is True, sent
         failed = wait(lambda: (a := claude()) and a.get('auth_failed') and a,
                       lambda: f'The refused login was never listed: {claude()}', timeout=60)
         assert failed['auth_failed'] == {'login_renewed': False}, failed
@@ -206,7 +207,8 @@ def main():
         # Refused again soon after: noted, not restarted.
         agent = restarted
         refuse.set()
-        assert call('send_message', {'id': agent['id'], 'text': AGAIN}).get('submitted') is True
+        sent = call('send_message', {'id': agent['id'], 'text': AGAIN})
+        assert sent.get('submitted') is True, sent
         wait(lambda: (a := claude()) and a.get('auth_failed'), lambda: f'Not listed refused: {claude()}', timeout=60)
         (config / '.credentials.json').write_text('{"renewed": true}')
         wait(lambda: (a := claude()) and a.get('auth_failed', {}).get('login_renewed'),

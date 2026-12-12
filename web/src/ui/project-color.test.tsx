@@ -31,7 +31,8 @@ test("a project takes another colour from its menu, and its page's accent follow
   const before = await waitFor(() => bar("billing"));
   await listColor(user, "billing");
   await waitFor(() => expect(screen.getAllByRole("menuitemradio")).toHaveLength(12));
-  expect(all('[role="menuitemradio"][aria-checked="true"]')).toHaveLength(1);
+  // Its colour is ticked once the project's colours have arrived, which may be after the swatches.
+  await waitFor(() => expect(all('[role="menuitemradio"][aria-checked="true"]')).toHaveLength(1));
   expect(swatch("Teal")).toHaveAttribute("aria-checked", "false");
   await user.click(swatch("Teal"));
   await poll(() => picks.length, (n) => expect(n).toBe(1));

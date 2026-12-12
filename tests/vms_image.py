@@ -122,9 +122,12 @@ min_free = "0"
     finally:
         shutil.rmtree(state, ignore_errors=True)
     assert done.returncode == 0, f'image build --local: {done.stdout[-2000:]}\n{done.stderr[-3000:]}'
-    listed = subprocess.run(['podman', 'images', '--format', '{{.Repository}}:{{.Tag}}',
-                             '--filter', f'reference={prefix}sandbox-guest'],
-                            capture_output=True, text=True, check=True).stdout.split()
+    # The reference filter lists every name of the image it matches: tests/slot's layer tags
+    # (localhost/vendetta-test-layers:KEY) and other checks' builds of the same image among them.
+    listed = [name for name in subprocess.run(['podman', 'images', '--format', '{{.Repository}}:{{.Tag}}',
+                                               '--filter', f'reference={prefix}sandbox-guest'],
+                                              capture_output=True, text=True, check=True).stdout.split()
+              if name.startswith(f'localhost/{prefix}sandbox-guest:')]
     assert len(listed) == 1, listed
     tag = listed[0]
     kind = subprocess.run(['podman', 'run', '--rm', '--entrypoint', 'cat', tag, '/etc/vendetta-guest/kind'],
@@ -376,6 +379,10 @@ def main():
         print('vms_image: ok')
     finally:
         world.stop_all()
+        # The local guest's tag too when its check failed before it was named.
+        built += [name for name in subprocess.run(['podman', 'images', '--format', '{{.Repository}}:{{.Tag}}'],
+                                                  capture_output=True, text=True).stdout.split()
+                  if name.startswith(f'localhost/vendetta-test-vms-local-{os.getpid()}-') and name not in built]
         for tag in reversed(built):
             subprocess.run(['podman', 'rmi', '-f', tag], stdout=subprocess.DEVNULL, check=False)
         shutil.rmtree(folder, ignore_errors=True)

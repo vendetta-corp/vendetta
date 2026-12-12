@@ -207,9 +207,13 @@ def main():
         attempt = [0]
 
         def fleet_row():
+            # The page draws the worker's copy of the coordinator's installs, which the link
+            # brings after the coordinator's own file: a row naming only a is one not yet told b.
             attempt[0] += 1
-            return opened(f'open-{attempt[0]}').get(row)
-        shown = waiting.wait(fleet_row, lambda: f'No fleet row on the coordinator\'s page: {log("a")}', 30)
+            shown = opened(f'open-{attempt[0]}').get(row)
+            return shown if shown and all(f'{name}: ' in shown.get('detail', '') for name in ('a', 'b')) else None
+        shown = waiting.wait(fleet_row, lambda: f'No fleet row naming a and b on the coordinator\'s page: '
+                             f'{opened("last").get(row)} {log("a")}', 30)
         install = shown['actions'][0]
         assert shown['status'] == 'Confirm it in the app paired with your coordinator.', shown
         # On a worker's own app the row is there too; its Install says where to confirm.
