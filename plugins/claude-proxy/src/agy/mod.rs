@@ -62,7 +62,13 @@ pub fn route(method: &str, target: &str, upgrade: bool) -> Route {
     }
 }
 
-pub const LOGIN_UNAVAILABLE: &str = "Vendetta: the owner's Antigravity login is unavailable; run `agy` and sign in on the admin's account";
+/// Why an agent gets no Antigravity login here: none on `host`, where agy
+/// signs in, or the agent starts on its own worker's login.
+pub fn login_unavailable(host: &str) -> String {
+    format!(
+        "Vendetta: the owner's Antigravity login is unavailable on {host}, which serves it; run `agy` and sign in there, or start the agent on its own worker's Google login"
+    )
+}
 
 /// The Antigravity login, Cloud Code, and Google's user info, for
 /// `login_proxy::serve`.
@@ -96,8 +102,8 @@ impl Service for Agy {
         self.login.for_request()
     }
 
-    fn unavailable(&self) -> &'static str {
-        LOGIN_UNAVAILABLE
+    fn unavailable(&self) -> String {
+        login_unavailable(&vendetta_protocol::programs::host_name())
     }
 
     fn local(&self, _: &login::Token) -> String {

@@ -551,15 +551,12 @@ fn place(
 const MAX_AGENT_NAME: usize = 80;
 
 /// Launch arguments that give a new conversation its display name up front,
-/// from a harness that takes one at launch.
+/// from a harness that takes one at launch; one that takes none is named in
+/// the names store once it starts (`create_agent`).
 fn name_arguments(provider: &str, name: Option<&str>) -> Result<Vec<String>> {
     let Some(name) = name else {
         return Ok(Vec::new());
     };
-    ensure!(
-        vendetta_agents::agents::harness::capabilities(provider).names_at_launch,
-        "{provider} takes no name at launch"
-    );
     ensure!(
         !name.trim().is_empty()
             && name.trim() == name
@@ -567,6 +564,9 @@ fn name_arguments(provider: &str, name: Option<&str>) -> Result<Vec<String>> {
             && !name.chars().any(char::is_control),
         "name must be 1 to {MAX_AGENT_NAME} characters on one line"
     );
+    if !vendetta_agents::agents::harness::capabilities(provider).names_at_launch {
+        return Ok(Vec::new());
+    }
     vendetta_agents::agents::harnesses::name_arguments(provider, name)
 }
 
@@ -2040,9 +2040,18 @@ impl Control {
                         conversation = Some(key.to_owned());
                     }
                     let id = agent["id"].as_str().unwrap_or_default().to_owned();
+                    // A harness that names its conversation only with its
+                    // first prompt (agy) takes that prompt before it is named.
                     let named = agent["session_id"]
                         .as_str()
-                        .is_some_and(|session| !session.is_empty());
+                        .is_some_and(|session| !session.is_empty())
+                        || agent["provider"]
+                            .as_str()
+                            .and_then(vendetta_base::harnesses::id_of)
+                            .is_some_and(|provider| {
+                                vendetta_agents::agents::harness::capabilities(provider)
+                                    .idle_until_recorded
+                            });
                     let status = (named && !id.is_empty())
                         .then(|| {
                             self.call(

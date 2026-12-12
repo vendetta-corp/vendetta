@@ -45,7 +45,8 @@ pub trait Service {
     /// A token for one request; `None` with no usable login.
     fn token(&self) -> Option<Self::Token>;
     /// What a client gets with no usable login.
-    fn unavailable(&self) -> &'static str;
+    /// Why a request gets no login: none here, naming this host.
+    fn unavailable(&self) -> String;
     /// The body of a [`Plan::Local`] answer.
     fn local(&self, token: &Self::Token) -> String;
     /// The headers the login adds after [`rewrite`]'s: its authorization.
@@ -206,7 +207,12 @@ pub fn serve<S: Service>(
         }
         let Some(token) = service.token() else {
             discard(request_framing, &mut reader)?;
-            respond(reader.get_mut(), 401, "Unauthorized", service.unavailable())?;
+            respond(
+                reader.get_mut(),
+                401,
+                "Unauthorized",
+                &service.unavailable(),
+            )?;
             log(401, 0);
             continue;
         };

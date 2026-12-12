@@ -202,6 +202,16 @@ pub trait Plugin: Send + Sync {
         format!("--model={model}")
     }
 
+    /// The flags that start a launch on `model` and `effort`: each one's own
+    /// by default; a harness whose model ids name their effort folds them.
+    fn choice_arguments(&self, model: Option<&str>, effort: Option<&str>) -> Vec<String> {
+        model
+            .map(|model| self.model_argument(model))
+            .into_iter()
+            .chain(effort.and_then(|effort| self.effort_argument(effort)))
+            .collect()
+    }
+
     /// The command that moves a running agent to `model`.
     fn model_command(&self, model: &str) -> String {
         format!("/model {model}")

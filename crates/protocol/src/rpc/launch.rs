@@ -269,6 +269,10 @@ pub struct Managed {
     /// Why its named role was not saved, when it was not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role_error: Option<String>,
+    /// Why the name it was given was not saved, for a harness that takes
+    /// none at launch, when it was not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_error: Option<String>,
     /// Started in a project sandbox: `target` and `pane` are the host's
     /// attach pane, and this the sandbox's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]

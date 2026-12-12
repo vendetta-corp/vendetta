@@ -504,6 +504,23 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     if let (Some((_, digest)), Ok(key)) = (&carried, &started) {
         vendetta_projects::workflows::launch::carried(key, digest);
     }
+    // A name its harness takes no flag for, in the names store, as a rename
+    // gives it: on its process until its provider names the conversation.
+    let name_error = match (args.name.as_deref(), &started) {
+        (Some(name), Ok(key))
+            if !vendetta_agents::agents::harness::capabilities(provider).names_at_launch =>
+        {
+            vendetta_agents::agents::names::set(key, name)
+                .err()
+                .map(|error| format!("{error:#}"))
+        }
+        (Some(_), Err(_))
+            if !vendetta_agents::agents::harness::capabilities(provider).names_at_launch =>
+        {
+            Some("The agent's process is unknown, so its name was not saved".into())
+        }
+        _ => None,
+    };
     // Its named role, before its first message reads it.
     let role_error = match (&role, &started) {
         (Some((name, _)), Ok(key)) => vendetta_projects::workflows::assigned::set(key, name)
@@ -639,6 +656,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         team: joined.as_ref().map(Result::is_ok),
         team_error: joined.and_then(Result::err),
         role_error,
+        name_error,
         sandbox: None,
         shared: None,
     };

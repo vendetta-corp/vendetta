@@ -6,7 +6,8 @@ Rules for `plugins/harness-agy`: the Antigravity CLI (`agy`).
 
 - `src/lib.rs`: agy as a harness: its declaration (launched, transcripts, quota, titles, live
   model and effort, workflows through its hooks), how its processes are told apart (`agy`, its
-  subcommands excluded), resume (`--conversation ID`), `--model`/`--effort`, the unattended
+  subcommands excluded), resume (`--conversation ID`), `--model`/`--effort` (an id naming its effort, `gemini-4-neon-medium`, takes
+  no `--effort`: the effort picks the listed id at it), the unattended
   `--dangerously-skip-permissions`, and its transcript records
   (`~/.gemini/antigravity-cli/brain/ID/.system_generated/logs/transcript_full.jsonl`: `USER_INPUT`,
   `PLANNER_RESPONSE`, `SYSTEM_MESSAGE`). `src/main.rs` runs `hook` itself, else `run`.
@@ -46,7 +47,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   `SYSTEM_MESSAGE` that the reader skips the final for.
 - agy runs `SessionStart` with its first prompt, not at its start, and writes its transcript
   then too: it declares `idle_until_recorded` (a process with no record reads idle, "Ready for
-  a prompt") and `defers_baseline`.
+  a prompt", and takes a create's first prompt) and `defers_baseline`.
 - Questions (`ask_question`) and permission prompts are answered from the apps off the screen
   (`blocker`), the owner alone, by the option's digit: `question_pending` stays false so the
   worker reads the dialog. agy has no event for its permission prompt, so it declares

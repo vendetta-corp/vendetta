@@ -87,8 +87,13 @@ pub fn whoami(token: &login::Token) -> String {
     .to_string()
 }
 
-pub const LOGIN_UNAVAILABLE: &str =
-    "Vendetta: the owner's Codex login is unavailable; run `codex login` on the admin's account";
+/// Why an agent gets no Codex login here: none on `host`, where Codex logs
+/// in, or the agent starts on its own worker's login.
+pub fn login_unavailable(host: &str) -> String {
+    format!(
+        "Vendetta: the owner's Codex login is unavailable on {host}, which serves it; run `codex login` there, or start the agent on its own worker's ChatGPT login"
+    )
+}
 
 /// The Codex login and ChatGPT, for `login_proxy::serve`.
 pub struct Codex {
@@ -118,8 +123,8 @@ impl Service for Codex {
         self.login.for_request()
     }
 
-    fn unavailable(&self) -> &'static str {
-        LOGIN_UNAVAILABLE
+    fn unavailable(&self) -> String {
+        login_unavailable(&vendetta_protocol::programs::host_name())
     }
 
     fn local(&self, token: &login::Token) -> String {

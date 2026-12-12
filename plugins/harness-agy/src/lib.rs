@@ -252,6 +252,18 @@ impl Plugin for Agy {
         Some(format!("--effort={effort}"))
     }
 
+    /// A model whose id names its effort (`gemini-4-neon-medium`) takes no
+    /// `--effort`, which agy ignores for it: the effort picks the id of that
+    /// model at that effort when `agy models` lists one.
+    fn choice_arguments(&self, model: Option<&str>, effort: Option<&str>) -> Vec<String> {
+        let listed = |id: &str| {
+            MODELS
+                .get()
+                .is_some_and(|(text, _)| models(&text).iter().any(|model| model.id == id))
+        };
+        choice_arguments(model, effort, listed)
+    }
+
     fn prepare(&self, cwd: &Path) -> Result<()> {
         install::trust(cwd)
     }
@@ -439,6 +451,45 @@ pub fn request(content: &str) -> String {
         .map_or(content, |(request, _)| request)
         .trim_matches('\n')
         .to_owned()
+}
+
+/// The efforts agy's model ids end in.
+const ID_EFFORTS: &[&str] = &["none", "low", "medium", "high", "xhigh", "max"];
+
+/// `model` without the effort its id ends in, for one that names it.
+fn without_effort(model: &str) -> Option<&str> {
+    model
+        .rsplit_once('-')
+        .filter(|(base, effort)| !base.is_empty() && ID_EFFORTS.contains(effort))
+        .map(|(base, _)| base)
+}
+
+/// `--model` and `--effort` for a launch, the effort folded into a model id
+/// that names one: the id at that effort where `listed` has it, else the
+/// model as asked.
+pub fn choice_arguments(
+    model: Option<&str>,
+    effort: Option<&str>,
+    listed: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let Some(model) = model else {
+        return effort
+            .map(|effort| format!("--effort={effort}"))
+            .into_iter()
+            .collect();
+    };
+    match without_effort(model) {
+        Some(base) => {
+            let chosen = effort
+                .map(|effort| format!("{base}-{effort}"))
+                .filter(|id| listed(id))
+                .unwrap_or_else(|| model.to_owned());
+            vec![format!("--model={chosen}")]
+        }
+        None => std::iter::once(format!("--model={model}"))
+            .chain(effort.map(|effort| format!("--effort={effort}")))
+            .collect(),
+    }
 }
 
 /// `agy models`' lines: each model's id and name, tab apart.
