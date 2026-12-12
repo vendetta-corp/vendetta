@@ -1044,3 +1044,21 @@ fn an_asked_reload_reaches_the_watching_loop_and_returns_its_answer() {
     }
     assert_eq!(asking.join().unwrap().unwrap().summary, "Config unchanged");
 }
+
+#[test]
+fn a_hook_record_without_a_title_is_named_as_the_agent_is_listed() {
+    // agy's hook records carry no title: a turn's end named the member
+    // "Untitled" though it was named at its create.
+    vendetta_layers_testing::serve();
+    let mut transitions = Transitions::default();
+    transitions.observe(&listing(&[("a", "running", false, "")]), Instant::now());
+    let listed = transitions.listed.get("a");
+    assert_eq!(shown_title("", "conversation-a", listed), "Refactor");
+    assert_eq!(shown_title("Hooked", "conversation-a", None), "Hooked");
+    // The owner's name over both.
+    vendetta_agents::agents::names::set("conversation-a", "Implement #506").unwrap();
+    assert_eq!(
+        shown_title("Hooked", "conversation-a", listed),
+        "Implement #506"
+    );
+}

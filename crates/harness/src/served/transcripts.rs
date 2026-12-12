@@ -368,8 +368,7 @@ fn scan_history(
         if provider.validate_record(Some(&value), session_id).is_err() {
             continue;
         }
-        let ts_ms = value["timestamp"]
-            .as_str()
+        let ts_ms = stamp(&value)
             .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
             .map_or(0, |stamp| stamp.timestamp_millis());
         let key = hash_bytes(&line);
