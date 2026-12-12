@@ -450,29 +450,43 @@ fn named_elsewhere(args: &Value) -> Vec<String> {
 }
 
 /// `list_history` of conversations named by key: this worker's own, then
-/// each other worker's asked of that worker by its key, which finds one of
-/// any age while its transcript is kept, where the fleet's listings hold only
-/// each worker's newest journals of the week. A worker that cannot be asked
-/// fails the call: its conversation is unknown, never gone.
+/// each other worker's asked of that worker by its keys, in one call per
+/// worker, which finds one of any age while its transcript is kept, where the
+/// fleet's listings hold only each worker's newest journals of the week. A
+/// worker that cannot be asked fails the call: its conversation is unknown,
+/// never gone.
 fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut listing = control.call_inner("list_history", args.clone())?;
     let names: std::collections::HashMap<String, String> = enrolled().into_iter().collect();
-    let mut added = Vec::new();
+    let mut by_worker: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     for key in named_elsewhere(args) {
         let (id, _) = worker_identity(&key).context("Not a worker's key")?;
-        let id = id.to_owned();
-        let answer = ask(
-            link,
-            "fleet_call",
-            json!({"key": key, "history": true, "method": "list_history",
-                   "params": {"conversation_key": key}}),
-            LISTING_TIME,
-        )
-        .with_context(|| format!("worker_unreachable: asking its worker for {key}"))?;
+        by_worker.entry(id.to_owned()).or_default().push(key);
+    }
+    let mut added = Vec::new();
+    for (id, keys) in by_worker {
         let name = names.get(&id).cloned().unwrap_or_default();
-        for entry in answer["entries"].as_array().cloned().unwrap_or_default() {
-            if entry["conversation_key"] == key.as_str() {
-                added.push(adopt(control, &id, &name, entry, true));
+        for keys in keys.chunks(256) {
+            // Sent as that worker's own keys; the first routes the call.
+            let inner: Vec<&str> = keys
+                .iter()
+                .filter_map(|key| worker_identity(key).map(|(_, inner)| inner))
+                .collect();
+            let answer = ask(
+                link,
+                "fleet_call",
+                json!({"key": keys[0], "history": true, "method": "list_history",
+                       "params": {"conversation_keys": inner}}),
+                LISTING_TIME,
+            )
+            .with_context(|| format!("worker_unreachable: asking worker {id} for its history"))?;
+            for entry in answer["entries"].as_array().cloned().unwrap_or_default() {
+                if keys
+                    .iter()
+                    .any(|key| entry["conversation_key"] == key.as_str())
+                {
+                    added.push(adopt(control, &id, &name, entry, true));
+                }
             }
         }
     }
