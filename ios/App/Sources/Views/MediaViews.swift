@@ -23,7 +23,8 @@ struct BlobLoader<Content: View>: View {
         // Drawn as a picture, as on the board, no task runs first: what the cache has, at once.
         let cached = staticMessages && url == nil ? model.blobs.url(blob.id) : nil
         content(url ?? cached, finished || cached != nil)
-            .task(id: "\(blob.id) \(model.isOnline)") {
+            // Given up, it fetches again when the model offers it: a picture refused while a worker restarted shows without a reload.
+            .task(id: "\(blob.id) \(model.isOnline) \(model.fetchRounds[blob.id] ?? 0)") {
                 if let cached = model.blobs.url(blob.id) {
                     if let thumbnail { _ = await Thumbnails.load(cached, pixels: thumbnail) }
                     url = cached
@@ -43,6 +44,7 @@ struct BlobLoader<Content: View>: View {
                     }
                 }
                 finished = true
+                model.gaveUpFetch(blob.id)
             }
     }
 }

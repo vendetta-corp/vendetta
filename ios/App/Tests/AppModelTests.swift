@@ -174,6 +174,36 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.state.topics["t-master"]?.currentTool)
     }
 
+    /// A drawn picture whose fetch was refused, as while its worker restarted,
+    /// is offered again once the chats change, so its row shows it without a reload.
+    func testARefusedPictureIsOfferedAgainWhenTheChatsChange() async throws {
+        MockSocket.drawsPictures = true
+        MockSocket.picturesWithheld = true
+        AppModel.fetchAgain = 0
+        defer {
+            MockSocket.drawsPictures = false
+            MockSocket.picturesWithheld = false
+            AppModel.fetchAgain = 10
+        }
+        let model = model()
+        model.start()
+        let online = await wait { model.isOnline && model.synced }
+        XCTAssertTrue(online)
+        guard case .generated(let id) = model.state.topics["t-running"]?.picture else { return XCTFail("no drawn picture") }
+        let refused = await model.blobURL(id)
+        XCTAssertNil(refused)
+        model.gaveUpFetch(id)
+        XCTAssertNil(model.fetchRounds[id])
+        MockSocket.picturesWithheld = false
+        // Another chat changes: the picture is offered again, and its fetch now succeeds.
+        let removed = await model.setPicture(topic: "t-coach")
+        XCTAssertTrue(removed)
+        let offered = await wait { model.fetchRounds[id] == 1 }
+        XCTAssertTrue(offered)
+        let url = await model.blobURL(id)
+        XCTAssertNotNil(url)
+    }
+
     /// Pictures Vendetta drew show in rows and are fetched as PNGs; a manager
     /// keeps its team glyph over one, the owner's picture wins over both, and
     /// removing the owner's brings the drawn one back.

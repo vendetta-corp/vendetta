@@ -21,7 +21,7 @@ vi.mock("../model/store", () => ({
     blobs: { url: (id: string) => fake.urls.get(id) },
     blobUrl: async (id: string) => fake.urls.get(id),
   },
-  useApp: <T,>(select: (s: { harnesses: Wire.Harness[] }) => T): T => select({ harnesses: fake.harnesses }),
+  useApp: <T,>(select: (s: { harnesses: Wire.Harness[]; fetchRounds: Map<string, number> }) => T): T => select({ harnesses: fake.harnesses, fetchRounds: new Map() }),
 }));
 
 const { ProviderIcon, providerName } = await import("./common");
