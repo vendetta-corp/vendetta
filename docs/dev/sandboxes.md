@@ -51,9 +51,10 @@ Read with people.md, which points here. File notes for sandboxes (`people::sandb
   inside from a bundle, the folders a sandbox on this host mounts read-only are copied in as root
   whenever their fingerprint changes (the link supervisor checks), and branches move as
   bundles. Sockets never: the link carries them. `layers.rs` empties, in the save's tar
-  stream, each layer file the host's `images` already hold (the archive's `manifest.json`
-  and config say which file is which layer), so an SSH host gets only what it lacks; one that
-  refuses that stream gets the whole image.
+  stream as it passes, each layer file the host's `images` already hold (both runtimes name an
+  uncompressed layer's file by its digest: `HEX.tar`, `blobs/sha256/HEX`; one named otherwise
+  crosses whole), so an SSH host gets only what it lacks from one save; one that refuses that
+  stream gets the whole image.
 - `people::sandboxes::attached`: sandboxes of a host running its own Vendetta
   (`vendetta = true`; Forgejo #42): `sandbox attach` records one (`origin: attached`, its
   clone as the host names it), `detach` forgets it, and `sandbox attached …` is the host's

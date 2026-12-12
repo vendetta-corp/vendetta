@@ -96,6 +96,16 @@ impl Wake {
         true
     }
 
+    /// A handle another thread wakes this loop's sleep with, for a change it
+    /// makes in memory, which no file tells.
+    pub fn nudge(&mut self) -> Nudge {
+        #[cfg(target_os = "linux")]
+        if let Some(inner) = self.inner.as_mut() {
+            return Nudge { fd: inner.nudge() };
+        }
+        Nudge::default()
+    }
+
     /// Sleeps until `deadline`, or until a watched directory changes, but
     /// never past `deadline` nor before `earliest`: changes until then are
     /// one wake, so a burst of writes is one pass of the loop.
@@ -116,6 +126,26 @@ impl Wake {
         let _ = earliest;
         sleep_until(deadline);
         false
+    }
+}
+
+/// Wakes a [`Wake`]'s sleep at once, from any thread; one that is not
+/// sleeping wakes from its next. Without inotify, the loop keeps its tick.
+#[derive(Clone, Default)]
+pub struct Nudge {
+    #[cfg(target_os = "linux")]
+    fd: Option<std::sync::Arc<std::os::fd::OwnedFd>>,
+}
+
+impl Nudge {
+    pub fn wake(&self) {
+        #[cfg(target_os = "linux")]
+        if let Some(fd) = &self.fd {
+            use std::os::fd::AsRawFd;
+            let one = 1u64.to_ne_bytes();
+            // A full counter already wakes it.
+            let _ = unsafe { libc::write(fd.as_raw_fd(), one.as_ptr().cast(), one.len()) };
+        }
     }
 }
 
@@ -187,6 +217,7 @@ mod linux {
             unix::ffi::OsStrExt,
         },
         path::PathBuf,
+        sync::Arc,
         time::Instant,
     };
 
@@ -207,6 +238,8 @@ mod linux {
         /// The folder of records, whose `.json` files alone count.
         pub(super) records: Option<PathBuf>,
         pub(super) written: super::Written,
+        /// The eventfd a [`super::Nudge`] writes, once one was asked for.
+        nudged: Option<Arc<OwnedFd>>,
     }
 
     impl Inotify {
@@ -218,7 +251,29 @@ mod linux {
                 only: None,
                 records: None,
                 written: super::Written::default(),
+                nudged: None,
             })
+        }
+
+        pub(super) fn nudge(&mut self) -> Option<Arc<OwnedFd>> {
+            if self.nudged.is_none() {
+                let fd = unsafe { libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC) };
+                if fd >= 0 {
+                    self.nudged = Some(Arc::new(unsafe { OwnedFd::from_raw_fd(fd) }));
+                }
+            }
+            self.nudged.clone()
+        }
+
+        /// Whether a nudge came since last asked; reading clears it.
+        fn take_nudge(&mut self) -> bool {
+            let Some(fd) = &self.nudged else {
+                return false;
+            };
+            let mut count = [0u8; 8];
+            let read =
+                unsafe { libc::read(fd.as_raw_fd(), count.as_mut_ptr().cast(), count.len()) };
+            read == count.len() as isize
         }
 
         pub(super) fn only(mut self, name: &str) -> Self {
@@ -254,13 +309,23 @@ mod linux {
             loop {
                 let left = deadline.saturating_duration_since(Instant::now());
                 let timeout = left.as_millis().saturating_add(1).min(i32::MAX as u128) as i32;
-                let mut poll = libc::pollfd {
-                    fd: self.fd.as_raw_fd(),
+                let pollfd = |fd: i32| libc::pollfd {
+                    fd,
                     events: libc::POLLIN,
                     revents: 0,
                 };
-                let ready =
-                    unsafe { libc::poll(&mut poll, 1, if left.is_zero() { 0 } else { timeout }) };
+                // The nudge's slot polls nothing (-1) while none was asked for.
+                let mut polls = [
+                    pollfd(self.fd.as_raw_fd()),
+                    pollfd(self.nudged.as_ref().map_or(-1, |fd| fd.as_raw_fd())),
+                ];
+                let ready = unsafe {
+                    libc::poll(
+                        polls.as_mut_ptr(),
+                        polls.len() as libc::nfds_t,
+                        if left.is_zero() { 0 } else { timeout },
+                    )
+                };
                 if ready > 0 {
                     return true;
                 }
@@ -276,10 +341,10 @@ mod linux {
 
         /// Reads every pending event, forgetting watches the kernel removed
         /// (their directory went), so the next [`Self::watch`] adds them again.
-        /// Whether any event read counts: any at all, or one for the `only` name.
+        /// Whether any event read counts: a nudge, any event at all, or one for the `only` name.
         pub(super) fn drain(&mut self) -> bool {
             let mut buffer = [0u8; 16 * 1024];
-            let mut counted = false;
+            let mut counted = self.take_nudge();
             loop {
                 let read = unsafe {
                     libc::read(
@@ -366,6 +431,26 @@ mod tests {
         // Nothing else changed: the next sleep lasts to its deadline.
         let quiet = Instant::now();
         wake.sleep(quiet, quiet + Duration::from_millis(100));
+        assert!(quiet.elapsed() >= Duration::from_millis(100));
+    }
+
+    #[test]
+    fn a_nudge_wakes_the_sleep_at_once_and_only_once() {
+        let mut wake = Wake::named("stop.json");
+        let nudge = wake.nudge();
+        // From another thread, before the loop sleeps: its next sleep wakes.
+        vendetta_instance::spawn(move || {
+            nudge.wake();
+            nudge.wake();
+        })
+        .join()
+        .unwrap();
+        let started = Instant::now();
+        assert!(wake.sleep(started, started + Duration::from_secs(20)));
+        assert!(started.elapsed() < Duration::from_secs(10));
+        // Both taken at once: the next sleep lasts to its deadline.
+        let quiet = Instant::now();
+        assert!(!wake.sleep(quiet, quiet + Duration::from_millis(100)));
         assert!(quiet.elapsed() >= Duration::from_millis(100));
     }
 

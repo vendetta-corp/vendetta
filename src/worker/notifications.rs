@@ -417,7 +417,11 @@ pub(crate) fn run(
         current.config.coordinator.is_some(),
     );
     vendetta_base::placement::configure(&current.config);
-    let triggers = crate::worker::config_reload::start(watched.clone())?;
+    // The loop's sleep: `vendetta notify stop` (stop.json) wakes it, as do a
+    // config trigger and a plugin's health, which it acts on at once.
+    let mut stopping = vendetta_base::file_wake::Wake::named("stop.json");
+    let nudge = stopping.nudge();
+    let triggers = crate::worker::config_reload::start(watched.clone(), nudge.clone())?;
     let config = current.config.clone();
     // Detached startup already holds this gate in its parent. Foreground startup
     // takes it itself, so start/stop cannot observe stale state during initialization.
@@ -444,7 +448,8 @@ pub(crate) fn run(
         plugins: BTreeMap::new(),
     };
     paths.save("status.json", &state)?;
-    let supervision = crate::plugins::supervision();
+    let supervision = crate::plugins::supervision()
+        .with_health_changed(std::sync::Arc::new(move || nudge.wake()));
     let plugins_enabled = vendetta_plugins::enabled_plugins(&config.plugins)
         .next()
         .is_some();
@@ -572,7 +577,6 @@ pub(crate) fn run(
     let mut history_changes = vendetta_base::file_wake::Changes::default();
     vendetta_agents::agents::harness_link::forbid_calls_on_this_thread();
     // `vendetta notify stop` is answered at once, not at the loop's next tick.
-    let mut stopping = vendetta_base::file_wake::Wake::named("stop.json");
     let state_dir = std::collections::HashSet::from([paths.dir.clone()]);
     stopping.watch(&state_dir);
     let heartbeat =
@@ -601,6 +605,11 @@ pub(crate) fn run(
                 Ok(outcome) => {
                     if asked.is_some() || !outcome.sections.is_empty() {
                         eprintln!("{}", outcome.summary());
+                    }
+                    // Plugins it now turns on and this worker lacks are read now,
+                    // not at the install pass's next tick.
+                    if outcome.sections.contains("plugins") {
+                        crate::plugins::install::auto::reconcile_soon();
                     }
                     reported = None;
                     if restart.is_none() {

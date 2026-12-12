@@ -66,6 +66,7 @@ fn apply((name, entries, placement): &Told) -> bool {
     match put(&config, &text) {
         Ok(true) => {
             eprintln!("Coordinator: shared settings updated");
+            crate::worker::config_reload::written();
             true
         }
         Ok(false) => true,

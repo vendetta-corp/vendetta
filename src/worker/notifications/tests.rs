@@ -1025,7 +1025,7 @@ fn an_asked_reload_reaches_the_watching_loop_and_returns_its_answer() {
     let directory = vendetta_layers_testing::tempdir().unwrap();
     let path = directory.path().join("config.toml");
     fs::write(&path, "").unwrap();
-    let triggers = crate::worker::config_reload::start(path).unwrap();
+    let triggers = crate::worker::config_reload::start(path, Default::default()).unwrap();
     let asking = thread::spawn(crate::worker::config_reload::ask);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {

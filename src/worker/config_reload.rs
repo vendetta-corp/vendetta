@@ -302,38 +302,66 @@ pub(super) enum Trigger {
 }
 
 vendetta_instance::instance_local! {
-    static ASKS: Mutex<Option<Sender<Trigger>>> = Mutex::new(None);
+    static ASKS: Mutex<Option<Asks>> = Mutex::new(None);
 }
 
-/// Watches `path` and takes `config_reload` requests; the loop receives both.
-pub(super) fn start(path: PathBuf) -> Result<Receiver<Trigger>> {
+/// Where triggers go, and what wakes the loop for them.
+#[derive(Clone)]
+struct Asks {
+    sender: Sender<Trigger>,
+    nudge: vendetta_base::file_wake::Nudge,
+}
+
+impl Asks {
+    fn send(&self, trigger: Trigger) -> bool {
+        let sent = self.sender.send(trigger).is_ok();
+        self.nudge.wake();
+        sent
+    }
+}
+
+/// Watches `path` and takes `config_reload` requests; the loop receives both,
+/// woken by `nudge` for each.
+pub(super) fn start(
+    path: PathBuf,
+    nudge: vendetta_base::file_wake::Nudge,
+) -> Result<Receiver<Trigger>> {
     let (sender, receiver) = mpsc::channel();
-    *ASKS.lock().unwrap() = Some(sender.clone());
+    let asks = Asks { sender, nudge };
+    *ASKS.lock().unwrap() = Some(asks.clone());
     vendetta_instance::Builder::new()
         .name("config-watch".into())
-        .spawn(move || watch(&path, &sender))?;
+        .spawn(move || watch(&path, &asks))?;
     Ok(receiver)
 }
 
 /// Has the worker's loop start the plugins the config runs whose binaries
 /// arrived since it last looked; nothing waits for it.
 pub(crate) fn rescan() {
-    if let Some(sender) = ASKS.lock().unwrap().clone() {
-        let _ = sender.send(Trigger::Rescan);
+    if let Some(asks) = ASKS.lock().unwrap().clone() {
+        asks.send(Trigger::Rescan);
+    }
+}
+
+/// The worker itself wrote the config (a plugin installed, the coordinator's
+/// shared layer): its loop reads it now, with no burst to wait out. The
+/// watcher's own pass after it finds nothing new.
+pub(crate) fn written() {
+    if let Some(asks) = ASKS.lock().unwrap().clone() {
+        asks.send(Trigger::Changed);
     }
 }
 
 /// `config_reload`: has the worker's loop read and apply the file now.
 pub(crate) fn ask() -> Result<vendetta_protocol::rpc::plugins::ConfigReloaded> {
-    let sender = ASKS
+    let asks = ASKS
         .lock()
         .unwrap()
         .clone()
         .context("This worker does not reload its config")?;
     let (reply, answer) = mpsc::sync_channel(1);
-    sender
-        .send(Trigger::Asked(reply))
-        .ok()
+    asks.send(Trigger::Asked(reply))
+        .then_some(())
         .context("The worker's loop has ended")?;
     answer
         .recv_timeout(ASKED_WAIT)
@@ -341,7 +369,7 @@ pub(crate) fn ask() -> Result<vendetta_protocol::rpc::plugins::ConfigReloaded> {
         .map_err(|error| anyhow::anyhow!(error))
 }
 
-fn watch(path: &Path, sender: &Sender<Trigger>) {
+fn watch(path: &Path, asks: &Asks) {
     let directory = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -368,7 +396,7 @@ fn watch(path: &Path, sender: &Sender<Trigger>) {
         let now = read();
         if now != last {
             last = now;
-            if sender.send(Trigger::Changed).is_err() {
+            if !asks.send(Trigger::Changed) {
                 return;
             }
         }
@@ -463,7 +491,11 @@ mod tests {
         std::fs::write(&path, "tui.view = 'all'\n").unwrap();
         let (sender, receiver) = mpsc::channel();
         let watched = path.clone();
-        vendetta_instance::spawn(move || watch(&watched, &sender));
+        let asks = Asks {
+            sender,
+            nudge: Default::default(),
+        };
+        vendetta_instance::spawn(move || watch(&watched, &asks));
         // An editor's atomic save: a temporary file renamed over it.
         let save = |text: &str| {
             let temporary = directory.path().join(".config.toml.tmp");

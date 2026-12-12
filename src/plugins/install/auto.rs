@@ -483,10 +483,14 @@ fn start_install(want: Want, prepared: Prepared) {
                     }
                 };
                 match done {
-                    Ok(()) => TRACKED
-                        .lock()
-                        .unwrap()
-                        .retain(|tracked| tracked.want != want),
+                    Ok(()) => {
+                        TRACKED
+                            .lock()
+                            .unwrap()
+                            .retain(|tracked| tracked.want != want);
+                        // Its table written: the worker starts it now.
+                        crate::worker::config_reload::written();
+                    }
                     Err(error) => set(&want, Phase::Failed(format!("{error:#}")), None),
                 }
                 reconcile();
@@ -544,6 +548,12 @@ pub fn told(installs: FleetInstalls) {
         }
     }
     *FLEET.lock().unwrap() = Some(Some(installs));
+    reconcile_soon();
+}
+
+/// [`reconcile`], in a thread of its own: for a caller that must not wait on
+/// the config's reading.
+pub fn reconcile_soon() {
     let _ = vendetta_instance::Builder::new()
         .name("plugin-installs".into())
         .spawn(reconcile);
