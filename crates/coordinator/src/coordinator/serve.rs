@@ -60,6 +60,8 @@ pub struct Coordinator {
     pub schedules: super::schedules::Schedules,
     /// The proxies `coordinator.toml` runs, told each worker at its welcome.
     pub proxies: super::Proxies,
+    /// The worker whose own Antigravity login serves the fleet, by name.
+    pub agy_worker: Option<String>,
     /// Each worker's targets of them, as it last answered (`proxies.rs`).
     pub proxy_targets: super::proxies::Targets,
     /// Its own app's address, which a worker asks for (`coordinator_app`).
@@ -192,6 +194,7 @@ pub fn serve() -> Result<()> {
         )?),
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
         proxies: super::proxies::offered(&config.plugins),
+        agy_worker: super::proxies::agy_worker(&config.plugins),
         proxy_targets: Default::default(),
         app_url: super::app_url(&config.plugins),
         settings: super::settings::SharedSettings::new(
@@ -1013,7 +1016,10 @@ fn session_loop(
             worker_id: id.to_owned(),
             build: coordinator.registry.build().clone(),
             master: master_told.clone(),
-            proxies: coordinator.proxies.clone(),
+            proxies: super::Proxies {
+                serves_agy: coordinator.agy_worker.as_deref() == Some(name),
+                ..coordinator.proxies.clone()
+            },
         }),
     )?;
     socket
@@ -1101,9 +1107,7 @@ fn session_loop(
                     Some(provider) => {
                         super::tools::pipe(coordinator, id, &link, s, provider, &socket)
                     }
-                    None => {
-                        link.join_pipe(s, super::proxies::socket(coordinator, id, &target, &socket))
-                    }
+                    None => super::proxies::connect(coordinator, id, &link, s, &target, &socket),
                 }
                 Ok(())
             }

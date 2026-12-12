@@ -81,6 +81,22 @@ pub fn offered(name: &str) -> bool {
     }
 }
 
+/// The target this worker's own Claude proxy serves the fleet's
+/// Antigravity login on, while the coordinator names this worker's login
+/// for it (`serves_agy`): the coordinator pipes each agy connection of its
+/// workers' targets here.
+pub const AGY_FLEET: &str = "fleet-agy";
+
+/// Its folder.
+pub fn agy_fleet_dir() -> PathBuf {
+    coordinator_dir().join(AGY_FLEET)
+}
+
+/// Whether this worker's own Antigravity login serves the fleet now.
+pub fn serves_agy() -> bool {
+    joined() && told().is_some_and(|proxies| proxies.claude && proxies.serves_agy)
+}
+
 /// Whether this worker is joined to a coordinator now.
 pub fn joined() -> bool {
     coordinator_dir().join("enrollment.json").is_file()

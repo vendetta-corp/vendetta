@@ -49,6 +49,12 @@ These rules are the owner's (2026-11-29): change them only when asked.
   and `agy` flags are set (`host` alone for now), and Codex and agy reach them through the
   worker's loopback bridge (`people::login_bridge`), which their TCP-only clients
   need; started once the host is listed, its port and keys kept for agents already running.
+- The fleet's Antigravity login may be a worker's own (owner, 2026-12-12): with
+  `[plugins.claude-proxy] agy_worker = "NAME"` in `coordinator.toml`, the coordinator's
+  plugin gets no target's `agy` and never reads a Google login on its host; each worker's
+  `agy.sock` pipe (told as served for every target with `agy`) is piped on to that worker's
+  link (`AGY_FLEET`), whose own Claude proxy serves it on its own login from the
+  `fleet-agy` target, reading and refreshing that login there alone.
 - Agents it starts on its host get Claude's socket mode, or omp's routed base URLs, its
   Antigravity models on `agy.sock` (`plugins/harness-omp/AGENTS.md`), or Codex's placeholder and base URLs to the bridge, or
   agy's Cloud Code URL on it and its key in agy's token file,
