@@ -3,7 +3,9 @@
 //! closes one, and the fourth has had no turn. Recreating the running
 //! sandbox brings back exactly the two that were running with a
 //! conversation, each on its own conversation, never the closed one or the
-//! fourth (`Restore::of`'s tests name it as not restored).
+//! fourth (`Restore::of`'s tests name it as not restored). A running
+//! sandbox that does not answer is restored from the host's copy of its
+//! history.
 
 use super::sandbox::Host;
 use super::wait;
@@ -88,4 +90,37 @@ fn recreate_stop_resumes_exactly_the_conversations_that_were_running() {
             .all(|agent| !before.contains(&&agent["process_key"])),
         "{live:?}"
     );
+}
+
+/// A running sandbox that does not answer is still restored when it is
+/// recreated: its agents are read from the host's copy of its history.
+#[test]
+fn recreate_stop_resumes_a_running_sandbox_that_does_not_answer() {
+    let host = Host::start_with(
+        "host",
+        &["again"],
+        "",
+        &[("VENDETTA_TEST_SANDBOX_NAMED_CALL_MS", "300")],
+    );
+    host.create("again");
+    create_agent(&host);
+    wait("the sandbox agent idle", || {
+        sessions(&host, &["idle"]).len() == 1
+    });
+    let before = host.agents("again")[0].clone();
+    host.boxes
+        .freeze(&format!("{}again", super::sandbox::PREFIX), true);
+
+    host.sandbox(Command::Recreate {
+        name: "again".into(),
+        stop: true,
+        person: None,
+    })
+    .unwrap();
+    wait("its conversation resumed on a new process", || {
+        let live = host.agents("again");
+        live.len() == 1
+            && live[0]["session_id"] == before["session_id"]
+            && live[0]["process_key"] != before["process_key"]
+    });
 }

@@ -30,6 +30,7 @@ mod project_file_idle;
 mod remote_services_people;
 pub(crate) mod sandbox;
 mod sandbox_agents;
+mod sandbox_declared_recreate;
 mod sandbox_host_agents;
 mod sandbox_link;
 mod sandbox_project_file;

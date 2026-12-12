@@ -192,7 +192,9 @@ pub(super) fn keys_in<'a>(args: &'a Value, fields: &[&str]) -> Vec<&'a str> {
 /// The remote's own handle for its agent `key` (a process key) or, with
 /// `history`, its entry (a conversation key), as `call` lists them on the
 /// connection the next call goes on: handles are per connection. Only a
-/// listing is made, so a failure sent nothing the caller asked for.
+/// listing is made, so a failure sent nothing the caller asked for. An entry
+/// is asked for by its key, so one of any age is found, not only those the
+/// newest journals of a whole listing hold.
 pub fn inner_handle(
     mut call: impl FnMut(&str, Value) -> anyhow::Result<Value>,
     key: &str,
@@ -204,7 +206,7 @@ pub fn inner_handle(
             "list_history",
             "entries",
             "conversation_key",
-            json!({"limit": 2000}),
+            json!({"conversation_key": key}),
         )
     } else {
         ("list_agents", "agents", "process_key", json!({}))

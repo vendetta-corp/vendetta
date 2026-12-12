@@ -110,6 +110,11 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             );
             return Ok(Some(listing));
         }
+        // Another worker's conversation is unknown here, never gone.
+        anyhow::ensure!(
+            name != "list_history" || named_elsewhere(args).is_empty(),
+            "worker_unreachable: its worker is reached through the coordinator, and this host is not linked to it"
+        );
         return Ok(None);
     };
     match name {
@@ -124,6 +129,9 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
                 .is_some_and(|key| worker_identity(key).is_none()) =>
         {
             Ok(None)
+        }
+        "list_history" if !named_elsewhere(args).is_empty() => {
+            named_history(control, &link, args).map(Some)
         }
         "list_history" => listing(control, &link, name, args, "entries", true).map(Some),
         "list_sandboxes" => sandboxes(control, &link, args).map(Some),
@@ -422,6 +430,68 @@ fn theirs(entry: &mut Value, id: &str, name: &str) {
     }
     map.remove("picture");
     map.insert("worker".into(), worker);
+}
+
+/// Other workers' conversations `list_history`'s `args` name by key.
+fn named_elsewhere(args: &Value) -> Vec<String> {
+    ["conversation_key", "conversation_keys"]
+        .iter()
+        .flat_map(|field| match &args[*field] {
+            Value::String(key) => vec![key.clone()],
+            Value::Array(keys) => keys
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            _ => Vec::new(),
+        })
+        .filter(|key| worker_identity(key).is_some())
+        .collect()
+}
+
+/// `list_history` of conversations named by key: this worker's own, then
+/// each other worker's asked of that worker by its keys, in one call per
+/// worker, which finds one of any age while its transcript is kept, where the
+/// fleet's listings hold only each worker's newest journals of the week. A
+/// worker that cannot be asked fails the call: its conversation is unknown,
+/// never gone.
+fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
+    let mut listing = control.call_inner("list_history", args.clone())?;
+    let names: std::collections::HashMap<String, String> = enrolled().into_iter().collect();
+    let mut by_worker: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for key in named_elsewhere(args) {
+        let (id, _) = worker_identity(&key).context("Not a worker's key")?;
+        by_worker.entry(id.to_owned()).or_default().push(key);
+    }
+    let mut added = Vec::new();
+    for (id, keys) in by_worker {
+        let name = names.get(&id).cloned().unwrap_or_default();
+        for keys in keys.chunks(256) {
+            // Sent as that worker's own keys; the first routes the call.
+            let inner: Vec<&str> = keys
+                .iter()
+                .filter_map(|key| worker_identity(key).map(|(_, inner)| inner))
+                .collect();
+            let answer = ask(
+                link,
+                "fleet_call",
+                json!({"key": keys[0], "history": true, "method": "list_history",
+                       "params": {"conversation_keys": inner}}),
+                LISTING_TIME,
+            )
+            .with_context(|| format!("worker_unreachable: asking worker {id} for its history"))?;
+            for entry in answer["entries"].as_array().cloned().unwrap_or_default() {
+                if keys
+                    .iter()
+                    .any(|key| entry["conversation_key"] == key.as_str())
+                {
+                    added.push(adopt(control, &id, &name, entry, true));
+                }
+            }
+        }
+    }
+    extend(&mut listing, "entries", added);
+    Ok(listing)
 }
 
 /// Whether `list_history` with `args` lists every conversation: no limit, no
@@ -822,7 +892,10 @@ fn by_id(
             None => return Ok(None),
         },
     };
-    if OWNER_ONLY.contains(&name) {
+    if name == "resume_agent" {
+        // Also the worker's own reconciler, resuming a declared agent it placed there.
+        control.require_owner_or_worker(name)?;
+    } else if OWNER_ONLY.contains(&name) {
         control.require_owner(name)?;
     }
     let mut forwarded = args.clone();

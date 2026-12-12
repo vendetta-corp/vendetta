@@ -111,23 +111,40 @@ fn resumable(agent: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The conversations whose transcript the worker's history names: only those
-/// can be resumed. A live agent's listing names none; its history entry does
-/// once it has taken a turn.
-fn transcribed(client: &vendetta_protocol::Client) -> Result<HashSet<String>> {
-    let history = client.call("list_history", json!({"limit": 2000}))?;
-    Ok(history["entries"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|entry| {
-            !entry["session_file"]
-                .as_str()
-                .unwrap_or_default()
-                .is_empty()
-        })
-        .filter_map(|entry| entry["conversation_key"].as_str().map(str::to_owned))
-        .collect())
+/// Which of `live`'s conversations the worker's history names a transcript
+/// of: only those can be resumed. A live agent's listing names none; its
+/// history entry does once it has taken a turn. Each is asked for by its key,
+/// as a whole listing holds only the newest journals of the week, which an
+/// agent quiet for longer has left. A sandbox that does not answer is read
+/// from the host's copy of its history instead, so recreating it still
+/// restores what that copy names.
+fn transcribed(client: &vendetta_protocol::Client, live: &[Value]) -> Result<HashSet<String>> {
+    let keys: Vec<String> = live.iter().filter_map(resumable).collect();
+    let mut transcribed = HashSet::new();
+    for keys in keys.chunks(256) {
+        let history = match client.call("list_history", json!({"conversation_keys": keys})) {
+            Ok(history) => history,
+            Err(error) => {
+                println!("Reading history by key: {error:#}; using the host's copy");
+                client.call("list_history", json!({"limit": 2000}))?
+            }
+        };
+        transcribed.extend(
+            history["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|entry| {
+                    !entry["session_file"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .is_empty()
+                })
+                .filter_map(|entry| entry["conversation_key"].as_str().map(str::to_owned))
+                .filter(|key| keys.contains(key)),
+        );
+    }
+    Ok(transcribed)
 }
 
 /// What a recreate brings back of a sandbox's running agents.
@@ -160,7 +177,11 @@ impl Restore {
 /// The agents running in `sandbox` now, to restore once it is made again;
 /// none when no worker answers.
 pub(super) fn running_conversations(sandbox: &str) -> Restore {
-    let listed = worker().and_then(|client| Ok((agents(&client, sandbox)?, transcribed(&client)?)));
+    let listed = worker().and_then(|client| {
+        let live = agents(&client, sandbox)?;
+        let transcribed = transcribed(&client, &live)?;
+        Ok((live, transcribed))
+    });
     match listed {
         Ok((live, transcribed)) => Restore::of(&live, &transcribed),
         Err(error) => {
@@ -305,7 +326,7 @@ pub fn run(
                 index += 1;
                 continue;
             }
-            let restore = match transcribed(client) {
+            let restore = match transcribed(client, &live) {
                 Ok(transcribed) => Restore::of(&live, &transcribed),
                 Err(error) => {
                     println!("{}: reading its history: {error:#}", sandbox.name);
