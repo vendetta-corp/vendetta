@@ -74,6 +74,11 @@ pub const DEADLINE: Duration = Duration::from_secs(30);
 /// calls hold. Only the CLI and its jobs stop one.
 const STOP_DEADLINE: Duration = Duration::from_secs(90);
 
+/// How long reading or removing a volume may take: a runtime whose lock
+/// another call holds (an image build committing gigabytes) answers nothing
+/// until it is free. Only the CLI reads and removes volumes.
+const VOLUME_DEADLINE: Duration = STOP_DEADLINE;
+
 /// How long making a container may take: only the CLI makes one, and a
 /// rootless runtime's first container of an image maps all its files first
 /// (about 35 s for the sandbox image on a small host).
@@ -395,9 +400,12 @@ impl Runtime {
 
     /// A volume's instance and sandbox labels, or `None` when there is none.
     pub(crate) fn volume_owner(&self, volume: &str) -> Result<Option<(String, String)>> {
-        let found: Option<VolumeInfo> = self.call(Request::Volume {
-            name: volume.into(),
-        })?;
+        let found: Option<VolumeInfo> = self.driver.call(
+            Request::Volume {
+                name: volume.into(),
+            },
+            VOLUME_DEADLINE,
+        )?;
         Ok(found.map(|info| {
             let label = |name: &str| info.labels.get(name).cloned().unwrap_or_default();
             (label(LABEL_INSTANCE), label(LABEL_SANDBOX))
@@ -409,9 +417,14 @@ impl Runtime {
     }
 
     pub fn volume_remove(&self, volume: &str) -> Result<()> {
-        self.unit(Request::VolumeRemove {
-            name: volume.into(),
-        })
+        self.driver
+            .call::<serde_json::Value>(
+                Request::VolumeRemove {
+                    name: volume.into(),
+                },
+                VOLUME_DEADLINE,
+            )
+            .map(drop)
     }
 
     /// The image's id, or `None` when no image has that reference.
