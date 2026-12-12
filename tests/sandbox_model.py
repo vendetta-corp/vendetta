@@ -12,10 +12,12 @@ Usage: model.py [HOST] [PORT]   (default 127.0.0.1 8765). Logs one line per requ
 import http.server
 import json
 import os
+import re
 import sys
 import time
 
 count = 0
+REMINDER = re.compile(r'<system-reminder>.*?</system-reminder>', re.S)
 
 
 def event(name, data):
@@ -69,12 +71,19 @@ class Model(http.server.BaseHTTPRequestHandler):
             for message in reversed(messages):
                 if message.get('role') == 'assistant':
                     break
+                # Claude's own context comes as `system` messages: its skills list has
+                # `- run: Launch and drive…`, never a command the test gave.
+                if message.get('role') != 'user':
+                    continue
                 content = message['content']
                 parts.insert(0, content if isinstance(content, str) else ' '.join(
                     part.get('text', '') for part in content if isinstance(part, dict)))
-            said = ' '.join(parts)
+            # The owner's words alone: Claude's reminders quote them (`The user named this
+            # session "run: …"`), which a command read from them would break (#508).
+            said = REMINDER.sub(' ', ' '.join(parts))
         except (ValueError, KeyError, TypeError):
             said = ''
+        print('SAID', repr(said[-120:]), flush=True)
         if 'slow' in said:
             time.sleep(3)  # sleep-ok: the stand-in model's slow turn
         if 'ask question' in said and b'AskUserQuestion' in body:
