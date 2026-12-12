@@ -350,6 +350,8 @@ mod tests {
         };
         let error = format!("{error:#}");
         assert!(error.contains("config.toml"), "{error}");
+        // Its line, as the owner's file reads: the third.
+        assert!(error.contains("line 3"), "{error}");
         assert!(!error.contains("shared"), "{error}");
     }
 

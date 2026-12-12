@@ -244,11 +244,17 @@ pub fn layered(path: &std::path::Path, raw: &str) -> Result<(String, Config)> {
     if text == raw {
         return Err(error);
     }
+    // The owner's file broken on its own: its error as that file reads, with
+    // its own line numbers, not the merged text's.
+    let own_error = || match Config::parse(raw, path) {
+        Err(own) => own,
+        Ok(_) => error,
+    };
     let Ok(own) = toml::from_str::<toml::Table>(raw) else {
-        return Err(error);
+        return Err(own_error());
     };
     if loads(&own, &toml::Table::new()).is_err() {
-        return Err(error);
+        return Err(own_error());
     }
     let shared_path = vendetta_protocol::config::shared_path(path);
     let shared = match std::fs::read_to_string(&shared_path) {
