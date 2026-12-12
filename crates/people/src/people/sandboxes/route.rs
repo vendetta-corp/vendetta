@@ -1484,7 +1484,8 @@ fn history_entry(
     Some(entry)
 }
 
-/// How long a running sandbox may take to answer for conversations named by key.
+/// How long a running sandbox may take to answer for conversations named by
+/// key (`VENDETTA_TEST_SANDBOX_NAMED_CALL_MS`).
 const NAMED_CALL: Duration = Duration::from_secs(10);
 
 /// The sandbox's entries of the conversations `keys` names (its own keys):
@@ -1495,11 +1496,16 @@ fn sandbox_named(link: &Link, keys: &[&str]) -> Result<(SandboxState, Vec<Value>
         Some(state @ SandboxState::Running) => {
             let mut entries = Vec::new();
             for keys in keys.chunks(256) {
-                let listed = link.call(
-                    "list_history",
-                    json!({"conversation_keys": keys}),
-                    NAMED_CALL,
-                )?;
+                let listed = link
+                    .call(
+                        "list_history",
+                        json!({"conversation_keys": keys}),
+                        vendetta_protocol::deadline("SANDBOX_NAMED_CALL", NAMED_CALL),
+                    )
+                    // A read: the caller may ask again, so its connection stays.
+                    .map_err(|error| {
+                        anyhow::anyhow!("sandbox_unreachable: {}: {error:#}", link.sandbox.name)
+                    })?;
                 entries.extend(listed["entries"].as_array().cloned().unwrap_or_default());
             }
             Ok((state, entries))

@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 84 slow tests to Deploy, which runs every test.
+# leaves these 85 slow tests to Deploy, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
@@ -69,6 +69,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_host_agents::a_host_agent_manages_its_sandbox_member_but_never_mutes_or_speaks_for_others)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_link::a_frozen_paused_or_ended_reporter_never_stalls_the_host_and_its_link_comes_back)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_project_file::a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_recreate::recreate_stop_resumes_a_running_sandbox_that_does_not_answer)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_recreate::recreate_stop_resumes_exactly_the_conversations_that_were_running)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_schedules::a_sandboxs_schedules_reach_its_agent_and_a_missed_one_runs_once_it_is_back)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::sandbox_stopped::a_stopped_sandboxs_conversations_read_exited_and_resume_inside)) |

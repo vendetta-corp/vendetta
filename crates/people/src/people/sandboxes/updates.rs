@@ -115,12 +115,20 @@ fn resumable(agent: &Value) -> Option<String> {
 /// of: only those can be resumed. A live agent's listing names none; its
 /// history entry does once it has taken a turn. Each is asked for by its key,
 /// as a whole listing holds only the newest journals of the week, which an
-/// agent quiet for longer has left.
+/// agent quiet for longer has left. A sandbox that does not answer is read
+/// from the host's copy of its history instead, so recreating it still
+/// restores what that copy names.
 fn transcribed(client: &vendetta_protocol::Client, live: &[Value]) -> Result<HashSet<String>> {
     let keys: Vec<String> = live.iter().filter_map(resumable).collect();
     let mut transcribed = HashSet::new();
     for keys in keys.chunks(256) {
-        let history = client.call("list_history", json!({"conversation_keys": keys}))?;
+        let history = match client.call("list_history", json!({"conversation_keys": keys})) {
+            Ok(history) => history,
+            Err(error) => {
+                println!("Reading history by key: {error:#}; using the host's copy");
+                client.call("list_history", json!({"limit": 2000}))?
+            }
+        };
         transcribed.extend(
             history["entries"]
                 .as_array()
@@ -132,7 +140,8 @@ fn transcribed(client: &vendetta_protocol::Client, live: &[Value]) -> Result<Has
                         .unwrap_or_default()
                         .is_empty()
                 })
-                .filter_map(|entry| entry["conversation_key"].as_str().map(str::to_owned)),
+                .filter_map(|entry| entry["conversation_key"].as_str().map(str::to_owned))
+                .filter(|key| keys.contains(key)),
         );
     }
     Ok(transcribed)

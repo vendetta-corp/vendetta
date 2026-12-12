@@ -114,6 +114,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   trusts or resumes one. A declared agent's conversation is gone only when its running
   sandbox, asked for it by key, keeps no record of it: a listing holds only the newest
   journals of the week, and a recreate or update must never start a fresh one in its place.
+  A recreate of a running sandbox that does not answer reads the host's copy of its history.
 
 - Notes between people (owner, 2026-11-15): a message in a shared chat that mentions a
   person of it is a note for the chat's people and never reaches the agent, its transcript,
