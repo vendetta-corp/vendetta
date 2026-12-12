@@ -24,6 +24,9 @@ The `vendetta-pictures` plugin (`draws_pictures`) and the worker's store of what
   `configure` sends `agents` and `history` when a reload turns it on or off.
 - The app plugin shows a picture as a topic's and a `history` entry's `avatar` (`generated: true`)
   where the owner set none (`State::history_avatars`), and `fetch` reads any well-formed `gen-` id from the worker (`picture_read`), which refuses one it does not hold.
+  A client that gave up fetching one (refused while a worker restarts or the relay moves) asks
+  again on a later change of the chats, at most every 10 s, never needing a reload
+  (web `useBlobUrl`/`AppStore.fetchAgain`, iOS `BlobLoader`).
 
 ## Behavior to preserve
 

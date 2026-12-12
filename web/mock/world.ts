@@ -776,6 +776,11 @@ export function unanswerableNotice(reason: string): string {
       return "This closed or changed in the agent's terminal. Nothing was sent.";
   }
 }
+/** Test hook: drawn pictures (`gen-`) are refused as the app plugin refuses one its worker cannot read, as while the worker restarts. */
+export let picturesWithheld = false;
+export function setPicturesWithheld(withheld: boolean) {
+  picturesWithheld = withheld;
+}
 /** Whether history lists the Master's conversation too, as a worker may. */
 export let masterInHistory = false;
 export function setMasterInHistory(listed: boolean) {

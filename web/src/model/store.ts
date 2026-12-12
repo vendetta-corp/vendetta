@@ -62,6 +62,8 @@ import { draftAfter } from "../kit/forward";
 import { type UiContribution, pageLink } from "../kit/ui";
 
 const FETCH_PREFIX = "fetch:";
+/** How long a given-up fetch waits before a change of the chats offers it again. */
+const fetchAgainMs = () => testMs("FETCH_AGAIN", 10_000);
 
 /** Hears a page's new saved value. */
 export type PageStateListener = (value: unknown) => void;
@@ -599,6 +601,12 @@ export class AppStore {
   /** Pages' sends waiting for Vendetta to take them, by client ID. */
   private pageSends = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout> }>();
   private blobWaiters = new Map<string, ((url: string | undefined) => void)[]>();
+  /** Each pending fetch's deadline: a reply lost to a reconnect fails it, never a later fetch of the same attachment. */
+  private blobDeadlines = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Attachments a view gave up fetching, with when: asked again once the chats change `fetchAgainMs` later. */
+  private unfetched = new Map<string, number>();
+  /** How often each given-up attachment was offered again: a view showing it fetches once more when this grows. */
+  readonly fetchRounds = new Map<string, number>();
   private localUploads = new Map<string, Outgoing[]>();
   /** The owner's voice notes kept in this browser until Vendetta accepts them, the newest 20 within 7 days. */
   private kept: KeptVoice[] = [];
@@ -1346,6 +1354,8 @@ export class AppStore {
       this.carry(this.carryFrom);
     }
     if (this.state.topics !== topicsBefore) this.openPendingPush();
+    // What failed while a worker restarted or the relay moved is there again once the chats move: no reload needed.
+    if (this.unfetched.size && (this.state.topics !== topicsBefore || frame.type === "welcome")) this.fetchAgain();
     if (this.history && historyMoved(topicsBefore, this.state.topics)) this.historySoon();
     // Sandbox projects are reread as a job to make, remove, or recreate one starts and ends, so home shows it building, then ready.
     for (const instance of chat.changedProjectJobs(jobsBefore, this.state.jobs)) void this.refreshSandboxes(instance);
@@ -1472,6 +1482,9 @@ export class AppStore {
         }
         case "blob": {
           const url = this.blobs.store(effect.id, base64ToBlob(effect.data, effect.mime));
+          clearTimeout(this.blobDeadlines.get(effect.id));
+          this.blobDeadlines.delete(effect.id);
+          this.unfetched.delete(effect.id);
           this.blobWaiters.get(effect.id)?.forEach((resolve) => resolve(url));
           this.blobWaiters.delete(effect.id);
           break;
@@ -2570,8 +2583,22 @@ export class AppStore {
         return;
       }
       // A reply lost to a reconnect must not leave a spinner forever.
-      setTimeout(() => this.failFetch(id), 20_000);
+      this.blobDeadlines.set(id, setTimeout(() => this.failFetch(id), 20_000));
     });
+  }
+
+  /** A view stopped trying to fetch `id`: it is offered again on a later change of the chats. */
+  gaveUpFetch(id: string) {
+    this.unfetched.set(id, Date.now());
+  }
+
+  /** Offers again each attachment given up on at least `fetchAgainMs` ago. */
+  private fetchAgain(now = Date.now()) {
+    for (const [id, at] of [...this.unfetched]) {
+      if (now - at < fetchAgainMs()) continue;
+      this.unfetched.delete(id);
+      this.fetchRounds.set(id, (this.fetchRounds.get(id) ?? 0) + 1);
+    }
   }
 
   /**
@@ -2585,6 +2612,8 @@ export class AppStore {
   }
 
   private failFetch(id: string) {
+    clearTimeout(this.blobDeadlines.get(id));
+    this.blobDeadlines.delete(id);
     this.blobWaiters.get(id)?.forEach((resolve) => resolve(undefined));
     this.blobWaiters.delete(id);
   }

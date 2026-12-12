@@ -1,7 +1,7 @@
 // Pictures the pictures plugin drew: a row shows one with its state at the corner, a
 // manager keeps its team mark, a hand-set picture wins, and only a hand-set one is removed.
 import { expect, test } from "vitest";
-import { agentsSent, all, go, openApp, row, screen, waitFor, within } from "../test/app";
+import { MOCK, agentsSent, all, go, mock, openApp, row, screen, sentFrames, waitFor, within } from "../test/app";
 
 const mark = (title: string) => row(title).querySelector<HTMLElement>(".q-mark")!;
 
@@ -73,3 +73,33 @@ test("history rows show their pictures as chat rows do: the drawn one of a chat-
   // None at all: the state alone.
   expect(history("Old pricing experiment")).toHaveClass("is-plain");
 });
+
+test("a picture whose fetches were refused, as while its worker restarted, shows once the chats change, without a reload", async () => {
+  (globalThis as unknown as { VENDETTA_TEST: Record<string, unknown> }).VENDETTA_TEST = { FETCH_AGAIN_MS: 0 };
+  try {
+    await openApp("#/", { before: () => mock("/pictures-withheld?on=1") });
+    const picture = () => mark("Web client parity").querySelector("img.avatar__image");
+    // Each drawn picture is asked three times, then given up.
+    const asked = () => {
+      const counts = new Map<string, number>();
+      for (const frame of sentFrames(["fetch"])) if (String(frame.blob).startsWith("gen-")) counts.set(frame.blob, (counts.get(frame.blob) ?? 0) + 1);
+      return counts.size ? Math.min(...counts.values()) : 0;
+    };
+    await waitFor(() => expect(asked()).toBeGreaterThanOrEqual(3), { timeout: 8000 });
+    expect(picture()).toBeNull();
+    await mock("/pictures-withheld?on=0");
+    // Another chat changes in place, its rows staying put: the picture is asked again.
+    let pinned = 0;
+    await waitFor(
+      async () => {
+        pinned += 1;
+        const pins = [{ page: `plan-${pinned}`, title: "Plan", blob: `page-plan-${pinned}` }];
+        await fetch(`${MOCK}/live`, { method: "POST", body: JSON.stringify({ topic: "t2", pins }) });
+        expect(picture()).not.toBeNull();
+      },
+      { timeout: 8000, interval: 500 },
+    );
+  } finally {
+    delete (globalThis as unknown as { VENDETTA_TEST?: unknown }).VENDETTA_TEST;
+  }
+}, 20_000);

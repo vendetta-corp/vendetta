@@ -4,7 +4,7 @@ import { commandAnswer, commanding } from "./command";
 import { type J, newId } from "./base";
 import { pressSecret } from "./secrets";
 import { change, emit, later, out, refuse, reply, setState, setTools } from "./engine";
-import { unanswerable, unanswerableNotice, add, blob, blobs, delays, derive, drafts, failures, groups, imageType, keyOf, sandboxRefusal, sandboxes, marks, messages, pageNameOf, pageTitleOf, plan, providers, queues, sentPhotos, sha, sharing, tasks, tone, topics, voices } from "./world";
+import { picturesWithheld, unanswerable, unanswerableNotice, add, blob, blobs, delays, derive, drafts, failures, groups, imageType, keyOf, sandboxRefusal, sandboxes, marks, messages, pageNameOf, pageTitleOf, plan, providers, queues, sentPhotos, sha, sharing, tasks, tone, topics, voices } from "./world";
 import { holdBehind, pressQuestion, replyKind, typedAnswer } from "./questions";
 import { historyEntries, keep, mute } from "./agents";
 import { keptUpload, uploadRefusal } from "./uploads";
@@ -405,6 +405,8 @@ export function handleRead(ws: any, frame: J) {
 
 export function handleFetch(ws: any, frame: J) {
   const b = blobs[frame.blob];
+  // Refused by its own request ID, as the app plugin refuses a fetch.
+  if (picturesWithheld && String(frame.blob).startsWith("gen-")) return out(ws, JSON.stringify({ type: "error", code: "request", request: "fetch", id: frame.request, message: "The attachment is no longer available" }));
   if (!b) return out(ws, JSON.stringify({ type: "error", code: "request", request: "fetch", message: "The attachment is no longer available" }));
   return setTimeout(() => out(ws, JSON.stringify({ type: "blob", blob: frame.blob, ...b })), 250);
 }
