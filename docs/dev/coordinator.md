@@ -106,10 +106,9 @@ more at once than the sockets hold.
   `subscribe`, `list_workers`, `coordinator_invite`, `coordinator_remove`) and the
   `/v1/worker` WebSocket on loopback `listen`. Owner methods take rule 1 of
   `control/owner.rs` (no agent runs the caller); a coordinator has no viewports.
-- `coordinator::registry`: `workers.json` (0600, token digests only) and which
-  workers are linked; a newer link of one worker replaces the older. A worker removed or
-  gone is kept in `former` by its identity key, so joining again it gets its id and name
-  back, and the apps' chats of its agents stay its own.
+- `coordinator::registry`: `workers.json` (0600, token digests), live links (newer
+  replaces older), `former` by identity key (rejoining keeps id, name, chats); `outdated`
+  by commit, else build (per-platform).
 - `coordinator::enroll`: invites (one pending, 10 minutes, 5 tries, as the app's
   pairing) and the owner's commands through the control socket.
 - `coordinator::leases`: grants and `leases.json` (each job's last epoch kept, so
