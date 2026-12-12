@@ -3,7 +3,7 @@
 
 The worker supervises the real `vendetta-dictation` plugin with a `command`
 transcription backend. The microphone is the plugin's stand-in tone
-(`VENDETTA_TEST_MICROPHONE=tone`), or with `--pipewire` a PipeWire loopback
+(`VENDETTA_TEST_MICROPHONE=tone`, in the itest build's `test-hooks`), or with `--pipewire` a PipeWire loopback
 source this test creates and plays a tone into, which runs only the checks that
 record it; the frontend is a script that speaks the line protocol, reports the
 focus it is told, and logs it. The agents are harmless fixtures in panes of an

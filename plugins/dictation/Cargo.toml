@@ -9,6 +9,10 @@ license = "AGPL-3.0-only"
 name = "vendetta-dictation"
 path = "src/main.rs"
 
+[features]
+# The stand-in microphone (VENDETTA_TEST_MICROPHONE=tone): never shipped.
+test-hooks = ["vendetta-dictation/test-hooks"]
+
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true

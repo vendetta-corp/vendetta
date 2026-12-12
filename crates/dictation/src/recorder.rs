@@ -90,24 +90,28 @@ fn records_sound(host: &cpal::Host, device: &cpal::Device) -> bool {
     true
 }
 
-/// The microphone `device` names, or with `VENDETTA_TEST_MICROPHONE=tone` a
-/// stand-in that records a steady tone, so tests need no audio device.
+/// The microphone `device` names, or in a `test-hooks` build with
+/// `VENDETTA_TEST_MICROPHONE=tone` a stand-in that records a steady tone, so
+/// tests need no audio device.
 pub fn microphone(device: Option<String>) -> Box<dyn Recorder> {
+    #[cfg(feature = "test-hooks")]
     if std::env::var_os("VENDETTA_TEST_MICROPHONE").is_some_and(|value| value == "tone") {
-        Box::new(Tone::default())
-    } else {
-        Box::new(Microphone::new(device))
+        return Box::new(Tone::default());
     }
+    Box::new(Microphone::new(device))
 }
 
 /// A stand-in microphone: a 440 Hz tone at the preferred rate for as long as
-/// it records, cut and stopped by the same rules as [`Microphone`].
+/// it records, cut and stopped by the same rules as [`Microphone`]. Never
+/// shipped: only tests and `test-hooks` builds have it.
+#[cfg(any(test, feature = "test-hooks"))]
 #[derive(Default)]
 pub struct Tone {
     /// When recording started, and when the current segment did.
     started: Option<(Instant, Instant)>,
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
 impl Tone {
     fn take(&mut self) -> Result<Vec<i16>> {
         let (_, segment) = self
@@ -125,6 +129,7 @@ impl Tone {
     }
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
 impl Recorder for Tone {
     fn start(&mut self) -> Result<String> {
         ensure!(self.started.is_none(), "A recording is already active");

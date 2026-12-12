@@ -24,10 +24,7 @@ const CALL_TIME: Duration = Duration::from_secs(30);
 /// How often the Resources card's figures are read, while that plugin runs. An
 /// owned test worker shortens it with `VENDETTA_TEST_DASHBOARD_RESOURCES_MS`.
 fn resources_every() -> Duration {
-    std::env::var("VENDETTA_TEST_DASHBOARD_RESOURCES_MS")
-        .ok()
-        .and_then(|ms| ms.parse().ok())
-        .map_or(Duration::from_secs(10), Duration::from_millis)
+    vendetta_protocol::timer("DASHBOARD_RESOURCES", Duration::from_secs(10))
 }
 
 /// The apps' Overview: your agents in lanes by what they need, with filters and notices.

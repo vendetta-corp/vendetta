@@ -37,7 +37,7 @@ Integration tests here run at Deploy, not in the gate; run one by hand when you 
 
 Dictation or transcription changes also run `python3 tests/dictation.py`, which has an
 owned worker supervise the real plugin, records the plugin's stand-in tone
-(`VENDETTA_TEST_MICROPHONE=tone`), logs a scripted frontend, and prompts fixture agents on an
+(`VENDETTA_TEST_MICROPHONE=tone`, only in a `test-hooks` build such as itest), logs a scripted frontend, and prompts fixture agents on an
 owned tmux server through an owned terminal, keeping and sending again a dictation whose
 transcription fails; recorder or session changes also run `python3 tests/dictation.py --pipewire`,
 which records an owned PipeWire loopback source. Neither uses the user's microphone, clipboard,

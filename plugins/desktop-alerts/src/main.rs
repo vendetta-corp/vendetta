@@ -151,7 +151,7 @@ fn run_child(process: &mut Command, deadline: Instant) -> bool {
 /// Up to [`ATTEMPTS`] tries, each within [`ATTEMPT_LIMIT`], while the alert is
 /// worth showing.
 fn deliver(notifier: &Path, push: &Push) -> bool {
-    let limit = vendetta_protocol::timer("NOTIFY_ATTEMPT", ATTEMPT_LIMIT);
+    let limit = vendetta_protocol::deadline("NOTIFY_ATTEMPT", ATTEMPT_LIMIT);
     for attempt in 0..ATTEMPTS {
         let left = push.expires_ms.saturating_sub(now_ms());
         if left <= 0 || terminating() {
