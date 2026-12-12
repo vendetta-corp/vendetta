@@ -429,6 +429,8 @@ fn linked(
             .spawn(move || vendetta_agents::agents::shared::merge(upload));
     }
     crate::worker::fleet::changed(hooks);
+    // Deletions made while unlinked, or that it did not answer.
+    crate::worker::fleet::retell_deleted();
     vendetta_projects::projects::registry::want_sync();
     ask_app(&link, hooks);
     WANT_WORKERS.store(false, std::sync::atomic::Ordering::Release);

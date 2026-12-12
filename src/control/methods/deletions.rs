@@ -30,14 +30,24 @@ fn delete_bound_chats(control: &mut Control, name: &str, arguments: Value) -> Re
     );
     let DeleteBoundChats { keys } = serde_json::from_value(arguments)?;
     ensure!(keys.len() <= 256, "At most 256 conversations");
+    let topics = each_deleted(&keys, |key| control.delete_orphaned_chats(key));
+    Ok(serde_json::to_value(BoundChatsDeleted { topics })?)
+}
+
+/// The chats deleted of each other worker's conversation in `keys`: one that
+/// fails is logged, and the rest are still deleted.
+fn each_deleted(keys: &[String], mut delete: impl FnMut(&str) -> Result<Option<usize>>) -> usize {
     let mut topics = 0;
     for key in keys
         .iter()
         .filter(|key| vendetta_protocol::worker_identity(key).is_some())
     {
-        topics += control.delete_orphaned_chats(key)?.unwrap_or(0);
+        match delete(key) {
+            Ok(deleted) => topics += deleted.unwrap_or(0),
+            Err(error) => eprintln!("Deleting the chats of {key}: {error:#}"),
+        }
     }
-    Ok(serde_json::to_value(BoundChatsDeleted { topics })?)
+    topics
 }
 
 fn deletions_list(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
@@ -200,4 +210,27 @@ fn auto_delete_plan(control: &mut Control, _name: &str, arguments: Value) -> Res
         chrono::Utc::now().timestamp_millis(),
     );
     Ok(serde_json::to_value(plan)?)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_key_whose_chats_fail_to_delete_leaves_the_rest_deleted() {
+        let conversation =
+            |session: &str| vendetta_protocol::conversation_key("boot", "claude", 1, "1", session);
+        let theirs = |session: &str| {
+            vendetta_protocol::worker_key("00112233aabbccdd", &conversation(session)).unwrap()
+        };
+        let keys = [theirs("a"), conversation("own"), theirs("b"), theirs("c")];
+        let mut asked = Vec::new();
+        let topics = super::each_deleted(&keys, |key| {
+            asked.push(key.to_owned());
+            if key == theirs("b") {
+                anyhow::bail!("journal unreadable");
+            }
+            Ok((key == theirs("a")).then_some(2))
+        });
+        assert_eq!(topics, 2);
+        assert_eq!(asked, [theirs("a"), theirs("b"), theirs("c")]);
+    }
 }
