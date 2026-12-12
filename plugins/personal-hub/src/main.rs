@@ -63,9 +63,6 @@ struct Settings {
     #[schemars(range(min = 1, max = 3600))]
     poll_seconds: u64,
     // The worker's own keys for every plugin.
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
@@ -77,7 +74,6 @@ impl Default for Settings {
             executable: "personal-hub".into(),
             vault: PathBuf::new(),
             poll_seconds: 3,
-            _command: None,
             _enabled: None,
         }
     }

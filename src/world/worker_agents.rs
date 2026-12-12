@@ -374,7 +374,7 @@ pub(crate) fn launcher(
         ("launch-plugin", "plugin", " VENDETTA_WORLD_PLUGIN=scripted"),
     ] {
         let program = dir.join(name);
-        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &program).unwrap();
+        std::os::unix::fs::symlink(super::own_program(), &program).unwrap();
         let script = dir.join(script);
         std::fs::write(
                 &script,

@@ -38,9 +38,6 @@ struct Settings {
     #[serde(rename = "enabled", default)]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command", default)]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
 }
 
 fn main() {

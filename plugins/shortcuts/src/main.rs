@@ -39,9 +39,6 @@ struct Settings {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// The desktop that holds the keys: `hyprland` or `macos`; `auto` picks this
     /// system's.
     #[schemars(extend("default" = "auto"))]

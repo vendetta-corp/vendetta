@@ -7,7 +7,9 @@ an `os` selector matching Linux applies and one naming macOS does not, as does a
 coordinator.toml leaves both workers; with the coordinator down each keeps its
 shared.toml; leaving deletes it. Plugin keys: a shipped plugin's declared key reaches
 both; a plugin the coordinator does not ship reaches A, which installed it, with only the
-keys its manifest declares, and B not at all; the coordinator refuses a never-list key."""
+keys its manifest declares, and B not at all; the coordinator refuses a never-list key; a
+shared `source`, `commit`, and `secret_approvals` start pictures and keep terminal-tmux
+running, both refusing unknown keys."""
 import contextlib
 import os
 from pathlib import Path
@@ -42,6 +44,15 @@ settings.harnesses.resume_after_limit = true
 settings.plugins.terminal-tmux.tab_label_width = 30
 settings.plugins.notes.theme = "dark"
 settings.plugins.notes.width = 3
+
+# The keys the core reads, which plugins that refuse unknown keys never see.
+[[shared]]
+settings.plugins.terminal-tmux.source = "shipped"
+settings.plugins.terminal-tmux.commit = "0123456789abcdef0123456789abcdef01234567"
+settings.plugins.pictures.enabled = true
+settings.plugins.pictures.source = "shipped"
+settings.plugins.pictures.commit = "0123456789abcdef0123456789abcdef01234567"
+settings.plugins.pictures.secret_approvals = false
 '''
 
 
@@ -161,6 +172,21 @@ def main():
         assert 'notes' not in shared(b), shared(b)
         print('PASS a shipped plugin\'s declared key reaches both workers; an installed plugin\'s, '
               'only where it is installed and only as its manifest declares')
+
+        # Shared `source`, `commit`, and `secret_approvals` reach plugins that refuse unknown
+        # keys: pictures, which the same entry turns on, starts, and terminal-tmux keeps running.
+        def status(worker):
+            return subprocess.run([str(BINARY), '--config', str(worker['config']), 'notify', 'status'],
+                                  env=worker['env'], capture_output=True, text=True, timeout=30).stdout
+        for name, worker in workers.items():
+            assert 'source = "shipped"' in shared(worker), shared(worker)
+            waiting.wait(lambda: 'pictures=running' in status(worker),
+                         lambda: f'{name}: pictures did not start: {status(worker)}\n'
+                                 f'{(temp / f"{name}.log").read_text(errors="replace")[-3000:]}', 30)
+            assert 'terminal-tmux=running' in status(worker), status(worker)
+            logged = (temp / f'{name}.log').read_text(errors='replace')
+            assert 'unknown field' not in logged, logged[-3000:]
+        print('PASS a shared source, commit, and secret_approvals start plugins that refuse unknown keys')
 
         # A's own value wins over the shared one, which stays in shared.toml.
         a['config'].write_text(a['config'].read_text() + '\n[auto_delete]\nafter = "1h"\n')

@@ -96,9 +96,6 @@ struct Settings {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// Your Claude's credentials file, which holds the login.
     #[schemars(extend("default" = "~/.claude/.credentials.json"))]
     credentials: Option<PathBuf>,

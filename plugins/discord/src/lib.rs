@@ -57,9 +57,6 @@ pub struct Settings {
     #[serde(default = "on")]
     pub secret_approvals: bool,
     /// Read by the core's supervisor.
-    #[serde(default, rename = "command")]
-    #[schemars(skip)]
-    _command: serde::de::IgnoredAny,
     #[serde(default, rename = "enabled")]
     #[schemars(skip)]
     _enabled: serde::de::IgnoredAny,
@@ -171,7 +168,6 @@ mod tests {
                 idle_timeout: Default::default(),
                 voice: Default::default(),
                 secret_approvals: true,
-                _command: Default::default(),
                 _enabled: Default::default(),
             },
             vendetta_protocol::Master::default(),

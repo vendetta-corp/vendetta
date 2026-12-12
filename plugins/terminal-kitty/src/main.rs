@@ -44,9 +44,6 @@ struct Settings {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: bool,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// Kitty sockets to use, each `unix:/path`. Empty finds running Kitties on
     /// Linux; macOS needs them named.
     sockets: Vec<String>,
@@ -65,7 +62,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             _enabled: true,
-            _command: None,
             sockets: Vec::new(),
             popup: kitty::Popup::Auto,
             tab_labels: false,

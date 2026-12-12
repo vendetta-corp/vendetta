@@ -15,9 +15,6 @@ pub struct Hud {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// The column's width in pixels, 200 to 1200.
     pub width_px: u32,
     /// How opaque the cards' background is, from 0 to 1; text stays solid.
@@ -93,7 +90,6 @@ impl Default for Hud {
     fn default() -> Self {
         Self {
             _enabled: None,
-            _command: None,
             width_px: 380,
             opacity: 0.75,
             font_size: 15.0,

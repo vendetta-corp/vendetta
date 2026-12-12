@@ -1,7 +1,7 @@
 ---
 title: "Writing a plugin"
 description: "A plugin is a program the worker starts, keeps running, and stops with itself; it reaches Vendetta only through the worker's control socket (Control protocol)."
-lastUpdated: 2026-12-11
+lastUpdated: 2026-12-12
 lead: false
 ---
 
@@ -371,7 +371,9 @@ fn main() -> Result<()> {
 
 For other methods, `vendetta_protocol::Client` has `call`, `call_timeout`, `subscribe`,
 and `next_event`, and `uncertain(&error)` tells you when a request must not be repeated.
-`vendetta_ui_common::plugin::load_config` parses the config file the worker named.
+`vendetta_ui_common::plugin::plugin_table` reads your `[plugins.NAME]` from the config file the
+worker named, with the shared settings applied, and without the keys only the core reads
+but `enabled`; a plugin in another language skips those itself.
 plugins/terminal-tmux (`plugins/terminal-tmux/src/main.rs`) is the smallest real plugin to read.
 
 ## Publishing a plugin
@@ -452,9 +454,11 @@ add an entry to
 - Add the name and its manifest to `SHIPPED` in `crates/plugins/src/lib.rs`, so that it needs no
   `command`.
 - Install the binary from `install.sh`.
-- Have its config reject unknown keys while accepting `command` and `enabled` (and, for
-  one Vendetta does not ship, its manifest keys), as
-  the tmux plugin's (`plugins/terminal-tmux/src/main.rs`) does.
+- Have its config reject unknown keys while accepting `enabled`, as
+  the tmux plugin's (`plugins/terminal-tmux/src/main.rs`) does. The loaders in
+  `vendetta_ui_common::plugin` and `vendetta_chat_router::plugin` leave out the other keys
+  only the core reads (`command`, `source`, `commit`, the manifest's, and, but for a chat
+  plugin, `secret_approvals`).
 - Mark each setting a coordinator may share `#[schemars(extend("x-shared" = true))]`:
   preferences, never what names this host's programs, files, devices, or sockets (the
   never-list above fails its `settings_schema_is_current`). `python3 tests/config_docs.py --write`

@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use vendetta_protocol::{AgentInfo, Client, Event, Topic, config_path};
+use vendetta_protocol::{AgentInfo, Client, Event, Topic, config::plugin_view, config_path};
 
 pub use vendetta_protocol::{control_socket, terminating, watch_termination};
 
@@ -34,9 +34,14 @@ pub fn config_flag(
         .remove_one("config")
 }
 
-/// Parse the shared config file. A missing default file reads as empty.
+/// Parse the shared config file. A missing default file reads as empty. Each
+/// `[plugins.NAME]` table lacks the keys only the core reads
+/// ([`vendetta_protocol::config::hidden_from_plugin`]).
 pub fn load_config<T: DeserializeOwned>(explicit: Option<&Path>) -> Result<T> {
-    load_with(explicit, |raw| toml::from_str(raw))
+    load_with(explicit, |raw| match plugin_view(raw, None)? {
+        None => toml::from_str(raw),
+        Some(file) => toml::Value::Table(file).try_into(),
+    })
 }
 
 /// A plugin's own `[plugins.NAME]` table from the shared config file, and
@@ -48,7 +53,8 @@ pub struct PluginTable<T> {
 
 /// Reads `[plugins.NAME]` and `[person]` from the config file Vendetta
 /// uses, or `explicit`; a missing default file reads as empty, and every
-/// other table is left to its owner.
+/// other table is left to its owner. The table lacks the keys only the core
+/// reads ([`vendetta_protocol::config::hidden_from_plugin`]).
 pub fn plugin_table<T: DeserializeOwned>(
     explicit: Option<&Path>,
     name: &str,
@@ -61,7 +67,10 @@ pub fn parse_plugin_table<T: DeserializeOwned>(
     raw: &str,
     name: &str,
 ) -> Result<PluginTable<T>, toml::de::Error> {
-    File(name, PhantomData).deserialize(toml::Deserializer::parse(raw)?)
+    match plugin_view(raw, Some(name))? {
+        None => File(name, PhantomData).deserialize(toml::Deserializer::parse(raw)?),
+        Some(file) => File(name, PhantomData).deserialize(toml::Value::Table(file)),
+    }
 }
 
 fn load_with<T>(
@@ -300,5 +309,38 @@ mod tests {
         }
         let whole: Whole = toml::from_str("[person]\n").unwrap();
         assert!(whole.person.is_some() && whole.plugins.mine.is_none());
+    }
+
+    /// A plugin that denies unknown keys starts whatever of the core's keys its
+    /// table holds, shared or its own, and still refuses one of its own it
+    /// does not know.
+    #[test]
+    fn a_plugin_never_sees_the_cores_keys_but_enabled() {
+        let raw = "[plugins.mine]\nname = 'a'\nsource = 'shipped'\ncommit = '0123'\n\
+                   command = ['x']\nsecret_approvals = false\nhost_only = true\n";
+        let table: PluginTable<Settings> = parse_plugin_table(raw, "mine").unwrap();
+        assert_eq!(table.settings.unwrap().name, "a");
+        let raw = format!("{raw}enabled = true\n");
+        assert!(
+            parse_plugin_table::<Settings>(&raw, "mine")
+                .is_err_and(|error| error.to_string().contains("unknown field `enabled`"))
+        );
+        let raw = "[plugins.mine]\nsource = 'shipped'\nother = 1\n";
+        let error = parse_plugin_table::<Settings>(raw, "mine").err().unwrap();
+        assert!(
+            error.to_string().contains("unknown field `other`"),
+            "{error}"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[plugins.mine]\nname = 'b'\nsource = 'shipped'\ncommit = '0123'\n\
+             [plugins.other]\ncommand = ['x']\n",
+        )
+        .unwrap();
+        let whole: Whole = load_config(Some(&path)).unwrap();
+        assert_eq!(whole.plugins.mine.unwrap().name, "b");
     }
 }

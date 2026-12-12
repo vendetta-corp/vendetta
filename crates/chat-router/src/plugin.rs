@@ -29,11 +29,14 @@ pub fn load<T: DeserializeOwned>(explicit: Option<PathBuf>, plugin: &str) -> Res
         return parse("", plugin);
     }
     let raw = std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
+    let raw = vendetta_protocol::config::layered_text(&path, &raw)?;
     parse(&raw, plugin).with_context(|| format!("Parse {}", path.display()))
 }
 
 /// Reads `[plugins.NAME]` and `[master]` from a config file's text; every
-/// other table is the core's or another plugin's.
+/// other table is the core's or another plugin's. The table lacks the keys
+/// only the core reads but `secret_approvals`
+/// ([`vendetta_protocol::config::hidden_from_plugin`]).
 pub fn parse<T: DeserializeOwned>(raw: &str, plugin: &str) -> Result<Loaded<T>> {
     let mut file: toml::Table = toml::from_str(raw)?;
     let master = match file.remove("master") {
@@ -45,11 +48,16 @@ pub fn parse<T: DeserializeOwned>(raw: &str, plugin: &str) -> Result<Loaded<T>> 
         .and_then(toml::Value::as_table_mut)
         .and_then(|plugins| plugins.remove(plugin))
     {
-        Some(table) => Some(
-            table
-                .try_into()
-                .with_context(|| format!("[plugins.{plugin}]"))?,
-        ),
+        Some(mut table) => {
+            if let Some(table) = table.as_table_mut() {
+                vendetta_protocol::config::strip_core_keys(table, true);
+            }
+            Some(
+                table
+                    .try_into()
+                    .with_context(|| format!("[plugins.{plugin}]"))?,
+            )
+        }
         None => None,
     };
     Ok(Loaded { master, settings })

@@ -29,9 +29,6 @@ pub(crate) struct Settings {
     #[serde(default, rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(default, rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// An ElevenLabs API key.
     pub token: TokenSource,
     /// The ElevenLabs voice ID.

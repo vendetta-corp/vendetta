@@ -35,9 +35,6 @@ struct Settings {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// An agent's share of CPU time, systemd's `CPUWeight`: 1 to 10000; the
     /// desktop's apps have 100.
     #[schemars(extend("x-shared" = true))]
@@ -63,7 +60,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             _enabled: None,
-            _command: None,
             cpu_weight: 50,
             io_weight: 50,
             tasks_max: 4096,

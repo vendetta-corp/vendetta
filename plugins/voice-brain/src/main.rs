@@ -39,9 +39,6 @@ struct Table {
     #[serde(rename = "enabled")]
     #[schemars(skip)]
     _enabled: Option<bool>,
-    #[serde(rename = "command")]
-    #[schemars(skip)]
-    _command: Option<Vec<String>>,
     /// The harness whose model holds the call: `claude`, or another that can,
     /// such as `omp`.
     // Any harness that declares `talks`. (`harness` is the worker's own key in

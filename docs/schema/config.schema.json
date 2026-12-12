@@ -1004,6 +1004,12 @@
               "description": "The private `wss://` URL your devices connect to, shown when pairing.",
               "type": "string"
             },
+            "secret_approvals": {
+              "default": true,
+              "description": "Secret requests' approval cards show here; the apps' policy can turn\nthem off too.",
+              "type": "boolean",
+              "x-shared": "yes"
+            },
             "source": {
               "default": null,
               "description": "Where it is installed from where it is enabled and missing: `\"shipped\"`\n(built with Vendetta, the default for Vendetta's own), `\"index\"` (the\nplugin index's entry of its name, the default for any other), or a\nrepository as `vendetta plugin install` takes it.",

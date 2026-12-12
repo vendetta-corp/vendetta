@@ -64,6 +64,8 @@ struct Running {
     /// Its scheduler, beside its worker as the entrypoint runs it.
     scheduler: Arc<Instance>,
     scheduling: Option<std::thread::JoinHandle<Result<()>>>,
+    /// Whether its scheduler waits to start (`VENDETTA_TEST_WORLD_SCHEDULER_HELD`).
+    held: Arc<Held>,
     /// Its tmux server's socket.
     tmux: PathBuf,
     /// Its tmux server, which ends when this does.
@@ -290,12 +292,20 @@ impl Boxes {
         );
         let worker = Worker::start_in(instance, &self.folder(name), None, &toml, Some(&socket))
             .with_context(|| format!("starting {name}'s worker"))?;
+        // Held back until its first stop, as one starved under load is.
+        let held = Arc::new(Held::new(
+            scheduler
+                .var_os("VENDETTA_TEST_WORLD_SCHEDULER_HELD")
+                .is_some(),
+        ));
         let scheduling = {
             let socket = socket.clone();
+            let held = held.clone();
             scheduler.run(|| {
                 vendetta_instance::Builder::new()
                     .name(format!("scheduler {name}"))
                     .spawn(move || {
+                        held.wait();
                         crate::configure(None)?;
                         vendetta_scheduler::serve(
                             &vendetta_projects::scheduling::Worker,
@@ -310,6 +320,7 @@ impl Boxes {
                 worker: Arc::new(worker),
                 scheduler,
                 scheduling: Some(scheduling),
+                held,
                 tmux: socket,
                 _server: server,
                 reporters: Vec::new(),
@@ -334,14 +345,8 @@ impl Boxes {
         for reporter in running.reporters.drain(..) {
             reporter.end();
         }
-        running.scheduler.run(|| {
-            vendetta_scheduler::command(
-                &vendetta_projects::scheduling::Worker,
-                Some(running.tmux.clone()),
-                vendetta_scheduler::Command::Stop,
-            )
-        })?;
         if let Some(scheduling) = running.scheduling.take() {
+            stop_scheduler(name, &running, &scheduling)?;
             scheduling
                 .join()
                 .map_err(|_| anyhow::anyhow!("{name}'s scheduler panicked"))??;
@@ -946,6 +951,25 @@ mod tests {
         host.wait_state("box", "running");
         assert!(!Arc::ptr_eq(&inside, &host.inside("box")));
     }
+
+    /// A sandbox stopped while its scheduler still starts stops, and that
+    /// scheduler with it, instead of its stop waiting on it forever (#498).
+    #[test]
+    fn a_sandbox_stops_while_its_scheduler_still_starts() {
+        let host = Host::start_with(
+            "host",
+            &["box"],
+            "",
+            &[("VENDETTA_TEST_WORLD_SCHEDULER_HELD", "1")],
+        );
+        host.create("box");
+        host.sandbox(vendetta_people::people::sandboxes::cli::Command::Stop {
+            name: "box".into(),
+            person: None,
+        })
+        .unwrap();
+        host.wait_state("box", "stopped");
+    }
 }
 
 /// `tmux` with only stdio: a server it starts holds none of this process's
@@ -960,6 +984,76 @@ fn tmux_command() -> std::process::Command {
         });
     }
     command
+}
+
+/// Has container `name`'s scheduler stop, as `schedule stop` does, until its
+/// thread ends. A scheduler still starting has not taken its lock, so a stop
+/// then finds none running and it would run on, its join waiting forever
+/// (#498); one that has taken its lock but not yet named itself is sent the
+/// last one's name, as this process's pid and start time read it alive. It
+/// is asked again until its thread ends, within a deadline.
+fn stop_scheduler(
+    name: &str,
+    running: &Running,
+    scheduling: &std::thread::JoinHandle<Result<()>>,
+) -> Result<()> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let stopped = running.scheduler.run(|| {
+            vendetta_scheduler::request(
+                &vendetta_projects::scheduling::Worker,
+                &running.tmux,
+                vendetta_scheduler::Command::Stop,
+            )
+        });
+        running.held.release();
+        let asked = std::time::Instant::now();
+        while asked.elapsed() < std::time::Duration::from_millis(500) {
+            if scheduling.is_finished() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "{name}'s scheduler did not stop: {stopped:?}"
+        );
+        eprintln!("world: {name}'s scheduler runs on after a stop ({stopped:?}); asked again");
+    }
+}
+
+/// A scheduler held back from starting until it is released, for at most
+/// half a minute.
+struct Held {
+    held: std::sync::Mutex<bool>,
+    released: std::sync::Condvar,
+}
+
+impl Held {
+    fn new(held: bool) -> Self {
+        Self {
+            held: std::sync::Mutex::new(held),
+            released: std::sync::Condvar::new(),
+        }
+    }
+
+    fn wait(&self) {
+        let held = self
+            .held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ =
+            self.released
+                .wait_timeout_while(held, std::time::Duration::from_secs(30), |held| *held);
+    }
+
+    fn release(&self) {
+        *self
+            .held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+        self.released.notify_all();
+    }
 }
 
 /// A container's tmux server, killed when dropped: a container never
