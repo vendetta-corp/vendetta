@@ -1151,9 +1151,17 @@ pub fn end_quiet(agent: &str) {
     quiet_turns(|quiet| quiet.remove(agent));
 }
 
-/// Whether `agent`'s current or latest turn is quiet.
-pub fn quiet(agent: &str) -> bool {
-    quiet_turns(|quiet| quiet.contains_key(agent))
+/// Whether `agent`'s current or latest turn is quiet at `now_ms`: a turn a
+/// listing showed over more than a minute ago is dropped, as a listing would,
+/// so a turn that completes while nothing lists is not taken for it.
+pub fn quiet(agent: &str, now_ms: i64) -> bool {
+    quiet_turns(|quiet| match quiet.get(agent) {
+        Some(turn) if turn.ended && now_ms - turn.ended_seen_ms > QUIET_START_MS => {
+            quiet.remove(agent);
+            false
+        }
+        turn => turn.is_some(),
+    })
 }
 
 /// Flags the caller's quiet turn as needing the owner, while it runs: its
@@ -1227,7 +1235,7 @@ pub fn observe_quiet(agents: &mut [serde_json::Value], now_ms: i64) {
     });
     for agent in agents {
         let key = agent["conversation_key"].as_str().unwrap_or_default();
-        let quiet = !key.is_empty() && quiet(key);
+        let quiet = !key.is_empty() && quiet(key, now_ms);
         agent["quiet"] = serde_json::json!(quiet);
     }
 }
@@ -1676,7 +1684,7 @@ mod tests {
         // A turn flagged while it runs alerts.
         begin_quiet("q", 10_000);
         assert!(observe("running", 10_100, 10_200));
-        assert!(flag("q") && !quiet("q"));
+        assert!(flag("q") && !quiet("q", 10_300));
         assert!(!observe("idle", 11_000, 11_100));
         assert!(!flag("q"), "no quiet turn");
         // A turn too fast to see running ended once its state moved.
@@ -1693,7 +1701,7 @@ mod tests {
         // An agent no longer listed is forgotten.
         begin_quiet("q", 50_000);
         observe_quiet(&mut [], 50_100);
-        assert!(!quiet("q"));
+        assert!(!quiet("q", 50_200));
     }
 
     #[test]
@@ -1747,6 +1755,14 @@ mod tests {
         assert!(observe("idle", 40_500, None, 40_600));
         assert!(observe("idle", 40_500, None, 40_600 + QUIET_START_MS));
         assert!(!observe("idle", 40_500, None, 40_600 + QUIET_START_MS + 1));
+        // A turn that completes with no listing since is asked directly: the
+        // same minute drops it.
+        begin_quiet("w", 50_000);
+        assert!(observe("running", 50_200, Some(50_200), 50_300));
+        assert!(observe("idle", 50_500, None, 50_600));
+        assert!(quiet("w", 50_600 + QUIET_START_MS));
+        assert!(!quiet("w", 50_600 + QUIET_START_MS + 1));
+        assert!(!quiet("w", 50_700), "dropped for good");
     }
 
     #[test]
