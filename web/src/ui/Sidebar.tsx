@@ -1,6 +1,6 @@
 // The home list: Master, projects and their agents, history, and search. Its rows
 // and dialogs are TopicRow, HistoryRow, NewAgentDialog, AddToManagerDialog, and PinsDialog.
-import { navCurrent, navIcon, runContribution, useHome, useSlot } from "./plugin/slots";
+import { navIcon, runContribution, useSlot } from "./plugin/slots";
 import { AudioLines, Headset, MailOpen, CalendarClock, ChevronLeft, Folders, ListTree, Eye, EyeOff, Layers, CalendarDays, ChevronDown, ChevronUp, Clock, Container, Folder, ListChecks, MessagesSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings, SquareCheck, SquarePen, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
@@ -31,7 +31,8 @@ import { NewChat } from "./NewChat";
 import { PinsDialog } from "./PinsDialog";
 import { highlight, teamProps, TopicRow } from "./TopicRow";
 import { chatTarget, deleteConfirmation, removeFromManager, resumeConfirmation } from "./chatActions";
-import { ActionHint, HintChip, Hinted, navId, revealList, useHint, useShortcut } from "./shortcuts";
+import { ActionHint, HintChip, Hinted, revealList, useHint, useShortcut } from "./shortcuts";
+import { NavStatus, SidebarNav } from "./SidebarNav";
 
 type Tab = "chats" | "history";
 
@@ -697,31 +698,6 @@ function StatusSummary() {
   );
 }
 
-/** A screen in the sidebar, its key at the line's end, in the column every row's key takes. */
-function NavItem({ label, icon, count, status, current, onClick, action }: { label: string; icon: React.ReactNode; count?: number; status?: UiStatus; current?: boolean; onClick: () => void; action: BindingId }) {
-  const key = useHint(action);
-  useShortcut(action, onClick);
-  return (
-    <button type="button" className="nav-item" data-action={action} data-key-badge={key} aria-label={status ? `${label}, ${status.text}` : label} aria-current={current ? "page" : undefined} onClick={onClick}>
-      {icon}
-      <span className="nav-item__label">{label}</span>
-      {/* A plugin's figure in the count's place, in its tone; the count is then left out. */}
-      {status ? <NavStatus status={status} className="nav-item__status" /> : !!count && <span className="nav-item__count num">{count}</span>}
-    </button>
-  );
-}
-
-/** A `nav` entry's status: a figure in its tone, after a dot of that tone when it asks or alarms. */
-function NavStatus({ status, className }: { status: UiStatus; className: string }) {
-  const tone = status.tone === "ask" || status.tone === "alarm" || status.tone === "ok" || status.tone === "muted" ? status.tone : undefined;
-  return (
-    <span className={cx(className, "num", tone && `is-${tone}`)} aria-hidden>
-      {(tone === "ask" || tone === "alarm") && <span className="nav-status__dot" />}
-      {status.text}
-    </span>
-  );
-}
-
 /** People shows for the admin, and for anyone a project is shared with or by. */
 function usePeopleShown(): boolean {
   return useApp((s) => !!s.state.admin || !!s.state.shares?.received.length || !!s.state.shares?.given.length);
@@ -955,8 +931,6 @@ export function Sidebar() {
   );
   useShortcut("talkToMaster", () => store.startVoiceMode(store.masterTopic), talkOn && !simple);
   useShortcut("command", () => store.enterCommand(), !!voiceOn);
-  const nav = useSlot("nav");
-  const home = useHome();
   const searchHint = useHint("searchChats");
   const showExited = useApp((s) => s.showExited);
   // Pulled down, the chat list reconnects at once and the history rereads, as on iOS.
@@ -1054,39 +1028,7 @@ export function Sidebar() {
           />
         )}
       </header>
-      {(!simple || nav.length > 0 || people) && (
-      <div className="sidebar__nav">
-        {nav.map((c) => (
-          <NavItem key={`${c.plugin}/${c.id}`} label={c.label} action={c === home ? "overview" : navId(c.plugin, c.id)} icon={navIcon(c, 15)} count={c.badge} status={c.status} current={navCurrent(c, route, home, narrow)} onClick={() => runContribution(c)} />
-        ))}
-        {people && <NavItem label="Sharing" action="sharing" icon={<UsersRound size={15} />} current={route.kind === "people"} onClick={() => store.show({ kind: "people" })} />}
-        {!simple && personalHub && (
-          <NavItem
-            label="Tasks"
-            action="tasks"
-            icon={<ListChecks size={15} />}
-            count={openTasks}
-            current={route.kind === "tasks" && !route.project}
-            onClick={() => {
-              writeLocal("tasksCalendar", false);
-              store.show({ kind: "tasks" });
-            }}
-          />
-        )}
-        {!simple && personalHub && (
-          <NavItem
-            label="Calendar"
-            action="calendar"
-            icon={<CalendarDays size={15} />}
-            onClick={() => {
-              writeLocal("tasksCalendar", true);
-              store.show({ kind: "tasks" });
-            }}
-          />
-        )}
-        {!simple && <NavItem label="Schedules" action="schedules" icon={<Clock size={15} />} count={schedules} current={(route.kind === "schedules" || route.kind === "schedule") && !route.project} onClick={() => store.show({ kind: "schedules" })} />}
-      </div>
-      )}
+      <SidebarNav simple={simple} personalHub={!!personalHub} people={people} openTasks={openTasks} schedules={schedules} narrow={narrow} />
       <div className="sidebar__search">
         <span className="search">
           <Search size={15} aria-hidden />

@@ -79,6 +79,74 @@
   gap: 1px;
   padding: 0 var(--space-xs) var(--space-xs);
 }
+.sidebar__nav-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2xs);
+  width: 100%;
+  height: 22px;
+  padding: 0 var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--q-faint);
+  font: 500 var(--text-2xs) / 1 var(--font-body);
+  cursor: pointer;
+  transition: background-color var(--q-dur) var(--q-ease), color var(--q-dur) var(--q-ease);
+}
+.sidebar__nav-toggle:hover {
+  background: color-mix(in oklab, var(--q-paper-2) 55%, var(--q-paper));
+  color: var(--q-ink-2);
+}
+.sidebar__nav-heading {
+  letter-spacing: 0.02em;
+}
+/* Collapsed: every screen as an icon on one row, with the toggle at its end.
+   :where keeps specificity (0,1,0) so phone.css still hides .sidebar__nav on narrow screens. */
+.sidebar__nav:where(.is-collapsed) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+.sidebar__nav.is-collapsed .nav-item {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 24px;
+  max-width: var(--control);
+  width: auto;
+  min-height: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0;
+  justify-content: center;
+}
+.sidebar__nav.is-collapsed .nav-item__label,
+.sidebar__nav.is-collapsed .nav-item__count,
+.sidebar__nav.is-collapsed .nav-item__status:not(.is-ask):not(.is-alarm) {
+  display: none;
+}
+/* Ask or alarm status stays visible as a small dot on the icon's corner. */
+.sidebar__nav.is-collapsed .nav-item__status:is(.is-ask, .is-alarm) {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  margin: 0;
+  font-size: 0;
+  gap: 0;
+}
+.sidebar__nav.is-collapsed .nav-item__status:is(.is-ask, .is-alarm) .nav-status__dot {
+  width: 5px;
+  height: 5px;
+}
+.sidebar__nav.is-collapsed .sidebar__nav-toggle {
+  flex: none;
+  justify-content: center;
+  width: 24px;
+  height: var(--control-sm);
+  margin-left: auto;
+  padding: 0;
+}
 .nav-item {
   display: flex;
   align-items: center;

@@ -256,6 +256,56 @@ test.describe("on a computer", () => {
     await page.keyboard.press("Escape");
     await expect(sheet).toHaveCount(0);
   });
+
+  test("the sidebar nav collapses to one icon row, remembers the choice, and keeps shortcuts working", async ({ page }) => {
+    await open(page, "#/");
+    const nav = page.locator(".sidebar__nav");
+    await expect(nav).toBeVisible();
+    const expandedHeight = (await nav.boundingBox())!.height;
+    expect(expandedHeight).toBeGreaterThan(180);
+
+    await nav.getByRole("button", { name: "Collapse navigation" }).click();
+    await expect(nav).toHaveClass(/is-collapsed/);
+    const collapsedHeight = (await nav.boundingBox())!.height;
+    expect(collapsedHeight).toBeLessThan(50);
+
+    // Every collapsed nav icon sits on the same horizontal row, with no ::after key badge.
+    const items = await nav.locator(".nav-item").evaluateAll((els) =>
+      els.map((el) => ({
+        top: el.getBoundingClientRect().top,
+        after: getComputedStyle(el, "::after").content,
+      })),
+    );
+    expect(items.length).toBeGreaterThanOrEqual(7);
+    for (const item of items) {
+      expect(Math.abs(item.top - items[0].top)).toBeLessThanOrEqual(2);
+      expect(item.after).toBe("none");
+    }
+
+    if (SHOTS) {
+      await page.locator(".sidebar").screenshot({ path: `${SHOTS}/sidebar-collapsed-dark.png` });
+      await page.emulateMedia({ colorScheme: "light" });
+      await settled(page);
+      await page.locator(".sidebar").screenshot({ path: `${SHOTS}/sidebar-collapsed-light.png` });
+      await page.emulateMedia({ colorScheme: "dark" });
+    }
+
+    // Shortcuts still navigate while collapsed.
+    await page.keyboard.press("r");
+    await expect(page).toHaveURL(/#\/schedules$/);
+    await page.keyboard.press("t");
+    await expect(page).toHaveURL(/#\/tasks$/);
+
+    // The collapsed choice persists across reloads on this device.
+    await page.reload();
+    await online(page);
+    await expect(nav).toHaveClass(/is-collapsed/);
+
+    // Expanding restores the full labeled list.
+    await nav.getByRole("button", { name: "Expand navigation" }).click();
+    await expect(nav).not.toHaveClass(/is-collapsed/);
+    expect((await nav.boundingBox())!.height).toBeGreaterThan(180);
+  });
 });
 
 test.describe("on a touch screen", () => {

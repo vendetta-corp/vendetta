@@ -146,7 +146,7 @@
    line, after the time, so the title keeps its line's width. All share one column of one width, so
    "1" and "A1" line up; counts and times sit left of it. A list page typed lights its rows' keys
    and dims the rest. */
-.shows-keys .nav-item[data-key-badge]::after,
+.shows-keys .sidebar__nav:not(.is-collapsed) .nav-item[data-key-badge]::after,
 :is(.shows-keys, [data-list-page]) .sidebar__list [data-key-line]::after {
   content: attr(data-key-badge);
   flex: none;
