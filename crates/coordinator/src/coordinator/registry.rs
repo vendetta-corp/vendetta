@@ -22,6 +22,20 @@ use vendetta_protocol::{
 /// The most workers one coordinator enrolls.
 pub(crate) const MAX_WORKERS: usize = 64;
 
+/// Whether a worker that last linked with `revision` and `build` runs other code
+/// than `mine`: their commits when both name one, as a build (the executable's
+/// hash) differs on every platform; their builds otherwise. A worker that never
+/// linked (no build) is not.
+fn outdated(revision: Option<&str>, build: &str, mine: &BuildInfo) -> bool {
+    fn named(revision: Option<&str>) -> Option<&str> {
+        revision.filter(|revision| !revision.is_empty())
+    }
+    match (named(revision), named(mine.revision.as_deref())) {
+        (Some(theirs), Some(mine)) => theirs != mine,
+        _ => !build.is_empty() && build != mine.build,
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Record {
@@ -188,7 +202,7 @@ impl Registry {
                     revision: record.revision.clone(),
                     build: record.build.clone(),
                 },
-                outdated: !record.build.is_empty() && record.build != self.build.build,
+                outdated: outdated(record.revision.as_deref(), &record.build, &self.build),
                 app_url: record.app_url.clone(),
                 icon: record.icon.clone(),
                 sandboxes: Vec::new(),
@@ -490,6 +504,15 @@ mod tests {
     use super::*;
     use std::sync::{Arc, atomic::AtomicUsize};
 
+    fn registry_at(dir: &std::path::Path, revision: Option<&str>) -> Registry {
+        let build = BuildInfo {
+            version: "1".into(),
+            revision: revision.map(str::to_owned),
+            build: "b1".into(),
+        };
+        Registry::open(dir.join("workers.json"), build, Box::new(|_| {})).unwrap()
+    }
+
     fn registry(dir: &std::path::Path) -> (Registry, Arc<AtomicUsize>) {
         let events = Arc::new(AtomicUsize::new(0));
         let counted = events.clone();
@@ -648,5 +671,92 @@ mod tests {
         // The file read again holds what was saved.
         let (again, _) = super::tests::registry(dir.path());
         assert!(again.list().is_empty());
+    }
+
+    #[test]
+    fn a_worker_on_the_same_commit_is_current_whatever_its_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry_at(dir.path(), Some("r1"));
+        let (a, b) = ("000000000000000a", "000000000000000b");
+        registry.enroll(record(a, "a"), "token-a").unwrap();
+        registry.enroll(record(b, "b"), "token-b").unwrap();
+        registry
+            .link(&LinkHello {
+                revision: Some("r1".into()),
+                ..hello(a, "token-a", "b2")
+            })
+            .unwrap();
+        registry
+            .link(&LinkHello {
+                revision: Some("r0".into()),
+                ..hello(b, "token-b", "b1")
+            })
+            .unwrap();
+        let listed = registry.list();
+        assert_eq!(
+            listed
+                .iter()
+                .map(|w| (w.name.as_str(), w.outdated))
+                .collect::<Vec<_>>(),
+            [("a", false), ("b", true)]
+        );
+    }
+
+    #[test]
+    fn without_a_revision_on_either_side_builds_are_compared() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry_at(dir.path(), Some("r1"));
+        let (a, b, c, d) = (
+            "000000000000000a",
+            "000000000000000b",
+            "000000000000000c",
+            "000000000000000d",
+        );
+        registry.enroll(record(a, "a"), "token-a").unwrap();
+        registry.enroll(record(b, "b"), "token-b").unwrap();
+        registry.enroll(record(c, "c"), "token-c").unwrap();
+        registry.enroll(record(d, "d"), "token-d").unwrap();
+        registry.link(&hello(a, "token-a", "b1")).unwrap();
+        registry.link(&hello(b, "token-b", "b2")).unwrap();
+        registry
+            .link(&LinkHello {
+                revision: Some(String::new()),
+                ..hello(c, "token-c", "b2")
+            })
+            .unwrap();
+        let listed = registry.list();
+        assert_eq!(
+            listed
+                .iter()
+                .map(|w| (w.name.as_str(), w.outdated))
+                .collect::<Vec<_>>(),
+            [("a", false), ("b", true), ("c", true), ("d", false)]
+        );
+
+        let dir_none = tempfile::tempdir().unwrap();
+        let (registry, _) = self::registry(dir_none.path());
+        registry.enroll(record(a, "a"), "token-a").unwrap();
+        registry.enroll(record(b, "b"), "token-b").unwrap();
+        registry.enroll(record(c, "c"), "token-c").unwrap();
+        registry
+            .link(&LinkHello {
+                revision: Some("r1".into()),
+                ..hello(a, "token-a", "b1")
+            })
+            .unwrap();
+        registry
+            .link(&LinkHello {
+                revision: Some("r1".into()),
+                ..hello(b, "token-b", "b2")
+            })
+            .unwrap();
+        let listed = registry.list();
+        assert_eq!(
+            listed
+                .iter()
+                .map(|w| (w.name.as_str(), w.outdated))
+                .collect::<Vec<_>>(),
+            [("a", false), ("b", true), ("c", false)]
+        );
     }
 }

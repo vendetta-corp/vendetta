@@ -78,7 +78,8 @@ pub struct Worker {
     /// What it ran when it last linked.
     #[serde(default, flatten)]
     pub build: BuildInfo,
-    /// Its build differs from the coordinator's.
+    /// It runs another commit than the coordinator; when either has no
+    /// revision (a build from a changed checkout), another build.
     #[serde(default)]
     pub outdated: bool,
     /// Its app endpoint, where apps go when the coordinator is down.
