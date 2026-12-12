@@ -132,8 +132,9 @@ def main():
     short = Path(tempfile.mkdtemp(prefix='vth-', dir='/tmp'))
     scratch = Path(tempfile.mkdtemp(prefix='vt-vmh-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     binary = install(scratch)
-    vms = Vms(kind, scratch / 'vms', binary)
-    vm_bases.seed(vms.dir, 'host')
+    folder = scratch / 'vms'
+    vms = Vms(kind, folder, binary, vm_bases.budget(20, vm_bases.seed(folder, 'host')))
+    built_ids = set()
     failed = None
     with contextlib.ExitStack() as stack:
         # Held for a micro VM too: host options asks libvirt whether a full VM could be made.
@@ -180,7 +181,7 @@ prefix = "{prefix}"
 
 [vms]
 dir = "{vms.dir}"
-budget = "20G"
+budget = "{vms.settings['budget']}"
 min_free = "8G"
 images = "podman"
 
@@ -306,11 +307,12 @@ listen = "{relay_socket}"
                 subprocess.run([str(vms.program), 'host', '-'], input=json.dumps({
                     'method': 'destroy', 'params': {'name': HOST}, 'deadline_ms': 120000,
                     'settings': vms.settings}), capture_output=True, text=True, timeout=180)
+            built_ids.update(vm_bases.image_ids(prefix))
             images = run(['podman', 'images', '--format', '{{.Repository}}:{{.Tag}}'], check=False).stdout.split()
             for image in images:
                 if prefix in image:
                     run(['podman', 'image', 'rm', '--force', image], check=False)
-    vm_bases.keep(vms.dir, 'host')
+    vm_bases.keep(vms.dir, 'host', built_ids)
     if (scratch / 'parent.toml').exists():
         run([str(binary), '--config', str(scratch / 'parent.toml'), 'vm', 'prune'],
             env={**os.environ, 'XDG_STATE_HOME': str(short / 'parent-s')}, check=False, timeout=300)

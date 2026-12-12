@@ -123,10 +123,10 @@ class Vms:
     """The KIND's provisioner called directly, as the worker calls it: to look
     inside the VM and to clean up after."""
 
-    def __init__(self, kind, folder, binary=BINARY):
+    def __init__(self, kind, folder, binary=BINARY, budget='12G'):
         self.kind = kind
         self.dir = folder
-        self.settings = {'dir': str(folder), 'budget': '12G', 'min_free': '8G', 'images': 'podman'}
+        self.settings = {'dir': str(folder), 'budget': budget, 'min_free': '8G', 'images': 'podman'}
         self.program = binary.with_name(f'vendetta-provision-{kind}')
 
     def call(self, method, params=None, deadline=120, check=True):
@@ -163,8 +163,8 @@ def main():
     runtime_dir = short / 'run'
     runtime_folder(runtime_dir)
     binary = install(scratch)
-    vms = Vms(kind, scratch / 'vms', binary)
-    vm_bases.seed(vms.dir, 'guest')
+    folder = scratch / 'vms'
+    vms = Vms(kind, folder, binary, vm_bases.budget(12, vm_bases.seed(folder, 'guest')))
     env = dict(os.environ)
     for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG'):
         env.pop(variable, None)
@@ -194,7 +194,7 @@ checkouts = "{scratch / 'checkouts'}"
 
 [vms]
 dir = "{vms.dir}"
-budget = "12G"
+budget = "{vms.settings['budget']}"
 min_free = "8G"
 images = "podman"
 cpus = 2
@@ -316,11 +316,12 @@ listen = "{relay_socket}"
         if vms.exists(container):
             print(f'teardown: a VM left behind: {container}')
             vms.call('remove', {'name': container, 'force': True}, check=False)
+        built_ids = vm_bases.image_ids(prefix)
         images = run(['podman', 'images', '--format', '{{.Repository}}:{{.Tag}}'], check=False).stdout.split()
         for image in images:
             if prefix in image:
                 run(['podman', 'image', 'rm', '--force', image], check=False)
-        vm_bases.keep(vms.dir, 'guest')
+        vm_bases.keep(vms.dir, 'guest', built_ids)
         if config.exists():
             run([*cli, 'vm', 'prune'], env=env, check=False, timeout=300)
         run(['tmux', '-S', str(tmux_socket), 'kill-server'], env=env, check=False)

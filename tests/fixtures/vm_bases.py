@@ -5,7 +5,10 @@ per image, and each check made the same one in its own `[vms] dir`. `keep(DIR, K
 bases a check made into ~/.cache/vendetta-tests/vm-bases/KIND/, `seed(DIR, KIND)` copies them into
 the next check's folder before it starts, both as reflinks (instant, no space; on a filesystem
 without them nothing is kept). Only bases whose image still exists (tests/slot's podman keeps
-each kind of build's layers, so the next check's build gives the same id) are kept or seeded.
+each kind of build's layers, so the next check's build gives the same id) are seeded, and only the
+base of the image a check built is kept, as its kind's one. A seeded base counts in `[vms] budget`
+as its full size (st_blocks), and one whose image the check no longer builds (its sources changed)
+stays beside the base made: `seed` returns the bytes it added, which the check adds to its budget.
 The checks that prove a base is made (vms_provision_*, vms_image) never seed.
 VENDETTA_TEST_KEEP_LAYERS=0 turns this off with the layers."""
 
@@ -33,34 +36,59 @@ def _copy(source, target):
     return True
 
 
+def _allocated(path):
+    return sum(entry.stat().st_blocks * 512 for entry in path.rglob('*') if entry.is_file())
+
+
 def seed(folder, kind):
-    """Copies the cached `kind` bases whose image still exists into `folder`'s bases/."""
+    """Copies the cached `kind` base whose image still exists into `folder`'s bases/: the bytes
+    it added to the folder, for the check's `[vms] budget`."""
     cached = CACHE / kind
     if not cached.is_dir() or os.environ.get('VENDETTA_TEST_KEEP_LAYERS') == '0':
-        return []
-    seeded = []
+        return 0
+    seeded = 0
     for base in sorted(cached.iterdir()):
         if base.name.startswith('.') or not (base / 'meta.json').is_file():
             continue
         target = Path(folder) / 'bases' / base.name
         if not target.exists() and _exists(base.name) and _copy(base, target):
-            seeded.append(base.name)
+            seeded += _allocated(target)
     return seeded
 
 
-def keep(folder, kind):
-    """Copies `folder`'s made bases of a still-existing image into the cache as `kind`'s only ones."""
+def budget(gib, seeded):
+    """`[vms] budget` of `gib` GiB for what the check makes, beside the bytes `seed` added."""
+    return f'{(gib << 30) + seeded}'
+
+
+def image_ids(prefix):
+    """The ids of the images whose name holds `prefix`: what a check built, before it removes them."""
+    names = subprocess.run(['podman', 'images', '--format', '{{.Repository}}:{{.Tag}}'],
+                           capture_output=True, text=True).stdout.split()
+    ids = set()
+    for name in names:
+        if prefix in name:
+            done = subprocess.run(['podman', 'image', 'inspect', '--format', '{{.Id}}', name],
+                                  capture_output=True, text=True)
+            ids.update(done.stdout.split())
+    return ids
+
+
+def keep(folder, kind, ids):
+    """Copies `folder`'s base of an image in `ids` (the check's build), when it still exists, into
+    the cache as `kind`'s only one. A check that built nothing leaves the cache as it is."""
     bases = Path(folder) / 'bases'
     if os.environ.get('VENDETTA_TEST_KEEP_LAYERS') == '0':
         return
-    made = [base for base in sorted(bases.iterdir()) if not base.name.startswith('.')
+    made = [base for base in sorted(bases.iterdir()) if base.name in ids
             and (base / 'meta.json').is_file() and _exists(base.name)] if bases.is_dir() else []
+    if not made:
+        return
     cached = CACHE / kind
     for base in made:
         if not (cached / base.name).exists():
             _copy(base, cached / base.name)
     names = {base.name for base in made}
-    if cached.is_dir():
-        for old in cached.iterdir():
-            if old.name not in names and (old.name.startswith('.') or not _exists(old.name)):
-                shutil.rmtree(old, ignore_errors=True)
+    for old in cached.iterdir():
+        if old.name not in names:
+            shutil.rmtree(old, ignore_errors=True)
