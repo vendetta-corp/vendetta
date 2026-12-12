@@ -29,7 +29,7 @@ Every read is bounded (a file of at most 256 KiB, a call's deadline). The sample
 the watched main loop, which also answers the service; the worker's calls (agents,
 sandboxes, the fleet) run on a second connection in their own watched loop, so a slow
 answer never holds up the page. `VENDETTA_TEST_RESOURCES_SLOW_MS` shortens the 10 s pass
-for owned tests.
+for owned tests, and `VENDETTA_TEST_DASHBOARD_RESOURCES_MS` the Overview's 10 s read of its summary.
 
 ## Nav
 

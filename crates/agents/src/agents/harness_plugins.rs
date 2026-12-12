@@ -56,6 +56,9 @@ struct Registry {
     on_demand: BTreeSet<String>,
     /// Those of them running now, declared or not.
     spawned: BTreeSet<String>,
+    /// The worker is stopping its plugins: none starts again, and no call
+    /// waits for one.
+    stopping: bool,
 }
 
 vendetta_instance::instance_local! {
@@ -65,6 +68,7 @@ vendetta_instance::instance_local! {
         plugins: Vec::new(),
         on_demand: BTreeSet::new(),
         spawned: BTreeSet::new(),
+        stopping: false,
     });
 }
 
@@ -131,6 +135,7 @@ struct Kept {
 /// are known.
 pub fn configure(directory: &Path, plugins: &[String], on_demand: &[String]) {
     let mut registry = REGISTRY.lock().unwrap();
+    registry.stopping = false;
     registry.plugins = plugins.to_vec();
     registry.on_demand = on_demand.iter().cloned().collect();
     if registry.directory.is_none() {
@@ -290,6 +295,22 @@ pub fn spawned(plugin: &str) {
         &mut registry,
         |entry| entry.plugin == plugin,
         || State::Starting,
+    ) {
+        drop(registry);
+        changed();
+    }
+}
+
+/// The worker is stopping its plugins: a call to a harness whose plugin is
+/// not running fails at once, `harness_unavailable`, rather than waiting
+/// for a start that will not come.
+pub fn stopping() {
+    let mut registry = REGISTRY.lock().unwrap();
+    registry.stopping = true;
+    if move_to(
+        &mut registry,
+        |entry| matches!(entry.state, State::Starting),
+        || State::Down,
     ) {
         drop(registry);
         changed();
@@ -501,6 +522,9 @@ pub fn starting(id: &str) -> bool {
     let plugin = format!("harness-{id}");
     let (known, spawned) = {
         let registry = REGISTRY.lock().unwrap();
+        if registry.stopping {
+            return false;
+        }
         let known = registry
             .entries
             .get(id)
@@ -525,6 +549,9 @@ pub fn starting(id: &str) -> bool {
 /// that plugin runs only while asked for.
 pub fn wake(id: &str) -> bool {
     let mut registry = REGISTRY.lock().unwrap();
+    if registry.stopping {
+        return false;
+    }
     let plugin = registry
         .entries
         .get(id)

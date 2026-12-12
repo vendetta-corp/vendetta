@@ -301,4 +301,15 @@ fn a_never_declared_harness_is_starting_only_while_its_on_demand_plugin_runs() {
     assert!(wake("agy"));
     assert!(!wake("claude"));
     assert!(!running("agy"));
+    // As the worker stops its plugins nothing is starting and no call wakes
+    // one, so none waits; configuring them again, as a start does, undoes it.
+    stopping();
+    assert!(!starting("claude") && !starting("agy"));
+    assert!(!wake("agy"));
+    configure(
+        &directory.path().join("harnesses"),
+        &plugins,
+        &["harness-agy".to_owned()],
+    );
+    assert!(starting("claude"));
 }

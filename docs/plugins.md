@@ -573,7 +573,7 @@ vendetta notify status
 `harness-codex`, `harness-omp`, `harness-opencode`, and `harness-agy` run on demand: one
 starts when the worker first calls its harness (a launch, a transcript, a session list) or
 finds one of its agents running, and stops after 10 minutes with neither. The first call
-waits while it starts.
+waits while it starts; once the worker is stopping, a call fails at once instead.
 
 A plugin's stderr goes to the worker's log,
 `~/.local/state/vendetta/notifications/worker.log`, which each `notify start` empties,

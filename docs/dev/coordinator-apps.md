@@ -117,7 +117,7 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
 ## Devices
 
 - Adopt: a linked worker tells its own paired devices and web push key (`paired`) at
-  link and whenever they change, and the coordinator adopts every linked worker's (all
+  link (none, when it has none) and whenever they change, and the coordinator adopts every linked worker's (all
   of an owner's workers' devices are the owner's), so existing pairings carry over and
   are pushed to. Its app waits up to 10 s at its first start for the Master's worker's
   (`master.rs`; a coordinator with no app starts its plugins at once), and takes that worker's web push key while no browser is subscribed to

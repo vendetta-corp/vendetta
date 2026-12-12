@@ -30,7 +30,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 # The plugin's spacing between counted misses, shortened from its 5 s.
-MISS_SPACING = 1.5
+MISS_SPACING = 1.0
 sys.path.insert(0, str(HERE))
 import owned_worker  # noqa: E402
 from people_cli import Fixture, check, free_port  # noqa: E402
@@ -256,7 +256,7 @@ def scenario(fixture, control, admin_port):
     time.sleep(.5)  # sleep-ok: a window in which one miss must not switch back
     check(moved(their_state) == name_url, f'one miss switched back: {moved(their_state)}')
     for _ in range(3):
-        time.sleep(MISS_SPACING + .5)  # sleep-ok: misses count only this far apart
+        time.sleep(MISS_SPACING + .2)  # sleep-ok: misses count only this far apart
         sync()
     wait('ana back on the port', lambda: moved(their_state) == port_url, timeout=90)
     check(config.read_text() == their_config, 'their config was rewritten')
