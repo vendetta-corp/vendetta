@@ -41,7 +41,9 @@ agy (#299): the worker serves `agy.sock`; agy's token file gets the bridge's pla
 and the launch Cloud Code and user info URLs on the bridge, no token; the turn reaches
 the stand-in with the coordinator's token, never the placeholder, nothing off the allow
 list; the bridge refuses a stranger; on the host's own login (`[claude] login`) agy
-launches with none of it and the placeholder leaves its token file.
+launches with none of it and the placeholder leaves its token file. Then, on a coordinator
+holding no Google login whose `agy_worker` names the worker, agy on the coordinator's login
+reaches the stand-in with the worker's own token, through the worker's own proxy.
 
 No synthetic token in the worker's state or any log.
 
@@ -104,6 +106,8 @@ CODEX_TOKEN = jwt({'exp': int(time.time()) + 8 * 3600, 'https://api.openai.com/a
     'chatgpt_account_id': ACCOUNT, 'chatgpt_user_id': 'user-SYNTHETIC', 'chatgpt_plan_type': 'pro'}})
 
 AGY_TOKEN = 'SYNTHETIC-google-coordinator-' + 'g' * 40
+# The joined worker's own Google login, which `agy_worker` has serve the fleet.
+AGY_WORKER_TOKEN = 'SYNTHETIC-google-worker-' + 'w' * 40
 AGY_REPLY = 'vendetta-agy-proxy-reply'
 AGY_ANSWERS = {
     'loadCodeAssist': {'currentTier': {'id': 'free-tier', 'name': 'Free'},
@@ -335,7 +339,7 @@ class Fleet:
     """An owned coordinator on synthetic Claude, Codex, and (with `agy`) Google logins
     against the stand-ins, and an owned worker joined to it."""
 
-    def __init__(self, stack, temp, harnesses, tools):
+    def __init__(self, stack, temp, harnesses, tools, agy_worker=False):
         self.temp, self.stack = temp, stack
         servers = {'anthropic': Upstream, 'chatgpt': ChatGPT, 'google': Google}
         ports = {}
@@ -395,7 +399,30 @@ codex_auth = "{codex_auth}"
 codex = "{no_refresh}"
 codex_upstream = "http://127.0.0.1:{ports['chatgpt']}"
 '''
-        if 'agy' in harnesses:
+        worker_proxy = ''
+        if agy_worker:
+            # The coordinator holds no Google login: the worker's own serves the fleet.
+            origin = f'http://127.0.0.1:{ports["google"]}'
+            coordinator_toml += 'agy_worker = "w"\n'
+            own = temp / 'wl/agy/antigravity-oauth-token'
+            own.parent.mkdir(parents=True)
+            own.write_text(json.dumps({'auth_method': 'consumer', 'token': {
+                'access_token': AGY_WORKER_TOKEN, 'token_type': 'Bearer', 'refresh_token': 'SYNTHETIC-refresh',
+                'expiry': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + 8 * 3600))}}))
+            own.chmod(0o600)
+            missing = temp / 'wl/none'
+            worker_proxy = f'''
+[plugins.claude-proxy]
+credentials = "{missing}"
+claude = "{no_refresh}"
+codex_auth = "{missing}"
+codex = "{no_refresh}"
+agy_auth = "{own}"
+agy = "{no_refresh}"
+agy_upstream = "{origin}"
+agy_userinfo_upstream = "{origin}"
+'''
+        elif 'agy' in harnesses:
             # Only in agy's namespace: the worker writes the placeholder into agy's token file.
             agy_auth = temp / 'c/agy/antigravity-oauth-token'
             agy_auth.parent.mkdir(parents=True)
@@ -449,7 +476,8 @@ agy_userinfo_upstream = "{origin}"
         self.socket = str(temp / 'tmux.sock')
         self.config = temp / 'w/worker.toml'
         self.config.write_text(owned_worker.tmux_table(self.socket) + (
-            '\n[harnesses.omp]\nlogins = { codex = "coordinator" }\n' if 'omp-codex' in harnesses else ''))
+            '\n[harnesses.omp]\nlogins = { codex = "coordinator" }\n' if 'omp-codex' in harnesses else '')
+            + worker_proxy)
         subprocess.run(['tmux', '-S', self.socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'work',
                         '-x', '160', '-y', '40', '-c', str(self.workdir), 'sleep 900'], env=env, check=True)
         stack.callback(lambda: subprocess.run(['tmux', '-S', self.socket, 'kill-server'], env=env,
@@ -798,13 +826,40 @@ def agy(fleet):
     print('PASS on its own login, agy launches as before, and the placeholder left its token file')
 
 
+def agy_from_worker(fleet):
+    """The coordinator's Google login served by a worker's own (`agy_worker`): the
+    coordinator pipes the host's `agy.sock` on to that worker's own proxy."""
+    served = fleet.temp / 'w/state/vendetta/coordinator/fleet-agy/agy.sock'
+    waiting.wait(served.exists, 'the worker\'s own proxy serves no fleet agy.sock', 30)
+    waiting.wait(lambda: (fleet.proxies / 'agy.sock').exists(), 'the worker mirrors no agy.sock', 30)
+    sent = len(google_seen)
+    pid, launched = fleet.launch('agy', 'launch')
+    assert launched['env'].get('CLOUD_CODE_URL', '').startswith('http://127.0.0.1:'), launched
+    result = fleet.result('out', pid, 'agy')
+    seen = google_seen[sent:]
+    assert result['code'] == 0 and AGY_REPLY in result['stdout'], (
+        f"agy exited {result['code']}: {result['stderr']}\nupstream: {[r['path'] for r in seen]}\n"
+        f"agy's log:\n{result['log']}")
+    assert any(request['path'] == '/v1internal:streamGenerateContent' for request in seen), seen
+    for request in seen:
+        assert request['authorization'] == f'Bearer {AGY_WORKER_TOKEN}', request
+    print('PASS with agy_worker naming the worker, its agy on the coordinator\'s Google login reaches '
+          'Cloud Code with the worker\'s own token, the coordinator holding none')
+
+
 def run(harnesses, tools):
-    with tempfile.TemporaryDirectory(prefix='vl-') as temporary, contextlib.ExitStack() as stack:
-        fleet = Fleet(stack, Path(temporary), harnesses, tools)
-        if 'agy' in harnesses:
+    if 'agy' in harnesses:
+        with tempfile.TemporaryDirectory(prefix='vl-') as temporary, contextlib.ExitStack() as stack:
+            fleet = Fleet(stack, Path(temporary), harnesses, tools)
             agy(fleet)
             fleet.no_tokens([AGY_TOKEN, CLAUDE_TOKEN, CODEX_TOKEN])
-            return
+        with tempfile.TemporaryDirectory(prefix='vl-') as temporary, contextlib.ExitStack() as stack:
+            fleet = Fleet(stack, Path(temporary), harnesses, tools, agy_worker=True)
+            agy_from_worker(fleet)
+            fleet.no_tokens([AGY_WORKER_TOKEN, CLAUDE_TOKEN, CODEX_TOKEN])
+        return
+    with tempfile.TemporaryDirectory(prefix='vl-') as temporary, contextlib.ExitStack() as stack:
+        fleet = Fleet(stack, Path(temporary), harnesses, tools)
         ompc = OmpClaude(fleet) if 'omp-claude' in harnesses else None
         codex = Codex(fleet) if 'codex' in harnesses else None
         # On the coordinator's login, then the host's own.

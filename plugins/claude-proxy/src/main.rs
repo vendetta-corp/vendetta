@@ -124,6 +124,11 @@ struct Settings {
     /// Cloud Code's address, for Antigravity; `http://` only to loopback, for tests.
     #[schemars(extend("default" = "https://daily-cloudcode-pa.googleapis.com"))]
     agy_upstream: Option<String>,
+    /// On a coordinator: the linked worker whose own Antigravity login serves
+    /// every worker's agents that take the coordinator's, by name; its own Claude
+    /// proxy reads and refreshes it, and this host's is never read.
+    #[serde(rename = "agy_worker")]
+    _agy_worker: Option<String>,
     /// Google's user info address, for Antigravity; `http://` only to loopback, for tests.
     #[schemars(extend("default" = "https://www.googleapis.com"))]
     agy_userinfo_upstream: Option<String>,
