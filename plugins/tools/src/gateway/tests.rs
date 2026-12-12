@@ -226,12 +226,14 @@ fn a_first_listing_waits_for_an_upstream_not_listed_yet() {
         json!({"jsonrpc": "2.0", "method": "notifications/vendetta/wanted",
         "params": {"servers": ["one"]}}),
     );
+    // Both ask before anything was listed; the answers wait for the listing.
+    target.send(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}));
+    fleet.send(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}));
     // The plugin's loop: lists what is wanted and sets the target's view.
     let looping = Arc::new(AtomicBool::new(true));
     {
         let (gateway, gate, looping) = (gateway.clone(), gate.clone(), looping.clone());
         thread::spawn(move || {
-            thread::sleep(Duration::from_millis(300));
             while looping.load(Ordering::Acquire) {
                 gateway.upkeep(&["one".to_owned()].into(), &BTreeSet::new(), None);
                 gate.set_view(gateway.view("host", &["one".to_owned()], &[]));
@@ -247,9 +249,9 @@ fn a_first_listing_waits_for_an_upstream_not_listed_yet() {
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    let listed = target.call(1, "tools/list", json!({}));
+    let listed = target.until(|message| message["id"] == 1);
     assert_eq!(names(&listed), ["cping"]);
-    let listed = fleet.call(1, "tools/list", json!({}));
+    let listed = fleet.until(|message| message["id"] == 1);
     assert_eq!(names(&listed), ["one/cping"]);
     assert!(!gate.view().pending);
     looping.store(false, Ordering::Release);
