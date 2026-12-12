@@ -271,8 +271,10 @@ listen = "{relay_socket}"
             run([*inside, 'sh', '-c', 'echo kept > /home/agent/.claude/kept'], env=boxed)
             # Volumes an earlier container wrote in another user mapping: the new
             # container's entrypoint writes Claude's settings as it starts.
-            run(['podman', 'exec', '--user', 'root', container, 'chown', '-R', 'root:root', '/home/agent/.claude'],
-                env=boxed)
+            # Claude's lock and temporary files may go meanwhile: what stays is root's.
+            run(['podman', 'exec', '--user', 'root', container, 'sh', '-c',
+                 'chown -R root:root /home/agent/.claude 2>/dev/null; '
+                 'test "$(stat -c %u /home/agent/.claude/kept)" = 0'], env=boxed)
             newer = f'{tag}-claude0'
             user = run([runtime, 'image', 'inspect', '--format', '{{.Config.User}}', tag]).stdout.strip() or 'root'
             (scratch / 'Newer').write_text(
