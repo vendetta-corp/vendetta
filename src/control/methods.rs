@@ -2040,9 +2040,18 @@ impl Control {
                         conversation = Some(key.to_owned());
                     }
                     let id = agent["id"].as_str().unwrap_or_default().to_owned();
+                    // A harness that names its conversation only with its
+                    // first prompt (agy) takes that prompt before it is named.
                     let named = agent["session_id"]
                         .as_str()
-                        .is_some_and(|session| !session.is_empty());
+                        .is_some_and(|session| !session.is_empty())
+                        || agent["provider"]
+                            .as_str()
+                            .and_then(vendetta_base::harnesses::id_of)
+                            .is_some_and(|provider| {
+                                vendetta_agents::agents::harness::capabilities(provider)
+                                    .idle_until_recorded
+                            });
                     let status = (named && !id.is_empty())
                         .then(|| {
                             self.call(
