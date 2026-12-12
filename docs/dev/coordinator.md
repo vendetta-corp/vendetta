@@ -56,7 +56,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
   `unwrap_keys`, `KEY_ARGS`); a listing's entries pass through as written, keys
   wrapped by `WRAPPING`.
 - Each worker checks its caller first as for its sandboxes' agents (`OWNER_ONLY`,
-  `origin_for_sandbox` for prompts), since the other runs the call as its owner's. An
+  `origin_for_sandbox` for prompts), since the other runs the call as its owner's;
+  `resume_agent` also from the worker itself, whose reconciler resumes a declared agent it
+  placed on another worker. An
   origin relayed over the coordinator's or a sandbox's link was decided by the relay and
   is kept, for a host's sandboxes as for its own agents (`relays_decided_origins`).
 
@@ -159,7 +161,8 @@ more at once than the sockets hold.
 Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 In process (`src/fleet_tests`, World's coordinator and workers, Deploy's nextest): `coordinator`,
-`fleet_places`, `fleet_projects`, `master`, `leases`, `schedules`, `credentials`, and `hosts`, with stand-in workers on links
+`fleet_places`, `fleet_projects`, `declared_resume` (a file's agent on B, quiet past B's
+listed week, resumed), `master`, `leases`, `schedules`, `credentials`, and `hosts`, with stand-in workers on links
 of their own, a relay `cut()` as the coordinator down, and `kill()` as a worker gone. Workers
 `enroll` with no reload: set `VENDETTA_TEST_COORDINATOR_POLL_MS`. `Worker::with_tmux` launches
 fixture agents on a tmux server of its own; `Forge` serves `https://git.example.dev/`.

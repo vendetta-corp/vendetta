@@ -1,0 +1,209 @@
+//! A project file's agent placed on another worker resumes its own
+//! conversation there after it exits quiet past the week that worker's
+//! history lists (or pushed out of its newest journals): A asks B for the
+//! conversation by its key, through the coordinator, never judging it gone
+//! from a listing that no longer holds it.
+
+use super::*;
+
+const ID: &str = "git:git.example.dev/team/shop";
+const FILE: &str =
+    "[agents.remote]\nprovider = \"fixture\"\non = { place = \"b\" }\nbrief = \"REMOTE BRIEF\"\n";
+
+/// Its own agents.
+fn agents(worker: &Worker) -> Vec<Value> {
+    worker.call("list_agents", json!({}))["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|agent| agent["worker"].is_null())
+        .cloned()
+        .collect()
+}
+
+/// The file's declared agent `remote` in `folder`, as `worker` runs it.
+fn remote(worker: &Worker, folder: &str) -> Value {
+    worker.call("project_files", json!({}))["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|file| file["folder"] == folder)
+        .flat_map(|file| file["agents"].as_array().cloned().unwrap_or_default())
+        .find(|agent| agent["id"] == "remote")
+        .unwrap_or(Value::Null)
+}
+
+/// B's own entries of conversation `key`, as its history gives them: by key
+/// with `exact`, else from its listing.
+fn history(worker: &Worker, key: &str, exact: bool) -> Vec<Value> {
+    let params = if exact {
+        json!({"conversation_key": key})
+    } else {
+        json!({"limit": 2000})
+    };
+    worker.call("list_history", params)["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["conversation_key"] == key)
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_declared_agent_on_another_worker_resumes_its_conversation_after_a_quiet_week() {
+    timers(&[
+        ("COORDINATOR_POLL", "200"),
+        ("AGENT_SCAN", "250"),
+        ("PROJECT_READ", "500"),
+        ("PROJECT_FETCH", "500"),
+        ("SANDBOX_GONE", "300"),
+    ]);
+    let forge = Forge::new();
+    let url = forge.repo("team/shop", &[("vendetta.toml", FILE)]);
+    let coordinator = Coordinator::start("");
+    let (a, b) = thread::scope(|scope| {
+        let start = |name: &'static str| {
+            let forge = &forge;
+            scope.spawn(move || Worker::with_tmux(name, Some(forge), |_| String::new()))
+        };
+        let (a, b) = (start("a"), start("b"));
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    let (a_checkout, b_checkout) = (a.0.dir.join("shop"), b.0.dir.join("shop"));
+    forge.clone(&url, &a_checkout);
+    forge.clone(&url, &b_checkout);
+    // A first: it runs the Master, and so the project file.
+    a.join(&coordinator, "a");
+    b.join(&coordinator, "b");
+    // An agent in each worker's checkout files it, so b is a place of the project.
+    for (worker, checkout) in [(&a, &a_checkout), (&b, &b_checkout)] {
+        worker.owner(
+            "create_agent",
+            json!({"provider": "fixture", "cwd": checkout}),
+        );
+    }
+    wait(
+        || "A offers place b".into(),
+        || {
+            a.call("list_projects", json!({}))["projects"]
+                .as_array()?
+                .iter()
+                .find(|project| project["id"] == ID)?["places"]
+                .as_array()?
+                .iter()
+                .any(|place| place["place"] == "b")
+                .then_some(())
+        },
+    );
+
+    // Trusted on A, the file's agent starts on B and takes its brief.
+    let folder = a_checkout.to_str().unwrap().to_owned();
+    let found = wait(
+        || "A reads the project file".into(),
+        || {
+            a.call("project_files", json!({}))["files"]
+                .as_array()?
+                .iter()
+                .find(|file| file["folder"] == folder.as_str())
+                .cloned()
+        },
+    );
+    a.owner(
+        "trust_project",
+        json!({"folder": folder, "trusted": true, "hash": found["hash"]}),
+    );
+    let bound = wait(
+        || format!("A binds it: {}", remote(&a, &folder)),
+        || {
+            let remote = remote(&a, &folder);
+            (remote["state"] == "running" && remote["place"] == "b")
+                .then(|| remote["conversation_key"].as_str().map(str::to_owned))
+                .flatten()
+        },
+    );
+    assert!(bound.starts_with("vendetta:worker:"), "{bound}");
+    // B's own agent of that conversation, once it has taken its brief.
+    let (agent, running) = wait(
+        || format!("the declared agent briefed on B: {:?}", agents(&b)),
+        || {
+            let agent = agents(&b).into_iter().find(|agent| {
+                agent["conversation_key"]
+                    .as_str()
+                    .is_some_and(|key| bound.ends_with(&format!(":{key}")))
+            })?;
+            let running = b.0.agent_at(agent["pid"].as_u64()? as u32);
+            running
+                .received()
+                .iter()
+                .any(|text| text.contains("REMOTE BRIEF"))
+                .then_some((agent, running))
+        },
+    );
+    let inner = agent["conversation_key"].as_str().unwrap().to_owned();
+
+    // The coordinator down, it exits on B and goes quiet past the week.
+    coordinator.cut();
+    wait(
+        || "A sees the coordinator go".into(),
+        || (a.status()["state"] == "unreachable").then_some(()),
+    );
+    running.kill();
+    wait(
+        || "B records it exited".into(),
+        || {
+            history(&b, &inner, true)
+                .iter()
+                .any(|entry| entry["exited"] == true)
+                .then_some(())
+        },
+    );
+    let journals = b.0.run(vendetta_agents::agents::history::directory);
+    let week = std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+    for file in std::fs::read_dir(&journals).unwrap().flatten() {
+        std::fs::File::options()
+            .write(true)
+            .open(file.path())
+            .unwrap()
+            .set_modified(week)
+            .unwrap();
+    }
+    // The folder changed, so no listing of it before is reused.
+    let touched = journals.join("touched");
+    std::fs::write(&touched, "").unwrap();
+    std::fs::remove_file(&touched).unwrap();
+    assert!(
+        history(&b, &inner, false).is_empty(),
+        "B's listing still holds the quiet conversation"
+    );
+    assert!(!history(&b, &inner, true).is_empty(), "B lost its record");
+
+    // Linked again, A resumes it on B, in its own conversation.
+    coordinator.restore();
+    wait(
+        || format!("A resumes it on B: {}", remote(&a, &folder)),
+        || {
+            let state = remote(&a, &folder)["state"].clone();
+            assert!(
+                !state.as_str().unwrap_or_default().starts_with("failed"),
+                "its conversation was judged gone: {}",
+                remote(&a, &folder)
+            );
+            agents(&b)
+                .iter()
+                .any(|now| {
+                    now["conversation_key"] == inner.as_str()
+                        && now["process_key"] != agent["process_key"]
+                })
+                .then_some(())
+        },
+    );
+    wait(
+        || format!("A reads it running: {}", remote(&a, &folder)),
+        || {
+            let remote = remote(&a, &folder);
+            (remote["state"] == "running" && remote["conversation_key"] == bound.as_str())
+                .then_some(())
+        },
+    );
+}

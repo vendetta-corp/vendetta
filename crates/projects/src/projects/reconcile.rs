@@ -1694,25 +1694,25 @@ impl Reconciler {
             .map_err(Failed::Certain)?;
         let worker = place.split('/').next().unwrap_or_default().to_owned();
         let control = self.routed().map_err(Failed::Certain)?;
+        // Asked of its worker by key, which finds one of any age while its
+        // transcript is kept: a listing holds only each worker's newest
+        // journals of the week. A worker that cannot be asked fails the call.
         let history = control
-            .call("list_history", json!({"limit": 2000}))
-            .map_err(Failed::Certain)?;
-        let entries = history["entries"].as_array().cloned().unwrap_or_default();
-        let Some(entry) = entries
-            .iter()
+            .call("list_history", json!({"conversation_key": conversation}))
+            .map_err(|error| {
+                Failed::Certain(anyhow::anyhow!(
+                    "{worker}'s history cannot be read now: {error:#}"
+                ))
+            })?;
+        let Some(entry) = history["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
             .find(|entry| entry["conversation_key"] == conversation.as_str())
+            .cloned()
         else {
-            // Only a worker whose history is listed says what is gone.
-            if entries
-                .iter()
-                .any(|entry| entry["worker"]["name"] == worker.as_str())
-            {
-                return Err(Failed::Gone(anyhow::anyhow!(
-                    "its conversation is no longer in {worker}'s history"
-                )));
-            }
-            return Err(Failed::Certain(anyhow::anyhow!(
-                "{worker}'s history cannot be read now"
+            return Err(Failed::Gone(anyhow::anyhow!(
+                "its conversation is no longer in {worker}'s history"
             )));
         };
         let id = entry["id"].as_str().unwrap_or_default().to_owned();

@@ -9,6 +9,7 @@
 mod app_delete;
 mod coordinator;
 mod credentials;
+mod declared_resume;
 mod dialogs;
 mod fleet_places;
 mod fleet_projects;
