@@ -321,6 +321,11 @@ export const register = on => {
     return next(e);
   });
 
+  // Observed: what a model switch printed, which its run does not return.
+  on('session.append', { door: 'command' }, ($, e, next) => {
+    bridge.commandRow(e);
+    return next(e);
+  });
   on('session.append', { door: 'tool-result' }, ($, e, next) => bridge.deliverHeld(nativeApi($), e, next));
 
   // Claude listed the main loop's skills itself (with a typed prompt): the
