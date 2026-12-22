@@ -249,13 +249,16 @@ type JournalKey = (u32, String, String);
 
 /// The records newer than the last `journaled` for their agent and
 /// conversation, now taken as journaled, each with whether it is the first
-/// of its conversation this process saw.
+/// of its conversation this process saw. None of a harness whose terminals
+/// journal themselves: a second writer of the same file would take entries
+/// from the first, and say less of where the agent is shown.
 fn unjournaled(
     journaled: &mut HashMap<JournalKey, i64>,
     observed: Vec<HookRecord>,
 ) -> Vec<(HookRecord, bool)> {
     observed
         .into_iter()
+        .filter(|record| !registry::terminals_record(&record.provider))
         .filter_map(|record| {
             let key = (
                 record.pid,

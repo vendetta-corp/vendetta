@@ -169,6 +169,7 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
 
 #[test]
 fn the_history_gets_each_hook_record_once_and_each_later_change() {
+    vendetta_layers_testing::serve();
     let record = |session: &str, updated_ms: i64| HookRecord {
         provider: "agy".into(),
         pid: 7,
@@ -217,6 +218,10 @@ fn the_history_gets_each_hook_record_once_and_each_later_change() {
         )),
         [("a".into(), 2, false)]
     );
+    // A terminal that journals itself is its history's only writer.
+    let mut own = record("c", 1);
+    own.provider = vendetta_layers_testing::SELF_SHOWN.into();
+    assert!(unjournaled(&mut journaled, vec![own]).is_empty());
 }
 
 #[test]
