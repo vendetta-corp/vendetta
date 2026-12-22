@@ -92,13 +92,15 @@ struct RootView: View {
                     model.receiveShared(url)
                 } else if ShareQueue.shareID(url) != nil {
                     // The share extension left files for a chat or a new chat.
+                    model.sharedFrom = model.here()
                     model.takeShares()
                 } else if url.scheme == "vendetta", url.host() == "command" {
                     // vendetta://command opens the line to the Master, as the Live Activity does.
                     model.openCommand()
                 } else if url.scheme == "vendetta", url.host() == "search" {
                     // vendetta://search[/QUERY] opens the search, with QUERY typed.
-                    model.openSearch(url.pathComponents.dropFirst().joined(separator: " "))
+                    let query = url.pathComponents.dropFirst().joined(separator: " ")
+                    model.closeCovers { model.openSearch(query) }
                 } else if mockSay(url) {
                 } else if url.scheme == "vendetta", url.host() == "voice" {
                     // vendetta://voice talks to Master from wherever you are;
@@ -255,7 +257,7 @@ extension RootView {
         restored = true
         // A link or a push that came first has the screen.
         if model.hasCredentials, model.current == nil, model.pendingPush == nil, let route = Route(path: savedRoute) {
-            model.show(route)
+            model.movingScreens { model.show(route) }
         }
     }
 }

@@ -2,6 +2,7 @@
 
 use super::*;
 use crossterm::event::KeyModifiers;
+use vendetta_protocol::rpc::projects::PlaceChoice;
 
 #[test]
 fn profiles_follow_provider_and_always_offer_inheritance() {
@@ -45,7 +46,7 @@ fn terminal_launches_take_their_project_from_cwd() {
     assert_eq!(dialog.project, "");
     assert_eq!(
         dialog.arguments().unwrap(),
-        serde_json::json!({"provider": "claude", "cwd": "/tmp", "placement": "terminal"})
+        serde_json::json!({"provider": "claude", "cwd": "/tmp", "place": "host", "placement": "terminal"})
     );
     assert!(
         Dialog::new(String::new(), "/tmp".into(), vec![])
@@ -64,7 +65,7 @@ fn invalid_input_cannot_reach_launch_confirmation() {
         &keys,
         terminals,
     );
-    assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
+    assert!(!dialog.confirming() && !dialog.dispatched && dialog.receiver.is_none());
     assert_eq!(dialog.error, "Give the folder's full path, starting with /");
     dialog.cwd = "/nonexistent-vendetta-folder".into();
     dialog.key(
@@ -72,7 +73,7 @@ fn invalid_input_cannot_reach_launch_confirmation() {
         &keys,
         terminals,
     );
-    assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
+    assert!(!dialog.confirming() && !dialog.dispatched && dialog.receiver.is_none());
     assert_eq!(
         dialog.error,
         "/nonexistent-vendetta-folder is not an existing folder"
@@ -84,7 +85,7 @@ fn invalid_input_cannot_reach_launch_confirmation() {
         &keys,
         terminals,
     );
-    assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
+    assert!(!dialog.confirming() && !dialog.dispatched && dialog.receiver.is_none());
     assert_eq!(
         dialog.error,
         "Enter a project name, or clear the folder to start a chat"
@@ -114,13 +115,6 @@ fn no_project_and_no_folder_starts_a_chat() {
 fn model_and_effort_follow_the_provider() {
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
     dialog.seed_provider("claude");
-    let at = |dialog: &Dialog, wanted| {
-        dialog
-            .inputs()
-            .iter()
-            .position(|input| *input == wanted)
-            .unwrap()
-    };
     let args = dialog.arguments().unwrap();
     assert!(args.get("model").is_none() && args.get("effort").is_none());
     // Suggestions cycle from the provider's default, both ways.
@@ -179,6 +173,14 @@ fn model_and_effort_follow_the_provider() {
     assert!(dialog.arguments().is_err());
 }
 
+fn at(dialog: &Dialog, wanted: Input) -> usize {
+    dialog
+        .inputs()
+        .iter()
+        .position(|input| *input == wanted)
+        .unwrap_or_else(|| panic!("no {wanted:?}"))
+}
+
 fn press(dialog: &mut Dialog, code: KeyCode) -> bool {
     dialog.key(
         KeyEvent::new(code, KeyModifiers::empty()),
@@ -226,13 +228,6 @@ fn the_type_choice_starts_a_manager_with_an_optional_request() {
 fn a_new_manager_takes_its_teams_model_and_effort() {
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
     dialog.seed_provider("claude");
-    let at = |dialog: &Dialog, wanted| {
-        dialog
-            .inputs()
-            .iter()
-            .position(|input| *input == wanted)
-            .unwrap()
-    };
     // An agent has no team.
     assert!(!dialog.inputs().contains(&Input::TeamModel));
     dialog.field = at(&dialog, Input::Type);
@@ -435,7 +430,7 @@ fn a_managers_team_dialog_shows_and_saves_each_providers_choice() {
     dialog.model = "two words".into();
     press_team(&mut dialog, KeyCode::Enter);
     assert!(!dialog.busy());
-    assert_eq!(dialog.error, "A model is one word, not starting with -");
+    assert_eq!(dialog.error, "A model name is one word.");
     assert!(press_team(&mut dialog, KeyCode::Esc));
 }
 
@@ -478,6 +473,7 @@ fn a_shared_project_launch_names_its_sharer_and_opens_nothing_here() {
             person: "georgi".into(),
             project: "groceries".into(),
             by: "Georgi".into(),
+            gone: false,
         });
     dialog.seed_provider("claude");
     assert!(!dialog.inputs().contains(&Input::Folder));
@@ -579,14 +575,14 @@ fn cancelled_review_and_uncertain_result_do_not_dispatch() {
         &keys,
         terminals
     ));
-    assert!(dialog.confirming && !dialog.dispatched);
+    assert!(dialog.confirming() && !dialog.dispatched);
     assert!(dialog.key(
         KeyEvent::new(KeyCode::Esc, KeyModifiers::empty()),
         &keys,
         terminals
     ));
     dialog.dispatched = true;
-    dialog.confirming = false;
+    dialog.reviewed = None;
     assert!(!dialog.key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
         &keys,
@@ -707,14 +703,14 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
     press(&mut dialog, KeyCode::Right);
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(
-        text.contains("mac · macOS · cannot start: git.example.dev did not")
+        text.contains("mac · macOS · can't start: git.example.dev did not")
             && text.contains("none on mac"),
         "{text}"
     );
     press(&mut dialog, KeyCode::Enter);
-    assert!(!dialog.confirming);
+    assert!(!dialog.confirming());
     assert!(
-        dialog.error.contains("It cannot start on mac"),
+        dialog.error == "Can't start here: git.example.dev did not answer",
         "{}",
         dialog.error
     );
@@ -754,7 +750,7 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
     outside.paste("r");
     assert_eq!(
         outside.arguments().unwrap(),
-        serde_json::json!({"provider": "claude", "project": "repo", "cwd": "/var"})
+        serde_json::json!({"provider": "claude", "project": "repo", "cwd": "/var", "place": "host"})
     );
     // Chats and a project with no record ask for no place.
     for project in ["Chats", "elsewhere"] {
@@ -808,7 +804,7 @@ fn here_with_no_checkout_it_clones_by_the_projects_id() {
     let dialog = Dialog::new("repo".into(), here.clone(), vec![]).with_projects(projects);
     assert_eq!(
         dialog.arguments().unwrap(),
-        serde_json::json!({"provider": "claude", "project": "repo", "cwd": here})
+        serde_json::json!({"provider": "claude", "project": "repo", "cwd": here, "place": "host"})
     );
 }
 
@@ -852,12 +848,14 @@ fn the_review_names_a_sandbox_projects_sandbox_and_its_box() {
             state: "stopped".into(),
             on_host: Some("lab".into()),
             repo: "/nonexistent-vendetta-groceries".into(),
+            worker: None,
         },
         crate::sandboxes_ui::Project {
             name: "pantry".into(),
             state: "running".into(),
             on_host: None,
             repo: String::new(),
+            worker: None,
         },
     ];
     let dialog = |project: &str| {
@@ -893,7 +891,7 @@ fn the_review_names_a_sandbox_projects_sandbox_and_its_box() {
     assert!(host.arguments().is_err());
     // The review shows it once confirming.
     let mut shown = dialog("groceries");
-    shown.confirming = true;
+    shown.reviewed = Some(serde_json::Value::Null);
     let screen = rendered(|frame| shown.draw(frame, &Keys::default()));
     assert!(screen.contains("the sandbox groceries"), "{screen}");
 }
@@ -905,7 +903,8 @@ fn the_review_names_the_place_and_the_sandbox_and_box_it_is() {
          "checkouts": [{"place": "host", "path": "/tmp"}],
          "places": [
             {"place": "host", "os": "linux", "checkout": "/tmp"},
-            {"place": "shop", "os": "linux", "checkout": "/home/agent/projects/shop"},
+            {"place": "shop", "kind": "sandbox", "os": "linux",
+             "checkout": "/home/agent/projects/shop"},
             {"place": "lab", "os": "linux", "clonable": true}]}
     ]))
     .unwrap();
@@ -914,16 +913,18 @@ fn the_review_names_the_place_and_the_sandbox_and_box_it_is() {
         state: "running".into(),
         on_host: Some("pi".into()),
         repo: String::new(),
+        worker: None,
     }];
     let mut dialog = Dialog::new("shop".into(), "/tmp".into(), vec![])
         .with_projects(projects)
         .with_sandboxes(sandboxes);
     assert_eq!(
         dialog.review("Claude", "Enter"),
-        "Starts Claude in its checkout on the place shop, the sandbox shop on the host pi, shown in the project's Agents window. Enter confirms."
+        "Starts Claude in its checkout in the sandbox shop on the host pi, shown in the project's Agents window. Enter confirms."
     );
     // A place that is no sandbox reads as before.
-    dialog.place = Some("lab".into());
+    dialog.field = at(&dialog, Input::Place);
+    press(&mut dialog, KeyCode::Right);
     assert_eq!(
         dialog.review("Claude", "Enter"),
         "Starts Claude in a new clone on lab, made first. Enter confirms."
@@ -987,36 +988,39 @@ fn a_worktree_folder_prefills_the_main_checkout_and_a_typed_one_wins() {
     typed.cwd = format!("{worktree}/src");
     assert_eq!(
         typed.arguments().unwrap(),
-        serde_json::json!({"provider": "claude", "cwd": format!("{worktree}/src")})
+        serde_json::json!({"provider": "claude", "cwd": format!("{worktree}/src"), "place": "host"})
     );
 }
 
 #[test]
 fn another_worker_not_linked_says_so_and_a_mac_reads_as_macos() {
-    let choice = |value| serde_json::from_value::<PlaceChoice>(value).unwrap();
+    let choice = |value| serde_json::from_value::<PlaceChoice>(value).unwrap().wire();
     let mac = choice(serde_json::json!({"place": "mac", "os": "macos", "clonable": true}));
-    assert_eq!(place_words(&mac), "mac · macOS · clones it there");
+    assert_eq!(
+        place_words(&mac, mac.on.as_deref(), false),
+        "mac · macOS · clones it there"
+    );
     let edge = choice(serde_json::json!({"place": "edge", "os": "linux",
         "reason": "worker_unreachable: Not linked to the coordinator now"}));
     assert_eq!(
-        place_words(&edge),
-        "edge · Linux · cannot start: Not linked to the coordinator now"
+        place_words(&edge, edge.on.as_deref(), false),
+        "edge · Linux · can't start: Not linked to the coordinator now"
     );
     let bare = choice(serde_json::json!({"place": "edge", "reason": "worker_unreachable"}));
     assert_eq!(
-        place_words(&bare),
-        "edge · cannot start: that host does not answer now"
+        place_words(&bare, bare.on.as_deref(), false),
+        "edge · can't start: That host does not answer now"
     );
 }
 
 #[test]
 fn a_sandbox_reads_as_one_never_as_a_host() {
-    let choice = |value| serde_json::from_value::<PlaceChoice>(value).unwrap();
+    let choice = |value| serde_json::from_value::<PlaceChoice>(value).unwrap().wire();
     let fresh = choice(
         serde_json::json!({"place": "shop", "kind": "sandbox", "os": "linux", "clonable": true}),
     );
     assert_eq!(
-        place_words(&fresh),
+        place_words(&fresh, fresh.on.as_deref(), false),
         "new sandbox on this host · Linux · clones it there"
     );
     let made = choice(
@@ -1024,7 +1028,7 @@ fn a_sandbox_reads_as_one_never_as_a_host() {
         "os": "linux", "checkout": "/src/shop"}),
     );
     assert_eq!(
-        place_words(&made),
+        place_words(&made, made.on.as_deref(), false),
         "sandbox mac/shop on mac · Linux · /src/shop"
     );
 }
@@ -1069,13 +1073,6 @@ fn the_login_row_offers_each_login_and_placement_grays_what_a_place_denies() {
     let mut dialog =
         Dialog::new("repo".into(), "/tmp".into(), vec![]).with_projects(placed_logins());
     dialog.seed_provider("claude");
-    let at = |dialog: &Dialog, wanted| {
-        dialog
-            .inputs()
-            .iter()
-            .position(|input| *input == wanted)
-            .unwrap()
-    };
     // After the harness, preselecting its default login; create sends the pick.
     assert_eq!(at(&dialog, Input::Login), at(&dialog, Input::Provider) + 1);
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
@@ -1124,7 +1121,7 @@ fn the_login_row_offers_each_login_and_placement_grays_what_a_place_denies() {
         "{text}"
     );
     press(&mut dialog, KeyCode::Enter);
-    assert!(!dialog.confirming);
+    assert!(!dialog.confirming());
     assert!(
         dialog
             .error
@@ -1146,7 +1143,7 @@ fn the_login_row_offers_each_login_and_placement_grays_what_a_place_denies() {
         "{text}"
     );
     press(&mut dialog, KeyCode::Enter);
-    assert!(!dialog.confirming);
+    assert!(!dialog.confirming());
     assert!(
         dialog
             .error
@@ -1208,7 +1205,8 @@ fn a_denied_pick_moves_to_the_allowed_default_on_open_project_change_and_refresh
         serde_json::json!({"provider": "codex", "source": "own"})
     );
     // Stepping onto a denied harness leaves it, grayed, until something changes.
-    dialog.provider = "claude".into();
+    dialog.field = at(&dialog, Input::Provider);
+    press(&mut dialog, KeyCode::Right);
     dialog.settle();
     assert_eq!(dialog.provider, "claude");
     // The options read again: the pick is judged anew, moving to the first
@@ -1238,6 +1236,10 @@ fn a_refused_start_says_the_servers_message_without_its_code() {
             "a sandbox's agents take the logins its Sharing grants".to_owned(),
         ),
         (
+            "sandbox_stopped: shop is stopped",
+            "shop is stopped".to_owned(),
+        ),
+        (
             "Control request create_agent timed out",
             "Control request create_agent timed out\nLaunch may have started. Inspect before trying again."
                 .to_owned(),
@@ -1250,4 +1252,500 @@ fn a_refused_start_says_the_servers_message_without_its_code() {
         assert!(dialog.outcome().unwrap().is_err());
         assert_eq!(dialog.error, said);
     }
+}
+
+fn sandbox_named(name: &str) -> crate::sandboxes_ui::Project {
+    crate::sandboxes_ui::Project {
+        name: name.into(),
+        state: "running".into(),
+        repo: "/srv/repo".into(),
+        ..Default::default()
+    }
+}
+
+/// `repo` with a checkout here and a sandbox of its own name, starting on
+/// `default`; Claude and omp each on two logins, OpenCode outside sandboxes.
+fn sandboxed(default: &str) -> Vec<ListedProject> {
+    let mut projects = placed_logins();
+    projects[0].record.default_place = default.into();
+    projects[0].places[1] = serde_json::from_value(serde_json::json!(
+        {"place": "repo", "kind": "sandbox", "os": "linux", "checkout": "/src/repo"}
+    ))
+    .unwrap();
+    projects
+}
+
+fn shown(dialog: &Dialog) -> String {
+    rendered(|frame| dialog.draw(frame, &Keys::default()))
+}
+
+/// The issue's first case: the place decides, not the project's name.
+#[test]
+fn a_sandbox_picked_in_a_host_project_shows_and_sends_no_login() {
+    let mut dialog =
+        Dialog::new("repo".into(), "/tmp".into(), vec![]).with_projects(sandboxed("host"));
+    dialog.seed_provider("claude");
+    assert!(shown(&dialog).contains("Login  Claude on the coordinator"));
+    dialog.field = at(&dialog, Input::Place);
+    press(&mut dialog, KeyCode::Right);
+    let text = shown(&dialog);
+    assert!(
+        text.contains("sandbox repo on this host")
+            && text.contains("Folder  /src/repo in the sandbox")
+            && !text.contains("Login"),
+        "{text}"
+    );
+    assert_eq!(
+        dialog.arguments().unwrap(),
+        serde_json::json!({"provider": "claude", "project_id": "git:repo", "place": "repo"})
+    );
+    // The Login row went, and the keys are still on Place.
+    assert_eq!(dialog.input(), Input::Place);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.input(), Input::Place);
+    assert_eq!(dialog.arguments().unwrap()["place"], "host");
+    assert!(dialog.arguments().unwrap()["login"].is_object());
+}
+
+/// The issue's second case, in a project a sandbox shares its name with.
+#[test]
+fn a_host_picked_in_a_project_named_like_a_sandbox_keeps_its_login() {
+    let mut dialog = Dialog::new("repo".into(), "/tmp".into(), vec![])
+        .with_projects(sandboxed("repo"))
+        .with_sandboxes(vec![sandbox_named("repo")]);
+    dialog.seed_provider("claude");
+    assert!(!dialog.inputs().contains(&Input::Login));
+    assert!(
+        dialog
+            .review("Claude", "Enter")
+            .contains("the sandbox repo")
+    );
+    dialog.field = at(&dialog, Input::Place);
+    press(&mut dialog, KeyCode::Left);
+    let text = shown(&dialog);
+    assert!(text.contains("Login  Claude on the coordinator"), "{text}");
+    assert_eq!(
+        dialog.arguments().unwrap(),
+        serde_json::json!({"provider": "claude", "project_id": "git:repo", "place": "host",
+            "login": {"provider": "claude", "source": "coordinator"}})
+    );
+    assert_eq!(
+        dialog.review("Claude", "Enter"),
+        "Starts Claude in the project's Agents window. Enter confirms."
+    );
+    // A folder typed outside its checkouts starts on this host, never by the
+    // name, which would start it in the sandbox.
+    dialog.field = at(&dialog, Input::Folder);
+    press(&mut dialog, KeyCode::Backspace);
+    dialog.cwd = "/usr".into();
+    let args = dialog.arguments().unwrap();
+    assert_eq!(
+        (&args["cwd"], &args["place"]),
+        (&"/usr".into(), &"host".into())
+    );
+    assert!(args.get("project_id").is_none(), "{args}");
+    // The row names no checkout or clone: it starts in the folder.
+    let text = shown(&dialog);
+    assert!(
+        text.contains("host · Linux ") && !text.contains("host · Linux · /tmp"),
+        "{text}"
+    );
+}
+
+/// A sandbox runs only the harnesses made for one; back outside it, the
+/// harness the owner picked is back.
+#[test]
+fn a_sandbox_offers_only_what_it_runs_and_a_host_gets_its_harness_back() {
+    let profile: Profile =
+        serde_json::from_value(serde_json::json!({"name": "reader", "provider": "claude"}))
+            .unwrap();
+    let mut dialog =
+        Dialog::new("repo".into(), "/tmp".into(), vec![profile]).with_projects(sandboxed("host"));
+    dialog.seed_provider("opencode");
+    dialog.field = at(&dialog, Input::Place);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.provider, "claude");
+    // Its profiles stay on the host.
+    assert_eq!(dialog.profiles().count(), 0);
+    dialog.field = at(&dialog, Input::Provider);
+    let mut offered = Vec::new();
+    for _ in 0..3 {
+        offered.push(dialog.provider.clone());
+        press(&mut dialog, KeyCode::Right);
+    }
+    offered.sort();
+    assert_eq!(offered, ["claude", "codex", "omp"]);
+    dialog.seed_provider("opencode");
+    dialog.field = at(&dialog, Input::Place);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.provider, "opencode");
+}
+
+/// The issue's third case: the pick stays, says why, and starts nothing.
+#[test]
+fn a_picked_place_that_goes_away_stays_and_refuses_until_it_is_back() {
+    let listed = sandboxed("host");
+    let mut without = listed.clone();
+    without[0].places.pop();
+    let mut dialog =
+        Dialog::new("repo".into(), "/tmp".into(), vec![]).with_projects(listed.clone());
+    dialog.seed_provider("claude");
+    dialog.field = at(&dialog, Input::Place);
+    press(&mut dialog, KeyCode::Right);
+    press(&mut dialog, KeyCode::Enter);
+    assert!(dialog.confirming());
+    dialog.relist(&without, None);
+    assert!(
+        !dialog.confirming(),
+        "it starts elsewhere than was reviewed"
+    );
+    let text = shown(&dialog);
+    assert!(
+        text.contains("sandbox repo on this host · Linux · can't start: No longe")
+            && text.contains("Sandbox repo is no longer listed")
+            && !text.contains("Login"),
+        "{text}"
+    );
+    press(&mut dialog, KeyCode::Enter);
+    assert!(!dialog.confirming());
+    assert_eq!(dialog.error, "Sandbox repo is no longer listed");
+    // Back: the same pick starts.
+    dialog.relist(&listed, None);
+    assert_eq!(dialog.error, "");
+    assert_eq!(dialog.arguments().unwrap()["place"], "repo");
+    // The next place from one that is gone is the first listed.
+    dialog.relist(&without, None);
+    dialog.field = at(&dialog, Input::Place);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.arguments().unwrap()["place"], "host");
+    // Another worker that stopped answering, picked from its place.
+    let mac = placed_logins();
+    let mut unlinked = mac.clone();
+    unlinked[0].places.pop();
+    let mut dialog = Dialog::new("repo".into(), "/tmp".into(), vec![]).with_projects(mac);
+    dialog.seed_provider("omp");
+    dialog.field = at(&dialog, Input::Place);
+    press(&mut dialog, KeyCode::Right);
+    dialog.relist(&unlinked, None);
+    let text = shown(&dialog);
+    assert!(
+        text.contains("mac · macOS · can't start: Not reachable now")
+            && text.contains("mac is unreachable"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_project_that_goes_away_starts_nothing_and_a_renamed_one_keeps_its_form() {
+    let listed = sandboxed("host");
+    let other = placed_projects();
+    let mut dialog =
+        Dialog::new("repo".into(), "/tmp".into(), vec![]).with_projects(listed.clone());
+    dialog.seed_provider("claude");
+    // Not read yet is not gone.
+    dialog.relist(&[], Some(&[]));
+    assert!(dialog.arguments().is_ok());
+    let mut renamed = listed.clone();
+    renamed[0].record.name = "shop".into();
+    dialog.relist(&renamed, None);
+    assert_eq!(dialog.project, "shop");
+    assert_eq!(dialog.arguments().unwrap()["project_id"], "git:repo");
+    dialog.relist(&other, None);
+    let text = shown(&dialog);
+    assert!(text.contains("shop is no longer listed"), "{text}");
+    assert!(dialog.arguments().is_err());
+    // Another project typed is that one.
+    dialog.field = at(&dialog, Input::Project);
+    dialog.paste("ping");
+    assert!(!shown(&dialog).contains("no longer listed"));
+    assert_eq!(dialog.input(), Input::Project);
+
+    // A sandbox no record lists, deleted meanwhile: never its folder here.
+    let mut dialog = Dialog::new("pantry".into(), "/tmp".into(), vec![])
+        .with_projects(other.clone())
+        .with_sandboxes(vec![sandbox_named("pantry")]);
+    dialog.seed_provider("claude");
+    assert!(dialog.arguments().is_ok());
+    dialog.relist(&other, Some(&[]));
+    assert!(shown(&dialog).contains("pantry is no longer listed"));
+    assert!(dialog.arguments().is_err());
+}
+
+/// A place picked belongs to its project: another starts on its own default.
+#[test]
+fn a_place_picked_stays_with_its_project() {
+    let mut projects = sandboxed("host");
+    let mut other = projects[0].clone();
+    other.record.id = "git:other".into();
+    other.record.name = "other".into();
+    projects.push(other);
+    let mut dialog = Dialog::new("repo".into(), "/tmp".into(), vec![]).with_projects(projects);
+    dialog.seed_provider("claude");
+    dialog.field = at(&dialog, Input::Place);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.placement_place(), "repo");
+    dialog.project = "other".into();
+    dialog.settle();
+    assert_eq!(dialog.placement_place(), "host");
+}
+
+/// Rules read a sandbox no record lists by its name, wherever its box is.
+#[test]
+fn a_sandbox_with_no_record_is_read_by_its_own_rules() {
+    crate::launch_options::tests::placed(serde_json::json!({
+        "providers": [],
+        "placement": {"pantry": {"claude": {"reason": "Claude stays out of it"}}}
+    }));
+    let mut sandbox = sandbox_named("pantry");
+    sandbox.on_host = Some("pi".into());
+    let mut dialog =
+        Dialog::new("pantry".into(), String::new(), vec![]).with_sandboxes(vec![sandbox.clone()]);
+    dialog.seed_provider("claude");
+    assert_eq!(dialog.provider, "codex");
+    dialog.field = at(&dialog, Input::Provider);
+    while dialog.provider != "claude" {
+        press(&mut dialog, KeyCode::Right);
+    }
+    let text = shown(&dialog);
+    assert!(
+        text.contains("Claude can't start here: Claude stays out of it"),
+        "{text}"
+    );
+    assert!(dialog.arguments().is_err());
+    // Another worker's sandbox of that name is no sandbox here.
+    sandbox.worker = Some("mac".into());
+    let dialog = Dialog::new("pantry".into(), "/tmp".into(), vec![]).with_sandboxes(vec![sandbox]);
+    assert_eq!(
+        dialog.review("Claude", "Enter"),
+        "Starts Claude in the project's Agents window. Enter confirms."
+    );
+}
+
+#[test]
+fn a_shared_project_offers_its_sandboxs_harnesses_and_waits_for_its_sharer() {
+    let mut dialog = Dialog::new(String::new(), String::new(), vec![]).in_shared(SharedProject {
+        person: "ana".into(),
+        project: "soup".into(),
+        by: "Ana".into(),
+        gone: false,
+    });
+    dialog.seed_provider("opencode");
+    assert_eq!(dialog.provider, "claude");
+    assert_eq!(
+        dialog.arguments().unwrap(),
+        serde_json::json!({"provider": "claude", "person": "ana", "project": "soup"})
+    );
+    assert_eq!(
+        dialog.review("Claude", "Enter"),
+        "Starts Claude in Ana's sandbox. Enter confirms."
+    );
+    press(&mut dialog, KeyCode::Enter);
+    assert!(dialog.confirming());
+    dialog.sharer_gone(true);
+    assert!(!dialog.confirming());
+    let text = shown(&dialog);
+    assert!(text.contains("Ana's Vendetta is unreachable"), "{text}");
+    press(&mut dialog, KeyCode::Enter);
+    assert!(!dialog.confirming());
+    dialog.sharer_gone(false);
+    assert_eq!(dialog.error, "");
+    assert!(dialog.arguments().is_ok());
+}
+
+/// The Folder shows the first member's worktree, and the manager starts there.
+#[test]
+fn a_manager_starts_in_its_first_members_worktree() {
+    let root = tempfile::tempdir().unwrap();
+    let [main, worktree] = ["repo", "repo-wt"].map(|name| {
+        let folder = root.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        folder.display().to_string()
+    });
+    let projects: Vec<ListedProject> = serde_json::from_value(serde_json::json!([
+        {"id": "git:repo", "name": "repo",
+         "checkouts": [{"place": "host", "path": main},
+                       {"place": "host", "path": worktree, "worktree": true}],
+         "places": [{"place": "host", "os": "linux", "checkout": main}]}
+    ]))
+    .unwrap();
+    let dialog = Dialog::new("repo".into(), worktree.clone(), vec![])
+        .with_projects(projects)
+        .managing(vec![Member {
+            key: "k".into(),
+            name: "Fix".into(),
+        }]);
+    let args = dialog.arguments().unwrap();
+    assert_eq!(args["cwd"], worktree.as_str());
+    assert!(args.get("project_id").is_none(), "{args}");
+}
+
+/// Opened from an agent's worktree: a list read again keeps the main checkout.
+#[test]
+fn a_list_read_again_starts_in_the_main_checkout_and_the_innermost_names_the_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().join("repo");
+    let nested = main.join(".wt/fix");
+    std::fs::create_dir_all(main.join("src")).unwrap();
+    std::fs::create_dir_all(nested.join("src")).unwrap();
+    let (main, nested) = (main.display().to_string(), nested.display().to_string());
+    let listed: Vec<ListedProject> = serde_json::from_value(serde_json::json!([
+        {"id": "git:repo", "name": "repo", "default_place": "lab",
+         "checkouts": [{"place": "host", "path": main},
+                       {"place": "host", "path": nested, "worktree": true}],
+         "places": [{"place": "host", "os": "linux", "checkout": main},
+                    {"place": "lab", "os": "linux", "checkout": "/src/repo"}]}
+    ]))
+    .unwrap();
+    // Opened before the projects were read.
+    let mut dialog = Dialog::new("repo".into(), format!("{nested}/src"), vec![]);
+    dialog.relist(&listed, None);
+    assert_eq!(dialog.cwd, format!("{main}/src"));
+    // A manager stays by its first member's worktree, whose folder within it
+    // is the one it starts in elsewhere.
+    let mut manager =
+        Dialog::new("repo".into(), format!("{nested}/src"), vec![]).managing(vec![Member {
+            key: "k".into(),
+            name: "Fix".into(),
+        }]);
+    manager.relist(&listed, None);
+    assert_eq!(manager.cwd, format!("{nested}/src"));
+    let args = manager.arguments().unwrap();
+    assert_eq!(
+        (&args["place"], &args["subdir"]),
+        (&"lab".into(), &"src".into())
+    );
+}
+
+#[test]
+fn a_manager_of_members_starts_in_a_sandbox_picked() {
+    let mut dialog = Dialog::new("repo".into(), "/tmp".into(), vec![])
+        .with_projects(sandboxed("host"))
+        .managing(vec![Member {
+            key: "k".into(),
+            name: "Fix".into(),
+        }]);
+    dialog.seed_provider("claude");
+    dialog.field = at(&dialog, Input::Place);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(
+        dialog.arguments().unwrap(),
+        serde_json::json!({"provider": "claude", "project_id": "git:repo", "place": "repo",
+            "manager": true, "members": ["k"]})
+    );
+    assert!(
+        dialog.review("Claude", "Enter").starts_with(
+            "Starts Claude in its checkout in the sandbox repo on this host as a manager of 1 agent, shown in the project's Agents window"
+        )
+    );
+}
+
+#[test]
+fn spaces_around_a_typed_project_and_folder_are_not_sent() {
+    let dialog = Dialog::new(" elsewhere ".into(), " /tmp ".into(), vec![]);
+    assert_eq!(
+        dialog.arguments().unwrap(),
+        serde_json::json!({"provider": "claude", "project": "elsewhere", "cwd": "/tmp",
+            "place": "host"})
+    );
+}
+
+/// A list that changed elsewhere moves no pick the owner stepped onto.
+#[test]
+fn an_unrelated_change_leaves_a_refused_pick() {
+    let listed = placed_logins();
+    let mut dialog =
+        Dialog::new("repo".into(), "/tmp".into(), vec![]).with_projects(listed.clone());
+    dialog.field = at(&dialog, Input::Place);
+    press(&mut dialog, KeyCode::Right);
+    dialog.field = at(&dialog, Input::Provider);
+    while dialog.provider != "claude" {
+        press(&mut dialog, KeyCode::Right);
+    }
+    press(&mut dialog, KeyCode::Enter);
+    let said = dialog.error.clone();
+    assert!(said.contains("Claude stays off the Mac"), "{said}");
+    let mut more = listed;
+    more.extend(placed_projects());
+    dialog.relist(&more, None);
+    assert_eq!((dialog.provider.as_str(), &dialog.error), ("claude", &said));
+    // The next choice clears what was refused.
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.error, "");
+}
+
+/// A project gone stays gone while its Folder is typed.
+#[test]
+fn typing_a_folder_starts_no_project_that_went_away() {
+    let mut dialog =
+        Dialog::new("repo".into(), "/tm".into(), vec![]).with_projects(sandboxed("host"));
+    dialog.seed_provider("claude");
+    dialog.relist(&placed_projects()[..1], None);
+    dialog.field = at(&dialog, Input::Folder);
+    dialog.paste("p");
+    assert!(shown(&dialog).contains("repo is no longer listed"));
+    assert!(dialog.arguments().is_err());
+
+    // So does a sandbox, also when only the projects are read again.
+    let mut dialog = Dialog::new("pantry".into(), "/tmp".into(), vec![])
+        .with_projects(placed_projects())
+        .with_sandboxes(vec![sandbox_named("pantry")]);
+    dialog.relist(&placed_projects(), Some(&[]));
+    dialog.relist(&sandboxed("host"), None);
+    dialog.field = at(&dialog, Input::Folder);
+    press(&mut dialog, KeyCode::Backspace);
+    dialog.paste("p");
+    assert!(shown(&dialog).contains("pantry is no longer listed"));
+    assert!(dialog.arguments().is_err());
+    dialog.field = at(&dialog, Input::Project);
+    dialog.paste("-host");
+    assert!(dialog.arguments().is_ok());
+}
+
+/// Only what was reviewed starts.
+#[test]
+fn a_review_whose_start_changed_goes_back_to_the_form() {
+    let mut projects = placed_logins();
+    projects[0].record.default_place = "mac".into();
+    let reviewing = || {
+        let mut dialog =
+            Dialog::new("repo".into(), "/tmp".into(), vec![]).with_projects(projects.clone());
+        dialog.seed_provider("omp");
+        press(&mut dialog, KeyCode::Enter);
+        assert!(dialog.confirming(), "{}", dialog.error);
+        dialog
+    };
+    // Its default place became this host.
+    let mut dialog = reviewing();
+    dialog.relist(&placed_logins(), None);
+    assert!(!dialog.confirming());
+    assert_eq!(dialog.error, CHANGED);
+    // Then it went away, which is said instead, and came back.
+    dialog.relist(&placed_projects()[..1], None);
+    assert_eq!(dialog.error, "repo is no longer listed");
+    dialog.relist(&placed_logins(), None);
+    press(&mut dialog, KeyCode::Enter);
+    assert!(dialog.confirming() && dialog.error.is_empty());
+    // Something else changed: the review stays.
+    let mut more = placed_logins();
+    more.extend(placed_projects());
+    dialog.relist(&more, None);
+    assert!(dialog.confirming());
+    // The options read again deny its login: the form takes the one allowed.
+    let mut dialog = reviewing();
+    crate::launch_options::tests::placed(serde_json::json!({
+        "providers": [{"provider": "omp",
+             "logins": [{"provider": "codex", "source": "own", "label": "Codex · This worker"},
+                        {"provider": "native", "source": "own", "label": "omp's own login"}],
+             "default_login": {"provider": "codex", "source": "own"}}],
+        "placement": {"mac": {"omp": {
+            "logins": [{"provider": "codex", "source": "own", "reason": "kept home"}],
+            "default_login": {"provider": "native", "source": "own"}}}}
+    }));
+    dialog.settle();
+    assert!(!dialog.confirming());
+    assert_eq!(dialog.error, CHANGED);
+    assert_eq!(
+        dialog.arguments().unwrap()["login"],
+        serde_json::json!({"provider": "native", "source": "own"})
+    );
 }

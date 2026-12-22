@@ -18,7 +18,7 @@ struct ChatView: View {
     /// Where the bars below the list start and where the list ends, on screen: the list clears
     /// whatever of the bars it reaches into, however the safe area reports them.
     @State private var barsTop: CGFloat = .infinity
-    /// What the lists above the message box have between it and the title.
+    /// What the messages and the lists above the message box have between it and the title.
     @State private var pickerSpace = PickerSpace()
     @State private var listBottom: CGFloat = 0
     /// How many of the newest rows the chat holds, a folded run one of them; more
@@ -70,6 +70,8 @@ struct ChatView: View {
     @State private var photos = false
     /// Searching inside this chat: the query and which match is shown.
     @State private var finding: String?
+    /// How many times the menu's Search was chosen: it opens the search, or types in the open one again.
+    @State private var finds = 0
     @State private var match = 0
     /// The agents' thinking in chats, on this device.
     @AppStorage(ChatView.thinkingKey) private var thinkingSetting = true
@@ -140,6 +142,7 @@ struct ChatView: View {
         let rows = drawn.rows
         let items = chatItems(drawn, gone: gone, starting: starting, found: found)
         let _ = prerender(rows)
+        let calls = model.callTalks(to: topic) || (model.voiceMode != nil && model.voiceMode?.topic == topic)
         decorated(
             messagesList(items, rows: rows, messages: messages, found: found)
         // Over the messages, below the bar it opens from, so nothing moves.
@@ -160,39 +163,46 @@ struct ChatView: View {
             VStack(spacing: 0) {
                 // The bar above stands on the screen's own ground: messages stop under its edge.
                 Hairline()
-                if finding != nil {
-                    FindBar(
-                        query: Binding(get: { finding ?? "" }, set: { finding = $0 }),
-                        count: found.count, index: match,
-                        move: { step in
-                            guard !found.isEmpty else { return }
-                            match = (match + step + found.count) % found.count
-                            showMatch(found[match])
-                        },
-                        done: { finding = nil })
+                VStack(spacing: 0) {
+                    if finding != nil {
+                        FindBar(
+                            query: Binding(get: { finding ?? "" }, set: { finding = $0 }),
+                            count: found.count, index: match,
+                            move: { step in
+                                guard !found.isEmpty else { return }
+                                match = (match + step + found.count) % found.count
+                                showMatch(found[match])
+                            },
+                            asked: finds,
+                            typing: { pickerSpace.searching = $0 },
+                            done: { finding = nil })
+                    }
                 }
-                ConnectionBanner()
-                // Its card in the chat says it where there is one, and answers it or says that the terminal does.
-                // Out of reach, nobody knows what it waits on.
-                if let info, info.state == .approval, gone == nil,
-                    !Approvals.told(in: messages, answers: { drawn.looks[$0.id]?.showsButtons(shared: info.shared) == true }) {
-                    ChatApprovalBanner(info: info)
+                .modifier(GivesWay(part: .search, space: pickerSpace))
+                VStack(spacing: 0) {
+                    ConnectionBanner()
+                    // Its card in the chat says it where there is one, and answers it or says that the terminal does.
+                    // Out of reach, nobody knows what it waits on.
+                    if let info, info.state == .approval, gone == nil,
+                        !Approvals.told(in: messages, answers: { drawn.looks[$0.id]?.showsButtons(shared: info.shared) == true }) {
+                        ChatApprovalBanner(info: info)
+                    }
+                    if let topic, let pins = info?.pins, !pins.isEmpty {
+                        PinnedPagesBar(
+                            pins: pins, expanded: pinsOpen && pins.count > 1,
+                            tap: {
+                                if pins.count == 1 {
+                                    openPage = PageRef(pins[0])
+                                } else {
+                                    withAnimation(.quietMotion) { pinsOpen.toggle() }
+                                }
+                            },
+                            unpin: { pin in Task { await model.unpin(pin, topic: topic) } })
+                    }
                 }
-                if let topic, let pins = info?.pins, !pins.isEmpty {
-                    PinnedPagesBar(
-                        pins: pins, expanded: pinsOpen && pins.count > 1,
-                        tap: {
-                            if pins.count == 1 {
-                                openPage = PageRef(pins[0])
-                            } else {
-                                withAnimation(.quietMotion) { pinsOpen.toggle() }
-                            }
-                        },
-                        unpin: { pin in Task { await model.unpin(pin, topic: topic) } })
-                }
+                // The list of pinned pages closes from its bar.
+                .modifier(GivesWay(part: .titled, space: pickerSpace) { pinsOpen = false })
             }
-            .modifier(GivesWay(part: .titled, space: pickerSpace))
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { pickerSpace.title = $0 }
             .background { Quiet.paper.ignoresSafeArea(edges: .top) }
         }
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -215,29 +225,32 @@ struct ChatView: View {
                 }
                 .padding(.bottom, MessageBox<EmptyView>.above)
                 .modifier(GivesWay(part: .bars, space: pickerSpace))
-                if let call = model.voiceCall, model.callTalks(to: topic) {
-                    WorkEdge(topic: topic, alone: true)
-                    VoiceCallBar(call: call)
-                        .transition(.opacity)
-                } else if let voice = model.voiceMode, voice.topic == topic {
-                    WorkEdge(topic: topic, alone: true)
-                    VoiceModeBar(voice: voice)
-                        .transition(.opacity)
-                } else {
-                    MessageBox(topic: topic) {
-                        if let ended = info?.ended {
-                            // Its conversation can't continue: said before anything is written.
-                            EndedComposerNote(note: ended) { confirmDelete = true }
-                        } else if let gone {
-                            UnreachableComposerNote(note: model.note(gone))
-                        } else {
-                            Composer(
-                                topic: topic, replyTo: $replyTo, replyItem: $replyItem, facts: facts,
-                                inspect: { inspecting = .agent }, running: running,
-                                queues: feed.start?.view().queues == true)
+                VStack(spacing: 0) {
+                    if let call = model.voiceCall, model.callTalks(to: topic) {
+                        WorkEdge(topic: topic, alone: true)
+                        VoiceCallBar(call: call)
+                            .transition(.opacity)
+                    } else if let voice = model.voiceMode, voice.topic == topic {
+                        WorkEdge(topic: topic, alone: true)
+                        VoiceModeBar(voice: voice)
+                            .transition(.opacity)
+                    } else {
+                        MessageBox(topic: topic) {
+                            if let ended = info?.ended {
+                                // Its conversation can't continue: said before anything is written.
+                                EndedComposerNote(note: ended) { confirmDelete = true }
+                            } else if let gone {
+                                UnreachableComposerNote(note: model.note(gone))
+                            } else {
+                                Composer(
+                                    topic: topic, replyTo: $replyTo, replyItem: $replyItem, facts: facts,
+                                    inspect: { inspecting = .agent }, running: running,
+                                    queues: feed.start?.view().queues == true)
+                            }
                         }
                     }
                 }
+                .modifier(BoxGivesWay(space: pickerSpace))
             }
             .environment(\.pickerSpace, pickerSpace)
             .background { Quiet.paper.ignoresSafeArea(edges: .bottom) }
@@ -249,6 +262,13 @@ struct ChatView: View {
             .animation(.quietMotion, value: model.voiceCall == nil)
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { barsTop = $0 }
         }
+        // Its place between the title and the keyboard, however tall what stands in it: what doesn't fit goes over its top.
+        .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
+        // The line under the title always stands: a list that touched the title's edge would scroll beneath it.
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global).inset(by: UIEdgeInsets(top: Quiet.Metrics.hairline, left: 0, bottom: 0, right: 0))
+        } action: { pickerSpace.place = $0 }
+        .onChange(of: !calls && gone == nil && info?.ended == nil, initial: true) { _, written in pickerSpace.written = written }
             ,
             title: title, running: running, messages: messages)
     }
@@ -261,6 +281,7 @@ struct ChatView: View {
         .onChange(of: info?.pins.count ?? 0) { _, count in
             if count < 2 { pinsOpen = false }
         }
+        .onChange(of: finds) { finding = finding ?? "" }
         .sheet(isPresented: $photos) { ChatPhotos(items: chatMedia.filter(\.blob.isMedia)) }
         .environment(\.chatMedia, chatMedia)
         .environment(\.openReference) { reference, refs in
@@ -295,6 +316,8 @@ struct ChatView: View {
             // `MUX_OPEN_INFO=agent|usage` opens the info sheet with the chat.
             if let page = environment["MUX_OPEN_INFO"] { inspecting = AgentInfoPage(rawValue: page) }
             if let mode = environment["MUX_CHAT_MODE"] { modeSetting = mode }
+            // `MUX_CHAT_FIND=words` opens the search in the chat.
+            if let words = environment["MUX_CHAT_FIND"] { finding = words }
             #endif
             model.pruneMarkDrafts()
             model.markRead(topic)
@@ -317,7 +340,7 @@ struct ChatView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 ChatMenu(
                     topic: topic, running: running, stopNow: stopNow, photos: $photos, refreshes: $refreshes,
-                    finding: $finding, inspecting: $inspecting, mode: $modeSetting, changes: $viewingChanges, renaming: $renaming, choosingManagers: $choosingManagers,
+                    finds: $finds, inspecting: $inspecting, mode: $modeSetting, changes: $viewingChanges, renaming: $renaming, choosingManagers: $choosingManagers,
                     choosingTeam: $choosingTeam, addingToTeam: $addingToTeam, picturing: $picturing, confirmStop: $confirmStop,
                     confirmForceStop: $confirmForceStop, confirmDelete: $confirmDelete, restartAsking: $restartAsking)
             }
@@ -651,7 +674,7 @@ struct ChatView: View {
             toggle: { toggleCollapsed($0) },
             think: { [model, puller] id in
                 // The list holds the thoughts opened.
-                puller.holdPlace(in: model.isCollapsed(id) ? nil : rowId(for: id))
+                puller.holdPlace(in: rowId(for: id), opens: !model.isCollapsed(id))
                 model.toggleCollapsed(id)
             },
             listen: { [model, showToolCalls] message in
@@ -776,7 +799,7 @@ extension ChatView {
     /// Opens or folds a routine run; where the reader is stays.
     func toggleRun(_ id: String) {
         Haptics.select()
-        puller.holdPlace()
+        puller.holdPlace(in: rowId(for: id), opens: false)
         withAnimation(.quietMotion) {
             if !openRuns.insert(id).inserted { openRuns.remove(id) }
         }
@@ -786,7 +809,7 @@ extension ChatView {
     func toggleCollapsed(_ id: String) {
         // One sent in the owner's place starts folded: for it the list holds those opened.
         let folds = model.isCollapsed(id) == (message(id)?.origin != nil)
-        puller.holdPlace(in: folds ? nil : rowId(for: id))
+        puller.holdPlace(in: rowId(for: id), opens: !folds)
         model.toggleCollapsed(id)
         guard folds else { return }
         Task { @MainActor in

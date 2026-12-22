@@ -6,7 +6,8 @@ Checks: the device gets the `ui` frame with the
 dashboard's nav entry and the notes plugin's chat menu item; opening the
 Overview gives the page, and a fixture agent's card appears in Ready, linked
 to its chat, then moves to Needs you by patch, under the same key, when the
-agent waits for an approval, with the nav badge following; a chat menu action
+agent waits for an approval, with the nav badge following; snoozed, the chat leaves the
+Overview, the badge and its project's counts until its time; a chat menu action
 reaches the notes plugin with the arguments it published (never the
 device's) and the chat's conversation; a chat the device doesn't have is
 refused; a closed page gets no more patches; and a plugin's end takes its
@@ -217,6 +218,25 @@ def main():
                 device.until(badged, 'the nav badge')
             print('PASS the card moves to Needs you by patch, under the same key, and the badge follows')
 
+            # Snoozed, the chat leaves the Overview as it leaves the list, and is back at its time.
+            shown = lambda n: (n['head']['subtitle'], n['away:line'].get('put_away'), n[key].get('only'))
+            assert not any(facet['id'] == 'away' for facet in nodes['filters']['facets']), nodes['filters']
+            until = int(time.time() * 1000) + 5000
+            device.send({'type': 'agents', 'request': 'snooze-1', 'action': 'snooze', 'args': {'topic': chat, 'until_ms': until}})
+            follow(lambda n: shown(n) == ('All quiet', {'snoozed': [key], 'settled': []}, {'away': ['show']}), 'the snoozed card put away')
+            assert 'only' not in nodes['away:line'], nodes['away:line']
+            assert any(facet['id'] == 'away' for facet in nodes['filters']['facets']), nodes['filters']
+            assert not any(set(node) & {'awake', 'lane'} for node in nodes.values()), nodes
+            follow(lambda n: shown(n)[0] == '1 needs you' and shown(n)[2] is None, 'the card back when its snooze ends')
+            assert time.time() * 1000 >= until, 'the card came back early'
+            badges = [c.get('badge') for f in uis for c in f['contributions'] if c['id'] == 'overview']
+            assert 0 in badges, badges
+            if badges[-1] != 1:
+                device.until(badged, 'the nav badge back')
+            assert not any('badge_chats' in c for f in uis for c in f['contributions']), uis[-1]
+            assert not any(facet['id'] == 'away' for facet in nodes['filters']['facets']), nodes['filters']
+            print('PASS a snoozed chat leaves the Overview, its counts and the badge, and is back when the snooze ends')
+
             device.send({'type': 'ui_action', 'request': 'act-1', 'plugin': 'notes', 'node': 'note',
                          'context': {'topic': chat}, 'args': {'kind': 'forged'}})
             done = device.until(lambda f: f['type'] == 'ui_action_result' and f['request'] == 'act-1', 'the action')
@@ -232,6 +252,17 @@ def main():
             print('PASS a chat menu action carries the published arguments and the chat; an unknown chat is refused')
 
             device.send({'type': 'ui_close', 'plugin': 'dashboard', 'page': 'overview'})
+            # Its project's row on the Projects page says so too.
+            device.send({'type': 'agents', 'request': 'snooze-2', 'action': 'snooze',
+                         'args': {'topic': chat, 'until_ms': int(time.time() * 1000) + 3_600_000}})
+            device.send({'type': 'ui_open', 'request': 'open-3', 'plugin': 'dashboard', 'page': 'projects'})
+            says = lambda node: (node or {}).get('title') == 'ui-project' and any(
+                span['text'] == '1 snoozed chat' for span in node['spans'])
+            device.until(lambda f: f['type'] in ('ui_page', 'ui_patch') and f.get('page') == 'projects'
+                         and any(says(node) for node in (f.get('nodes') or f.get('set') or {}).values()),
+                         "the project's row without the snoozed chat")
+            device.send({'type': 'ui_close', 'plugin': 'dashboard', 'page': 'projects'})
+            print('PASS the project of a snoozed chat counts it as snoozed')
             device.send({'type': 'ui_open', 'request': 'open-2', 'plugin': 'notes', 'page': 'board'})
             board = device.until(lambda f: f['type'] == 'ui_page' and f.get('request') == 'open-2', 'the notes page')
             assert board['nodes']['hello']['text'] == 'No notes yet', board
@@ -240,11 +271,13 @@ def main():
             record.with_suffix('.tmp').replace(record)
             (root / 'notes-killed').write_text('')
             os.kill(pid_of(notes), signal.SIGKILL)
+            # Either comes first.
             frames = []
+            gone = lambda f: f['type'] == 'ui' and not any(c['plugin'] == 'notes' for c in f['contributions'])
             device.until(lambda f: frames.append(f) or (f['type'] == 'ui_page' and f.get('plugin') == 'notes'
                                                         and f.get('gone')), 'the notes page closing')
-            device.until(lambda f: frames.append(f) or (f['type'] == 'ui' and not any(
-                c['plugin'] == 'notes' for c in f['contributions'])), 'the notes contributions going')
+            if not any(gone(f) for f in frames):
+                device.until(lambda f: frames.append(f) or gone(f), 'the notes contributions going')
             time.sleep(3)  # sleep-ok: a window in which a closed page must get no patch
             device.sock.settimeout(.5)
             try:

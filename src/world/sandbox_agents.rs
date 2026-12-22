@@ -3,7 +3,8 @@
 //! - one launched in a sandbox project starts inside, listed with `sandbox`
 //!   and never as one of the host's own processes;
 //! - the sandbox reports its clone's checkout, which the host files on the
-//!   sandbox's place, so a launch by the record goes there;
+//!   sandbox's place, so a launch by the record goes there, and one by a
+//!   folder on `host` stays here;
 //! - the overview shows it in its project, and `screen` takes its id, as
 //!   the dialog reads and answers do while it waits for input;
 //! - a schedule in the sandbox project runs a new agent inside, whose exit
@@ -134,6 +135,16 @@ fn a_sandbox_agent_is_listed_filed_and_scheduled_as_the_hosts_view_of_it() {
     assert_eq!(placed["place"], NAME, "{placed}");
     assert_eq!(placed["checkout"], clone.as_str(), "{placed}");
     assert_eq!(placed["sandbox"], NAME, "{placed}");
+    // A folder asked for on this host stays here, though the sandbox has the
+    // project's name.
+    let here = as_owner(
+        "create_agent",
+        json!({"project": NAME, "provider": "fixture", "cwd": repo, "place": "host",
+               "check_only": true}),
+    );
+    assert_eq!(here["place"], "host", "{here}");
+    assert_eq!(here["cwd"], json!(repo), "{here}");
+    assert!(here["sandbox"].is_null(), "{here}");
 
     // The overview shows it in its project; screen takes its id.
     let overview = host.worker.call("overview", json!({})).unwrap();

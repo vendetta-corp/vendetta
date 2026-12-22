@@ -81,9 +81,11 @@ public enum HubTime: Equatable, Sendable {
 }
 
 extension Calendar {
+    /// The hub's calendar: its weeks start on Monday, whatever the phone's region.
     public static func gregorian(_ zone: TimeZone) -> Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
+        calendar.firstWeekday = 2
         return calendar
     }
 }

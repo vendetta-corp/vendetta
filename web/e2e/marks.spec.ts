@@ -2,7 +2,7 @@
 // the marked reply, and sends kept until accepted.
 import { mkdirSync } from "node:fs";
 import { type Page, expect } from "@playwright/test";
-import { online, settled, test } from "./helpers";
+import { chatAtRest, online, settled, test } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 /** Where screenshots go, when asked for. */
@@ -183,6 +183,21 @@ test("a marked picture opens the photo it marks", async ({ page }) => {
   // Opened from the reply: its marks are drawn, and there is nothing to mark again.
   await expect(viewer(page).getByTestId("viewer-marks").first()).toHaveAttribute("data-count", "1");
   await expect(page.getByTestId("viewer-mark")).toHaveCount(0);
+});
+
+test("the chat stays at its end when Vendetta's copy of a marked reply takes the place of what was sent", async ({ page }) => {
+  const { chat } = await photoReply(page, 1);
+  const editor = await openEditor(page, chat);
+  await drag(page, [0.3, 0.3], [0.6, 0.6]);
+  await note(page, "Here");
+  await editor.getByTestId("marks-send").click();
+  await editor.getByTestId("marks-send-confirm").click();
+  await closeViewer(page);
+  // Accepted is the last to come: no turn follows, and nothing more moves the chat.
+  await expect(chat.locator(".message--owner").last().getByLabel("Accepted")).toBeVisible();
+  await expect(chat.locator(".marked__picture canvas").last()).toBeVisible();
+  await chatAtRest(page);
+  expect(await chat.locator(".chat__scroll").evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight))).toBeLessThanOrEqual(1);
 });
 
 test("a refused marked send keeps its draft and goes again whole", async ({ page }) => {

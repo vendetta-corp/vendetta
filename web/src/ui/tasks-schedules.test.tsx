@@ -40,11 +40,7 @@ test("shows tasks on a week calendar and opens them", async () => {
   const { user } = await openApp("#/tasks", { prefs: { tasksCalendar: "true" } });
   await waitFor(() => expect(all(".calendar__head")).toHaveLength(7));
   await waitFor(() => expect($(".late-label")).toHaveTextContent(/^1 overdue$/));
-  // The task is two to three hours ahead: late on a Sunday, that is next week.
-  await waitFor(() => expect($(".calendar__entry")).not.toBeNull());
-  const entry = () => all(".calendar__entry").find((el) => el.textContent?.includes("Coach check-in"));
-  if (!entry()) await user.click(screen.getByRole("button", { name: "Next week" }));
-  await user.click(await waitFor(() => { const e = entry(); if (!e) throw new Error("no entry"); return e; }));
+  await user.click(await waitFor(() => find(".calendar__entry", "Coach check-in")));
   await waitFor(() => expect(all("dialog[open]").some((el) => /edit task/i.test(el.textContent ?? ""))).toBe(true));
 });
 

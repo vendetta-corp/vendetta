@@ -2,6 +2,7 @@
 // sent and the agent's answer, and the document a page runs in.
 import { type Message, type Pin, isBlank } from "./models";
 import * as kit from "./rust";
+import { PAGE_SCROLL } from "./pageScroll";
 
 /** A page's saved state is at most this many bytes of JSON. */
 export const PAGE_STATE_LIMIT = 256 * 1024;
@@ -125,7 +126,7 @@ export function stateProblem(value: unknown): string | undefined {
   return undefined;
 }
 
-const PAGE_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
+const PAGE_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'";
 
 /**
  * The script every page runs first. It offers `vendetta.send(text)` and
@@ -136,7 +137,9 @@ const PAGE_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src '
  * that opened the channel is gone too. A send counts only within five
  * seconds of the owner's own click or key press on the page. It reports the
  * page's height once the frame has a width: a frame not yet laid out is 0 px
- * wide, and the page would measure every word on a line of its own.
+ * wide, and the page would measure every word on a line of its own. It
+ * says when the page's code may have scrolled the chat around it without the owner's
+ * press (`PAGE_SCROLL`), so the host can put it back.
  */
 export function pageScript(token: string): string {
   return `(function(){
@@ -144,8 +147,7 @@ var token=${JSON.stringify(token)},window_=${PAGE_SEND_WINDOW},channel=new Messa
 var me=document.currentScript;if(me&&me.parentNode)me.parentNode.removeChild(me);
 parent.postMessage({vendettaPage:token,kind:"hello"},"*",[channel.port2]);
 function note(e){if(e.isTrusted)touched=Date.now()}
-addEventListener("click",note,true);addEventListener("keydown",note,true);
-var listeners=[];
+addEventListener("click",note,true);addEventListener("keydown",note,true);${PAGE_SCROLL}var listeners=[];
 port.onmessage=function(e){var d=e.data||{};if(d.method==="state"){listeners.slice().forEach(function(f){try{f(d.value===undefined?null:d.value)}catch(err){console.error(err)}});return}var w=waiting[d.id];if(!w)return;delete waiting[d.id];if(d.ok)w.resolve(d.value===undefined?null:d.value);else w.reject(new Error(d.message||"Vendetta refused it"))};
 function call(method,fields){return new Promise(function(resolve,reject){var id=String(++seq);waiting[id]={resolve:resolve,reject:reject};var m={id:id,method:method};for(var k in fields)m[k]=fields[k];port.postMessage(m)})}
 function send(text){
@@ -162,18 +164,18 @@ var handler={postMessage:function(m){if(m&&typeof m.reply==="string")send(m.repl
 window.webkit=window.webkit||{};window.webkit.messageHandlers=window.webkit.messageHandlers||{};
 window.webkit.messageHandlers.vendetta=handler;
 function size(){if(!innerWidth)return;port.postMessage({method:"height",height:Math.ceil(document.documentElement.getBoundingClientRect().height)})}
-document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a)return;var h=a.getAttribute("href");if(/^(https?|mailto|tel):/i.test(h)){a.target="_blank";a.rel="noopener noreferrer";return}e.preventDefault();if(h.charAt(0)==="#"){var t=h.length>1&&document.getElementById(decodeURIComponent(h.slice(1)));if(t)t.scrollIntoView()}},true);
-document.addEventListener("submit",function(e){e.preventDefault()},true);
+document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a)return;var h=a.getAttribute("href");if(/^(https?|mailto|tel):/i.test(h)){a.target="_blank";a.rel="noopener noreferrer";return}e.preventDefault();if(h.charAt(0)==="#"){var t=target(h);if(t===document.documentElement)scrollTo(0,0);else if(t)t.scrollIntoView()}},true);
+document.addEventListener("submit",function(e){var b=e.submitter,m=b&&b.getAttribute("formmethod")||Element.prototype.getAttribute.call(e.target,"method")||"";if(m.toLowerCase()!=="dialog")e.preventDefault()},true);
 addEventListener("load",function(){size();new ResizeObserver(size).observe(document.documentElement)});
 })();`;
 }
 
 /**
  * A page as it runs: sandboxed with no network, an opaque origin, inline code
- * only, and the script above ahead of anything the page has.
+ * only, and the script above, then `first`, ahead of anything the page has.
  */
-export function pageDocument(html: string, token: string): string {
-  const head = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}"><script>${pageScript(token)}</script>`;
+export function pageDocument(html: string, token: string, first = ""): string {
+  const head = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}"><script>${pageScript(token)}</script>${first}`;
   // `<head>`, never `<header>`.
   if (/<head(\s[^>]*)?>/i.test(html)) return html.replace(/<head(\s[^>]*)?>/i, (m) => m + head);
   if (/<html(\s[^>]*)?>/i.test(html)) return html.replace(/<html(\s[^>]*)?>/i, (m) => `${m}<head>${head}</head>`);

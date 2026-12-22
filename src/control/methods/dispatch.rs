@@ -199,10 +199,10 @@ impl Control {
                             (args, extra)
                         }
                     };
-                // Placed in a checkout here: this host's, never a sandbox
-                // that shares the project's name.
+                // Placed in a checkout or folder here: this host's, never a
+                // sandbox that shares the project's name.
                 let here = extra["place"] == vendetta_protocol::rpc::projects::HOST
-                    && extra.get("checkout").is_some();
+                    && extra.get("cwd").is_some();
                 let mut result = if here {
                     self.call_host(name, arguments)?
                 } else {

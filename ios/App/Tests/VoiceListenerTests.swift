@@ -34,6 +34,13 @@ final class VoiceTurnTakingTests: XCTestCase {
         XCTAssertTrue(turn.ended(at: 5.31))
         XCTAssertEqual(turn.firstWord, 3.0)
         XCTAssertEqual(turn.lastWord, 4.5)
+        // Its end is said once; words that come after go on with it, and it ends again.
+        XCTAssertFalse(turn.ended(at: 6))
+        XCTAssertTrue(turn.words("Check the builds and the tests", at: 6.5))
+        XCTAssertFalse(turn.words("Check the builds and the tests too", at: 6.8))
+        XCTAssertEqual(turn.firstWord, 3.0)
+        XCTAssertFalse(turn.ended(at: 7.5))
+        XCTAssertTrue(turn.ended(at: 7.61))
     }
 
     /// The note starts a little before the first word, as the recognizer

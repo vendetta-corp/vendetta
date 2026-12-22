@@ -17,13 +17,15 @@ The owner's rules: change only when asked; add new ones here.
 
 ### New agent: Place, Login, Folder
 
-`apps/tui/src/launch_ui.rs`.
+`apps/tui/src/launch_ui/`. The kit's form (`crates/kit/src/new_agent.rs`), which web and iOS ask too, decides what the dialog offers, preselects, refuses, and sends; only its layout, keys, and Folder are the chooser's.
 
-- Place shows for the record named as Project, else the one whose checkout here holds the folder, never Chats: `default_place` first, each with os, tags, and checkout, clone, or refusal. A refused place never reaches confirmation.
+- Place shows for the record named as Project, else the one whose checkout here holds the folder, never Chats: `default_place` first. A refused place never reaches confirmation.
 - A place launches by `project_id`, `place`, and `subdir`. `host` with a folder outside every checkout here launches by folder, unless the record has no checkout here and the untyped folder is not here (another worker's): then by `project_id`, cloning first. A cloning launch follows the job (`create_after_clone`); Esc closes the dialog and the launch continues, opening nothing.
-- A folder launch by a sandbox project's name would start in its sandbox. On `host`, an untyped folder outside the checkout here (a sandbox pane's) gives way to that checkout.
-- Login (after Provider) and placement denials come from `launch_options` per place (`placement_place`). Denied choices stay listed, grayed with the reason ("None allowed here" when nothing is), and refuse at review. Opening, changing place or project, and rereading options move a denied harness or login to the allowed default; a harness change takes its default login; a suggested model the login can't run resets to Default (a typed one stays). A refused start shows the worker's message without its code.
-- A Folder pre-filled from another checkout of the record (a worktree) is the host place's `checkout`: the main checkout, else the worktree seen last, at the same subfolder; a manager's starts where its first member runs. A folder the owner types inside such a worktree launches by `cwd` alone, never `project_id` (which would take the main checkout).
+- A launch by folder sends `place: host`: here, though a sandbox has the project's name. On `host`, an untyped folder outside the checkout here (a sandbox pane's) gives way to that checkout.
+- A focused field keeps the focus as rows come and go.
+- The open dialog follows the lists (`relist`): what is no longer listed stays, says why, and starts nothing; a review whose start changed returns to the form.
+- Denied choices stay listed, grayed with the reason, and refuse at review. Opening, changing place or project, and rereading options move a denied pick to the allowed default.
+- A Folder pre-filled from another checkout of the record (a worktree) becomes the host place's `checkout` at the same subfolder; a manager's stays where its first member runs. One the owner types inside such a worktree launches by folder, never `project_id` (which would take the main checkout).
 
 ## Validation
 

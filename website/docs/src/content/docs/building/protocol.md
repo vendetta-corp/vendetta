@@ -911,7 +911,9 @@ surfaces title the project with), and `checkout: {place, path}`, the checkout or
 their cwd is in, by which surfaces group a project's agents (absent in Chats); `branch`, the branch that checkout has out (a detached one's short commit), read from its `HEAD` with the checkout; `project` is
 still the name of their terminal session or folder, which two sessions of one project differ in. An agent `create_agent` starts with a `cwd` and no `project` opens in its record's terminal session, as its main checkout's do.
 
-`create_agent` also takes `project_id`, `place`, `subdir`, and `host`. With `project_id`, `cwd` may
+`create_agent` also takes `project_id`, `place`, `subdir`, and `host`. With a `cwd`, no
+`project_id`, and `place` `host`, it starts in that folder on this host, though a sandbox
+shares its `project` name. With `project_id`, `cwd` may
 be empty: the agent starts in the project's checkout on `place` (its `default_place` when
 absent; on another worker's place, that worker places it, before anything is looked up here), in `subdir` within it (of several checkouts there, one that has `subdir`). A
 sandbox holds its own project's clone only: a project's sandbox place is the sandbox
@@ -1653,7 +1655,7 @@ the worker checks only bounds and structure, so new kinds need no core change.
 
 | Method | Caller | Result |
 |---|---|---|
-| `ui_set_contributions {contributions, on_demand?, fresh?}` | supervised plugins (any but one named `vendetta`, the worker's own) | Replaces this plugin's contributions (at most 16): `{id, slot, label, icon?, badge?, status?, key?, home?, modes?, order?, inline?, when?, on}`, known fields only, ids unique. `on_demand`: up to 8 page id prefixes it builds on request; `fresh`: those of them built again each time a page is read whole. |
+| `ui_set_contributions {contributions, on_demand?, fresh?}` | supervised plugins (any but one named `vendetta`, the worker's own) | Replaces this plugin's contributions (at most 16): `{id, slot, label, icon?, badge?, badge_chats?, status?, key?, home?, modes?, order?, inline?, when?, on}`, known fields only, ids unique. `badge_chats`: the conversation keys `badge` counts (at most 1000 and 128 KiB), so messaging takes off the chats the owner snoozed or settled. `on_demand`: up to 8 page id prefixes it builds on request; `fresh`: those of them built again each time a page is read whole. |
 | `ui_set_page {page, title?, root, nodes}` | supervised plugins | Replaces one page (at most 8 per plugin): at most 4,000 nodes of 16 KiB, 2 MiB in all, keys of 1 to 200 bytes, each node with a `kind`, every `children`, `footer`, and `trailing` key a node, every `on` well formed. When it changed, its `rev` rises and the patch is kept. |
 | `ui_remove_page {page}` | supervised plugins | Removes it. |
 | `ui_contributions {}` | any | `{version: 1, contributions}`, each with its `plugin`, by slot, order, plugin, and id; a `nav` entry that opens a page, the home page aside, with its `letter`: `key` when free, else one of its label's, clear of the letters the web's keys take, and kept once given. |

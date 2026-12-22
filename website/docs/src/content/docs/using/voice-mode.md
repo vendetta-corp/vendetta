@@ -79,7 +79,8 @@ A panel replaces the message box: an orb that moves with your voice, a status li
 | **Sending** | What you said goes to the agent as a voice note |
 | **The agent is working** | It waits for the reply |
 | **The agent is speaking** | It reads the reply, then listens again |
-| **Paused** | The microphone is not allowed. Allow it and start again. |
+| **Paused** | The microphone didn't start: it is not allowed, or a call has it. Replies are still read. |
+| **Muted** (iPhone) | A phone call or Siri has the microphone. It goes on when they end; what you had finished saying is still sent. |
 | **The agent needs you on screen** | See [below](#when-the-agent-asks-something) |
 
 - It sends once you stop: on the iPhone 0.8 seconds after its speech recognition hears your last word, elsewhere after about 1.4 seconds of quiet, judged against the room's background noise. Noise alone sends nothing. **Send now** sends at once.
@@ -106,9 +107,9 @@ Voice mode does not answer questions or approvals for you.
 | Asks a question | "The agent has a question for you on screen." | Shows **The agent needs you on screen** |
 | Needs an approval | "The agent needs your approval in its terminal." | Shows **The agent needs you on screen** |
 
-Answer the card in the chat (or the approval where it is asked). Voice mode stays on that status and does not listen or read further; end it and start it again to carry on talking.
+Answer the card in the chat (or the approval where it is asked). Until then voice mode does not listen or read. Once it is answered, voice mode goes on: it waits while the agent works, and listens when the agent is done.
 
-If the agent stops or exits without a reply, voice mode goes back to listening.
+A question you leave open in the agent's terminal still needs you there. If the agent stops or exits without a reply, voice mode goes back to listening.
 
 ## Voice calls
 
@@ -165,11 +166,11 @@ The screen shows the Master's latest reply large and earlier ones smaller above.
 
 ### Questions and approvals
 
-Every open question and approval the feed covers shows as a card pinned at the top until answered, with **Open** for its chat. A new one plays a tone and is read at once, after you finish speaking. An approval card has **Allow once** and **Deny** (<kbd>A</kbd> and <kbd>D</kbd> for the agent open beside the Master, else for the only one waiting). Say "allow" or "deny": the app reads it back ("Allowing Bash: git push… for Release notes") and sends your answer 3 seconds later unless you say "cancel" or press **Cancel**. With several waiting, say the agent's name. "Allow" answers a request that you could see, or that had been read to you whole, as you began to speak; any other comes to the screen first, and you say it again. One that can't be shown whole has **Open** instead: allow it in its chat. The Master never answers approvals. **Back to call** sets the waiting cards aside until a new one comes; on the iPhone a question or approval takes the screen with its answers.
+Every open question and approval the feed covers shows as a card pinned at the top until answered, with **Open** for its chat. A new one plays a tone and is read at once, after you finish speaking. An approval card has **Allow once** and **Deny** (<kbd>A</kbd> and <kbd>D</kbd> for the agent open beside the Master, else for the only one waiting). Say "allow" or "deny": the app reads it back ("Allowing Bash: git push… for Release notes") and sends your answer 3 seconds later unless you say "cancel" or "stop", or press **Cancel**. With several waiting, say the agent's name. "Allow" answers a request that you could see, or that had been read to you whole, as you began to speak; any other comes to the screen first, and you say it again. One that can't be shown whole has **Open** instead: allow it in its chat. The Master never answers approvals. **Back to call** sets the waiting cards aside until a new one comes; on the iPhone a question or approval takes the screen with its answers.
 
 ### Words it handles itself
 
-Said on their own, these never reach the Master: mute, unmute, repeat, stop (ends the reading, or the Master's turn while it thinks), end, cancel, allow, deny. Everything else, "what's new" included, goes to the Master. The device recognises them with its own speech recognition; without it, Vendetta transcribes anything up to 6 seconds long first.
+Said on their own, these never reach the Master: mute, unmute, repeat, stop (ends the reading, or the Master's turn while it thinks, and takes back an "allow" or "deny" not yet sent), end, cancel, allow, deny. Everything else, "what's new" included, goes to the Master. The device recognises them with its own speech recognition; without it, Vendetta transcribes anything up to 6 seconds long first.
 
 ### Ending it
 

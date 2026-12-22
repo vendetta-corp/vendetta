@@ -71,6 +71,8 @@ pub(crate) struct Project {
     pub on_host: Option<String>,
     /// The project's repository on this host.
     pub repo: String,
+    /// Another worker of the coordinator's it is on, by name.
+    pub worker: Option<String>,
 }
 
 impl Project {
@@ -89,15 +91,6 @@ impl Project {
         match &self.on_host {
             Some(on) => format!("the sandbox {} on the host {on}", self.name),
             None => format!("the sandbox {} on this host", self.name),
-        }
-    }
-
-    /// The place name placement reads it by: `SANDBOX`, or `WORKER/SANDBOX`
-    /// on another worker.
-    pub(crate) fn placement_key(&self) -> String {
-        match &self.on_host {
-            Some(on) => format!("{on}/{}", self.name),
-            None => self.name.clone(),
         }
     }
 }
@@ -124,6 +117,7 @@ pub(crate) fn projects(listing: &Value) -> Vec<Project> {
                     .filter(|on| !on.is_empty())
                     .map(str::to_owned),
                 repo: text(&sandbox["repo"]),
+                worker: sandbox["worker"]["name"].as_str().map(str::to_owned),
             })
         })
         .collect();

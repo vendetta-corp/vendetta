@@ -60,8 +60,8 @@ struct QuietLine: View {
                 .foregroundStyle(tone)
                 .accessibilityHidden(true)
             if wraps {
-                (Text(lead).fontWeight(.medium) + Text(" " + rest))
-                    .lineLimit(toggle == nil ? nil : 3)
+                (Text(lead).fontWeight(.medium) + Text(rest.isEmpty ? "" : " " + rest))
+                    .unhyphenated()
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             } else {

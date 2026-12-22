@@ -63,14 +63,13 @@ extension AppModel {
     func show(_ next: Listing) {
         if next.differsOnlyInActivity(from: listing) {
             lateListing = next
-            guard !homeCovered else { return }
             let wait = listingShown.addingTimeInterval(Self.activityEvery).timeIntervalSinceNow
             if wait <= 0 { return showLateListing() }
             guard lateListingTask == nil else { return }
             lateListingTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
                 self?.lateListingTask = nil
-                if self?.homeCovered == false { self?.showLateListing() }
+                self?.showLateListing()
             }
             return
         }
@@ -237,7 +236,9 @@ extension AppModel {
             place.away = away != nil
             place.sandbox = topic.sandbox?.name
             place.sandboxDown = topic.sandbox?.stateLabel
-            place.project = topic.group.flatMap { listing.groups[$0]?.title }
+            let project = topic.group.flatMap { listing.groups[$0] }
+            place.project = project?.name
+            place.sharedBy = project?.sharedBy
             place.branch = topic.checkout?.branch
             // The Master manages everyone: it goes unsaid.
             place.manager = topic.managers.lazy.compactMap { [listing] in listing.topics[$0] }.first { !$0.master }?.title

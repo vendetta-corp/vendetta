@@ -15,7 +15,6 @@ export type ActionId =
   | "tasks"
   | "calendar"
   | "schedules"
-  | "sharing"
   | "settings"
   | "master"
   | "chats"

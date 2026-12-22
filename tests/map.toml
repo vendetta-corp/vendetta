@@ -251,7 +251,7 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/tmux_forges.py"
 tier = "nightly"
-paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "apps/tui/src/clipboard.rs", "apps/tui/src/launch_ui.rs", "plugins/forges/**", "crates/forge/**"]
+paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "apps/tui/src/clipboard.rs", "apps/tui/src/launch_ui/**", "plugins/forges/**", "crates/forge/**"]
 before = ["itest"]
 
 [[test]]
@@ -481,7 +481,7 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/tmux_managed_ui.py"
 tier = "nightly"
-paths = ["apps/tui/src/launch_ui.rs", "crates/agents/src/agents/launch.rs", "crates/tmux/src/managed.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
+paths = ["apps/tui/src/launch_ui/**", "crates/agents/src/agents/launch.rs", "crates/tmux/src/managed.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
 before = ["itest"]
 
 [[test]]
@@ -795,7 +795,7 @@ needs = "Chrome, and Podman or Docker for WebKit"
 note = "With paths, at most 10 impact-selected specs on Chrome; nightly every spec on both. On its own `E2E_MOCK_PORT`, `E2E_WEB_PORT`, and `E2E_WEBKIT_PORT` when other agents run it too; E2E_SHARDS (4) Playwright runs at once, each on those ports plus 100 * shard."
 
 [[test]]
-run = "cd web && E2E_SHARDS=2 bun run e2e e2e/chat.spec.ts e2e/chat-flow.spec.ts e2e/composer.spec.ts e2e/new-chat.spec.ts e2e/approval-card.spec.ts e2e/dialog-card.spec.ts e2e/pages.spec.ts e2e/switcher.spec.ts e2e/reload.spec.ts e2e/centring.spec.ts"
+run = "cd web && E2E_SHARDS=2 bun run e2e e2e/chat.spec.ts e2e/chat-flow.spec.ts e2e/composer.spec.ts e2e/new-chat.spec.ts e2e/approval-card.spec.ts e2e/dialog-card.spec.ts e2e/pages.spec.ts e2e/page-scroll.spec.ts e2e/switcher.spec.ts e2e/reload.spec.ts e2e/centring.spec.ts"
 tier = "nightly"
 core = true
 paths = ["web/**", "crates/kit/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
@@ -1521,7 +1521,7 @@ note = "One VM: install.sh from nothing at a terminal and uninstall; then the fl
 [[test]]
 run = "python3 tests/tmux_sandboxes.py"
 tier = "nightly"
-paths = ["crates/people/src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "apps/tui/src/sandboxes_ui.rs", "apps/tui/src/launch_ui.rs", "apps/tui/src/ui/rebuild.rs", "apps/tui/src/ui/draw.rs", "crates/people/src/people/remote.rs", "tests/tmux_sandboxes.py", "crates/base/src/settings/sandboxes.rs", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
+paths = ["crates/people/src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "apps/tui/src/sandboxes_ui.rs", "apps/tui/src/launch_ui/**", "apps/tui/src/ui/rebuild.rs", "apps/tui/src/ui/draw.rs", "crates/people/src/people/remote.rs", "tests/tmux_sandboxes.py", "crates/base/src/settings/sandboxes.rs", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
 before = ["itest"]
 needs = "bwrap"
 
@@ -1534,7 +1534,7 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/plugin_ui.py"
 tier = "nightly"
-paths = ["crates/plugins/src/ui.rs", "crates/plugins/src/calls.rs", "crates/plugin-ui/**", "plugins/app/src/app_server/ui.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs", "tests/plugin_ui.py"]
+paths = ["crates/plugins/src/ui.rs", "crates/plugins/src/calls.rs", "crates/plugin-ui/**", "plugins/app/src/app_server/ui.rs", "plugins/app/src/app_server/put_away.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs", "tests/plugin_ui.py"]
 before = ["itest"]
 
 [[test]]

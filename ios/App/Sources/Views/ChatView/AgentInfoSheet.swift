@@ -102,18 +102,10 @@ struct AgentInfoSheet: View {
         .modifier(StopDialogs(topic: topic, info: feed.topic, confirmStop: $confirmStop, confirmForceStop: $confirmForceStop))
         .modifier(StopTicker(stoppingMs: feed.topic?.stoppingMs, now: $stopNow))
         .modifier(RestartConfirmation(topic: $restartAsking))
-        .alert("Other model", isPresented: $typingModel) {
-            TextField("Model", text: $typedModel.text)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-            Button("Use") {
-                if let typed = typedModel.model { change(LaunchPick(model: typed)) }
-            }
-            .disabled(typedModel.model == nil)
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Any model \(reader.info?.providerName ?? "the agent") takes: one word, as its --model flag names it.")
-        }
+        .modifier(TypesModel(
+            title: "Other model", harness: reader.info?.providerName ?? "the agent", topic: topic,
+            typed: $typedModel, isPresented: $typingModel
+        ) { change(LaunchPick(model: $0)) })
         // Asked on every opening: a new model may have come since.
         .task { await model.refreshLaunchOptions() }
         // Its host's menu offers a new agent only where its project starts one.

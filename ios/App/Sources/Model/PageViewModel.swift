@@ -24,9 +24,9 @@ final class PageWatching {
 extension AppModel {
     // MARK: page_view
 
-    /// Opens a pages-folder page in the viewer with its chat, over whatever shows.
+    /// Opens a pages-folder page in the viewer with its chat, in place of what stands over the screen.
     func openPageView(_ view: PageView) {
-        pageViewAsk = view
+        closeCovers { self.pageViewAsk = view }
     }
 
     /// What `open` answers for a page by name: its current blob, title, and chat.

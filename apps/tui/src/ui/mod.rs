@@ -780,6 +780,35 @@ impl App {
             .map(|sandbox| (sandbox, false))
     }
 
+    /// The open launch dialog takes the projects as listed now.
+    fn relist_launch(&mut self) {
+        let Some(dialog) = &mut self.launch_dialog else {
+            return;
+        };
+        let teams = &self.teams;
+        if let Some((person, project)) = dialog.sharer() {
+            let mut states = teams
+                .sandboxes
+                .values()
+                .filter(|agent| agent.sharer_project == project)
+                .filter_map(|agent| agent.shared.as_ref())
+                .filter(|shared| shared.person == person)
+                .map(|shared| shared.state == vendetta_protocol::SharedState::Unreachable)
+                .peekable();
+            if states.peek().is_some() {
+                let gone = states.all(|unreachable| unreachable);
+                dialog.sharer_gone(gone);
+            }
+            return;
+        }
+        dialog.relist(
+            &teams.projects,
+            teams
+                .sandboxes_read
+                .then_some(teams.sandbox_projects.as_slice()),
+        );
+    }
+
     /// The tagged rows' received agents.
     fn tagged_received(&self) -> Option<&crate::sandboxes_ui::SandboxAgent> {
         self.rows

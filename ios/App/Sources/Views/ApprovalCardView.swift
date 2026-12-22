@@ -82,9 +82,11 @@ struct ApprovalCardView: View {
 
     private var header: some View {
         AskHeader {
-            KindIcon(symbol: ToolIcon.symbol(card.kind), color: Color(uiColor: Quiet.kindUI(card.kind)))
-            Text(card.tool).font(.footnote).foregroundStyle(Quiet.ink2).unhyphenated()
-                .fixedSize(horizontal: false, vertical: true)
+            if card.titled {
+                KindIcon(symbol: ToolIcon.symbol(card.kind), color: Color(uiColor: Quiet.kindUI(card.kind)))
+                Text(card.tool).font(.footnote).foregroundStyle(Quiet.ink2).unhyphenated()
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -106,9 +108,9 @@ struct ApprovalCardView: View {
         VStack(alignment: .leading, spacing: 4) {
             QuietLine(
                 symbol: Self.symbol(card.outcome), tone: Self.tone(card.outcome), lead: card.outcome ?? "",
-                what: opened ? card.tool : "\(card.tool) · \(card.title)", open: opened
+                what: card.settled(opened: opened), open: opened
             ) { opened.toggle() }
-            .accessibilityLabel("\(card.outcome ?? ""): \(card.tool), \(card.title)")
+            .accessibilityLabel(card.spoken)
             .accessibilityHint(opened ? "Folds the approval" : "Shows the call")
             if let note = card.note { ApprovalNote(text: note) }
             if opened {
@@ -301,7 +303,7 @@ struct ApprovalCode: View {
             if let folded {
                 FoldToggle(open: open, hidden: Self.lines(code) - Self.lines(folded)) {
                     // Opened, what was read stays; folded, what follows does.
-                    scroll?.holdPlace(in: open ? nil : rowID)
+                    scroll?.holdPlace(in: rowID, opens: !open)
                     withAnimation(.quietMotion) { open.toggle() }
                 }
             }
@@ -321,7 +323,7 @@ struct ApprovalCode: View {
                 ForEach(Array(Self.split(text).enumerated()), id: \.offset) { ApprovalCodeRow(number: $0 + 1, digits: digits, line: $1) }
             }
         } else {
-            Text(text)
+            ApprovalLine(line: text)
         }
     }
 
@@ -362,8 +364,19 @@ private struct ApprovalCodeRow: View {
                 // The largest letters leave their room to the words.
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .padding(.trailing, min(gap, 16))
-            Text(line.isEmpty ? " " : line).fixedSize(horizontal: false, vertical: true)
+            ApprovalLine(line: line)
         }
+    }
+}
+
+/// A line of a command or an edit, its words as they are.
+private struct ApprovalLine: View {
+    let line: String
+
+    var body: some View {
+        let blank = line.prefix { $0 == " " || $0 == "\t" }, rest = line.dropFirst(blank.count)
+        // An empty line is as tall as another.
+        IndentedCode(indent: Code.split(String(blank)).indent, rest: rest.isEmpty ? " " : String(rest), blanks: Quiet.Fonts.code)
     }
 }
 
@@ -435,7 +448,7 @@ private struct ApprovalArgumentRow: View {
             ForEach(Array(argument.value.enumerated()), id: \.offset) { _, line in
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
                     Text(verbatim: "  ").accessibilityHidden(true)
-                    Text(line.isEmpty ? " " : line).fixedSize(horizontal: false, vertical: true)
+                    ApprovalLine(line: line)
                 }
             }
         }
@@ -457,9 +470,8 @@ struct ApprovalDiff: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(line.sign == " " ? " " : line.sign)
                         .foregroundStyle(line.sign == "+" ? Quiet.add : line.sign == "-" ? Quiet.remove : Quiet.faint)
-                    Text(line.text.isEmpty ? " " : line.text)
+                    ApprovalLine(line: line.text)
                         .foregroundStyle(line.sign == " " ? Quiet.muted : Quiet.ink)
-                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .font(.system(.footnote, design: .monospaced))
@@ -471,7 +483,7 @@ struct ApprovalDiff: View {
             if lines.count > folded {
                 FoldToggle(open: open, hidden: lines.count - folded) {
                     // Opened, what was read stays; folded, what follows does.
-                    scroll?.holdPlace(in: open ? nil : rowID)
+                    scroll?.holdPlace(in: rowID, opens: !open)
                     withAnimation(.quietMotion) { open.toggle() }
                 }
                 .padding(.horizontal, 10)
@@ -488,7 +500,7 @@ struct ApprovalDiff: View {
     }
 }
 
-private extension View {
+extension View {
     /// Breaks a long word without a hyphen, which would read as part of a command or a path: the words are in no language.
     func unhyphenated() -> some View { typesettingLanguage(Locale.Language(identifier: "zxx")) }
 }
@@ -511,4 +523,18 @@ private struct FoldToggle: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("approval-fold")
     }
+}
+
+/// Its words where the tool is named beside the title: a call that doesn't say what it is for has the tool's name for a
+/// title, said once.
+extension ApprovalCard {
+    var titled: Bool { title != tool }
+
+    /// What its line says once answered; `opened`, the title stands under it.
+    func settled(opened: Bool) -> String {
+        if opened { return titled ? tool : "" }
+        return titled ? "\(tool) · \(title)" : tool
+    }
+
+    var spoken: String { "\(outcome ?? ""): \(titled ? "\(tool), \(title)" : tool)" }
 }

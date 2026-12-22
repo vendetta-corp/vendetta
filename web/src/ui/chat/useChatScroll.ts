@@ -4,7 +4,7 @@ import * as chat from "../../kit/chatState";
 import type { ChatRows } from "../../kit/chatState";
 import type { Message } from "../../kit/models";
 import { type ChatMode, store, useApp } from "../../model/store";
-import { answersIn, scrollOurselves, scrolledItself } from "../answerGuard";
+import { answersIn, glideOurselves, scrollOurselves, scrolledItself } from "../answerGuard";
 import { GROWING_TEXT, filling } from "../opening";
 
 export const PAGE = 60;
@@ -106,7 +106,8 @@ export function useChatScroll({
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scroller.current;
     if (!el) return;
-    scrollOurselves(el, () => el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" }), smooth);
+    if (smooth) glideOurselves(el, (behavior) => el.scrollTo({ top: el.scrollHeight, behavior }));
+    else scrollOurselves(el, () => el.scrollTo({ top: el.scrollHeight }));
     followed.current = smooth ? -1 : el.scrollTop;
     stood.current = el.scrollTop;
     if (smooth) return void (asked.current = undefined);
@@ -210,10 +211,14 @@ export function useChatScroll({
   // The bars beneath and late content (images, code, fonts) change heights; keep the bottom in view.
   // A row the reader opens or closes grows in place, below what shows. A chat
   // opened before its agent is known shows its messages only once it is.
+  const watch = useRef<ResizeObserver>(undefined);
+  /** How tall the chat's rows were together when last said to have changed. */
+  const tall = useRef(0);
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
     const observer = new ResizeObserver(() => {
+      tall.current = column.current?.offsetHeight ?? 0;
       if (Date.now() < held.current) {
         // No scroll reports where that left the reader.
         const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -225,6 +230,7 @@ export function useChatScroll({
     });
     observer.observe(el);
     if (column.current) observer.observe(column.current);
+    watch.current = observer;
     return () => observer.disconnect();
   }, [follow, keep, hold, known]);
   // Scrolled up, what arrives, grows, or leaves the window above, and the
@@ -240,6 +246,12 @@ export function useChatScroll({
     }
     if (!bottom.current) hold();
     stood.current = el.scrollTop;
+    // A row drawn anew is as tall as a guess until this frame shows it, as when Vendetta's copy of a message takes the
+    // place of what was sent. Grown back to what they were, the rows would not be said to have changed: watched anew, they are.
+    if (watch.current && column.current && column.current.offsetHeight !== tall.current) {
+      watch.current.unobserve(column.current);
+      watch.current.observe(column.current);
+    }
   });
   // Opening settles over a moment; follow it while still at the bottom.
   useEffect(() => {
@@ -295,7 +307,7 @@ export function useChatScroll({
 
   const scrollTo = useCallback((id: string) => {
     const el = scroller.current?.querySelector(`[data-message="${CSS.escape(id)}"]`);
-    if (el && scroller.current) scrollOurselves(scroller.current, () => el.scrollIntoView({ block: "center", behavior: "smooth" }), true);
+    if (el && scroller.current) glideOurselves(scroller.current, (behavior) => el.scrollIntoView({ block: "center", behavior }));
   }, []);
   // A hit inside a folded run opens the run first, then scrolls once it draws.
   const afterOpen = useRef<string | undefined>(undefined);

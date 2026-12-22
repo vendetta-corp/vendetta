@@ -2,7 +2,7 @@
 // unread rule (a quiet message never counts) in rows and the tab's count.
 import { expect, test } from "vitest";
 import { act } from "@testing-library/react";
-import { fireAlert, go, mock, openApp, openRow, poll, row, screen, waitFor, within } from "../test/app";
+import { doAction, fireAlert, go, mock, openAbout, openApp, openRow, poll, row, screen, showHistory, strip, waitFor, within } from "../test/app";
 
 const titleCount = () => Number(/^\((\d+)\)/.exec(document.title)?.[1] ?? 0);
 const NOTE = "Noted the changelog draft; nothing to relay.";
@@ -53,6 +53,34 @@ test("an alert in a muted chat counts on its row, not in the tab", async () => {
   await waitFor(() => expect(row("Resumed audit")).toHaveClass("is-unread"));
   expect(row("Resumed audit").querySelector("a")).toHaveAttribute("aria-description", expect.stringContaining("1 unread"));
   expect(titleCount()).toBe(before);
+});
+
+test("every screen says a manager was last active before its routine updates", async () => {
+  // Docs lead spoke 15 hours ago; its team's routine updates came 14 and 13 hours ago. A question waits, which its strip and info window say with the time.
+  const { user } = await openApp("#/topic/t11", { before: () => mock("/state?topic=t11&state=question") });
+  const time = (el: Element | null | undefined) => el?.querySelector(".row__time")?.textContent;
+  await waitFor(() => expect(time(row("Docs lead"))).toBe("15h"));
+  const about = await openAbout(user, "Docs lead");
+  expect(about.querySelector(".about__state")).toHaveTextContent(/15h/);
+  expect(strip()).toHaveTextContent(/15h/);
+  await user.keyboard("{Escape}");
+  // A member's info window names it too, and the team view.
+  go("#/topic/t13");
+  await screen.findByRole("main", { name: "API reference lead" });
+  expect(within(await openAbout(user, "API reference lead")).getByRole("button", { name: /Docs lead/ })).toHaveTextContent("15h");
+  await user.keyboard("{Escape}");
+  const inspector = within(screen.getByRole("complementary", { name: /^Details of / }));
+  await user.click(inspector.getByRole("tab", { name: "Team" }));
+  const managers = await inspector.findByRole("region", { name: "Managers" });
+  await waitFor(() => expect(time(managers)).toBe("15h"));
+  await doAction(user, "Overview");
+  await waitFor(() => expect(within(screen.getByRole("main", { name: "Overview" })).getByRole("group", { name: "Docs lead" })).toHaveTextContent("15h"));
+  await showHistory(user);
+  await waitFor(() => expect(time([...document.querySelectorAll(".row--history")].find((el) => el.textContent?.includes("Docs lead")))).toBe("15h"));
+  // The search.
+  await user.keyboard("{Control>}k{/Control}");
+  const hit = [...(await screen.findByRole("dialog", { name: "Search" })).querySelectorAll('[role="option"]')].find((el) => el.querySelector(".switcher__title")?.textContent === "Docs lead");
+  expect(hit).toHaveTextContent(/15h/);
 });
 
 test("a search hit inside a folded run opens the run and shows the hit", async () => {
