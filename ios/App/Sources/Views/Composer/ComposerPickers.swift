@@ -2,12 +2,13 @@ import SwiftUI
 import UIKit
 import VendettaKit
 
-/// The room a list above the message box has: from the chat's title down to the box. What stands
-/// between them keeps its place while a row still fits, then gives its room to the list, one part
-/// after another. The list takes what is left, so it never goes beneath the header.
+/// The room between a chat's title and its message box, which its messages have, and a list that opens above the
+/// box. What else stands there keeps its place while a row of the list still fits, then gives way, one part after
+/// another; the list takes what is left, so nothing goes beneath the title. On a phone's side it gives way to the
+/// messages too. What is typed in stands: the message box makes room for a search, and a search for the message.
 @MainActor @Observable
 final class PickerSpace {
-    /// What stands between the title and the list, in the order it gives way.
+    /// What stands between the title and the box, in the order it gives way.
     enum Part: Int, CaseIterable {
         /// The chat's bars above the message box.
         case bars
@@ -15,24 +16,55 @@ final class PickerSpace {
         case strip
         /// The bars under the title, the pinned pages among them.
         case titled
-        /// The reply quote and the attachments.
+        /// The search in the chat.
+        case search
+        /// The reply quote and the attachments, in the message box.
         case attached
     }
 
-    /// One row, the least a list shows before anything gives way to it.
+    /// One row, the least that shows of the messages or a list before anything gives way to them.
     static let row: CGFloat = 44
 
-    /// The bottom of the chat's title.
-    var title: CGFloat = 0
+    /// The chat's place on the screen: from the line under its title down to the keyboard.
+    var place = CGRect.zero
+    /// The top of the message box's text, where a list stands.
+    var box: CGFloat?
+    /// Something can be written: neither a call nor a note stands in the box's place.
+    var written = true
+    /// The search in the chat is being typed in.
+    var searching = false
+    /// A voice note is being recorded in the box.
+    var recording = false
     /// How tall each part stands, or would while it is out of the way.
     private var heights: [Part: CGFloat] = [:]
-    /// The open list's bottom, which stands on the message box however tall the list is.
-    private var bottom: CGFloat?
-    @ObservationIgnored private var list: UUID?
+    /// The open list.
+    private var list: UUID?
+
+    /// The message box and one row are all that fits: a phone on its side with its keyboard up.
+    var short: Bool { place.height > 0 && place.height < 200 }
+
+    /// How tall the text being written may stand in so little room, over 4 points, under 4, and 4 under the box:
+    /// an open list keeps its row, and else the message's quote and attachments their place. All else, an open
+    /// search too, makes room as it grows.
+    var text: CGFloat { short ? place.height - (list == nil ? heights[.attached] ?? 0 : Self.row) - 12 : .infinity }
+
+    /// A search typed in so little room has the place of the box, and of a call or a note there: the messages move
+    /// there to what it finds. A voice note being recorded stays in view: at its limit it is sent.
+    var boxGivesWay: Bool { short && searching && !recording }
 
     func givesWay(_ part: Part) -> Bool {
-        // With every part before it out of the way.
-        room(from: part).map { $0 < Self.row } ?? false
+        guard list != nil || short, let least = least(by: part), let room = room(from: part) else { return false }
+        return room < least
+    }
+
+    /// The least room a part leaves before it gives way; nil while it never does.
+    private func least(by part: Part) -> CGFloat? {
+        switch part {
+        case .bars, .strip, .titled: Self.row
+        case .search: searching ? nil : Self.row
+        // The message's own: without a list it stands wherever it fits.
+        case .attached: list == nil ? 0 : Self.row
+        }
     }
 
     /// How tall the list may be, at most `most`.
@@ -42,27 +74,29 @@ final class PickerSpace {
         return min(most, max(0, room))
     }
 
-    /// What is left for the list by `part` and those that give way after it; by nothing without one.
+    /// What is left with every part before `part` out of the way, all of them without one. A search typed in stands
+    /// all the same, and the box takes nothing while it is out of the way, nor do the parts in it.
     private func room(from part: Part?) -> CGFloat? {
-        guard let bottom else { return nil }
-        let standing = Part.allCases.filter { part != nil && $0.rawValue >= part!.rawValue }
-        return bottom - title - standing.reduce(0) { $0 + (heights[$1] ?? 0) }
+        guard let foot = boxGivesWay ? place.maxY : written ? box : nil else { return nil }
+        let standing = Part.allCases.filter {
+            switch $0 {
+            case .search where searching: true
+            case .strip where boxGivesWay, .attached where boxGivesWay: false
+            default: $0.rawValue >= part?.rawValue ?? .max
+            }
+        }
+        return foot - place.minY - standing.reduce(0) { $0 + (heights[$1] ?? 0) }
     }
 
     func measured(_ part: Part, _ height: CGFloat) {
         if heights[part] != height { heights[part] = height }
     }
 
-    func opened(_ list: UUID, bottom: CGFloat) {
-        self.list = list
-        self.bottom = bottom
-    }
+    func opened(_ list: UUID) { self.list = list }
 
     /// The list closed, unless another has opened since.
     func closed(_ list: UUID) {
-        guard self.list == list else { return }
-        self.list = nil
-        bottom = nil
+        if self.list == list { self.list = nil }
     }
 }
 
@@ -103,30 +137,52 @@ struct PickerRoom: ViewModifier {
         let room = space?.height(most: most ?? .infinity) ?? most ?? .infinity
         VStack(spacing: 0) {
             if most != nil {
-                content.frame(maxHeight: room)
+                // With no room at all it isn't there: SwiftUI would stretch its scroll view under the title.
+                if room > 0 { content.frame(maxHeight: room) }
             } else {
                 OwnHeight(most: room) { content }.clipped()
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { space?.opened(list, bottom: $0) }
+        .onAppear { space?.opened(list) }
         .onDisappear { space?.closed(list) }
     }
 }
 
-/// Stands between the title and a list above the message box, out of the way when that has less than a row.
+/// Stands between a chat's title and its message box, and gives way as `PickerSpace` says.
 struct GivesWay: ViewModifier {
     var part: PickerSpace.Part
     var space: PickerSpace?
+    /// As it goes out of the way.
+    var gone: () -> Void = {}
 
     func body(content: Content) -> some View {
         let away = space?.givesWay(part) ?? false
         // It keeps its own height out of the way, so what it reports is always that.
-        OwnHeight(most: away ? 0 : .infinity) {
+        OwnHeight(most: .infinity) {
             content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { space?.measured(part, $0) }
         }
-        .opacity(away ? 0 : 1)
-        .allowsHitTesting(!away)
-        .accessibilityHidden(away)
+        .modifier(Aside(away: away))
+        .onChange(of: away) { if away { gone() } }
+    }
+}
+
+/// The message box and what stands in its place, which give way as `PickerSpace` says.
+struct BoxGivesWay: ViewModifier {
+    var space: PickerSpace
+
+    func body(content: Content) -> some View { content.modifier(Aside(away: space.boxGivesWay)) }
+}
+
+/// Takes no room while it is out of the way, and keeps what it holds; else it changes nothing.
+private struct Aside: ViewModifier {
+    var away: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .frame(height: away ? 0 : nil, alignment: .top)
+            // VoiceOver leaves out what is clear too. `accessibilityHidden(false)` would bring back what hides within.
+            .opacity(away ? 0 : 1)
+            .allowsHitTesting(!away)
     }
 }
 
@@ -238,15 +294,23 @@ extension Mention {
     }
 }
 
-/// Under the composer while the draft names a person: only people see it,
+/// Over the text while the draft names a person: only people see it,
 /// and why it cannot go yet when it carries what a note does not.
 struct NoteWarning: View {
     var blocked: String?
+    /// Beside the text, where one row is all the box may be: in its two lines what keeps it from going, if anything does.
+    var beside = false
+
+    static let besideWidth: CGFloat = 280
+    /// As large as two lines are in one row.
+    static let besideSize = DynamicTypeSize.xxLarge
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Label(Mention.noteWarning, systemImage: "person.2")
-                .accessibilityIdentifier("note-warning")
+            if !beside || blocked == nil {
+                Label(Mention.noteWarning, systemImage: "person.2")
+                    .accessibilityIdentifier("note-warning")
+            }
             if let blocked {
                 Text(blocked)
                     .foregroundStyle(Quiet.ink2)
@@ -255,9 +319,12 @@ struct NoteWarning: View {
         }
         .font(Quiet.Fonts.meta)
         .foregroundStyle(Quiet.muted)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14)
-        .padding(.top, 10)
+        .lineLimit(beside ? 2 : nil)
+        .dynamicTypeSize(...(beside ? Self.besideSize : .accessibility5))
+        .frame(width: beside ? Self.besideWidth : nil, alignment: .leading)
+        .frame(maxWidth: beside ? nil : .infinity, minHeight: beside ? PickerSpace.row : nil, alignment: .leading)
+        .padding(.horizontal, beside ? 0 : 14)
+        .padding(.top, beside ? 0 : 10)
         .accessibilityElement(children: .combine)
     }
 }
@@ -383,6 +450,7 @@ struct CommandPicker: View {
 
 struct AttachmentTray: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.pickerSpace) private var space
     @Binding var attachments: [OutgoingAttachment]
     /// A tap on a photo: opens it to edit.
     var edit: ((Int) -> Void)? = nil
@@ -393,9 +461,11 @@ struct AttachmentTray: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(Array(attachments.enumerated()), id: \.offset) { index, attachment in
-                    ZStack(alignment: .topTrailing) {
+                    // Over so low a chip Remove would leave no place to open it: it stands beside it, as a quote's does.
+                    let laid = short ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(ZStackLayout(alignment: .topTrailing))
+                    laid {
                         chip(attachment)
-                            .frame(width: 64, height: 64)
+                            .frame(width: 64, height: tall)
                             .background(Quiet.paper3)
                             .clipShape(RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius))
                             .contentShape(Rectangle())
@@ -414,14 +484,20 @@ struct AttachmentTray: View {
                             attachments.remove(at: index)
                             removed?(index)
                         } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 20, height: 20)
-                                .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
-                                .padding(4)
-                                // Drawn small, hit as large as a finger.
-                                .contentShape(Rectangle().inset(by: -10))
+                            if short {
+                                Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Quiet.ink2)
+                                    .frame(width: 36, height: tall)
+                                    .contentShape(Rectangle())
+                            } else {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 20, height: 20)
+                                    .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
+                                    .padding(4)
+                                    // Drawn small, hit as large as a finger.
+                                    .contentShape(Rectangle().inset(by: -10))
+                            }
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Remove attachment")
@@ -429,11 +505,11 @@ struct AttachmentTray: View {
                 }
                 // A video converting or a file copying, until it joins them.
                 ForEach(0..<model.preparing, id: \.self) { _ in
-                    VStack(spacing: 4) {
+                    VStack(spacing: short ? 0 : 4) {
                         ProgressView().controlSize(.small)
                         Text("Preparing").font(.caption).foregroundStyle(Quiet.muted)
                     }
-                    .frame(width: 64, height: 64)
+                    .frame(width: 64, height: tall)
                     .background(Quiet.paper3)
                     .clipShape(RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius))
                     .accessibilityElement(children: .combine)
@@ -441,17 +517,21 @@ struct AttachmentTray: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.top, 12)
+            .padding(.top, short ? 2 : 12)
         }
     }
+
+    /// The message box is one row: a chip is too.
+    private var short: Bool { space?.short == true }
+    private var tall: CGFloat { short ? 36 : 64 }
 
     @ViewBuilder
     private func chip(_ attachment: OutgoingAttachment) -> some View {
         if attachment.kind == .photo, let image = attachment.preview {
             Image(uiImage: image).resizable().scaledToFill()
         } else if attachment.kind == .video {
-            VStack(spacing: 4) {
-                Image(systemName: "video.fill").font(.title2)
+            VStack(spacing: short ? 0 : 4) {
+                if !short || attachment.durationMs == nil { Image(systemName: "video.fill").font(.title2) }
                 if let ms = attachment.durationMs {
                     Text(MarkFormat.duration(ms)).font(.caption).monospacedDigit()
                 }
@@ -460,7 +540,7 @@ struct AttachmentTray: View {
             .accessibilityLabel("Video")
         } else {
             VStack(spacing: 4) {
-                Image(systemName: "doc.fill").font(.title2)
+                if !short { Image(systemName: "doc.fill").font(.title2) }
                 Text(attachment.fileName ?? "File").font(.caption).lineLimit(2)
             }
             .padding(6)

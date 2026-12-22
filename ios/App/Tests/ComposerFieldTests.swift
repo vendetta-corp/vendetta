@@ -13,6 +13,10 @@ final class ComposerFieldTests: XCTestCase {
         XCTAssertEqual(ComposerField.height(fitted: 5000, line: line, maxLines: 8, screen: 800), 160)
         // A short screen caps it at 40% of its height.
         XCTAssertEqual(ComposerField.height(fitted: 5000, line: line, maxLines: 8, screen: 300), 120)
+        // Whole lines in the room there is, one at least.
+        XCTAssertEqual(ComposerField.height(fitted: 5000, line: line, maxLines: 8, screen: 800, most: 59), 40)
+        XCTAssertEqual(ComposerField.height(fitted: 20, line: line, maxLines: 8, screen: 800, most: 59), 20)
+        XCTAssertEqual(ComposerField.height(fitted: 5000, line: line, maxLines: 8, screen: 800, most: -8), 20)
     }
 
     /// A long paste: the field stops growing and the caret at its end stays in

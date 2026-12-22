@@ -641,4 +641,131 @@ final class ScreenRowTests: XCTestCase {
         XCTAssertEqual(ScheduleAgenda.untimed([never, timed]).map(\.title), ["No next run"])
         XCTAssertTrue(ScheduleAgenda.untimed([timed]).isEmpty)
     }
+
+    /// A day's hours: at the default size each 56 points, what starts at a time at its line. A taller item moves the
+    /// hours after it down, and never reaches the line an hour on.
+    func testADaysHoursGrowWhereWhatStartsInThemNeedsTheRoom() {
+        let plain = DayHours(beside: [540, 560, 690].map { .init(minute: $0, height: 44.8) }, hour: 56)
+        for (hour, y) in plain.hours.enumerated() { XCTAssertEqual(y, CGFloat(hour) * 56, accuracy: 0.01) }
+        for (minute, y) in zip([540, 560, 690], plain.tops) { XCTAssertEqual(y, CGFloat(minute) / 60 * 56, accuracy: 0.01) }
+        XCTAssertEqual(plain.place(1005), 938, accuracy: 0.01, "16:45")
+        XCTAssertEqual(plain.height, 1344, accuracy: 0.01)
+
+        let tall = DayHours(beside: [540, 560, 690].map { .init(minute: $0, height: 200) }, hour: 80)
+        XCTAssertEqual(tall.hours[9], 720, accuracy: 0.01, "nothing before it")
+        XCTAssertGreaterThanOrEqual(tall.hours[10], tall.tops[0] + 200)
+        XCTAssertGreaterThanOrEqual(tall.place(620), tall.tops[1] + 200)
+        XCTAssertGreaterThanOrEqual(tall.tops[2], tall.hours[11])
+        XCTAssertEqual(tall.hours[16] - tall.hours[15], 80, accuracy: 0.01)
+
+        let late = DayHours(beside: [.init(minute: 1410, height: 44.8)], hour: 56)
+        XCTAssertGreaterThanOrEqual(late.height, late.tops[0] + 44.8, "23:30 ends inside the grid")
+    }
+
+    /// Between the hours: no item over another, over an hour, or under the time now.
+    func testADaysItemsBetweenItsHoursCoverNothing() {
+        let minutes = [0, 540, 540, 560, 599, 690, 1439]
+        let day = DayHours(between: minutes.map { .init(minute: $0, height: 200) }, hour: 100, label: 50)
+        let hours = day.hours.enumerated().map { (minute: $0.offset * 60, top: $0.element, bottom: $0.element + 50) }
+        let items = zip(minutes, day.tops).map { (minute: $0, top: $1, bottom: $1 + 200) }
+        let all = (hours + items).sorted { $0.top < $1.top }
+        XCTAssertEqual(all.map(\.minute), all.map(\.minute).sorted())
+        for (above, below) in zip(all, all.dropFirst()) { XCTAssertGreaterThanOrEqual(below.top, above.bottom) }
+        XCTAssertGreaterThanOrEqual(day.height, all.last?.bottom ?? .infinity)
+        for minute in 0..<1440 {
+            let now = day.place(minute)
+            XCTAssertFalse(items.contains { $0.top < now + 1 && now < $0.bottom }, "\(minute)")
+            XCTAssertLessThanOrEqual(now, day.place(minute + 1))
+        }
+    }
+
+    /// On the task calendar the hours grow with the text, and one with a long title further.
+    func testTheTaskCalendarGrowsWithTheText() throws {
+        let zone = "Europe/Athens"
+        let calendar = Calendar.gregorian(try XCTUnwrap(TimeZone(identifier: zone)))
+        let start = calendar.startOfDay(for: Date())
+        func entry(_ title: String, _ minute: Int) -> AgendaEntry {
+            let time = start.addingTimeInterval(Double(minute * 60))
+            return AgendaEntry(
+                task: PersonalTask(id: title, hash: "", title: title, deadline: .moment(time, zone: zone)), kind: .deadline, time: time)
+        }
+        let long = "Read the new office contract and write down what is still open before the meeting on Thursday"
+        func height(_ entries: [AgendaEntry], _ size: DynamicTypeSize) -> CGFloat {
+            let view = TaskTimeline(entries: entries, calendar: calendar, zone: zone, day: start.addingTimeInterval(-86_400), now: start) { _ in }
+            return show(view.environment(\.dynamicTypeSize, size), width: 402).height
+        }
+        let hours = height([], .large)
+        XCTAssertEqual(height([entry(long, 540), entry("b", 560)], .large), hours, accuracy: 1, "the default keeps its hours")
+        XCTAssertGreaterThan(height([], .xxxLarge), hours * 1.2)
+        for size in [DynamicTypeSize.xxxLarge, .accessibility1, .accessibility5] {
+            let short = height([entry("b", 540)], size), whole = height([entry(long, 540)], size)
+            XCTAssertGreaterThan(whole, short, "\(size): the hour grows for a long title")
+            XCTAssertGreaterThan(height([entry(long, 540), entry(long + "!", 560)], size), whole, "\(size): two within an hour")
+        }
+    }
+
+    /// An hour's label beside the items fits its column on one line, on a clock of 24 hours or of 12.
+    func testTheCalendarsHoursFitTheirColumn() {
+        XCTAssertEqual(TaskTimeline.label(14, twelve: false), "14:00")
+        for size in DynamicTypeSize.allCases where !size.isAccessibilitySize {
+            for twelve in [false, true] {
+                // The simulator's own clock may be of 24 hours.
+                let labels = twelve ? ["12 AM", "10 PM", "12 PM"] : (0..<24).map { TaskTimeline.label($0, twelve: false) }
+                let widest = labels.map { label in
+                    UIHostingController(
+                        rootView: Text(label).font(Quiet.Fonts.time).fixedSize()
+                            .environment(\.dynamicTypeSize, size)
+                    ).sizeThatFits(in: CGSize(width: 1000, height: 1000)).width
+                }.max() ?? 0
+                XCTAssertGreaterThan(widest, 20)
+                XCTAssertLessThanOrEqual(widest, TaskTimeline.labelWidth(size, twelve: twelve) + 0.5, "\(size) \(twelve)")
+            }
+        }
+    }
+
+    /// Items share the width by the clock's minutes: in the night an hour comes twice, both its rounds stand side by side.
+    func testTheCalendarsColumnsGoByTheClock() throws {
+        let zone = "Europe/Athens"
+        let calendar = Calendar.gregorian(try XCTUnwrap(TimeZone(identifier: zone)))
+        // 25 October 2026: at 04:00 the clocks go back to 03:00, at 01:00 UTC.
+        let back = Date(timeIntervalSince1970: 1_792_890_000)
+        func entry(_ id: String, _ minutes: Double) -> AgendaEntry {
+            let time = back.addingTimeInterval(minutes * 60)
+            return AgendaEntry(task: PersonalTask(id: id, hash: "", title: id, deadline: .moment(time, zone: zone)), kind: .deadline, time: time)
+        }
+        let entries = TaskTimeline.byClock([entry("first", -30), entry("second", 30), entry("four", 60), entry("later", 200)], calendar)
+        XCTAssertEqual(entries.map { TaskTimeline.minute($0.time!, calendar) }, [210, 210, 240, 380])
+        let columns = TaskTimeline.columns(entries, calendar: calendar)
+        XCTAssertEqual(entries.map { columns[$0.id]?.0 }, [0, 1, 2, 0])
+        XCTAssertEqual(entries.map { columns[$0.id]?.1 }, [3, 3, 3, 1])
+        XCTAssertFalse(TaskTimeline.between(.large, columns), "the default keeps three beside each other")
+        XCTAssertTrue(TaskTimeline.between(.xLarge, columns))
+        XCTAssertFalse(TaskTimeline.between(.xxxLarge, ["a": (0, 2)]))
+        XCTAssertTrue(TaskTimeline.between(.accessibility1, [:]))
+    }
+
+    /// The week, its month and the way back to today fit the narrowest phone at every text size, whatever the month.
+    func testTheCalendarsWeekFitsASmallPhone() {
+        let tasks = TaskList(available: true, timezone: "Europe/Athens")
+        // 15 January 2026, noon UTC; the year's other months follow it.
+        let january = Date(timeIntervalSince1970: 1_768_478_400)
+        for size in [DynamicTypeSize.large, .xLarge, .accessibility1, .accessibility5] {
+            for month in 0..<12 {
+                let day = january.addingTimeInterval(Double(month) * 30.4 * 86_400)
+                let strip = WeekStrip(tasks: tasks, now: day.addingTimeInterval(40 * 86_400), day: .constant(day)).environment(\.dynamicTypeSize, size)
+                let fits = UIHostingController(rootView: strip).sizeThatFits(in: CGSize(width: 320, height: 800))
+                XCTAssertLessThanOrEqual(fits.width, 320.5, "\(size) \(month)")
+                XCTAssertLessThan(fits.height, 260, "\(size) \(month)")
+            }
+        }
+    }
+
+    /// The week's days are the hub's, wherever the phone is.
+    func testTheCalendarsWeekIsNamedInTheHubsZone() {
+        // 31 December 2026, 23:30 UTC.
+        let late = Date(timeIntervalSince1970: 1_798_759_800)
+        func year(_ zone: String) -> String { WeekStrip.words(late, .dateTime.year(), in: TimeZone(identifier: zone)!) }
+        XCTAssertEqual(year("Pacific/Kiritimati"), "2027")
+        XCTAssertEqual(year("Pacific/Honolulu"), "2026")
+    }
 }

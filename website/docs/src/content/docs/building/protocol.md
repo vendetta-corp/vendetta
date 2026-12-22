@@ -837,7 +837,9 @@ surfaces title the project with), and `checkout: {place, path}`, the checkout or
 their cwd is in, by which surfaces group a project's agents (absent in Chats); `branch`, the branch that checkout has out (a detached one's short commit), read from its `HEAD` with the checkout; `project` is
 still the name of their terminal session or folder, which two sessions of one project differ in. An agent `create_agent` starts with a `cwd` and no `project` opens in its record's terminal session, as its main checkout's do.
 
-`create_agent` also takes `project_id`, `place`, `subdir`, and `host`. With `project_id`, `cwd` may
+`create_agent` also takes `project_id`, `place`, `subdir`, and `host`. With a `cwd`, no
+`project_id`, and `place` `host`, it starts in that folder on this host, though a sandbox
+shares its `project` name. With `project_id`, `cwd` may
 be empty: the agent starts in the project's checkout on `place` (its `default_place` when
 absent; on another worker's place, that worker places it, before anything is looked up here), in `subdir` within it (of several checkouts there, one that has `subdir`). A
 sandbox holds its own project's clone only: a project's sandbox place is the sandbox

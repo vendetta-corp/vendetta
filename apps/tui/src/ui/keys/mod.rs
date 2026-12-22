@@ -462,8 +462,7 @@ fn handle(
 }
 
 /// The launch dialog: for the tagged agents' new manager, where the first
-/// runs, else where the selection is.
-/// The launch dialog; a page's `draft` starts its first message.
+/// runs, else where the selection is. A page's `draft` starts its first message.
 pub(super) fn new_agent(
     app: &mut App,
     launch_terminal: &Option<String>,
@@ -507,6 +506,7 @@ pub(super) fn new_agent(
                 person: shared.person.clone(),
                 project: sandbox.sharer_project.clone(),
                 by: shared.by.clone(),
+                gone: shared.state == vendetta_protocol::SharedState::Unreachable,
             });
         dialog.seed_provider(&provider);
         app.launch_dialog = Some(dialog);

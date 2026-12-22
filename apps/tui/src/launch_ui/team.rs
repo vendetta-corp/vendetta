@@ -228,11 +228,19 @@ impl TeamDialog {
                 let backwards = matches!(action, Some(Action::Collapse | Action::Up));
                 match input {
                     TeamInput::Provider => {
-                        self.provider = cycled_provider(&self.provider, backwards);
+                        self.provider = cycled_provider(
+                            crate::harnesses::launchable(),
+                            &self.provider,
+                            backwards,
+                        );
                         self.prefill();
                     }
                     TeamInput::Model => {
-                        self.model = cycled_model(self.provider(), None, &self.model, backwards);
+                        self.model = cycled_model(
+                            &crate::launch_options::models(self.provider()),
+                            &self.model,
+                            backwards,
+                        );
                     }
                     TeamInput::Effort => {
                         let count = crate::harnesses::efforts(self.provider()).len() + 1;

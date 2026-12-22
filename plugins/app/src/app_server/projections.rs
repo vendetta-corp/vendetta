@@ -486,8 +486,11 @@ pub(super) fn projects(listed: &Value) -> wire::ProjectChoices {
         .into_iter()
         .map(|project| {
             let record = project.record;
-            let mut places: Vec<wire::ProjectPlace> =
-                project.places.into_iter().map(project_place).collect();
+            let mut places: Vec<wire::ProjectPlace> = project
+                .places
+                .into_iter()
+                .map(vendetta_protocol::rpc::projects::PlaceChoice::wire)
+                .collect();
             // A stable sort: the default first, the rest in the worker's order.
             places.sort_by_key(|place| place.place != record.default_place);
             wire::ProjectChoice {
@@ -536,56 +539,5 @@ pub(super) fn name_places(projects: &mut wire::ProjectChoices, own: &str, worker
                 place.on = Some(own.to_owned());
             }
         }
-    }
-}
-
-fn project_place(place: vendetta_protocol::rpc::projects::PlaceChoice) -> wire::ProjectPlace {
-    let (refused, reason) = match place.reason.as_deref() {
-        Some(reason) => {
-            let (code, words) = reason.split_once(':').unwrap_or((reason, ""));
-            let refused = serde_json::from_value::<wire::ProjectRefusal>(json!(code.trim())).ok();
-            let words = if refused.is_some() {
-                words.trim()
-            } else {
-                reason.trim()
-            };
-            let words = if words.is_empty() {
-                refused.map(refusal_words).unwrap_or_default()
-            } else {
-                words
-            };
-            (
-                refused,
-                Some(words.to_owned()).filter(|words| !words.is_empty()),
-            )
-        }
-        None => (None, None),
-    };
-    wire::ProjectPlace {
-        kind: Some(match place.kind {
-            vendetta_protocol::rpc::projects::PlaceKind::Host => wire::PlaceKind::Host,
-            vendetta_protocol::rpc::projects::PlaceKind::Sandbox => wire::PlaceKind::Sandbox,
-        }),
-        on: Some(place.on).filter(|on| !on.is_empty()),
-        place: place.place,
-        os: place.os,
-        tags: place.tags,
-        checkout: place.checkout,
-        clonable: place.clonable,
-        refused,
-        reason,
-    }
-}
-
-/// A refusal in the owner's words, for a worker that gave only its code.
-pub(super) fn refusal_words(refusal: wire::ProjectRefusal) -> &'static str {
-    match refusal {
-        wire::ProjectRefusal::ProjectUnknown => "This project is no longer known.",
-        wire::ProjectRefusal::PlaceUnknown => "This place is no longer known.",
-        wire::ProjectRefusal::ProjectNoCheckout => {
-            "It has no checkout there, and its repository cannot be cloned there."
-        }
-        wire::ProjectRefusal::ProjectUnreachable => "Its repository does not answer from there.",
-        wire::ProjectRefusal::WorkerUnreachable => "That host does not answer now.",
     }
 }

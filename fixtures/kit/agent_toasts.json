@@ -543,6 +543,22 @@
    "a sandbox's agents take the logins its Sharing grants"
   ],
   [
+   "login_missing: this sandbox has no Codex login",
+   "this sandbox has no Codex login"
+  ],
+  [
+   "sandbox_stopped: shop is stopped",
+   "shop is stopped"
+  ],
+  [
+   "sandbox_unreachable: shop did not answer",
+   "sandbox_unreachable: shop did not answer"
+  ],
+  [
+   "share_none: this is not shared with you, or no longer",
+   "this is not shared with you, or no longer"
+  ],
+  [
    "codex: no such model",
    "codex: no such model"
   ],

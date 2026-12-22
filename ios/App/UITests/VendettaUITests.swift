@@ -228,6 +228,63 @@ final class VendettaUITests: XCTestCase {
         screenshot(app, "chat")
     }
 
+    /// Held sideways a phone has little room above its keyboard: the list an "@" opens has a row between the
+    /// chat's title and the text, and the text and its buttons stand over the keyboard.
+    func testTheMentionListStaysBelowTheTitleOnItsSide() {
+        let app = launch()
+        openChat(app, "topic-t-running")
+        let composer = app.textViews["composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        composer.tap()
+        composer.typeText("@")
+        let list = element(app, "mention-picker"), title = element(app, "chat-title"), send = app.buttons["send"]
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        screenshot(app, "mentions-on-its-side")
+        let above = title.frame, room = list.frame, text = composer.frame
+        let sideways = app.frame.width > app.frame.height, reachable = title.isHittable && send.isHittable
+        // The chat keeps what its box holds: nothing, for the next test to open it.
+        composer.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(list.waitForNonExistence(timeout: 5))
+        app.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(composer.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(sideways)
+        XCTAssertTrue(reachable, "the title \(above), the list \(room), the text \(text)")
+        XCTAssertGreaterThanOrEqual(room.minY, above.maxY)
+        XCTAssertGreaterThanOrEqual(room.height, 44)
+        XCTAssertGreaterThanOrEqual(text.minY, room.maxY)
+    }
+
+    /// Held sideways an attached photo is a low chip: a tap anywhere on it opens it, and Remove stands beside it.
+    /// The strip gives way to it and to the text.
+    func testAPhotoOnItsSideOpensWhereverItIsTapped() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestScenario", "paired"]
+        app.launchEnvironment["MUX_GROUPING"] = "projects"
+        app.launchEnvironment["MUX_OPEN_COMPOSER"] = "attached"
+        app.launch()
+        launched = app
+        openChat(app, "topic-t-running")
+        let photo = element(app, "attachment-0"), composer = app.textViews["composer"], strip = element(app, "chat-strip")
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        XCTAssertTrue(strip.isHittable)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        composer.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(strip.isHittable)
+        screenshot(app, "photo-on-its-side")
+        // Where Remove stands on the chip of a phone held upright.
+        photo.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
+        XCTAssertTrue(element(app, "photo-editor").waitForExistence(timeout: 5))
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        // The chat keeps what its box holds: nothing, for the next test to open it.
+        app.buttons["Remove attachment"].tap()
+        XCTAssertTrue(photo.waitForNonExistence(timeout: 5))
+    }
+
     func testQuestionsAreAnsweredWithNativeChoices() {
         let app = launch()
         openChat(app, "topic-t-question")

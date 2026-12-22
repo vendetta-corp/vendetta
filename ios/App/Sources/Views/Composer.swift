@@ -81,6 +81,9 @@ struct Composer: View {
         model.voiceModeOn && !drafted && !queues && model.voiceMode?.topic != topic && !model.callTalks(to: topic)
     }
 
+    /// One row is all the box may be.
+    private var short: Bool { pickerSpace?.short == true }
+
     /// The message box quotes a message or a Progress item.
     private var replying: Bool { replyTo != nil || replyItem != nil }
 
@@ -103,7 +106,7 @@ struct Composer: View {
                         .accessibilityLabel("Cancel reply")
                     }
                     .padding(.horizontal, 14)
-                    .padding(.top, 10)
+                    .padding(.top, short ? 2 : 10)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if let replyItem {
                     HStack {
@@ -119,7 +122,7 @@ struct Composer: View {
                         .accessibilityIdentifier("cancel-progress-reply")
                     }
                     .padding(.horizontal, 14)
-                    .padding(.top, 10)
+                    .padding(.top, short ? 2 : 10)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if !attachments.isEmpty || model.preparing > 0 {
@@ -147,65 +150,79 @@ struct Composer: View {
                 .onAppear(perform: askPeople)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if let note, !recorder.active {
-                NoteWarning(blocked: note.blocked)
-                    .transition(.opacity)
-            }
-            if !recorder.active {
-                ComposerField(
-                    text: $text, focused: $focused, placeholder: placeholder, chips: peopleNames,
-                    multiline: { lines in withAnimation(.quietMotion) { multiline = lines } }, pasted: attach
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // A text of several lines leaves its top-right corner to the expand button.
-                .padding(.trailing, multiline ? Self.expandWidth - 6 : 0)
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 4)
-                // The room around the text writes too.
-                .contentShape(Rectangle())
-                .onTapGesture { focused = true }
-                .accessibilityIdentifier("composer")
-                .overlay(alignment: .topTrailing) {
-                    if multiline {
-                        Button {
-                            Haptics.select()
-                            expanded = true
-                        } label: {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Quiet.ink2)
-                                .frame(width: Self.expandWidth, height: Self.expandWidth)
-                                .contentShape(Rectangle().inset(by: -6))
-                        }
-                        .buttonStyle(.plain)
-                        .padding(4)
-                        .accessibilityLabel("Expand")
-                        .accessibilityHint("Writes in full screen")
-                        .accessibilityIdentifier("expand-composer")
+            VStack(spacing: 0) {
+                if let note, !recorder.active, !short {
+                    NoteWarning(blocked: note.blocked)
                         .transition(.opacity)
+                }
+                // Where one row is all that fits over the keyboard, the tools stand beside the text, not under it.
+                let row = short ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+                row {
+                    if !recorder.active {
+                        ComposerField(
+                            text: $text, focused: $focused, placeholder: placeholder, chips: peopleNames, most: pickerSpace?.text ?? .infinity,
+                            multiline: { lines in withAnimation(.quietMotion) { multiline = lines } }, pasted: attach
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        // A text of several lines leaves its top-right corner to the expand button.
+                        .padding(.trailing, multiline ? Self.expandWidth - 6 : 0)
+                        .padding(.horizontal, 14)
+                        .padding(.top, short ? 4 : 12)
+                        .padding(.bottom, 4)
+                        .frame(minHeight: short ? PickerSpace.row : nil)
+                        // The room around the text writes too.
+                        .contentShape(Rectangle())
+                        .onTapGesture { focused = true }
+                        .accessibilityIdentifier("composer")
+                        .overlay(alignment: .topTrailing) {
+                            if multiline {
+                                Button {
+                                    Haptics.select()
+                                    expanded = true
+                                } label: {
+                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(Quiet.ink2)
+                                        .frame(width: Self.expandWidth, height: Self.expandWidth)
+                                        .contentShape(Rectangle().inset(by: -6))
+                                }
+                                .buttonStyle(.plain)
+                                .padding(4)
+                                .accessibilityLabel("Expand")
+                                .accessibilityHint("Writes in full screen")
+                                .accessibilityIdentifier("expand-composer")
+                                .transition(.opacity)
+                            }
+                        }
                     }
+                    // The voice button keeps its place at the row's end while recording, so its gesture
+                    // survives the bar replacing the rest of the row.
+                    HStack(spacing: 0) {
+                        if recorder.active {
+                            RecordingBar(recorder: recorder, cancelling: cancelRecording, slide: recordingSlide, boxed: true) {
+                                _ = recorder.finish(cancel: true)
+                                Haptics.select()
+                            }
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                        } else {
+                            if !queues { AttachButton(attachments: $attachments) }
+                            // The agent never sees a note: what it runs with makes room for who does.
+                            if short, let note {
+                                NoteWarning(blocked: note.blocked, beside: true)
+                            } else {
+                                ComposerSettings(facts: facts, mode: model.feed(topic).topic?.permissionMode, open: inspect).padding(.leading, queues ? 10 : 0)
+                            }
+                            // Beside the text they are as wide as they need to be.
+                            if !short { Spacer(minLength: 4) }
+                            if offersVoice { VoiceModeButton(topic: topic) }
+                        }
+                        actionButtons
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.bottom, short ? 0 : 4)
                 }
             }
-            // The voice button keeps its place at the row's end while recording, so its gesture
-            // survives the bar replacing the rest of the row.
-            HStack(spacing: 0) {
-                if recorder.active {
-                    RecordingBar(recorder: recorder, cancelling: cancelRecording, slide: recordingSlide, boxed: true) {
-                        _ = recorder.finish(cancel: true)
-                        Haptics.select()
-                    }
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-                } else {
-                    if !queues { AttachButton(attachments: $attachments) }
-                    ComposerSettings(facts: facts, mode: model.feed(topic).topic?.permissionMode, open: inspect).padding(.leading, queues ? 10 : 0)
-                    Spacer(minLength: 4)
-                    if offersVoice { VoiceModeButton(topic: topic) }
-                }
-                actionButtons
-            }
-            .padding(.horizontal, 4)
-            .padding(.bottom, 4)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { pickerSpace?.box = $0 }
         }
         .animation(.quietMotion, value: canSend)
         .animation(.quietMotion, value: running)
@@ -214,7 +231,11 @@ struct Composer: View {
         .animation(.quietMotion, value: replyItem)
         .animation(.quietMotion, value: attachments.count)
         .animation(.quietMotion, value: note != nil)
-        .onDisappear { _ = recorder.finish(cancel: true) }
+        .onChange(of: recorder.active) { pickerSpace?.recording = recorder.active }
+        .onDisappear {
+            _ = recorder.finish(cancel: true)
+            pickerSpace?.recording = false
+        }
         .fullScreenCover(isPresented: $expanded) {
             ExpandedComposer(
                 text: $text, attachments: $attachments, placeholder: placeholder,
@@ -226,6 +247,8 @@ struct Composer: View {
                 } : nil
             )
             .environment(model)
+            // A screen of its own, whatever room the chat behind it has.
+            .environment(\.pickerSpace, nil)
         }
         .onChange(of: replyTo?.id) { _, id in if id != nil { focused = true } }
         .onChange(of: [replyTo?.topic, replyTo?.id], initial: true) { old, new in

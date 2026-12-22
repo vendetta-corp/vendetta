@@ -933,12 +933,12 @@ struct ThinkingNote: View {
         // A tap anywhere on it opens or closes it.
         .contentShape(Rectangle())
         .onTapGesture {
-            scroll?.holdPlace(in: open ? nil : rowID)
+            scroll?.holdPlace(in: rowID, opens: !open)
             withAnimation(.quietMotion) { open.toggle() }
         }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: open ? "Collapse" : "Expand") {
-            scroll?.holdPlace(in: open ? nil : rowID)
+            scroll?.holdPlace(in: rowID, opens: !open)
             open.toggle()
         }
     }

@@ -457,6 +457,14 @@ pub fn place_launch(mut args: Value) -> Result<Placed> {
             "subdir and host are for a launch by project_id"
         );
         match place.as_deref() {
+            // A folder on this host; a person's agents run only in sandboxes.
+            Some(HOST)
+                if args["cwd"].as_str().is_some_and(|cwd| !cwd.is_empty())
+                    && !vendetta_base::settings::person::is_person() =>
+            {
+                let extra = json!({"place": HOST, "cwd": args["cwd"]});
+                return Ok(Placed::Launch { args, extra });
+            }
             None | Some(HOST) => {
                 return Ok(Placed::Launch {
                     args,

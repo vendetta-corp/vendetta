@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The diff plugin's costs, measured on an owned worker with the real plugin.
 
-Repos: a clone of this repo (its branch 200 commits past its base, with
-uncommitted edits), and a synthetic one: 5,000 files, a 2,000-commit branch,
+Repos: a clone of this repo (its branch 200 merges past its base, with every commit
+they brought, and uncommitted edits), and a synthetic one: 5,000 files, a 2,000-commit branch,
 a ~50,000-line diff, a 60,000-line lockfile, and binaries.
 
 For each it measures: opening the change (plugin_call open: the mirror's first
@@ -97,7 +97,7 @@ DEPTH = 200
 
 
 def self_clone(path):
-    """This repo, its branch `bench` DEPTH commits past its base, with edits not committed."""
+    """This repo, its branch `bench` DEPTH merges past its base, with edits not committed."""
     git(Path('/'), 'clone', '-q', '--no-hardlinks', str(ROOT), str(path))
     git(path, 'branch', '-q', 'bench-base', f'HEAD~{DEPTH}')
     git(path, 'checkout', '-q', '-b', 'bench')
@@ -166,7 +166,7 @@ def size(value):
 
 def git_floor_ms(repo, base):
     """What git alone takes to list the range's changed files, best of three: a first screen
-    can be no faster, and on this repo's last 200 commits it grows with the history."""
+    can be no faster, and on this repo's last 200 merges it grows with the history."""
     best = None
     for _ in range(3):
         start = time.monotonic()
@@ -327,7 +327,7 @@ def main():
     parser.add_argument('--only', choices=['self', 'synthetic', 'many'])
     parser.add_argument('--idle', type=float, default=30)
     parser.add_argument('--check', action='store_true', help='fail when a target is missed')
-    parser.add_argument('--depth', type=int, default=200, help="how far this repo's branch is past its base")
+    parser.add_argument('--depth', type=int, default=200, help="how many merges this repo's branch is past its base")
     args = parser.parse_args()
     global DEPTH
     DEPTH = args.depth

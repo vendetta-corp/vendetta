@@ -4,92 +4,93 @@ use super::*;
 
 impl Dialog {
     pub(super) fn arguments(&self) -> anyhow::Result<serde_json::Value> {
-        if let Some(shared) = &self.shared {
-            let provider = &self.provider;
-            let mut value = serde_json::json!({"provider": provider,
-                "person": shared.person, "project": shared.project});
-            if let Some(model) = checked_model(&self.model)? {
-                value["model"] = model.into();
-            }
-            if let Some(effort) = effort_name(provider, self.effort) {
-                value["effort"] = effort.into();
-            }
-            return Ok(value);
-        }
         anyhow::ensure!(
             !(self.manager && self.window),
             "A manager starts in its project's Agents tab, not a terminal window"
         );
-        if let Some(reason) = self.harness_denied() {
-            anyhow::bail!(harness_denied_words(
-                &crate::harnesses::name(&self.provider),
-                &reason
-            ));
+        if self.asks_team() {
+            checked_model(&self.team_model)
+                .map_err(|error| anyhow::anyhow!("Team model: {error}"))?;
         }
-        if let Some(login) = self.login()
-            && let Some(reason) = &login.denied
-        {
-            anyhow::bail!(login_denied_words(&login.label, reason));
+        let form = self.form();
+        if let Some(refused) = &form.refused {
+            anyhow::bail!("{refused}");
         }
-        // Elsewhere: by the project's id, in its checkout there or a clone.
-        if let Some((record, choice)) = self.place() {
-            if let Some(reason) = &choice.reason {
-                anyhow::bail!("It cannot start on {}: {}", choice.place, refusal(reason));
-            }
-            // A worktree the owner typed: by its folder, which the worker
-            // files under the record; a name would route to a sandbox sharing it.
-            if choice.place == HOST && self.typed_other_checkout() {
-                let value = serde_json::json!({"provider": self.provider, "cwd": self.cwd.trim()});
-                return self.launch_options(value);
-            }
-            // Here too in its checkout: a folder launch by a name its sandbox
-            // shares would start in that sandbox. Here with none, in a clone.
-            if self.elsewhere().is_some()
-                || self.in_checkout_here()
-                || self.here_instead().is_some()
-            {
-                let mut value = serde_json::json!({"provider": self.provider,
-                    "project_id": record.record.id, "place": choice.place});
-                if let Some(subdir) = self.subdir() {
-                    value["subdir"] = subdir.into();
-                }
-                return self.launch_options(value);
-            }
+        anyhow::ensure!(
+            form.runs == self.provider,
+            "{} is no longer offered here",
+            crate::harnesses::name(&self.provider)
+        );
+        // What the form shows, and where the chooser starts it.
+        let mut value: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&form.create)?;
+        for field in ["project", "cwd", "group", "project_id", "place"] {
+            value.remove(field);
         }
-        // Neither a project nor a folder: the worker starts a chat in Chats.
-        let chat = self.chat();
-        anyhow::ensure!(
-            chat || self.window || !self.project.trim().is_empty(),
-            "Enter a project name, or clear the folder to start a chat"
-        );
-        // A sandbox project's agent starts in its sandbox's clone, which
-        // the worker chooses: a folder here is not needed.
-        let in_sandbox = self.sandbox().is_some();
-        anyhow::ensure!(
-            chat || in_sandbox || std::path::Path::new(&self.cwd).is_absolute(),
-            "Give the folder's full path, starting with /"
-        );
-        anyhow::ensure!(
-            chat || in_sandbox || std::path::Path::new(&self.cwd).is_dir(),
-            "{} is not an existing folder",
-            self.cwd
-        );
-        let value = if chat {
-            serde_json::json!({"provider": self.provider})
-        } else if self.window {
-            serde_json::json!({"provider": self.provider, "cwd": self.cwd, "placement": "terminal"})
-        } else {
-            serde_json::json!({"provider": self.provider, "project": self.project, "cwd": self.cwd})
-        };
-        self.launch_options(value)
+        value.insert("provider".into(), self.provider.as_str().into());
+        for (field, at) in self.destination()? {
+            value.insert(field.into(), at.into());
+        }
+        let mut value = value.into();
+        if self.shared.is_none() {
+            self.launch_options(&mut value)?;
+        }
+        Ok(value)
     }
 
-    /// The rest of a launch's arguments: its terminal, profile, model,
-    /// effort, and a manager's team and request or an agent's first message.
-    pub(super) fn launch_options(
-        &self,
-        mut value: serde_json::Value,
-    ) -> anyhow::Result<serde_json::Value> {
+    /// Where it starts, as `create_agent` names it.
+    fn destination(&self) -> anyhow::Result<Vec<(&'static str, String)>> {
+        if let Some(shared) = &self.shared {
+            return Ok(vec![
+                ("person", shared.person.clone()),
+                ("project", shared.project.clone()),
+            ]);
+        }
+        let project = self.project.trim();
+        let cwd = self.cwd.trim();
+        if !self.by_folder() {
+            // By the project's id, in its checkout there or a clone.
+            if let Some((record, choice)) = self.place() {
+                let mut at = vec![
+                    ("project_id", record.record.id.clone()),
+                    ("place", choice.place),
+                ];
+                at.extend(self.subdir().map(|subdir| ("subdir", subdir)));
+                return Ok(at);
+            }
+            // Neither a project nor a folder: a chat in Chats.
+            if self.chat() {
+                return Ok(Vec::new());
+            }
+            // A sandbox's agent starts in its clone, which the worker chooses.
+            return Ok(vec![("project", project.into()), ("cwd", cwd.into())]);
+        }
+        // Another worktree is filed under its record, whatever is typed.
+        let filed = self.window || self.other_checkout();
+        anyhow::ensure!(
+            filed || !project.is_empty(),
+            "Enter a project name, or clear the folder to start a chat"
+        );
+        let folder = std::path::Path::new(cwd);
+        anyhow::ensure!(
+            folder.is_absolute(),
+            "Give the folder's full path, starting with /"
+        );
+        anyhow::ensure!(folder.is_dir(), "{cwd} is not an existing folder");
+        // On this host, though a sandbox may have the project's name.
+        let mut at = vec![("cwd", cwd.to_owned()), ("place", HOST.to_owned())];
+        if self.window {
+            at.push(("placement", "terminal".into()));
+        }
+        if !filed {
+            at.push(("project", project.to_owned()));
+        }
+        Ok(at)
+    }
+
+    /// The rest of a launch's arguments: its terminal, profile, and a
+    /// manager's members and request or an agent's first message.
+    fn launch_options(&self, value: &mut serde_json::Value) -> anyhow::Result<()> {
         if let Some(terminal) = &self.terminal {
             value["terminal"] = terminal.clone().into();
         }
@@ -104,32 +105,8 @@ impl Dialog {
             );
             value["session_profile"] = serde_json::to_value(profile)?;
         }
-        let provider = &self.provider;
-        if let Some(model) = checked_model(&self.model)? {
-            value["model"] = model.into();
-        }
-        if let Some(effort) = effort_name(provider, self.effort) {
-            value["effort"] = effort.into();
-        }
-        // The login it runs on, as the Login row shows it; a sandbox's is its Sharing's.
-        if let Some(login) = self.login() {
-            value["login"] = serde_json::to_value(login.pick)?;
-        }
         if self.manager {
             value["manager"] = true.into();
-            // Only what was chosen; the rest stays the config's.
-            let mut team = serde_json::Map::new();
-            if let Some(model) = checked_model(&self.team_model)
-                .map_err(|error| anyhow::anyhow!("Team model: {error}"))?
-            {
-                team.insert("model".into(), model.into());
-            }
-            if let Some(effort) = effort_name(provider, self.team_effort) {
-                team.insert("effort".into(), effort.into());
-            }
-            if !team.is_empty() {
-                value["team"] = serde_json::json!({provider: team});
-            }
             if !self.members.is_empty() {
                 value["members"] = self
                     .members
@@ -158,7 +135,7 @@ impl Dialog {
                 value["prompt"] = prompt.into();
             }
         }
-        Ok(value)
+        Ok(())
     }
 
     /// A launch is out, other than one waiting for its clone, which goes on
@@ -210,11 +187,12 @@ impl Dialog {
     }
 
     pub fn paste(&mut self, text: &str) {
-        if self.dispatched || self.confirming {
+        if self.dispatched || self.confirming() {
             return;
         }
         self.provisional = false;
-        match self.input() {
+        let input = self.input();
+        match input {
             Input::Project if !self.window => self.project.push_str(&dialog::pasted_line(text)),
             Input::Folder => {
                 self.folder_edited = true;
@@ -237,6 +215,17 @@ impl Dialog {
             ),
             _ => {}
         }
+        self.typed(input);
+    }
+
+    /// `input` was typed in: another project or folder has its own places, and
+    /// what was refused is asked again.
+    fn typed(&mut self, input: Input) {
+        if matches!(input, Input::Project | Input::Folder) {
+            self.retarget(input);
+            self.hold(input);
+        }
+        self.error.clear();
     }
 
     // Returns true only when the dialog can be dismissed. Dispatch is one-shot:
@@ -256,62 +245,54 @@ impl Dialog {
         if !matches!(action, Some(Action::NextProject | Action::PreviousProject)) {
             self.provisional = false;
         }
-        if self.confirming {
+        if self.confirming() {
             if action == Some(Action::Confirm) {
-                match self.arguments() {
-                    Ok(arguments) => {
-                        let (sender, receiver) = mpsc::channel();
-                        let terminals = terminals.clone();
-                        // A first message waits for the agent to take input too.
-                        let manager = self.manager || arguments.get("prompt").is_some();
-                        let server = self.server.clone();
-                        let cloning = self.cloning.clone();
-                        let open: Weak<()> = Arc::downgrade(&self.open);
-                        self.dispatched = true;
-                        self.receiver = Some(receiver);
-                        std::thread::spawn(move || {
-                            // A manager's launch waits for it to take its brief, on a
-                            // connection of its own so the chooser's calls never wait.
-                            // One on a place with no checkout clones it first: it
-                            // follows the clone's job, and the dialog may close.
-                            let create = |server: &crate::server::Server| {
-                                vendetta_protocol::rpc::projects::create_after_clone(
-                                    |method, arguments| {
-                                        if method == "jobs" {
-                                            cloning.store(true, Ordering::Relaxed);
-                                        }
-                                        server.call(method, arguments)
-                                    },
-                                    arguments,
-                                    CLONE_POLL,
-                                )
-                            };
-                            let value = if manager {
-                                crate::server::dedicated(terminals.socket())
-                                    .and_then(|server| create(&server))
-                            } else {
-                                crate::server::shared(terminals.socket())
-                                    .and_then(|server| create(&server))
-                            };
-                            let result = value
-                                .and_then(|value| {
-                                    launched(&value, |key| {
-                                        // Closed while it cloned: nothing opens under the owner.
-                                        anyhow::ensure!(
-                                            open.upgrade().is_some(),
-                                            "The dialog closed"
-                                        );
-                                        crate::sandboxes_ui::focus(terminals.socket(), &server, key)
-                                    })
+                self.recheck();
+                if let Some(arguments) = self.reviewed.clone() {
+                    let (sender, receiver) = mpsc::channel();
+                    let terminals = terminals.clone();
+                    // A first message waits for the agent to take input too.
+                    let manager = self.manager || arguments.get("prompt").is_some();
+                    let server = self.server.clone();
+                    let cloning = self.cloning.clone();
+                    let open: Weak<()> = Arc::downgrade(&self.open);
+                    self.dispatched = true;
+                    self.receiver = Some(receiver);
+                    std::thread::spawn(move || {
+                        // A manager's launch waits for it to take its brief, on a
+                        // connection of its own so the chooser's calls never wait.
+                        // One on a place with no checkout clones it first: it
+                        // follows the clone's job, and the dialog may close.
+                        let create = |server: &crate::server::Server| {
+                            vendetta_protocol::rpc::projects::create_after_clone(
+                                |method, arguments| {
+                                    if method == "jobs" {
+                                        cloning.store(true, Ordering::Relaxed);
+                                    }
+                                    server.call(method, arguments)
+                                },
+                                arguments,
+                                CLONE_POLL,
+                            )
+                        };
+                        let value = if manager {
+                            crate::server::dedicated(terminals.socket())
+                                .and_then(|server| create(&server))
+                        } else {
+                            crate::server::shared(terminals.socket())
+                                .and_then(|server| create(&server))
+                        };
+                        let result = value
+                            .and_then(|value| {
+                                launched(&value, |key| {
+                                    // Closed while it cloned: nothing opens under the owner.
+                                    anyhow::ensure!(open.upgrade().is_some(), "The dialog closed");
+                                    crate::sandboxes_ui::focus(terminals.socket(), &server, key)
                                 })
-                                .map_err(|error| error.to_string());
-                            let _ = sender.send(result);
-                        });
-                    }
-                    Err(error) => {
-                        self.error = error.to_string();
-                        self.confirming = false;
-                    }
+                            })
+                            .map_err(|error| error.to_string());
+                        let _ = sender.send(result);
+                    });
                 }
             }
             return false;
@@ -330,48 +311,20 @@ impl Dialog {
         }
         let count = self.inputs().len();
         match action {
+            Some(Action::Backspace | Action::ClearInput) if editing => {
+                self.erase(input, action == Some(Action::ClearInput));
+                self.typed(input);
+            }
             Some(Action::NextProject) => self.field = (self.field + 1) % count,
             Some(Action::PreviousProject) => self.field = (self.field + count - 1) % count,
-            Some(Action::Backspace) if editing => match input {
-                Input::Folder => {
-                    self.folder_edited = true;
-                    self.cwd.pop();
-                }
-                Input::Model => {
-                    self.model.pop();
-                }
-                Input::TeamModel => {
-                    self.team_model.pop();
-                }
-                Input::Request => {
-                    self.task.pop();
-                }
-                _ if !self.window => {
-                    self.project.pop();
-                }
-                _ => {}
-            },
-            Some(Action::ClearInput) if editing => match input {
-                Input::Folder => {
-                    self.folder_edited = true;
-                    self.cwd.clear();
-                }
-                Input::Model => self.model.clear(),
-                Input::TeamModel => self.team_model.clear(),
-                Input::Request => self.task.clear(),
-                _ if !self.window => self.project.clear(),
-                _ => {}
-            },
             Some(Action::Expand | Action::Down | Action::Collapse | Action::Up) => {
                 let backwards = matches!(action, Some(Action::Collapse | Action::Up));
+                self.error.clear();
                 match input {
                     Input::Type if self.window => {
                         self.error = "A manager starts in its project's Agents tab, so this chooser, which starts agents in a new terminal window, cannot start one.".into();
                     }
-                    Input::Type => {
-                        self.manager = !self.manager;
-                        self.error.clear();
-                    }
+                    Input::Type => self.manager = !self.manager,
                     Input::Provider => self.switch_provider(backwards),
                     Input::Place => {
                         self.cycle_place(backwards);
@@ -379,13 +332,10 @@ impl Dialog {
                     }
                     Input::Login => self.cycle_login(backwards),
                     Input::Model => {
-                        let login = self.model_login();
-                        self.model = cycled_model(&self.provider, login, &self.model, backwards);
+                        self.model = cycled_model(&self.models(), &self.model, backwards);
                     }
                     Input::TeamModel => {
-                        let login = self.model_login();
-                        self.team_model =
-                            cycled_model(&self.provider, login, &self.team_model, backwards);
+                        self.team_model = cycled_model(&self.models(), &self.team_model, backwards);
                     }
                     Input::Effort => {
                         self.effort = cycled(self.effort, self.efforts().len() + 1, backwards);
@@ -399,10 +349,11 @@ impl Dialog {
                     }
                     _ => {}
                 }
+                self.hold(input);
             }
             Some(Action::Confirm) => match self.arguments() {
-                Ok(_) => {
-                    self.confirming = true;
+                Ok(arguments) => {
+                    self.reviewed = Some(arguments);
                     self.error.clear();
                 }
                 Err(error) => self.error = error.to_string(),
@@ -410,5 +361,25 @@ impl Dialog {
             _ => {}
         }
         false
+    }
+
+    /// Removes the last character of `input`'s text, or `all` of it.
+    fn erase(&mut self, input: Input, all: bool) {
+        let text = match input {
+            Input::Folder => {
+                self.folder_edited = true;
+                &mut self.cwd
+            }
+            Input::Model => &mut self.model,
+            Input::TeamModel => &mut self.team_model,
+            Input::Request => &mut self.task,
+            Input::Project if !self.window => &mut self.project,
+            _ => return,
+        };
+        if all {
+            text.clear();
+        } else {
+            text.pop();
+        }
     }
 }

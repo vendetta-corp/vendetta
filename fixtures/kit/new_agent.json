@@ -1079,6 +1079,171 @@
    }
   },
   {
+   "name": "a harness the place refuses, kept: it says why and starts nothing",
+   "ask": {
+    "project": {
+     "name": "shop",
+     "cwd": "/home/me/shop",
+     "record": "p1",
+     "default_place": "mac",
+     "places": [
+      {
+       "place": "mac",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/me/shop",
+       "clonable": false
+      }
+     ]
+    },
+    "provider": "codex",
+    "picked_for": "codex",
+    "login": {
+     "provider": "codex",
+     "source": "own"
+    },
+    "pick": {
+     "model": "gpt-6"
+    },
+    "keep": true
+   },
+   "form": {
+    "provider": "codex",
+    "runs": "codex",
+    "logins": "Codex on mac",
+    "pick": {
+     "model": "gpt-6",
+     "effort": null
+    },
+    "refused": "Codex can't start here: Codex stays off the Mac",
+    "login_dropped": false
+   },
+   "create": {
+    "project_id": "p1",
+    "place": "mac",
+    "provider": "codex",
+    "model": "gpt-6",
+    "login": {
+     "provider": "codex",
+     "source": "own"
+    }
+   }
+  },
+  {
+   "name": "a login the place refuses, kept: it says why and starts nothing",
+   "ask": {
+    "project": {
+     "name": "shop",
+     "cwd": "/home/me/shop",
+     "record": "p1",
+     "default_place": "mac",
+     "places": [
+      {
+       "place": "mac",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/me/shop",
+       "clonable": false
+      }
+     ]
+    },
+    "provider": "omp",
+    "picked_for": "omp",
+    "login": {
+     "provider": "claude",
+     "source": "own"
+    },
+    "pick": {
+     "model": "opus"
+    },
+    "keep": true
+   },
+   "form": {
+    "provider": "omp",
+    "logins": "Claude on mac",
+    "models": [
+     0
+    ],
+    "pick": {
+     "model": "opus",
+     "effort": null
+    },
+    "refused": "Claude on mac can't be used here: The Mac keeps its Claude",
+    "login_dropped": false
+   },
+   "create": {
+    "project_id": "p1",
+    "place": "mac",
+    "provider": "omp",
+    "model": "opus",
+    "login": {
+     "provider": "claude",
+     "source": "own"
+    }
+   }
+  },
+  {
+   "name": "a harness its sandbox does not run gives way, kept or not",
+   "ask": {
+    "project": {
+     "name": "shop",
+     "cwd": "/home/me/shop",
+     "record": "p1",
+     "default_place": "vm",
+     "places": [
+      {
+       "place": "vm",
+       "kind": "host",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/home/me/shop",
+       "clonable": false
+      },
+      {
+       "place": "vm/shop",
+       "kind": "sandbox",
+       "on": "vm",
+       "os": "linux",
+       "tags": [],
+       "checkout": "/src/shop",
+       "clonable": false
+      }
+     ]
+    },
+    "place": "vm/shop",
+    "login": {
+     "provider": "codex",
+     "source": "own"
+    },
+    "picked_for": "codex",
+    "provider": "codex",
+    "keep": true
+   },
+   "form": {
+    "sandbox": true,
+    "said": "vm, sandbox shop",
+    "harnesses": {
+     "claude": null,
+     "omp": null
+    },
+    "logins": null,
+    "provider": "claude",
+    "runs": "claude",
+    "models": [
+     0
+    ],
+    "refused": null,
+    "login_dropped": true
+   },
+   "create": {
+    "project_id": "p1",
+    "place": "vm/shop",
+    "provider": "claude"
+   }
+  },
+  {
    "name": "a login picked is taken, and its models offered",
    "ask": {
     "project": {

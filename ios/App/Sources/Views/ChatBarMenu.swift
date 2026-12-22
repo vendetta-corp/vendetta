@@ -10,7 +10,7 @@ struct ChatBarMenuItems: View {
     let stopNow: Date
     @Binding var photos: Bool
     @Binding var refreshes: Int
-    @Binding var finding: String?
+    @Binding var finds: Int
     @Binding var inspecting: AgentInfoPage?
     @Binding var mode: String
     @Binding var changes: Bool
@@ -114,7 +114,7 @@ struct ChatBarMenuItems: View {
         case .voiceMode: model.startVoiceMode(topic: topic)
         case .photos: photos = true
         case .refresh: refreshes += 1
-        case .search: finding = ""
+        case .search: finds += 1
         case .usage: inspecting = .usage
         case .agents: model.send(text: "/agents", topic: nil)
         case .rename: renaming = true

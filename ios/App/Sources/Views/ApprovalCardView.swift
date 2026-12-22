@@ -301,7 +301,7 @@ struct ApprovalCode: View {
             if let folded {
                 FoldToggle(open: open, hidden: Self.lines(code) - Self.lines(folded)) {
                     // Opened, what was read stays; folded, what follows does.
-                    scroll?.holdPlace(in: open ? nil : rowID)
+                    scroll?.holdPlace(in: rowID, opens: !open)
                     withAnimation(.quietMotion) { open.toggle() }
                 }
             }
@@ -471,7 +471,7 @@ struct ApprovalDiff: View {
             if lines.count > folded {
                 FoldToggle(open: open, hidden: lines.count - folded) {
                     // Opened, what was read stays; folded, what follows does.
-                    scroll?.holdPlace(in: open ? nil : rowID)
+                    scroll?.holdPlace(in: rowID, opens: !open)
                     withAnimation(.quietMotion) { open.toggle() }
                 }
                 .padding(.horizontal, 10)

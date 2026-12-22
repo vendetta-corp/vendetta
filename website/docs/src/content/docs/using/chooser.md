@@ -50,6 +50,8 @@ default place, or any other, each shown with its OS, tags, and checkout there
 such as "Claude on the coordinator" or "omp's own login", starting on the default for that place.
 A harness or login a [placement rule](/running/configuration/) denies on the place shows grayed with
 the reason and cannot launch; changing the place moves such a pick to the allowed default.
+A sandbox offers the harnesses it runs, on the login shared to it. A place or project that
+goes away while the dialog is open stays picked, with the reason, and starts once it is back.
 The models offered are the picked login's. An exited chat with unread replies stays listed until you
 read them, also with exited conversations hidden.
 
