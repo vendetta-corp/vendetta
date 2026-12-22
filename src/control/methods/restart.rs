@@ -267,7 +267,7 @@ impl Control {
 
     /// The prompts a restart sends again: each its bridge still held,
     /// withdrawn so it never runs twice, after the one a refused login failed.
-    /// And how many may have been withdrawn: those are not sent again.
+    /// And how many its bridge may still have held: those are not sent again.
     fn withdraw_for_restart(
         &mut self,
         id: &str,
@@ -298,8 +298,9 @@ impl Control {
                         .cancel(&held.id, chrono::Utc::now().timestamp_millis());
                     resend.push(held);
                 }
-                Err(error) if vendetta_protocol::uncertain(&error) => unsure += 1,
-                Err(_) => {}
+                Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {}
+                // Withdrawn or not, it ends with the agent.
+                Err(_) => unsure += 1,
             }
         }
         (resend, unsure)
