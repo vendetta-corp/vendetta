@@ -34,7 +34,8 @@ html,body{margin:0;background:var(--card);color:var(--ink);font:20px/1.35 var(--
 
 /* the three apps, drawn simply */
 .client{position:absolute;top:300px;width:150px;text-align:center}
-.client .lab{font-size:22px;font-weight:550;margin-top:12px}
+/* On the card's ground, so a wire passes behind the name rather than through it. */
+.client .lab{position:relative;z-index:2;width:fit-content;margin:12px auto 0;padding:0 8px;border-radius:8px;background:var(--card);font-size:22px;font-weight:550}
 .dev{margin:0 auto;border:3px solid var(--bezel);background:light-dark(#fff,var(--terminal));box-shadow:var(--chip);padding:14px 12px;display:flex;flex-direction:column;gap:11px}
 .dev u{display:flex;align-items:center;gap:8px;text-decoration:none}
 .dev u i{width:11px;height:11px;border-radius:50%;flex:none}

@@ -41,7 +41,8 @@
 #tg p{margin:0;padding:4px 6px;border-radius:8px 8px 8px 2px;background:light-dark(#fff,#182533);color:light-dark(#2b3139,#dfe4ea);max-width:86%}
 #tg p.o{align-self:flex-end;border-radius:8px 8px 2px 8px;background:light-dark(#3390ec,#2b5278);color:#fff}
 #tg small{display:block;color:var(--tone-ready-ink);font-weight:600;font-size:7.5px}
-.label{position:absolute;font-size:13px;font-weight:550;color:var(--ink-2);white-space:nowrap}
+/* Small enough to end before the wire under its device. */
+.label{position:absolute;font-size:12px;font-weight:550;letter-spacing:-.01em;color:var(--ink-2);white-space:nowrap}
 
 /* wires */
 svg.wires{position:absolute;inset:0;width:1280px;height:800px;overflow:visible}
@@ -367,7 +368,8 @@ svg.wires g{transition:opacity .6s}
 
 /* the three apps, drawn simply */
 .client{position:absolute;top:300px;width:150px;text-align:center}
-.client .lab{font-size:22px;font-weight:550;margin-top:12px}
+/* On the card's ground, so a wire passes behind the name rather than through it. */
+.client .lab{position:relative;z-index:2;width:fit-content;margin:12px auto 0;padding:0 8px;border-radius:8px;background:var(--card);font-size:22px;font-weight:550}
 .dev{margin:0 auto;border:3px solid var(--bezel);background:light-dark(#fff,var(--terminal));box-shadow:var(--chip);padding:14px 12px;display:flex;flex-direction:column;gap:11px}
 .dev u{display:flex;align-items:center;gap:8px;text-decoration:none}
 .dev u i{width:11px;height:11px;border-radius:50%;flex:none}

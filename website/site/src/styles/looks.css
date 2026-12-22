@@ -231,6 +231,24 @@
   margin-bottom: 96px;
 }
 @media (max-width: 760px) {
+  /* A narrow screen shows two of the colours, wide enough to stay a wash. */
+  :root[data-look="b"] .hero {
+    background:
+      radial-gradient(120% 42% at 0% 0%, color-mix(in oklab, var(--tone-live) 26%, transparent), transparent 76%),
+      radial-gradient(120% 46% at 100% 2%, color-mix(in oklab, var(--tone-ready) 34%, transparent), transparent 76%),
+      radial-gradient(110% 30% at 50% 74%, color-mix(in oklab, var(--tone-ask) 20%, transparent), transparent 78%);
+  }
+  :root[data-look="b"] .page-head::before {
+    height: 520px;
+    background:
+      radial-gradient(130% 78% at 0% 0%, color-mix(in oklab, var(--tone) 32%, transparent), transparent 76%),
+      radial-gradient(90% 60% at 100% 10%, color-mix(in oklab, var(--tone) 16%, transparent), transparent 76%);
+  }
+  :root[data-look="c"] .nav-menu summary {
+    border-color: rgb(255 255 255 / 0.4);
+    background: none;
+    color: #fff;
+  }
   :root[data-look="b"] .nav-links {
     display: none;
   }
