@@ -369,6 +369,73 @@ test("opencode reads a conversation too long as failed only when no compaction c
   });
 });
 
+test("opencode says why a turn failed, in words of its own", async () => {
+  await withPlugin(async ({ emit, state }) => {
+    await emit("session.created", { info: { id: "root" } });
+    for (const [name, statusCode, cause] of [["ProviderAuthError", undefined, "login refused, sign in again with /connect"],
+      ["APIError", 401, "login refused, sign in again with /connect"], ["APIError", 429, "the provider takes no more requests for now"],
+      ["APIError", 503, "the provider had an error of its own"], ["APIError", undefined, "needs attention"],
+      ["MessageOutputLengthError", undefined, "the model's reply was too long"], ["UnknownError", undefined, "needs attention"]] as const) {
+      await emit("session.status", { sessionID: "root", status: { type: "busy" } });
+      expect(state()).not.toHaveProperty("auth_failed");
+      await emit("session.error", { sessionID: "root", error: { name, data: { message: "private", statusCode } } });
+      await emit("session.status", { sessionID: "root", status: { type: "idle" } });
+      expect(state()).toMatchObject({ state: "input", activity: "error", detail: `Agent error · ${cause}` });
+      expect("auth_failed" in state()).toBe(cause.startsWith("login"));
+    }
+  });
+});
+
+test("opencode names each end by its last reply's id, and what waits by its own", async () => {
+  await withPlugin(async ({ emit, state }) => {
+    const made = (kind: string, count: number) => `${kind}_${count.toString(16).padStart(12, "0")}AbCdEfGhIjKl09`;
+    const status = (type: string) => emit("session.status", { sessionID: "root", status: { type } });
+    const reply = (count: number) => emit("message.updated", { info: { id: made("msg", count), sessionID: "root", role: "assistant", parentID: "msg_01" } });
+    await emit("session.created", { info: { id: "root" } });
+    const seen = new Set<string>();
+    const fresh = () => { const { events } = state() as { events?: string[] }; expect(events).toHaveLength(1);
+      expect(seen.has(events![0])).toBe(false); seen.add(events![0]); };
+    await status("busy"); await reply(1); await reply(2); await status("idle");
+    fresh();
+    await status("busy");
+    await emit("permission.asked", { id: made("per", 1), sessionID: "root" });
+    fresh();
+    await emit("permission.replied", { sessionID: "root", requestID: made("per", 1) });
+    await emit("question.asked", { id: made("que", 1), sessionID: "root", questions: [] });
+    fresh();
+    await emit("question.replied", { sessionID: "root", requestID: made("que", 1) });
+    expect(state()).not.toHaveProperty("events");
+    await reply(3); await status("idle");
+    fresh();
+    // One that ends before any reply is not the end the late word of an older reply is of.
+    await status("busy"); await reply(3); await emit("session.error", { sessionID: "root", error: { name: "UnknownError" } });
+    expect(state()).toMatchObject({ activity: "error" });
+    expect(state()).not.toHaveProperty("events");
+  });
+});
+
+test("opencode tells of a session left for another while it worked, until it is done", async () => {
+  await withPlugin(async ({ emit, state, history }) => {
+    const status = (sessionID: string, type: string) => emit("session.status", { sessionID, status: { type } });
+    await emit("session.created", { info: { id: "idle", title: "Never worked" } });
+    await emit("session.created", { info: { id: "first", title: "The first" } });
+    await status("first", "busy");
+    await emit("session.created", { info: { id: "second", title: "The second" } });
+    await emit("question.asked", { id: "question", sessionID: "first", questions: [] });
+    await emit("question.replied", { sessionID: "first", requestID: "question" });
+    await status("first", "idle");
+    await emit("session.idle", { sessionID: "first" });
+    await emit("session.updated", { info: { id: "first", title: "Renamed" } });
+    await emit("session.updated", { info: { id: "idle", title: "Never worked" } });
+    const entries: any[] = await history(entries => entries.some(entry => entry.session_id === "first" && entry.activity === "completed"));
+    const of = (id: string) => entries.filter(entry => entry.session_id === id).map(entry => entry.activity);
+    expect(of("first")).toEqual(["started", "working", "input", "working", "completed"]);
+    expect(entries.filter(entry => entry.session_id === "first").slice(2).map(entry => entry.title)).toEqual(Array(3).fill("The first"));
+    expect(of("idle")).toEqual(["started"]);
+    expect(state()).toMatchObject({ session_id: "second", activity: "started" });
+  });
+});
+
 test("opencode observes turn state and preserves concurrent permission/question precedence", async () => {
   await withPlugin(async ({ emit, state, history }) => {
     await emit("session.created", { info: { id: "root" } });

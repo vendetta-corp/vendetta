@@ -15,18 +15,21 @@ export type State = {
   /** Whether the prompt holds text, and what it holds once a session was created. */
   draft?: boolean; typed?: boolean;
   /** Without `jobs`, a version whose client has no such call. */
-  jobs?: { id: string; sessionID: string; kind?: string; persistent?: boolean; childSessionID?: string }[]; shells?: { id: string; status: string; metadata: { sessionID?: string } }[];
+  jobs?: { id: string; sessionID: string; kind?: string; persistent?: boolean; childSessionID?: string; shellID?: string }[];
+  shells?: { id: string; status: string; pid?: number; metadata: { sessionID?: string } }[];
 };
-/** `created`: a subagent's session the terminal asks for; `answered`: what it asked for came, or failed. */
+/** `created`: a subagent's session; `connected`: to a server, which lists what the last one ran until it is
+ * `settled`: it runs `jobs` alone, as it tells `sessionID` in a note, and the terminal once that asks. */
 export type Message = { state?: State; started?: string; created?: { sessionID: string; parentID?: string };
-  answered?: string; fail?: string; stop?: true };
+  connected?: true; settled?: { sessionID: string; jobs: NonNullable<State["jobs"]>; type?: string }; fail?: string; stop?: true };
 
 let state: State = JSON.parse(process.argv[2]);
 let fail = "";
-const heard: Record<string, Set<(event: object) => void>> = { "session.execution.started": new Set(), "session.created": new Set() };
+const heard: Record<string, Set<(event: object) => void>> = Object.fromEntries(
+  ["session.execution.started", "session.created", "session.deleted", "session.inbox.enqueued", "server.connected"].map(type => [type, new Set()]));
 const tell = (type: string, data: object) => { for (const run of heard[type]) run({ data }); };
-/** What waits for each session asked for. */
-const asked = new Map<string, PromiseWithResolvers<void>>();
+/** What the server runs now, once another took over. */
+let served: State["jobs"];
 const of = (id: string) => state.sessions[id];
 const call = (method: string) => async (input: any) => {
   process.send!({ call: method, input });
@@ -64,7 +67,20 @@ const context = {
     model: { current: () => ({ providerID: "p", modelID: "m", variant: "high" }) },
   },
   data: {
-    job: state.jobs && { list: (id: string) => (state.jobs ?? []).filter(job => job.sessionID === id || of(job.sessionID)?.parentID === id) },
+    job: state.jobs && {
+      list: (id: string) => (state.jobs ?? []).filter(job => job.sessionID === id || of(job.sessionID)?.parentID === id),
+      invalidate: () => {},
+      sync: async (id: string) => {
+        process.send!({ read: "job.sync", input: id });
+        if (fail === "job.sync") throw new Error("The service refused");
+        const jobs = served;
+        if (!jobs) return;
+        await new Promise(setImmediate);
+        state = { ...state, jobs: state.jobs!.filter(job => job.sessionID !== id && of(job.sessionID)?.parentID !== id || jobs.some(each => each.id === job.id)) };
+        changed();
+      },
+    },
+    shell: { get: (id: string) => state.shells?.find(shell => shell.id === id) },
     on: (type: string, run: (event: object) => void) => {
       if (!heard[type]) throw new Error(`Unexpected event ${type}`);
       heard[type].add(run);
@@ -76,7 +92,6 @@ const context = {
       get: (id: string) => of(id) && { id, title: id, time: { created: 1 }, location, ...of(id) },
       status: (id: string) => of(id)?.running ? "running" : "idle",
       family: (id: string) => Object.keys(state.sessions).filter(at => at === id || of(at).parentID === id),
-      sync: (id: string) => { asked.set(id, Promise.withResolvers()); return asked.get(id)!.promise; },
       message: { list: (id: string) => of(id)?.messages ?? [] },
       permission: { list: (id: string) => of(id)?.permissions },
       form: { list: (id: string) => of(id)?.forms },
@@ -104,10 +119,15 @@ process.on("message", async (message: Message) => {
   if (message.state) { state = message.state; changed(); }
   if (message.started) tell("session.execution.started", { sessionID: message.started });
   if (message.created) tell("session.created", message.created);
-  if (message.answered) {
-    const { resolve, reject } = asked.get(message.answered)!;
-    if (state.sessions[message.answered]) resolve(); else reject(new Error("The service refused"));
-    await new Promise(setImmediate);
+  if (message.connected) tell("server.connected", {});
+  if (message.settled) {
+    const { sessionID, jobs, type = "synthetic" } = message.settled;
+    served = jobs;
+    tell("session.inbox.enqueued", { sessionID, item: { type } });
+  }
+  if (message.connected || message.settled) {
+    // Until what it then asks is answered.
+    for (let turn = 0; turn < 3; turn++) await new Promise(setImmediate);
   }
   if (message.fail !== undefined) fail = message.fail;
   if (message.stop) { dispose(); process.disconnect!(); }

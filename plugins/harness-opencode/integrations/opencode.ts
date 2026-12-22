@@ -7,10 +7,11 @@ import type { Hooks, PluginInput } from "@opencode-ai/plugin";
 import { createInteractiveBridge, preflightRejection, rejection } from "./.vendetta/interactive.ts";
 import type { Identity, Question, Request } from "./.vendetta/interactive.ts";
 import {
-  COMPLETE, FAILED, FIRST, INTERRUPTED, READY, answersFor, bounded, createReporter, gatewayOf, identifier, normalize,
+  COMPLETE, FIRST, INTERRUPTED, READY, answersFor, bounded, createReporter, failure, gatewayOf, identifier, normalize,
   record, toolFolders, turnId, workflowReader,
 } from "./.vendetta/opencode.ts";
 import type { QuestionRequest, OpencodeClient, OpencodeClientConfig } from "@opencode-ai/sdk/v2/client";
+import type { Status } from "./.vendetta/opencode.ts";
 import { setup } from "./.vendetta/opencode-server.ts";
 
 type Session = {
@@ -24,8 +25,11 @@ type Session = {
   superseded?: string;
   /** The turn or prompt the last running spell ended on. */
   ended?: string;
-  /** The newest reply's own id. */
+  /** The id of the newest reply since the last running spell began, which names how this one ends. */
   reply?: string;
+  /** The newest reply before that spell: its later updates name nothing. */
+  answered?: string;
+  title?: string; refused?: boolean;
   /** The reply that found the conversation too long, until a newer one shows the turn went on. */
   overflow?: string;
 };
@@ -37,6 +41,8 @@ function supersede(current: Session, submitted = false) {
   for (const id of [current.turn, current.ended, submitted ? current.prompt : undefined])
     if (id !== undefined && (current.superseded === undefined || id > current.superseded)) current.superseded = id;
   current.turn = undefined;
+  current.answered = current.reply ?? current.answered;
+  current.reply = undefined;
 }
 
 /** A running spell ends: what it answered is the newest the next prompt must clear. */
@@ -46,8 +52,24 @@ function settle(current: Session) {
     if (id !== undefined && (current.ended === undefined || id > current.ended)) current.ended = id;
 }
 type Observation = {
-  type: string; session: string; parent?: string; request?: string; status?: string; turn?: string; aborted?: boolean; overflow?: boolean; message?: string;
+  type: string; session: string; parent?: string; request?: string; status?: string; turn?: string; message?: string; title?: string;
+  /** Of a failure: its error's name, and its HTTP status. */
+  error?: string; code?: number;
 };
+
+/** OpenCode 2's type of an error of OpenCode 1. */
+function errorType({ error, code }: Observation): string | undefined {
+  switch (error) {
+    case "ProviderAuthError": return "provider.auth";
+    case "MessageOutputLengthError": return "output-limit";
+    case "ContentFilterError": return "provider.content-filter";
+    case "StructuredOutputError": return "provider.invalid-output";
+    case "APIError":
+      return code === undefined ? undefined : code === 401 ? "provider.auth" : code === 402 ? "provider.quota"
+        : code === 408 || code === 504 ? "provider.timeout" : code === 429 ? "provider.rate-limit"
+        : code >= 500 ? "provider.internal" : code >= 400 ? "provider.invalid-request" : undefined;
+  }
+}
 
 // Each folder Vendetta registered adds its skills to `skills.paths` and its gateway entry
 // to `mcp`, unless the owner's config already names one `vendetta`.
@@ -73,6 +95,8 @@ async function server({ client, directory }: PluginInput): Promise<Hooks> {
   const sessions = new Map<string, Session>();
   const roots = new Map<string, boolean>();
   const deleted = new Set<string>();
+  /** The sessions left for another while they worked, until they are done: their ends are told all the same. */
+  const followed = new Set<string>();
   let session = "";
   let disposed = false;
   let queue = Promise.resolve();
@@ -229,7 +253,7 @@ async function server({ client, directory }: PluginInput): Promise<Hooks> {
       current.imageReserved = true;
       // From idle this is a new turn, which no assistant message has named yet.
       if (!current.active) supersede(current, true);
-      current.active = true; current.completed = false; current.failed = false; current.detail = "Working";
+      current.active = true; current.completed = false; current.failed = false; current.refused = false; current.detail = "Working";
       publish();
       dispatched = true;
       await bounded(signal => api.session.promptAsync({ sessionID: session, directory, parts },
@@ -275,13 +299,21 @@ async function server({ client, directory }: PluginInput): Promise<Hooks> {
     } finally { mutating = false; }
   }
 
-  function publish(ended = false) {
-    const current = sessions.get(session);
-    if (!current) return;
+  function status(current: Session): Status {
     // The turn only while it answers the newest prompt seen: a queued or newer
     // prompt leaves it unnamed until an assistant message answers that one.
     const turn = current.turn && (!current.prompt || current.turn === current.prompt) ? current.turn : undefined;
-    reporter.publish(session, { ...current, approvals: current.approvals.size, questions: current.questions.size, turn }, ended);
+    const { size: approvals } = current.approvals, { size: questions } = current.questions;
+    const events = approvals ? [...current.approvals] : questions ? [...current.questions]
+      : current.completed && current.reply ? [current.reply] : [];
+    return { ...current, approvals, questions, turn, events };
+  }
+
+  const works = (current?: Session) => !!current && (current.active || current.approvals.size + current.questions.size > 0);
+
+  function publish(ended = false) {
+    const current = sessions.get(session);
+    if (current) reporter.publish(session, status(current), ended);
   }
 
   function removeCurrent() {
@@ -321,6 +353,7 @@ async function server({ client, directory }: PluginInput): Promise<Hooks> {
     if (disposed || deleted.has(event.session)) return;
     if (event.type === "session.deleted") {
       deleted.add(event.session);
+      followed.delete(event.session);
       if (event.session === session) { publish(true); removeCurrent(); reporter.none(FIRST); }
       roots.delete(event.session);
       sessions.delete(event.session);
@@ -340,9 +373,14 @@ async function server({ client, directory }: PluginInput): Promise<Hooks> {
     // steal the selected session. Explicit API-driven selection is observable.
     if (!session || event.type === "session.created" || event.type === "tui.session.select"
       || event.type === "session.status" && event.status !== "idle") {
-      if (session !== event.session) { revoke(); retired.clear(); }
+      if (session !== event.session) {
+        revoke(); retired.clear();
+        if (works(sessions.get(session))) followed.add(session);
+      }
       session = event.session;
+      followed.delete(session);
     }
+    current.title = event.title ?? current.title;
     switch (event.type) {
       case "session.status":
       case "session.idle":
@@ -350,7 +388,7 @@ async function server({ client, directory }: PluginInput): Promise<Hooks> {
           // From idle a busy may be a new turn no assistant message has named yet:
           // it carries no id, never the last turn's. A retry is always the same turn.
           if (!current.active && event.status === "busy") { supersede(current); current.overflow = undefined; }
-          current.active = true; current.completed = false; current.failed = false;
+          current.active = true; current.completed = false; current.failed = false; current.refused = false;
           current.detail = event.status === "retry" ? "Retrying provider request" : "Working";
         } else {
           settle(current);
@@ -372,7 +410,7 @@ async function server({ client, directory }: PluginInput): Promise<Hooks> {
         current.prompt = event.turn;
         break;
       case "answer":
-        if (event.message !== undefined && event.message !== current.reply) {
+        if (event.message !== undefined && event.message > (current.reply ?? current.answered ?? "")) {
           current.reply = event.message;
           current.overflow = undefined;
         }
@@ -386,24 +424,29 @@ async function server({ client, directory }: PluginInput): Promise<Hooks> {
       case "question.asked": current.questions.add(event.request!); break;
       case "question.replied":
       case "question.rejected": current.questions.delete(event.request!); break;
-      case "session.error":
+      case "session.error": {
         // OpenCode compacts a conversation too long for the model and goes on: it is a
         // failure only when the turn ends with no newer reply.
-        if (event.overflow && current.active) { current.overflow = current.reply ?? ""; break; }
+        if (event.error === "ContextOverflowError" && current.active) { current.overflow = current.reply ?? ""; break; }
         settle(current);
         // An interrupted turn arrives as an error too: it is no failure.
-        current.active = false; current.completed = !event.aborted; current.failed = !event.aborted;
+        const aborted = event.error === "MessageAbortedError";
+        current.active = false; current.completed = !aborted; current.failed = false;
         current.imageReserved = false;
         current.approvals.clear(); current.questions.clear();
-        current.detail = event.aborted ? INTERRUPTED : FAILED;
+        Object.assign(current, aborted ? { detail: INTERRUPTED } : failure(errorType(event)));
         break;
+      }
       case "tool":
         // Tool updates are not turn boundaries and cannot clear another tool's
         // outstanding question/permission, or resurrect an already-ended turn.
         if (current.active) current.detail = event.status === "running" ? "Tool running" : "Working";
         break;
     }
-    if (event.session === session) publish();
+    if (event.session === session) return publish();
+    if (!followed.has(event.session)) return;
+    if (!works(current)) followed.delete(event.session);
+    reporter.tell(event.session, status(current), current.title ?? "");
   }
 
   function enqueue(event: Observation) {
@@ -453,7 +496,8 @@ async function server({ client, directory }: PluginInput): Promise<Hooks> {
         if (type === "session.created" || type === "session.updated" || type === "session.deleted") {
           if (!record(p.info) || !identifier(p.info.id)) return;
           if (p.info.parentID !== undefined && !identifier(p.info.parentID)) return;
-          return await enqueue({ type, session: p.info.id, parent: p.info.parentID });
+          return await enqueue({ type, session: p.info.id, parent: p.info.parentID,
+            ...(typeof p.info.title === "string" ? { title: p.info.title } : {}) });
         } else if (type === "session.status") {
           if (identifier(p.sessionID) && record(p.status)
             && (p.status.type === "busy" || p.status.type === "retry" || p.status.type === "idle"))
@@ -469,9 +513,10 @@ async function server({ client, directory }: PluginInput): Promise<Hooks> {
                 ...(turnId(p.info.id) ? { message: p.info.id } : {}) });
           }
         } else if (type === "session.error") {
-          const name = record(p.error) ? p.error.name : undefined;
+          const { name, data } = record(p.error) ? p.error : {};
           if (identifier(p.sessionID)) return await enqueue({ type, session: p.sessionID,
-            aborted: name === "MessageAbortedError", overflow: name === "ContextOverflowError" });
+            ...(typeof name === "string" ? { error: name } : {}),
+            ...(record(data) && typeof data.statusCode === "number" ? { code: data.statusCode } : {}) });
         } else if (type === "session.idle" || type === "tui.session.select") {
           if (identifier(p.sessionID)) return await enqueue({ type, session: p.sessionID });
         } else if (type === "permission.asked" || type === "question.asked") {

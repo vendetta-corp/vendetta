@@ -12,11 +12,13 @@ export type Activity = "started" | "working" | "input" | "approval" | "completed
 export type Signal = {
   provider: string; pid: number; process_start: string; session_id: string;
   state: string; activity: Activity; detail: string; updated_ms: number; turn?: string; events?: string[];
-  background?: Status["background"];
+  background?: Status["background"]; auth_failed?: { login_renewed: boolean };
 };
 /** What a session is doing, as its record says it. */
 export type Status = {
   active: boolean; completed: boolean; failed: boolean; detail: string;
+  /** Its last turn ended on its provider refusing the login. */
+  refused?: boolean;
   /** How many approvals and questions wait. */
   approvals: number; questions: number;
   turn?: string;
@@ -24,8 +26,8 @@ export type Status = {
    * approval or question that waits. */
   events?: string[];
   /** What runs in the background, which keeps an ended turn working until it ends; not what is
-   * `serving`, as a server left for the owner. */
-  background?: { id: string; kind: "shell" | "subagent" | "task"; serving?: true }[];
+   * `serving`, as a server left for the owner. The worker judges that of a shell from its `pid`. */
+  background?: { id: string; kind: "shell" | "subagent" | "task"; serving?: true; pid?: number }[];
   /** Which session it is, or what that does, is not known now. */
   unknown?: true;
 };
@@ -37,6 +39,39 @@ export const UNKNOWN = "Which conversation it shows is not known yet";
 export const FIRST = "OpenCode 1 takes messages once its first prompt is typed in its terminal";
 export const FAILED = "Agent error · needs attention";
 export const INTERRUPTED = "Interrupted";
+
+/** Why a turn failed, by OpenCode 2's type of its error. In words of its own, as the error's may quote
+ * the conversation. */
+const CAUSES: Record<string, string> = {
+  "provider.auth": "login refused, sign in again with /connect",
+  "provider.go-access": "the model's account does not include it",
+  "provider.go-active": "the model's account does not include it",
+  "provider.rate-limit": "the provider takes no more requests for now",
+  "provider.quota": "the model's account is out of credit",
+  "provider.free-limit": "the model's usage limit is reached",
+  "provider.go-limit": "the model's usage limit is reached",
+  "provider.budget-limit": "the model's usage limit is reached",
+  "provider.model-budget-limit": "the model's usage limit is reached",
+  "provider.chatgpt-limit": "the model's usage limit is reached",
+  "provider.chatgpt-workspace-limit": "the model's usage limit is reached",
+  "provider.transport": "the connection to the provider failed",
+  "provider.timeout": "the provider did not answer in time",
+  "provider.internal": "the provider had an error of its own",
+  "provider.invalid-request": "the provider refused the request",
+  "provider.unsupported-operation": "the model cannot do what the turn asked of it",
+  "provider.no-route": "the model is not available",
+  "provider.content-filter": "the provider's content filter stopped it",
+  "provider.invalid-output": "the model's reply could not be read",
+  "empty-response": "the model's reply was empty",
+  "output-limit": "the model's reply was too long",
+  "compaction.failed": "the conversation could not be shortened to fit the model",
+};
+
+/** How a turn that ended on an error of `type` failed. */
+export function failure(type: unknown): Pick<Status, "failed" | "refused" | "detail"> {
+  const cause = typeof type === "string" && Object.hasOwn(CAUSES, type) ? CAUSES[type] : undefined;
+  return { failed: true, refused: type === "provider.auth", detail: cause ? `Agent error · ${cause}` : FAILED };
+}
 
 export function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object";
@@ -204,7 +239,8 @@ export function createReporter(file: (session: string) => string, serve: () => I
   /** The last status written, and since when it stands: background work that ends meanwhile, or
    * begins, leaves its turn's end where it was. */
   let last = "", lastState = "", since = 0;
-  let historyLast = "";
+  /** What the last entry of each session in the history says, and whether it left work in the background. */
+  const journaled = new Map<string, { said: string; work: boolean }>();
   let processStart = "";
   let tmuxIdentity: { server: string; pane: string; tmux_session: string } | undefined;
   let bridge: InteractiveBridge | undefined;
@@ -212,7 +248,7 @@ export function createReporter(file: (session: string) => string, serve: () => I
   /** The newest status, while this process's own identity is not known yet. */
   let held: (() => void) | undefined;
   /** History not written yet, oldest first, and where the pane last was. */
-  let unwritten: object[] = [];
+  let unwritten: { title?: string }[] = [];
   let place = NOWHERE;
   let locating = false;
 
@@ -285,7 +321,8 @@ export function createReporter(file: (session: string) => string, serve: () => I
       if (Array.isArray(saved)) entries = saved;
     } catch { /* First event or damaged history. */ }
     const at = tmuxIdentity ? place : { ...NOWHERE, project: logicalProject(process.cwd()) };
-    entries.push(...unwritten.map(entry => ({ ...entry, ...at })));
+    // The pane's title is the session's it shows.
+    entries.push(...unwritten.map(entry => ({ ...entry, ...at, title: entry.title ?? at.title })));
     atomic(file, entries.slice(-256));
     unwritten = [];
   }
@@ -304,14 +341,16 @@ export function createReporter(file: (session: string) => string, serve: () => I
     } catch { return NOWHERE; }
   }
 
-  function journal(signal: Signal, ended: boolean) {
+  /** `title`: the session's own, of one the terminal does not show. */
+  function journal(signal: Signal, ended: boolean, title?: string) {
     if (!bootId) return;
     // What an ended turn left in the background ends in its record alone: the worker sees that there, and
-    // whether something goes on a moment later.
-    const signature = `${signal.session_id}:${signal.activity}:${signal.events ?? ""}`;
-    if (signature === historyLast) return;
-    historyLast = signature;
-    unwritten.push({ ...signal, boot: bootId, ...(tmuxIdentity ?? { server: "", pane: "", tmux_session: "" }), cwd: process.cwd() });
+    // whether something goes on a moment later. Of a session not shown it reads only the history.
+    const said = `${signal.activity}:${signal.events ?? ""}`, work = !!signal.background;
+    const last = journaled.get(signal.session_id);
+    if (last?.said === said && (title === undefined || last.work === work)) return;
+    journaled.set(signal.session_id, { said, work });
+    unwritten.push({ ...signal, ...(title === undefined ? {} : { title }), boot: bootId, ...(tmuxIdentity ?? { server: "", pane: "", tmux_session: "" }), cwd: process.cwd() });
     // As many as the file keeps, while it cannot be written.
     if (unwritten.length > 256) unwritten.shift();
     // An agent that ends has no time to ask where it is.
@@ -320,6 +359,25 @@ export function createReporter(file: (session: string) => string, serve: () => I
     locating = true;
     void locate(tmuxIdentity).then(at => { place = at; locating = false; write(); })
       .catch(() => { /* Kept for the next write. */ });
+  }
+
+  /** `status` of session `id` as its record says it. */
+  function signalOf(id: string, status: Status, ended: boolean): Signal & { question_pending: boolean } {
+    const { approvals, questions } = status;
+    const state = ended ? "idle" : status.unknown ? "unknown" : approvals ? "approval" : questions ? "input"
+      : status.active ? "running" : status.completed ? "input" : "idle";
+    const activity: Activity = ended ? "stopped" : approvals ? "approval" : questions ? "input"
+      : status.active ? "working" : status.failed ? "error" : status.completed ? "completed" : "started";
+    const detail = ended ? "Session ended" : approvals ? "Permission requested"
+      : questions ? "Question needs an answer" : status.detail;
+    const background = ended ? [] : status.background ?? [];
+    // The worker tells of each once, however often it is recorded.
+    const events = ended ? [] : named(status.events);
+    return { provider: "opencode", pid: process.pid, process_start: processStart,
+      session_id: id, state, activity, question_pending: !ended && questions > 0, detail, updated_ms: Date.now(),
+      ...(status.turn ? { turn: status.turn } : {}), ...(events.length ? { events } : {}), ...(background.length ? { background } : {}),
+      // Its login is read again for each request: signing in again needs no new process.
+      ...(activity === "error" && status.refused ? { auth_failed: { login_renewed: false } } : {}) };
   }
 
   const reporter = {
@@ -342,25 +400,13 @@ export function createReporter(file: (session: string) => string, serve: () => I
       left.delete(id);
       const back = id !== session;
       session = id;
-      const { approvals, questions } = status;
-      const state = ended ? "idle" : status.unknown ? "unknown" : approvals ? "approval" : questions ? "input"
-        : status.active ? "running" : status.completed ? "input" : "idle";
-      const activity: Activity = ended ? "stopped" : approvals ? "approval" : questions ? "input"
-        : status.active ? "working" : status.failed ? "error" : status.completed ? "completed" : "started";
-      const detail = ended ? "Session ended" : approvals ? "Permission requested"
-        : questions ? "Question needs an answer" : status.detail;
-      const background = ended ? [] : status.background ?? [];
-      // The worker tells of each once, however often it is recorded.
-      const events = ended ? [] : named(status.events);
+      const signal = signalOf(id, status, ended);
       // What it left in the background may have ended off screen.
-      if (back && events.length) historyLast = "";
-      const now = `${id}:${state}:${activity}:${detail}:${status.turn ?? ""}:${events}`;
-      const signature = now + JSON.stringify(background);
+      if (back && signal.events) journaled.delete(id);
+      const { updated_ms: at, background, ...rest } = signal;
+      const now = JSON.stringify(rest), signature = now + JSON.stringify(background ?? []);
       if (signature === last) return leave();
-      const updated_ms = now === lastState ? since : Date.now();
-      const signal = { provider: "opencode", pid: process.pid, process_start: processStart,
-        session_id: id, state, activity, question_pending: !ended && questions > 0, detail, updated_ms,
-        ...(status.turn ? { turn: status.turn } : {}), ...(events.length ? { events } : {}), ...(background.length ? { background } : {}) };
+      const updated_ms = signal.updated_ms = now === lastState ? since : at;
       try {
         mkdirSync(dir, { recursive: true, mode: 0o700 });
         atomic(path(id), signal);
@@ -372,6 +418,11 @@ export function createReporter(file: (session: string) => string, serve: () => I
         try { bridge = serve(); }
         catch { /* Remote interaction must never disable local operation. */ }
       }
+    },
+
+    /** Adds what session `id`, titled `title`, does to the history, while the terminal shows another. */
+    tell(id: string, status: Status, title: string) {
+      if (processStart) try { journal(signalOf(id, status, false), false, title); } catch { /* As in `publish`. */ }
     },
 
     /** Records why no session is known here yet, unless another project of this process shows one. */

@@ -75,7 +75,8 @@ const showing = (sessionID: string, sessions: Record<string, Session>): State =>
 const user = (id: string) => ({ type: "user", id });
 /** An id as the server makes them. */
 const made = (kind: string, count: number) => `${kind}_${count.toString(16).padStart(12, "0")}AbCdEfGhIjKl09`;
-const idle = (outcome: string, created = 1) => ({ type: "idle", id: made("msg", created), outcome, time: { created } });
+const idle = (outcome: string, created = 1, error?: string) => ({ type: "idle", id: made("msg", created), outcome, time: { created },
+  ...(error ? { error: { type: error, message: "The model refused the SECRET" } } : {}) });
 const reply = (extra: object = {}) => ({ type: "assistant", id: "msg_reply", content: [], ...extra });
 /** A picture, as a request carries it. */
 const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -198,6 +199,24 @@ test("a turn reads running, complete, failed, or interrupted, named by the promp
   expect(await show({ outcome: "succeeded", messages: [user("msg_0"), idle("succeeded"), user("msg_1"), reply()] })).toMatchObject(interrupted);
 });
 
+test("a failed turn says why, in words of its own, and one its login failed is marked", async () => {
+  const dir = folder("causes");
+  const at = await terminal(dir, showing("ses_a", { ses_a: {} }));
+  const turn = [user("msg_1"), reply()];
+  for (const [index, [type, cause, refused]] of ([["provider.auth", "login refused, sign in again with /connect", true],
+    ["provider.quota", "the model's account is out of credit"], ["compaction.failed", "the conversation could not be shortened to fit the model"],
+    ["provider.unknown", "needs attention"], ["toString", "needs attention"]] as const).entries()) {
+    await at.show(showing("ses_a", { ses_a: { running: true, messages: turn } }));
+    await at.show(showing("ses_a", { ses_a: { messages: [...turn, idle("failed", index + 1, type)] } }));
+    const signal: any = at.signal();
+    expect(signal).toMatchObject({ activity: "error", detail: `Agent error · ${cause}` });
+    expect(signal.auth_failed).toEqual(refused ? { login_renewed: false } : undefined);
+  }
+  await at.show(showing("ses_a", { ses_a: { running: true, messages: turn } }));
+  expect(at.signal()).not.toHaveProperty("auth_failed");
+  expect(JSON.stringify([records(dir), journal(dir, at.pid)])).not.toContain("SECRET");
+});
+
 test("a prompt whose turn has not begun leaves how the last one ended", async () => {
   const at = await terminal(folder("waiting"), showing("ses_a", { ses_a: {} }));
   const show = async (session: Session) => { await at.show(showing("ses_a", { ses_a: session })); return at.signal(); };
@@ -310,7 +329,7 @@ test("a turn that ended keeps the time it did while what it left in the backgrou
     ses_a: { running, messages: [user("msg_1"), reply(), ...(running ? [] : [idle("succeeded")])] },
     ses_child: { parentID: "ses_a" }, ses_b: {} }), jobs });
   const at = await terminal(folder("background"), session(true, []));
-  const shell = { id: "job_1", sessionID: "ses_a", kind: "shell" };
+  const shell = { id: "job_1", sessionID: "ses_a", kind: "shell", shellID: "sh_1" };
   await at.show(session(false, [shell, { id: "job_2", sessionID: "ses_child", kind: "subagent" },
     { id: "job_3", sessionID: "ses_a", kind: "image" }, { ...shell, id: "job_4", persistent: true },
     { ...shell, id: "job_5", sessionID: "ses_b" }]));
@@ -343,27 +362,100 @@ test("a subagent that works on after the turn is background work, once, and none
   expect(journal(dir, at.pid).map(entry => [entry.activity, entry.background?.length ?? 0])).toEqual([["working", 0], ["completed", 1]]);
 });
 
-test("a turn ends once its subagents' sessions are known, with what they left running", async () => {
+test("what a subagent runs keeps its turn working before the terminal has loaded that subagent", async () => {
+  const dir = folder("unloaded");
   const turn = [user("msg_1"), reply()];
-  const ended = { messages: [...turn, idle("succeeded")] }, child = { parentID: "ses_a" };
-  // Its job is listed only once its session is there.
-  const job = { id: "job_1", sessionID: "ses_child", kind: "shell" };
-  for (const [name, comes] of [["comes", true], ["fails", false]] as const) {
-    const at = await terminal(folder(`arriving-${name}`), { ...showing("ses_a", { ses_a: { running: true, messages: turn } }), jobs: [job] });
-    await at.send({ created: { sessionID: "ses_other", parentID: "ses_b" } });
-    await at.send({ created: { sessionID: "ses_new" } });
-    await at.send({ created: { sessionID: "ses_child", parentID: "ses_a" } });
-    await at.show({ ...showing("ses_a", { ses_a: ended }), jobs: [job] });
-    expect(at.signal()).toMatchObject({ activity: "working", detail: "Working" });
-    // What waits on the owner is told at once.
-    await at.show({ ...showing("ses_a", { ses_a: { ...ended, forms: [question(made("frm", 1), "ses_a")] } }), jobs: [job] });
-    expect(at.signal()).toMatchObject({ activity: "input" });
-    await at.show({ ...showing("ses_a", { ses_a: ended, ...(comes ? { ses_child: child } : {}) }), jobs: [job] });
-    await at.send({ answered: "ses_child" });
-    expect(at.signal()).toMatchObject({ activity: "completed" });
-    expect(at.signal().background).toEqual(comes ? [{ id: "job_1", kind: "shell" }] : undefined);
-  }
+  const ended = { messages: [...turn, idle("succeeded")] };
+  // The terminal lists its job as a session's of its own.
+  const job = { id: "job_1", sessionID: "ses_grandchild", kind: "shell" };
+  const at = await terminal(dir, { ...showing("ses_a", { ses_a: { running: true, messages: turn } }), jobs: [job] });
+  for (const [sessionID, parentID] of [["ses_other", "ses_b"], ["ses_new"], ["ses_child", "ses_a"], ["ses_grandchild", "ses_child"]])
+    await at.send({ created: { sessionID, parentID } });
+  await at.show({ ...showing("ses_a", { ses_a: ended, ses_other: { running: true } }), jobs: [job, { ...job, id: "job_2", sessionID: "ses_other" }] });
+  expect(at.signal().background).toEqual([{ id: "job_1", kind: "shell" }]);
+  await at.show({ ...showing("ses_a", { ses_a: ended, ses_grandchild: { running: true } }), jobs: [] });
+  expect(at.signal().background).toEqual([{ id: "ses_grandchild", kind: "subagent" }]);
+  await at.show(showing("ses_a", { ses_a: ended }));
+  expect(at.signal()).not.toHaveProperty("background");
+  expect(journal(dir, at.pid).map(entry => [entry.activity, entry.background?.length ?? 0])).toEqual([["working", 0], ["completed", 1]]);
 });
+
+test("what a server that is gone ran in the background is dropped once the next one has settled", async () => {
+  const turn = [user("msg_1"), reply()], jobs = ["ses_a", "ses_child"].map((sessionID, index) => ({ id: `job_${index}`, sessionID, kind: "shell" }));
+  const sessions = (running: boolean) => ({ ses_a: { running, messages: [...turn, ...(running ? [] : [idle("succeeded")])] }, ses_child: { parentID: "ses_a" }, ses_b: {} });
+  const at = await terminal(folder("restarted"), { ...showing("ses_a", sessions(true)), jobs });
+  const listed = () => at.signal().background?.map((each: any) => each.id);
+  const asked = () => at.reads.filter(read => read.method === "job.sync").length;
+  await at.show({ ...showing("ses_a", sessions(false)), jobs });
+  // A note while nothing is in doubt, as each command's end brings, asks nothing.
+  await at.send({ settled: { sessionID: "ses_a", jobs } });
+  expect([listed(), asked()]).toEqual([["job_0", "job_1"], 0]);
+  await at.send({ connected: true });
+  expect([listed(), asked()]).toEqual([["job_0", "job_1"], 1]);
+  // Another session's note, or a prompt of the owner's, says nothing of them.
+  await at.send({ settled: { sessionID: "ses_b", jobs: [] } });
+  await at.send({ settled: { sessionID: "ses_a", jobs: [], type: "user" } });
+  expect([listed(), asked()]).toEqual([["job_0", "job_1"], 1]);
+  // One that cannot say leaves them.
+  await at.send({ fail: "job.sync" });
+  await at.send({ settled: { sessionID: "ses_child", jobs: jobs.slice(0, 1) } });
+  expect([listed(), asked()]).toEqual([["job_0", "job_1"], 2]);
+  await at.send({ fail: "" });
+  await at.send({ settled: { sessionID: "ses_child", jobs: jobs.slice(0, 1) } });
+  expect([listed(), asked()]).toEqual([["job_0"], 3]);
+  await at.send({ settled: { sessionID: "ses_a", jobs: [] } });
+  expect(at.signal()).toMatchObject({ state: "input", activity: "completed" });
+  expect([listed(), asked()]).toEqual([undefined, 4]);
+  await at.send({ connected: true });
+  expect(asked()).toBe(4);
+});
+
+test("a session left while it works is told of until it is done, and its terminal's record is of the one shown", async () => {
+  const dir = folder("followed");
+  const job = { id: "job_1", sessionID: "ses_a", kind: "shell", shellID: "sh_1" }, shells = [{ id: "sh_1", status: "running", pid: 71, metadata: {} }];
+  const turn = [user("msg_1"), reply()];
+  const at = await terminal(dir, { ...showing("ses_a", { ses_a: { running: true, messages: turn } }), jobs: [] });
+  const left = async (session: Session, jobs: State["jobs"] = []) => {
+    await at.show({ ...showing("ses_b", { ses_a: { title: "The first", ...session }, ses_b: {} }), jobs, shells });
+    expect(at.signal()).toMatchObject({ session_id: "ses_b", activity: "started" });
+    expect(at.files()).toEqual([`${at.pid}-ses_b.json`]);
+  };
+  const told = () => journal(dir, at.pid).filter(entry => entry.session_id === "ses_a")
+    .map((entry: any) => [entry.activity, entry.events?.length ?? 0, entry.background ?? [], entry.title]);
+  await left({ running: true, messages: turn });
+  await left({ running: true, messages: turn, forms: [question(made("frm", 1), "ses_a")] });
+  await left({ running: true, messages: turn });
+  // The worker judges whether what it left in the background serves.
+  await left({ messages: [...turn, idle("succeeded")] }, [job]);
+  const now = [["working", 0, [], ""], ["input", 1, [], "The first"], ["working", 0, [], "The first"],
+    ["completed", 1, [{ id: "job_1", kind: "shell", pid: 71 }], "The first"]];
+  expect(told()).toEqual(now);
+  // That command's end wakes it a moment later.
+  await left({ messages: [...turn, idle("succeeded")] });
+  await left({ running: true, messages: [...turn, idle("succeeded")] });
+  now.push(["working", 0, [], "The first"]);
+  expect(told()).toEqual(now);
+  await left({ messages: [...turn, idle("succeeded"), idle("failed", 2)] });
+  now.push(["error", 1, [], "The first"]);
+  expect(told()).toEqual(now);
+  // Done: what another terminal has it do next is that one's to tell.
+  await left({ running: true, messages: turn });
+  await left({ messages: [...turn, idle("succeeded", 3)] });
+  expect(told()).toEqual(now);
+});
+
+test("a session left with work in the background is done once nothing has woken it for a moment", async () => {
+  const dir = folder("woken-off-screen");
+  const turn = [user("msg_1"), reply()], ended = { messages: [...turn, idle("succeeded")] };
+  const jobs = [{ id: "job_1", sessionID: "ses_a", kind: "shell" }];
+  const at = await terminal(dir, { ...showing("ses_a", { ses_a: { running: true, messages: turn } }), jobs });
+  await at.show({ ...showing("ses_b", { ses_a: ended, ses_b: {} }), jobs });
+  await at.show({ ...showing("ses_b", { ses_a: ended, ses_b: {} }), jobs: [] });
+  const ends = () => journal(dir, at.pid).filter(entry => entry.activity === "completed").map(entry => entry.background?.length ?? 0);
+  expect(ends()).toEqual([1]);
+  while (ends().length < 2) await Bun.sleep(20);
+  expect(ends()).toEqual([1, 0]);
+}, 15_000);
 
 test("a permission, a subagent's too, is shown and never answered or typed past", async () => {
   const dir = folder("permission");

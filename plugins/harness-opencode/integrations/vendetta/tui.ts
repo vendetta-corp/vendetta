@@ -2,22 +2,30 @@
 // other terminals share, and this runs in the terminal's own process: the session it shows is
 // its route, so its state, questions, and prompts are never another terminal's.
 // API: `@opencode/plugin/tui` 2.6 (opencode.ai/docs/build/plugins/cli).
-import { createEffect, createRoot } from "solid-js";
+import { createEffect, createRoot, createSignal } from "solid-js";
 import type { Plugin } from "@opencode/plugin/tui";
 import type { FormInfo } from "@opencode/client";
 import { createInteractiveBridge, preflightRejection, rejection } from "../.vendetta/interactive.ts";
 import type { Identity, Question, Request, Subagent } from "../.vendetta/interactive.ts";
-import { COMPLETE, FAILED, INTERRUPTED, READY, UNKNOWN, answersFor, bounded, createReporter, normalize, turnId } from "../.vendetta/opencode.ts";
+import { COMPLETE, INTERRUPTED, READY, UNKNOWN, answersFor, bounded, createReporter, failure, normalize, turnId } from "../.vendetta/opencode.ts";
 import type { Status } from "../.vendetta/opencode.ts";
+
+/** How long after its last background work ended a session no longer shown may be woken by that end: as
+ * long as the worker waits for one that is. */
+const WOKEN_MS = 3000;
 
 function setup(context: Plugin.Context) {
   const { client, data, ui } = context;
   /** The sessions that ran since this terminal started, each with the newest prompt it ran with: a turn
    * that ended meanwhile is news, an old one is not. */
   const ran = new Map<string, string | undefined>();
-  /** The subagents' sessions the terminal was told of and still asks for, each with the one it works for:
-   * until it has one, it lists neither that subagent nor what it left running. */
-  const arriving = new Map<string, string>();
+  /** The subagents' sessions the terminal was told of, each with the one it works for: until it has loaded
+   * one, it lists that in no family. */
+  const children = new Map<string, string>();
+  const [born, bear] = createSignal(0);
+  /** The sessions the terminal left while they worked, until they are done: their ends are told all the
+   * same. Each with when its background work was over, which may wake it. */
+  const followed = new Map<string, { over?: number }>();
   const retired = new Set<string>();
   let disposed = false;
   let mutating = false;
@@ -41,7 +49,13 @@ function setup(context: Plugin.Context) {
     return info && !info.parentID ? root : undefined;
   }
 
-  const family = (session: string) => session ? data.session.family(session) : [];
+  /** The session's subagents and it, those not loaded yet last. */
+  function family(session: string): string[] {
+    if (!session) return [];
+    const members = new Set([session, ...data.session.family(session)]);
+    for (const [id, parent] of children) if (members.has(parent)) members.add(id);
+    return [...members];
+  }
 
   /** What its session's family waits on: the terminal asks a subagent's too. */
   const approvals = (session: string) => family(session).flatMap(id => data.session.permission.list(id) ?? []);
@@ -51,13 +65,31 @@ function setup(context: Plugin.Context) {
    * experimental. A shell is `persistent` when it is for the owner to use once the task is done. A
    * subagent no job runs, as one its own command's end woke, works all the same once the turn is over. */
   function background(session: string, active: boolean): Status["background"] {
-    const jobs = data.job?.list(session) ?? [];
-    const woken = active ? [] : family(session).filter(id => id !== session && data.session.status(id) === "running"
+    const members = family(session);
+    // What a subagent not loaded yet left running is listed as its alone.
+    const jobs = [...new Map([session, ...children.keys()].filter(id => members.includes(id))
+      .flatMap(id => data.job?.list(id) ?? []).map(job => [job.id, job])).values()];
+    const woken = active ? [] : members.filter(id => id !== session && data.session.status(id) === "running"
       && !jobs.some(job => job.kind === "subagent" && job.childSessionID === id));
-    return [...jobs.map(job => ({ id: job.id,
-      kind: job.kind === "shell" || job.kind === "subagent" ? job.kind : "task" as const,
-      ...(job.kind === "shell" && job.persistent ? { serving: true as const } : {}) })),
-      ...woken.map(id => ({ id, kind: "subagent" as const }))].slice(0, 64);
+    return [...jobs.map(job => {
+      if (job.kind !== "shell") return { id: job.id, kind: job.kind === "subagent" ? job.kind : "task" as const };
+      const pid = data.shell.get(job.shellID)?.pid;
+      return { id: job.id, kind: job.kind, ...(job.persistent ? { serving: true as const } : {}), ...(pid ? { pid } : {}) };
+    }), ...woken.map(id => ({ id, kind: "subagent" as const }))].slice(0, 64);
+  }
+
+  /** The jobs listed when the terminal last connected: a server started anew runs none of them. */
+  const before = new Set<string>();
+
+  /** Asks the server again what each session told of runs in the background: the terminal goes on listing
+   * what a server that is gone ran. */
+  function refresh() { for (const session of [left, ...followed.keys()]) if (session) ask(session); }
+
+  function ask(session: string) {
+    try {
+      data.job?.invalidate(session);
+      void data.job?.sync(session).catch(() => { /* A version without them, or the next connection asks. */ });
+    } catch { /* As above. */ }
   }
 
   function status(session: string | undefined): Status {
@@ -70,13 +102,14 @@ function setup(context: Plugin.Context) {
     let tool = false, retry = false, answered = false, last = true;
     // How the turn ended is a message of its own, there with its end; the session's `outcome` comes later.
     // A server that shut down leaves none, and one still loading has none yet.
-    let outcome: string | undefined, end: string | undefined;
+    let outcome: string | undefined, end: string | undefined, error: string | undefined;
     const messages = data.session.message.list(session);
     for (let index = messages.length - 1; index >= 0; index--) {
       const message = messages[index];
       if (message.type === "idle" && last) {
         outcome = message.outcome;
         end = message.id;
+        error = message.error?.type;
         last = false;
       } else if (message.type === "assistant") {
         if (last) {
@@ -96,14 +129,14 @@ function setup(context: Plugin.Context) {
         break;
       }
     }
-    const failed = ended && outcome === "failed", interrupted = ended && outcome === "interrupted";
-    const completed = failed || ended && outcome === "succeeded";
+    const failed = ended && outcome === "failed" ? failure(error) : undefined, interrupted = ended && outcome === "interrupted";
+    const completed = !!failed || ended && outcome === "succeeded";
     const allowing = approvals(session), asking = forms(session);
     const waiting = allowing.length ? allowing : asking;
     const events = waiting.length ? waiting.map(({ id }) => id) : completed ? [end!] : [];
-    return { active, completed, failed, turn, events, background: background(session, active), approvals: allowing.length, questions: asking.length,
+    return { active, completed, failed: false, turn, events, background: background(session, active), approvals: allowing.length, questions: asking.length,
       detail: active ? retry ? "Retrying provider request" : tool ? "Tool running" : "Working"
-        : failed ? FAILED : interrupted ? INTERRUPTED : completed ? COMPLETE : READY };
+        : interrupted ? INTERRUPTED : completed ? COMPLETE : READY, ...failed };
   }
 
   function observe() {
@@ -112,17 +145,37 @@ function setup(context: Plugin.Context) {
     if (session === undefined && !observed) return;
     observed = true;
     const now = status(session);
-    // Whether that turn left something running is not known yet.
-    if (session && session === left && now.completed && !now.approvals && !now.questions
-      && [...arriving.values()].some(id => family(session).includes(id))) return;
-    if (session !== left) { pending = undefined; retired.clear(); }
+    if (session !== left) {
+      pending = undefined; retired.clear();
+      if (left && works(status(left))) followed.set(left, {});
+      if (session) followed.delete(session);
+    }
     left = session;
     reporter.publish(session ?? "", now);
+    for (const id of followed.keys()) follow(id);
     arrived?.(session);
   }
 
+  const works = (status: Status) => status.active || status.approvals + status.questions > 0 || !!status.background?.some(work => !work.serving);
+
+  /** Tells of a session the terminal left while it worked: no other may show it. */
+  function follow(session: string) {
+    const now = status(session), of = followed.get(session)!;
+    if (now.active || now.approvals + now.questions > 0) of.over = undefined;
+    else if (works(now)) of.over = 0;
+    else {
+      if (of.over !== undefined) {
+        of.over ||= Date.now() + WOKEN_MS;
+        const wait = of.over - Date.now();
+        if (wait > 0) { setTimeout(update, wait).unref?.(); return; }
+      }
+      followed.delete(session);
+    }
+    reporter.tell(session, now, data.session.get(session)?.title ?? "");
+  }
+
   function update() {
-    try { if (!disposed) observe(); } catch { /* Never break the terminal. */ }
+    try { if (!disposed) { born(); observe(); } } catch { /* Never break the terminal. */ }
   }
 
   /** The agent, only while the screen still shows the session its record names. */
@@ -353,10 +406,21 @@ function setup(context: Plugin.Context) {
     data.on("session.execution.started", event => { ran.set(event.data.sessionID, ran.get(event.data.sessionID)); }),
     data.on("session.created", ({ data: { sessionID, parentID } }) => {
       if (!parentID) return;
-      arriving.set(sessionID, parentID);
-      // The terminal asks too: this waits for that same answer.
-      void bounded(() => data.session.sync(sessionID)).catch(() => { /* It stays unknown there too. */ })
-        .finally(() => { arriving.delete(sessionID); update(); });
+      children.set(sessionID, parentID);
+      bear(count => count + 1);
+    }),
+    data.on("session.deleted", ({ data: { sessionID } }) => { children.delete(sessionID); }),
+    data.on("server.connected", () => {
+      before.clear();
+      for (const session of [left, ...followed.keys()]) if (session)
+        for (const { id } of background(session, true) ?? []) before.add(id);
+      if (before.size) refresh();
+    }),
+    // It lists them until it has told the session of each that is gone, a moment after it connects.
+    data.on("session.inbox.enqueued", ({ data: { sessionID, item } }) => {
+      if (item.type !== "synthetic") return;
+      if ([left, ...followed.keys()].some(session => session && family(session).includes(sessionID)
+        && background(session, true)?.some(({ id }) => before.has(id)))) refresh();
     }),
   ];
   // Everything `observe` reads is the terminal's own live state: it runs again when any of it changes.
