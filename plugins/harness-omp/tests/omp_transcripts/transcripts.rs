@@ -717,8 +717,17 @@ vendetta_harness::both_ways! {
     fn a_reply_delivered_in_part_never_goes_on_in_another_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session.jsonl");
-        let header = omp_header("parts", dir.path());
-        let asked = format!("{header}{}", progress_user());
+        // The record before the reply tells its place in any file.
+        let asked = [
+            omp_header("parts", dir.path()),
+            progress_user(),
+            omp_message(
+                Some("earlier"),
+                "stop",
+                json!([{"type":"text","text":"Earlier"}]),
+            ),
+        ]
+        .concat();
         fs::write(&path, &asked).unwrap();
         let base = read("omp", "parts", "conversation", Some(&path), None).unwrap();
         let long = "a".repeat(MAX_TEXT_BYTES + 10);
