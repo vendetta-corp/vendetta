@@ -678,7 +678,6 @@ fn record(args: &GroupTurnStart, state: State) -> Turn {
         stopped: false,
         quiet: false,
         started_ms: None,
-        jobs: Vec::new(),
         answer: None,
     }
 }

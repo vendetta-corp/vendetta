@@ -18,7 +18,6 @@ const MAX_MEMBERS: usize = 4096;
 const MAX_TURNS: usize = 16 * 1024;
 /// Conversations a member was in and its keeper has not read to the end.
 const MAX_BEFORE: usize = 32;
-const MAX_JOBS: usize = 256;
 
 /// An agent's part in one group.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,10 +92,7 @@ pub struct Turn {
     /// When the harness says it started, once a listing showed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_ms: Option<i64>,
-    /// The background calls it started while every prompt it had was the
-    /// group's.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub jobs: Vec<String>,
+
     /// What its call was answered, for the next one under its ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<TurnStarted>,
@@ -337,36 +333,6 @@ impl Groups {
         }
         changed
     }
-
-    /// Its keeper read up to `conversation`: what came before it is done.
-    pub fn read_to(&mut self, member: &Member, conversation: &str) -> bool {
-        let Some(known) = self.members.iter_mut().find(|known| known.is(member)) else {
-            return false;
-        };
-        let read = if known.conversation == conversation {
-            known.before.len()
-        } else {
-            known
-                .before
-                .iter()
-                .position(|before| before == conversation)
-                .unwrap_or(0)
-        };
-        known.before.drain(..read);
-        read > 0
-    }
-
-    /// Ties background call `job` to turn `id`.
-    pub fn job(&mut self, id: &str, job: &str) -> bool {
-        let Some(turn) = self.turn_mut(id) else {
-            return false;
-        };
-        if turn.jobs.iter().any(|known| known == job) || turn.jobs.len() >= MAX_JOBS {
-            return false;
-        }
-        turn.jobs.push(job.to_owned());
-        true
-    }
 }
 
 /// A listed agent, by its keys.
@@ -379,14 +345,6 @@ pub struct Listed {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn member(group: &str, no: u32) -> Member {
-        Member {
-            group: group.into(),
-            no,
-            place: Place::Own {},
-        }
-    }
 
     fn membership(group: &str, no: u32, conversation: &str, process: &str) -> Membership {
         Membership {
@@ -414,7 +372,6 @@ mod tests {
             stopped: false,
             quiet: false,
             started_ms: None,
-            jobs: Vec::new(),
             answer: None,
         }
     }
@@ -487,11 +444,6 @@ mod tests {
         assert_eq!(groups.members[0].conversation, "c3");
         // Exited: it stays where it was.
         assert!(!groups.follow(&[], none));
-        // Read past the first.
-        assert!(groups.read_to(&member("g", 1), "c2"));
-        assert_eq!(groups.members[0].before, ["c2"]);
-        assert!(groups.read_to(&member("g", 1), "c3"));
-        assert!(groups.members[0].before.is_empty());
     }
 
     #[test]
