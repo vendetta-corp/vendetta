@@ -752,14 +752,17 @@ impl Host {
                 );
                 let mut command = json!({"op":"submit","text":text,"require_idle":require_idle});
                 // A shared conversation's prompts start with their sender's
-                // line; the session is named from what follows it.
+                // line, and a group's with its header: the session is named
+                // from what follows.
+                let said = |text: &str| {
+                    let text = vendetta_protocol::sharing::without_sender(text);
+                    vendetta_protocol::group_prompt::without_header(text).into_owned()
+                };
                 let naming = match naming {
-                    None if vendetta_protocol::sharing::read_sender(&text).is_some() => Some(
-                        Naming::From(vendetta_protocol::sharing::without_sender(&text).to_owned()),
-                    ),
-                    Some(Naming::From(from)) => Some(Naming::From(
-                        vendetta_protocol::sharing::without_sender(&from).to_owned(),
-                    )),
+                    None => Some(said(&text))
+                        .filter(|said| *said != text)
+                        .map(Naming::From),
+                    Some(Naming::From(from)) => Some(Naming::From(said(&from))),
                     naming => naming,
                 };
                 match naming {
