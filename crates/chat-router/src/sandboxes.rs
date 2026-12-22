@@ -43,8 +43,12 @@ impl SandboxRefused {
         }
     }
 
-    /// The refusal a worker error is, from its text.
+    /// The refusal a worker error is, from its text; one of an unknown outcome
+    /// is none, whatever it says.
     pub(super) fn from_error(error: &anyhow::Error) -> Option<Self> {
+        if vendetta_protocol_rt::uncertain(error) {
+            return None;
+        }
         let text = error.to_string();
         let (_, sentence) = Refusal::parse(&text)?;
         Some(Self {
@@ -394,6 +398,8 @@ mod tests {
         let wrapped = anyhow::Error::new(refusal).context("While sending");
         assert!(refused(&wrapped).is_some());
         assert!(SandboxRefused::from_error(&anyhow::anyhow!("No live agent")).is_none());
+        let lost = vendetta_protocol_rt::Uncertain("sandbox_stopped: It ended.".into());
+        assert!(SandboxRefused::from_error(&lost.into()).is_none());
     }
 
     #[test]

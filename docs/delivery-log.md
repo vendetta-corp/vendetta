@@ -124,4 +124,5 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `invalid` | — |
 | `changed` | — |
 | `unknown_agent` | — |
+| `outcome_unknown` | It was sent, but its answer was lost, or what ran it cannot tell how it ended. |
 | `unclassified` | — |
