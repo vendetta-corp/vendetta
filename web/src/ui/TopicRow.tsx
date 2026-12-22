@@ -6,7 +6,7 @@ import { type Topic, unreachableWorker } from "../kit/models";
 import { reach, rowLook } from "../kit/rowLook";
 import type { TeamFold } from "../kit/teams";
 import { store, useApp } from "../model/store";
-import { ChatPicture, type Confirmation, MutedMark, PlaceLine, Spinner, UnreadBadge, cx, usePlace, TopicGlyph } from "./common";
+import { ChatMarks, ChatPicture, type Confirmation, PlaceLine, Spinner, UnreadBadge, cx, usePlace, TopicGlyph } from "./common";
 import { rowRight } from "../kit/lists";
 import { useMinute } from "./minute";
 import { useRowWords } from "./rowWords";
@@ -174,7 +174,7 @@ export const TopicRow = memo(function TopicRow({
           <span className="row__title" title={title}>
             {highlight(title, query)}
           </span>
-          {topic.muted && <MutedMark />}
+          <ChatMarks topic={topic} />
           {look.mark?.kind === "start" && topic.start ? (
             <StartIcon start={topic.start} className="row__busy" />
           ) : look.mark?.kind === "failed" ? (

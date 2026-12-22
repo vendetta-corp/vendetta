@@ -76,6 +76,34 @@ struct KeptMark: View {
     }
 }
 
+/// Marks an agent its project's vendetta.toml declares, which auto-delete leaves alone.
+struct DeclaredMark: View {
+    var declared: WireDeclared?
+
+    var body: some View {
+        if let declared {
+            NameMark(
+                symbol: "doc.badge.gearshape",
+                label: (["Declared in vendetta.toml"] + [declared.stateLabel].compactMap { $0 }).joined(separator: ", "),
+                id: "declared-mark")
+        }
+    }
+}
+
+/// What stays true of a chat, after its name on its row and in its header: muted, declared in a file, kept or
+/// ephemeral.
+struct ChatMarks: View {
+    var topic: Topic
+    /// Names its bell for its row.
+    var row = false
+
+    var body: some View {
+        if topic.muted { MutedMark(topic: row ? topic.id : nil) }
+        DeclaredMark(declared: topic.declared)
+        KeptMark(kept: topic.kept, ephemeral: topic.ephemeral)
+    }
+}
+
 /// The mark after a muted agent's name, whose chat notifies no one but for its alerts.
 struct MutedMark: View {
     var topic: String? = nil

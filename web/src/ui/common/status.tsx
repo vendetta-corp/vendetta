@@ -1,7 +1,7 @@
 // A chat's own marks, team tags, the sandbox's, and a project's.
-import { Apple, BellOff, Bookmark, Cloud, Container, Cpu, Flame, Laptop, Monitor, Server, Terminal, Users } from "lucide-react";
+import { Apple, BellOff, Bookmark, Cloud, Container, Cpu, FileCog, Flame, Laptop, Monitor, Server, Terminal, Users } from "lucide-react";
 import { useState } from "react";
-import type { AgentSandbox, Avatar as ChatAvatar, SandboxState } from "../../kit/models";
+import type { AgentSandbox, Avatar as ChatAvatar, SandboxState, Topic } from "../../kit/models";
 import { deletesIn } from "../../kit/support";
 import { memberNames, memberSpoken, memberTags } from "../../kit/teams";
 import { useApp } from "../../model/store";
@@ -55,6 +55,25 @@ export function EphemeralMark({ className }: { className?: string }) {
   );
 }
 
+/** The mark of an agent its project's vendetta.toml declares: auto-delete leaves it alone. */
+export function DeclaredMark() {
+  return (
+    <span className="from-file-mark" role="img" aria-label="Declared in vendetta.toml" title="Declared in the project's vendetta.toml: never deleted automatically">
+      <FileCog size={12} aria-hidden />
+    </span>
+  );
+}
+
+/** What stays true of a chat, after its name on its row and in its header, as on iOS: muted, declared in a file, kept or ephemeral. */
+export function ChatMarks({ topic }: { topic: Pick<Topic, "muted" | "declared" | "kept" | "ephemeral"> }) {
+  return (
+    <>
+      {topic.muted && <MutedMark />}
+      {topic.declared && <DeclaredMark />}
+      {topic.kept ? <KeptMark /> : topic.ephemeral && <EphemeralMark />}
+    </>
+  );
+}
 
 /** How long a member's reference names its manager; shorter when it names two. */
 const MEMBER_REFERENCE = 18;

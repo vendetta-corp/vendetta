@@ -54,8 +54,9 @@
   color: var(--tone-alarm-ink);
 }
 
-/* Small signs after a name: muted, kept, and one that goes once idle. */
+/* Small signs after a name: muted, declared in a file, kept, and one that goes once idle. */
 .muted-mark,
+.from-file-mark,
 .kept-mark,
 .ephemeral-mark {
   flex: none;

@@ -272,6 +272,35 @@ final class ScreenRowTests: XCTestCase {
         XCTAssertEqual(RowMark(symbol: "crown", size: 96).stands, "crown")
     }
 
+    /// A kept, an ephemeral and a declared chat each carry their mark on their row and in their header.
+    func testAChatsRowAndHeaderShowThatItStaysOrGoes() async throws {
+        let seeded = (MockSocket.kept, MockSocket.ephemeral)
+        defer { (MockSocket.kept, MockSocket.ephemeral) = seeded }
+        MockSocket.kept = [MockSocket.conversationKey("t-docs")]
+        MockSocket.ephemeral = [MockSocket.conversationKey("t-grocery")]
+        let model = await synced()
+        // The same long name on each, so only the marks tell their widths apart.
+        let name = "A chat whose name is wider than where it runs, its team and its changes together"
+        func width(_ view: some View) -> CGFloat {
+            UIHostingController(rootView: view.environment(model).environment(AudioPlayback()).fixedSize())
+                .sizeThatFits(in: CGSize(width: 3000, height: 200)).width
+        }
+        func header(_ id: String) -> CGFloat { width(ChatTitle(topic: id, title: name, width: nil) {}) }
+        let plain = try XCTUnwrap(model.listing.topics["t-question"])
+        XCTAssertFalse(plain.muted || plain.kept || plain.ephemeral || plain.declared != nil)
+        var topic = plain
+        let row = width(TopicRow(topic: plain, title: name))
+        for (id, mark) in [("t-docs", "kept"), ("t-grocery", "ephemeral"), ("t-store", "declared")] {
+            let marked = try XCTUnwrap(model.listing.topics[id])
+            XCTAssertFalse(marked.muted, id)
+            XCTAssertEqual([marked.kept, marked.ephemeral, marked.declared != nil], ["kept", "ephemeral", "declared"].map { $0 == mark }, id)
+            topic = plain
+            (topic.kept, topic.ephemeral, topic.declared) = (marked.kept, marked.ephemeral, marked.declared)
+            XCTAssertGreaterThan(width(TopicRow(topic: topic, title: name)), row + 10, "\(mark) row")
+            XCTAssertGreaterThan(header(id), header("t-question") + 10, "\(mark) header")
+        }
+    }
+
     /// At the accessibility sizes a row's time and marks take a line of their own, and the name keeps the row's width.
     func testRowsStackAtTheAccessibilitySizes() async throws {
         let model = await synced()

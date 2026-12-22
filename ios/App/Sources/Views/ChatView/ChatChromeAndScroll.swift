@@ -121,9 +121,7 @@ private struct ChatTitleWords: View {
                 }
                 Text(title).font(.system(size: name, weight: .semibold)).foregroundStyle(Quiet.ink)
                     .lineLimit(1).truncationMode(.tail)
-                if let info = feed.topic {
-                    if info.muted { MutedMark() }
-                }
+                if let info = feed.topic { ChatMarks(topic: info) }
                 if let busy = feed.busy {
                     Spinner(color: Quiet.muted, lineWidth: 1.5).frame(width: 11, height: 11)
                         .accessibilityLabel(busy)

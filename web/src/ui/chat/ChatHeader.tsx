@@ -6,7 +6,7 @@ import { type Topic, startable } from "../../kit/models";
 import { type ChatAction as ShareAction } from "../../kit/sharing";
 import { type HistoryEntry } from "../../kit/support";
 import { type ChatMode, store } from "../../model/store";
-import { Button, ChatPicture, type Confirmation, Menu, type MenuItem, MutedMark, PlaceLine, Segmented, Spinner, type useMenu, usePlace, useShown, TopicGlyph, cx } from "../common";
+import { Button, ChatMarks, ChatPicture, type Confirmation, Menu, type MenuItem, PlaceLine, Segmented, Spinner, type useMenu, usePlace, useShown, TopicGlyph, cx } from "../common";
 import { AgentInfoWindow } from "./AgentInfo";
 
 export function ChatHeader({
@@ -86,7 +86,7 @@ export function ChatHeader({
                     {name}
                   </button>
                 </h1>
-                {info.muted && <MutedMark className="chat__muted" />}
+                <ChatMarks topic={info} />
                 {info.declared?.failed ? (
                   <TriangleAlert size={14} className="chat__busy tone-alarm-text" aria-label={`Failed to start: ${info.declared.failed}`} />
                 ) : (

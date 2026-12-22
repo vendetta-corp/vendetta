@@ -220,6 +220,28 @@ test("makes a chat ephemeral from its row and its chat: and keeping it ends ephe
   await toasted("Training coach is no longer ephemeral");
 });
 
+test("a kept, an ephemeral and a declared chat each say so by a mark on the row and in the header", async () => {
+  const { user } = await openApp();
+  const marks = (scope: Element) => all("[role=img][title]", scope).map((m) => m.getAttribute("aria-label")).filter((l) => l !== null && /^(Kept|Ephemeral|Declared)/.test(l));
+  const top = (title: string) => row(title).querySelector(".row__top")!;
+  expect(marks(top("Training coach"))).toEqual([]);
+  await openRow(user, "Training coach");
+  await rightClick(user, row("Training coach"));
+  await pick(user, "Make ephemeral");
+  await waitFor(() => expect(marks(top("Training coach"))).toEqual(["Ephemeral"]));
+  expect(marks(chatHead("Training coach"))).toEqual(["Ephemeral"]);
+  await rightClick(user, row("Training coach"));
+  await pick(user, "Keep");
+  await waitFor(() => expect(marks(top("Training coach"))).toEqual(["Kept"]));
+  expect(marks(chatHead("Training coach"))).toEqual(["Kept"]);
+  // A project file's agent, its own mark; the tooltip says what it means.
+  go("#/topic/t16");
+  await screen.findByRole("main", { name: "Billing lead" });
+  expect(marks(chatHead("Billing lead"))).toEqual(["Declared in vendetta.toml"]);
+  await waitFor(() => expect(marks(top("Billing lead"))).toEqual(["Declared in vendetta.toml"]));
+  expect(within(chatHead("Billing lead")).getByRole("img", { name: "Declared in vendetta.toml" })).toHaveAttribute("title", "Declared in the project's vendetta.toml: never deleted automatically");
+});
+
 test("a stopped conversation says when auto-delete removes it, a kept one never does, and History keeps entries with or without a chat", async () => {
   const { user } = await openApp();
   const history = (title: string) => all(".sidebar .row--history").find((el) => el.textContent?.includes(title))!;

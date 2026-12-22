@@ -16,6 +16,7 @@ export {
   useShown,
 } from "./common/quiet";
 export {
+  ChatMarks,
   ChatPicture,
   DeletesIn,
   EphemeralMark,

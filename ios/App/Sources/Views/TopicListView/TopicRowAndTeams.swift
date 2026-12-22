@@ -86,7 +86,7 @@ struct TopicRow: View, Equatable {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if topic.master, look.state != .idle, look.state != .exited { StateGlyph(state: look.state, size: 14) }
-                if topic.muted { MutedMark(topic: topic.id) }
+                ChatMarks(topic: topic, row: true)
                 if !shrunk { busy(look.mark) }
                 Spacer(minLength: 4)
                 if !shrunk {

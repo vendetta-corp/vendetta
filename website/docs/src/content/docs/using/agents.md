@@ -1,7 +1,7 @@
 ---
 title: "Managed agents"
 description: "Agents Vendetta starts run in native panes inside one pinned Agents tab (window 0) per project, on your tmux server."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -248,7 +248,8 @@ vendetta agent keep KEY...             # never auto-delete these; unkeep undoes 
 ```
 
 **P** in the chooser and **Keep** in the apps and `/keep` in messaging do the same. A kept
-conversation shows a bookmark.
+conversation shows a bookmark: in the apps, after its name on its row and in its chat's header,
+where an ephemeral one shows a flame and an agent its `vendetta.toml` declares a file with a gear.
 
 ### Ephemeral chats
 
