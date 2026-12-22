@@ -209,11 +209,8 @@ fn error(result: Result<Value>) -> String {
     format!("{:#}", result.unwrap_err())
 }
 
-/// Every script of each page parses, in one `node` when it is installed.
+/// Every script of each page parses, in one `node`.
 fn scripts_parse(root: &Path, pages: &[(String, String)]) {
-    if Command::new("node").arg("--version").output().is_err() {
-        return;
-    }
     let dir = root.join("scripts");
     std::fs::create_dir_all(&dir).unwrap();
     let mut files = Vec::new();
@@ -234,7 +231,7 @@ fn scripts_parse(root: &Path, pages: &[(String, String)]) {
         .arg("const vm = require('vm'), fs = require('fs'); for (const f of process.argv.slice(1)) { try { new vm.Script(fs.readFileSync(f, 'utf8'), {filename: f}); } catch (e) { console.error(f + ': ' + e.message); process.exitCode = 1; } }")
         .args(&files)
         .output()
-        .unwrap();
+        .expect("this test needs node on PATH");
     assert!(
         out.status.success(),
         "{}",

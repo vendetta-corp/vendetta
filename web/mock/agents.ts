@@ -752,6 +752,13 @@ export function handleAgents(ws: any, frame: J) {
         if (typeof until !== "number" || until <= Date.now()) return fail("Pick a time ahead");
         chat.snoozed_until_ms = until;
         delete chat.settled;
+        // As the server's sweep: awake again at its time.
+        if (until - Date.now() < 2 ** 31)
+          setTimeout(() => {
+            if (chat.snoozed_until_ms !== until || topics[topic] !== chat) return;
+            delete chat.snoozed_until_ms;
+            emit({ type: "topic", topic: topics[topic] });
+          }, until - Date.now()).unref?.();
       } else if (frame.action === "unsnooze") {
         delete chat.snoozed_until_ms;
       } else if (frame.action === "settle") {

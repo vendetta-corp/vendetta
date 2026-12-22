@@ -57,6 +57,8 @@ export interface UiNode {
   search?: string[] | boolean;
   /** It passes only while the filter picks one of these values for each such facet. */
   only?: Record<string, string[]>;
+  /** A row's: the cards put away, which its line counts and shows (`PageLayout.lines`). */
+  put_away?: { snoozed: string[]; settled: string[] };
   required?: boolean;
   [field: string]: unknown;
 }
@@ -191,8 +193,15 @@ export interface Shown {
   trailing?: string[];
 }
 
-/** A page as it draws through a filter at a width, from the kit: what it hides and counts, each layout's children that show, what does not show, what draws nothing, and the first header, lanes, and filter bar. */
+/** The line that shows or hides a page's cards put away: its words, and what a press makes the `away` facet's picks. */
+export interface AwayLine {
+  title: string;
+  pick: string[];
+}
+
+/** A page as it draws through a filter at a width, from the kit: what it hides and counts, each row about cards put away as it reads now, each layout's children that show, what does not show, what draws nothing, and the first header, lanes, and filter bar. */
 export interface PageLayout extends Visible {
+  lines: Readonly<Record<string, AwayLine>>;
   shown: Readonly<Record<string, Shown>>;
   unshown: ReadonlySet<string>;
   blank: ReadonlySet<string>;
@@ -202,7 +211,7 @@ export interface PageLayout extends Visible {
   needsUpdate: boolean;
 }
 
-export const NO_LAYOUT: PageLayout = { hidden: new Set(), counts: {}, trees: {}, shown: {}, unshown: new Set(), blank: new Set(), needsUpdate: false };
+export const NO_LAYOUT: PageLayout = { hidden: new Set(), counts: {}, trees: {}, lines: {}, shown: {}, unshown: new Set(), blank: new Set(), needsUpdate: false };
 
 const LAYOUT_FIELDS = ["on", "show", "back", "subtitle", "required", "children", "footer", "trailing"] as const;
 
@@ -219,6 +228,7 @@ export function filtered(page: UiPage): UiPage {
     if (node.facets !== undefined) kept.facets = node.facets;
     if (node.search !== undefined) kept.search = node.search;
     if (node.only !== undefined) kept.only = node.only;
+    if (node.put_away !== undefined) kept.put_away = node.put_away;
     // A tree's counts read its members' states.
     if (node.team !== undefined) kept.team = node.team;
     if (node.kind === "agent" && node.agent && typeof node.agent === "object") kept.agent = { state: (node.agent as { state?: unknown }).state };
@@ -234,6 +244,7 @@ export function layoutOf(page: UiPage, filter: UiFilter, narrow: boolean): PageL
     hidden: string[];
     counts: Record<string, number>;
     trees: Record<string, TeamTree>;
+    lines: Record<string, AwayLine>;
     shown: Record<string, Shown>;
     unshown: string[];
     blank: string[];
@@ -246,6 +257,7 @@ export function layoutOf(page: UiPage, filter: UiFilter, narrow: boolean): PageL
     hidden: new Set(read.hidden),
     counts: read.counts,
     trees: read.trees,
+    lines: read.lines,
     shown: read.shown,
     unshown: new Set(read.unshown),
     blank: new Set(read.blank),
@@ -256,6 +268,12 @@ export function layoutOf(page: UiPage, filter: UiFilter, narrow: boolean): PageL
   };
 }
 
+/** The page with each row about cards put away as it reads now. */
+export function withLines(page: UiPage, lines: PageLayout["lines"]): UiPage {
+  const rows = Object.entries(lines).filter(([key]) => page.nodes[key]);
+  if (!rows.length) return page;
+  return { ...page, nodes: { ...page.nodes, ...Object.fromEntries(rows.map(([key, { title, pick }]) => [key, { ...page.nodes[key], title, on: { filter: { away: pick } } }])) } };
+}
 
 /** Whether a filter narrows anything. */
 export const narrows = (f: UiFilter) => Object.values(f.facets).some((v) => v.length > 0) || !!f.query.trim();

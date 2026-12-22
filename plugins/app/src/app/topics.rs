@@ -739,7 +739,10 @@ impl State {
             .chain(self.locals.symmetric_difference(&locals))
             .cloned()
             .collect();
-        self.masters = masters;
+        if self.masters != masters {
+            self.masters = masters;
+            self.put_away_changes += 1;
+        }
         self.locals = locals;
         changed.extend(
             self.listed_managers
@@ -899,7 +902,10 @@ impl State {
                 .cloned(),
         );
         self.conversations = conversations;
-        self.conversation_keys = conversation_keys;
+        if self.conversation_keys != conversation_keys {
+            self.conversation_keys = conversation_keys;
+            self.put_away_changes += 1;
+        }
         self.remember_fleet_keys();
         self.remember_workers();
         self.sandboxes = sandboxes;

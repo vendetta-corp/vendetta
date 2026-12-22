@@ -1,5 +1,7 @@
+import AVFoundation
 import Foundation
 import Observation
+import UIKit
 import VendettaKit
 
 /// What voice mode listens with: it hears when the owner starts speaking and
@@ -8,10 +10,13 @@ import VendettaKit
 protocol VoiceInput: AnyObject {
     /// 0 to 1, for the orb.
     var level: Float { get }
-    /// Speech began in this turn.
+    /// Speech began in this turn, or went on after `onEnded` while the turn still records.
     var onHeard: (() -> Void)? { get set }
     /// The owner stopped speaking, or the turn reached its longest.
     var onEnded: (() -> Void)? { get set }
+    /// The microphone went, as when headphones come off, and what the turn recorded with it, unless the turn had
+    /// ended (`finish` still has it): another start opens the next one.
+    var onLost: (() -> Void)? { get set }
     /// The words the phone recognized in this turn so far; empty when it recognizes none.
     var words: String { get }
     /// The phone recognizes words itself in this turn, so `words` is what was said.
@@ -39,6 +44,10 @@ extension VoiceInput {
     var elapsed: TimeInterval { 0 }
     func monitor(_ on: Bool) {}
     var onBargeIn: (() -> Void)? {
+        get { nil }
+        set {}
+    }
+    var onLost: (() -> Void)? {
         get { nil }
         set {}
     }
@@ -72,8 +81,8 @@ struct VoiceOptions {
     var onSpeech: (@MainActor (UInt32) -> Void)?
     /// The phase changed.
     var onPhase: (@MainActor (VoiceMode.Phase) -> Void)?
-    /// A reading ended, read through or stopped.
-    var onRead: (@MainActor (String) -> Void)?
+    /// A reading ended: read through or stopped, or gone while it still waited (false).
+    var onRead: (@MainActor (String, Bool) -> Void)?
 }
 
 /// Hands-free conversation with one agent: listen, send what was said as a
@@ -107,6 +116,8 @@ final class VoiceMode {
     private(set) var phase: Phase = .listening
     /// Whether speech has begun in the current turn.
     private(set) var heard = false
+    /// Something the owner said is still being made out or sent.
+    private(set) var onWay = false
     let input: any VoiceInput
     var level: Float { input.level }
     /// When the last note went, for how long the agent has been at it.
@@ -123,6 +134,7 @@ final class VoiceMode {
     @ObservationIgnored private(set) var read: [String] = []
     /// The note the microphone closed on, until it goes or is handled here.
     @ObservationIgnored private var note: OutgoingAttachment?
+    @ObservationIgnored private var interruptions: [NSObjectProtocol] = []
 
     static let refusedNotice = "That voice note didn't go through."
     /// Settings' Talk over replies; unset, on where the conversation asks for it (command mode).
@@ -155,6 +167,12 @@ final class VoiceMode {
         AudioUse.hold(self, true)
         speaker.holdsSession = true
         speaker.onFinish = { [weak self] in self?.reading { $0.spoke(chat: $1) } }
+        // Something else has the sound: read once it is back.
+        speaker.onRefused = { [weak self] in
+            guard let self, !self.soundIsFree() else { return false }
+            self.reading { $0.interrupted(chat: $1, on: true) }
+            return true
+        }
         input.onHeard = { [weak self] in
             guard let self else { return }
             run(engine.heard())
@@ -167,14 +185,74 @@ final class VoiceMode {
             guard let self else { return }
             run(engine.bargedIn())
         }
+        input.onLost = { [weak self] in
+            guard let self else { return }
+            reading { $0.micLost(chat: $1) }
+        }
+        let center = NotificationCenter.default
+        interruptions = [
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+                guard let interruption = Interruption(note.userInfo ?? [:]) else { return }
+                Task { @MainActor in self?.interrupted(interruption) }
+            },
+            // An interruption may end without a word: back in the app, the owner has the line again, once the sound is free.
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.soundIsFree() else { return }
+                    self.reading { $0.interrupted(chat: $1, on: false) }
+                }
+            },
+        ]
+        // It may speak before any microphone opens: heard with the phone on silent too.
+        _ = soundIsFree()
         reading { $0.start(chat: $1, nowMs: Date().timeIntervalSince1970 * 1000) }
     }
 
+    /// Whether the phone gives this app the sound: during a call it does not.
+    @ObservationIgnored var soundIsFree: @MainActor () -> Bool = { (try? SpeechListener.activateVoiceChat()) != nil }
+
+    /// What the phone says of a call or Siri taking the microphone and the voice, or giving them back.
+    enum Interruption: Equatable {
+        case began
+        /// `resume`: the app may go on by itself.
+        case ended(resume: Bool)
+        /// No interruption but a microphone that went, as headphones that come off.
+        case routeGone
+
+        init?(_ info: [AnyHashable: Any]) {
+            guard let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt else { return nil }
+            if raw == AVAudioSession.InterruptionType.ended.rawValue {
+                let options = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                self = .ended(resume: options & AVAudioSession.InterruptionOptions.shouldResume.rawValue != 0)
+            } else {
+                let reason = info[AVAudioSessionInterruptionReasonKey] as? UInt
+                self = reason == AVAudioSession.InterruptionReason.routeDisconnected.rawValue ? .routeGone : .began
+            }
+        }
+    }
+
+    private func interrupted(_ interruption: Interruption) {
+        switch interruption {
+        case .began: reading { $0.interrupted(chat: $1, on: true) }
+        case .routeGone:
+            reading { $0.micLost(chat: $1) }
+            reading { $0.voiceLost(chat: $1) }
+        // The microphone never opens unseen where the phone does not say it may.
+        case .ended(let resume):
+            guard resume || UIApplication.shared.applicationState == .active else { return }
+            reading { $0.interrupted(chat: $1, on: false) }
+        }
+    }
+
     func end() {
+        interruptions.forEach(NotificationCenter.default.removeObserver)
+        interruptions = []
         input.onHeard = nil
         input.onEnded = nil
         input.onBargeIn = nil
+        input.onLost = nil
         speaker.onFinish = nil
+        speaker.onRefused = nil
         run(engine.end())
         speaker.holdsSession = false
         AudioUse.hold(self, false)
@@ -220,6 +298,7 @@ final class VoiceMode {
         let phase = Phase(view.phase)
         if self.phase != phase { self.phase = phase }
         if heard != view.heard { heard = view.heard }
+        if onWay != view.onWay { onWay = view.onWay }
         let sentAt = view.sentAt.map { Date(timeIntervalSince1970: $0 / 1000) }
         if self.sentAt != sentAt { self.sentAt = sentAt }
         if waiting != Int(view.waiting) { waiting = Int(view.waiting) }
@@ -246,8 +325,7 @@ final class VoiceMode {
             let said = input.words
             let recognized = input.recognizes
             let finished = input.finish()
-            // Muted, what the device heard is only for "unmute": the recording is dropped.
-            note = phase == .muted ? nil : finished
+            note = finished
             reading { $0.finished(chat: $1, note: finished != nil, words: recognized ? said : nil) }
         case .monitor(let on):
             input.monitor(on)
@@ -258,7 +336,7 @@ final class VoiceMode {
         case .heard:
             Haptics.select()
         case .micFailed:
-            model?.toast = .init(text: "Allow the microphone in Settings to talk to agents.", isError: true)
+            model?.toast = .init(text: "The microphone didn't start. A call may have it, or Settings doesn't allow it.", isError: true)
         case .stopSpeaker:
             speaker.stop()
         case .speak(let id, let topic, let text, let server):
@@ -293,8 +371,8 @@ final class VoiceMode {
             }
             note = nil
             reading { $0.posted(chat: $1, clientId: clientId, nowMs: Date().timeIntervalSince1970 * 1000) }
-        case .read(let id):
-            options.onRead?(id)
+        case .read(let id, let heard):
+            options.onRead?(id, heard)
         case .heardWhileMuted(let text):
             options.heardWhileMuted?(text)
         case .listenMuted:
@@ -313,6 +391,9 @@ final class LevelListener: VoiceInput {
     var level: Float { recorder.level }
     @ObservationIgnored var onHeard: (() -> Void)?
     @ObservationIgnored var onEnded: (() -> Void)?
+    @ObservationIgnored var onLost: (() -> Void)?
+    /// The newest start, finish or cancel: a start that opens after another came watches nothing.
+    @ObservationIgnored private var asked = 0
     @ObservationIgnored private var timer: Timer?
     /// The recorder holds the note's limit itself.
     @ObservationIgnored private var turn = LevelTurn(limit: .infinity)
@@ -321,13 +402,15 @@ final class LevelListener: VoiceInput {
     var elapsed: TimeInterval { turn.elapsed(time: Date().timeIntervalSince(listeningSince)) }
 
     func start(limit: TimeInterval) async -> Bool {
-        timer?.invalidate()
-        _ = recorder.finish(cancel: true)
+        cancel()
+        let asked = asked
         turn = LevelTurn(limit: .infinity)
         listeningSince = Date()
         recorder.keepsSession = true
         recorder.limit = limit
-        guard await recorder.start() else { return false }
+        let opened = await recorder.start()
+        guard asked == self.asked else { return true }
+        guard opened else { return false }
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.watch(limit: limit) }
         }
@@ -335,12 +418,14 @@ final class LevelListener: VoiceInput {
     }
 
     func finish() -> OutgoingAttachment? {
+        asked += 1
         timer?.invalidate()
         timer = nil
         return recorder.finish()
     }
 
     func cancel() {
+        asked += 1
         timer?.invalidate()
         timer = nil
         _ = recorder.finish(cancel: true)
@@ -353,18 +438,21 @@ final class LevelListener: VoiceInput {
 
     private func watch(limit: TimeInterval) {
         guard recorder.phase == .recording else { return }
+        // One that stopped with something said in it goes as it is, at its pause.
+        if recorder.stalled, elapsed == 0 {
+            cancel()
+            onLost?()
+            return
+        }
         switch turn.feed(level: recorder.level, time: Date().timeIntervalSince(listeningSince)) {
         case .heard: onHeard?()
-        case .end: end()
+        case .end: onEnded?()
         // A long silence restarts the recording so it never grows large.
-        case .restart: Task { _ = await start(limit: limit) }
+        case .restart:
+            Task {
+                if !(await start(limit: limit)) { onLost?() }
+            }
         case nil: break
         }
-    }
-
-    private func end() {
-        timer?.invalidate()
-        timer = nil
-        onEnded?()
     }
 }

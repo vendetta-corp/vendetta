@@ -335,7 +335,7 @@ struct UiToggleRowView: View {
         Haptics.select()
         switch action.on {
         case .action: Task { await call(item: action.item, choice: nil, value: nil) }
-        case .filter(let picks): scope.setFilter(scope.filter.adding(picks))
+        case .filter(let picks): scope.setFilter(scope.filter.setting(picks))
         default: model.follow(action.on, plugin: scope.plugin)
         }
     }

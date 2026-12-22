@@ -18,8 +18,8 @@ export interface FacetOption {
 export interface Facet {
   id: string;
   label: string;
-  /** `toggle`: one option, a two-way switch between `label` (nothing picked) and the option's label. */
-  style: "chips" | "menu" | "toggle";
+  /** `toggle`: one option, a two-way switch between `label` (nothing picked) and the option's label. `line`: rows of the page pick it, the bar does not show it. */
+  style: "chips" | "menu" | "toggle" | "line";
   options: FacetOption[];
   /** Drawn on a menu's button and beside options with no icon of their own. */
   icon?: { symbol?: string };
@@ -46,7 +46,7 @@ export function facetsOf(value: unknown): Facet[] {
           ] : [],
     );
     const icon = f.icon && typeof f.icon === "object" && text(f.icon.symbol) ? { symbol: text(f.icon.symbol) } : undefined;
-    return [{ id: text(f.id), label: text(f.label) || text(f.id), style: f.style === "chips" ? "chips" : f.style === "toggle" && options.length === 1 ? "toggle" : f.style === "toggle" ? "chips" : "menu", options, ...(icon ? { icon } : {}) }];
+    return [{ id: text(f.id), label: text(f.label) || text(f.id), style: f.style === "chips" || f.style === "line" ? f.style : f.style === "toggle" && options.length === 1 ? "toggle" : f.style === "toggle" ? "chips" : "menu", options, ...(icon ? { icon } : {}) }];
   });
 }
 
@@ -166,9 +166,9 @@ export function FacetControl({ facet, filter, onChange, menu = false }: { facet:
   return facet.style === "chips" && facet.options.length <= MOST_CHIPS && !menu ? <Chips facet={facet} chosen={chosen} onChange={set} /> : <FacetMenu facet={facet} chosen={chosen} onChange={set} />;
 }
 
-const isToggle = (facets: readonly Facet[], id: string) => facets.some((f) => f.id === id && f.style === "toggle");
+const isToggle = (facets: readonly Facet[], id: string) => facets.some((f) => f.id === id && (f.style === "toggle" || f.style === "line"));
 
-/** The filter without its picks, but for the toggles': a view the owner chose, which Clear keeps. */
+/** The filter without its picks, but for the toggles' and lines': a view the owner chose, which Clear keeps. */
 export function cleared(facets: readonly Facet[], filter: UiFilter): UiFilter {
   return { ...NO_UI_FILTER, facets: Object.fromEntries(Object.entries(filter.facets).filter(([id, values]) => values.length && isToggle(facets, id))) };
 }
@@ -233,7 +233,7 @@ export function FilterBar({ facets, filter, onChange, line = false }: { facets: 
   const bar = useRef<HTMLDivElement>(null);
   const tight = useTight(bar, facets.map((f) => f.options.map((o) => o.label).join("\n")).join("\n\n"));
   const asMenu = (f: Facet) => f.style === "menu" || (f.style === "chips" && (tight || f.options.length > MOST_CHIPS));
-  const groups = facets.reduce<Facet[][]>((all, f) => {
+  const groups = facets.filter((f) => f.style !== "line").reduce<Facet[][]>((all, f) => {
     const last = all.at(-1);
     if (last && asMenu(f) && asMenu(last[0])) last.push(f);
     else all.push([f]);

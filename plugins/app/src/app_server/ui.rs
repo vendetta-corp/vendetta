@@ -9,7 +9,10 @@
 // Unit tests run no watcher: their stand-in workers record every call.
 #![cfg_attr(test, allow(dead_code))]
 
-use super::{CALL_TIMEOUT, Shared, chats, client, overview_agent, resubscribe, spawn_reply};
+use super::{
+    CALL_TIMEOUT, Shared, cached_bindings, client, overview_agent, put_away, resubscribe,
+    spawn_reply,
+};
 use crate::app_wire as wire;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -43,7 +46,7 @@ struct Held {
     shown_rev: u64,
     /// Each node as devices were last sent it, by hash of its text.
     shown: std::collections::BTreeMap<Box<str>, u64>,
-    /// The nodes whose shown form follows the chats (`chat_key`, `agent`):
+    /// The nodes whose shown form follows the chats (`chat_key`, `agent`, `awake`):
     /// made again on every pass; any other only when the worker's changes.
     chatty: std::collections::BTreeSet<Box<str>>,
 }
@@ -82,7 +85,9 @@ impl Held {
 
 /// Whether a node's shown form depends on the chats, not on it alone.
 fn follows_chats(node: &Value) -> bool {
-    node.get("chat_key").is_some() || (node["kind"] == "agent" && node["agent"].is_object())
+    node.get("chat_key").is_some()
+        || (node["kind"] == "agent" && node["agent"].is_object())
+        || put_away::counts(node)
 }
 
 fn text_of(node: &Value) -> Box<str> {
@@ -102,6 +107,8 @@ fn hash_of(text: &str) -> u64 {
 pub(crate) struct Ui {
     /// The `ui` frame devices hold.
     frame: Value,
+    /// The contributions it is of, as the worker lists them.
+    listed: Value,
     pages: HashMap<PageId, Held>,
     open: HashMap<u64, HashSet<PageId>>,
     /// Pages a device is opening: kept, though no one has them open yet.
@@ -147,10 +154,17 @@ pub(crate) fn forget(shared: &Shared, connection: u64) {
 
 /// Nodes made the app's in place: their chats' topics, and agents as the
 /// app shows them.
-fn show_nodes<'a>(shared: &Shared, nodes: impl Iterator<Item = &'a mut Value>) {
-    let chats = chats(shared);
+fn show_nodes(shared: &Shared, nodes: &mut [(Box<str>, Value)]) {
+    let saved = cached_bindings(shared);
+    let chats = &saved.chats;
     let hub = shared.hub.lock();
-    for node in nodes {
+    if nodes.iter().any(|(_, node)| put_away::counts(node)) {
+        let away = hub.chats_put_away(chats, crate::app_devices::now_ms());
+        let mut held: Vec<(&str, &mut Value)> =
+            nodes.iter_mut().map(|(key, node)| (&**key, node)).collect();
+        put_away::apply(&mut held, &away);
+    }
+    for (_, node) in nodes {
         // A node naming a conversation's chat (`chat_key`) gets its topic.
         if let Some(key) = node["chat_key"].as_str() {
             let topic = chats
@@ -340,7 +354,7 @@ fn made(shared: &Shared, texts: Vec<(Box<str>, Box<str>)>) -> Vec<(Box<str>, Val
         .into_iter()
         .filter_map(|(key, text)| Some((key, serde_json::from_str(&text).ok()?)))
         .collect();
-    show_nodes(shared, nodes.iter_mut().map(|(_, node)| node));
+    show_nodes(shared, &mut nodes);
     nodes
         .into_iter()
         .map(|(key, node)| {
@@ -595,11 +609,9 @@ pub(crate) fn action(shared: &Arc<Shared>, connection: u64, frame: wire::UiActio
                 };
                 ensure!(visible, "No such chat");
                 context["topic"] = json!(topic);
-                if let Some(key) = chats(shared)
-                    .into_iter()
-                    .find(|(_, thread)| thread == topic)
-                    .map(|(key, _)| key)
-                {
+                let saved = cached_bindings(shared);
+                let bound = saved.chats.iter().find(|(_, thread)| *thread == topic);
+                if let Some((key, _)) = bound {
                     context["conversation_key"] = json!(key);
                 }
             }
@@ -772,14 +784,29 @@ pub(crate) fn keys(shared: &Arc<Shared>, connection: u64, frame: wire::UiKeys) -
 fn contributions(shared: &Shared) -> Result<()> {
     let mut listed = client(shared)?.call_timeout("ui_contributions", json!({}), READ_TIMEOUT)?;
     listed["type"] = json!("ui");
+    shared.ui.lock().unwrap_or_else(|p| p.into_inner()).listed = listed;
+    Ok(())
+}
+
+/// Announces the contributions as the chats have them, when that changed.
+fn announce(shared: &Shared) {
+    let saved = cached_bindings(shared);
     let mut ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
-    if ui.frame != listed {
-        ui.frame = listed.clone();
-        drop(ui);
-        shared.hub.lock().emit(listed);
+    if ui.listed.is_null() {
+        return;
+    }
+    let mut frame = ui.listed.clone();
+    let mut hub = shared.hub.lock();
+    put_away::badges(
+        &mut frame,
+        &hub.chats_put_away(&saved.chats, crate::app_devices::now_ms()),
+    );
+    if ui.frame != frame {
+        ui.frame = frame.clone();
+        hub.emit(frame);
+        drop(hub);
         shared.hub.changed.notify_all();
     }
-    Ok(())
 }
 
 /// Follows the worker's `ui` events: contributions, and the pages devices
@@ -793,6 +820,8 @@ pub(crate) fn watch(shared: Arc<Shared>) -> Result<()> {
             let mut fetch: HashSet<String> = HashSet::new();
             let mut all = true;
             let mut relinked = Instant::now();
+            // The chats put away as the pages last had them.
+            let mut put = 0;
             while !shared.stop.load(Ordering::Acquire) {
                 heartbeat.beat();
                 let Some(fresh) =
@@ -829,8 +858,13 @@ pub(crate) fn watch(shared: Arc<Shared>) -> Result<()> {
                         }
                     }
                 }
-                let relink = relinked.elapsed() >= RELINK;
-                if all || !fetch.is_empty() || relink {
+                let now = shared.hub.lock().put_away_changes();
+                let news = all || !fetch.is_empty() || now != put;
+                if news {
+                    put = now;
+                    announce(&shared);
+                }
+                if news || relinked.elapsed() >= RELINK {
                     refresh(&shared, &fetch, all);
                     fetch.clear();
                     all = false;

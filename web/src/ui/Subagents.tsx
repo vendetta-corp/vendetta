@@ -72,7 +72,7 @@ function SubagentSheet({ subagent, now, onClose }: { subagent: Subagent; now: nu
         {subagent.activity && <RuledRow label="Doing now">{subagent.activity}</RuledRow>}
       </RuledTable>
       {tools.length > 0 && (
-        <ul className="subagent-sheet__tools" aria-label="Tool calls">
+        <ul className="subagent-sheet__tools mono" aria-label="Tool calls">
           {tools.map((call, index) => (
             <li key={index} className={cx(call.done && "is-done")}>
               ⏺ {toolText({ name: call.name, detail: call.detail })}

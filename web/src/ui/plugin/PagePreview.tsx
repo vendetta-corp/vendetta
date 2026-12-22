@@ -8,7 +8,8 @@ import { pageDocument, parseOpened } from "../../kit/pages";
 import type { PreviewNode } from "../../kit/ui";
 import { store, useApp } from "../../model/store";
 import { cx } from "../common";
-import { usePage, useMode } from "../Pages";
+import { useMode, usePage } from "../Pages";
+import { scroller, usePageStays } from "../pageStays";
 
 /** The phone a preview's page is laid out on, the kit's width: a box wider than the
  * phone's shows the top of the screen, so a page's fixed footer stays out of it. */
@@ -76,15 +77,6 @@ function useTurn(wanted: boolean): boolean {
     return whenIdle(() => setTurn(true));
   }, [wanted]);
   return turn;
-}
-
-/** The nearest ancestor that scrolls, else the window (null). */
-function scroller(element: HTMLElement): HTMLElement | null {
-  for (let at = element.parentElement; at; at = at.parentElement) {
-    const overflow = getComputedStyle(at).overflowY;
-    if (overflow === "auto" || overflow === "scroll") return at;
-  }
-  return null;
 }
 
 /** The box's width, for the scale. */
@@ -158,16 +150,23 @@ function Drawn({ blob, aspect, width, fallback }: { blob: string; aspect: number
   );
 }
 
-/** Holds the page still, and what is around it: a page's own `scrollIntoView` or `focus` would scroll and focus the gallery it is drawn in. */
+/**
+ * Holds the page still, and what is around it: what a page brings into view or focuses would scroll the gallery it is
+ * drawn in and take the focus from it. A dialog opens as a picture of itself, a popover without its autofocus.
+ */
 const STILL =
   "<style>html,body{overflow:hidden!important;scrollbar-width:none}*{animation-play-state:paused!important;caret-color:transparent}</style>" +
-  "<script>Element.prototype.scrollIntoView=HTMLElement.prototype.focus=function(){}</script>";
+  "<script>(function(E,D){E.scrollIntoView=E.scrollIntoViewIfNeeded=HTMLElement.prototype.focus=SVGElement.prototype.focus=function(){};" +
+  "D.show=D.showModal=function(){this.setAttribute('open','')}" +
+  "})(Element.prototype,HTMLDialogElement.prototype);" +
+  "addEventListener('beforetoggle',function(e){[e.target].concat([].slice.call(e.target.querySelectorAll('[autofocus]'))).forEach(function(n){n.removeAttribute('autofocus')})},true)</script>";
 
 /** The page in a sandboxed frame that only reads its starting state. */
 function Frame({ html, blob, mode, scale, height, onShown }: { html: string; blob: string; mode: "light" | "dark"; scale: number; height: number; onShown: () => void }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const token = useMemo(() => crypto.randomUUID(), []);
-  const srcDoc = useMemo(() => pageDocument(html.replace(/<\/head>/i, (m) => STILL + m), token), [html, token]);
+  const pageStays = usePageStays(ref);
+  const srcDoc = useMemo(() => pageDocument(html, token, STILL), [html, token]);
   useLayoutEffect(() => {
     let port: MessagePort | undefined;
     const listen = (event: MessageEvent) => {
@@ -181,6 +180,8 @@ function Frame({ html, blob, mode, scale, height, onShown }: { html: string; blo
         if (data.method === "load") {
           const outcome = await store.loadPageState(blob);
           reply(outcome.kind === "done" ? { ok: true, value: outcome.value ?? null } : { ok: false, message: outcome.message });
+        } else if (data.method === "moves" || data.method === "held" || data.method === "swiped" || data.method === "pressed" || data.method === "opens") {
+          pageStays(data.method);
         } else if (data.method === "send" || data.method === "save") {
           reply({ ok: false, message: "This is a preview" });
         }
@@ -191,7 +192,7 @@ function Frame({ html, blob, mode, scale, height, onShown }: { html: string; blo
       window.removeEventListener("message", listen);
       port?.close();
     };
-  }, [token, blob]);
+  }, [token, blob, pageStays]);
   return (
     <iframe
       ref={ref}
@@ -199,6 +200,8 @@ function Frame({ html, blob, mode, scale, height, onShown }: { html: string; blo
       title="Preview"
       tabIndex={-1}
       aria-hidden
+      // Nothing in it takes the focus, whatever its code opens.
+      inert
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
       loading="lazy"

@@ -216,7 +216,7 @@ export function ToolLine({ name, detail, done, title, className }: { name: strin
       </span>
       {/* A call with no summary shows its name alone, not empty brackets. */}
       {!!detail && (
-        <span className="tool-line__detail">
+        <span className="tool-line__detail mono">
           {detail}
           {done && <span className="visually-hidden">, done</span>}
         </span>

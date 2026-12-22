@@ -1,5 +1,5 @@
-// The overview's dashboard where motion matters: cards travelling between lanes, presses while they move, and frame
-// times with many cards. The rest: src/ui/dashboard.test.tsx.
+// The overview's dashboard where motion and layout matter: cards travelling between lanes, presses while they move,
+// frame times with many cards, and a narrow phone's lines. The rest: src/ui/dashboard.test.tsx.
 import { type Page, expect } from "@playwright/test";
 import { MOCK, open, sentFrames, test } from "./helpers";
 
@@ -137,6 +137,22 @@ test.describe("desktop", () => {
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/web-projects-desktop.png` });
   });
 
+});
+
+test("on a narrow phone what is coming gives way to its own line's project alone", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await open(page, "#/overview");
+  const lines = page.getByRole("main").locator(".when-line");
+  await expect(lines.filter({ hasText: "Review the iOS build" })).toBeVisible();
+  const read = await lines.evaluateAll((all) =>
+    all.map((line) => {
+      const title = line.querySelector(".item__title")!;
+      const free = line.querySelector(".item__end")!.getBoundingClientRect().left - title.getBoundingClientRect().right;
+      return { title: title.textContent, cut: title.scrollWidth > title.clientWidth, free: Math.round(free) };
+    }),
+  );
+  expect(read.some((line) => line.cut), "one too long for its line").toBe(true);
+  expect(read.filter((line) => line.cut && line.free > 12)).toEqual([]);
 });
 
 test.describe("many agents", () => {

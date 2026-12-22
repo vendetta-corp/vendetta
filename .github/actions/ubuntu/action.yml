@@ -1,0 +1,47 @@
+name: Tools on Ubuntu
+description: >-
+  What the integration tests and the light checks need on ubuntu-24.04: the system packages, tmux and
+  bubblewrap at the versions the tests expect, the user's systemd manager and session bus, and gitleaks.
+runs:
+  using: composite
+  steps:
+    - name: System packages
+      shell: bash
+      run: |
+        retry=.github/scripts/retry
+        $retry sudo apt-get update -q
+        sudo apt-get install -yq tmux strace bubblewrap clang pkg-config libasound2-dev libpipewire-0.3-dev \
+          imagemagick openssh-server jq xvfb libgl1-mesa-dri dbus-user-session ffmpeg \
+          qemu-system-x86 qemu-utils xorriso libvirt-daemon libvirt-clients passt uidmap \
+          pipewire pipewire-bin wireplumber
+        # ImageMagick 7's command, as the tests call it; Ubuntu 24.04 has 6, whose convert takes the same words.
+        sudo ln -sf /usr/bin/convert /usr/local/bin/magick
+        # tmux 3.8a, as the owner's host runs; Ubuntu 24.04 has 3.4.
+        # Into /usr: in a stand-in sandbox /usr/local/bin is the image's.
+        sudo apt-get install -yq libevent-dev libncurses-dev bison
+        $retry curl -fsSL -o /tmp/tmux.tar.gz https://github.com/tmux/tmux/releases/download/3.8a/tmux-3.8a.tar.gz
+        echo 'fabf29af2d69e2760f3d07aed912f281907290a25ec4459e31e4b8cff154d0c9  /tmp/tmux.tar.gz' | sha256sum -c
+        tar xzf /tmp/tmux.tar.gz -C /tmp
+        (cd /tmp/tmux-3.8a && ./configure -q --prefix=/usr >/dev/null && make -s -j4 >/dev/null 2>&1)
+        sudo make -s -C /tmp/tmux-3.8a install >/dev/null
+        hash -r; tmux -V
+        # bwrap 0.11 for --overlay-src (the stand-in provisioner's layers); Ubuntu 24.04 has 0.9.
+        sudo apt-get install -yq meson libcap-dev
+        $retry git clone -q --depth 1 -b v0.11.0 https://github.com/containers/bubblewrap /tmp/bubblewrap
+        meson setup /tmp/bubblewrap/build /tmp/bubblewrap --prefix=/usr/local -Dman=disabled -Dtests=false >/dev/null
+        ninja -C /tmp/bubblewrap/build >/dev/null && sudo ninja -C /tmp/bubblewrap/build install >/dev/null
+        /usr/local/bin/bwrap --version
+        # bwrap's user namespaces, which Ubuntu's AppArmor keeps from unprivileged programs.
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        # The user's systemd manager and session bus: micro VMs and agents by scope start units.
+        sudo loginctl enable-linger "$USER"
+        for i in $(seq 30); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+        echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+        echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+    - name: gitleaks
+      shell: bash
+      run: |
+        .github/scripts/retry curl -fsSL -o /tmp/gitleaks.tgz \
+          https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+        echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tgz' | sha256sum -c
+        tar xzf /tmp/gitleaks.tgz -C "$HOME/.cargo/bin" gitleaks

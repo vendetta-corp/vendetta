@@ -199,6 +199,7 @@ struct ProjectView: View {
         ) {
             standing = model.standing(Set((whole?.rows ?? []).flatMap { [$0.topic.id] + $0.members.map(\.id) }))
         }
+        .minuteTimes()
         .refreshable { await model.refreshHistory() }
         .task { await model.refreshHistory() }
         .animation(.quietMotion, value: topics.map(\.id))

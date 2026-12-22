@@ -167,6 +167,39 @@ final class ListingTests: XCTestCase {
         XCTAssertEqual(Listing(state).tree().sections.first?.rows.first?.id, "e")
     }
 
+    /// A manager's folded routine updates leave when it was last active as it was, for the list,
+    /// its row and whatever else says it.
+    func testRoutineTeamUpdatesLeaveWhenAManagerWasLastActive() {
+        let update: JSON = ["origin": ["kind": "worker", "name": "Team update"]]
+        func message(_ id: String, _ from: String, _ ts: Double, _ text: String, _ extra: JSON = [:]) -> JSON {
+            guard case .object(var object) = extra else { return .null }
+            object.merge([
+                "id": .string(id), "topic": "a", "from": .string(from), "ts": .number(ts), "kind": "text", "text": .string(text),
+                "format": from == "owner" ? "plain" : "markdown",
+            ]) { $1 }
+            return .object(object)
+        }
+        var state = engineState(topics: [topic("a", "Lead", "idle", group: "g1", manager: true)], groups: [["id": "g1", "name": "vendetta"]])
+        func says(_ ms: Int64, _ note: String) {
+            XCTAssertEqual(state.activity(state.topics["a"]!), ms, note)
+            XCTAssertEqual(ChatSummary(state, topic: "a").active, ms, note)
+            XCTAssertEqual(Listing(state).lastActive(state.topics["a"]!), ms, note)
+        }
+        var seq = 100.0
+        func arrive(_ message: JSON) {
+            seq += 1
+            _ = state.apply(["type": "message", "seq": .number(seq), "message": message])
+        }
+        arrive(message("1", "agent", 1000, "The changelog is drafted."))
+        says(1000, "its own words")
+        arrive(message("2", "owner", 5000, "Vendetta team update", update))
+        arrive(message("3", "agent", 6000, "Nothing to relay.", ["quiet": true, "routine": true]))
+        XCTAssertEqual(state.messages["a"]?.count, 3)
+        says(1000, "a folded update")
+        arrive(message("4", "agent", 9000, "The draft needs you."))
+        says(9000, "a flagged reply")
+    }
+
     func testAChatsSummaryIsWhatItsRowAndBarsShow() {
         var state = state()
         var summary = ChatSummary(state, topic: "c")

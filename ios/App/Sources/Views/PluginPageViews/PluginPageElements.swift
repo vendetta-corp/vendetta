@@ -338,6 +338,7 @@ struct UiRow: View {
     @Environment(\.uiTile) private var tile
     @Environment(\.uiCard) private var card
     @Environment(\.uiNarrowCards) private var narrowCards
+    @Environment(\.uiBesideLanes) private var besideLanes
     var key: String
     var node: JSON
     var scope: UiScope
@@ -508,7 +509,8 @@ struct UiRow: View {
                         HStack(alignment: .firstTextBaseline, spacing: 7) {
                             // A project's own row has its colour.
                             if title == node["project"]["name"].string { ProjectSquare(project: title).alignmentGuide(.firstTextBaseline) { $0[.bottom] } }
-                            Text(title).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
+                            Text(title).font(besideLanes ? Quiet.Fonts.meta : Quiet.Fonts.rowTitle)
+                                .foregroundStyle(besideLanes ? Quiet.ink2 : Quiet.ink)
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
                             if timed, let time = spans.last {
@@ -593,7 +595,7 @@ struct UiRow: View {
         switch on {
         case .action: Task { await model.uiAction(scope.plugin, node: key, page: scope.pageID) }
         // A row that picks facets, as a source's row picks its source.
-        case .filter(let picks): scope.setFilter(scope.filter.adding(picks))
+        case .filter(let picks): scope.setFilter(scope.filter.setting(picks))
         default: model.follow(on, plugin: scope.plugin)
         }
     }
@@ -607,7 +609,7 @@ struct UiRow: View {
         }
         switch action.on {
         case .action: Task { await model.uiAction(scope.plugin, node: key, page: scope.pageID, item: action.item) }
-        case .filter(let picks): scope.setFilter(scope.filter.adding(picks))
+        case .filter(let picks): scope.setFilter(scope.filter.setting(picks))
         default: model.follow(action.on, plugin: scope.plugin)
         }
     }
@@ -746,7 +748,7 @@ struct UiAgent: View {
             return
         }
         switch action.on {
-        case .filter(let picks): scope.setFilter(scope.filter.adding(picks))
+        case .filter(let picks): scope.setFilter(scope.filter.setting(picks))
         case .action: Task { await model.uiAction(scope.plugin, node: key, page: scope.pageID, item: action.item) }
         default: model.follow(action.on, plugin: scope.plugin)
         }

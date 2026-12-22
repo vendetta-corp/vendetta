@@ -71,6 +71,21 @@ test.describe("secret request cards", () => {
     await expect(page.locator(".toast")).toHaveText(loose("Allowed: Project, 8 h"));
   });
 
+  test("on a phone each part of its heading stays on one line", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await open(page, "#/topic/t4");
+    await card("read");
+    const head = live(page).locator(".ask-head");
+    for (const width of [360, 440]) {
+      await page.setViewportSize({ width, height: 800 });
+      const [words, end] = [(await head.locator(".ask-head__words").boundingBox())!, (await head.locator(".ask-head__end").boundingBox())!];
+      expect([words.height, end.height].every((height) => height < 24), `${width}: ${words.height}, ${end.height}`).toBe(true);
+      // Beneath the words where both don't fit, else at the line's end.
+      if (width === 360) expect(end.y).toBeGreaterThanOrEqual(words.y + words.height);
+      else expect(Math.abs(end.y - words.y)).toBeLessThan(4);
+    }
+  });
+
   test("Deny answers it so; the folded line opens to what was asked, with no buttons", async ({ page }) => {
     const sent = presses(page);
     await open(page, "#/topic/t4");

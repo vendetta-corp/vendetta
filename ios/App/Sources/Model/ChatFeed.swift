@@ -45,7 +45,25 @@ final class ChatFeed {
         let next = ListSections.rowRight(sinceMs: from.0, nowMs: Int64(Date().timeIntervalSince1970 * 1000), git: from.1)
         if right != next { right = next }
     }
-    @ObservationIgnored private var linesFrom: (Message?, AgentState, CurrentTool?)?
+    /// What `lines` are worked out from.
+    private struct LinesFrom: Equatable {
+        var latest: Message?
+        var active: Int64?
+        var state: AgentState
+        var tool: CurrentTool?
+
+        init(_ summary: ChatSummary) {
+            latest = summary.latest
+            active = summary.active
+            state = summary.topic?.state ?? .unknown
+            tool = summary.topic?.currentTool
+        }
+
+        func lines(_ chat: ChatState, _ id: String?) -> RowLines {
+            RowLines(active: active, state: state, tool: tool, preview: chat.rowPreview(id, state: state))
+        }
+    }
+    @ObservationIgnored private var linesFrom: LinesFrom?
     /// Where its agent runs and on what, in words, as its row, its title and its info sheet say it.
     private(set) var place: [PlacePart] = []
     /// What its row says beneath the title: what waits on the owner, its team, its subagents.
@@ -98,7 +116,7 @@ final class ChatFeed {
     }
 
     /// The running turn's newest call, as `Topic.currentTool`.
-    @ObservationIgnored var tool: CurrentTool? { linesFrom?.2 }
+    @ObservationIgnored var tool: CurrentTool? { linesFrom?.tool }
     private(set) var queue: MessageQueue?
     private(set) var dropped: [MessageQueue.Item]?
     /// The agent's Progress, while it has one, as the strip shows it.
@@ -180,10 +198,9 @@ final class ChatFeed {
         homeUnread = summary.unread
         homeMarkable = marks
         look = RowLook(state: summary.topic?.state ?? .unknown)
-        linesFrom = (summary.latest, topic?.state ?? .unknown, summary.topic?.currentTool)
-        lines = RowLines(
-            latest: summary.latest, state: topic?.state ?? .unknown, tool: summary.topic?.currentTool,
-            preview: state.rowPreview(id, state: topic?.state ?? .unknown))
+        let from = LinesFrom(summary)
+        linesFrom = from
+        lines = from.lines(state, id)
         refreshRight()
         queue = summary.queue
         dropped = summary.dropped
@@ -215,10 +232,10 @@ final class ChatFeed {
         if tools != calls { tools = calls }
         if subagents != working { subagents = working }
         if latest != summary.latest { latest = summary.latest }
-        let from = (summary.latest, chat?.state ?? .unknown, summary.topic?.currentTool)
-        if linesFrom?.0 != from.0 || linesFrom?.1 != from.1 || linesFrom?.2 != from.2 {
+        let from = LinesFrom(summary)
+        if linesFrom != from {
             linesFrom = from
-            let next = RowLines(latest: from.0, state: from.1, tool: from.2, preview: state.rowPreview(id, state: from.1))
+            let next = from.lines(state, id)
             if lines != next { lines = next }
         }
         refreshRight()

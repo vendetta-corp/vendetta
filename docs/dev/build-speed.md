@@ -5,8 +5,7 @@ Where Rust build time goes and the rules that keep it down. The gate's own costs
 ## Where time goes
 
 - An edit in `protocol` or `app-wire` rebuilds ~58 dependent crates (13-23 s per profile, against
-  ~2-6 s for a layer or plugin). A change runs several profiles (itest, dev tests, clippy), so
-  keep churn in those crates low.
+  ~2-6 s for a layer or plugin), in each of several profiles: keep churn in those crates low.
 - The cold critical path is `app-wire` → `protocol` → `harness` → `base` → `agents` → `people` →
   `projects` → `coordinator` → `vendetta`. `protocol`'s cost is its front end: serde and
   JsonSchema derives.
@@ -38,9 +37,8 @@ Where Rust build time goes and the rules that keep it down. The gate's own costs
 
 ## Not worth it
 
-Measured and dropped: linker changes (LLD links each binary in under 0.5 s), `split-debuginfo`,
-`opt-level = 1` for itest (slower than 2), deduplicating dependencies (sccache holds them),
-features per plugin, one test binary, and nightly-only flags (no nightly toolchain).
+Linker changes, `split-debuginfo`, `opt-level = 1` for itest, deduplicating dependencies, features per
+plugin, one test binary, nightly-only flags.
 
 ## Scripts
 

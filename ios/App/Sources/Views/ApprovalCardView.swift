@@ -323,7 +323,7 @@ struct ApprovalCode: View {
                 ForEach(Array(Self.split(text).enumerated()), id: \.offset) { ApprovalCodeRow(number: $0 + 1, digits: digits, line: $1) }
             }
         } else {
-            Text(text)
+            ApprovalLine(line: text)
         }
     }
 
@@ -364,8 +364,19 @@ private struct ApprovalCodeRow: View {
                 // The largest letters leave their room to the words.
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .padding(.trailing, min(gap, 16))
-            Text(line.isEmpty ? " " : line).fixedSize(horizontal: false, vertical: true)
+            ApprovalLine(line: line)
         }
+    }
+}
+
+/// A line of a command or an edit, its words as they are.
+private struct ApprovalLine: View {
+    let line: String
+
+    var body: some View {
+        let blank = line.prefix { $0 == " " || $0 == "\t" }, rest = line.dropFirst(blank.count)
+        // An empty line is as tall as another.
+        IndentedCode(indent: Code.split(String(blank)).indent, rest: rest.isEmpty ? " " : String(rest), blanks: Quiet.Fonts.code)
     }
 }
 
@@ -437,7 +448,7 @@ private struct ApprovalArgumentRow: View {
             ForEach(Array(argument.value.enumerated()), id: \.offset) { _, line in
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
                     Text(verbatim: "  ").accessibilityHidden(true)
-                    Text(line.isEmpty ? " " : line).fixedSize(horizontal: false, vertical: true)
+                    ApprovalLine(line: line)
                 }
             }
         }
@@ -459,9 +470,8 @@ struct ApprovalDiff: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(line.sign == " " ? " " : line.sign)
                         .foregroundStyle(line.sign == "+" ? Quiet.add : line.sign == "-" ? Quiet.remove : Quiet.faint)
-                    Text(line.text.isEmpty ? " " : line.text)
+                    ApprovalLine(line: line.text)
                         .foregroundStyle(line.sign == " " ? Quiet.muted : Quiet.ink)
-                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .font(.system(.footnote, design: .monospaced))

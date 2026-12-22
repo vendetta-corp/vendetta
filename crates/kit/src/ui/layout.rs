@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use super::figures::{self, Meter, Sparkline, Table};
 use super::read::{self, Ask, NodeAction, On, PickOption, Segment, ToggleRow};
-use super::{Filter, KitPagePreview, Page, TeamTree, page_preview, visible};
+use super::{AwayLine, Filter, KitPagePreview, Page, TeamTree, page_preview, visible};
 
 /// Every kind the apps draw; any other is skipped with its subtree.
 pub const KINDS: &[&str] = &[
@@ -76,6 +76,8 @@ pub struct Layout {
     pub hidden: Vec<String>,
     pub counts: BTreeMap<String, u32>,
     pub trees: BTreeMap<String, TeamTree>,
+    /// Each row about cards put away, as it reads now.
+    pub lines: BTreeMap<String, AwayLine>,
     /// Each layout's children that exist, draw here, show at this width, and
     /// pass the filter; with `own_back` (an app whose navigation has its own
     /// way back), a `back` button never shows.
@@ -233,6 +235,7 @@ pub fn layout(page: &Page, filter: &Filter, wide: bool, own_back: bool) -> Layou
         hidden: seen.hidden,
         counts: seen.counts,
         trees: seen.trees,
+        lines: seen.lines,
         shown,
         unshown,
         blank,

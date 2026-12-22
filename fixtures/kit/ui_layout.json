@@ -203,7 +203,8 @@
    ],
    "header": "head",
    "lanes": "lanes",
-   "needs_update": true
+   "needs_update": true,
+   "lines": {}
   }
  },
  {
@@ -411,7 +412,8 @@
    ],
    "header": "head",
    "lanes": "lanes",
-   "needs_update": true
+   "needs_update": true,
+   "lines": {}
   }
  },
  {
@@ -538,6 +540,309 @@
    },
    "unshown": [
     "docs"
+   ],
+   "blank": [],
+   "needs_update": false,
+   "lines": {}
+  }
+ },
+ {
+  "why": "cards put away wait behind a row that counts them",
+  "wide": true,
+  "own_back": false,
+  "filter": {
+   "facets": {},
+   "query": ""
+  },
+  "page": {
+   "rev": 1,
+   "title": "T",
+   "root": "top",
+   "nodes": {
+    "top": {
+     "kind": "stack",
+     "children": [
+      "lane",
+      "away"
+     ]
+    },
+    "lane": {
+     "kind": "lane",
+     "children": [
+      "a",
+      "b"
+     ],
+     "count": "visible"
+    },
+    "a": {
+     "kind": "agent",
+     "agent": {
+      "state": "idle"
+     },
+     "only": {
+      "away": [
+       "show"
+      ]
+     },
+     "facets": {
+      "project": [
+       "web"
+      ],
+      "away": [
+       "show"
+      ]
+     }
+    },
+    "b": {
+     "kind": "agent",
+     "agent": {
+      "state": "idle"
+     },
+     "only": {
+      "away": [
+       "show"
+      ]
+     },
+     "facets": {
+      "project": [
+       "api"
+      ],
+      "away": [
+       "show"
+      ]
+     }
+    },
+    "away": {
+     "kind": "list",
+     "children": [
+      "line",
+      "none"
+     ]
+    },
+    "line": {
+     "kind": "row",
+     "put_away": {
+      "snoozed": [
+       "a"
+      ],
+      "settled": [
+       "b"
+      ]
+     },
+     "on": {
+      "filter": {
+       "away": [
+        "show"
+       ]
+      }
+     }
+    },
+    "none": {
+     "kind": "row",
+     "put_away": {
+      "snoozed": [],
+      "settled": []
+     },
+     "on": {
+      "filter": {
+       "away": [
+        "show"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "out": {
+   "hidden": [
+    "a",
+    "b",
+    "none"
+   ],
+   "counts": {
+    "lane": 0
+   },
+   "trees": {},
+   "lines": {
+    "line": {
+     "title": "Show 1 snoozed and 1 settled chats",
+     "pick": [
+      "show"
+     ]
+    }
+   },
+   "shown": {
+    "away": {
+     "children": [
+      "line"
+     ]
+    },
+    "top": {
+     "children": [
+      "lane",
+      "away"
+     ]
+    }
+   },
+   "unshown": [
+    "a",
+    "b",
+    "none"
+   ],
+   "blank": [],
+   "needs_update": false
+  }
+ },
+ {
+  "why": "shown, it counts those the filter leaves",
+  "wide": true,
+  "own_back": false,
+  "filter": {
+   "facets": {
+    "away": [
+     "show"
+    ],
+    "project": [
+     "web"
+    ]
+   },
+   "query": ""
+  },
+  "page": {
+   "rev": 1,
+   "title": "T",
+   "root": "top",
+   "nodes": {
+    "top": {
+     "kind": "stack",
+     "children": [
+      "lane",
+      "away"
+     ]
+    },
+    "lane": {
+     "kind": "lane",
+     "children": [
+      "a",
+      "b"
+     ],
+     "count": "visible"
+    },
+    "a": {
+     "kind": "agent",
+     "agent": {
+      "state": "idle"
+     },
+     "only": {
+      "away": [
+       "show"
+      ]
+     },
+     "facets": {
+      "project": [
+       "web"
+      ],
+      "away": [
+       "show"
+      ]
+     }
+    },
+    "b": {
+     "kind": "agent",
+     "agent": {
+      "state": "idle"
+     },
+     "only": {
+      "away": [
+       "show"
+      ]
+     },
+     "facets": {
+      "project": [
+       "api"
+      ],
+      "away": [
+       "show"
+      ]
+     }
+    },
+    "away": {
+     "kind": "list",
+     "children": [
+      "line",
+      "none"
+     ]
+    },
+    "line": {
+     "kind": "row",
+     "put_away": {
+      "snoozed": [
+       "a"
+      ],
+      "settled": [
+       "b"
+      ]
+     },
+     "on": {
+      "filter": {
+       "away": [
+        "show"
+       ]
+      }
+     }
+    },
+    "none": {
+     "kind": "row",
+     "put_away": {
+      "snoozed": [],
+      "settled": []
+     },
+     "on": {
+      "filter": {
+       "away": [
+        "show"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "out": {
+   "hidden": [
+    "b",
+    "none"
+   ],
+   "counts": {
+    "lane": 1
+   },
+   "trees": {},
+   "lines": {
+    "line": {
+     "title": "Hide 1 snoozed chat",
+     "pick": []
+    }
+   },
+   "shown": {
+    "away": {
+     "children": [
+      "line"
+     ]
+    },
+    "lane": {
+     "children": [
+      "a"
+     ]
+    },
+    "top": {
+     "children": [
+      "lane",
+      "away"
+     ]
+    }
+   },
+   "unshown": [
+    "b",
+    "none"
    ],
    "blank": [],
    "needs_update": false

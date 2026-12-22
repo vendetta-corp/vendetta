@@ -1,0 +1,12 @@
+#!/bin/bash
+# gate BASE GROUP: one group of the gate's checks for the change since BASE (ci.yml). What a check
+# skipped here goes on the run's page too, for whoever merges the change.
+set -uo pipefail
+log=$RUNNER_TEMP/gate.log
+python3 tests/run.py --changed "$1" --hosted --group "$2" --run 2>&1 | tee "$log"
+code=$?
+left=$(grep -E '^(Skipped, |skipped \(|flaky )' "$log")
+if [ -n "$left" ]; then
+  printf '%s: not checked here, or flaky:\n```\n%s\n```\n' "$2" "$left" >> "$GITHUB_STEP_SUMMARY"
+fi
+exit $code

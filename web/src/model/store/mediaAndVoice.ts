@@ -316,7 +316,7 @@ export class MediaAndVoiceSlice {
       intercept: (text, turn) => line.intercept(text, turn),
       onSpeech: (turn) => line.speechBegan(turn),
       onPhase: (phase) => line.onPhase(phase),
-      onRead: (id) => line.onRead(id),
+      onRead: (id, heard) => line.onRead(id, heard),
     });
     line.start();
     this.sendPresence();

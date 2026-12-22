@@ -32,6 +32,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     /// not resume in the gaps.
     var holdsSession = false
     @ObservationIgnored var onFinish: (() -> Void)?
+    /// The phone played nothing: whether something else, as a call, has the sound, and the reading comes again.
+    /// Where nothing has, the phone's voice reads it. Without this the reading waits, paused.
+    @ObservationIgnored var onRefused: (() -> Bool)?
     /// Asks the server to read text aloud, handing over each piece's audio as
     /// it arrives with the whole reading's estimated length; true once every
     /// piece arrived. Nil without a voice service.
@@ -135,7 +138,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
             for (index, player) in players.enumerated() where index != Int(piece) { player.pause() }
             let player = players[Int(piece)]
             player.currentTime = offset
-            if !paused { player.play() }
+            if !paused, !player.play() { refused() }
         case .wait:
             // At the end of what came, for the next piece.
             players.forEach { $0.pause() }
@@ -152,6 +155,24 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         tick()
     }
 
+    func refused() {
+        guard let onRefused else {
+            paused = true
+            return
+        }
+        let attempt = generation
+        Task {
+            guard attempt == generation, !onRefused(), attempt == generation, let reading = current else { return }
+            // What came of the server's reading, and what still comes of it, goes.
+            stop(notify: false)
+            generation += 1
+            current = reading
+            SoundFocus.claim(self) { [weak self] in self?.stop() }
+            activate()
+            speakOnDevice(reading.text)
+        }
+    }
+
     private func activate() {
         AudioUse.hold(self, true)
         let audio = AVAudioSession.sharedInstance()
@@ -159,6 +180,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
             // Not mixed with others: music and podcasts pause while the agent speaks.
             try? audio.setCategory(.playback, mode: .spokenAudio)
         }
+        SessionTurns.take()
         try? audio.setActive(true)
     }
 

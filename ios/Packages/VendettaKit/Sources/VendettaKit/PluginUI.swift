@@ -154,13 +154,9 @@ public struct UiFilter: Codable, Equatable, Hashable, Sendable {
         return next
     }
 
-    /// Picks these values too, as a `filter` click does.
-    public func adding(_ picks: [String: [String]]) -> UiFilter {
-        var next = self
-        for (facet, values) in picks {
-            next.facets[facet] = next.picked(facet) + values.filter { !next.picked(facet).contains($0) }
-        }
-        return next
+    /// Each of these facets set to exactly its values, as a `filter` press does.
+    public func setting(_ picks: [String: [String]]) -> UiFilter {
+        picks.reduce(self) { $0.setting($1.key, $1.value) }
     }
 
     /// What a device keeps: the picks, not the search.
@@ -193,9 +189,18 @@ public struct UiLayout: Equatable, Sendable {
         }
     }
 
+    /// The line that shows or hides a page's cards put away: its words, and
+    /// what a press makes the `away` facet's picks.
+    public struct AwayLine: Equatable, Sendable {
+        public var title: String
+        public var pick: [String]
+    }
+
     public var hidden: Set<String> = []
     public var counts: [String: Int] = [:]
     public var trees: [String: Tree] = [:]
+    /// Each row about cards put away, as it reads now.
+    public var lines: [String: AwayLine] = [:]
     /// Nodes that do not show here: unknown, out of this width, filtered
     /// out, or a `back` button (the navigation's own back is that).
     public var unshown: Set<String> = []
@@ -215,6 +220,9 @@ public struct UiLayout: Equatable, Sendable {
         for (key, value) in read["counts"].object ?? [:] { counts[key] = value.int ?? 0 }
         for (key, tree) in read["trees"].object ?? [:] {
             trees[key] = Tree(members: tree["members"].int ?? 0, working: tree["working"].int ?? 0, shown: tree["shown"] == true)
+        }
+        for (key, line) in read["lines"].object ?? [:] {
+            lines[key] = AwayLine(title: line["title"].string ?? "", pick: (line["pick"].array ?? []).compactMap(\.string))
         }
         header = read["header"].string
         lanes = read["lanes"].string
@@ -318,7 +326,7 @@ public struct UiPage: Equatable, Sendable {
         var kept: [String: JSON] = [:]
         for (key, node) in nodes {
             var fields: [String: JSON] = [:]
-            for field in ["kind", "on", "show", "back", "subtitle", "required", "children", "footer", "trailing", "facets", "only", "search", "count"]
+            for field in ["kind", "on", "show", "back", "subtitle", "required", "children", "footer", "trailing", "facets", "only", "put_away", "search", "count"]
             where !node[field].isNull {
                 fields[field] = node[field]
             }
@@ -341,6 +349,19 @@ public struct UiPage: Equatable, Sendable {
             UiLayout(kit: (try? JSON.parse(uiLayout(page: page, filter: filterJSON, wide: wide, ownBack: true))) ?? .null)
         }
         return UiLayouts(wide: at(true), narrow: at(false))
+    }
+
+    /// A node as `layout` has it read now: the line about cards put away in the kit's words.
+    public func node(_ key: String, in layout: UiLayout) -> JSON {
+        guard let line = layout.lines[key], case .object(var node) = nodes[key] else { return nodes[key] ?? .null }
+        node["title"] = .string(line.title)
+        return .object(node)
+    }
+
+    public func read(_ key: String, in layout: UiLayout) -> UiRead {
+        var read = read(key)
+        if let line = layout.lines[key] { read.on = .filter(["away": line.pick]) }
+        return read
     }
 
     /// The keys a layout names in `field` that exist, in order.

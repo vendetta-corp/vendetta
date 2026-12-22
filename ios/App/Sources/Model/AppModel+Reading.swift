@@ -143,9 +143,9 @@ extension AppModel {
     /// Whether Mark as read for these would mark anything.
     func hasUnread(chats: [String] = [], projects: [String] = []) -> Bool {
         // A chat with no team covers itself: no need to ask the kit.
-        // Read from the chats' feeds and the listing, not the state: a row asking this
+        // Read from the chats' feeds, not the state: a row asking this
         // redraws for its own chat's messages, not for every chat's.
-        if projects.isEmpty && chats.allSatisfy({ listing.topics[$0]?.manager != true }) {
+        if projects.isEmpty && chats.allSatisfy({ feed($0).topic?.manager != true }) {
             return chats.contains { feed($0).homeMarkable }
         }
         let key = chats.joined(separator: "\u{1}") + "\u{2}" + projects.joined(separator: "\u{1}")
@@ -162,11 +162,8 @@ extension AppModel {
         markRead(covering: state.readCovers(chats: chats, projects: projects))
     }
 
-    /// How many chats have anything unread: what Mark all as read would mark.
-    /// Chats with anything to mark read, as the home list shows them: from the chats'
+    /// Whether any chat has anything to mark read, as the home list shows them: from the chats'
     /// feeds, not the state, so the home screen redraws only as one of them changes.
-    var unreadChats: Int { listing.topics.keys.reduce(0) { $0 + (feed($1).homeMarkable ? 1 : 0) } }
-    var homeUnreadChats: Int { homeListing.topics.keys.reduce(0) { $0 + (feed($1).homeMarkable ? 1 : 0) } }
     var hasHomeUnreadChats: Bool { homeListing.topics.keys.contains { feed($0).homeMarkable } }
 
     /// Mark all as read: every chat with anything unread, teams and shared
@@ -342,7 +339,7 @@ extension AppModel {
     func ensureLiveStatus() {
         guard foreground, liveSupported, !VendettaApp.testing else { return }
         liveActivities.ensureStatus(
-            LiveActivities.status(Array(chat.topics.values)) { feed($0.id).lines.sinceMs ?? $0.createdMs })
+            LiveActivities.status(Array(chat.topics.values)) { chat.activity($0) })
     }
 
     func open(topic: String?) {
