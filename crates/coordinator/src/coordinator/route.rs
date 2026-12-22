@@ -486,6 +486,38 @@ mod tests {
     }
 
     #[test]
+    fn a_final_reference_comes_out_marked_whatever_its_fields() {
+        let reference = json!({"provider": "claude", "session_id": "s", "conversation": "c",
+            "path": "/x", "record_id": "r", "digest": "0".repeat(64), "offset": 1});
+        let mut value = json!({"messages": [
+            {"final_reference": reference},
+            {"final_reference": {"path": "/x"}},
+            {"final_reference": "/x"},
+            {"final_reference": null},
+        ], "kept": reference});
+        WRAPPING.wrap("00112233aabbccdd", &mut value);
+        assert_eq!(
+            value["messages"][0]["final_reference"]["worker"],
+            "00112233aabbccdd"
+        );
+        assert_eq!(
+            value["messages"][1]["final_reference"]["worker"],
+            "00112233aabbccdd"
+        );
+        // What is no reference names nothing here.
+        assert_eq!(value["messages"][2]["final_reference"], Value::Null);
+        assert_eq!(value["messages"][3]["final_reference"], Value::Null);
+        assert_eq!(value["kept"]["worker"], "00112233aabbccdd");
+        // Read, it goes to them as they wrote it, never to a file here.
+        let args = json!({"reference": value["messages"][0]["final_reference"]});
+        let (to, args) = WRAPPING.final_reference(&args).unwrap();
+        assert_eq!(
+            (to.as_str(), &args["reference"]),
+            ("00112233aabbccdd", &reference)
+        );
+    }
+
+    #[test]
     fn fleet_call_enforces_owner_only_policy() {
         let router = Router::default();
         let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session");

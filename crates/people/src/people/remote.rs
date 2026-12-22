@@ -97,6 +97,10 @@ impl Wrapping {
                     }
                 }
                 for (field, item) in map.iter_mut() {
+                    if field == "final_reference" {
+                        *item = self.reference(name, item.take());
+                        continue;
+                    }
                     match item {
                         Value::String(key) if KEY_FIELDS.contains(&field.as_str()) => {
                             *item = (self.key)(name, key).map_or(Value::Null, Value::String);
@@ -121,16 +125,26 @@ impl Wrapping {
                         other => self.wrap(name, other),
                     }
                 }
-                if map.contains_key("record_id")
-                    && map.contains_key("digest")
-                    && map.contains_key("inode")
-                {
+                // One found anywhere else, by the two fields that make it one.
+                if map.contains_key("record_id") && map.contains_key("digest") {
                     map.insert(self.marker.into(), json!(name));
                 }
             }
             Value::Array(items) => items.iter_mut().for_each(|item| self.wrap(name, item)),
             _ => {}
         }
+    }
+
+    /// What the remote gave as a final's reference, marked as its own whatever
+    /// fields it has: unmarked, it would name a file here. What is no
+    /// reference at all is none.
+    fn reference(&self, name: &str, mut reference: Value) -> Value {
+        self.wrap(name, &mut reference);
+        match &mut reference {
+            Value::Object(map) => map.insert(self.marker.into(), json!(name)),
+            _ => return Value::Null,
+        };
+        reference
     }
 
     /// For a `read_final` whose reference this kind marked: the remote's name
