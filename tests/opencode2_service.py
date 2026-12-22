@@ -686,6 +686,9 @@ def main():
                 wait_for(lambda: ended(sessions['Alpha']), 'It did not journal the end')
                 join_worker()
                 told(f'a turn ended while no worker ran, and its terminal then {what}', 'finished')
+            for name in ('a', 'b'):
+                shows(name, 'Alpha')
+            told('and other terminals went back to it')
             send('b', 'NEXT and last')
             told('and the turn after it', 'finished')
             told('nothing more')
