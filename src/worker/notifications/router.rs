@@ -402,6 +402,8 @@ pub(super) struct Happened<'a> {
     pub(super) expiry: Duration,
     /// When this turn started, if a `Working` hook or running poll saw it.
     pub(super) turn_started_ms: Option<i64>,
+    /// The harness's own ids of it, each told once.
+    pub(super) events: &'a [String],
     /// A finished turn's background work still running, servers aside: only
     /// its managers hear of it now; the owner when that work ends.
     pub(super) background: usize,
@@ -514,6 +516,9 @@ impl Router<'_> {
         {
             return false;
         }
+        if !awaiting.told.news(&happened) {
+            return false;
+        }
         // A failed turn leaves no reply: its chat says so, or the prompt would
         // read as ignored. A sandbox's own worker writes its agents' notes.
         if happened.activity == Activity::Error
@@ -611,7 +616,7 @@ impl Router<'_> {
             reply.map_or((None, String::new()), |(text, anchor)| (Some(text), anchor));
         let text = match happened.activity {
             Activity::Completed => reply.clone().unwrap_or_default(),
-            _ => asked(happened.detail).to_owned(),
+            _ => vendetta_protocol::detail_words(happened.detail).to_owned(),
         };
         // Where it went is filled in once the owner and managers are told.
         let recorded = activity.zip(scope).map(|(control, scope)| {
@@ -832,19 +837,10 @@ fn activity_entry(
     }
 }
 
-/// What an agent asks or reports, unless it marks a native bridge's own
-/// records (`{id}-native-{state}`).
-pub(super) fn asked(detail: &str) -> &str {
-    let native = detail.split_once("-native-").is_some_and(|(id, state)| {
-        !id.is_empty() && vendetta_harness::native::STATES.contains(&state)
-    });
-    if native { "" } else { detail }
-}
-
 /// The chat note for a turn that ended on an error, with the cause its harness
 /// gave in its own fixed words, if any.
 fn failed_note(detail: &str) -> String {
-    let detail = asked(detail);
+    let detail = vendetta_protocol::detail_words(detail);
     let cause = detail
         .strip_prefix("Agent error")
         .unwrap_or(detail)

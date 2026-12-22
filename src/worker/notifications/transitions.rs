@@ -2,10 +2,11 @@
 //! and held alerts awaiting UI display (`Awaiting`).
 
 use super::router::{Message, SandboxBudget, held_by, muted_there, process_gone, shown_project};
+use super::told::Told;
 use super::{HOLD, REPEAT, SHOWN_WAIT};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -29,18 +30,33 @@ const RUNNING_KEPT: usize = 32;
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Running {
     pub(super) saved_ms: i64,
-    pub(super) processes: Vec<String>,
+    /// Each with the conversation it runs, as [`held_by`] names it.
+    pub(super) processes: BTreeMap<String, String>,
+}
+
+/// An agent as a listing showed it.
+#[derive(Clone, Default)]
+pub(super) struct Shown {
+    state: String,
+    question: bool,
+    /// Its conversation, as [`held_by`] names it; empty for one no listing
+    /// showed yet.
+    chat: String,
 }
 
 /// The previous state of an agent no listing showed yet.
-static UNSEEN: (String, bool) = (String::new(), false);
+static UNSEEN: Shown = Shown {
+    state: String::new(),
+    question: false,
+    chat: String::new(),
+};
 
 /// Alerts from observed agent state, for harnesses whose turns record no hook
 /// activity. A hook alert for the same conversation wins.
 #[derive(Default)]
 pub(super) struct Transitions {
-    /// The previous listing's state and pending question, by process.
-    pub(super) states: Option<HashMap<String, (String, bool)>>,
+    /// The previous listing's agents, by process.
+    pub(super) states: Option<HashMap<String, Shown>>,
     /// When the first listing was taken: an agent a later listing shows first,
     /// with a state written since, changed into it then.
     pub(super) baseline_ms: i64,
@@ -56,6 +72,8 @@ pub(super) struct Transitions {
     /// What a test says discovery knows, its processes being names alone.
     #[cfg(test)]
     pub(super) failed_now: HashMap<String, (String, i64)>,
+    #[cfg(test)]
+    pub(super) events_now: HashMap<String, Option<Vec<String>>>,
     pub(super) pending: Vec<(Instant, Observed)>,
     /// The latest alert by app link hash: when it was processed, and when
     /// its event happened (0 when unknown).
@@ -83,6 +101,8 @@ pub(super) struct Observed {
     /// The listing's time, which the app reports once it shows it.
     pub(super) updated_ms: i64,
     pub(super) turn_started_ms: Option<i64>,
+    /// The harness's own ids of it, each told once.
+    pub(super) events: Vec<String>,
     /// A manager's turn a team update started, which alerts nobody.
     pub(super) quiet: bool,
     /// A finished turn's background work still running.
@@ -98,6 +118,7 @@ pub(super) struct Awaiting {
     pub(super) held: Vec<Held>,
     /// What sandboxes' agents may still alert the owner of.
     pub(super) budget: SandboxBudget,
+    pub(super) told: Told,
     /// Quiet turns whose end an event told, by chat and when it happened,
     /// for [`Transitions`] to take: a listing showing the same end later is
     /// no alert either, whatever its own quiet mark says by then.
@@ -161,14 +182,21 @@ impl Transitions {
     /// them recently, are its first listing's previous state; otherwise that
     /// listing is a baseline.
     pub(super) fn resumed(kept: Option<Running>, now_ms: i64) -> Self {
+        let running = |(process, chat)| {
+            let state = "running".to_owned();
+            let question = false;
+            (
+                process,
+                Shown {
+                    state,
+                    question,
+                    chat,
+                },
+            )
+        };
         let states = kept
             .filter(|kept| (0..RUNNING_FRESH_MS).contains(&now_ms.saturating_sub(kept.saved_ms)))
-            .map(|kept| {
-                kept.processes
-                    .into_iter()
-                    .map(|process| (process, ("running".to_owned(), false)))
-                    .collect()
-            });
+            .map(|kept| kept.processes.into_iter().map(running).collect());
         Self {
             baseline_ms: if states.is_some() { now_ms } else { 0 },
             states,
@@ -177,17 +205,15 @@ impl Transitions {
     }
 
     /// The processes whose turn runs now, to keep across a restart.
-    pub(super) fn running(&self) -> Vec<String> {
-        let mut running: Vec<String> = self
+    pub(super) fn running(&self) -> BTreeMap<String, String> {
+        let running: BTreeMap<_, _> = self
             .states
             .iter()
             .flatten()
-            .filter(|(_, (state, _))| state == "running")
-            .map(|(process, _)| process.clone())
+            .filter(|(_, shown)| shown.state == "running")
+            .map(|(process, shown)| (process.clone(), shown.chat.clone()))
             .collect();
-        running.sort();
-        running.truncate(RUNNING_KEPT);
-        running
+        running.into_iter().take(RUNNING_KEPT).collect()
     }
 
     pub(super) fn observe(&mut self, listing: &[serde_json::Value], now: Instant) {
@@ -222,7 +248,21 @@ impl Transitions {
                 "running" if jobs.is_some() => BACKGROUND.to_owned(),
                 state => state.to_owned(),
             };
+            if state == BACKGROUND {
+                // The end held back has work going on after all: a subagent its
+                // own command's end woke a moment later. The owner hears once
+                // that is over too.
+                for (_, held) in &mut self.pending {
+                    if held.process == process
+                        && held.activity == Activity::Completed
+                        && !held.events.is_empty()
+                    {
+                        held.background = jobs.unwrap_or(1).max(1) as usize;
+                    }
+                }
+            }
             let question = agent["question_pending"].as_bool().unwrap_or(false);
+            let chat = held_by(key);
             // An agent first listed after the baseline, as one that started
             // and asked before a listing showed it, changed from nothing.
             let previous = self.states.as_ref().and_then(|states| {
@@ -236,12 +276,11 @@ impl Transitions {
             if state == "running" {
                 if let Some(at) = agent["turn_started_ms"].as_i64() {
                     self.started.insert(process.to_owned(), at);
-                } else if previous.is_some_and(|(was, _)| was != "running") {
+                } else if previous.is_some_and(|last| last.state != "running") {
                     self.started.entry(process.to_owned()).or_insert(now_ms);
                 }
                 // A turn that began after a quiet one's told end is a later
                 // turn: its end alerts as any does.
-                let chat = held_by(key);
                 if let (Some(started), Some((_, ended))) =
                     (self.started.get(process), self.quiet_ended.get(&chat))
                     && started > ended
@@ -280,12 +319,21 @@ impl Transitions {
                 && let Some(previous) = previous
             {
                 states.insert(process.to_owned(), previous.clone());
-            } else if let Some((was, asked)) = previous {
+            } else if let Some(last) = previous {
+                let was = last.state.as_str();
                 let detail = agent["detail"].as_str().unwrap_or("");
+                // A terminal that went to another conversation ended no turn:
+                // it journals itself how that one's last did.
+                let moved = !last.chat.is_empty()
+                    && last.chat != chat
+                    && vendetta_agents::agents::harness::terminals_record(provider);
                 let activity = match state.as_str() {
                     "approval" if was != "approval" => Some(Activity::Approval),
                     "limited" if was != "limited" => Some(Activity::Limited),
-                    "input" if question && !(was == "input" && *asked) => Some(Activity::Input),
+                    "input" if question && !(was == "input" && last.question) => {
+                        Some(Activity::Input)
+                    }
+                    BACKGROUND | "idle" | "input" if moved => None,
                     BACKGROUND if was == "running" => Some(Activity::Completed),
                     "idle" | "input"
                         if (was == "running" || was == BACKGROUND) && detail != "Interrupted" =>
@@ -312,13 +360,22 @@ impl Transitions {
                 // A sandbox's agent: the sandbox's activity feed tells it
                 // (`take_activity`). Told here too, a manager heard its turn twice,
                 // once under each project name, whenever the feed came after the hold.
-                if let Some(activity) = activity.filter(|_| !sandboxed) {
+                let updated_ms = agent["updated_ms"].as_i64().unwrap_or(0);
+                let session = agent["session_id"].as_str().unwrap_or("");
+                let events =
+                    vendetta_agents::agents::discovery::events(process, session, updated_ms);
+                #[cfg(test)]
+                let events = self.events_now.get(process).cloned().unwrap_or(events);
+                // What a harness that names its events left unnamed here, its
+                // journal tells, except a usage limit, which no journal does.
+                let events = events.or((state == "limited").then(Vec::new));
+                if let (Some(activity), Some(events)) = (activity.filter(|_| !sandboxed), events) {
                     self.pending.push((
                         now + vendetta_protocol::timer("ALERT_HOLD", HOLD),
                         Observed {
                             process: process.to_owned(),
                             provider: provider.to_owned(),
-                            session: agent["session_id"].as_str().unwrap_or("").to_owned(),
+                            session: session.to_owned(),
                             project: shown_project(agent),
                             master: agent["master"] == true,
                             activity,
@@ -326,8 +383,9 @@ impl Transitions {
                             key: key.to_owned(),
                             detail: agent["detail"].as_str().unwrap_or("").to_owned(),
                             pane: agent["pane"].as_str().unwrap_or("").to_owned(),
-                            updated_ms: agent["updated_ms"].as_i64().unwrap_or(0),
+                            updated_ms,
                             turn_started_ms,
+                            events,
                             quiet: agent["quiet"] == true,
                             background: if state == BACKGROUND {
                                 jobs.unwrap_or(1).max(1) as usize
@@ -342,9 +400,11 @@ impl Transitions {
             } else if !matches!(state.as_str(), "running" | BACKGROUND | "unknown") {
                 self.started.remove(process);
             }
-            states
-                .entry(process.to_owned())
-                .or_insert((state, question));
+            states.entry(process.to_owned()).or_insert(Shown {
+                state,
+                question,
+                chat,
+            });
             listed.insert(
                 process.to_owned(),
                 Observed {
@@ -360,6 +420,7 @@ impl Transitions {
                     pane: agent["pane"].as_str().unwrap_or("").to_owned(),
                     updated_ms: 0,
                     turn_started_ms: None,
+                    events: Vec::new(),
                     quiet: false,
                     background: 0,
                     muted: muted_there(agent),
@@ -442,18 +503,20 @@ impl Transitions {
             // happened where both say: a notifier behind under load takes
             // two questions seconds apart at once, and both are news.
             // A failure soon after another event is news too: only its own
-            // hook's copy, of the same moment, holds it back.
+            // hook's copy, of the same moment, holds it back. One its harness
+            // names is told once by that name (`Told`).
             let window = if observed.activity == Activity::Error {
                 repeat.min(SAME_FAILURE)
             } else {
                 repeat
             };
-            let repeated = self.recent.get(&chat).is_some_and(|(_, at_ms)| {
-                *at_ms == 0
-                    || observed.updated_ms == 0
-                    || observed.updated_ms.abs_diff(*at_ms) < window.as_millis() as u64
-            });
-            if repeated || current.is_none_or(|(state, _)| state == "running") {
+            let repeated = observed.events.is_empty()
+                && self.recent.get(&chat).is_some_and(|(_, at_ms)| {
+                    *at_ms == 0
+                        || observed.updated_ms == 0
+                        || observed.updated_ms.abs_diff(*at_ms) < window.as_millis() as u64
+                });
+            if repeated || current.is_none_or(|shown| shown.state == "running") {
                 continue;
             }
             // Its managers' early word holds back nobody's alert once the work ends.

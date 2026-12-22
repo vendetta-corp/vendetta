@@ -371,7 +371,7 @@ fn a_turn_that_ends_while_its_state_is_unknown_is_told() {
     transitions.observe(&listing(&[("a", "running", false, "")]), start);
     // Its helper restarts, as a deploy replaces it, while the turn ends.
     transitions.observe(&listing(&[("a", "unknown", false, "")]), start);
-    assert_eq!(transitions.running(), ["a"]);
+    assert!(transitions.running().keys().eq(["a"]));
     transitions.observe(&listing(&[("a", "idle", false, "")]), start);
     assert_eq!(
         kinds(transitions.due(start + HOLD)),
@@ -398,7 +398,9 @@ fn a_restarted_worker_tells_of_turns_that_ended_while_it_was_down() {
     );
     let kept = || Running {
         saved_ms: now_ms - 2_000,
-        processes: vec!["a".into(), alive.clone()],
+        processes: ["a", &alive]
+            .map(|process| (process.into(), held_by(&format!("conversation-{process}"))))
+            .into(),
     };
     let mut transitions = Transitions::resumed(Some(kept()), now_ms);
     // Its first listing misses an agent whose process still runs, as before
@@ -526,6 +528,103 @@ fn a_turn_that_failed_before_a_listing_saw_it_run_is_told_once_each_time() {
     // A record written now of a turn that failed long ago.
     assert_eq!(told("t5", 86_400_000, &shown(done, 5_000)), 0);
     assert_eq!(told("t5", 86_400_000, &shown(error, 86_400_000)), 0);
+}
+
+#[test]
+fn a_terminal_that_goes_to_another_conversation_ends_no_turn_where_it_records_its_own() {
+    use vendetta_layers_testing::{SELF_SHOWN, fixture};
+    vendetta_layers_testing::serve();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let shown = |provider: &str, state: &str, conversation: &str, detail: &str| {
+        let mut agents = listing(&[("a", state, false, detail)]);
+        agents[0]["provider"] = provider.into();
+        agents[0]["conversation_key"] = conversation.into();
+        agents
+    };
+    // It ran one conversation and now shows `conversation`; `restarted`: the
+    // worker was, meanwhile.
+    let ends = |provider: &str, conversation: &str, detail: &str, restarted: bool| {
+        let start = Instant::now();
+        let mut transitions = Transitions::default();
+        transitions.observe(&shown(provider, "running", "one", ""), start);
+        if restarted {
+            let kept = Running {
+                saved_ms: now_ms,
+                processes: transitions.running(),
+            };
+            let kept = serde_json::to_value(&kept).unwrap();
+            transitions = Transitions::resumed(serde_json::from_value(kept).unwrap(), now_ms);
+        }
+        transitions.observe(&shown(provider, "unknown", "", ""), start);
+        transitions.observe(&shown(provider, "input", conversation, detail), start);
+        kinds(transitions.due(start + HOLD))
+    };
+    for (detail, activity) in [
+        ("Turn complete", Activity::Completed),
+        ("Agent error \u{b7} needs attention", Activity::Error),
+        ("Ready for a prompt", Activity::Completed),
+    ] {
+        let told = vec![("a".to_owned(), activity as u8)];
+        for restarted in [false, true] {
+            assert_eq!(ends(SELF_SHOWN, "two", detail, restarted), []);
+            assert_eq!(ends(SELF_SHOWN, "one", detail, restarted), told);
+            assert_eq!(ends(fixture::ID, "two", detail, restarted), told);
+        }
+    }
+}
+
+#[test]
+fn a_listed_event_its_harness_names_is_held_back_by_no_other_of_its_conversation() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    // One it left unnamed is its journal's to tell.
+    for (events, held_back, told) in [
+        (Some(vec!["frm_2".to_owned()]), true, 1),
+        (Some(vec![]), true, 0),
+        (Some(vec![]), false, 1),
+        (None, false, 0),
+    ] {
+        let mut transitions = Transitions::default();
+        transitions.events_now.insert("a".into(), events.clone());
+        transitions.observe(&listing(&[("a", "running", false, "")]), start);
+        transitions.observe(&listing(&[("a", "input", true, "")]), start);
+        if held_back {
+            transitions.alerted(Some(held_by("conversation-a")), start, 0);
+        }
+        let due = transitions.due(start + HOLD);
+        assert_eq!(due.len(), told, "{events:?}");
+        assert!(
+            due.iter()
+                .all(|alert| Some(&alert.events) == events.as_ref())
+        );
+    }
+}
+
+#[test]
+fn work_that_goes_on_within_the_hold_is_not_over_where_its_end_has_a_name() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let shown = |state: &str, jobs: Option<u32>| {
+        let mut agents = listing(&[("a", state, false, "")]);
+        if let Some(jobs) = jobs {
+            agents[0]["background"] = serde_json::json!({"jobs": jobs, "since_ms": 1});
+        }
+        agents
+    };
+    // An unnamed end is told as it always was.
+    for (events, backgrounds) in [(vec!["end".to_owned()], [2, 0]), (vec![], [0, 0])] {
+        let mut transitions = Transitions::default();
+        transitions.events_now.insert("a".into(), Some(events));
+        transitions.observe(&shown("running", Some(1)), start);
+        transitions.observe(&shown("input", None), start);
+        transitions.observe(&shown("running", Some(2)), start);
+        let mut told = transitions.due(start + HOLD);
+        let later = start + HOLD + REPEAT;
+        transitions.observe(&shown("input", None), later);
+        told.extend(transitions.due(later + HOLD));
+        let told: Vec<usize> = told.iter().map(|alert| alert.background).collect();
+        assert_eq!(told, backgrounds);
+    }
 }
 
 #[test]
@@ -736,12 +835,6 @@ fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
     assert_eq!(long.agent, "Fixture");
     assert_eq!(long.text.chars().count(), HUD_CHARS + 1);
     assert!(hud_notice("agy", Activity::Completed, ("t", "p", ""), false, "x").is_none());
-    assert_eq!(asked("bridged-native-idle"), "");
-    assert_eq!(asked("Fix the -native- parser"), "Fix the -native- parser");
-    assert_eq!(
-        asked("Permission: exec_command"),
-        "Permission: exec_command"
-    );
 }
 
 #[test]
@@ -1386,6 +1479,7 @@ fn a_quiet_reply_a_sandbox_recorded_alerts_the_owner_of_no_one() {
                 updated_ms: 1,
                 expiry: EXPIRY,
                 turn_started_ms: None,
+                events: &[],
                 background: 0,
                 muted: false,
                 quiet,
@@ -1413,6 +1507,15 @@ fn a_failed_turn_is_noted_in_its_chat_muted_or_not_but_a_sandboxs_is_not() {
         relay: None,
         feed: None,
     };
+    let awaiting = std::cell::RefCell::new(Awaiting::default());
+    let named = [String::from("msg_1")];
+    let events = |detail: &str| {
+        if detail.contains("again") {
+            &named[..]
+        } else {
+            &[]
+        }
+    };
     let route = |process: &str, key: &str, activity: Activity, detail: &str, muted: bool| {
         let happened = Happened {
             process: process.into(),
@@ -1429,13 +1532,14 @@ fn a_failed_turn_is_noted_in_its_chat_muted_or_not_but_a_sandboxs_is_not() {
             updated_ms: 1,
             expiry: EXPIRY,
             turn_started_ms: None,
+            events: events(detail),
             background: 1,
             muted,
             quiet: false,
         };
         // Work it left running holds back a finished turn's end, never a failure's.
         assert_eq!(happened.early(), activity == Activity::Completed);
-        router.route(happened, &mut Awaiting::default());
+        router.route(happened, &mut awaiting.borrow_mut());
         let listed = serde_json::to_value(vendetta_agents::agents::annotations::notes()).unwrap();
         let texts: Vec<String> = listed["notes"]
             .as_array()
@@ -1461,6 +1565,12 @@ fn a_failed_turn_is_noted_in_its_chat_muted_or_not_but_a_sandboxs_is_not() {
         ["The agent's turn failed with an error; its terminal says why"]
     );
     assert!(route("p", "failed-d", Activity::Completed, "Turn complete", false).is_empty());
+    // One its harness names is noted once, whichever terminals tell of it.
+    for process in ["p", "q", "p"] {
+        let detail = "Agent error \u{b7} shown again";
+        let noted = route(process, "failed-f", Activity::Error, detail, false);
+        assert_eq!(noted, ["The agent's turn failed: shown again"]);
+    }
     let inner = vendetta_protocol::process_key("b", "fixture", 7, "1");
     let boxed = vendetta_protocol::sandbox_key("box", &inner).unwrap();
     assert!(route(&boxed, "failed-e", Activity::Error, credit, false).is_empty());
@@ -1494,6 +1604,7 @@ fn a_quiet_turns_end_is_no_alert_and_the_next_question_or_approval_still_is() {
                 updated_ms: 1,
                 expiry: EXPIRY,
                 turn_started_ms: None,
+                events: &[],
                 background: 0,
                 muted: false,
                 quiet,
@@ -1544,6 +1655,7 @@ fn a_listing_of_a_quiet_turns_end_an_event_told_is_no_alert_and_the_next_questio
         updated_ms: at_ms,
         expiry: EXPIRY,
         turn_started_ms: None,
+        events: &[],
         background: 0,
         muted: false,
         quiet: true,
@@ -1603,6 +1715,7 @@ fn a_turn_after_a_quiet_ones_told_end_alerts_though_it_ends_within_the_repeat_wi
         updated_ms: at_ms,
         expiry: EXPIRY,
         turn_started_ms: None,
+        events: &[],
         background,
         muted: false,
         quiet: true,

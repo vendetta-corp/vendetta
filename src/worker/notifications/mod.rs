@@ -7,6 +7,7 @@ mod router;
 mod scanner;
 #[cfg(test)]
 mod tests;
+mod told;
 mod transitions;
 
 pub(crate) use cli::{Command, command};
@@ -16,7 +17,7 @@ use vendetta_base::settings::notifications::validate;
 #[cfg(test)]
 use {
     router::{
-        Alert, HUD_CHARS, Message, REPLY_CHARS, SANDBOX_ALERTS_PER_MINUTE, SandboxBudget, asked,
+        Alert, HUD_CHARS, Message, REPLY_CHARS, SANDBOX_ALERTS_PER_MINUTE, SandboxBudget,
         hud_notice, turn_reply,
     },
     std::{sync::Arc, thread},
@@ -38,6 +39,7 @@ use std::{
     sync::mpsc::Receiver,
     time::{Duration, Instant},
 };
+use told::Told;
 use transitions::{Awaiting, RUNNING_FILE, RUNNING_REFRESH, Running, Transitions};
 use vendetta_agents::agents::history;
 use vendetta_agents::agents::relay::Relay;
@@ -227,8 +229,11 @@ pub(crate) fn run(
         paths.load::<Running>(RUNNING_FILE).ok().flatten(),
         chrono::Utc::now().timestamp_millis(),
     );
-    let mut kept_running: Option<(Vec<String>, Instant)> = None;
-    let mut awaiting = Awaiting::default();
+    let mut kept_running: Option<(BTreeMap<String, String>, Instant)> = None;
+    let mut awaiting = Awaiting {
+        told: Told::open(paths, state.started_ms),
+        ..Awaiting::default()
+    };
     let listings = control.as_ref().map(Server::watch_agents);
     // A muted member's alerts go to its manager, through the control socket.
     let relay = match &control {
@@ -394,11 +399,8 @@ pub(crate) fn run(
                         updated_ms: entry.updated_ms,
                         expiry: remaining,
                         turn_started_ms,
-                        background: entry
-                            .background
-                            .iter()
-                            .filter(|work| work["serving"] != true)
-                            .count(),
+                        events: &entry.events,
+                        background: entry.background_jobs(),
                         // A host agent: the host's mutes say.
                         muted: false,
                         quiet: false,
@@ -438,6 +440,7 @@ pub(crate) fn run(
                 updated_ms: entry.at_ms,
                 expiry: EXPIRY,
                 turn_started_ms: None,
+                events: &[],
                 background: 0,
                 muted,
                 quiet: entry.route.quiet,
@@ -490,6 +493,7 @@ pub(crate) fn run(
                     updated_ms: alert.updated_ms,
                     expiry: EXPIRY,
                     turn_started_ms: alert.turn_started_ms,
+                    events: &alert.events,
                     background: alert.background,
                     muted: alert.muted,
                     quiet: false,
