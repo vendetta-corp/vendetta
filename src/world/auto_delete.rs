@@ -36,6 +36,7 @@ fn auto_delete_keeps_what_it_must_and_deletes_what_is_due() {
         ("manager", "work", 4 * DAY),
         ("blocked", "work", 4 * DAY),
         ("led", "work", 4 * DAY),
+        ("asked", "work", 4 * DAY),
     ];
     let mut entries = HashMap::new();
     let mut process = HashMap::new();
@@ -137,6 +138,13 @@ fn auto_delete_keeps_what_it_must_and_deletes_what_is_due() {
         json!([key["manager"], lead])
     );
 
+    // Another is a member of a group whose keeper is away.
+    world.write(
+        "group-members.json",
+        &json!({"members": [{"group": "g1", "no": 1, "keeper": "0011223344556677",
+                             "place": {"kind": "own"}, "conversation": key["asked"]}]}),
+    );
+
     // Keeping: by either key, refusing unknown keys and fields.
     let refused =
         |arguments: Value| format!("{:#}", world.call("keep_agents", arguments).unwrap_err());
@@ -211,6 +219,7 @@ fn auto_delete_keeps_what_it_must_and_deletes_what_is_due() {
         ("manager", "manager"),
         ("blocked", "requested"),
         ("led", "team"),
+        ("asked", "group"),
     ];
     let reasons: HashMap<String, Value> = stay
         .iter()
@@ -278,7 +287,7 @@ fn auto_delete_keeps_what_it_must_and_deletes_what_is_due() {
         entries["recent"]["updated_ms"].as_i64().unwrap() + 72 * HOUR
     );
     for name in [
-        "kept", "coach", "home", "exact", "reused", "master", "manager", "blocked", "led",
+        "kept", "coach", "home", "exact", "reused", "master", "manager", "blocked", "led", "asked",
     ] {
         assert!(survivors[&key[name]].get("deletes_ms").is_none(), "{name}");
     }

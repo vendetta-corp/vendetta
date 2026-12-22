@@ -19,6 +19,7 @@ mod control;
 pub(crate) mod coordinator;
 mod create_photos;
 mod ephemeral;
+mod group_members;
 mod held_restart;
 mod owner_agents;
 mod owner_run;
@@ -645,6 +646,32 @@ impl World {
     }
 }
 
+/// Appends `text` to conversation `session`'s transcript in the sessions
+/// folder `folder`: a user's prompt, or, for role `assistant`, a final reply.
+fn append_record(folder: &Path, session: &str, role: &str, text: &str) {
+    let suffix = format!("_{session}.jsonl");
+    let path = std::fs::read_dir(folder)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.to_str().is_some_and(|path| path.ends_with(&suffix)))
+        .unwrap_or_else(|| folder.join(format!("0{suffix}")));
+    let line = std::fs::read_to_string(&path).map_or(0, |text| text.lines().count());
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let mut record = json!({"type": "message", "id": format!("{}{line}", &role[..1]),
+        "parentId": null, "timestamp": now,
+        "message": {"role": role, "content": [{"type": "text", "text": text}]}});
+    if role == "assistant" {
+        record["message"]["stopReason"] = json!("stop");
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .unwrap();
+    std::io::Write::write_all(&mut file, format!("{record}\n").as_bytes()).unwrap();
+}
+
 /// Merges `changes` into the status record at `path`, as an agent's hooks
 /// would, `updated_ms` now unless it names one.
 fn write_status(path: &Path, changes: Value) {
@@ -921,7 +948,8 @@ pub(crate) fn wait(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 /// A fixture agent's process, when this test binary runs as one: its native
-/// bridge takes text and photos and logs them, and answers inspections idle. It ends with
+/// bridge takes text and photos and logs them, ends its turn at an interrupt,
+/// and answers inspections idle. It ends with
 /// its test, or after a minute.
 pub(crate) fn agent_main() {
     use std::io::{BufRead, Write};
@@ -1058,15 +1086,20 @@ pub(crate) fn agent_main() {
                 // It works on a text naming the test's `busy` cue, as an
                 // agent works on its brief.
                 let text = request["text"].as_str().unwrap_or_default();
-                if std::fs::read_to_string(dir.join("busy"))
-                    .is_ok_and(|cue| !cue.is_empty() && text.contains(&cue))
+                // With `records`, on every text, which it writes to its
+                // transcript as an agent does, in the conversation it is in.
+                let records = dir.join("records").exists();
+                if records {
+                    let now: Value =
+                        serde_json::from_slice(&std::fs::read(&status).unwrap()).unwrap();
+                    let session = now["session_id"].as_str().unwrap();
+                    append_record(&home, session, "user", text);
+                }
+                if records
+                    || std::fs::read_to_string(dir.join("busy"))
+                        .is_ok_and(|cue| !cue.is_empty() && text.contains(&cue))
                 {
-                    let mut working = record.clone();
-                    working["state"] = json!("running");
-                    working["detail"] = json!("Briefed");
-                    working["updated_ms"] = json!(chrono::Utc::now().timestamp_millis());
-                    std::fs::write(status.with_extension("tmp"), working.to_string()).unwrap();
-                    std::fs::rename(status.with_extension("tmp"), &status).unwrap();
+                    write_status(&status, json!({"state": "running", "detail": "Briefed"}));
                 }
                 if op == "image" {
                     let mut photos = std::fs::OpenOptions::new()
@@ -1078,6 +1111,11 @@ pub(crate) fn agent_main() {
                         writeln!(photos, "{image}").unwrap();
                     }
                 }
+                response["submitted"] = json!(true);
+            }
+            Some("interrupt") => {
+                write_status(&status, json!({"state": "idle", "detail": "Interrupted"}));
+                std::fs::write(dir.join(format!("interrupted-{pid}")), "").unwrap();
                 response["submitted"] = json!(true);
             }
             _ => {

@@ -294,25 +294,35 @@ impl Worker {
 
     /// Appends a user prompt record to `agent`'s transcript without an assistant reply.
     pub(crate) fn prompt_record(&self, agent: &Agent, text: &str) {
+        self.record(&agent.session, "user", text);
+    }
+
+    /// Appends a record of `role` to conversation `session`'s transcript:
+    /// `assistant` a final reply.
+    pub(crate) fn record(&self, session: &str, role: &str, text: &str) {
         let folder = self.agents_dir().join("fixture-home/sessions/fixture");
-        let suffix = format!("_{}.jsonl", agent.session);
-        let path = std::fs::read_dir(&folder)
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.path())
-            .find(|path| path.to_str().is_some_and(|path| path.ends_with(&suffix)))
-            .unwrap_or_else(|| folder.join(format!("0{suffix}")));
-        let turn = std::fs::read_to_string(&path).map_or(0, |text| text.lines().count());
-        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let record = json!({"type": "message", "id": format!("u{turn}"), "parentId": null,
-            "timestamp": now, "message": {"role": "user",
-            "content": [{"type": "text", "text": text}]}});
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
+        append_record(&folder, session, role, text);
+    }
+
+    /// `agent` starts conversation `session` in the same process, as `/clear`
+    /// does; its transcript is there at once, or with `written` false with
+    /// its first record.
+    pub(crate) fn clears(&self, agent: &mut Agent, session: &str, written: bool) {
+        let folder = self.agents_dir().join("fixture-home/sessions/fixture");
+        if written {
+            let ms = chrono::Utc::now().timestamp_millis();
+            let header = json!({"type": "session", "id": session, "cwd": self.dir.join("work")});
+            std::fs::write(
+                folder.join(format!("{ms}_{session}.jsonl")),
+                format!("{header}\n"),
+            )
             .unwrap();
-        std::io::Write::write_all(&mut file, format!("{record}\n").as_bytes()).unwrap();
+        }
+        session.clone_into(&mut agent.session);
+        self.status(
+            agent,
+            json!({"session_id": session, "state": "idle", "detail": "Cleared"}),
+        );
     }
 
     /// Calls `method` on this worker's control socket from `agent`'s own

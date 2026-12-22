@@ -13,6 +13,7 @@ mod declared_resume;
 mod dialogs;
 mod fleet_places;
 mod fleet_projects;
+mod group_members;
 mod held_replies;
 mod hosts;
 mod leases;
