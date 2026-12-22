@@ -34,14 +34,14 @@ pub(super) fn send_message(control: &mut Control, name: &str, arguments: Value) 
     else {
         return Ok(sent);
     };
-    let Some(panel) = vendetta_agents::agents::dialogs::close_panel(
+    // Not closed for any reason: the refusal stands, nothing was sent.
+    let Ok(Some(panel)) = vendetta_agents::agents::dialogs::close_panel(
         &agent,
         &start,
         pane.as_ref(),
         &*control.terminals,
         Some(&mut typing_lock),
-    )?
-    else {
+    ) else {
         return Ok(sent);
     };
     let mut sent = send_once(control, name, arguments, &mut typing_lock)?;

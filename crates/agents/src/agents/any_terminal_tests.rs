@@ -25,6 +25,8 @@ struct Shown {
     then: Option<&'static str>,
     captures: usize,
     typed: Vec<String>,
+    /// A key's answer is lost on its way.
+    cut_off: bool,
 }
 
 impl Stub {
@@ -34,6 +36,7 @@ impl Stub {
             then: Some(PROMPT),
             captures: 0,
             typed: Vec::new(),
+            cut_off: false,
         })))
     }
     fn then(self, then: Option<&'static str>) -> Self {
@@ -57,6 +60,9 @@ impl Input for Stub {
         let mut shown = self.0.lock().unwrap();
         shown.typed.push(key.key);
         shown.screen = shown.then;
+        if shown.cut_off {
+            return Err(vendetta_protocol::Uncertain("the terminal went away".into()).into());
+        }
         Ok(())
     }
     fn paste(&self, _: &str) -> Result<()> {
@@ -221,6 +227,12 @@ fn a_panel_is_closed_only_once_a_reading_shows_it_gone() {
         assert_eq!(name, closed);
         assert_eq!(host.typed(), ["escape"]);
     }
+    // Its Esc cut off: the message it held back stays refused, not uncertain.
+    let host = Stub::new(Some("panel /mcp\n"));
+    host.0.lock().unwrap().cut_off = true;
+    let name = dialogs::close_panel(&pane.agents[0], "1", Some(&pane), &host, None).unwrap();
+    assert_eq!(name, None);
+    assert_eq!(host.typed(), ["escape"]);
 }
 
 #[test]

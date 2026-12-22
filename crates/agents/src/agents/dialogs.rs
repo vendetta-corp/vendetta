@@ -581,7 +581,8 @@ fn closes(mut gone: impl FnMut() -> bool) -> bool {
 /// settings) with Esc, for the owner's message that arrives meanwhile: only
 /// once its screen has shown that panel past Claude's opening grace, and only
 /// a panel, never a dialog that asks. Its name once its Mod sees the keys
-/// free; `None` when nothing was typed or the panel stayed.
+/// free; `None` when nothing was typed, or the panel stayed or may have: the
+/// message it holds back was refused, whatever became of the Esc.
 pub fn close_panel(
     agent: &Agent,
     start: &str,
@@ -607,7 +608,10 @@ pub fn close_panel(
     if !matches!(drawn, Ok(true)) {
         return Ok(None);
     }
-    host.pin(pane)?.key(press("escape"))?;
+    if let Err(error) = host.pin(pane).and_then(|input| input.key(press("escape"))) {
+        eprintln!("vendetta: closing {name} in an agent's terminal: {error:#}");
+        return Ok(None);
+    }
     let closed = closes(|| {
         matches!(open_dialog(agent, start, Some(pane), host), Ok(None))
             && matches!(panel(), Ok(None))
