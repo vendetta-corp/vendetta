@@ -395,6 +395,11 @@ pub fn read_final(reference: &FinalReference) -> Result<String> {
         reference.worker.is_none(),
         "worker_unreachable: this reply is another worker's, read through the coordinator"
     );
+    // A sandbox's or a person's: only their route reads it, there.
+    anyhow::ensure!(
+        reference.sandbox.is_none() && reference.peer.is_none(),
+        "sandbox_unreachable: this reply is on another host, which cannot be reached right now"
+    );
     harness_link::link(&reference.provider)?
         .get()
         .final_text(reference)
