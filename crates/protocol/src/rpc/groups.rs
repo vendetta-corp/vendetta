@@ -100,9 +100,10 @@ pub enum Why {
     Resuming,
     /// Its terminal or harness does not take input now.
     NoInput,
+    /// Escape was pressed in its terminal: it takes prompts again once
+    /// something is typed there.
+    Escaped,
     Starting,
-    /// Another turn of a group's runs.
-    GroupTurn,
     /// It is in another conversation than the prompt was written for.
     Conversation,
     /// Its file sent with the turn is not here.
@@ -153,7 +154,8 @@ pub struct MemberState {
     pub conversation: String,
     #[serde(flatten)]
     pub standing: Standing,
-    /// With `join`: where reading its replies starts (`group_read`).
+    /// With `join`: where reading its replies starts, none at its
+    /// conversation's start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
 }
@@ -246,12 +248,10 @@ pub struct TurnStarted {
     /// With `limit`: when it resets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resets_ms: Option<i64>,
-    /// With `conversation`: the one it is in now, and a cursor at its start,
-    /// for once the old one is read to its end.
+    /// With `conversation`: the one it is in now, read from its start once the
+    /// old one is read to its end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
     #[serde(flatten)]
     pub standing: Standing,
 }

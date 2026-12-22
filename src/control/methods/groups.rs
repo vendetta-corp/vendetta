@@ -151,6 +151,7 @@ impl From<InputBlockReason> for Refused {
         match reason {
             InputBlockReason::Approval => Why::Approval,
             InputBlockReason::QuestionPending => Why::Question,
+            InputBlockReason::Stopped => Why::Escaped,
             InputBlockReason::Working
             | InputBlockReason::Busy
             | InputBlockReason::Taken
@@ -260,12 +261,16 @@ impl Control {
         Ok((state, agent))
     }
 
-    /// Where reading the replies of the conversation of `id` starts now, and
-    /// whether it has had no prompt yet.
+    /// Where reading the replies of the conversation of `id` starts now, none
+    /// at its start, and whether it has had no prompt yet.
     fn cursor(&mut self, id: &str) -> Result<(Option<String>, bool)> {
         let (provider, session, conversation, hint) = self.message_target(id)?;
-        let new = transcripts::peek(&provider, &session, hint.as_deref(), None)
-            .is_ok_and(|peek| peek.is_none_or(|peek| peek.messages.is_empty()));
+        // Its harness writes none before the first prompt, or has not even
+        // named the conversation.
+        let Some(peek) = transcripts::peek(&provider, &session, hint.as_deref(), None)? else {
+            return Ok((None, true));
+        };
+        let new = peek.messages.is_empty();
         let read = transcripts::read(
             &provider,
             &session,
@@ -1026,6 +1031,7 @@ fn end_memberships(gone: impl Fn(&Membership) -> bool) -> Result<()> {
         groups.leave(&gone);
         Ok(())
     })?;
+    relay::members_left();
     for sandbox in within {
         sandboxes::changed(&sandbox);
     }

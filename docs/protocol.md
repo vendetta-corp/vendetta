@@ -802,8 +802,9 @@ made again under its name is another place. `agent` is the agent's `conversation
 
 `reason` is one of `working`, `question`, `approval`, `limit`, `limit_unknown` (its reset is
 not known), `resuming` (Vendetta's own prompt goes first: after a limit's reset, or to an
-agent that was restarted), `no_input`, `starting`, `conversation`, `files`, `stopped`,
-`gone`, `not_member`, `place`, `master`, `shared` (another person's agent), and
+agent that was restarted), `no_input`, `escaped` (Escape was pressed in its terminal:
+nothing goes in until something is typed there), `starting`, `conversation`, `files`,
+`stopped`, `gone`, `not_member`, `place`, `master`, `shared` (another person's agent), and
 `no_transcripts`.
 
 A worker keeps its agents' memberships and turns in `group-members.json`, ids only, turns

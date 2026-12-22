@@ -214,6 +214,25 @@ pub fn quiet(agent: &str, now_ms: i64) -> bool {
     })
 }
 
+/// Members left their groups: what their turns still say is their own chats'.
+pub fn members_left() {
+    let groups = group_members::current();
+    let stays = |id: &str| {
+        groups.turn(id).is_some_and(|turn| {
+            let member = |member: &group_members::Membership| {
+                member.group == turn.group && member.no == turn.no
+            };
+            groups.members.iter().any(member)
+        })
+    };
+    quiet_turns(|quiet| {
+        quiet.retain(|_, turn| match &turn.by {
+            By::Group(id) => stays(id),
+            By::Update | By::Schedule(_) => true,
+        });
+    });
+}
+
 /// Whether `agent`'s current or latest turn is a group's: its managers hear
 /// nothing of it.
 pub fn group_turn(agent: &str, now_ms: i64) -> bool {
