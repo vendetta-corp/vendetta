@@ -131,6 +131,7 @@ fn host() -> String {
 }
 
 pub use vendetta_app_wire::PlaceKind;
+use vendetta_app_wire::{ProjectPlace, ProjectRefusal};
 
 /// A place a project's agent could start on, as `list_projects` offers it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -163,6 +164,61 @@ pub struct PlaceChoice {
     /// Why it cannot start there: one of [`refusals`] and its reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+impl PlaceChoice {
+    /// It as the apps and their kit read it: a refusal split into its code
+    /// and the words for people.
+    pub fn wire(self) -> ProjectPlace {
+        let (refused, reason) = match self.reason.as_deref() {
+            Some(reason) => {
+                let (code, words) = reason.split_once(':').unwrap_or((reason, ""));
+                let refused =
+                    serde_json::from_value::<ProjectRefusal>(serde_json::json!(code.trim())).ok();
+                let words = if refused.is_some() {
+                    words.trim()
+                } else {
+                    reason.trim()
+                };
+                let words = if words.is_empty() {
+                    refused.map(refusal_words).unwrap_or_default()
+                } else {
+                    words
+                };
+                (
+                    refused,
+                    Some(words.to_owned()).filter(|words| !words.is_empty()),
+                )
+            }
+            None => (None, None),
+        };
+        ProjectPlace {
+            kind: Some(self.kind),
+            on: Some(self.on).filter(|on| !on.is_empty()),
+            host: self.host,
+            beside_hosts: (!self.hosts.is_empty()).then_some(true),
+            place: self.place,
+            os: self.os,
+            tags: self.tags,
+            checkout: self.checkout,
+            clonable: self.clonable,
+            refused,
+            reason,
+        }
+    }
+}
+
+/// A refusal in the owner's words, for a worker that gave only its code.
+fn refusal_words(refusal: ProjectRefusal) -> &'static str {
+    match refusal {
+        ProjectRefusal::ProjectUnknown => "This project is no longer known.",
+        ProjectRefusal::PlaceUnknown => "This place is no longer known.",
+        ProjectRefusal::ProjectNoCheckout => {
+            "It has no checkout there, and its repository cannot be cloned there."
+        }
+        ProjectRefusal::ProjectUnreachable => "Its repository does not answer from there.",
+        ProjectRefusal::WorkerUnreachable => "That host does not answer now.",
+    }
 }
 
 /// One `list_projects` entry.

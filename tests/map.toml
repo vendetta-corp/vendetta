@@ -251,7 +251,7 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/tmux_forges.py"
 tier = "nightly"
-paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "apps/tui/src/clipboard.rs", "apps/tui/src/launch_ui.rs", "plugins/forges/**", "crates/forge/**"]
+paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "apps/tui/src/clipboard.rs", "apps/tui/src/launch_ui/**", "plugins/forges/**", "crates/forge/**"]
 before = ["itest"]
 
 [[test]]
@@ -481,7 +481,7 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/tmux_managed_ui.py"
 tier = "nightly"
-paths = ["apps/tui/src/launch_ui.rs", "crates/agents/src/agents/launch.rs", "crates/tmux/src/managed.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
+paths = ["apps/tui/src/launch_ui/**", "crates/agents/src/agents/launch.rs", "crates/tmux/src/managed.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
 before = ["itest"]
 
 [[test]]
@@ -1521,7 +1521,7 @@ note = "One VM: install.sh from nothing at a terminal and uninstall; then the fl
 [[test]]
 run = "python3 tests/tmux_sandboxes.py"
 tier = "nightly"
-paths = ["crates/people/src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "apps/tui/src/sandboxes_ui.rs", "apps/tui/src/launch_ui.rs", "apps/tui/src/ui/rebuild.rs", "apps/tui/src/ui/draw.rs", "crates/people/src/people/remote.rs", "tests/tmux_sandboxes.py", "crates/base/src/settings/sandboxes.rs", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
+paths = ["crates/people/src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "apps/tui/src/sandboxes_ui.rs", "apps/tui/src/launch_ui/**", "apps/tui/src/ui/rebuild.rs", "apps/tui/src/ui/draw.rs", "crates/people/src/people/remote.rs", "tests/tmux_sandboxes.py", "crates/base/src/settings/sandboxes.rs", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
 before = ["itest"]
 needs = "bwrap"
 

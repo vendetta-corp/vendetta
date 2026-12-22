@@ -5,13 +5,16 @@
 //! placement denies on each place, too. The chooser keeps the last it read.
 use std::sync::RwLock;
 use vendetta_app_wire::{LaunchModel, LaunchOptions, LoginProvider};
+use vendetta_kit::logins::KitLoginEntry;
+use vendetta_kit::new_agent::{KitNewAgent, NewAgentAsk};
+use vendetta_protocol::HarnessInfo;
 use vendetta_protocol::rpc::launch::Choice;
 
 #[derive(Clone)]
 struct Options {
     default_provider: String,
     providers: Vec<(String, Vec<LaunchModel>, Choice)>,
-    /// The options as read, for the kit's Login row and placement.
+    /// The options as read, for the kit's form.
     launch: Option<LaunchOptions>,
     /// Per project, by provider, the team model and effort its workflows set
     /// where they differ from each provider's.
@@ -179,85 +182,18 @@ pub(crate) fn window() -> bool {
 /// from. `create` takes the pick as `login`.
 pub(crate) type Pick = vendetta_app_wire::AgentLogin;
 
-/// A login on the Login row: how it reads, and why it may not start on the
-/// place, when placement denies it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LoginChoice {
-    pub pick: Pick,
-    pub label: String,
-    pub denied: Option<String>,
+/// The new agent's form for `ask`, as the kit decides it for every client.
+pub(crate) fn form(ask: &NewAgentAsk) -> KitNewAgent {
+    let harnesses: Vec<_> =
+        crate::harnesses::with(|listed| listed.iter().map(HarnessInfo::wire).collect());
+    with(|options| vendetta_kit::new_agent::new_agent(ask, options.launch.as_ref(), &harnesses))
 }
 
-/// The Login row of a harness on a place: every login it can run on, and the
-/// one a start there takes unless another is picked.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct LoginRow {
-    pub logins: Vec<LoginChoice>,
-    pub default: Option<Pick>,
-}
-
-/// Why `provider` may not start on `place`, when placement denies it there.
-pub(crate) fn denied(place: &str, provider: &str) -> Option<String> {
-    with(|options| {
-        let launch = options.launch.as_ref()?;
-        vendetta_kit::placement::denied(launch, place, provider)
-    })
-}
-
-/// The Login row of `provider` on `place`, as the kit builds it: each login, by
-/// the computer it is on, denied ones with their reason, and the one preselected.
-pub(crate) fn login_row(place: &str, provider: &str) -> LoginRow {
-    // Another computer by its name; this one is "this computer".
-    let host = (place != vendetta_protocol::rpc::projects::HOST).then_some(place);
-    with(|options| {
-        let Some(launch) = options.launch.as_ref() else {
-            return LoginRow::default();
-        };
-        let mut row = LoginRow::default();
-        for entry in vendetta_kit::logins::row(launch, place, provider, host) {
-            let (Some(login), Ok(source)) = (
-                LoginProvider::parse(&entry.provider),
-                serde_json::from_value(serde_json::Value::from(entry.source.as_str())),
-            ) else {
-                continue;
-            };
-            let pick = Pick {
-                provider: login,
-                source,
-            };
-            if entry.selected {
-                row.default = Some(pick);
-            }
-            row.logins.push(LoginChoice {
-                pick,
-                label: entry.label,
-                denied: (!entry.allowed)
-                    .then(|| entry.reason.unwrap_or_else(|| "denied here".into())),
-            });
-        }
-        row
-    })
-}
-
-/// The models suggested for `provider`'s new agents on `login`, as the kit
-/// picks them.
-pub(crate) fn models_on(provider: &str, login: Option<Pick>) -> Vec<LaunchModel> {
-    let models = models(provider);
-    let Some(login) = login else {
-        return models;
-    };
-    with(|options| {
-        let Some(launch) = options.launch.as_ref() else {
-            return models.clone();
-        };
-        let source = serde_json::to_value(login.source)
-            .ok()
-            .and_then(|value| value.as_str().map(str::to_owned))
-            .unwrap_or_default();
-        vendetta_kit::logins::models(launch, provider, login.provider.name(), &source)
-            .into_iter()
-            .filter_map(|index| models.get(index as usize).cloned())
-            .collect()
+/// The login an entry of the Login row picks.
+pub(crate) fn pick(entry: &KitLoginEntry) -> Option<Pick> {
+    Some(Pick {
+        provider: LoginProvider::parse(&entry.provider)?,
+        source: serde_json::from_value(entry.source.as_str().into()).ok()?,
     })
 }
 

@@ -168,12 +168,7 @@ pub fn place_view(place: &ProjectPlace, project: &str, chats: bool) -> PlaceView
             name.clone()
         }
     });
-    let os = match place.os.as_str() {
-        "" => None,
-        "linux" => Some("Linux".to_owned()),
-        "macos" => Some("macOS".to_owned()),
-        other => Some(other.to_owned()),
-    };
+    let os = Some(crate::names::os_name(&place.os)).filter(|os| !os.is_empty());
     let at = sandbox.then(|| {
         let computer = host.as_deref().unwrap_or("this computer");
         match on {

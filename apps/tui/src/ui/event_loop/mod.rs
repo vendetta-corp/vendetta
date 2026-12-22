@@ -286,6 +286,7 @@ pub fn run(
                             app.unplaced = unplaced;
                             app.teams = teams;
                             app.name_chats_worker();
+                            app.relist_launch();
                             // The worker's first listing takes its own order: the
                             // snapshot's was the last chooser's, not this one's.
                             let first = listed && !app.history_listed;

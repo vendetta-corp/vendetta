@@ -4491,6 +4491,36 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
             .contains("not reachable")
     );
 
+    // A New agent open in their project follows whether they answer.
+    let dialog = crate::launch_ui::Dialog::new(String::new(), String::new(), vec![]).in_shared({
+        let agent = app
+            .teams
+            .sandboxes
+            .values()
+            .find(|agent| agent.shared.is_some())
+            .unwrap();
+        let shared = agent.shared.as_ref().unwrap();
+        crate::launch_ui::SharedProject {
+            person: shared.person.clone(),
+            project: agent.sharer_project.clone(),
+            by: shared.by.clone(),
+            gone: false,
+        }
+    });
+    app.launch_dialog = Some(dialog);
+    app.relist_launch();
+    let screen = rendered(&mut app, 120, 40);
+    assert!(screen.contains("Vendetta is unreachable"), "{screen}");
+    for sandbox in app.teams.sandboxes.values_mut() {
+        if let Some(shared) = sandbox.shared.as_mut() {
+            shared.state = vendetta_protocol::SharedState::Linked;
+        }
+    }
+    app.relist_launch();
+    let screen = rendered(&mut app, 120, 40);
+    assert!(!screen.contains("Vendetta is unreachable"), "{screen}");
+    app.launch_dialog = None;
+
     // A share refusal from the worker shows its sentence.
     app.error = "worker error: share_none: nobody called x".into();
     let screen = rendered(&mut app, 160, 30);
@@ -5229,6 +5259,15 @@ fn sandbox_projects_with_no_agents_are_listed_and_start_one_in_their_sandbox() {
             "{screen}"
         );
     }
+    // Deleted with the dialog open: it says so. Not listed yet is not gone.
+    let sandboxes = std::mem::take(&mut app.teams.sandbox_projects);
+    app.relist_launch();
+    assert!(!rendered(&mut app, 120, 40).contains("no longer listed"));
+    app.teams.sandboxes_read = true;
+    app.relist_launch();
+    let screen = rendered(&mut app, 120, 40);
+    assert!(screen.contains("groceries is no longer listed"), "{screen}");
+    app.teams.sandbox_projects = sandboxes;
     // The tree lists it too, with its badge and state.
     app.launch_dialog = None;
     app.config.layout = crate::chooser_layout::Layout::tree();

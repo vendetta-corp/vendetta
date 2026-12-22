@@ -54,9 +54,9 @@ fn toast(text: impl Into<String>, tone: &str) -> Option<AgentToast> {
     })
 }
 
-/// The codes a refusal begins with: a start's placement and place codes,
-/// given before anything starts, and a busy agent's.
-const REFUSAL_CODES: [&str; 10] = [
+/// The codes a refusal begins with: a start's, given before anything starts,
+/// and a busy agent's.
+const REFUSAL_CODES: [&str; 18] = [
     "harness_denied",
     "login_denied",
     "login_unavailable",
@@ -66,19 +66,29 @@ const REFUSAL_CODES: [&str; 10] = [
     "project_unreachable",
     "place_unknown",
     "worker_unreachable",
+    "login_missing",
+    "contained",
+    "sandbox_stopped",
+    "sandbox_unavailable",
+    "sandbox_unsupported",
+    "sandbox_updating",
+    "share_none",
+    "share_revoked",
     "busy",
 ];
+
+/// A refusal's words without its leading code; none for any other message,
+/// after which the action may have happened.
+pub fn refused(message: &str) -> Option<&str> {
+    let (code, rest) = message.split_once(": ")?;
+    let rest = rest.trim();
+    (REFUSAL_CODES.contains(&code) && !rest.is_empty()).then_some(rest)
+}
 
 /// A refusal's words without its leading code, as in "busy: It is in a turn";
 /// any other message as it came, so "codex: no such model" keeps its harness.
 pub fn refusal_words(message: &str) -> String {
-    if let Some((code, rest)) = message.split_once(": ")
-        && REFUSAL_CODES.contains(&code)
-        && !rest.trim().is_empty()
-    {
-        return rest.trim().to_owned();
-    }
-    message.to_owned()
+    refused(message).unwrap_or(message).to_owned()
 }
 
 /// How long an ephemeral chat may stay idle, in words: "30 min", "2 h", "1 d".

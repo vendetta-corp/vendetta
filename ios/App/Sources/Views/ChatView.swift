@@ -651,7 +651,7 @@ struct ChatView: View {
             toggle: { toggleCollapsed($0) },
             think: { [model, puller] id in
                 // The list holds the thoughts opened.
-                puller.holdPlace(in: model.isCollapsed(id) ? nil : rowId(for: id))
+                puller.holdPlace(in: rowId(for: id), opens: !model.isCollapsed(id))
                 model.toggleCollapsed(id)
             },
             listen: { [model, showToolCalls] message in
@@ -776,7 +776,7 @@ extension ChatView {
     /// Opens or folds a routine run; where the reader is stays.
     func toggleRun(_ id: String) {
         Haptics.select()
-        puller.holdPlace()
+        puller.holdPlace(in: rowId(for: id), opens: false)
         withAnimation(.quietMotion) {
             if !openRuns.insert(id).inserted { openRuns.remove(id) }
         }
@@ -786,7 +786,7 @@ extension ChatView {
     func toggleCollapsed(_ id: String) {
         // One sent in the owner's place starts folded: for it the list holds those opened.
         let folds = model.isCollapsed(id) == (message(id)?.origin != nil)
-        puller.holdPlace(in: folds ? nil : rowId(for: id))
+        puller.holdPlace(in: rowId(for: id), opens: !folds)
         model.toggleCollapsed(id)
         guard folds else { return }
         Task { @MainActor in

@@ -391,6 +391,7 @@ impl WorkerRead {
         let mut teams = Teams::listed(&listed, &recorded);
         teams.sandboxes = sandboxes;
         teams.read_projects(&listed, &recorded);
+        teams.sandboxes_read = sandboxes_listed.is_some();
         teams.sandbox_projects = sandboxes_listed
             .as_ref()
             .map(crate::sandboxes_ui::projects)

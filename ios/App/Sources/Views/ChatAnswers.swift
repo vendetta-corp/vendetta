@@ -111,6 +111,7 @@ extension ChatScroll {
     /// At the very end again, whatever grew: what grows from now on counts anew.
     func reachedEnd() {
         kept = nil
+        written = 0
         layout.grown = 0
         layout.invalidateLayout()
     }
