@@ -214,6 +214,9 @@ pub enum OriginKind {
     Person,
     /// A supervised plugin, through `plugin_prompt`: `name` is its label.
     Plugin,
+    /// A group chat's turn: `name` is the group's title. Only
+    /// `group_turn_start`, and the worker sending that same prompt again.
+    Group,
 }
 
 impl Origin {

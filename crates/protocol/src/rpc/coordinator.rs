@@ -72,6 +72,9 @@ pub struct Worker {
     pub arch: String,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// It runs on a host Vendetta made, contained as a sandbox is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub made: bool,
     #[serde(default)]
     pub state: WorkerState,
     #[serde(default)]
@@ -797,6 +800,7 @@ mod tests {
                 os: "linux".into(),
                 arch: "x86_64".into(),
                 tags: vec!["gpu".into()],
+                made: true,
                 state: WorkerState::Linked,
                 last_seen_ms: 5,
                 build: build(),

@@ -83,6 +83,9 @@ pub struct ActivityRoute {
     /// worker hearing it from a sandbox alerts nobody for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
+    /// The turn is a group chat's: no manager hears of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub group: bool,
 }
 
 #[cfg(test)]

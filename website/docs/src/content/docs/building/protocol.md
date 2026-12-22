@@ -84,8 +84,9 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   argument, the method runs once, as the owner, only when they allow it, and its answer
   goes back to the agent. Only methods the control dispatches that take no
   `list_agents`/`list_history` handle can be asked for; approvals (`answer_agent_*`,
-  `owner_agents_confirm`), secrets (`secret_*`), credentials (`credential_*`) and
-  sharing (`sharing_*`: logins, passwords, MCP, Git, Voice) never are.
+  `owner_agents_confirm`), secrets (`secret_*`), credentials (`credential_*`),
+  sharing (`sharing_*`: logins, passwords, MCP, Git, Voice) and
+  [groups](#group-members) (`group_*`) never are.
 
 Same-user processes are never a security boundary: an agent can still type into the
 owner's pane or show a window of its own on the owner's screen. These rules keep it from
@@ -665,7 +666,8 @@ quiet or not: Telegram and Discord get it without a sound, and the apps no push.
 - It turns false at once when the agent flags the turn (`notify_reply`) while it runs,
   when anyone but the relay or the quiet schedule that marked it prompts it through `send_message` or `send_image` (so a
   turn the owner joins alerts), and when the update starts no turn within 60 s.
-- The worker keeps it in memory: after a restart it is false.
+- The worker keeps it in memory: after a restart it is false, but for a
+  [group's](#group-members) turn, whose record holds it.
 
 A final reply is quiet when the listing that first shows its turn over says
 `quiet: true`; any later listing says the same until the next turn starts, so a reply
@@ -778,6 +780,77 @@ Vendetta command feed, not yet told: your agents' events while the owner is in c
 - "TITLE" (provider, project, key) [chat](vendetta://conversation/HASH) finished its turn: [reply](vendetta://conversation/HASH/reply/ANCHOR)
   > the reply's opening, 500 characters
 ```
+
+## Group members
+
+A **group** is a chat with several agents, its members. Its **keeper**, one of the owner's
+workers, holds it, and asks the worker that runs a member for that member's part. These
+methods are the keeper's alone: the worker's own process, another of the owner's workers
+over the coordinator's link ([`fleet_group`](#routing)), or a sandbox's host over its link.
+Every other caller is refused `owner_only:`: the owner's shell, a plugin, an agent (also
+through `secret_run`), a person's link, and a worker on a host Vendetta made.
+
+A member is `{group, no, place}`: the group's id, the member's number, never used again in
+that group, and the group's `place`, where all its agents work. A place is
+`{kind: "own"}` (the owner's own computers together), `{kind: "sandbox", worker?, name,
+created_ms}`, or `{kind: "host", worker?}` (one host Vendetta made); `worker` is absent for
+the reader's own. Whether an agent works there is its worker's word, for a host the
+coordinator's, for a sandbox its host's, never the sandbox's own: a sandbox removed and
+made again under its name is another place. `agent` is the agent's `conversation_key` or
+`process_key` as the called worker has it, and nothing in these calls is wrapped.
+
+| Method | Notes |
+|---|---|
+| `group_member {agent, join?}` | Whether the agent may join a group, and with `join`, a member, its joining: `{ok, reason?, place?, name, provider, conversation, asks?, shared_with, cursor?}`. `asks` when its permission mode is known to ask the owner before it acts; `shared_with` the people its project is shared with; `cursor`, with `join`, where reading its replies starts. |
+| `group_file {agent, member, upload?, offset, size, extension, data}` | One piece, at most 4 MiB of base64 `data`, of a file a turn will carry, in order: `{upload, whole?}`. The first has no `upload`; the rest name the one it answered. Kept a day, for that member alone. |
+| `group_turn_start {agent, member, turn, conversation, text, files?}` | Submits a [group prompt](#group-prompts) as turn `turn`, 16 random lowercase hex digits that stand for this exact text. An exited member is resumed first and waited for. Needs the agent at rest, in `conversation`. `files` are `[{entry, upload}]`, `entry` the message's index from 0. Exactly one of `taken` (the agent has it), `rejected` (nothing was sent, or will be under this id) with `reason`, and `not_confirmed` (it may have been sent), with `asks` and `shared_with`; `resets_ms` with `limit`; with `conversation`, the one it is in now. |
+| `group_turn_stop {agent, member, turn}` | Stops the turn: interrupted once it can be, so after an open card, and never another prompt's. One not seen yet will not start. `{over}`: it no longer runs. |
+| `group_leave {gone}` or `{kept}` | Ends one membership, `{group, no}`, or every one of this keeper's but those in the list, which a keeper sends whenever a link comes up. |
+
+`reason` is one of `working`, `question`, `approval`, `limit`, `limit_unknown` (its reset is
+not known), `resuming` (Vendetta's own prompt goes first: after a limit's reset, or to an
+agent that was restarted), `no_input`, `starting`, `conversation`, `files`, `stopped`,
+`gone`, `not_member`, `place`, `master`, `shared` (another person's agent), and
+`no_transcripts`.
+
+A worker keeps its agents' memberships and turns in `group-members.json`, ids only, turns
+for 90 days. A turn is recorded, synced, before it is submitted, and one with a record is
+never submitted again: the same call asked twice, also after a restart, answers what the
+first did. A membership follows its agent through `/clear` and a resume, keeps the
+conversation from auto-delete, and ends with `group_leave`, when the conversation is
+deleted, or when the coordinator no longer counts its keeper among the owner's workers. A
+link that is down ends none.
+
+A member's turn is [quiet](#teams) in its own chat, over a restart too, until another prompt
+reaches it: its managers hear nothing of it, and what the owner must know of it (a question,
+an approval, an error) goes to the owner even when a manager has it muted. While it is the
+agent's current or latest turn, the agent's `list_agents` entry carries
+`group_turn: {group, no, turn}`.
+
+### Group prompts
+
+```
+Vendetta group "Release plan" (turn 7c1f09ab52e6d344).
+Members: "Backend API" (you), "iOS app". People who read this: the owner, "Ana".
+…
+
+[7c1f09ab52e6d344 1] From agent "iOS app", 14:05:
+  > The push path goes through apns.rs.
+[7c1f09ab52e6d344 2] From the owner, to you, 14:07, a reply to 1:
+Fix the server side first.
+[7c1f09ab52e6d344 end]
+File of 2: /path/to/file
+```
+
+The turn's id stands in the first line and every mark and is new each time, so no message
+can hold a mark. A message is quoted line by line, and before each `@` in it but one inside a
+word stands a backslash, so a harness reads no file for it; what the owner asks this member
+stands as written. Undoing both gives the message back exactly. A harness may join several prompts into one
+record: a group's is what stands from its first line to its end and its files' lines. A
+conversation is named from the newest message that asks, never from the first line. Only
+`group_turn_start`, and the worker sending the same prompt again to an agent it restarted,
+give a prompt the origin `{kind: "group", name}`, `name` the group's title: `send_message`
+refuses it from every caller.
 
 ## Activity
 
@@ -945,7 +1018,7 @@ idle and not exempt (past means the next check).
 |---|---|
 | `keep_agents {agents, kept}` | Keeps conversations named by conversation or process key, or stops keeping them: `{agents: [conversation_key], kept}`, then `agents` and `history`. The owner's and supervised plugins' alone; an agent is refused. Refuses, changing nothing, a key to keep that no live agent or recorded conversation has; one to stop keeping may be any kept key. |
 | `ephemeral_agents {agents, ephemeral}` | Makes conversations named by conversation or process key ephemeral, or no longer: `{agents: [conversation_key], ephemeral}`, then `agents` and `history`. The owner's alone, as `keep_agents`; refuses the Master, and, changing nothing, a key no live agent or recorded conversation has (one to clear may be any ephemeral key). `vendetta agent ephemeral AGENT…` and `--off` call it. |
-| `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, ephemeral_after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, ephemeral, deletes_ms?}`, stopped ephemeral conversations among them whether or not auto-delete is on, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `declared`, `live`, `master`, `manager`, `team` (one of its managers is running), `schedule`, `not_included`, `skipped`, `requested`: an earlier deletion request never finished, and auto-delete does not retry it; `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `vendetta agent auto-delete --dry-run` calls it. |
+| `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, ephemeral_after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, ephemeral, deletes_ms?}`, stopped ephemeral conversations among them whether or not auto-delete is on, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `declared`, `live`, `master`, `manager`, `team` (one of its managers is running), `schedule`, `group` (it is a member of a [group](#group-members)), `not_included`, `skipped`, `requested`: an earlier deletion request never finished, and auto-delete does not retry it; `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `vendetta agent auto-delete --dry-run` calls it. |
 
 Agents running in a [sandbox](#sandboxes) are listed too, under their
 own keys; see there for what differs.
@@ -2344,7 +2417,7 @@ and its own methods below, and refuses the rest.
 | Method | Callers | Result |
 |---|---|---|
 | `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, worker_name?, since_ms?, leases, master?: {id, name}, proxies?: {claude, git}, app_url?}`: its link, its name in the fleet as the coordinator last said, the [leases](#leases) it holds, the worker that runs the Master as the coordinator last said, the coordinator's [proxies](#the-coordinators-proxies) this worker uses (`git` their hosts), absent when none, and the coordinator's own app as it last answered `coordinator_app` (`wss://…/v1`), absent when it runs none. Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
-| `list_workers {}` | any | `{workers: [{id, name, os, arch, tags, state: "linked"\|"unreachable", last_seen_ms, version, revision?, build, outdated, app_url?, icon?, sandboxes: [{name, state, version?, outdated}], leases}]}`. `outdated`: another commit (`revision`) than the coordinator's, or another `build` when either has no revision; a sandbox's, another than its worker's (recreate it to update). `icon`: the owner's pick, one of `linux`, `apple`, `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, the default for its `os`. On a worker, the list its coordinator last gave it (kept in `coordinator/workers.json`), every other worker `unreachable` while its link is down; `{workers: []}` with no coordinator. Event `workers`. |
+| `list_workers {}` | any | `{workers: [{id, name, os, arch, tags, made?, state: "linked"\|"unreachable", last_seen_ms, version, revision?, build, outdated, app_url?, icon?, sandboxes: [{name, state, version?, outdated}], leases}]}`. `outdated`: another commit (`revision`) than the coordinator's, or another `build` when either has no revision; a sandbox's, another than its worker's (recreate it to update). `made` (present only when true): it runs on a host Vendetta made. `icon`: the owner's pick, one of `linux`, `apple`, `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, the default for its `os`. On a worker, the list its coordinator last gave it (kept in `coordinator/workers.json`), every other worker `unreachable` while its link is down; `{workers: []}` with no coordinator. Event `workers`. |
 | `worker_set_icon {id, icon?}` | the owner | `{}`: sets worker `id`'s icon, none for its default; refused `invalid icon:` outside the set and not one emoji. The coordinator keeps it in its registry; a worker passes it on over its link, refused `coordinator_unreachable:` while its link is down. Event `workers`. |
 | `plugin_installs {}` | the owner, at their terminal (no agent or plugin), on a worker | `{version, entries: [{id, plugin, source, commit, asks, confirmed, retry?, workers: [{id, name, state}]}]}`: the coordinator's [fleet installs](/running/coordinator/#installing-plugins-on-every-worker), one entry per plugin, source, commit, and asks some worker's config turns on and lacks. `state` is `{state: "needs_confirm"\|"installing"\|"installed"}`, `{state: "failed", reason}`, or `{state: "keeps", source}`; `commit` is empty where no worker could read one. A worker passes it on over its link, refused `coordinator_unreachable:` while its link is down. `vendetta plugin fleet list` prints those unconfirmed or failed somewhere. |
 | `plugin_install_confirm {id}` | as `plugin_installs` | The entry, `confirmed`: every worker that turns its plugin on installs it, now and later; the coordinator pins its `source` and `commit` in the untargeted `[[shared]]` (none for Vendetta's own) before it records the confirmation. Refused `install_unknown:` for no such entry and `install_refused:` for one with no commit. `vendetta plugin fleet confirm ID`. |
@@ -2439,6 +2512,10 @@ linked worker whose call failed as `{id, name, error}`),
 `fleet_call {key, history, method, params}`, `fleet_create {worker, params}`,
 `fleet_host {worker, method, params}` (a [host](#hosts) method or `jobs` on the worker
 named `worker`, for the owner, whom the asking worker checked),
+`fleet_group {worker, method, params}` (a [group member's](#group-members) method on the worker
+named `worker`, from one of the owner's own workers; the coordinator says hello on that channel with
+`group: {caller, worker, made?}`, which worker asks which, and whether that one runs on a host
+Vendetta made),
 `list_workers {}` (the coordinator's `list_workers`, asked at link and on each `workers` event the coordinator sends every linked worker on channel 0 as its registry changes), `worker_set_icon {id, icon?}` (for the owner, whom the asking worker checked; refused `admin_only:` from a worker on a host another worker made), `plugin_installs {}`, `plugin_install_confirm {id}`, and `plugin_install_retry {id}` (the owner's, whom the asking worker checked at their terminal; the last two refused `admin_only:` from a worker on a host another worker made), `coordinator_app {}` (`{app_url?}`, the coordinator's own app, its `[plugins.app] public_url` as `wss://…/v1`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_master {method, params}` (`start_master {}` or `master_feed {text, name}`, for
 the worker that runs the Master, below), `fleet_schedule {worker, method, params}`
 (`run_schedule` on the worker a [schedule](#schedules) runs on), `fleet_chats_deleted {keys}`

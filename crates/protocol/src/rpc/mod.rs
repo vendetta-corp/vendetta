@@ -11,6 +11,7 @@ pub mod conversation;
 pub mod coordinator;
 pub mod deletions;
 pub mod desktop;
+pub mod groups;
 pub mod harnesses;
 pub mod hosts;
 pub mod launch;

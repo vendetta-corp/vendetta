@@ -726,9 +726,9 @@ impl Router {
                     self.active()?;
                     // A quiet turn's reply shows as any does, without a sound.
                     self.transport.unrecorded().set_quiet(agent.quiet);
-                    self.transport
-                        .unrecorded()
-                        .set_routine(agent.quiet && !agent.quiet_schedule);
+                    self.transport.unrecorded().set_routine(
+                        agent.quiet && !agent.quiet_schedule && agent.group_turn.is_none(),
+                    );
                     // The marks reset whatever the send does, errors from
                     // reaching the transport included.
                     let delivery = (|| -> Result<()> {

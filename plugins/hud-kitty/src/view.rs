@@ -266,6 +266,7 @@ mod tests {
             deletes_ms: None,
             quiet: false,
             quiet_schedule: false,
+            group_turn: None,
             declared: None,
             stopping_ms: None,
             created_ms: None,
