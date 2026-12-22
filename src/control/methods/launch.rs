@@ -142,8 +142,7 @@ fn master_started(control: &mut Control) -> Result<MasterStarted> {
             .terminals
             .launch_master_command(&guard, &project, cwd, destination, &command)?;
     let target = receipt.target;
-    let (session, rest) = target.split_once(':').context("Invalid launch target")?;
-    let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
+    let (session, window, pane) = launched_at(&target)?;
     Ok(MasterStarted {
         tmux_session_id: session.to_owned(),
         window: window.to_owned(),
@@ -154,6 +153,19 @@ fn master_started(control: &mut Control) -> Result<MasterStarted> {
         target,
         receipt: Default::default(),
     })
+}
+
+/// The session, window and pane of what was just launched in `target`.
+fn launched_at(target: &str) -> Result<(&str, &str, &str)> {
+    let parts = || {
+        let (session, rest) = target.split_once(':')?;
+        let (window, pane) = rest.split_once('.')?;
+        Some((session, window, pane))
+    };
+    // It runs, wherever that is.
+    parts()
+        .context("Invalid launch target")
+        .map_err(vendetta_protocol::unknown)
 }
 
 /// The command feed's prompt from another worker, for this worker's Master:
@@ -580,10 +592,10 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let mut joined = None;
     if args.manager {
         let key = started.as_ref().map_err(|error| {
-                anyhow::anyhow!(
+                anyhow::Error::new(vendetta_protocol::Uncertain(format!(
                     "The manager started in {}, but its process is unknown, so it has no team; inspect it before trying again: {error:#}",
                     receipt.target
-                )
+                )))
             })?;
         // An agent's new manager joins its team, muted, as members do.
         let above = manager.as_ref();
@@ -599,10 +611,10 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             })
             .map_err(
                 |error| {
-                    anyhow::anyhow!(
+                    anyhow::Error::new(vendetta_protocol::Uncertain(format!(
                         "The manager started in {}, but its team was not saved; inspect it before trying again: {error:#}",
                         receipt.target
-                    )
+                    )))
                 },
             )?;
         if let Some(above) = above {
@@ -673,8 +685,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         });
     }
     let target = receipt.target.clone();
-    let (session, rest) = target.split_once(':').context("Invalid launch target")?;
-    let (window, pane) = rest.split_once('.').context("Invalid launch target")?;
+    let (session, window, pane) = launched_at(&target)?;
     let mut launched = Managed {
         target: target.clone(),
         tmux_session_id: session.into(),

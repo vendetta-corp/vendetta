@@ -138,7 +138,6 @@ impl Control {
         if self.controllable(id).is_err() {
             return Ok(refused(id, GONE));
         }
-        let resend = self.withdraw_for_restart(id, failed_since);
         let (conversation, process_key) = self.identity_keys(id)?;
         let keys = [conversation.as_str(), process_key.as_str()];
         // A declared agent is paused while it stops, so its project file's
@@ -149,6 +148,8 @@ impl Control {
         } else {
             Vec::new()
         };
+        // Last before the stop: what is withdrawn is sent again only after it.
+        let resend = self.withdraw_for_restart(id, failed_since);
         let stopped = Process {
             pid: agent.pid,
             start: identity.start.clone(),
@@ -165,69 +166,72 @@ impl Control {
             );
             return Err(error);
         }
-        if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {
-            process.kill()?;
-            process.wait_for_exit(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))?;
-        }
-        let claim = if declared {
-            vendetta_agents::agents::bindings::claim_owner_resume(&keys)?
-        } else {
-            None
-        };
-        // Its exit is seen before its parent reaps it, and a managed pane's root
-        // (a launch wrapper) ends just after it: a resume, whose fence counts a
-        // process until then, waits for both.
-        let deadline = std::time::Instant::now()
-            + vendetta_protocol::deadline("RESTART_REAPED", Duration::from_secs(5));
-        let mut roots = vec![(agent.pid, identity.start.clone())];
-        if pane
-            .as_ref()
-            .is_some_and(|pane| pane.managed_project.is_some())
-            && identity.pane_pid != 0
-            && identity.pane_pid != agent.pid
-        {
-            roots.push((identity.pane_pid, identity.pane_start.clone()));
-        }
-        while !roots
-            .iter()
-            .all(|(pid, start)| history::process_exited(*pid, start))
-            && std::time::Instant::now() < deadline
-        {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        // Its exit is confirmed: the entry is the exited conversation's.
-        entry.exited = true;
-        let receipt = self.terminals.restore(&entry);
-        if let Some(claim) = &claim {
-            let failed = receipt
+        // It was told to stop: nothing past here is a refusal.
+        vendetta_protocol::acting(|| {
+            if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {
+                process.kill()?;
+                process.wait_for_exit(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))?;
+            }
+            let claim = if declared {
+                vendetta_agents::agents::bindings::claim_owner_resume(&keys)?
+            } else {
+                None
+            };
+            // Its exit is seen before its parent reaps it, and a managed pane's root
+            // (a launch wrapper) ends just after it: a resume, whose fence counts a
+            // process until then, waits for both.
+            let deadline = std::time::Instant::now()
+                + vendetta_protocol::deadline("RESTART_REAPED", Duration::from_secs(5));
+            let mut roots = vec![(agent.pid, identity.start.clone())];
+            if pane
                 .as_ref()
-                .err()
-                .map(|error| format!("the restart's resume may have started it ({error:#})"));
-            let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
-        }
-        let receipt = receipt.map_err(|error| {
+                .is_some_and(|pane| pane.managed_project.is_some())
+                && identity.pane_pid != 0
+                && identity.pane_pid != agent.pid
+            {
+                roots.push((identity.pane_pid, identity.pane_start.clone()));
+            }
+            while !roots
+                .iter()
+                .all(|(pid, start)| history::process_exited(*pid, start))
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            // Its exit is confirmed: the entry is the exited conversation's.
+            entry.exited = true;
+            let receipt = self.terminals.restore(&entry);
+            if let Some(claim) = &claim {
+                let failed = receipt
+                    .as_ref()
+                    .err()
+                    .map(|error| format!("the restart's resume may have started it ({error:#})"));
+                let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
+            }
+            let receipt = receipt.map_err(|error| {
             error.context(
                 "It stopped, but its conversation did not resume: resume it from its chat or history",
             )
         })?;
-        agents_launched();
-        let resent = resend.len();
-        if !resend.is_empty() {
-            vendetta_agents::agents::restarts::resend(
-                self.terminals.socket().to_owned(),
-                conversation.clone(),
-                agent.pid,
-                resend,
-            );
-        }
-        Ok(Restarted {
-            id: id.to_owned(),
-            restarted: true,
-            target: Some(receipt.target),
-            conversation_key: Some(conversation),
-            resending: Some(resent),
-            continues: continues.map(str::to_owned),
-            ..Restarted::default()
+            agents_launched();
+            let resent = resend.len();
+            if !resend.is_empty() {
+                vendetta_agents::agents::restarts::resend(
+                    self.terminals.socket().to_owned(),
+                    conversation.clone(),
+                    agent.pid,
+                    resend,
+                );
+            }
+            Ok(Restarted {
+                id: id.to_owned(),
+                restarted: true,
+                target: Some(receipt.target),
+                conversation_key: Some(conversation.clone()),
+                resending: Some(resent),
+                continues: continues.map(str::to_owned),
+                ..Restarted::default()
+            })
         })
     }
 
