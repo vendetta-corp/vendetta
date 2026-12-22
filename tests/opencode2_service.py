@@ -9,17 +9,19 @@ server port owned too, with a synthetic model on loopback:
 - One that shows no session takes a message, a slash command, or `create_agent`'s first prompt.
 - A message never takes the start screen away from text being typed there: it is refused.
 - A message, a question's answer, and an interrupt reach only their own terminal's session.
-- A failed turn is noted in its chat; the turn after it, and an interrupted one, are not.
+- A failed turn is noted in its chat with why; the turn after it, and an interrupted one, are not.
 - A command an agent runs is that agent's, though the server runs it, and never the owner's.
 - A root session's prompt has the owner's workflows.
 - Stopping the terminal that started the server leaves the server and the other terminal.
 - What a session runs ends with the last terminal that shows it, its background commands too: one in
   another tmux server keeps it, and two stopped at once do not. Deleting one is the same.
-- A command left in the background keeps its agent working.
+- A command left in the background keeps its agent working, until OpenCode's server restarts, and a
+  server left there does not.
 - An end, a failure with its note, a question, and an approval are told once, whether one, two, or
   three terminals show the session, one comes back to it, or the worker restarts; leaving a running
-  session tells nothing, and what ends off screen is told by the first terminal back. The next worker
-  knows it with the history gone, or its own file damaged.
+  session tells nothing, and what ends off screen is told as it ends, under its own title. What the
+  worker missed is told by the next, whether its terminal still shows it, went on, or exited. That one
+  knows what was told with the history gone, or its own file damaged.
 - A turn is not finished while a subagent it left works on, its own command's end having woken it.
 
 After cargo build --profile itest --locked, with VENDETTA_TEST_OPENCODE2 naming OpenCode 2's
@@ -245,7 +247,7 @@ def main():
             assert agent('two')['detail'].startswith('Agent error'), agent('two')
             send('two', 'NEXT of two')
             wait_for(lambda: agent('two')['detail'].startswith('Turn complete'), lambda: f'Its next turn did not end: {agent("two")}')
-            assert len(failures()) == 1, failures()
+            assert failures() == ["The agent's turn failed: the provider refused the request"], failures()
             print('PASS a turn the model refuses is noted in its chat once, and an interrupted one is not')
 
             for name in ('one', 'two'):
@@ -418,7 +420,8 @@ def main():
 
             def join_worker():
                 nonlocal rpc, second, alerts, call, heard, noted
-                rpc = tmux_control.Worker(socket, quick)
+                # Its first look at the history waits as long for this client, whose alerts it lists.
+                rpc = tmux_control.Worker(socket, {**quick, 'VENDETTA_TEST_ALERT_HOLD_MS': '3000'})
                 call = rpc.call
                 second = alerts = owned_worker.Control(quick, 'alerts', None)
                 alerts.call('subscribe', {'topics': ['notifications']})
@@ -447,6 +450,15 @@ def main():
                 now = len(call('agent_notes')['notes'])
                 assert now - noted == notes, (what, call('agent_notes')['notes'][noted - now:])
                 noted = now
+
+            def named_last():
+                """Whom the newest alert but the marker's is of."""
+                pane = subprocess.check_output([*tmux, 'display', '-p', '-t', 'mark', '#{pane_id}'], env=env, text=True).strip()
+                return max((each for each in alerts.call('notifications')['notifications'] if each['pane'] != pane), key=lambda each: each['id'])['agent']
+
+            def listening(port):
+                """The processes of this test's agents that listen on `port`."""
+                return [int(pid) for pid in subprocess.run(['pgrep', '-f', f'http.server {port} --bind'], capture_output=True, text=True).stdout.split()]
 
             def keys(name, *pressed):
                 subprocess.run([*tmux, 'send-keys', '-t', name, *pressed], env=env, check=True)
@@ -580,9 +592,10 @@ def main():
             shows('a', 'Beta')
             gate.touch()
             wait_for(lambda: not working(), lambda: f'It still runs: {working()}')
-            told('a turn ended with no terminal to show it')
+            told('a turn ended with no terminal to show it', 'finished')
+            assert named_last() == 'Alpha Fixture title', alerts.call('notifications')
             shows('a', 'Alpha')
-            told('and the first terminal back shows it', 'finished')
+            told('and the first terminal back shows it')
             shows('b', 'Alpha')
             shows('a', 'Beta')
             shows('a', 'Alpha')
@@ -593,14 +606,14 @@ def main():
             asked = len(model.requests)
             gate.touch()
             wait_for(lambda: len(model.requests) > asked, 'Its question was not asked')
-            told('a question asked with no terminal to show it')
+            told('a question asked with no terminal to show it', 'needs input')
             shows('a', 'Alpha')
             asks('a')
-            told('and the first terminal back shows it', 'needs input')
+            told('and the first terminal back shows it')
             shows('b', 'Alpha')
             asks('b')
             told('and the second')
-            print('PASS what ended or was asked off screen is told by the first terminal back, once')
+            print('PASS what ended or was asked off screen is told then, once, under its own title')
 
             leave_worker()
             join_worker()
@@ -634,19 +647,43 @@ def main():
             told('its terminals left a running session while no worker ran')
             gate.touch()
             wait_for(lambda: not working(), lambda: f'It still runs: {working()}')
+            told('and it ended', 'finished')
             shows('a', 'Alpha')
             shows('b', 'Alpha')
-            told('and came back once it ended', 'finished')
+            told('and they came back')
             gate = hold('a')
             at('b', 'running', 'The turn of the session it shows is not its state')
             kept('a')
             kept('b')
             leave_worker()
             gate.touch()
-            # Until both terminals say so: its alert is listed only for a client the next worker has by then.
             wait_for(lambda: all(record(name).get('state') == 'input' for name in ('a', 'b')), lambda: f'It still runs: {working()}')
             join_worker()
             told('a turn two terminals show ended while no worker ran', 'finished')
+
+            def ended(session):
+                """A terminal, gone or not, journaled how the last turn of the session ended."""
+                entries = [entry for file in (directory / 'state/vendetta/history').glob('hook-opencode-*.json')
+                           for entry in json.loads(file.read_bytes()) if entry['session_id'] == session]
+                return max(entries, key=lambda entry: entry['updated_ms'])['activity'] in ('completed', 'stopped')
+            for what in ('moved on', 'exited'):
+                start('d', '--session', sessions['Alpha'])
+                at('d', 'input' if what == 'exited' else 'idle', 'It did not open the session')
+                for name in ('a', 'b'):
+                    shows(name, 'Beta')
+                gate = hold('d')
+                kept('d')
+                leave_worker()
+                gate.touch()
+                wait_for(lambda: record('d').get('state') == 'input', lambda: f'It still runs: {working()}')
+                if what == 'exited':
+                    keys('d', 'C-c')
+                    wait_for(lambda: subprocess.run([*tmux, 'has-session', '-t', 'd'], env=env, capture_output=True).returncode, 'It did not exit')
+                else:
+                    shows('d', 'Beta')
+                wait_for(lambda: ended(sessions['Alpha']), 'It did not journal the end')
+                join_worker()
+                told(f'a turn ended while no worker ran, and its terminal then {what}', 'finished')
             send('b', 'NEXT and last')
             told('and the turn after it', 'finished')
             told('nothing more')
@@ -681,6 +718,31 @@ def main():
                 told('the command, the subagent it woke, and the turn that woke in turn', 'finished')
             told('nothing more')
             print('PASS a turn is finished once the subagents it left are, across a restart too')
+
+            port = waiting.free_port()
+            for what in ('its terminal shows it', 'its terminal left it'):
+                send('a', f'BACK exec python3 -m http.server {port} --bind 127.0.0.1')
+                wait_for(lambda: agent('a')['detail'].startswith('Turn complete') or agent('a').get('background'), lambda: f'No server: {agent("a")}')
+                if what == 'its terminal left it':
+                    shows('a', 'Beta')
+                told(f'a turn left a server, and {what}', 'finished')
+                if what == 'its terminal left it':
+                    shows('a', 'Alpha')
+                at('a', 'input', 'A server keeps it working')
+                assert not agent('a').get('background'), agent('a')
+                for shell in listening(port):
+                    os.kill(shell, signal.SIGTERM)
+                told('its end woke the session, whose turn that is', 'finished')
+            print('PASS a server left in the background does not keep its agent working')
+
+            send('a', f'BACK sleep {seconds}')
+            wait_for(lambda: agent('a').get('background') and commands(), lambda: f'Its background command does not show: {agent("a")}')
+            told('a turn that left a command')
+            subprocess.run(['opencode', 'service', 'restart'], env=env, check=True, capture_output=True, timeout=60)
+            at('a', 'input', "It works on what the last server ran")
+            assert not commands() and servers() != [server], (commands(), servers())
+            told('the command went with its server', 'finished')
+            print('PASS a command that went with its OpenCode server keeps no agent working')
         finally:
             (directory / 'release').touch()
             for control in (rpc, second):
