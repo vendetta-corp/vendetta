@@ -8,7 +8,7 @@ use anyhow::Result;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use vendetta_harness::wire::{self, Cursor, HistoryRead, MessagesRead, ProgressRead, SessionRef};
-use vendetta_protocol::{FinalReference, ProgressContent};
+use vendetta_protocol::{FinalReference, NoFinal, ProgressContent};
 
 pub use vendetta_harness::wire::{HistoryContent, Message, ToolCall};
 
@@ -384,13 +384,15 @@ pub fn read_tool_detail(
         })
 }
 
-/// The full text of one unchanged final reply; `vendetta_protocol::NoFinal`
-/// says why there is none.
+/// The full text of one unchanged final reply; [`NoFinal`] says why there is
+/// none.
 pub fn read_final(reference: &FinalReference) -> Result<String> {
-    anyhow::ensure!(
-        keeps_transcripts(&reference.provider),
-        "Unsupported final provider"
-    );
+    // One of a harness that is not here now may be read once it is.
+    if vendetta_base::harnesses::get(&reference.provider)
+        .is_some_and(|harness| !harness.capabilities.transcripts)
+    {
+        return Err(NoFinal::refused("Unsupported final provider"));
+    }
     // Another worker's reply: only the coordinator's route reads it, there.
     anyhow::ensure!(
         reference.worker.is_none(),

@@ -3,7 +3,7 @@
 use super::*;
 use crate::agents::prompts::{Origin, OriginKind};
 use serde_json::Value;
-use vendetta_protocol::{MAX_PROGRESS_TEXT_BYTES, NoFinal};
+use vendetta_protocol::MAX_PROGRESS_TEXT_BYTES;
 
 use serde_json::json;
 use std::io::Write;

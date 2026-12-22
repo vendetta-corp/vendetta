@@ -732,23 +732,23 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
         "path":dir.path().join("missing.jsonl"),"record_id":"r",
         "digest":"0".repeat(64),"offset":0
     });
-    let error = control
-        .call("read_final", json!({"reference":reference}))
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("Exact final transcript is unavailable"),
-        "{error}"
-    );
-    let mut invalid = reference.clone();
-    invalid["provider"] = json!("agy");
-    assert_eq!(
-        control
-            .call("read_final", json!({"reference":invalid}))
+    use vendetta_protocol::NoFinal;
+    for (provider, why) in [
+        // Its transcript is not there.
+        ("fixture", NoFinal::Gone),
+        // It keeps no transcripts.
+        (vendetta_layers_testing::STORED, NoFinal::Refused),
+        // Not here now.
+        ("agy", NoFinal::NotNow),
+    ] {
+        let mut reference = reference.clone();
+        reference["provider"] = json!(provider);
+        let error = control
+            .call("read_final", json!({"reference":reference}))
             .unwrap_err()
-            .to_string(),
-        "Unsupported final provider"
-    );
+            .to_string();
+        assert_eq!(NoFinal::of(&error), why, "{provider}: {error}");
+    }
     assert!(control.call("read_final", json!({})).is_err());
     assert_eq!(
         control
