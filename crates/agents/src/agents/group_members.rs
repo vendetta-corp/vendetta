@@ -144,7 +144,7 @@ pub enum Claimed {
     /// Recorded now: this call alone may submit it.
     New,
     /// It has a record: this one, as it stands.
-    Known(Turn),
+    Known(Box<Turn>),
 }
 
 impl Groups {
@@ -219,7 +219,7 @@ impl Groups {
             if known.group != turn.group || known.no != turn.no {
                 bail!("This turn is another member's");
             }
-            return Ok(Claimed::Known(known.clone()));
+            return Ok(Claimed::Known(Box::new(known.clone())));
         }
         self.prune(turn.at_ms);
         ensure!(self.turns.len() < MAX_TURNS, "Too many group turns");
