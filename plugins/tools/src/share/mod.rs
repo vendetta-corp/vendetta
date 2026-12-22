@@ -199,12 +199,17 @@ impl Sharing {
         let mut changed = false;
         // Its folder removed takes the gateway's socket and what was delivered:
         // both are made again once the folder holding it is there.
-        if let Some(listener) = served.relay.take_if(|listener| !listener.present()) {
+        let unserved = served
+            .relay
+            .as_ref()
+            .is_some_and(|listener| !listener.present());
+        if unserved || (served.offered.is_some() && !deliver::there(&spot.dir)) {
             if !serve_again(&spot.dir) {
-                served.relay = Some(listener);
                 return false;
             }
-            stop_listener(listener);
+            if unserved && let Some(listener) = served.relay.take() {
+                stop_listener(listener);
+            }
             served.delivered = None;
         }
         // What it may use reaches the sessions it has open at once, and
@@ -378,6 +383,69 @@ mod tests {
         assert!(there(), "{:?}", served.error);
         Sharing::stop(served);
         assert!(!socket.exists());
+    }
+
+    /// The same for a target given skills alone, which has no socket to miss.
+    #[test]
+    fn a_folder_made_again_gets_its_skills_again_with_no_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("store"));
+        let hash = store
+            .put(
+                &[File {
+                    path: "SKILL.md".into(),
+                    mode: 0o644,
+                    bytes: b"one".to_vec(),
+                }],
+                None,
+            )
+            .unwrap();
+        let given = [("one".to_owned(), hash)];
+        let holder = dir.path().join("shop");
+        let spot = Spot {
+            id: "sandbox:shop".into(),
+            dir: holder.join("tools"),
+            inside: holder.join("tools"),
+            // SAFETY: getuid has no failure mode.
+            uid: unsafe { libc::getuid() },
+            owner: String::new(),
+        };
+        let sharing = Sharing::new(Arc::new(|| anyhow::bail!("unused")), Arc::new(|_, _| false));
+        let none = Target {
+            id: spot.id.clone(),
+            allow: Vec::new(),
+            all: false,
+            skip: Vec::new(),
+        };
+        let mut served = Served::default();
+        let sync = |served: &mut Served| {
+            let desired = DesiredShare {
+                given: &given,
+                store: &store,
+                bridge_path: std::path::Path::new("/usr/local/bin/vendetta"),
+                revision: 1,
+            };
+            sharing.sync(served, &spot, &none, false, desired);
+        };
+        let place = deliver::Place {
+            dir: &spot.dir,
+            inside: &spot.inside,
+            bridge: std::path::Path::new("/usr/local/bin/vendetta"),
+        };
+        let skill = place.root().join("skills/one/SKILL.md");
+        sync(&mut served);
+        assert!(
+            served.relay.is_none() && skill.exists(),
+            "{:?}",
+            served.error
+        );
+        std::fs::remove_dir_all(&holder).unwrap();
+        sync(&mut served);
+        assert!(!holder.exists());
+        std::fs::create_dir(&holder).unwrap();
+        sync(&mut served);
+        assert!(skill.exists(), "{:?}", served.error);
+        Sharing::stop(served);
     }
 
     #[test]

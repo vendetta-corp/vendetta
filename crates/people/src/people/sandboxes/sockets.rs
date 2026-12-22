@@ -391,7 +391,11 @@ mod tests {
         assert!(UnixStream::connect(&path).is_ok(), "the new one's went");
         new.serve(&[]);
         assert!(!path.exists());
-        // Both accepts end, the one no connection reaches any more too.
+        // Both accepts end, the one no connection reaches any more too: on
+        // Linux, where a reporter runs, by the shutdown.
+        if !cfg!(target_os = "linux") {
+            return;
+        }
         drop((old, new));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while Arc::strong_count(&up) > 1 {

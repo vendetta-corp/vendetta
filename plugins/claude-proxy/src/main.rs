@@ -231,7 +231,8 @@ struct Live {
 }
 
 impl Live {
-    /// Whether every socket it should have is served, and still there.
+    /// Whether every socket it should have is served, and still there, as
+    /// is its folder, which one with no socket has too.
     fn complete(&self) -> bool {
         let served = |wanted: bool, listener: &Option<Listener>| {
             !wanted || listener.as_ref().is_some_and(Listener::present)
@@ -239,6 +240,7 @@ impl Live {
         served(self.target.claude, &self.claude)
             && served(self.target.codex, &self.codex)
             && served(self.target.agy, &self.agy)
+            && self.target.dir.is_dir()
     }
 
     fn refused_ms(&self) -> u64 {
@@ -502,15 +504,16 @@ fn pause_targets(
     (target_info, paused)
 }
 
-/// `target` with only the sockets still in `adopted`: one that went since, or
-/// that another proxy took over, is not bound anew by a proxy that is leaving.
-fn held(mut target: Target, adopted: &Adopted) -> Target {
+/// `target` with only the sockets still in `adopted`, or none of it: one that
+/// went since, or that another proxy took over, is not bound anew by a proxy
+/// that is leaving, nor is a removed target's folder made again.
+fn held(mut target: Target, adopted: &Adopted) -> Option<Target> {
     let has = |socket: &str| adopted.contains_key(&(target.id.clone(), socket.to_owned()));
     let (claude, codex, agy) = (has(SOCKET), has(CODEX_SOCKET), has(AGY_SOCKET));
     target.claude &= claude;
     target.codex &= codex;
     target.agy &= agy;
-    target
+    (target.claude || target.codex || target.agy).then_some(target)
 }
 
 fn finish_drain(paused: Vec<PausedSocket>, slots: &Slots, acked: bool) {
@@ -594,7 +597,9 @@ fn drain_and_handover(
         // We are accepting new requests again until a late successor connects.
         shared.draining.store(false, Ordering::Release);
         for (target, used) in std::mem::take(&mut target_info) {
-            let target = held(target, &resume_adopted);
+            let Some(target) = held(target, &resume_adopted) else {
+                continue;
+            };
             let live = start(target, shared, used, &mut resume_adopted);
             if live.claude.is_some() || live.codex.is_some() || live.agy.is_some() {
                 active.insert(live.target.id.clone(), live);
@@ -1232,6 +1237,9 @@ mod tests {
             assert!(!target.dir.join(socket).exists(), "{socket}");
         }
         assert_eq!(state_of(&live, token::now_ms()), "ready");
+        // Its folder, which its sandbox mounts, is missed as a socket is.
+        std::fs::remove_dir_all(&target.dir).unwrap();
+        assert!(!live.complete());
         stop(live);
         // Codex granted without Claude: its socket alone (#341).
         let codex_only = Target {
@@ -1321,7 +1329,9 @@ mod tests {
         // Nor does one resuming until its successor comes bind there anew.
         let (unix, own) = SocketFile::bind(&target.dir.join(CODEX_SOCKET)).unwrap();
         adopted.insert((target.id.clone(), CODEX_SOCKET.to_owned()), (own, unix));
-        let live = start(held(target.clone(), &adopted), &shared, 0, &mut adopted);
+        assert!(held(target.clone(), &Adopted::new()).is_none());
+        let resumed = held(target.clone(), &adopted).unwrap();
+        let live = start(resumed, &shared, 0, &mut adopted);
         assert!(live.complete() && live.claude.is_none() && live.codex.is_some());
         stop(live);
         stays(&file, "resumed");
@@ -1420,6 +1430,19 @@ mod tests {
         assert!(live.complete());
         let mut targets = BTreeMap::new();
         targets.insert(target.id.clone(), live);
+        // A sandbox removed meanwhile is not made again by resuming.
+        let holder = directory.path().join("shop");
+        let removed = Target {
+            id: "sandbox:shop".into(),
+            kind: "sandbox".into(),
+            sandbox: Some("shop".into()),
+            dir: holder.join("claude"),
+            ..target.clone()
+        };
+        let live = start(removed.clone(), &shared, 0, &mut adopted);
+        assert!(live.complete());
+        targets.insert(removed.id, live);
+        std::fs::remove_dir_all(&holder).unwrap();
         unsafe {
             std::env::set_var("XDG_STATE_HOME", &state);
             std::env::set_var("VENDETTA_TEST_HANDOVER_MS", "50");
@@ -1440,6 +1463,7 @@ mod tests {
         assert_eq!(fds.len(), 1);
         drop(fds);
         handle.join().unwrap();
+        assert!(!holder.exists(), "the removed sandbox's folder was made");
     }
 
     #[test]

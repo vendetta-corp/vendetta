@@ -286,6 +286,12 @@ fn changes(skills: &str, servers: &str, library: u64) -> u64 {
     u64::from_be_bytes(hash[..8].try_into().expect("eight bytes")) >> 1
 }
 
+/// Whether what was delivered to a target is still there: a folder removed
+/// took its `state.json`, written last, with it.
+pub fn there(dir: &Path) -> bool {
+    dir.join(TOP).join(DIR).join("state.json").exists()
+}
+
 /// The servers a target's folder offers now, as last delivered: `None`
 /// before a first delivery.
 pub fn delivered_servers(dir: &Path) -> Option<std::collections::BTreeSet<String>> {
