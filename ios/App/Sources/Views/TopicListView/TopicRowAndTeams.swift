@@ -124,11 +124,15 @@ struct TopicRow: View, Equatable {
             } else {
                 HStack(spacing: 8) {
                     place.layoutPriority(1)
-                    ViewThatFits(in: .horizontal) {
-                        if let manager { Text(manager).foregroundStyle(Quiet.muted).fixedSize() }
-                        Color.clear.frame(width: 0, height: 0)
+                    if let manager {
+                        ViewThatFits(in: .horizontal) {
+                            Text(manager).foregroundStyle(Quiet.muted).fixedSize()
+                            Color.clear.frame(width: 0, height: 0)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    } else {
+                        Spacer(minLength: 0)
                     }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
                     if hasEnds(feed) { ends(feed) }
                 }
             }
