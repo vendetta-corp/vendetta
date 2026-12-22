@@ -16,7 +16,7 @@ use std::{
 
 use super::super::Kit;
 use super::scan::run_boundary;
-use super::{MAX_LINE_BYTES, NOFOLLOW, NONBLOCK, anchor};
+use super::{MAX_LINE_BYTES, NOFOLLOW, NONBLOCK, anchor, in_place, recover_offset};
 use crate::wire::ToolCall;
 use crate::{MAX_SCAN_BYTES, ProgressItem, TurnEvent, hash_bytes};
 use vendetta_protocol::relayed::{EditStatus, LiveEdit};
@@ -38,15 +38,14 @@ pub(crate) struct ProgressResult {
     pub(crate) path: Option<PathBuf>,
 }
 
+/// As a messages cursor, one kept by another build may have fields this one lacks.
 #[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 struct ProgressCursor {
     v: u8,
     conversation: String,
     provider: String,
     session_id: String,
     path_hash: u64,
-    device: u64,
     inode: u64,
     offset: u64,
     anchor: u64,
@@ -124,20 +123,29 @@ pub(crate) fn read_progress(
             if cursor.conversation == conversation
                 && cursor.provider == provider.id
                 && cursor.session_id == session_id
-                && cursor.path_hash == path_hash
-                && cursor.device == metadata.dev() =>
+                && cursor.path_hash == path_hash =>
         {
-            if cursor.inode == metadata.ino()
-                && cursor.offset <= len
+            if cursor.offset <= len
                 && cursor.baseline_end <= len
                 && len - cursor.offset <= MAX_SCAN_BYTES
-                && anchor(&mut file, cursor.offset)? == Some(cursor.anchor)
+                && in_place(
+                    provider,
+                    &mut file,
+                    session_id,
+                    (cursor.offset, cursor.anchor, cursor.inode),
+                )?
             {
                 Some(cursor)
             } else if cursor.offset >= cursor.baseline_end
-                && let Some(offset) = provider.recover_offset(&mut file, len, cursor.anchor)?
+                && let Some(offset) = recover_offset(
+                    provider,
+                    &mut file,
+                    len,
+                    MAX_SCAN_BYTES,
+                    session_id,
+                    cursor.anchor,
+                )?
             {
-                cursor.inode = metadata.ino();
                 cursor.offset = offset;
                 cursor.baseline_end = offset;
                 Some(cursor)
@@ -157,7 +165,6 @@ pub(crate) fn read_progress(
                 provider: provider.to_string(),
                 session_id: session_id.into(),
                 path_hash,
-                device: metadata.dev(),
                 inode: metadata.ino(),
                 offset: 0,
                 anchor: 0,
@@ -198,6 +205,7 @@ pub(crate) fn read_progress(
             .is_some(),
         "Transcript header changed while reading"
     );
+    cursor.inode = metadata.ino();
     cursor.anchor =
         anchor(&mut file, cursor.offset)?.context("Transcript changed while reading progress")?;
     let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&cursor)?);

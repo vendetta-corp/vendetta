@@ -188,8 +188,6 @@ pub enum Capability {
     /// Its replies read from a time: `read_agent_messages` `since_start`
     /// reads on from the first owner input after the agent's process started.
     ReadsSinceStart,
-    /// Atomically rewrites earlier transcript records during a live turn.
-    RewritesTranscripts,
     /// Its conversations' titles come from their own metadata; a pane's comes
     /// first where the harness declares `titles_pane`.
     ConversationTitles,

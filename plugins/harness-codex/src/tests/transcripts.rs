@@ -522,7 +522,7 @@ both! {
         .unwrap();
         assert!(read_final(&restored).is_err());
         fs::write(file.path(), format!("{header}{record}{record}")).unwrap();
-        // Unchanged inode plus exact offset still identifies the delivered
+        // The digest at the exact offset still identifies the delivered
         // record, even when a later record reuses its provider ID.
         assert_eq!(read_final(&restored).unwrap(), text);
 

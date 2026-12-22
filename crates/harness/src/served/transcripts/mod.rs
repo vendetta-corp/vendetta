@@ -18,10 +18,7 @@ use std::{
 };
 
 use super::Kit;
-use crate::{
-    MAX_IMAGE_BASE64_BYTES, MAX_IMAGES, MAX_SCAN_BYTES, ParseContext, hash_bytes,
-    same_blob_metadata,
-};
+use crate::{MAX_IMAGE_BASE64_BYTES, MAX_IMAGES, ParseContext, hash_bytes};
 use vendetta_protocol::{FinalReference, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES};
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_MESSAGES: usize = 64;
@@ -43,15 +40,16 @@ pub(crate) struct ReadResult {
     pub(crate) held_until_ms: Option<i64>,
 }
 
+/// Where a read goes on: after the record `anchor` hashes, ending at `offset`.
+/// A field a cursor kept by another build has and this one lacks is ignored.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Cursor {
     pub(super) v: u8,
     pub(super) conversation: String,
     pub(super) provider: String,
     pub(super) session_id: String,
     pub(super) path_hash: u64,
-    pub(super) device: u64,
+    /// Only for a cursor after the header alone ([`in_place`]).
     pub(super) inode: u64,
     pub(super) offset: u64,
     pub(super) anchor: u64,
@@ -67,7 +65,8 @@ pub(super) struct Cursor {
 
 pub const MAX_FINAL_TEXT_BYTES: usize = 1024 * 1024;
 
-pub fn record_digest(reference: &FinalReference, line: &[u8]) -> String {
+/// What `reference` says its record is of, to hash with the record itself.
+fn identity_digest(reference: &FinalReference) -> Sha256 {
     let mut digest = Sha256::new();
     for part in [
         reference.provider.as_bytes(),
@@ -79,138 +78,155 @@ pub fn record_digest(reference: &FinalReference, line: &[u8]) -> String {
         digest.update((part.len() as u64).to_le_bytes());
         digest.update(part);
     }
-    digest.update(line);
-    format!("{:x}", digest.finalize())
+    digest
 }
 
-/// Reopen only this transcript and require one unchanged final record.
-/// OMP may relocate the record during an atomic rewrite, but never replace it.
-pub(crate) fn read_final(provider: &Kit, reference: &FinalReference) -> Result<String> {
-    reference.validate()?;
-    ensure!(
-        provider.capabilities.transcripts && reference.provider == provider.id,
-        "Unsupported final provider"
-    );
+pub fn record_digest(reference: &FinalReference, line: &[u8]) -> String {
+    format!(
+        "{:x}",
+        identity_digest(reference).chain_update(line).finalize()
+    )
+}
+
+/// The one record `reference` names, and where it is now. The session's header
+/// and the digest over the whole record prove it, so nothing else of the file
+/// has to have stayed: not its inode, nor its device's number, which a mount
+/// gives anew. It is read where it was, else looked for from the newest
+/// record back, as a harness that rewrites its transcript moves it. The
+/// digest covers the path too: a transcript moved elsewhere reads as gone.
+fn read_record(provider: &Kit, reference: &FinalReference) -> Result<(u64, Vec<u8>)> {
     let mut file = OpenOptions::new()
         .read(true)
         .custom_flags(NOFOLLOW | NONBLOCK)
         .open(&reference.path)
         .context("Exact final transcript is unavailable")?;
     let metadata = file.metadata()?;
-    ensure!(
-        metadata.is_file()
-            && metadata.dev() == reference.device
-            && (provider.rewrites_transcripts() || metadata.ino() == reference.inode),
-        "Final transcript identity changed"
-    );
+    ensure!(metadata.is_file(), "Final transcript is not a regular file");
     ensure!(
         provider
             .session_metadata_file(&mut file, &reference.session_id)
             .is_some(),
         "Final transcript header does not match"
     );
-    let anchored = metadata.ino() == reference.inode;
-    let start = if anchored {
-        reference.offset
-    } else {
-        metadata.len().saturating_sub(MAX_SCAN_BYTES)
+    let identity = identity_digest(reference);
+    let named = |line: &[u8]| {
+        format!("{:x}", identity.clone().chain_update(line).finalize()) == reference.digest
     };
-    ensure!(start < metadata.len(), "Exact final record is unavailable");
-    file.seek(SeekFrom::Start(start))?;
-    let mut reader = BufReader::new((&mut file).take(metadata.len() - start));
     let mut line = Vec::new();
-    let mut offset = start;
-    if !anchored && start != 0 {
-        // The bounded recovery window can begin inside a record. Never treat
-        // that suffix as an independently identified transcript record.
-        offset += reader.read_until(b'\n', &mut line)? as u64;
+    file.seek(SeekFrom::Start(reference.offset))?;
+    BufReader::new((&mut file).take(MAX_LINE_BYTES as u64)).read_until(b'\n', &mut line)?;
+    if line.ends_with(b"\n") && named(&line) {
+        return Ok((reference.offset, line));
     }
-    let mut found = None;
-    while offset < metadata.len() {
-        line.clear();
-        let count = (&mut reader)
-            .take((MAX_LINE_BYTES + 1) as u64)
-            .read_until(b'\n', &mut line)?;
-        ensure!(
-            count <= MAX_LINE_BYTES,
-            "Final transcript record exceeds safety limit"
-        );
-        if !line.ends_with(b"\n") {
-            // Newer incomplete appends do not invalidate an earlier final.
-            break;
-        }
-        let value: Value =
-            serde_json::from_slice(&line).context("Invalid final transcript record")?;
-        provider.validate_record(Some(&value), &reference.session_id)?;
-        let id = provider
-            .record_id(&value)
-            .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
-            .map(str::to_owned)
-            .unwrap_or_else(|| provider.fallback_id(offset, hash_bytes(&line)));
-        if id == reference.record_id {
-            ensure!(found.is_none(), "Final record is ambiguous");
-            ensure!(
-                (provider.rewrites_transcripts() || offset == reference.offset)
-                    && record_digest(reference, &line) == reference.digest,
-                "Final record changed"
-            );
-            let (content, text_type) = provider.final_text_blocks(&value);
-            // A harness whose final is plain text says so by its blocks' field.
-            let text_bytes: usize = match content {
-                Value::String(text) => text.len(),
-                content => content
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|block| block["type"] == text_type)
-                    .filter_map(|block| block["text"].as_str())
-                    .map(str::len)
-                    .sum(),
-            };
-            ensure!(
-                text_bytes > 0 && text_bytes <= MAX_FINAL_TEXT_BYTES,
-                "Full final text exceeds the speech reference limit or is empty"
-            );
-            // A zero text end suppresses image/blob resolution. Only the
-            // existing final-only parsers can supply speech text.
-            let message = provider
-                .parse_final(
-                    &value,
-                    &ParseContext {
-                        line_start: offset,
-                        line_hash: hash_bytes(&line),
-                        blob_root: None,
-                        text_end: 0,
-                    },
-                )?
-                .context("Referenced record is not a final answer")?;
-            ensure!(
-                !message.text.trim().is_empty() && message.text.len() <= MAX_FINAL_TEXT_BYTES,
-                "Full final text exceeds the speech reference limit or is empty"
-            );
-            found = Some(message.text);
-        }
-        if anchored {
-            break;
-        }
-        offset += count as u64;
-    }
-    drop(reader);
-    let after = file.metadata()?;
+    let found = find::newest(&mut file, metadata.len(), find::MAX_BYTES, named)?
+        .context("Exact final record is unavailable")?;
+    Ok((found.start, found.line))
+}
+
+/// The full text of the final reply `reference` names, never of a record that
+/// changed or is not a final.
+pub(crate) fn read_final(provider: &Kit, reference: &FinalReference) -> Result<String> {
+    reference.validate()?;
     ensure!(
-        same_blob_metadata(&metadata, &after)
-            && provider
-                .session_metadata_file(&mut file, &reference.session_id)
-                .is_some(),
-        "Final transcript changed while reading"
+        provider.capabilities.transcripts && reference.provider == provider.id,
+        "Unsupported final provider"
     );
-    found.context("Exact final record is unavailable")
+    let (offset, line) = read_record(provider, reference)?;
+    let value: Value = serde_json::from_slice(&line).context("Invalid final transcript record")?;
+    provider.validate_record(Some(&value), &reference.session_id)?;
+    let (content, text_type) = provider.final_text_blocks(&value);
+    // A harness whose final is plain text says so by its blocks' field.
+    let text_bytes: usize = match content {
+        Value::String(text) => text.len(),
+        content => content
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|block| block["type"] == text_type)
+            .filter_map(|block| block["text"].as_str())
+            .map(str::len)
+            .sum(),
+    };
+    ensure!(
+        text_bytes > 0 && text_bytes <= MAX_FINAL_TEXT_BYTES,
+        "Full final text exceeds the speech reference limit or is empty"
+    );
+    // A zero text end suppresses image/blob resolution. Only the
+    // existing final-only parsers can supply speech text.
+    let message = provider
+        .parse_final(
+            &value,
+            &ParseContext {
+                line_start: offset,
+                line_hash: hash_bytes(&line),
+                blob_root: None,
+                text_end: 0,
+            },
+        )?
+        .context("Referenced record is not a final answer")?;
+    ensure!(
+        !message.text.trim().is_empty() && message.text.len() <= MAX_FINAL_TEXT_BYTES,
+        "Full final text exceeds the speech reference limit or is empty"
+    );
+    Ok(message.text)
+}
+
+/// Whether `line` is the conversation's own header, which every file of it has.
+fn is_header(provider: &Kit, line: &[u8], session_id: &str) -> bool {
+    serde_json::from_slice::<Value>(line)
+        .is_ok_and(|value| provider.record_id(&value) == Some(session_id))
+}
+
+/// Whether the record a cursor was left after, `expected` its hash, still ends
+/// at `offset`. What it proves holds whatever file is at the path now: a
+/// rewrite, a copy, or the same one on a device mounted under another number.
+/// A header proves no continuity: after it alone, the file must be the same.
+fn in_place(
+    provider: &Kit,
+    file: &mut File,
+    session_id: &str,
+    (offset, expected, inode): (u64, u64, u64),
+) -> Result<bool> {
+    let metadata = file.metadata()?;
+    if offset > metadata.len() {
+        return Ok(false);
+    }
+    Ok(record_before(file, offset)?.is_some_and(|line| {
+        hash_bytes(&line) == expected
+            && (metadata.ino() == inode || !is_header(provider, &line, session_id))
+    }))
+}
+
+/// Where a cursor whose place moved goes on, within the last `within` bytes:
+/// after the one record its anchor is of. That record carries an id of its
+/// own, as a header, or a line written again and again, tells no place.
+fn recover_offset(
+    provider: &Kit,
+    file: &mut File,
+    len: u64,
+    within: u64,
+    session_id: &str,
+    expected: u64,
+) -> Result<Option<u64>> {
+    let found = find::newest(file, len, within, |line| {
+        hash_bytes(line) == expected
+            && serde_json::from_slice::<Value>(line).is_ok_and(|value| {
+                provider
+                    .record_id(&value)
+                    .is_some_and(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
+            })
+            && !is_header(provider, line, session_id)
+    })?;
+    Ok(found
+        .filter(|found| found.alone)
+        .map(|found| found.start + found.line.len() as u64))
 }
 
 /// Reserve a reply baseline before input when OMP/Claude has no transcript yet.
 /// A later file must contain a new real user record before any replies are exported.
 /// How far back recent history looks, from the transcript's last complete line:
 /// the first window usually suffices; long tool-heavy turns need the second.
+mod find;
 mod history;
 mod progress;
 mod scan;
@@ -268,7 +284,6 @@ fn deferred_cursor(
         provider: provider.to_string(),
         session_id: session_id.into(),
         path_hash: 0,
-        device: 0,
         inode: 0,
         offset: 0,
         anchor: 0,
@@ -372,40 +387,40 @@ pub(crate) fn read(
         header.0 == session_id,
         "Transcript header does not match this conversation"
     );
+    let path_hash = hash_bytes(path.as_os_str().as_bytes());
     let metadata = file.metadata()?;
-    let identity = FileIdentity {
-        path_hash: hash_bytes(path.as_os_str().as_bytes()),
-        device: metadata.dev(),
-        inode: metadata.ino(),
-    };
-    let current_len = metadata.len();
+    let (inode, current_len) = (metadata.ino(), metadata.len());
     let blob_root = provider.blob_root(&path, &header.1);
     let mut reset = false;
     let scan = if let Some(mut previous) = supplied {
         if previous.awaiting_user_since_ms.is_some()
             && previous.path_hash == 0
-            && previous.device == 0
-            && previous.inode == 0
             && previous.offset == 0
         {
-            previous.path_hash = identity.path_hash;
-            previous.device = identity.device;
-            previous.inode = identity.inode;
+            previous.path_hash = path_hash;
+            previous.inode = inode;
             previous.anchor = anchor(&mut file, 0)?.context("Transcript changed while reading")?;
         }
-        let mut positioned = previous.path_hash == identity.path_hash
-            && previous.device == identity.device
-            && previous.inode == identity.inode
-            && previous.offset <= current_len
+        let same_path = previous.path_hash == path_hash;
+        let mut positioned = same_path
             && !(previous.line_hash.is_some() && previous.offset == current_len)
-            && anchor(&mut file, previous.offset)? == Some(previous.anchor);
+            && in_place(
+                provider,
+                &mut file,
+                session_id,
+                (previous.offset, previous.anchor, previous.inode),
+            )?;
         if !positioned
-            && previous.path_hash == identity.path_hash
-            && previous.device == identity.device
+            && same_path
             && previous.line_hash.is_none()
-            && previous.text_offset == 0
-            && let Some(offset) =
-                provider.recover_offset(&mut file, current_len, previous.anchor)?
+            && let Some(offset) = recover_offset(
+                provider,
+                &mut file,
+                current_len,
+                find::MAX_BYTES,
+                session_id,
+                previous.anchor,
+            )?
         {
             previous.offset = offset;
             positioned = true;
@@ -442,9 +457,8 @@ pub(crate) fn read(
         conversation: conversation.into(),
         provider: provider.to_string(),
         session_id: session_id.into(),
-        path_hash: identity.path_hash,
-        device: identity.device,
-        inode: identity.inode,
+        path_hash,
+        inode,
         offset: scan.offset,
         anchor: anchor(&mut file, scan.offset)?.context("Transcript changed while reading")?,
         text_offset: scan.text_offset,
@@ -461,13 +475,6 @@ pub(crate) fn read(
         path: Some(path),
         held_until_ms: scan.held_until_ms,
     })
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct FileIdentity {
-    path_hash: u64,
-    device: u64,
-    inode: u64,
 }
 
 pub(super) struct Scan {
@@ -491,6 +498,17 @@ pub(super) fn stamp(value: &Value) -> Option<&str> {
 }
 
 pub(super) fn complete_end(file: &mut File, len: u64) -> Result<u64> {
+    let end = last_newline(file, len)?;
+    ensure!(
+        end.is_some() || len <= MAX_LINE_BYTES as u64,
+        "Transcript record exceeds the 16 MiB safety limit"
+    );
+    Ok(end.unwrap_or(0))
+}
+
+/// The end of the last newline before `len`, looked for no further back than
+/// a record's bound.
+fn last_newline(file: &mut File, len: u64) -> Result<Option<u64>> {
     let lower = len.saturating_sub(MAX_LINE_BYTES as u64);
     let mut end = len;
     let mut buffer = [0u8; 8192];
@@ -500,30 +518,33 @@ pub(super) fn complete_end(file: &mut File, len: u64) -> Result<u64> {
         file.seek(SeekFrom::Start(start))?;
         file.read_exact(slice)?;
         if let Some(position) = slice.iter().rposition(|byte| *byte == b'\n') {
-            return Ok(start + position as u64 + 1);
+            return Ok(Some(start + position as u64 + 1));
         }
         end = start;
     }
-    ensure!(
-        lower == 0,
-        "Transcript record exceeds the 16 MiB safety limit"
-    );
-    Ok(0)
+    Ok(None)
 }
 
+/// The hash of the last complete record, not of OMP's mutable leading title slot.
 pub(super) fn anchor(file: &mut File, offset: u64) -> Result<Option<u64>> {
+    Ok(record_before(file, offset)?.map(|line| hash_bytes(&line)))
+}
+
+/// The record that ends at `offset`, empty at the file's start.
+fn record_before(file: &mut File, offset: u64) -> Result<Option<Vec<u8>>> {
     if offset == 0 {
-        return Ok(Some(hash_bytes(&[])));
+        return Ok(Some(Vec::new()));
     }
-    let start = complete_end(file, offset - 1)?;
+    // Of a record past the bound, which is skipped whole, its last part.
+    let start = last_newline(file, offset - 1)?
+        .unwrap_or((offset - 1).saturating_sub(MAX_LINE_BYTES as u64));
     file.seek(SeekFrom::Start(start))?;
     let mut line = Vec::new();
     file.take(offset - start).read_to_end(&mut line)?;
     if line.len() as u64 != offset - start || !line.ends_with(b"\n") {
         return Ok(None);
     }
-    // Hash the last complete record, not OMP's mutable leading title slot.
-    Ok(Some(hash_bytes(&line)))
+    Ok(Some(line))
 }
 
 fn encode_cursor(cursor: &Cursor) -> Result<String> {

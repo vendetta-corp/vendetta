@@ -437,8 +437,6 @@ pub(super) fn scan(
                     record_id: message.id.clone(),
                     digest: String::new(),
                     offset: result.offset,
-                    device: cursor.device,
-                    inode: cursor.inode,
                     sandbox: None,
                     peer: None,
                     worker: None,

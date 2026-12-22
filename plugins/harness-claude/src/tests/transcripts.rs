@@ -1260,22 +1260,20 @@ both! {
         }
     }
 
-    fn claude_replacement_resets_and_invalidates_exact_final_reference() {
+    fn a_rewritten_transcript_goes_on_where_it_was_read_and_its_finals_stay_readable() {
         let dir = tempdir();
         let (path, mut file) = claude_file(dir.path());
-        let base = read("claude", CLAUDE_SESSION, "c", Some(&path), None).unwrap();
-        writeln!(
-            file,
-            "{}",
+        let record = |id: &str, text: &str| {
             claude_record(
                 dir.path(),
-                "final",
+                id,
                 "assistant",
                 "end_turn",
-                json!([{"type":"text","text":"answer"}])
+                json!([{"type":"text","text":text}]),
             )
-        )
-        .unwrap();
+        };
+        let base = read("claude", CLAUDE_SESSION, "c", Some(&path), None).unwrap();
+        writeln!(file, "{}", record("final", "answer")).unwrap();
         let reply = read(
             "claude",
             CLAUDE_SESSION,
@@ -1284,9 +1282,39 @@ both! {
             Some(&base.cursor),
         )
         .unwrap();
+        let reference = reply.messages[0].final_reference.as_ref().unwrap();
+        // A copy put in its place is the same transcript.
         let replacement = dir.path().join("replacement");
         fs::copy(&path, &replacement).unwrap();
         fs::rename(&replacement, &path).unwrap();
+        let same = read(
+            "claude",
+            CLAUDE_SESSION,
+            "c",
+            Some(&path),
+            Some(&kept_cursor(&reply.cursor)),
+        )
+        .unwrap();
+        assert!(!same.reset && same.messages.is_empty());
+        assert_eq!(read_final(&kept_reference(reference)).unwrap(), "answer");
+        // Claude removed an earlier message: what follows it moved back.
+        let whole = fs::read_to_string(&path).unwrap();
+        let (_, kept) = whole.split_once('\n').unwrap();
+        fs::write(&path, format!("{kept}{}\n", record("next", "more"))).unwrap();
+        let next = read(
+            "claude",
+            CLAUDE_SESSION,
+            "c",
+            Some(&path),
+            Some(&same.cursor),
+        )
+        .unwrap();
+        assert!(!next.reset);
+        assert_eq!(next.messages[0].text, "more");
+        assert_eq!(read_final(reference).unwrap(), "answer");
+        // The message itself changed: the reference and the cursor name nothing.
+        fs::write(&path, kept.replace("answer", "edited")).unwrap();
+        assert!(read_final(reference).is_err());
         let reset = read(
             "claude",
             CLAUDE_SESSION,
@@ -1296,16 +1324,6 @@ both! {
         )
         .unwrap();
         assert!(reset.reset && reset.messages.is_empty());
-        assert!(read_final(reply.messages[0].final_reference.as_ref().unwrap()).is_err());
-        let resumed = read(
-            "claude",
-            CLAUDE_SESSION,
-            "c",
-            Some(&path),
-            Some(&reset.cursor),
-        )
-        .unwrap();
-        assert!(!resumed.reset && resumed.messages.is_empty());
     }
 
     fn claude_large_history_is_incremental_and_reread_is_exact() {

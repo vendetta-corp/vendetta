@@ -730,7 +730,7 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
     let reference = json!({
         "provider":"fixture","session_id":"s","conversation":"c",
         "path":dir.path().join("missing.jsonl"),"record_id":"r",
-        "digest":"0".repeat(64),"offset":0,"device":0,"inode":0
+        "digest":"0".repeat(64),"offset":0
     });
     let error = control
         .call("read_final", json!({"reference":reference}))

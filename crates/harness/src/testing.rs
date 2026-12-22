@@ -267,6 +267,23 @@ pub fn decode_cursor(cursor: &str) -> Result<CursorFields> {
     Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(cursor)?)?)
 }
 
+/// `cursor` as a build before this one kept it: with the number of the file's
+/// device, which another mount has changed since.
+pub fn kept_cursor(cursor: &str) -> String {
+    let mut fields: serde_json::Value =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(cursor).unwrap()).unwrap();
+    fields["device"] = serde_json::json!(u64::MAX);
+    URL_SAFE_NO_PAD.encode(fields.to_string())
+}
+
+/// `reference` kept so, with its file's inode too, and read back.
+pub fn kept_reference(reference: &FinalReference) -> FinalReference {
+    let mut fields = serde_json::to_value(reference).unwrap();
+    fields["device"] = serde_json::json!(u64::MAX);
+    fields["inode"] = serde_json::json!(u64::MAX);
+    serde_json::from_value(fields).unwrap()
+}
+
 /// A harness's test support, in its tests' `support` module: `harness()`,
 /// [`both_ways!`] as `both!`, and the worker's reads of the harness, each
 /// asserting it is asked of `$provider`, the only harness the tests reach.
@@ -276,7 +293,9 @@ macro_rules! support {
         #[allow(unused_imports)]
         pub(super) use $crate::both_ways as both;
         #[allow(unused_imports)]
-        pub(super) use $crate::testing::{CursorFields, ProgressResult, ReadResult, decode_cursor};
+        pub(super) use $crate::testing::{
+            CursorFields, ProgressResult, ReadResult, decode_cursor, kept_cursor, kept_reference,
+        };
 
         pub(super) fn harness() -> &'static dyn $crate::Harness {
             $crate::testing::harness(&$plugin)

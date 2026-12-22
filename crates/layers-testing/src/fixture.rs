@@ -78,7 +78,6 @@ impl Plugin for Fixture {
                 Completes,
                 DefersBaseline,
                 ReadsSinceStart,
-                RewritesTranscripts,
                 ConversationTitles,
                 Sandboxes,
             ],

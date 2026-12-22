@@ -66,7 +66,6 @@ fn cursor_at(scan: Option<&Scan>) -> Cursor {
         provider: "claude".into(),
         session_id: "s".into(),
         path_hash: 0,
-        device: 0,
         inode: 0,
         offset: scan.map_or(0, |scan| scan.offset),
         anchor: 0,
@@ -315,4 +314,49 @@ fn progress_quote_tail_stays_bounded_with_unicode_and_many_lines() {
             assert!(line.starts_with("> "));
         }
     }
+}
+
+#[test]
+fn a_record_is_found_across_windows_the_newest_first_and_never_an_over_long_one() {
+    let line = |name: &str, size: usize| format!("{name}{}\n", "x".repeat(size));
+    let window = crate::MAX_SCAN_BYTES as usize;
+    // `b` spans two windows, `huge` more than two and the record's bound.
+    let parts = [
+        line("a", 10),
+        line("twice", 0),
+        line("huge", MAX_LINE_BYTES + window),
+        line("b", window + 5),
+        line("twice", 0),
+        line("twice", 0),
+        line("c", 10),
+        "unfinished".to_owned(),
+    ];
+    let mut file = tempfile::tempfile().unwrap();
+    std::io::Write::write_all(&mut file, parts.concat().as_bytes()).unwrap();
+    let len = file.metadata().unwrap().len();
+    let mut find = |name: &str, within: u64| {
+        find::newest(&mut file, len, within, |line| {
+            line.starts_with(name.as_bytes())
+        })
+        .unwrap()
+        .map(|found| {
+            let at = parts
+                .iter()
+                .scan(0, |end, part| {
+                    let start = *end;
+                    *end += part.len();
+                    Some((start as u64, part))
+                })
+                .position(|(start, part)| start == found.start && part.as_bytes() == found.line);
+            (at.expect("a whole record, at its place"), found.alone)
+        })
+    };
+    assert_eq!(find("a", u64::MAX), Some((0, true)));
+    assert_eq!(find("b", u64::MAX), Some((3, true)));
+    assert_eq!(find("twice", u64::MAX), Some((5, false)));
+    assert_eq!(find("c", u64::MAX), Some((6, true)));
+    for none in ["huge", "xxx", "unfinished"] {
+        assert_eq!(find(none, u64::MAX), None, "{none}");
+    }
+    assert_eq!(find("a", 100), None);
 }

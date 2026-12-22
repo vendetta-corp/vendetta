@@ -11,7 +11,6 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Seek, SeekFrom, Write},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 use vendetta_harness::{MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SCAN_BYTES};
@@ -22,6 +21,14 @@ use vendetta_protocol::{
 use vendetta_harness::testing::{
     MAX_BATCH_IMAGE_BYTES, MAX_FINAL_TEXT_BYTES, MAX_LINE_BYTES, MAX_MESSAGES, MAX_TEXT_BYTES,
     record_digest,
+};
+
+const COMMENTARY: ProgressContent = ProgressContent {
+    commentary: true,
+    reasoning: false,
+    tool_calls: false,
+    separate_responses: false,
+    edits: false,
 };
 
 fn decode_progress_cursor(cursor: &str) -> anyhow::Result<CursorFields> {
@@ -108,6 +115,115 @@ fn managed_image_session() -> (tempfile::TempDir, PathBuf, PathBuf) {
     fs::create_dir(&blobs).unwrap();
     fs::write(&session, omp_header("images", dir.path())).unwrap();
     (dir, session, blobs)
+}
+
+/// A conversation read up to its prompt, which a comment and a reply follow.
+struct Kept {
+    _dir: tempfile::TempDir,
+    path: PathBuf,
+    messages: String,
+    progress: String,
+}
+
+impl Kept {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let asked = format!("{}{}", omp_header("kept", dir.path()), progress_user());
+        fs::write(&path, &asked).unwrap();
+        let messages = read("omp", "kept", "conversation", Some(&path), None)
+            .unwrap()
+            .cursor;
+        let progress = read_progress(
+            "omp",
+            "kept",
+            "conversation",
+            Some(&path),
+            None,
+            true,
+            COMMENTARY,
+        )
+        .unwrap()
+        .cursor;
+        let reply = omp_message(
+            Some("reply"),
+            "stop",
+            json!([{"type":"text","text":"Done"}]),
+        );
+        let comment = progress_comment("Working");
+        fs::write(&path, format!("{asked}{comment}{reply}")).unwrap();
+        Self {
+            _dir: dir,
+            path,
+            messages,
+            progress,
+        }
+    }
+
+    fn read(&self, cursor: &str) -> anyhow::Result<ReadResult> {
+        read(
+            "omp",
+            "kept",
+            "conversation",
+            Some(&self.path),
+            Some(cursor),
+        )
+    }
+}
+
+/// A conversation read up to its first reply, then rewritten with that reply
+/// moved, and more than a scan's budget and a second reply after it.
+struct Rewritten {
+    _dir: tempfile::TempDir,
+    path: PathBuf,
+    first: ReadResult,
+}
+
+impl Rewritten {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let header = omp_header("long", dir.path());
+        let reply = |id: &str, text: &str| {
+            omp_message(Some(id), "stop", json!([{"type":"text","text":text}]))
+        };
+        let tool = |size: usize| {
+            format!(
+                "{}\n",
+                json!({"type":"message","message":{"role":"toolResult","content":"x".repeat(size)}})
+            )
+        };
+        fs::write(&path, &header).unwrap();
+        let base = read("omp", "long", "conversation", Some(&path), None).unwrap();
+        let first = reply("first", "First");
+        fs::write(&path, format!("{header}{first}")).unwrap();
+        let read_first = read(
+            "omp",
+            "long",
+            "conversation",
+            Some(&path),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        let replacement = dir.path().join("replacement");
+        fs::write(
+            &replacement,
+            format!(
+                "{header}{}{first}{}{}{}",
+                progress_user(),
+                tool(300 * 1024).repeat(20),
+                tool(MAX_SCAN_BYTES as usize + 1),
+                reply("second", "Second")
+            ),
+        )
+        .unwrap();
+        fs::rename(&replacement, &path).unwrap();
+        Self {
+            _dir: dir,
+            path,
+            first: read_first,
+        }
+    }
 }
 
 vendetta_harness::both_ways! {
@@ -470,7 +586,7 @@ vendetta_harness::both_ways! {
         .unwrap();
         assert!(read_final(&restored).is_err());
         fs::write(file.path(), format!("{header}{record}{record}")).unwrap();
-        // Unchanged inode plus exact offset still identifies the delivered
+        // The digest at the exact offset still identifies the delivered
         // record, even when a later record reuses its provider ID.
         assert_eq!(read_final(&restored).unwrap(), text);
     }
@@ -501,8 +617,9 @@ vendetta_harness::both_ways! {
         fs::write(&replacement, format!("{header}{}{record}", progress_user())).unwrap();
         fs::rename(&replacement, &path).unwrap();
         assert_eq!(read_final(&reference).unwrap(), "Full final");
+        // Twice in the file, byte for byte, it still is the text delivered.
         fs::write(&path, format!("{header}{record}{record}")).unwrap();
-        assert!(read_final(&reference).is_err());
+        assert_eq!(read_final(&reference).unwrap(), "Full final");
         // Deliberately unavailable image data must not be opened by text-only
         // rereads, even when the exact final has an explicit image block.
         let with_image = omp_message(
@@ -522,6 +639,127 @@ vendetta_harness::both_ways! {
         )
         .unwrap();
         assert!(read_final(&reference).is_err());
+    }
+
+
+    fn a_kept_reference_reads_when_the_device_number_changed() {
+        let kept = Kept::new();
+        let next = kept.read(&kept.messages).unwrap();
+        let reference = next.messages[0].final_reference.as_ref().unwrap();
+        assert_eq!(read_final(&kept_reference(reference)).unwrap(), "Done");
+    }
+
+
+    fn a_kept_cursor_goes_on_when_the_device_number_changed() {
+        let kept = Kept::new();
+        let next = kept.read(&kept_cursor(&kept.messages)).unwrap();
+        assert!(!next.reset);
+        assert_eq!(next.messages[0].text, "Done");
+    }
+
+
+    fn a_kept_progress_cursor_goes_on_when_the_device_number_changed() {
+        let kept = Kept::new();
+        let working = read_progress(
+            "omp",
+            "kept",
+            "conversation",
+            Some(&kept.path),
+            Some(&kept_cursor(&kept.progress)),
+            false,
+            COMMENTARY,
+        )
+        .unwrap();
+        assert!(!working.reset);
+        assert_eq!(working.text, "\n\nWorking");
+    }
+
+
+    fn a_reference_reads_wherever_a_rewrite_moved_its_record() {
+        let long = Rewritten::new();
+        let reference = long.first.messages[0].final_reference.as_ref().unwrap();
+        assert_eq!(read_final(reference).unwrap(), "First");
+        // The record gone, or another in its place, is refused.
+        let whole = fs::read_to_string(&long.path).unwrap();
+        fs::write(&long.path, whole.replace("First", "Other")).unwrap();
+        assert!(read_final(reference).is_err());
+        let without: String = whole
+            .split_inclusive('\n')
+            .filter(|line| !line.contains("First"))
+            .collect();
+        fs::write(&long.path, without).unwrap();
+        assert!(read_final(reference).is_err());
+    }
+
+
+    fn a_cursor_goes_on_wherever_a_rewrite_moved_its_place() {
+        let long = Rewritten::new();
+        let (mut cursor, mut texts) = (long.first.cursor.clone(), Vec::new());
+        loop {
+            let next =
+                read("omp", "long", "conversation", Some(&long.path), Some(&cursor)).unwrap();
+            assert!(!next.reset);
+            texts.extend(next.messages.into_iter().map(|message| message.text));
+            cursor = next.cursor;
+            if !next.has_more {
+                break;
+            }
+        }
+        assert_eq!(texts, ["Second"]);
+    }
+
+
+    fn a_reference_never_follows_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let header = omp_header("linked", dir.path());
+        fs::write(&path, &header).unwrap();
+        let base = read("omp", "linked", "conversation", Some(&path), None).unwrap();
+        let reply = omp_message(Some("reply"), "stop", json!([{"type":"text","text":"Done"}]));
+        fs::write(&path, format!("{header}{reply}")).unwrap();
+        let next = read("omp", "linked", "conversation", Some(&path), Some(&base.cursor)).unwrap();
+        let reference = next.messages[0].final_reference.as_ref().unwrap();
+        assert_eq!(read_final(reference).unwrap(), "Done");
+        let elsewhere = dir.path().join("elsewhere.jsonl");
+        fs::rename(&path, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        assert!(read_final(reference).is_err());
+    }
+
+
+    fn a_record_past_the_bound_never_holds_the_cursor_that_passed_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let header = omp_header("huge", dir.path());
+        fs::write(&path, &header).unwrap();
+        let base = read("omp", "huge", "conversation", Some(&path), None).unwrap();
+        let progress =
+            read_progress("omp", "huge", "conversation", Some(&path), None, true, COMMENTARY)
+                .unwrap();
+        let huge = format!("{{\"pad\":\"{}\"}}\n", "a".repeat(MAX_LINE_BYTES));
+        fs::write(&path, format!("{header}{huge}")).unwrap();
+        let skipped =
+            read("omp", "huge", "conversation", Some(&path), Some(&base.cursor)).unwrap();
+        assert!(skipped.messages[0].text.contains("over 16 MiB"));
+        let fresh = read("omp", "huge", "conversation", Some(&path), None).unwrap();
+        let quiet = read_progress(
+            "omp",
+            "huge",
+            "conversation",
+            Some(&path),
+            Some(&progress.cursor),
+            false,
+            COMMENTARY,
+        )
+        .unwrap();
+        assert!(quiet.text.is_empty());
+        let reply = omp_message(Some("reply"), "stop", json!([{"type":"text","text":"Done"}]));
+        fs::write(&path, format!("{header}{huge}{reply}")).unwrap();
+        for cursor in [&skipped.cursor, &fresh.cursor] {
+            let next = read("omp", "huge", "conversation", Some(&path), Some(cursor)).unwrap();
+            assert!(!next.reset);
+            assert_eq!(next.messages[0].text, "Done");
+        }
     }
 
 
@@ -574,7 +812,8 @@ vendetta_harness::both_ways! {
         .unwrap();
         fs::rename(&replacement, file.path()).unwrap();
         assert_eq!(read_final(reference).unwrap(), "Exact full final");
-        fs::write(file.path(), format!("{header}{padding}{record}{record}")).unwrap();
+        let changed = record.replace("Exact full", "Another");
+        fs::write(file.path(), format!("{header}{padding}{changed}{changed}")).unwrap();
         assert!(read_final(reference).is_err());
     }
 
@@ -2348,7 +2587,6 @@ vendetta_harness::both_ways! {
 
             // Even a correctly bound, digest-valid reference cannot authorize
             // speaking the private text of a tool result.
-            let metadata = file.metadata().unwrap();
             let mut reference = FinalReference {
                 provider: "omp".into(),
                 session_id: "images".into(),
@@ -2357,8 +2595,6 @@ vendetta_harness::both_ways! {
                 record_id: "preview".into(),
                 digest: String::new(),
                 offset,
-                device: metadata.dev(),
-                inode: metadata.ino(),
                 sandbox: None,
                 peer: None,
                 worker: None,

@@ -1,6 +1,7 @@
 //! A messaging state loads whole but for what one topic holds out of step:
 //! that is put right, or the topic dropped, and every other topic loads.
 use super::*;
+use sha2::{Digest, Sha256};
 
 #[test]
 fn one_inconsistent_topic_never_keeps_the_rest_from_loading() {
@@ -135,4 +136,57 @@ fn a_state_no_topic_explains_still_refuses_to_load() {
             .len(),
         1
     );
+}
+
+/// Yesterday's file, whose references said their transcript's device and
+/// inode too, and the cursors file beside it: both load, and nothing is lost.
+#[test]
+fn a_state_whose_references_say_more_than_today_loads_whole() {
+    let (directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    drop(router);
+    let path = directory.path().join("state.json");
+    let mut state = on_disk(&path);
+    let kept = |name: &str| {
+        let mut reference = serde_json::to_value(final_reference(directory.path(), name)).unwrap();
+        reference["device"] = json!(41);
+        reference["inode"] = json!(1234);
+        reference
+    };
+    let topic = &mut state["topics"][0];
+    topic["cursor"] = json!("cursor-first");
+    topic["final_reference"] = kept("first");
+    topic["conversation_key"] = json!("conversation-a");
+    let raw = serde_json::to_vec(&state).unwrap();
+    let load = |expected: &str| {
+        let (_, state) = StateFile::open(path.clone()).unwrap();
+        let topic = state.unwrap().topics.remove(0);
+        assert_eq!(topic.cursor, Some(format!("cursor-{expected}")));
+        assert_eq!(
+            topic.final_reference,
+            Some(final_reference(directory.path(), expected))
+        );
+    };
+    let (store, _) = StateFile::open(path.clone()).unwrap();
+    let cursors = store.cursors_path();
+    drop(store);
+    fs::write(&path, &raw).unwrap();
+    load("first");
+    let file: String = Sha256::digest(&raw)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let side = json!({"generation": state["generation"], "state": file, "cursors": [
+        {"topic": 0, "conversation_key": "conversation-a", "cursor": "cursor-second",
+            "final_reference": kept("second")}]});
+    fs::write(&cursors, serde_json::to_vec(&side).unwrap()).unwrap();
+    fs::set_permissions(&cursors, fs::Permissions::from_mode(0o600)).unwrap();
+    load("second");
+    // The router starts on it, and what it saves is today's shape.
+    let mut router = reopen(&directory, &harness);
+    assert!(router.state.topics[0].final_reference.is_some());
+    router.state.topics[0].pending = Some(Pending::Blocked);
+    router.persist().unwrap();
+    drop(router);
+    assert_eq!(on_disk(&path)["topics"][0]["cursor"], "cursor-second");
 }

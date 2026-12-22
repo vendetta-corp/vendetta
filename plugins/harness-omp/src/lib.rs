@@ -74,7 +74,6 @@ impl Plugin for Omp {
                 Master,
                 DefersBaseline,
                 ReadsSinceStart,
-                RewritesTranscripts,
                 ConversationTitles,
                 SystemInstructions,
             ],
@@ -309,9 +308,6 @@ impl Plugin for Omp {
         } else {
             (false, Vec::new())
         }
-    }
-    fn recover_offset(&self, file: &mut File, len: u64, expected: u64) -> Result<Option<u64>> {
-        records::recover_offset(file, len, expected)
     }
     fn blob_root(&self, session: &Path, cwd: &str) -> Option<PathBuf> {
         records::blob_root(session, cwd)

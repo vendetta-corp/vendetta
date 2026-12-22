@@ -12,8 +12,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_harness::{
-    MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SCAN_BYTES, Message, SessionLayout,
-    complete_line, fallback_id, hash_bytes, header_identity, safe_session_id, same_blob_metadata,
+    MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message, SessionLayout, complete_line,
+    fallback_id, header_identity, safe_session_id, same_blob_metadata,
 };
 use vendetta_protocol::{MAX_MESSAGE_ID_BYTES, MessageImage};
 
@@ -377,49 +377,6 @@ pub fn read_blob(root: &Path, hash: &str, extension: &str) -> Result<Vec<u8>> {
         "OMP image blob SHA-256 mismatch; cursor was not advanced"
     );
     Ok(bytes)
-}
-
-// OMP atomically rewrites earlier records during a live turn. Resume only after
-// one unchanged, identified record already consumed in this exact conversation.
-// Unknown replacements, duplicate records and out-of-budget history stay closed.
-pub(crate) fn recover_offset(file: &mut File, len: u64, expected: u64) -> Result<Option<u64>> {
-    let start = len.saturating_sub(MAX_SCAN_BYTES);
-    file.seek(SeekFrom::Start(start))?;
-    let mut bytes = Vec::new();
-    file.take(len - start).read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() as u64 == len - start,
-        "Transcript changed during cursor recovery"
-    );
-    let first = if start == 0 {
-        0
-    } else {
-        bytes
-            .iter()
-            .position(|byte| *byte == b'\n')
-            .map_or(bytes.len(), |index| index + 1)
-    };
-    let mut offset = start + first as u64;
-    let mut found = None;
-    for line in bytes[first..].split_inclusive(|byte| *byte == b'\n') {
-        offset += line.len() as u64;
-        if !line.ends_with(b"\n") {
-            break;
-        }
-        if hash_bytes(line) == expected
-            && let Ok(value) = serde_json::from_slice::<Value>(line)
-            && value["type"].as_str().is_some_and(|kind| kind != "session")
-            && value["id"]
-                .as_str()
-                .is_some_and(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
-        {
-            if found.is_some() {
-                return Ok(None);
-            }
-            found = Some(offset);
-        }
-    }
-    Ok(found)
 }
 
 pub(crate) use vendetta_omp_records::*;

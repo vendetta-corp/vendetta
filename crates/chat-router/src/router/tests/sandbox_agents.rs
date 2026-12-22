@@ -145,7 +145,7 @@ fn sandbox_reference() -> Value {
     json!({"provider":"claude","session_id":"session-m",
             "conversation":vendetta_protocol::conversation_key("boot", "claude", 170, "9", "session-m"),
             "path":"/agent/.claude/projects/x/session-m.jsonl","record_id":"r1",
-            "digest":"a".repeat(64),"offset":0,"device":1,"inode":2,"sandbox":"groceries"})
+            "digest":"a".repeat(64),"offset":0,"sandbox":"groceries"})
 }
 
 #[test]

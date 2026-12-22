@@ -22,9 +22,12 @@ impl std::fmt::Debug for MessageImage {
     }
 }
 
-/// Durable identity only: never contains assistant text or image data.
+/// Durable identity only: never contains assistant text or image data. `digest` proves
+/// the record: it covers all of it and every field above `digest`, `path` among them, so
+/// a transcript moved to another path reads as gone. `offset` is only where the record
+/// was. One is kept for as long as its reply may be read again, so a field another
+/// build gave it is ignored.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct FinalReference {
     pub provider: String,
     pub session_id: String,
@@ -33,8 +36,6 @@ pub struct FinalReference {
     pub record_id: String,
     pub digest: String,
     pub offset: u64,
-    pub device: u64,
-    pub inode: u64,
     /// The project sandbox whose transcript `path` is: the host reads it only
     /// through that sandbox, never opening `path` itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -334,8 +335,6 @@ mod tests {
             record_id: "r".into(),
             digest: "0".repeat(64),
             offset: 1,
-            device: 2,
-            inode: 3,
             sandbox: None,
             peer: None,
             worker: None,
@@ -350,8 +349,16 @@ mod tests {
             serde_json::json!({
                 "provider":"omp","session_id":"s","conversation":"c",
                 "path":"/tmp/transcript.jsonl","record_id":"r","digest":"0".repeat(64),
-                "offset":1,"device":2,"inode":3
+                "offset":1
             })
+        );
+        // One kept by a build that said more of its file still names its reply.
+        let mut kept = value;
+        kept["device"] = serde_json::json!(2);
+        kept["inode"] = serde_json::json!(3);
+        assert_eq!(
+            serde_json::from_value::<FinalReference>(kept).unwrap(),
+            reference()
         );
         reference().validate().unwrap();
         for bad in [
