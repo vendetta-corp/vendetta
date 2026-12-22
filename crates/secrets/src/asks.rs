@@ -673,20 +673,13 @@ fn allow_detail(entry: &AllowEntry) -> String {
     )
 }
 
-/// Characters that reorder or hide text: bidirectional controls and
-/// zero-width ones, so an agent's words can't pose as the page's.
-fn invisible(c: char) -> bool {
-    matches!(c,
-        '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
-}
-
 /// Untrusted or provider text as one line: control characters as spaces,
-/// invisible ones gone, at most [`LINE`] characters.
+/// invisible ones gone, so an agent's words can't pose as the page's, at most
+/// [`LINE`] characters.
 fn line(text: &str) -> String {
     let clean: String = text
         .chars()
-        .filter(|c| !invisible(*c))
+        .filter(|c| !vendetta_protocol::sharing::invisible(*c))
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     cut(clean.trim(), LINE)

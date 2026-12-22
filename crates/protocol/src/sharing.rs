@@ -79,10 +79,12 @@ pub const LINE_BREAKS: [char; 7] = [
     '\n', '\r', '\u{0b}', '\u{0c}', '\u{85}', '\u{2028}', '\u{2029}',
 ];
 
-/// Characters that show nothing, which could hide inside the prefix.
-fn invisible(character: char) -> bool {
+/// Characters that show nothing, or only turn the text around them: they could
+/// hide in the prefix, or let a name or a request pose as another's words.
+pub const fn invisible(character: char) -> bool {
     matches!(character,
-        '\u{ad}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
+        '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
 /// Whether a line, once what shows nothing is left out, starts, after
