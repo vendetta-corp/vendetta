@@ -14,6 +14,7 @@ const project: SlabDef = { cap: "friends-chat-web", frame: "page" };
 
 export const friends: FilmDef = {
   slug: "film-friends",
+  tone: "#5b9eff",
   alt: "Friends sharing one project: the trail-maps chat on Dessi's phone, Tom added with one terminal command that shows his pairing code, a project of Tom's in her inbox, and a chat where each message is under its sender's name and the agent answers Tom and Rui by name",
   poster: 34,
   shots: [

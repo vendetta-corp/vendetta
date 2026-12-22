@@ -15,6 +15,7 @@ const list: SlabDef = { cap: "page-pinned-web", frame: "browser", crop: { top: 0
 
 export const families: FilmDef = {
   slug: "film-families",
+  tone: "#f2b63c",
   alt: "A family's shopping list: the list pinned in a chat, Ani added with one terminal command, the home's chats on Peter's phone, her voice note asking for olive oil and lemons and the agent's answer, olive oil and lemons ticked on the list, and the list again with four of eight left",
   poster: 43,
   shots: [

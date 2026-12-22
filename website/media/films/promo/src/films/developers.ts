@@ -17,6 +17,7 @@ const pane: SlabDef = { cap: "agent-question", frame: "terminal", label: "omp" }
 
 export const developers: FilmDef = {
   slug: "film-developers",
+  tone: "#3ecf8e",
   alt: "A developer's day with several agents: the chooser in a terminal lists them, one stops to ask a question, the question is answered on a phone, an approval is allowed, a line of a diff is marked and a new agent started there, and back at the desk the answer is in the agent's terminal and the chooser shows it working again",
   poster: 22,
   shots: [

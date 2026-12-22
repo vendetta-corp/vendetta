@@ -20,6 +20,7 @@ const hook: SlabDef = { cap: "webhook-run", frame: "browser" };
 
 export const founders: FilmDef = {
   slug: "film-founders",
+  tone: "#ff8fbe",
   alt: "A small company's agents: the overview of a chief of staff, leads, and members, the chief's team opening as a tree, a webhook from the support inbox starting a triage run, Monday's report read aloud, a page of pricing options, a member's refund question opened from the tree, and the overview again with a new agent on the ticket and the refund waiting for the owner",
   poster: 14,
   shots: [

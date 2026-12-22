@@ -23,6 +23,7 @@ const chat: SlabDef = { cap: "voice-note-web", frame: "page" };
 
 export const video: FilmDef = {
   slug: "film-video",
+  tone: "#b69cff",
   alt: "Reviewing an agent's video from a phone: the cut arrives in the chat and opens in the marks editor, a frame is boxed with a note, a stretch is marked to cut, a narration line is rewritten, a sound is marked on its waveform, a voice note says the rest, the working line shows the agent's step, and in the chat the agent answers that the next cut follows",
   poster: 22,
   shots: [

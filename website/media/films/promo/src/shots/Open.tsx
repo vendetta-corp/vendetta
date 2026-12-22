@@ -4,19 +4,18 @@
 // Motion skeleton from the text-as-mask card: wipe-in with a 1.04 settle, the inner drift, the
 // breath to 0.965, the log-space t^1.8 rush pinned inside a solid stroke, the content landing on
 // an expo-out. The paper is drawn over the capture with the letters punched out of it (an inline
-// SVG mask, so the page's Plex Sans is used and the edge stays vector at any scale).
+// SVG mask, so the page's own type is used and the edge stays vector at any scale).
 import React from "react";
 import { AbsoluteFill, Easing, Img, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
-import { C, EASE, Logo, SANS, mix, ramp } from "../lib/look";
+import { C, EASE, Logo, SANS, TYPE, mix, ramp } from "../lib/look";
 import { STILLS } from "../lib/Devices";
 import { H as WIDE_H, TEXT, W as WIDE_W, dur, localBeat } from "../timeline";
 
-// ── The letters. Plex Sans 500 is the heaviest face loaded, so the weight comes from size and a
-// same-colour stroke; glyphs are placed one by one (advance widths of the face, in 1/1000 em) so
-// the plunge's origin can be computed instead of guessed.
-const ADV: Record<string, number> = { R: 655, E: 593, M: 815, O: 711, T: 577, C: 634, N: 714, L: 513 };
+// ── The letters: Inter at 800 with a same-colour stroke, placed one by one (the face's advance
+// widths, in 1/1000 em) so the plunge's origin can be computed instead of guessed.
+const ADV: Record<string, number> = { R: 658, E: 619, M: 909, O: 747, T: 645, C: 728, N: 731, L: 565 };
 const CH = STILLS.chooser;
-const MAX_S = 240; // the stem is 66 px with its stroke: 29x covers the frame (reached ten frames before the cut), the rest is speed
+const MAX_S = 240; // the stem is 63 px with its stroke: 31x covers the frame (reached ten frames before the cut), the rest is speed
 
 /** The chooser capture as it covers the tall frame on the join (open's last frame, left's first): scaled to the frame's height, its left columns in view. */
 export const TALL_JOIN = { w: 3310, left: -40, top: 0 } as const;
@@ -26,34 +25,34 @@ export const TALL_JOIN = { w: 3310, left: -40, top: 0 } as const;
 const geometry = (tall: boolean) => {
   const W = tall ? WIDE_H : WIDE_W;
   const H = tall ? WIDE_W : WIDE_H;
-  const FS = tall ? 206 : 320;
-  const STROKE = tall ? 10 : 15; // each side
-  const TRACK = tall ? 6 : 8;
+  const FS = tall ? 198 : 304;
+  const STROKE = tall ? 3 : 5; // each side
+  const GAP = tall ? 2 : 4; // between two letters, beside their own
   const LINES = tall
     ? [
-        { word: "REMOTE", base: 850 },
-        { word: "CONTROL", base: 1037 },
+        { word: "REMOTE", base: 857 },
+        { word: "CONTROL", base: 1031 },
       ]
     : [
-        { word: "REMOTE", base: 478 },
-        { word: "CONTROL", base: 768 },
+        { word: "REMOTE", base: 486 },
+        { word: "CONTROL", base: 756 },
       ];
-  const CAP = 0.698 * FS;
+  const CAP = TYPE.cap * FS;
   const layout = (word: string) => {
     const xs: number[] = [];
     let x = 0;
     for (const ch of word) {
       xs.push(x);
-      x += (ADV[ch] * FS) / 1000 + TRACK;
+      x += (ADV[ch] * FS) / 1000 + GAP;
     }
-    const width = x - TRACK;
+    const width = x - GAP;
     return xs.map((v) => v + (W - width) / 2);
   };
   const XS = LINES.map((l) => layout(l.word));
-  // The plunge goes through the stem of CONTROL's T (232..345 of its 577 advance, baseline to bar).
-  const ORIGIN_X = XS[1][3] + (288.5 * FS) / 1000;
-  const ORIGIN_Y = LINES[1].base - (0.598 * FS) / 2;
-  const STEM_HALF = (56.5 * FS) / 1000 + STROKE;
+  // The plunge goes through the stem of CONTROL's T (235..410.5 of its 645 advance, baseline to bar).
+  const ORIGIN_X = XS[1][3] + (322.75 * FS) / 1000;
+  const ORIGIN_Y = LINES[1].base - (0.578 * FS) / 2;
+  const STEM_HALF = (87.75 * FS) / 1000 + STROKE;
   const STEM_UP = ORIGIN_Y - (LINES[1].base - CAP - STROKE); // to the top of the bar
   const STEM_DOWN = LINES[1].base + STROKE - ORIGIN_Y;
   // The capture inside the letters. During the drift it is 1.16x its final size and placed so
@@ -102,7 +101,7 @@ const Letters: React.FC<{ g: Geo; fill: string; stroke: string; wipe: number[] }
   <>
     {LINES.map((l, i) => (
       <g key={i} clipPath={wipe[i] < 1 ? `url(#open-wipe-${i})` : undefined}>
-        <text x={XS[i].map((v) => v.toFixed(2)).join(" ")} y={l.base} fontFamily={SANS} fontWeight={500} fontSize={FS} fill={fill} stroke={stroke} strokeWidth={STROKE * 2} strokeLinejoin="miter">
+        <text x={XS[i].map((v) => v.toFixed(2)).join(" ")} y={l.base} fontFamily={SANS} fontWeight={800} fontSize={FS} fill={fill} stroke={stroke} strokeWidth={STROKE * 2} strokeLinejoin="miter">
           {l.word}
         </text>
       </g>
@@ -116,7 +115,7 @@ export const Open: React.FC = () => {
   const tall = height > width;
   const g = tall ? GEO.tall : GEO.wide;
   const { W, H, LINES, CAP, STROKE, ORIGIN_X, ORIGIN_Y, STEM_HALF, STEM_UP, STEM_DOWN, COVER_W, COVER_H, COVER_LEFT, COVER_TOP, S0, DRIFT_FROM, DRIFT_TO, DRIFT_TOP, MARK_FS } = g;
-  const MARK_H = (0.698 * MARK_FS * 64) / 36; // the monogram, sized so its letters are as tall as the word's capitals
+  const MARK_H = (TYPE.cap * MARK_FS * 64) / 36; // the monogram, sized so its letters are as tall as the word's capitals
 
   // In: each line wipes down from its cap line, the pair settles 1.04 -> 1.
   const intro = ramp(f, 0, IN_END, EASE.out);
@@ -212,13 +211,13 @@ export const Open: React.FC = () => {
             <div style={{ display: "flex", alignItems: "flex-start", gap: 18 * markK }}>
               <Logo height={MARK_H * markK} ink={C.dayInk} cursor={C.cursorDay} />
               {/* Cap height and baseline of the word match the monogram's letters (36 and 50 of its 64). */}
-              <div style={{ fontFamily: SANS, fontWeight: 500, fontSize: MARK_FS * markK, lineHeight: 1, letterSpacing: "-0.01em", color: C.dayInk, marginTop: ((MARK_H * 50) / 64 - 0.875 * MARK_FS) * markK }}>{NAME}</div>
+              <div style={{ fontFamily: SANS, fontWeight: 640, fontSize: MARK_FS * markK, lineHeight: 1, letterSpacing: "-0.01em", color: C.dayInk, marginTop: ((MARK_H * 50) / 64 - TYPE.base * MARK_FS) * markK }}>{NAME}</div>
             </div>
           </div>
           <div
             style={{
-              position: "absolute", top: about(LINES[1].base + g.SUB_GAP, H / 2, subK) + 8 * dollyT, width: "100%", textAlign: "center", fontFamily: SANS, fontWeight: 500, fontSize: g.SUB_FS * subK, lineHeight: 1.1,
-              letterSpacing: "-0.015em", color: C.dayInk, opacity: sub * out, transform: `translateY(${((1 - sub) * 16).toFixed(2)}px)`,
+              position: "absolute", top: about(LINES[1].base + g.SUB_GAP, H / 2, subK) + 8 * dollyT, width: "100%", textAlign: "center", fontFamily: SANS, fontWeight: 640, fontSize: g.SUB_FS * subK, lineHeight: 1.1,
+              letterSpacing: "-0.03em", color: C.dayInk, opacity: sub * out, transform: `translateY(${((1 - sub) * 16).toFixed(2)}px)`,
             }}
           >
             {tall ? (
