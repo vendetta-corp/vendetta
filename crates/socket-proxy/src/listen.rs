@@ -503,18 +503,23 @@ mod tests {
         });
         let listener = listen(&spot, "test.sock", &slots, None, handler).unwrap();
         let path = spot.dir.join("test.sock");
+        // The descriptors open once no connection holds a slot, and no more
+        // than `wanted` are left.
         let settle = |wanted: usize| {
             let deadline = std::time::Instant::now() + Duration::from_secs(10);
-            while (open_files() > wanted || listener.open.load(Ordering::Acquire) > 0)
-                && std::time::Instant::now() < deadline
-            {
-                // sleep-ok: a step of the poll above, until descriptors settle.
+            loop {
+                let idle = slots.held() == (0, 0);
+                let files = open_files();
+                if (idle && files <= wanted) || std::time::Instant::now() >= deadline {
+                    return files;
+                }
+                // sleep-ok: a step of this poll, until descriptors settle.
                 thread::sleep(Duration::from_millis(10));
             }
-            open_files()
         };
         let baseline = settle(usize::MAX);
-        for round in 0..200 {
+        // The last round is a served one: every client before it was accepted.
+        for round in (0..200).rev() {
             let mut client = UnixStream::connect(&path).unwrap();
             if round % 2 == 0 {
                 // Served: the handler answers and the proxy ends it.
