@@ -17,6 +17,10 @@ const HANDLE: u32 = 1 << 31;
 pub(crate) struct SandboxAgent {
     pub name: String,
     pub state: SandboxState,
+    /// The host it is on, where that is not the computer that runs it.
+    pub host: Option<String>,
+    /// Why it is not running, in a sentence.
+    pub reason: Option<String>,
     pub process_key: String,
     /// Its wrapped conversation key, or its process key until it has one.
     pub conversation_key: String,
@@ -82,6 +86,19 @@ impl Project {
             "" => Some("unknown"),
             other => Some(other),
         }
+    }
+
+    /// What its row says after its badge: the state it is in unless it runs,
+    /// then the host it is on: "stopped on lab", "on lab", "stopped".
+    pub(crate) fn words(&self) -> Option<String> {
+        let on = self.on_host.as_ref().map(|on| format!("on {on}"));
+        let words: Vec<String> = self
+            .state_label()
+            .map(str::to_owned)
+            .into_iter()
+            .chain(on)
+            .collect();
+        (!words.is_empty()).then(|| words.join(" "))
     }
 
     /// Where it runs, as the launch review says it.
@@ -223,6 +240,8 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Sandboxes {
             state = SandboxState::Unreachable;
         }
         let name = sandbox["name"].as_str().unwrap_or_default().to_owned();
+        let said = |key: &str| sandbox[key].as_str().map(str::to_owned);
+        let (host, reason) = (said("host"), said("reason"));
         let mut project = value["project"].as_str().unwrap_or_default().to_owned();
         let sharer_project = shared.as_ref().map(|_| project.clone()).unwrap_or_default();
         if let Some(shared) = &shared {
@@ -252,6 +271,8 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Sandboxes {
             SandboxAgent {
                 name,
                 state,
+                host,
+                reason,
                 process_key: key,
                 conversation_key,
                 project,
@@ -325,6 +346,8 @@ pub(crate) fn refusal(error: &str) -> &str {
         "sandbox_unreachable: ",
         "sandbox_unavailable: ",
         "sandbox_unsupported: ",
+        "sandbox_updating: ",
+        "sandbox_starting: ",
     ] {
         if let Some(at) = error.find(code) {
             return &error[at + code.len()..];

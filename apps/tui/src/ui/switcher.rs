@@ -101,10 +101,7 @@ impl App {
             }
             entries.push(Entry {
                 title: name,
-                place: self
-                    .place_of(entry.pid)
-                    .map(|(_, full)| full)
-                    .unwrap_or_default(),
+                place: self.place_of(entry.pid).unwrap_or_default(),
                 project,
                 activity: entry.updated_ms,
                 visit: conversation.clone(),

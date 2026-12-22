@@ -89,6 +89,7 @@ pub(crate) fn rows(model: &Model, filter: &Filter) -> Vec<Row> {
             let place = vendetta_kit::place::full(
                 t.worker.as_ref().map(|worker| worker.name.clone()),
                 t.sandbox.as_ref().map(|sandbox| sandbox.name.clone()),
+                t.sandbox.as_ref().and_then(|sandbox| sandbox.host.clone()),
             )
             .unwrap_or_default();
             let group = t

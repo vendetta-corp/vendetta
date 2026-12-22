@@ -90,9 +90,7 @@ impl App {
             };
             // Where it runs, in full, leads (#381).
             let place = match p.agents.as_slice() {
-                [agent] => self
-                    .place_of(agent.pid)
-                    .map(|(_, full)| format!("{full} · ")),
+                [agent] => self.place_of(agent.pid).map(|full| format!("{full} · ")),
                 _ => self
                     .teams
                     .own_worker
@@ -140,10 +138,13 @@ impl App {
                     )
                 }
                 vendetta_protocol::SandboxState::Running => String::new(),
-                vendetta_protocol::SandboxState::Stopped => " · stopped".into(),
-                vendetta_protocol::SandboxState::Unreachable => " · unreachable".into(),
-                vendetta_protocol::SandboxState::Unavailable => " · unavailable".into(),
-                vendetta_protocol::SandboxState::Updating => " · updating".into(),
+                down => {
+                    let word = vendetta_kit::place::sandbox_word(down).unwrap_or_default();
+                    match &sandbox.reason {
+                        Some(reason) => format!(" · {word}: {reason}"),
+                        None => format!(" · {word}"),
+                    }
+                }
             };
             frame.render_widget(
                 Paragraph::new(clean(&format!(
@@ -156,7 +157,7 @@ impl App {
                     share_line(sandbox, &self.icons),
                     self.icons.get(Icon::Sandbox),
                     self.place_of(agent.pid)
-                        .map_or_else(|| sandbox.place(), |(_, full)| format!("on {full}")),
+                        .map_or_else(|| sandbox.place(), |full| format!("on {full}")),
                 )))
                 .style(Style::default().fg(BLUE)),
                 pieces[0],
@@ -165,7 +166,7 @@ impl App {
             let agent = &found;
             let place = self
                 .place_of(agent.pid)
-                .map(|(_, full)| format!("{full} · "))
+                .map(|full| format!("{full} · "))
                 .unwrap_or_default();
             frame.render_widget(
                 Paragraph::new(clean(&format!(

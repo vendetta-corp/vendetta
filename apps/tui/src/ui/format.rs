@@ -201,6 +201,7 @@ pub(in crate::ui) fn sandbox_state(sandbox: &crate::sandboxes_ui::SandboxAgent) 
         vendetta_protocol::SandboxState::Stopped | vendetta_protocol::SandboxState::Updating => {
             Some(Icon::Stopped)
         }
+        vendetta_protocol::SandboxState::Starting => Some(Icon::Clock),
         vendetta_protocol::SandboxState::Unreachable
         | vendetta_protocol::SandboxState::Unavailable => Some(Icon::Unreachable),
     }
@@ -296,8 +297,8 @@ pub(in crate::ui) fn summary(
         spans.extend(sandbox_badge.or_else(|| {
             container.map(|_| Span::styled(format!("{} ", icons.get(Icon::Sandbox)), SANDBOX))
         }));
-        if let Some(state) = container.and_then(|project| project.state_label()) {
-            spans.push(Span::styled(format!("{state} "), MUTED));
+        if let Some(words) = container.and_then(|project| project.words()) {
+            spans.push(Span::styled(format!("{words} "), MUTED));
         }
         spans.extend(shares);
         return Line::from(spans);

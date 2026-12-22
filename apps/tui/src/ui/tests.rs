@@ -5373,10 +5373,7 @@ fn an_agent_row_leads_its_folder_with_where_it_runs_on_a_fleet() {
         "{fleet}"
     );
     // The search finds it by its place.
-    assert!(
-        app.place_of(100)
-            .is_some_and(|(short, full)| short == "arch" && full == "arch")
-    );
+    assert!(app.place_of(100).is_some_and(|full| full == "arch"));
     if let Ok(folder) = std::env::var("VENDETTA_TEST_SHOTS_DIR") {
         for (name, screen) in [("alone", &alone), ("fleet", &fleet)] {
             std::fs::write(format!("{folder}/chooser-places-{name}.txt"), screen).unwrap();

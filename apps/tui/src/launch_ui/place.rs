@@ -112,6 +112,9 @@ impl Dialog {
             return (None, false);
         }
         if let Some((_, choice)) = self.elsewhere() {
+            if makes_sandbox(choice) {
+                return (Some(format!("a {}, made first", place_name(choice))), true);
+            }
             let sandbox = self
                 .sandboxes
                 .iter()

@@ -688,31 +688,37 @@ impl App {
     }
 
     /// Where the agent or conversation `pid` runs (#381), as the apps name it:
-    /// `(short, full)`, as `arch/home` and `arch · sandbox home`; none for a
-    /// host's own agent off a coordinator.
-    fn place_of(&self, pid: u32) -> Option<(String, String)> {
-        let (worker, sandbox) = match self.sandbox(pid) {
+    /// `arch · sandbox home on lab`; none for a host's own agent off a
+    /// coordinator.
+    fn place_of(&self, pid: u32) -> Option<String> {
+        let (worker, sandbox, on) = self.place_names(pid);
+        vendetta_kit::place::full(worker, sandbox, on)
+    }
+
+    /// The computer that runs it, its sandbox, and the host that is on.
+    fn place_names(&self, pid: u32) -> (Option<String>, Option<String>, Option<String>) {
+        match self.sandbox(pid) {
             Some(agent) => (
                 agent
                     .worker
                     .clone()
                     .or_else(|| self.teams.own_worker.clone()),
                 Some(agent.name.clone()).filter(|name| !name.is_empty()),
+                agent.host.clone(),
             ),
-            None => (self.teams.own_worker.clone(), None),
-        };
-        let short = vendetta_kit::place::short(worker.clone(), sandbox.clone())?;
-        Some((short, vendetta_kit::place::full(worker, sandbox)?))
+            None => (self.teams.own_worker.clone(), None, None),
+        }
     }
 
-    /// Where a row's one agent runs, as `place_of` names it.
-    fn row_place(&self, row: &Row) -> Option<(String, String)> {
+    /// Where a row's one agent runs, in at most `room` cells: `arch/home on lab`.
+    fn row_place(&self, row: &Row, room: usize) -> Option<String> {
         let mut agents = row_agents(row, &self.panes, &self.unplaced);
         let agent = agents.next()?;
         if agents.next().is_some() {
             return None;
         }
-        self.place_of(agent.pid)
+        let (worker, sandbox, on) = self.place_names(agent.pid);
+        vendetta_kit::place::short(worker, sandbox, on, room)
     }
 
     /// The project an agent outside tmux is listed under: its git project, or

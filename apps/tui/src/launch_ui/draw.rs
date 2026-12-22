@@ -27,7 +27,10 @@ impl Dialog {
         let here = self.here_instead();
         let elsewhere = self.elsewhere().map(|(_, choice)| {
             if choice.reason.is_some() {
-                return format!("none on {}", choice.place);
+                return format!("none on {}", place_name(choice));
+            }
+            if makes_sandbox(choice) {
+                return "a clone of its own there".into();
             }
             let checkout = choice
                 .checkout
@@ -165,16 +168,17 @@ impl Dialog {
             }
         }
         let status = if self.cloning() {
-            let place = self.place().map_or_else(
-                || "its place".to_owned(),
-                |(_, choice)| choice.place.clone(),
-            );
-            Some((
-                format!(
-                    "Cloning it on {place} first; it starts once the clone is done. Esc closes this; the clone and the launch go on."
+            let status = match self.place() {
+                Some((_, choice)) if makes_sandbox(choice) => format!(
+                    "Making its {} first; it starts once that runs. Esc closes this; the sandbox and the launch go on.",
+                    place_name(choice)
                 ),
-                dialog::Tone::Info,
-            ))
+                place => format!(
+                    "Cloning it on {} first; it starts once the clone is done. Esc closes this; the clone and the launch go on.",
+                    place.map_or("its place", |(_, choice)| choice.place.as_str())
+                ),
+            };
+            Some((status, dialog::Tone::Info))
         } else if self.receiver.is_some() {
             Some((
                 if self.manager {

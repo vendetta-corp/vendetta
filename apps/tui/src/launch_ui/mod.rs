@@ -320,20 +320,30 @@ pub struct Dialog {
     settled: Option<(String, u64)>,
 }
 
-/// What a place offers a launch, in words: its os and tags, then its
-/// checkout, a clone, or why it cannot start there.
-fn place_words(choice: &PlaceChoice) -> String {
+/// A place by name: a host's, or a sandbox and the computer it is on.
+fn place_name(choice: &PlaceChoice) -> String {
     let sandbox = choice.kind == vendetta_protocol::rpc::projects::PlaceKind::Sandbox;
-    let on = if choice.on.is_empty() {
-        "this host"
-    } else {
-        choice.on.as_str()
+    let on = match (&choice.host, choice.on.as_str()) {
+        (Some(host), _) => host,
+        (None, "") => "this host",
+        (None, on) => on,
     };
-    let mut words = vec![match (sandbox, &choice.checkout) {
+    match (sandbox, &choice.checkout) {
         (false, _) => choice.place.clone(),
         (true, None) => format!("new sandbox on {on}"),
         (true, Some(_)) => format!("sandbox {} on {on}", choice.place),
-    }];
+    }
+}
+
+/// Whether a start there makes the project's sandbox first.
+fn makes_sandbox(choice: &PlaceChoice) -> bool {
+    choice.kind == vendetta_protocol::rpc::projects::PlaceKind::Sandbox && choice.checkout.is_none()
+}
+
+/// What a place offers a launch, in words: its os and tags, then its
+/// checkout, a clone, or why it cannot start there.
+fn place_words(choice: &PlaceChoice) -> String {
+    let mut words = vec![place_name(choice)];
     match choice.os.as_str() {
         "" => {}
         "linux" => words.push("Linux".into()),

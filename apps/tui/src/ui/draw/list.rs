@@ -220,11 +220,7 @@ impl App {
             // running, before its folder when a pane of it is open here.
             let container = self.row_container(row).map(|project| {
                 let mut spans = vec![Span::styled(self.icons.get(Icon::Sandbox), SANDBOX)];
-                spans.extend(
-                    project
-                        .state_label()
-                        .map(|state| Span::raw(format!(" {state}"))),
-                );
+                spans.extend(project.words().map(|words| Span::raw(format!(" {words}"))));
                 spans
             });
             let room = room.saturating_sub(
@@ -309,9 +305,10 @@ impl App {
                         format!(" {}", self.icons.get(Icon::Sandbox)),
                         SANDBOX,
                     ));
-                    // A sandbox project that is not running says so.
-                    if let Some(state) = self.row_container(row).and_then(|p| p.state_label()) {
-                        spans.push(Span::styled(format!(" {state}"), MUTED));
+                    // A sandbox project that is not running says so, and one
+                    // on another host which.
+                    if let Some(words) = self.row_container(row).and_then(|p| p.words()) {
+                        spans.push(Span::styled(format!(" {words}"), MUTED));
                     }
                     // This person's own, with how many people see some of it.
                     let given = share_spans(
@@ -569,7 +566,9 @@ impl App {
                     // One agent's place, folder, and branch, in the folder
                     // column where the title leaves room: the title keeps up
                     // to that column, the folder gives way first (#381).
-                    let place = self.row_place(row).map(|(short, _)| format!("{short} · "));
+                    let place = self
+                        .row_place(row, usize::from(room) / 2)
+                        .map(|place| format!("{place} · "));
                     let detail =
                         self.row_folder_branch(row)
                             .map_or_else(String::new, |(cwd, branch)| {

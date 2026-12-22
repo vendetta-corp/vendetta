@@ -130,9 +130,7 @@ impl App {
                 entry.detail,
                 entry.activity().label(),
                 // Where it runs finds it too (#381).
-                self.place_of(entry.pid)
-                    .map(|(_, full)| full)
-                    .unwrap_or_default()
+                self.place_of(entry.pid).unwrap_or_default()
             )
             .folded();
             if !passes(&entry_projects[i], &searchable) {
@@ -170,9 +168,7 @@ impl App {
                         a.state.label(),
                         a.detail,
                         a.title,
-                        self.place_of(a.pid)
-                            .map(|(_, full)| full)
-                            .unwrap_or_default()
+                        self.place_of(a.pid).unwrap_or_default()
                     ))
                     .collect::<Vec<_>>()
                     .join(" ")
