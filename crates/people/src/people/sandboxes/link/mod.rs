@@ -52,7 +52,13 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_link::Backoff;
-use vendetta_protocol::{Event, SandboxState, rpc::ui::Note};
+use vendetta_protocol::{
+    Event, SandboxState,
+    rpc::{
+        groups::{GroupLeave, Kept},
+        ui::Note,
+    },
+};
 
 /// The proxy sockets a sandbox has are read again this often.
 const SOCKETS: Duration = Duration::from_millis(500);
@@ -115,6 +121,9 @@ pub struct Link {
     /// when a push of it last failed, while that has not taken: one lock, so a
     /// failure is stamped only if no change came meanwhile.
     team_updates_sync: Mutex<(u64, Option<Instant>)>,
+    /// What its worker was last told of its members in group chats. Held while
+    /// one joins, so an older list never ends the new membership.
+    group_members: Mutex<GroupMembersTold>,
     /// A host's sandbox: the fingerprint of the folders last copied in on
     /// this link, copied again when they change or it relinks.
     copied: Mutex<Option<String>>,
@@ -144,6 +153,14 @@ pub struct Snapshot {
     pub team_updates: Option<bool>,
 }
 
+/// The group members a sandbox's worker was told it still has.
+#[derive(Default)]
+pub(crate) struct GroupMembersTold {
+    kept: Option<Vec<Kept>>,
+    /// When telling it last failed, while it has not taken.
+    failed: Option<Instant>,
+}
+
 #[derive(Default)]
 struct Dirty {
     agents: bool,
@@ -155,6 +172,8 @@ struct Dirty {
     activity: bool,
     /// Its worker wrote a note for one of its chats.
     notes: bool,
+    /// The host's record of its group members changed.
+    group_members: bool,
     transcripts: BTreeSet<String>,
 }
 
@@ -169,6 +188,7 @@ impl Dirty {
             projects,
             activity,
             notes,
+            group_members,
             transcripts,
         } = self;
         *agents
@@ -178,6 +198,7 @@ impl Dirty {
             || *projects
             || *activity
             || *notes
+            || *group_members
             || !transcripts.is_empty()
     }
 
@@ -190,6 +211,7 @@ impl Dirty {
             projects: true,
             activity: true,
             notes: true,
+            group_members: true,
             transcripts: BTreeSet::new(),
         }
     }
@@ -210,6 +232,7 @@ impl Link {
             snapshot: Mutex::default(),
             dirty: (Mutex::new(Dirty::all()), Condvar::new()),
             team_updates_sync: Mutex::new((0, None)),
+            group_members: Mutex::default(),
             activity_seq: Mutex::new(None),
             notes_seen: Mutex::new(None),
             copied: Mutex::new(None),
@@ -330,6 +353,58 @@ impl Link {
         }
     }
 
+    /// Tells the sandbox which of its agents' group memberships the host still
+    /// holds, when that changed since it was last told: ones that ended while
+    /// it was out of reach end now. Not while an agent there joins a group;
+    /// the next pass tells it.
+    pub(crate) fn sync_group_members(&self) {
+        if self.sandbox.attached {
+            return;
+        }
+        let Ok(mut told) = self.group_members.try_lock() else {
+            return;
+        };
+        let kept = super::route::groups::kept(&self.sandbox.name);
+        let retry = vendetta_protocol::scaled(SYNC_RETRY);
+        if told.kept.as_ref() == Some(&kept) || told.failed.is_some_and(|at| at.elapsed() < retry) {
+            return;
+        }
+        let leave = GroupLeave {
+            gone: None,
+            kept: Some(kept),
+        };
+        match self.call("group_leave", json!(leave), REFRESH_CALL) {
+            Ok(_) => {
+                *told = GroupMembersTold {
+                    kept: leave.kept,
+                    failed: None,
+                }
+            }
+            Err(error) => {
+                if told.failed.replace(Instant::now()).is_none() {
+                    eprintln!(
+                        "Sandbox {}: its group members: {error:#}",
+                        self.sandbox.name
+                    );
+                }
+            }
+        }
+    }
+
+    /// The host's record of this sandbox's group members changed.
+    pub(crate) fn mark_group_members(&self) {
+        self.dirty.0.lock().unwrap().group_members = true;
+        self.dirty.1.notify_one();
+    }
+
+    /// Nothing else tells the sandbox of its group members meanwhile: an
+    /// agent there joins a group.
+    pub(crate) fn joining_group(&self) -> std::sync::MutexGuard<'_, GroupMembersTold> {
+        self.group_members
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// The sandbox's agent `key` names, asked of its worker once
     /// (`agent_known`, a fresh scan there when its last one misses it): one
     /// that started since the copy was read. Found, the copy is read again.
@@ -356,6 +431,7 @@ impl Link {
             projects: false,
             activity: false,
             notes: false,
+            group_members: false,
             transcripts: BTreeSet::new(),
         };
         let _ = self.refresh(links, dirty);

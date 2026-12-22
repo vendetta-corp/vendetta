@@ -34,6 +34,7 @@ fn a_note_alone_wakes_the_refresh() {
         projects: false,
         activity: false,
         notes: false,
+        group_members: false,
         transcripts: BTreeSet::new(),
     };
     assert!(!none.any());

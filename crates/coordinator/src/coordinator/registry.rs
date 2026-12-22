@@ -193,6 +193,7 @@ impl Registry {
                 os: record.os.clone(),
                 arch: record.arch.clone(),
                 tags: record.tags.clone(),
+                made: record.provisioned_by.is_some(),
                 state: if live.contains_key(&record.id) {
                     WorkerState::Linked
                 } else {

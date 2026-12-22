@@ -8,6 +8,7 @@
 
 mod attach;
 mod forward;
+pub mod groups;
 mod lifecycle;
 mod listings;
 mod teams;
@@ -117,6 +118,7 @@ const BOUNDS: Bounds = Bounds {
         "kill_agent",
         "restart_agent",
         "close_idle_agent",
+        "group_turn_start",
     ],
     long: Duration::from_secs(180),
     short: Duration::from_secs(60),

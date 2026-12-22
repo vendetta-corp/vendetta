@@ -154,7 +154,8 @@ impl Session {
             folders: super::proxies::Told::default(),
             folders_at: Instant::now() - FOLDERS,
         };
-        coordinator.router.add(id, name, link.clone());
+        let made = coordinator.registry.provisioned(id);
+        coordinator.router.add(id, name, made, link.clone());
         super::proxies::linked(coordinator, id);
         // Every other worker rereads: this one's agents joined the fleet, and
         // its notes are news from here on.

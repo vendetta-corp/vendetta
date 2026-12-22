@@ -327,6 +327,7 @@ fn refresh_loop(link: &Link, links: &Links, conn: &Arc<Conn>) {
         let dirty = if first { Dirty::all() } else { dirty };
         let took = link.refresh(links, dirty);
         link.sync_team_updates();
+        link.sync_group_members();
         if took && first {
             // Its agents are this link's now: it runs.
             conn.fresh.store(true, Ordering::Release);

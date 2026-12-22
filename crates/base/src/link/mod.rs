@@ -474,12 +474,16 @@ impl Link {
 
     /// A channel of this end's, said hello on, for a sequence of calls.
     pub fn lease(self: &Arc<Self>) -> Result<Lease> {
-        self.lease_for_caller(false)
+        self.lease_for_caller(false, None)
     }
 
     /// A channel of this end's, said hello on, noting whether the caller is
-    /// an owner worker.
-    pub fn lease_for_caller(self: &Arc<Self>, owner_caller: bool) -> Result<Lease> {
+    /// an owner worker, and for a group's call who passes it on to whom.
+    pub fn lease_for_caller(
+        self: &Arc<Self>,
+        owner_caller: bool,
+        group: Option<&vendetta_protocol::rpc::groups::Stamp>,
+    ) -> Result<Lease> {
         let c = self
             .channels
             .allocate()
@@ -489,15 +493,14 @@ impl Link {
             c,
         };
         self.send(&Line::Open { c })?;
-        let hello = if owner_caller {
-            json!({
-                "plugin": "coordinator-link",
-                "protocol": vendetta_protocol::PROTOCOL,
-                "owner_caller": true,
-            })
-        } else {
-            json!({"plugin": "coordinator-link", "protocol": vendetta_protocol::PROTOCOL})
-        };
+        let mut hello =
+            json!({"plugin": "coordinator-link", "protocol": vendetta_protocol::PROTOCOL});
+        if owner_caller {
+            hello["owner_caller"] = json!(true);
+        }
+        if let Some(stamp) = group {
+            hello["group"] = json!(stamp);
+        }
         self.request(c, "hello", hello, Duration::from_secs(10))
             .map_err(|error| anyhow!("{error:#}"))?;
         Ok(lease)

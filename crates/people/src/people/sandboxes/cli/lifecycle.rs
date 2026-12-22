@@ -835,6 +835,16 @@ pub fn remove(context: &Sandboxes, sandbox: &Sandbox, purge: bool, force: bool) 
             }
         }
         remove_folder(&sandbox.directory)?;
+        // Made again, it is another sandbox: nothing of this one is in it, so
+        // no group goes on there.
+        super::super::projects::update(&vendetta_protocol_rt::state_directory(), |list| {
+            if let Some(entry) = list.get_mut(&sandbox.name) {
+                entry.created_ms = chrono::Utc::now()
+                    .timestamp_millis()
+                    .max(entry.created_ms + 1);
+            }
+            Ok(())
+        })?;
     }
     println!(
         "Removed {}{}",

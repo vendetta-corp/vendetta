@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 use vendetta_people::people::remote::{Bounds, Wrapping};
-use vendetta_protocol::{Event, worker_identity, worker_key};
+use vendetta_protocol::{Event, rpc::groups::Stamp, worker_identity, worker_key};
 
 /// The listings a worker may ask the fleet's of.
 pub(crate) const LISTINGS: &[&str] = &[
@@ -38,6 +38,15 @@ pub(crate) const LISTINGS: &[&str] = &[
 /// feed's prompt to it.
 pub(crate) const MASTER_CALLS: &[&str] = &["start_master", "master_feed"];
 
+/// What a group's keeper asks of the worker that runs a member.
+pub const GROUP_CALLS: &[&str] = &[
+    "group_member",
+    "group_file",
+    "group_turn_start",
+    "group_turn_stop",
+    "group_leave",
+];
+
 /// How each listing call is bounded: a worker slow to answer is left out.
 const LISTING_TIME: Duration = Duration::from_secs(10);
 
@@ -52,6 +61,7 @@ const BOUNDS: Bounds = Bounds {
         "kill_agent",
         "restart_agent",
         "close_idle_agent",
+        "group_turn_start",
     ],
     long: Duration::from_secs(180),
     short: Duration::from_secs(60),
@@ -79,6 +89,8 @@ const KEY_ARGS: &[&str] = &[
 
 struct Session {
     name: String,
+    /// It runs on a host Vendetta made.
+    made: bool,
     link: Arc<Link>,
 }
 
@@ -90,11 +102,12 @@ pub struct Router {
 impl Router {
     /// Worker `id`'s newest link. One it replaces ends at once, with every
     /// channel on it, so nothing waits on a link its worker left.
-    pub fn add(&self, id: &str, name: &str, link: Arc<Link>) {
+    pub fn add(&self, id: &str, name: &str, made: bool, link: Arc<Link>) {
         let older = self.sessions.lock().unwrap().insert(
             id.to_owned(),
             Session {
                 name: name.to_owned(),
+                made,
                 link: link.clone(),
             },
         );
@@ -177,6 +190,7 @@ impl Router {
             "fleet_schedule" => self.schedule(caller, params),
             "fleet_host" => self.host(params),
             "fleet_final" => self.final_text(params),
+            "fleet_group" => self.group(caller, owner_caller, params),
             _ => bail!("Unknown method {method} on the coordinator's link"),
         }
     }
@@ -194,6 +208,46 @@ impl Router {
         )?;
         WRAPPING.wrap(worker, &mut result);
         Ok(result)
+    }
+
+    /// A group's call from its keeper `caller` on worker `worker`, about that
+    /// worker's own agent: `method` one of [`GROUP_CALLS`]. Only the owner's
+    /// own workers keep groups. The hello says who asks whom, and nothing is
+    /// wrapped: keys, places and references stay the called worker's own.
+    fn group(&self, caller: &str, owner_caller: bool, params: Value) -> Result<Value> {
+        let worker = params["worker"]
+            .as_str()
+            .context("fleet_group names a worker")?;
+        let method = params["method"].as_str().unwrap_or_default();
+        anyhow::ensure!(
+            GROUP_CALLS.contains(&method),
+            "Not a call about a group's member: {method}"
+        );
+        anyhow::ensure!(
+            owner_caller,
+            "owner_only: {method} is only for the owner's workers"
+        );
+        anyhow::ensure!(worker != caller, "This worker runs that agent itself");
+        let stamp = Stamp {
+            caller: caller.to_owned(),
+            worker: worker.to_owned(),
+            made: self.is_made(worker),
+        };
+        let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
+        let timeout = BOUNDS.timeout(method, &args);
+        self.link(worker)?
+            .lease_for_caller(true, Some(&stamp))?
+            .call(method, args, timeout)
+    }
+
+    /// Whether worker `id` runs on a host Vendetta made; one whose session is
+    /// gone is asked nothing.
+    fn is_made(&self, id: &str) -> bool {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_none_or(|session| session.made)
     }
 
     fn list(&self, caller: &str, params: Value) -> Result<Value> {
@@ -253,7 +307,7 @@ impl Router {
         let mut args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         unwrap_keys(id, &mut args)?;
         let link = self.link(id)?;
-        let mut lease = link.lease_for_caller(owner_caller)?;
+        let mut lease = link.lease_for_caller(owner_caller, None)?;
         if args.get("id").is_some() {
             let id = vendetta_people::people::remote::inner_handle(
                 |method, params| lease.call(method, params, Duration::from_secs(30)),
