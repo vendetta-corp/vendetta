@@ -126,7 +126,7 @@ jobs:
         if: matrix.group == 'web'
         with:
           shared-key: gate-web
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true
           cache-on-failure: true
       - name: Checks
         run: .github/scripts/gate "${{ needs.plan.outputs.base }}" "${{ matrix.group }}"
@@ -164,7 +164,7 @@ jobs:
       - run: rustup target add aarch64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true
           cache-on-failure: true
       # The Hyprland and Kitty HUD crates and the fake provisioner (bubblewrap, namespaces) are Linux-only.
       - name: Build check

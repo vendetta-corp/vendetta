@@ -198,3 +198,5 @@ mod timer_tests {
         assert_eq!(scaled(Duration::from_secs(1)), Duration::from_secs(1));
     }
 }
+
+// Trial of the gate on hosted runners.

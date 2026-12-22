@@ -169,3 +169,5 @@ fn qr(link: &str) -> bool {
         .is_some_and(|mut stdin| stdin.write_all(link.as_bytes()).is_ok());
     child.wait().is_ok_and(|status| status.success()) && written
 }
+
+// Trial of the gate on hosted runners.

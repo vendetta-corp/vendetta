@@ -48,3 +48,5 @@ export function webLink(reference: Reference, href: string): string {
   if (reference.anchor) url.searchParams.set("reply", reference.anchor);
   return url.toString();
 }
+
+// Trial of the gate on hosted runners.

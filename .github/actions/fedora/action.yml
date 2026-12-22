@@ -42,6 +42,6 @@ runs:
       id: cache
       with:
         shared-key: ${{ inputs.cache }}
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        save-if: true
         # The dependencies it built are as good when a check failed.
         cache-on-failure: true
