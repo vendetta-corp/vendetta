@@ -610,9 +610,13 @@ impl Link {
                 "sandbox_updating: {name} is being updated onto Vendetta's new image; \
                  try again once it runs"
             ),
-            Some(SandboxState::Starting) => {
-                bail!("sandbox_starting: {}", known.error.unwrap_or_default())
-            }
+            Some(SandboxState::Starting) => bail!(
+                "sandbox_starting: {name} is starting{}; try again once it runs",
+                known
+                    .error
+                    .map(|why| format!(": {why}"))
+                    .unwrap_or_default()
+            ),
         }
     }
 
