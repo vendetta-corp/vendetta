@@ -192,8 +192,8 @@ run = "cargo clippy --workspace --all-targets --locked -- -D warnings"
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
 
 [[test]]
-run = "bun test tests/omp.test.ts tests/opencode.test.ts tests/claude_mod.test.ts"
-paths = ["plugins/harness-claude/integrations/hooks/**", "plugins/harness-omp/integrations/**", "plugins/harness-opencode/integrations/**", ".omp/extensions/**", "scripts/dev-hooks/**", "crates/harness/integrations/**", "tests/*.test.ts", "tests/interactive-helper.ts", "bunfig.toml", "package.json", "bun.lock"]
+run = "bun test tests/omp.test.ts tests/opencode.test.ts tests/opencode2.test.ts tests/claude_mod.test.ts"
+paths = ["plugins/harness-claude/integrations/hooks/**", "plugins/harness-omp/integrations/**", "plugins/harness-opencode/integrations/**", ".omp/extensions/**", "scripts/dev-hooks/**", "crates/harness/integrations/**", "tests/*.test.ts", "tests/interactive-helper.ts", "tests/fixtures/solid.ts", "tests/fixtures/opencode2_terminal.ts", "bunfig.toml", "package.json", "bun.lock"]
 before = ["bun"]
 
 [[test]]
@@ -1112,10 +1112,18 @@ note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: /
 [[test]]
 run = "python3 tests/opencode_unblock.py"
 tier = "nightly"
-paths = ["plugins/harness-opencode/src/blocker.rs", "plugins/harness-opencode/src/lib.rs", "plugins/harness-opencode/integrations/opencode.ts", "crates/agents/src/agents/dialogs.rs", "src/control/methods.rs", "src/control/methods/conversation.rs", "tests/opencode_unblock.py", "tests/fixtures/opencode_plugin.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs"]
+paths = ["plugins/harness-opencode/src/blocker.rs", "plugins/harness-opencode/src/lib.rs", "plugins/harness-opencode/integrations/opencode.ts", "plugins/harness-opencode/integrations/.vendetta/opencode.ts", "crates/agents/src/agents/dialogs.rs", "src/control/methods.rs", "src/control/methods/conversation.rs", "src/control/methods/handoff.rs", "tests/opencode_unblock.py", "tests/fixtures/opencode_plugin.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs"]
 before = ["itest"]
 needs = "opencode, and npm (or bun) with the network once per OpenCode version: its plugin package is installed into target/opencode-plugin and copied into the owned config folder"
-note = "Real OpenCode with Vendetta's plugin in owned folders: listed with its session; with its model picker open, a message goes natively and no dialog is told; a slash command is refused, the picker read with screen: true and dismissed with Esc, and the command then goes."
+note = "Real OpenCode with Vendetta's plugin in owned folders: before its first prompt a message is refused and the agent says why; then listed with its session; with its model picker open, a message goes natively and no dialog is told; a slash command is refused, the picker read with screen: true and dismissed with Esc, and the command then goes."
+
+[[test]]
+run = "python3 tests/opencode2_service.py"
+tier = "nightly"
+paths = ["plugins/harness-opencode/src/lib.rs", "plugins/harness-opencode/integrations/**", "crates/harness/integrations/interactive.ts", "crates/harness/src/detect.rs", "crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/discovery/shared.rs", "crates/agents/src/agents/discovery/turns.rs", "crates/agents/src/agents/history.rs", "crates/agents/src/agents/hooks.rs", "crates/agents/src/agents/interactive.rs", "crates/agents/src/agents/stopping.rs", "crates/agents/src/agents/deletion.rs", "src/control/methods/agent_ops.rs", "src/control/methods/handoff.rs", "src/control/methods/mod.rs", "src/control/methods/conversation/prompts.rs", "src/worker/notifications/**", "tests/opencode2_service.py"]
+before = ["itest"]
+needs = "OpenCode 2: VENDETTA_TEST_OPENCODE2 names its executable, else an `opencode` 2 on PATH"
+note = "Real OpenCode 2 in owned folders on its own server port, with a synthetic model: an install over OpenCode 1's plugin loads into the open terminal; two terminals of one background server in one folder are two agents with their own session, state, question, prompt, and commands, the server none; a first message, a slash command, and create_agent's prompt reach one that shows no session; none takes the start screen from text being typed there; a background command keeps its agent working; stopping the one that started the server leaves the other running, and what a session runs, its background commands too, ends with the last terminal that shows it, stopped or deleted. An end, a failure with its note, a question, and an approval are told once, whether three terminals show the session, one comes back to it, it ended off screen, or the worker restarts."
 
 [[test]]
 run = "python3 tests/omp_unblock.py"
@@ -2175,7 +2183,7 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/rollout.py",
 ]
 "crates/harness/integrations/interactive.ts" = [
-  "bun test tests/omp.test.ts tests/opencode.test.ts tests/claude_mod.test.ts",
+  "bun test tests/omp.test.ts tests/opencode.test.ts tests/opencode2.test.ts tests/claude_mod.test.ts",
   "python3 tests/tmux_providers.py",
   "python3 tests/omp_subagents.py",
   "python3 tests/omp_approval.py",
@@ -2485,7 +2493,7 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/tmux_message_resume.py",
 ]
 "plugins/harness-omp/integrations/master" = [
-  "bun test tests/omp.test.ts tests/opencode.test.ts tests/claude_mod.test.ts",
+  "bun test tests/omp.test.ts tests/opencode.test.ts tests/opencode2.test.ts tests/claude_mod.test.ts",
   "python3 tests/plain_terminal_control.py",
   "python3 tests/harness_down.py",
   "python3 tests/tmux_providers.py",

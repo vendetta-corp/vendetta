@@ -1,0 +1,116 @@
+// One OpenCode 2 terminal: Vendetta's terminal plugin in a process of its own, as OpenCode runs
+// it, over a context shaped as `@opencode/plugin/tui` 2.6.6's. The test sends the state its
+// service would (`State`) and hears each call the plugin makes to the service.
+import terminal from "../../plugins/harness-opencode/integrations/vendetta/tui";
+import { changed } from "./solid";
+
+export type Session = {
+  parentID?: string; title?: string; agent?: string; model?: { id: string }; outcome?: string;
+  running?: boolean; messages?: object[]; permissions?: object[]; forms?: { id: string; sessionID: string }[];
+};
+/** `mode`: what the terminal's keys go to, `base` unless a dialog is open. `jobs` and `shells`: what
+ * the service runs in the background. */
+export type State = {
+  route: { type: string; sessionID?: string }; sessions: Record<string, Session>; mode?: string;
+  /** Whether the prompt holds text, and what it holds once a session was created. */
+  draft?: boolean; typed?: boolean;
+  /** Without `jobs`, a version whose client has no such call. */
+  jobs?: { id: string; sessionID: string; kind?: string; persistent?: boolean; childSessionID?: string }[]; shells?: { id: string; status: string; metadata: { sessionID?: string } }[];
+};
+/** `created`: a subagent's session the terminal asks for; `answered`: what it asked for came, or failed. */
+export type Message = { state?: State; started?: string; created?: { sessionID: string; parentID?: string };
+  answered?: string; fail?: string; stop?: true };
+
+let state: State = JSON.parse(process.argv[2]);
+let fail = "";
+const heard: Record<string, Set<(event: object) => void>> = { "session.execution.started": new Set(), "session.created": new Set() };
+const tell = (type: string, data: object) => { for (const run of heard[type]) run({ data }); };
+/** What waits for each session asked for. */
+const asked = new Map<string, PromiseWithResolvers<void>>();
+const of = (id: string) => state.sessions[id];
+const call = (method: string) => async (input: any) => {
+  process.send!({ call: method, input });
+  if (fail === method) throw new Error("The service refused");
+  if (method.startsWith("form.")) {
+    const session = of(input.sessionID);
+    session.forms = session.forms?.filter(form => form.id !== input.formID);
+    changed();
+  }
+};
+/** Answers with what the service holds, and says it was asked. */
+const read = <T>(method: string, answer: (input: any) => T) => async (input: any): Promise<T> => {
+  process.send!({ read: method, input });
+  return structuredClone(answer(input));
+};
+const location = { directory: "/w/app" };
+/** The commands the service has for a folder, once asked. */
+let commands: { name: string }[] | undefined;
+const context = {
+  keymap: {
+    mode: { current: () => state.mode ?? "base" },
+    commands: () => [
+      { id: "session.new", slash: { name: "new", aliases: ["clear"] },
+        run: (...input: unknown[]) => { process.send!({ call: "new", input }); state = { ...state, route: { type: "home" } }; changed(); } },
+      { id: "cd", slash: { name: "cd", arguments: true }, run: (input: string) => { process.send!({ call: "cd", input }); } },
+      { id: "broken", slash: { name: "broken" }, run: async () => { throw new Error("It failed"); } },
+      { id: "app.exit", run: () => {} },
+      ...(state.draft ? [{ id: "prompt.stash", run: () => {} }] : []),
+    ],
+  },
+  location,
+  ui: {
+    router: { current: () => state.route,
+      navigate: (route: State["route"]) => { process.send!({ call: "navigate", input: route }); state = { ...state, route }; changed(); } },
+    model: { current: () => ({ providerID: "p", modelID: "m", variant: "high" }) },
+  },
+  data: {
+    job: state.jobs && { list: (id: string) => (state.jobs ?? []).filter(job => job.sessionID === id || of(job.sessionID)?.parentID === id) },
+    on: (type: string, run: (event: object) => void) => {
+      if (!heard[type]) throw new Error(`Unexpected event ${type}`);
+      heard[type].add(run);
+      return () => heard[type].delete(run);
+    },
+    location: { default: () => location, command: { list: () => commands, sync: async () => { commands = [{ name: "review" }]; } } },
+    session: {
+      root: (id: string) => { let at = id; while (of(at)?.parentID) at = of(at).parentID!; return at; },
+      get: (id: string) => of(id) && { id, title: id, time: { created: 1 }, location, ...of(id) },
+      status: (id: string) => of(id)?.running ? "running" : "idle",
+      family: (id: string) => Object.keys(state.sessions).filter(at => at === id || of(at).parentID === id),
+      sync: (id: string) => { asked.set(id, Promise.withResolvers()); return asked.get(id)!.promise; },
+      message: { list: (id: string) => of(id)?.messages ?? [] },
+      permission: { list: (id: string) => of(id)?.permissions },
+      form: { list: (id: string) => of(id)?.forms },
+    },
+  },
+  client: { form: { list: read("form.list", input => ({ location: input.location,
+    data: Object.values(state.sessions).flatMap(session => session.forms ?? []) })) },
+  shell: { list: read("shell.list", () => ({ location, data: state.shells ?? [] })), remove: call("shell.remove") },
+  experimental: state.jobs && { job: { list: read("job.list", () => state.jobs), cancel: call("job.cancel") } },
+  session: {
+    create: async (input: object) => {
+      await call("create")(input);
+      if (state.typed) state.draft = true;
+      // The service tells its terminals of it once it is asked for.
+      setImmediate(() => { state.sessions.ses_new = {}; changed(); });
+      return { id: "ses_new" };
+    },
+    remove: call("remove"), prompt: call("prompt"), interrupt: call("interrupt"), command: call("command"),
+    form: { reply: call("form.reply"), cancel: call("form.cancel") },
+  } },
+};
+
+const dispose = await (terminal.setup as unknown as (context: object) => () => void)(context);
+process.on("message", async (message: Message) => {
+  if (message.state) { state = message.state; changed(); }
+  if (message.started) tell("session.execution.started", { sessionID: message.started });
+  if (message.created) tell("session.created", message.created);
+  if (message.answered) {
+    const { resolve, reject } = asked.get(message.answered)!;
+    if (state.sessions[message.answered]) resolve(); else reject(new Error("The service refused"));
+    await new Promise(setImmediate);
+  }
+  if (message.fail !== undefined) fail = message.fail;
+  if (message.stop) { dispose(); process.disconnect!(); }
+  else process.send!({ took: true });
+});
+process.send!({ took: true });

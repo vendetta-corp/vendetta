@@ -76,4 +76,4 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
       - run: |
           bun install --frozen-lockfile --ignore-scripts
-          bun test tests/omp.test.ts tests/opencode.test.ts
+          bun test tests/omp.test.ts tests/opencode.test.ts tests/opencode2.test.ts

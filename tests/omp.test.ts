@@ -1203,6 +1203,11 @@ test("omp names its running async jobs as background work while they run", async
     await emit("agent_start");
     running = [{ id: "task-1", type: "task", status: "running", label: "review", startTime: 1 },
       { id: "bash-1", type: "bash", status: "running", label: "dev server", startTime: 1 }];
+    // omp ends a turn that leaves jobs so: their end wakes it for another. The record says
+    // running, and names them for the worker's Delete and interrupt to tell the owner.
+    await emit("agent_end", { messages: [], willContinue: true });
+    expect(state().state).toBe("running");
+    expect(state().background.map((job: { id: string }) => job.id)).toEqual(["task-1", "bash-1"]);
     await emit("agent_end", { messages: [] });
     // The turn ended; the worker reads both jobs as keeping it working.
     expect(state().state).toBe("input");

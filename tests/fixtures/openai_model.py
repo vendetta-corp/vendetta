@@ -2,8 +2,8 @@
 
 `serve(answer)` starts it; `answer(request)` gets each request's JSON and
 returns the streamed chunks: `text(reply)`, `lines(reply)`,
-`tool_call(id, name, arguments)`, a list of `(delta, finish_reason)`, or
-None to close the request without a reply.
+`tool_call(id, name, arguments)`, a list of `(delta, finish_reason)`, an
+HTTP status to refuse the request with, or None to close it without a reply.
 """
 
 import http.server
@@ -51,6 +51,9 @@ def handler(answer, chunk_id='owned', errors=None):
             request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             chunks = answer(request)
             if chunks is None:
+                return
+            if isinstance(chunks, int):
+                self.send_error(chunks)
                 return
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')

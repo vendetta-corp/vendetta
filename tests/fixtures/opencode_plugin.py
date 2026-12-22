@@ -12,21 +12,21 @@ ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / 'target' / 'opencode-plugin'
 
 
-def _version(opencode):
+def version(opencode):
     return subprocess.run([opencode, '--version'], capture_output=True, text=True, check=True,
                           timeout=60).stdout.strip()
 
 
 def _template(opencode):
     """The installed package for this OpenCode, made once: as OpenCode writes it."""
-    version = _version(opencode)
-    template = CACHE / version
+    number = version(opencode)
+    template = CACHE / number
     if (template / 'node_modules').is_dir():
         return template
     CACHE.mkdir(parents=True, exist_ok=True)
-    making = Path(tempfile.mkdtemp(prefix=f'{version}.', dir=CACHE))
+    making = Path(tempfile.mkdtemp(prefix=f'{number}.', dir=CACHE))
     (making / 'package.json').write_text(
-        '{\n  "dependencies": {\n    "@opencode-ai/plugin": "%s"\n  }\n}\n' % version)
+        '{\n  "dependencies": {\n    "@opencode-ai/plugin": "%s"\n  }\n}\n' % number)
     # npm, as OpenCode installs it; bun where npm is missing.
     command = (['npm', 'install', '--no-audit', '--no-fund', '--ignore-scripts', '--loglevel=error']
                if shutil.which('npm') else ['bun', 'install', '--ignore-scripts'])

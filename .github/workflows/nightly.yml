@@ -232,8 +232,14 @@ jobs:
           echo '60fe5a92dc9af64ec079348fedde17e12da6a867efe7e8353be8038480607924  /tmp/opencode.tar.gz' | sha256sum -c
           mkdir -p "$HOME/.opencode/bin" && tar xzf /tmp/opencode.tar.gz -C "$HOME/.opencode/bin" opencode
           echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+          # OpenCode 2 beside it, off PATH, which tests/opencode2_service.py runs.
+          $retry curl -fsSL -o /tmp/opencode2.tgz \
+            https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.6.tgz
+          echo '9523a559ceaedf0479e3c41e4ab9c1e35d4ad979b63d9389266e9a1b064638a5  /tmp/opencode2.tgz' | sha256sum -c
+          mkdir -p "$HOME/opencode2" && tar xzf /tmp/opencode2.tgz -C "$HOME/opencode2" --strip-components=2 package/bin/opencode
+          echo "VENDETTA_TEST_OPENCODE2=$HOME/opencode2/opencode" >> "$GITHUB_ENV"
           PATH="$bin:$HOME/.opencode/bin:$PATH"
-          claude --version && omp --version && codex --version && opencode --version
+          claude --version && omp --version && codex --version && opencode --version && "$HOME/opencode2/opencode" --version
           # agy is not run here: a background agy would be every test worker's agent. Its folders
           # exist, empty, as after a first run: coordinator_logins binds stand-ins over them.
           test -x "$bin/agy" && mkdir -p "$HOME/.gemini" "$HOME/.config/antigravity"
