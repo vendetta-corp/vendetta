@@ -20,7 +20,7 @@ fn try_ask<R: vendetta_protocol::rpc::Request>(worker: &Worker, request: &R) -> 
     })
 }
 
-fn ask<R: vendetta_protocol::rpc::Request>(worker: &Worker, request: &R) -> R::Reply {
+pub(super) fn ask<R: vendetta_protocol::rpc::Request>(worker: &Worker, request: &R) -> R::Reply {
     try_ask(worker, request).unwrap_or_else(|error| panic!("{}: {error:#}", R::METHOD))
 }
 
@@ -45,12 +45,12 @@ fn join(worker: &Worker, agent: &str, no: u32) -> MemberState {
 }
 
 /// Turn `n`'s ID.
-fn turn(n: u64) -> String {
+pub(super) fn turn(n: u64) -> String {
     format!("{n:016x}")
 }
 
 /// The prompt of turn `n`: the owner asks `text`.
-fn prompt(n: u64, text: &str) -> String {
+pub(super) fn prompt(n: u64, text: &str) -> String {
     group_prompt::write(&group_prompt::Prompt {
         turn: turn(n),
         title: "Launch".into(),
@@ -171,17 +171,11 @@ fn a_turn_is_sent_once_whatever_becomes_of_its_answer() {
         std::fs::metadata(&saved).unwrap().permissions().mode() & 0o777,
         0o600
     );
-    let Team {
-        worker,
-        agents,
-        _tmux,
-        ..
-    } = team;
-    let worker = worker.restart(&["FIXTURE_AGENT_DIR"]).unwrap();
-    assert_eq!(ask(&worker, &first), answers[0]);
-    let unknown = ask(&worker, &second);
+    let team = team.restarted();
+    assert_eq!(ask(&team.worker, &first), answers[0]);
+    let unknown = ask(&team.worker, &second);
     assert!(unknown.not_confirmed && !unknown.taken, "{unknown:?}");
-    assert_eq!(group_prompts(&agents["api"]), [first.text]);
+    assert_eq!(group_prompts(team.agent("api")), [first.text]);
 }
 
 #[test]
@@ -276,27 +270,10 @@ fn a_groups_turn_is_quiet_in_its_own_chat_also_over_a_restart_until_the_next_pro
     });
     team.worker.seen_running(team.agent("api"));
 
-    let Team {
-        worker,
-        agents,
-        _tmux,
-        owner,
-        ..
-    } = team;
-    let agent = &agents["api"];
-    let worker = worker.restart(&["FIXTURE_AGENT_DIR"]).unwrap();
-    let _listener = worker.subscribed(&[vendetta_protocol::Topic::Notifications]);
-    let listed = || {
-        worker.call("list_agents", json!({})).unwrap()["agents"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|listed| listed["pid"] == agent.pid)
-            .cloned()
-            .unwrap_or_default()
-    };
+    let team = team.restarted();
+    let (worker, agent) = (&team.worker, team.agent("api"));
     wait("the next worker names it too", || {
-        listed()["group_turn"] == shown
+        team.listed("api")["group_turn"] == shown
     });
     worker.seen_running(agent);
     worker.record(&agent.session, "assistant", "GROUP_REPLY");
@@ -304,15 +281,10 @@ fn a_groups_turn_is_quiet_in_its_own_chat_also_over_a_restart_until_the_next_pro
     worker.seen_ended(agent);
 
     // The owner's own prompt next: its reply alerts them, the group's did not.
-    worker
-        .as_agent(
-            &owner,
-            "send_message",
-            json!({"id": key, "text": "And you?"}),
-        )
+    team.as_owner("send_message", json!({"id": key, "text": "And you?"}))
         .unwrap();
     wait("the group's turn is no longer its current one", || {
-        listed()["group_turn"].is_null()
+        team.listed("api")["group_turn"].is_null()
     });
     worker.seen_running(agent);
     worker.record(&agent.session, "assistant", "OWN_REPLY");
@@ -330,22 +302,63 @@ fn a_groups_turn_is_quiet_in_its_own_chat_also_over_a_restart_until_the_next_pro
 }
 
 #[test]
-fn a_manager_hears_nothing_of_a_groups_turn_and_the_owner_only_what_waits_for_them() {
-    let team = team(&["lead", "api"], false, "");
-    team.assign("lead", &["api"]);
+fn one_removed_during_its_turn_answers_in_its_own_chat_and_joins_anew() {
+    let team = team(&["api"], false, "");
     let key = team.key["api"].clone();
     join(&team.worker, &key, 1);
-    let before = team.typed("lead").len();
     assert!(ask(&team.worker, &start(&key, 1, 1, "How far?")).taken);
     team.worker.seen_running(team.agent("api"));
+    let gone = GroupLeave {
+        gone: Some(Kept {
+            group: GROUP.into(),
+            no: 1,
+        }),
+        kept: None,
+    };
+    ask(&team.worker, &gone);
+    wait("no turn of a group's is listed", || {
+        team.listed("api")["group_turn"].is_null()
+    });
+    assert_eq!(team.state("api"), "running", "it goes on, for its own chat");
+    team.worker
+        .record("relay-api", "assistant", "LATE_REPLY: half way.");
+    team.set("api", json!({"state": "idle", "detail": "Done"}));
+    wait("its reply alerts the owner, as any does", || {
+        json!(team.alerted("api"))
+            .to_string()
+            .contains("LATE_REPLY")
+    });
+
+    // Added again it is another member: nothing goes to the one it was.
+    join(&team.worker, &key, 2);
+    let old = ask(&team.worker, &start(&key, 1, 2, "Still there?"));
+    assert_eq!(old.reason, Some(Why::NotMember), "{old:?}");
+    assert!(ask(&team.worker, &start(&key, 2, 3, "Hello again")).taken);
+}
+
+#[test]
+fn a_manager_hears_nothing_of_a_groups_turn_and_the_owner_only_what_waits_for_them() {
+    let team = team(&["lead", "api", "web"], false, "");
+    team.assign("lead", &["api", "web"]);
+    // Done with its brief: a manager is told only at rest.
+    team.set("lead", json!({"state": "idle", "detail": "Done"}));
+    wait("the manager rests", || team.state("lead") == "idle");
+    let key = team.key["api"].clone();
+    let before = team.typed("lead").len();
+    for (name, no) in [("api", 1), ("web", 2)] {
+        let key = &team.key[name];
+        join(&team.worker, key, no);
+        let asked = start(key, no, u64::from(no), "How far?");
+        assert!(ask(&team.worker, &asked).taken, "{name}");
+        team.worker.seen_running(team.agent(name));
+    }
     team.set(
-        "api",
+        "web",
         json!({"state": "approval", "detail": "Run rm -rf build?"}),
     );
     wait("its approval alerts the owner", || {
-        !team.alerted("api").is_empty()
+        !team.alerted("web").is_empty()
     });
-    team.run("api");
     team.worker
         .record("relay-api", "assistant", "GROUP_REPLY: half way.");
     team.set("api", json!({"state": "idle", "detail": "Done"}));
@@ -420,7 +433,7 @@ fn a_cleared_member_is_asked_again_in_its_new_conversation() {
     let key = team.key["api"].clone();
     join(&team.worker, &key, 1);
     let agent = team.agents.get_mut("api").unwrap();
-    team.worker.clears(agent, "after-clear", true);
+    team.worker.clears(agent, "after-clear", false);
     let mut moved = String::new();
     wait("the new conversation is listed", || {
         let listed = team.worker.call("list_agents", json!({})).unwrap();
@@ -437,6 +450,16 @@ fn a_cleared_member_is_asked_again_in_its_new_conversation() {
     assert_eq!(old.reason, Some(Why::Conversation), "{old:?}");
     assert_eq!(old.conversation.as_deref(), Some(moved.as_str()));
     assert_eq!(team.typed("api"), "");
+    // Another group takes it in before it has a transcript: read from its start.
+    let elsewhere = GroupMember {
+        agent: moved.clone(),
+        join: Some(Member {
+            group: "g2".into(),
+            ..member(1)
+        }),
+    };
+    let joined = ask(&team.worker, &elsewhere);
+    assert!(joined.ok && joined.cursor.is_none(), "{joined:?}");
     let again = GroupTurnStart {
         agent: key.clone(),
         ..start(&moved, 1, 2, "How far?")

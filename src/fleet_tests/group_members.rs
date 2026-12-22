@@ -65,18 +65,18 @@ fn agent(worker: &Worker) -> (String, crate::world::Agent) {
         "create_agent",
         json!({"provider": "fixture", "cwd": folder}),
     );
-    let pid = made["pid"].as_u64().unwrap() as u32;
-    let agent = worker.0.agent_at(pid);
-    let key = wait(
-        || format!("the agent is listed: {made}"),
+    let listed = wait(
+        || format!("the agent is listed at rest: {made}, {:?}", agents(worker)),
         || {
             agents(worker)
-                .iter()
-                .find(|agent| agent["pid"] == pid)
-                .and_then(|agent| agent["conversation_key"].as_str().map(str::to_owned))
+                .into_iter()
+                .find(|agent| agent["pane"] == made["pane"] && agent["state"] == "idle")
         },
     );
-    (key, agent)
+    (
+        listed["conversation_key"].as_str().unwrap().to_owned(),
+        worker.0.agent_at(listed["pid"].as_u64().unwrap() as u32),
+    )
 }
 
 fn fast() {
@@ -128,7 +128,6 @@ fn a_keeper_on_another_worker_asks_its_member_by_the_coordinators_word_alone() {
     let staged = piece(None, 0, "hello").unwrap();
     assert_eq!(staged["whole"], false, "{staged}");
     let upload = staged["upload"].as_str().unwrap().to_owned();
-    refused(piece(Some(&upload), 7, "later"));
     let without = turn(
         &key,
         1,
@@ -138,6 +137,11 @@ fn a_keeper_on_another_worker_asks_its_member_by_the_coordinators_word_alone() {
     );
     let answer = group(&link, &b_id, "group_turn_start", without).unwrap();
     assert_eq!(answer["reason"], "files", "{answer}");
+    // A piece out of order ends the upload: from its start again.
+    refused(piece(Some(&upload), 7, "later"));
+    refused(piece(Some(&upload), 5, "world"));
+    let again = piece(None, 0, "hello").unwrap();
+    let upload = again["upload"].as_str().unwrap().to_owned();
     let staged = piece(Some(&upload), 5, "world").unwrap();
     assert_eq!(staged["whole"], true, "{staged}");
     let with = turn(

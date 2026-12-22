@@ -144,6 +144,29 @@ impl Team {
         }
     }
 
+    /// The same agents, on their worker started again from its state.
+    pub(super) fn restarted(self) -> Self {
+        let Self {
+            _tmux,
+            worker,
+            agents,
+            key,
+            owner,
+            _listener,
+        } = self;
+        drop(_listener);
+        let worker = worker.restart(&[]).unwrap();
+        let _listener = worker.subscribed(&[Topic::Notifications]);
+        Self {
+            _tmux,
+            worker,
+            agents,
+            key,
+            owner,
+            _listener,
+        }
+    }
+
     /// `method` called by the owner at their terminal.
     pub(super) fn as_owner(&self, method: &str, params: Value) -> anyhow::Result<Value> {
         self.worker.as_agent(&self.owner, method, params)

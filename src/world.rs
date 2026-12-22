@@ -20,6 +20,7 @@ pub(crate) mod coordinator;
 mod create_photos;
 mod ephemeral;
 mod group_members;
+mod group_sandbox;
 mod held_restart;
 mod owner_agents;
 mod owner_run;
@@ -648,6 +649,7 @@ impl World {
 
 /// Appends `text` to conversation `session`'s transcript in the sessions
 /// folder `folder`: a user's prompt, or, for role `assistant`, a final reply.
+/// One without a transcript gets it, as an agent writes it with its first turn.
 fn append_record(folder: &Path, session: &str, role: &str, text: &str) {
     let suffix = format!("_{session}.jsonl");
     let path = std::fs::read_dir(folder)
@@ -656,6 +658,11 @@ fn append_record(folder: &Path, session: &str, role: &str, text: &str) {
         .map(|entry| entry.path())
         .find(|path| path.to_str().is_some_and(|path| path.ends_with(&suffix)))
         .unwrap_or_else(|| folder.join(format!("0{suffix}")));
+    if !path.exists() {
+        let cwd = std::env::current_dir().unwrap();
+        let header = json!({"type": "session", "id": session, "cwd": cwd});
+        std::fs::write(&path, format!("{header}\n")).unwrap();
+    }
     let line = std::fs::read_to_string(&path).map_or(0, |text| text.lines().count());
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let mut record = json!({"type": "message", "id": format!("{}{line}", &role[..1]),

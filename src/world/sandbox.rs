@@ -818,7 +818,8 @@ impl Host {
                 .map(|(project, repo)| {
                     (
                         project.clone(),
-                        json!({"repo": repo, "origin": "existing", "created_ms": 0}),
+                        json!({"repo": repo, "origin": "existing",
+                               "created_ms": 1_750_000_000_000_i64}),
                     )
                 })
                 .collect();
