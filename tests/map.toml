@@ -176,14 +176,14 @@ within = "tests/rust-tests"
 note = "The link envelope's framing, windows and backpressure, and both ends opening channels and pipes; the sandbox tests run the link end to end."
 
 [[test]]
-run = "cargo nextest run -p vendetta --bin vendetta sandboxes::link sandboxes::sockets && cargo nextest run -p vendetta-library mcp_bridge"
-paths = ["crates/people/src/people/sandboxes/link.rs", "crates/people/src/people/sandboxes/report.rs", "crates/people/src/people/sandboxes/sockets.rs", "crates/link/src/writer.rs", "crates/library/src/mcp_bridge/**", "crates/people/src/people/above.rs", "crates/projects/src/above.rs"]
+run = "cargo nextest run -p vendetta-people sandboxes::link sandboxes::sockets && cargo nextest run -p vendetta-library mcp_bridge"
+paths = ["crates/people/src/people/sandboxes/link/**", "crates/people/src/people/sandboxes/report.rs", "crates/people/src/people/sandboxes/sockets.rs", "crates/link/src/writer.rs", "crates/library/src/mcp_bridge/**", "crates/people/src/people/above.rs", "crates/projects/src/above.rs"]
 within = "tests/rust-tests"
 note = "An old-wire reporter (stand-in: link protocol 2, or pipes in the host's range) against the host: refused at once with protocol mismatch naming sandbox update-all, its reporter ended, no relink before BACKOFF_MOST; a hello alone never resets the backoff; a bridge whose server ends every connection at once reconnects a handful of times, not thousands."
 
 [[test]]
 run = "cargo nextest run -p vendetta-protocol -p vendetta-app-wire schema && cargo nextest run -p vendetta --bin vendetta schema_tests && cargo nextest run -p vendetta-app schema_tests"
-paths = ["docs/protocol.md", "docs/app-protocol.md", "docs/schema/**", "src/control/server.rs", "src/control/methods/**", "crates/people/src/people/peers/route.rs", "crates/people/src/people/sandboxes/route.rs", "src/worker/fleet.rs", "crates/people/src/people/admin/mod.rs", "crates/people/src/people/sharing/mod.rs", "plugins/app/src/app_server/handle.rs", "crates/base/src/peer.rs", "crates/people/src/people/handle.rs", "crates/people/src/people/above.rs", "crates/projects/src/above.rs"]
+paths = ["docs/protocol.md", "docs/app-protocol.md", "docs/schema/**", "src/control/server.rs", "src/control/methods/**", "crates/people/src/people/peers/route.rs", "crates/people/src/people/sandboxes/route/**", "src/worker/fleet.rs", "crates/people/src/people/admin/mod.rs", "crates/people/src/people/sharing/mod.rs", "plugins/app/src/app_server/handle.rs", "crates/base/src/peer.rs", "crates/people/src/people/handle.rs", "crates/people/src/people/above.rs", "crates/projects/src/above.rs"]
 within = "tests/rust-tests"
 note = "The control socket's and app protocol's schemas: every method the worker serves listed, none it doesn't, each named in its page, docs/schema/*.json current (`UPDATE_SCHEMA=1 cargo test -p vendetta-protocol -p vendetta-app-wire schema` rewrites them)."
 
@@ -379,7 +379,7 @@ note = "Nightly: the in-process `fleet_tests::coordinator` covers invite, join, 
 [[test]]
 run = "python3 tests/coordinator_sandboxes.py"
 tier = "nightly"
-paths = ["src/worker/fleet.rs", "crates/coordinator/src/coordinator/route.rs", "crates/people/src/people/sandboxes/route.rs", "crates/people/src/people/remote.rs", "tests/coordinator_sandboxes.py", "crates/people/src/people/handle.rs", "crates/people/src/people/above.rs", "crates/projects/src/above.rs", "crates/base/src/link/**"]
+paths = ["src/worker/fleet.rs", "crates/coordinator/src/coordinator/route.rs", "crates/people/src/people/sandboxes/route/**", "crates/people/src/people/remote.rs", "tests/coordinator_sandboxes.py", "crates/people/src/people/handle.rs", "crates/people/src/people/above.rs", "crates/projects/src/above.rs", "crates/base/src/link/**"]
 before = ["itest", "sandbox"]
 needs = "Docker"
 exclusive = "container-runtime"
@@ -494,7 +494,7 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/app_fast_create.py"
 tier = "nightly"
-paths = ["src/control/methods/launch.rs", "src/control/methods.rs", "crates/people/src/people/sandboxes/route.rs", "crates/protocol/src/rpc/launch.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/transport.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app_server/starting.rs", "plugins/app/src/app_server/handle.rs", "tests/app_fast_create.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs", "crates/people/src/people/above.rs", "crates/projects/src/above.rs"]
+paths = ["src/control/methods/launch.rs", "src/control/methods.rs", "crates/people/src/people/sandboxes/route/**", "crates/protocol/src/rpc/launch.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/transport.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app_server/starting.rs", "plugins/app/src/app_server/handle.rs", "tests/app_fast_create.py", "crates/agents/src/agents/handle.rs", "crates/people/src/people/handle.rs", "crates/projects/src/projects/handle.rs", "src/control/methods/handles.rs", "crates/people/src/people/above.rs", "crates/projects/src/above.rs"]
 before = ["itest"]
 
 [[test]]
@@ -1453,7 +1453,7 @@ note = "Sandboxes' logic on the fake provisioner (plugins/provision-fake): no im
 [[test]]
 run = "python3 tests/sandboxes.py"
 tier = "nightly"
-paths = ["integrations/sandbox/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "crates/people/src/people/sandboxes/provisioner.rs", "crates/people/src/people/sandboxes/cli.rs", "crates/people/src/people/sandboxes/proxy_check.rs", "crates/people/src/people/sandboxes/engine.rs", "crates/people/src/people/sandboxes/stats.rs", "crates/people/src/people/sandboxes/attach.rs", "crates/people/src/people/sandboxes/link.rs", "crates/people/src/people/sandboxes/report.rs", "crates/base/src/settings/sandboxes.rs", "tests/sandboxes.py"]
+paths = ["integrations/sandbox/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "crates/people/src/people/sandboxes/provisioner.rs", "crates/people/src/people/sandboxes/cli/**", "crates/people/src/people/sandboxes/proxy_check.rs", "crates/people/src/people/sandboxes/engine.rs", "crates/people/src/people/sandboxes/stats.rs", "crates/people/src/people/sandboxes/attach.rs", "crates/people/src/people/sandboxes/link/**", "crates/people/src/people/sandboxes/report.rs", "crates/base/src/settings/sandboxes.rs", "tests/sandboxes.py"]
 before = ["itest", "sandbox"]
 needs = "Podman (Docker with --runtime docker, by hand)"
 dirs = "real"  # rootless Podman
@@ -1462,10 +1462,18 @@ note = "What only a real runtime shows: the image, its network, ownership, and l
 [[test]]
 run = "python3 tests/remote_services.py"
 tier = "nightly"
-paths = ["crates/people/src/people/remote_services.rs", "crates/people/src/people/sandboxes/link.rs", "crates/people/src/people/sandboxes/report.rs", "crates/plugins/src/services.rs", "crates/protocol/src/services.rs", "tests/remote_services.py", "crates/people/src/people/above.rs", "crates/projects/src/above.rs", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
+paths = ["crates/people/src/people/remote_services.rs", "crates/people/src/people/sandboxes/link/**", "crates/people/src/people/sandboxes/report.rs", "crates/plugins/src/services.rs", "crates/protocol/src/services.rs", "tests/remote_services.py", "crates/people/src/people/above.rs", "crates/projects/src/above.rs", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
 before = ["itest"]
 needs = "bwrap"
 note = "service_call at a sandbox: remote methods only, as host, uncertain on a link drop, never resent."
+
+[[test]]
+run = "python3 tests/sandbox_link_cut.py"
+tier = "nightly"
+paths = ["crates/people/src/people/sandboxes/**", "crates/link/**", "src/control/requests.rs", "crates/protocol/src/retried.rs", "plugins/provision-fake/**", "tests/fixtures/cut_link.py", "tests/fixtures/boxes.py", "tests/sandbox_link_cut.py"]
+before = ["itest"]
+needs = "bwrap, and Claude Code installed here (against a stand-in model: no login)"
+note = "A sandbox's link killed, frozen and half closed before, during and after a prompt: each reaches the agent once, its turn goes on, and no reporter or shell is left behind."
 
 [[test]]
 run = "python3 tests/sandbox_projects.py"
@@ -1510,7 +1518,7 @@ exclusive = "container-runtime"  # it builds and removes a sandbox image
 run = "python3 tests/fleet_vm.py"
 tier = "nightly"
 timeout = 4800  # install.sh builds Vendetta from nothing in the VM: some 15 minutes on a hosted runner
-paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/launch/**", "crates/projects/src/places.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/coordinator/src/coordinator/tools.rs", "src/worker/proxies.rs", "crates/base/src/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py", "src/plugins/install/**", "crates/plugins/src/lib.rs", "crates/harness/src/install.rs", "plugins/harness-claude/src/install.rs", "crates/base/src/source.rs", "crates/base/src/install/**", "plugins/provision-ssh/**", "crates/people/src/people/remote.rs", "crates/people/src/people/sandboxes/link.rs", "crates/people/src/people/sandboxes/provisioner.rs", "crates/base/src/settings/sandboxes.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/proxies.rs"]
+paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "crates/agents/src/agents/launch.rs", "crates/agents/src/agents/launch/**", "crates/projects/src/places.rs", "crates/coordinator/src/coordinator/proxies.rs", "crates/coordinator/src/coordinator/tools.rs", "src/worker/proxies.rs", "crates/base/src/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py", "src/plugins/install/**", "crates/plugins/src/lib.rs", "crates/harness/src/install.rs", "plugins/harness-claude/src/install.rs", "crates/base/src/source.rs", "crates/base/src/install/**", "plugins/provision-ssh/**", "crates/people/src/people/remote.rs", "crates/people/src/people/sandboxes/link/**", "crates/people/src/people/sandboxes/provisioner.rs", "crates/base/src/settings/sandboxes.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/proxies.rs"]
 before = ["itest", "sandbox"]
 needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages and Rust (skipped without the first three); Podman (Docker with --runtime docker, by hand: its builds run outside the tests slice) for the sandbox image; Claude Code installed here, whose binary alone it copies in; its cloud image once and a cache disk in ~/.cache/vendetta-tests holding only the toolchain"
 exclusive = true  # an 8-CPU, 10 GB VM that builds Vendetta from nothing
@@ -1877,7 +1885,7 @@ note = "vendetta-provision-vm by direct calls in its own [vms] dir (12 GiB budge
 [[test]]
 run = "python3 tests/vms_image.py"
 tier = "nightly"
-paths = ["crates/vm/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "crates/people/src/people/sandboxes/cli.rs", "integrations/binaries.txt", "tests/vms_image.py"]
+paths = ["crates/vm/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "crates/people/src/people/sandboxes/cli/**", "integrations/binaries.txt", "tests/vms_image.py"]
 before = ["itest", "sandbox"]
 needs = "rootless Podman, a writable /dev/kvm and /dev/vhost-vsock, qemu-system-x86_64, cloud-hypervisor-static, mke2fs 1.47.1+, a libvirt session (skipped without them); the network for the guest stage's packages once"
 exclusive = "kvm"  # two VMs, one after the other
@@ -1958,7 +1966,7 @@ note = "The ElevenLabs provider plugin on an owned worker with a scripted hub an
 [[test]]
 run = "python3 tests/sandbox_omp.py"
 tier = "nightly"
-paths = ["plugins/harness-omp/src/lib.rs", "plugins/harness-omp/integrations/omp.ts", "src/worker/proxies.rs", "crates/base/src/proxies.rs", "crates/people/src/people/sandboxes/proxy_check.rs", "crates/people/src/people/sandboxes/cli.rs", "crates/people/src/people/sandboxes/link.rs", "crates/people/src/people/sandboxes/route.rs", "integrations/sandbox/**", "tests/fixtures/sandbox_build.py", "tests/sandbox_omp.py", "crates/people/src/people/handle.rs", "crates/people/src/people/above.rs", "crates/projects/src/above.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/proxies.rs", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
+paths = ["plugins/harness-omp/src/lib.rs", "plugins/harness-omp/integrations/omp.ts", "src/worker/proxies.rs", "crates/base/src/proxies.rs", "crates/people/src/people/sandboxes/proxy_check.rs", "crates/people/src/people/sandboxes/cli/**", "crates/people/src/people/sandboxes/link/**", "crates/people/src/people/sandboxes/route/**", "integrations/sandbox/**", "tests/fixtures/sandbox_build.py", "tests/sandbox_omp.py", "crates/people/src/people/handle.rs", "crates/people/src/people/above.rs", "crates/projects/src/above.rs", "crates/people/src/claude_proxy.rs", "crates/people/src/proxies.rs", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
 before = ["itest"]
 needs = "bwrap and omp"
 note = "omp in an owned sandbox on the admin's Claude login: the image build checks it through the stand-in socket, it starts with the sandbox's claude.sock and omp's origin and no credential, its extension in the state volume, and answers through the owned worker's proxy from a loopback model."
@@ -1966,7 +1974,7 @@ note = "omp in an owned sandbox on the admin's Claude login: the image build che
 [[test]]
 run = "python3 tests/sandbox_codex_agy.py"
 tier = "nightly"
-paths = ["plugins/harness-codex/src/**", "plugins/harness-agy/src/**", "plugins/claude-proxy/**", "src/worker/proxies.rs", "crates/people/src/login_bridge.rs", "crates/base/src/proxies.rs", "crates/agents/src/agents/logins.rs", "crates/people/src/people/sandboxes/proxy_check.rs", "crates/people/src/people/sandboxes/cli.rs", "crates/people/src/people/sandboxes/link.rs", "integrations/sandbox/**", "tests/fixtures/sandbox_build.py", "tests/sandbox_codex_agy.py", "tests/coordinator_logins.py", "crates/people/src/proxies.rs", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
+paths = ["plugins/harness-codex/src/**", "plugins/harness-agy/src/**", "plugins/claude-proxy/**", "src/worker/proxies.rs", "crates/people/src/login_bridge.rs", "crates/base/src/proxies.rs", "crates/agents/src/agents/logins.rs", "crates/people/src/people/sandboxes/proxy_check.rs", "crates/people/src/people/sandboxes/cli/**", "crates/people/src/people/sandboxes/link/**", "integrations/sandbox/**", "tests/fixtures/sandbox_build.py", "tests/sandbox_codex_agy.py", "tests/coordinator_logins.py", "crates/people/src/proxies.rs", "plugins/provision-fake/**", "tests/fixtures/boxes.py"]
 before = ["itest"]
 needs = "bwrap, codex, and agy"
 note = "Codex and agy in an owned sandbox, the in-container part only: the image build checks Codex on the login bridge; granted (share --codex --agy), the link serves codex.sock and agy.sock, and both start on the sandbox's loopback bridge with no token: Codex answers through it; agy reaches Cloud Code there, and its first-run prompt waits for the owner. The bridge's upstream side is tests/coordinator_logins.py's."
