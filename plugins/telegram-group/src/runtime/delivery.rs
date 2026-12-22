@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{
-    AgentInfo,
+    AgentInfo, NoFinal,
     rpc::{
         conversation::{
             AgentMessage, HistoryMessage, ReadAgentHistory, ReadAgentMessages, ReadFinal,
@@ -281,6 +281,33 @@ pub(super) fn deliver_for_conversation(
         return;
     }
 
+    // A final reply that came without its text is read by its reference. Until one that may
+    // still be there is read, the replies stay unread and the turn reads them again.
+    if let Some(turn) = active_turns.get_mut(key) {
+        for mut msg in std::mem::take(&mut collected) {
+            if msg.text.trim().is_empty()
+                && let Some(reference) = msg.final_reference.clone()
+            {
+                heartbeat.beat();
+                match worker_request(feed, &ReadFinal { reference }, RPC_TIMEOUT) {
+                    Ok(full) => msg.text = full.text,
+                    Err(error) if NoFinal::of(&format!("{error:#}")) == NoFinal::NotNow => {
+                        turn.read_deferred_at = Some(Instant::now());
+                        return;
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "vendetta-telegram-group: skipping reply message {} for {key}: {error:#}",
+                            msg.id
+                        );
+                        continue;
+                    }
+                }
+            }
+            collected.push(msg);
+        }
+    }
+
     // Replies past a later prompt answer that prompt, not the group. Until the transcript says
     // which these are, they stay unread and the turn reads them again.
     let group_replies = match active_turns.get_mut(key) {
@@ -330,13 +357,7 @@ pub(super) fn deliver_for_conversation(
             continue;
         }
         let msg_id = msg.id;
-        let mut body = msg.text;
-        if body.trim().is_empty()
-            && let Some(reference) = msg.final_reference
-            && let Ok(full) = worker_request(feed, &ReadFinal { reference }, RPC_TIMEOUT)
-        {
-            body = full.text;
-        }
+        let body = msg.text;
         if body.trim().is_empty() {
             eprintln!("vendetta-telegram-group: skipping empty reply message {msg_id} for {key}");
             continue;

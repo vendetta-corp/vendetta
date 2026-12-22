@@ -192,6 +192,8 @@ struct MockControlState {
     escape_prompts: bool,
     /// `read_agent_history` calls that fail before one answers.
     history_errors: usize,
+    /// What each `read_final` call answers, in order.
+    finals: VecDeque<Result<String, String>>,
     /// The `limit` of each `read_agent_history` call.
     history_limits: Vec<Value>,
     /// When each `read_agent_history` call came.
@@ -366,6 +368,11 @@ fn start_mock_control(sock_path: &std::path::Path, state: Arc<Mutex<MockControlS
                                 Ok(answer)
                             }
                         }
+                        "read_final" => match state.lock().finals.pop_front() {
+                            Some(Ok(text)) => Ok(json!({"text": text, "untrusted": true})),
+                            Some(Err(error)) => Err(anyhow::anyhow!(error)),
+                            None => Err(anyhow::anyhow!("a read_final too many")),
+                        },
                         "read_agent_history" => {
                             let mut guard = state.lock();
                             guard.history_limits.push(params["limit"].clone());

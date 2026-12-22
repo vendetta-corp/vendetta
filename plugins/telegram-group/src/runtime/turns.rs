@@ -265,7 +265,7 @@ pub(super) fn refresh_typing_at(
             let keep = now_ms().saturating_sub(turn.started_ms) < TURN_REPLY_TTL.as_millis() as u64;
             if !keep {
                 eprintln!(
-                    "vendetta-telegram-group: retiring active group turn for {key} (chat {}): its replies could not be told apart",
+                    "vendetta-telegram-group: retiring active group turn for {key} (chat {}): its replies could not be read or told apart",
                     turn.chat_id
                 );
             }
