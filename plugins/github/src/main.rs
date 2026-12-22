@@ -21,15 +21,13 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vendetta_git_proxy::git::{self, Credential, Host, write_gitconfig};
+use vendetta_git_proxy::git::{self, Credential, Host};
 use vendetta_plugin_rt::plugin_table;
 use vendetta_protocol::{Event, Topic};
 use vendetta_protocol_rt::{Client, Heartbeat};
 use vendetta_socket_proxy::{
     http::Upstream,
-    listen::{
-        Handler, Limits, Listener, Slots, Spot, listen, quiet_error, remove_stale, stop_listener,
-    },
+    listen::{Handler, Limits, Listener, Slots, Spot, quiet_error, stop_listener},
 };
 
 const ID: &str = "github";
@@ -568,8 +566,7 @@ impl Git {
         for id in gone {
             if let Some((spot, listener)) = self.live.remove(&id) {
                 stop_listener(listener);
-                remove_stale(&spot.dir, git::SOCKET);
-                remove_stale(&spot.dir, git::CONFIG);
+                git::remove_gitconfig(&spot.dir);
             }
         }
         for (id, spot) in wanted {
@@ -587,14 +584,7 @@ impl Git {
                     quiet_error(&context.id, &error);
                 }
             });
-            let served =
-                listen(&spot, git::SOCKET, &self.slots, None, handler).and_then(|listener| {
-                    let names: Vec<String> =
-                        self.hosts.iter().map(|host| host.name.clone()).collect();
-                    write_gitconfig(&spot, &names)?;
-                    Ok(listener)
-                });
-            match served {
+            match git::serve_target(&spot, &self.hosts, &self.slots, handler) {
                 Ok(listener) => {
                     self.live.insert(id, (spot, listener));
                 }
@@ -604,9 +594,8 @@ impl Git {
     }
 
     fn stop(&mut self) {
-        for (_, (spot, listener)) in std::mem::take(&mut self.live) {
+        for (_, (_, listener)) in std::mem::take(&mut self.live) {
             stop_listener(listener);
-            remove_stale(&spot.dir, git::SOCKET);
         }
     }
 }

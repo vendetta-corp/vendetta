@@ -8,7 +8,7 @@ use crate::gateway::{
     Gateway,
     relay::{self, Target},
 };
-use crate::listen::{Handler, Limits, Listener, Slots, Spot, listen, remove_stale, stop_listener};
+use crate::listen::{Handler, Limits, Listener, Slots, Spot, listen, stop_listener};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -277,7 +277,6 @@ impl Sharing {
             }
         } else if let Some(listener) = served.relay.take() {
             stop_listener(listener);
-            remove_stale(&spot.dir, &deliver::socket(crate::gateway::SERVER));
         }
         changed
     }

@@ -13,6 +13,7 @@ libc.workspace = true
 schemars.workspace = true
 serde.workspace = true
 vendetta-credentials = { path = "../credentials" }
+vendetta-protocol-rt = { path = "../protocol-rt" }
 vendetta-socket-proxy = { path = "../socket-proxy" }
 
 [dev-dependencies]

@@ -26,7 +26,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::ErrorKind,
     os::unix::{
-        fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
+        fs::{DirBuilderExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
@@ -46,7 +46,10 @@ use vendetta_base::proxies::{
 use vendetta_base::proxies::{FILE, coordinator_dir};
 use vendetta_coordinator::coordinator::proxies::{is_git, valid_file, valid_socket};
 use vendetta_protocol::rpc::coordinator::Proxies;
-use vendetta_protocol_rt::poller::{Event, Events, PollMode, Poller};
+use vendetta_protocol_rt::{
+    SocketFile,
+    poller::{Event, Events, PollMode, Poller},
+};
 
 /// The mirrored sockets, kept so they stay across a restart while unlinked.
 const SOCKETS_FILE: &str = "proxy-sockets.json";
@@ -294,26 +297,23 @@ fn mirror(dir: &Path, files: &[File]) -> Result<()> {
 }
 
 struct Listening {
-    path: PathBuf,
-    /// The socket file's device and inode: stopping removes only this one,
-    /// never one this worker's own proxy bound there since.
-    inode: (u64, u64),
+    /// Its socket's: stopping removes only this one, never one this worker's
+    /// own proxy bound there since.
+    file: SocketFile,
     /// Its listener's key in [`ACCEPTING`].
     key: u64,
 }
 
 /// A listener handed over whose target is not served yet.
 struct Waiting {
-    path: PathBuf,
-    /// The socket file's, as [`Listening`]'s.
-    inode: (u64, u64),
+    file: SocketFile,
     listener: UnixListener,
 }
 
 impl Waiting {
     fn close(self) {
+        self.file.remove();
         drop(self.listener);
-        unlink(&self.path, self.inode);
     }
 }
 
@@ -427,13 +427,8 @@ pub fn adopt(listeners: Vec<(String, String, PathBuf, UnixListener)>) {
         let mut adopted = ADOPTED.lock().unwrap();
         for (target, socket, path, listener) in listeners {
             // One whose file is gone has nothing to reach it.
-            if let Some(inode) = inode(&path) {
-                let waiting = Waiting {
-                    path,
-                    inode,
-                    listener,
-                };
-                adopted.insert((target, socket), waiting);
+            if let Some(file) = SocketFile::at(&path) {
+                adopted.insert((target, socket), Waiting { file, listener });
             }
         }
     }
@@ -462,9 +457,14 @@ pub fn stop_for_handover() -> Handover {
     // there for the listener's own.
     for ((target, socket), listening) in drained {
         if let Some(listener) = ACCEPTING.remove(listening.key)
-            && inode(&listening.path) == Some(listening.inode)
+            && listening.file.present()
         {
-            listeners.push((target, socket, listening.path, listener));
+            listeners.push((
+                target,
+                socket,
+                listening.file.path().to_path_buf(),
+                listener,
+            ));
         }
     }
     wake_awaiting();
@@ -477,8 +477,13 @@ pub fn stop_for_handover() -> Handover {
     }
     // Those still waiting for their target wait on in the next worker.
     for ((target, socket), waiting) in std::mem::take(&mut *ADOPTED.lock().unwrap()) {
-        if inode(&waiting.path) == Some(waiting.inode) {
-            listeners.push((target, socket, waiting.path, waiting.listener));
+        if waiting.file.present() {
+            listeners.push((
+                target,
+                socket,
+                waiting.file.path().to_path_buf(),
+                waiting.listener,
+            ));
         }
     }
     Handover {
@@ -592,7 +597,8 @@ pub fn sync() {
     let gone: Vec<_> = served
         .iter()
         .filter(|(key, listening)| {
-            !(!claude_ready && !is_git(&key.1)) && wanted.get(*key) != Some(&listening.path)
+            !(!claude_ready && !is_git(&key.1))
+                && wanted.get(*key).map(PathBuf::as_path) != Some(listening.file.path())
         })
         .map(|(key, _)| key.clone())
         .collect();
@@ -605,7 +611,7 @@ pub fn sync() {
     for (key, path) in wanted {
         if served
             .get(&key)
-            .is_some_and(|listening| listening.path.exists())
+            .is_some_and(|listening| listening.file.path().exists())
         {
             continue;
         }
@@ -653,24 +659,9 @@ pub fn sync() {
     }
 }
 
-fn inode(path: &Path) -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::symlink_metadata(path)
-        .ok()
-        .map(|meta| (meta.dev(), meta.ino()))
-}
-
 fn stop(listening: Listening) {
+    listening.file.remove();
     drop(ACCEPTING.remove(listening.key));
-    unlink(&listening.path, listening.inode);
-}
-
-/// Removes the socket at `path` while it is still the one bound: another
-/// proxy that took the path over keeps its own.
-fn unlink(path: &Path, bound: (u64, u64)) {
-    if inode(path) == Some(bound) {
-        let _ = std::fs::remove_file(path);
-    }
 }
 
 fn bind(target: &str, socket: &str, path: &Path) -> Result<Listening> {
@@ -678,9 +669,9 @@ fn bind(target: &str, socket: &str, path: &Path) -> Result<Listening> {
         .lock()
         .unwrap()
         .remove(&(target.to_owned(), socket.to_owned()));
-    let listener = match adopted {
-        Some(waiting) if waiting.path == path && inode(path) == Some(waiting.inode) => {
-            waiting.listener
+    let (listener, file) = match adopted {
+        Some(waiting) if waiting.file.path() == path && waiting.file.present() => {
+            (waiting.listener, waiting.file)
         }
         Some(waiting) => {
             waiting.close();
@@ -688,35 +679,20 @@ fn bind(target: &str, socket: &str, path: &Path) -> Result<Listening> {
         }
         None => bind_new(target, path)?,
     };
-    let inode = inode(path).context("A socket just bound")?;
     listener.set_nonblocking(true)?;
     let key = ACCEPTING
         .add(target, socket, listener)
         .context("Accept on a proxy socket")?;
-    Ok(Listening {
-        path: path.to_path_buf(),
-        inode,
-        key,
-    })
+    Ok(Listening { file, key })
 }
 
-fn bind_new(target: &str, path: &Path) -> Result<UnixListener> {
+fn bind_new(target: &str, path: &Path) -> Result<(UnixListener, SocketFile)> {
     let parent = path.parent().context("A socket has a folder")?;
     folder(parent)?;
     if target == HOST {
         std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
     }
-    if let Ok(metadata) = std::fs::symlink_metadata(path) {
-        ensure!(
-            metadata.file_type().is_socket(),
-            "{} is not a socket",
-            path.display()
-        );
-        std::fs::remove_file(path)?;
-    }
-    let listener = UnixListener::bind(path).with_context(|| format!("Bind {}", path.display()))?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
+    SocketFile::bind(path)
 }
 
 vendetta_instance::instance_local! {

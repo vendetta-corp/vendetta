@@ -1582,7 +1582,7 @@ needs = "claude"
 [[test]]
 run = "python3 tests/proxy_handover.py"
 tier = "nightly"
-paths = ["plugins/claude-proxy/**", "crates/handover/src/lib.rs", "crates/protocol-rt/src/supervised.rs", "crates/link/src/pipes.rs", "crates/base/src/link/**", "crates/socket-proxy/src/http.rs", "crates/socket-proxy/src/listen.rs", "crates/plugins/src/lib.rs", "crates/people/src/login_bridge.rs", "src/worker/proxies.rs", "src/worker/coordinator.rs", "src/worker/notifications.rs", "src/main.rs", "crates/coordinator/src/coordinator/**", "integrations/vendetta-coordinator.service", "tests/proxy_handover.py"]
+paths = ["plugins/claude-proxy/**", "crates/handover/src/lib.rs", "crates/protocol-rt/src/supervised.rs", "crates/protocol-rt/src/socket_file.rs", "crates/link/src/pipes.rs", "crates/base/src/link/**", "crates/socket-proxy/src/http.rs", "crates/socket-proxy/src/listen.rs", "crates/plugins/src/lib.rs", "crates/people/src/login_bridge.rs", "src/worker/proxies.rs", "src/worker/coordinator.rs", "src/worker/notifications.rs", "src/main.rs", "crates/coordinator/src/coordinator/**", "integrations/vendetta-coordinator.service", "tests/proxy_handover.py"]
 before = ["itest"]
 note = "Streaming Claude proxy and worker/coordinator relay pipe handover across proxy, worker, and coordinator restarts on isolated instances and a stand-in streaming upstream; steady requests stay answered through a worker whose stop outlasts the handover grace."
 

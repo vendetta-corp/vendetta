@@ -654,7 +654,7 @@ fn spawn(
         let _ = std::fs::create_dir_all(dir);
         let seq = NEXT_ACK.fetch_add(1, Ordering::Relaxed);
         let path = dir.join(format!("h-{}-{seq}.sock", std::process::id()));
-        let listener = vendetta_handover::bind_handover(&path)?;
+        let (listener, _) = vendetta_handover::bind_handover(&path)?;
         listener.set_nonblocking(true)?;
         Some((listener, path))
     } else {

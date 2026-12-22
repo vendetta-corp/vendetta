@@ -34,7 +34,7 @@ These rules are the owner's: change them only when asked.
 - `claude.sock` is bound only for targets whose login is the coordinator's, linked or not. A
   connection waits up to 30 s (`PROXY_TOLD`) for the link and the coordinator's folder to have the
   socket, then is answered with an API error saying why.
-- A socket is removed only if still the one bound (by inode): a proxy taking over keeps its own.
+- Only the socket bound is removed (`SocketFile`): a proxy taking over keeps its own and `gitconfig`.
 - A worker keeps a proxy's reports only from the side running it now, the Claude proxy's two apart.
 - Codex and agy are TCP-only: they go through the worker's loopback bridge (`people::login_bridge`).
 - `people::proxies::launch_environment` is never kept in the saved launch.

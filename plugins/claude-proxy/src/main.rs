@@ -9,7 +9,7 @@ use vendetta_claude_proxy::{
     agy, codex, forward,
     listen::{
         Handler, Limits, Listener, REFUSED_FOR, Slots, Spot, listen, listen_existing, quiet_error,
-        remove_stale, stop_listener, stop_listener_handover,
+        stop_listener, stop_listener_handover,
     },
     login_proxy, token,
 };
@@ -37,7 +37,7 @@ use vendetta_handover as handover;
 use vendetta_plugin_rt::plugin_table;
 use vendetta_protocol::{Event, Topic};
 use vendetta_protocol_rt::{
-    Client, Heartbeat, handover_ack, reset_termination, terminating, terminating_flag,
+    Client, Heartbeat, SocketFile, handover_ack, reset_termination, terminating, terminating_flag,
     terminating_standby,
 };
 
@@ -206,13 +206,13 @@ impl Target {
     }
 }
 
-type Adopted = BTreeMap<(String, String), (PathBuf, UnixListener)>;
+type Adopted = BTreeMap<(String, String), (SocketFile, UnixListener)>;
 
 #[derive(Serialize, Deserialize)]
 struct HandoverSocket {
     target: String,
     socket: String,
-    path: PathBuf,
+    file: SocketFile,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -259,6 +259,13 @@ struct Shared {
     draining: Arc<AtomicBool>,
 }
 
+/// Ends a listener no target here takes: its socket goes too, if it is
+/// still its own.
+fn close(file: &SocketFile, unix: UnixListener) {
+    file.remove();
+    drop(unix);
+}
+
 fn listen_socket(
     target: &Target,
     socket: &str,
@@ -267,13 +274,11 @@ fn listen_socket(
     busy: Option<&'static str>,
     handler: Handler,
 ) -> Result<Listener> {
-    let expected = target.dir.join(socket);
-    if let Some((path, unix)) = adopted.remove(&(target.id.clone(), socket.to_owned())) {
-        if path == expected {
-            return listen_existing(unix, &target.spot(), socket, slots, busy, handler);
+    if let Some((file, unix)) = adopted.remove(&(target.id.clone(), socket.to_owned())) {
+        if file.path() == target.dir.join(socket) && file.present() {
+            return listen_existing(unix, file, &target.spot(), slots, busy, handler);
         }
-        drop(unix);
-        let _ = std::fs::remove_file(&path);
+        close(&file, unix);
     }
     listen(&target.spot(), socket, slots, busy, handler)
 }
@@ -320,7 +325,7 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64, adopted: &mut Ado
             Err(error) => errors.push(format!("{error:#}")),
         }
     } else {
-        remove_stale(&target.dir, SOCKET);
+        SocketFile::remove_dead(&target.dir.join(SOCKET));
     }
     // Codex's and agy's logins, from the same source as Claude's (#298,
     // #299), only to the targets granted them (#341).
@@ -350,7 +355,7 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64, adopted: &mut Ado
             (AGY_SOCKET, agy, &mut live.agy),
         ] {
             match served {
-                None => remove_stale(&target.dir, socket),
+                None => SocketFile::remove_dead(&target.dir.join(socket)),
                 Some(Ok(listener)) => *slot = Some(listener),
                 Some(Err(error)) => errors.push(format!("{error:#}")),
             }
@@ -430,7 +435,7 @@ fn load_handover() -> (Adopted, BTreeMap<String, u64>) {
     for (entry, fd) in parsed.sockets.into_iter().zip(fds) {
         adopted.insert(
             (entry.target, entry.socket),
-            (entry.path, UnixListener::from(fd)),
+            (entry.file, UnixListener::from(fd)),
         );
     }
     (adopted, parsed.last_used)
@@ -445,8 +450,7 @@ fn wait_drain(slots: &Slots, deadline: Instant) {
 struct PausedSocket {
     target: String,
     socket: String,
-    path: PathBuf,
-    inode: Option<(u64, u64)>,
+    file: SocketFile,
     unix: UnixListener,
 }
 
@@ -479,15 +483,16 @@ fn pause_targets(
             let Some(listener) = maybe else {
                 continue;
             };
-            let path = listener.path.clone();
-            let inode = handover::socket_inode(&path);
+            let file = listener.file.clone();
             let (unix, _, _) = stop_listener_handover(listener);
-            if let Some(unix) = unix {
+            // One another proxy took over is not this one's to hand on.
+            if let Some(unix) = unix
+                && file.present()
+            {
                 paused.push(PausedSocket {
                     target: id.clone(),
                     socket: socket.to_owned(),
-                    path,
-                    inode,
+                    file,
                     unix,
                 });
             }
@@ -497,10 +502,20 @@ fn pause_targets(
     (target_info, paused)
 }
 
+/// `target` with only the sockets still in `adopted`: one that went since, or
+/// that another proxy took over, is not bound anew by a proxy that is leaving.
+fn held(mut target: Target, adopted: &Adopted) -> Target {
+    let has = |socket: &str| adopted.contains_key(&(target.id.clone(), socket.to_owned()));
+    let (claude, codex, agy) = (has(SOCKET), has(CODEX_SOCKET), has(AGY_SOCKET));
+    target.claude &= claude;
+    target.codex &= codex;
+    target.agy &= agy;
+    target
+}
+
 fn finish_drain(paused: Vec<PausedSocket>, slots: &Slots, acked: bool) {
     for item in paused {
-        drop(item.unix);
-        handover::remove_socket_if_inode(&item.path, item.inode);
+        close(&item.file, item.unix);
     }
     if slots.held().0 > 0 {
         if !acked {
@@ -524,7 +539,7 @@ fn build_handover_payload(
         meta.sockets.push(HandoverSocket {
             target: item.target.clone(),
             socket: item.socket.clone(),
-            path: item.path.clone(),
+            file: item.file.clone(),
         });
         raw_fds.push(item.unix.as_raw_fd());
     }
@@ -543,11 +558,10 @@ fn drain_and_handover(
         return;
     }
     let path = handover_path();
-    let Ok(handover_listener) = handover::bind_handover(&path) else {
+    let Ok((handover_listener, handover_file)) = handover::bind_handover(&path) else {
         finish_drain(paused, &shared.slots, false);
         return;
     };
-    let handover_inode = handover::socket_inode(&path);
     let _ = handover_listener.set_nonblocking(true);
     handover_ack();
 
@@ -564,13 +578,13 @@ fn drain_and_handover(
     while !handed_over && !terminating() {
         // An intentional stop with no replacement removes the handover socket;
         // otherwise keep serving until a late/restarted successor connects.
-        if handover_inode.is_none() || handover::socket_inode(&path) != handover_inode {
+        if !handover_file.present() {
             break;
         }
         let mut resume_adopted = Adopted::new();
         for item in std::mem::take(&mut paused) {
-            if item.inode.is_some() && handover::socket_inode(&item.path) == item.inode {
-                resume_adopted.insert((item.target, item.socket), (item.path, item.unix));
+            if item.file.present() {
+                resume_adopted.insert((item.target, item.socket), (item.file, item.unix));
             }
         }
         if resume_adopted.is_empty() {
@@ -580,21 +594,21 @@ fn drain_and_handover(
         // We are accepting new requests again until a late successor connects.
         shared.draining.store(false, Ordering::Release);
         for (target, used) in std::mem::take(&mut target_info) {
+            let target = held(target, &resume_adopted);
             let live = start(target, shared, used, &mut resume_adopted);
             if live.claude.is_some() || live.codex.is_some() || live.agy.is_some() {
                 active.insert(live.target.id.clone(), live);
             }
         }
-        resume_adopted.clear();
+        for (file, unix) in resume_adopted.into_values() {
+            close(&file, unix);
+        }
         if active.is_empty() {
             shared.draining.store(true, Ordering::Release);
             break;
         }
         let accepted = loop {
-            if terminating()
-                || !active.values().any(Live::complete)
-                || handover::socket_inode(&path) != handover_inode
-            {
+            if terminating() || !active.values().any(Live::complete) || !handover_file.present() {
                 break None;
             }
             match handover_listener.accept() {
@@ -624,11 +638,10 @@ fn drain_and_handover(
         }
     }
 
-    handover::remove_socket_if_inode(&path, handover_inode);
+    handover_file.remove();
     if !handed_over {
         for item in paused {
-            drop(item.unix);
-            handover::remove_socket_if_inode(&item.path, item.inode);
+            close(&item.file, item.unix);
         }
     }
     let deadline = Instant::now() + vendetta_claude_proxy::timer("PROXY_DRAIN", DRAIN);
@@ -973,9 +986,8 @@ fn run() -> Result<()> {
                     }
                 }
             }
-            for (_, (path, unix)) in std::mem::take(&mut adopted) {
-                drop(unix);
-                let _ = std::fs::remove_file(&path);
+            for (file, unix) in std::mem::take(&mut adopted).into_values() {
+                close(&file, unix);
             }
         }
         // The login synced through the coordinator, when the owner synced it (#39).
@@ -1109,7 +1121,7 @@ mod tests {
             codex: false,
             agy: false,
         };
-        let first = bind(&target.spot(), SOCKET).unwrap();
+        let (first, _) = bind(&target.spot(), SOCKET).unwrap();
         drop(first);
         let _second = bind(&target.spot(), SOCKET).unwrap();
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
@@ -1262,6 +1274,84 @@ mod tests {
             }),
             draining: Arc::new(AtomicBool::new(true)),
         })
+    }
+
+    /// The worker may bind a target's path first when its login moves to the
+    /// coordinator's: no listener of this proxy's takes that socket along,
+    /// whether it is stopped, handed on, or handed over and not taken.
+    #[test]
+    fn a_socket_another_proxy_bound_stays() {
+        let directory = tempfile::tempdir().unwrap();
+        let shared = test_shared();
+        let target = Target {
+            id: "host".into(),
+            kind: "host".into(),
+            instance: None,
+            sandbox: None,
+            dir: directory.path().join("host"),
+            inside: "/run/vendetta-claude".into(),
+            claude: true,
+            codex: true,
+            agy: false,
+        };
+        let path = target.dir.join(SOCKET);
+        let mut adopted = Adopted::new();
+        let stays = |file: &SocketFile, when: &str| {
+            assert!(file.present(), "{when}: the other proxy's socket went");
+            UnixStream::connect(file.path()).expect(when);
+        };
+
+        let live = start(target.clone(), &shared, 0, &mut adopted);
+        let (_other, file) = SocketFile::bind(&path).unwrap();
+        assert!(!live.complete());
+        stop(live);
+        stays(&file, "stopped");
+
+        // Not handed on, and the rest of the target is.
+        let live = start(target.clone(), &shared, 0, &mut adopted);
+        let (_other, file) = SocketFile::bind(&path).unwrap();
+        let live = BTreeMap::from([(target.id.clone(), live)]);
+        let (_, paused) = pause_targets(live, &mut BTreeMap::new(), &shared.draining);
+        let names: Vec<_> = paused.iter().map(|item| item.socket.as_str()).collect();
+        assert_eq!(names, [CODEX_SOCKET]);
+        finish_drain(paused, &shared.slots, true);
+        stays(&file, "handed on");
+        assert!(!target.dir.join(CODEX_SOCKET).exists());
+
+        // Nor does one resuming until its successor comes bind there anew.
+        let (unix, own) = SocketFile::bind(&target.dir.join(CODEX_SOCKET)).unwrap();
+        adopted.insert((target.id.clone(), CODEX_SOCKET.to_owned()), (own, unix));
+        let live = start(held(target.clone(), &adopted), &shared, 0, &mut adopted);
+        assert!(live.complete() && live.claude.is_none() && live.codex.is_some());
+        stop(live);
+        stays(&file, "resumed");
+
+        // Handed over, then taken over, and the target served elsewhere now.
+        let before = directory.path().join("before.sock");
+        let key = (target.id.clone(), SOCKET.to_owned());
+        let (unix, own) = SocketFile::bind(&before).unwrap();
+        let (_other, file) = SocketFile::bind(&before).unwrap();
+        adopted.insert(key.clone(), (own, unix));
+        stop(start(target.clone(), &shared, 0, &mut adopted));
+        assert!(adopted.is_empty());
+        stays(&file, "served elsewhere");
+
+        // The same at its own path: it is bound anew, never adopted.
+        let (unix, own) = SocketFile::bind(&path).unwrap();
+        let (_other, _) = SocketFile::bind(&path).unwrap();
+        adopted.insert(key, (own, unix));
+        let live = start(target.clone(), &shared, 0, &mut adopted);
+        assert!(live.complete());
+        stop(live);
+
+        // A login the target does not get leaves what another serves there.
+        let (_other, file) = SocketFile::bind(&path).unwrap();
+        let codex_only = Target {
+            claude: false,
+            ..target
+        };
+        stop(start(codex_only, &shared, 0, &mut adopted));
+        stays(&file, "not granted");
     }
 
     #[test]

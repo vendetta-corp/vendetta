@@ -23,6 +23,7 @@ use std::{
     thread,
 };
 use vendetta_link::Pipes;
+use vendetta_protocol_rt::SocketFile;
 
 /// Where the reporter serves them inside a sandbox: `claude/…` is what the
 /// Claude proxy's target folder holds, `tools/…` the gateway's sockets,
@@ -119,7 +120,9 @@ pub struct Served {
 }
 
 struct Listening {
-    path: PathBuf,
+    file: SocketFile,
+    /// Its accept's listener, to end that with.
+    listener: UnixListener,
     stop: Arc<AtomicBool>,
 }
 
@@ -145,9 +148,13 @@ impl Served {
         for name in gone {
             if let Some(listening) = self.listening.remove(&name) {
                 listening.stop.store(true, Ordering::Release);
-                // Wakes its accept, which then sees the stop.
-                let _ = UnixStream::connect(&listening.path);
-                let _ = std::fs::remove_file(&listening.path);
+                // Wakes its accept, which then sees the stop: Linux ends one
+                // on a socket shut down, elsewhere it takes a connection.
+                let _ = rustix::net::shutdown(&listening.listener, rustix::net::Shutdown::Both);
+                if listening.file.present() {
+                    let _ = UnixStream::connect(listening.file.path());
+                    listening.file.remove();
+                }
             }
         }
         for name in names.iter().take(MAX_SOCKETS) {
@@ -173,17 +180,17 @@ impl Served {
             .create(parent)
             .with_context(|| format!("Make {}", parent.display()))?;
         std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700))?;
-        // A socket left by an earlier reporter, or anything else there.
+        // A socket left by an earlier reporter is replaced, and so is
+        // anything else there.
         if let Ok(metadata) = std::fs::symlink_metadata(&path) {
             ensure!(!metadata.is_dir(), "{} is a folder", path.display());
             std::fs::remove_file(&path)?;
         }
-        let listener =
-            UnixListener::bind(&path).with_context(|| format!("Bind {}", path.display()))?;
+        let (listener, file) = SocketFile::bind(&path)?;
         let stop = Arc::new(AtomicBool::new(false));
         let accepting = Accepting {
             name: name.to_owned(),
-            listener,
+            listener: listener.try_clone()?,
             stop: stop.clone(),
             pipes: self.pipes.clone(),
             up: self.up.clone(),
@@ -192,7 +199,11 @@ impl Served {
             .name(format!("serve {name}"))
             .spawn(move || accepting.run())
             .context("Start a socket's thread")?;
-        Ok(Listening { path, stop })
+        Ok(Listening {
+            file,
+            listener,
+            stop,
+        })
     }
 }
 
@@ -361,5 +372,31 @@ mod tests {
         assert!(UnixStream::connect(root.join("claude/claude.sock")).is_ok());
         let mode = std::fs::metadata(&root).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o700);
+    }
+
+    #[test]
+    fn a_reporter_leaves_the_socket_another_bound_since() {
+        let dir = tempfile::tempdir().unwrap();
+        let up: Arc<dyn Fn(&Up) + Send + Sync> = Arc::new(|_| {});
+        let reporter = || {
+            let pipes = Pipes::new(vendetta_link::Side::Listener, Box::new(|_| true));
+            Served::new(dir.path().join("link"), pipes, up.clone())
+        };
+        let names = ["git/git.sock".to_owned()];
+        let (mut old, mut new) = (reporter(), reporter());
+        old.serve(&names);
+        new.serve(&names);
+        old.serve(&[]);
+        let path = dir.path().join("link/git/git.sock");
+        assert!(UnixStream::connect(&path).is_ok(), "the new one's went");
+        new.serve(&[]);
+        assert!(!path.exists());
+        // Both accepts end, the one no connection reaches any more too.
+        drop((old, new));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while Arc::strong_count(&up) > 1 {
+            assert!(std::time::Instant::now() < deadline, "an accept stayed");
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 }

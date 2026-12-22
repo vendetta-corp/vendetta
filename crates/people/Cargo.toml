@@ -21,6 +21,7 @@ curve25519-dalek.workspace = true
 libc.workspace = true
 ring.workspace = true
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

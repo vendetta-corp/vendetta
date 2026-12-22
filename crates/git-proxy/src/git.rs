@@ -20,9 +20,10 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_credentials::TokenSource;
+use vendetta_protocol_rt::SocketFile;
 use vendetta_socket_proxy::{
     http::{self as forward, Framing, Upstream},
-    listen::Spot,
+    listen::{Handler, Listener, Slots, Spot, listen, stop_listener},
     now_ms, program,
 };
 
@@ -335,7 +336,7 @@ pub fn gitconfig(hosts: &[String], socket: &Path) -> String {
 }
 
 /// The target's `gitconfig`, replaced whole, private.
-pub fn write_gitconfig(spot: &Spot, hosts: &[String]) -> Result<()> {
+fn write_gitconfig(spot: &Spot, hosts: &[String]) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let text = gitconfig(hosts, &spot.inside.join(SOCKET));
     let mode = 0o600;
@@ -352,6 +353,31 @@ pub fn write_gitconfig(spot: &Spot, hosts: &[String]) -> Result<()> {
     std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(mode))?;
     std::fs::rename(&temporary, spot.dir.join(CONFIG))?;
     Ok(())
+}
+
+/// Serves a target: its socket, then its `gitconfig` for `hosts`, so a
+/// gitconfig always names a socket that is there.
+pub fn serve_target(
+    spot: &Spot,
+    hosts: &[Host],
+    slots: &Arc<Slots>,
+    handler: Handler,
+) -> Result<Listener> {
+    let listener = listen(spot, SOCKET, slots, None, handler)?;
+    let names: Vec<String> = hosts.iter().map(|host| host.name.clone()).collect();
+    if let Err(error) = write_gitconfig(spot, &names) {
+        stop_listener(listener);
+        return Err(error);
+    }
+    Ok(listener)
+}
+
+/// Removes a target's `gitconfig` once its socket is gone. One beside a
+/// socket still there is that socket's: another proxy serves the target now.
+pub fn remove_gitconfig(dir: &Path) {
+    if SocketFile::at(&dir.join(SOCKET)).is_none() {
+        let _ = std::fs::remove_file(dir.join(CONFIG));
+    }
 }
 
 /// What the client sent the SOCKS proxy, refused unless it is a no-auth

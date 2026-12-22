@@ -4955,6 +4955,7 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "vendetta-credentials",
  "vendetta-instance",
+ "vendetta-protocol-rt",
  "vendetta-socket-proxy",
 ]
 
@@ -5329,6 +5330,7 @@ dependencies = [
  "png",
  "qrcode",
  "ring",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
