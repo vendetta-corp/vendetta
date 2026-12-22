@@ -33,6 +33,33 @@ fn a_fixture_agent_is_listed_takes_prompts_and_its_caller_is_no_owner() {
     );
 }
 
+/// The model's command went and took, its effort's did not: the answer says
+/// both, never that nothing changed.
+#[test]
+fn a_model_that_took_is_told_when_its_effort_is_refused() {
+    let world = World::with_tmux();
+    let work = world.project("work");
+    let agent = world.start("work", "switches", &work, "switches");
+    std::fs::write(world.dir.path().join("asks"), "").unwrap();
+    let listed = world.listed(&agent).expect("listed");
+    let answer = world
+        .call(
+            "set_agent_choice",
+            json!({"id": listed["id"], "model": "swift-1", "effort": "high"}),
+        )
+        .unwrap();
+    assert_eq!(answer["changed"], true, "{answer}");
+    assert_eq!(answer["model"], "swift-1", "{answer}");
+    assert_eq!(answer["effort"], Value::Null, "{answer}");
+    assert_eq!(answer["rejected"], true, "{answer}");
+    assert_eq!(answer["reason"], "terminal_prompt", "{answer}");
+    let message = answer["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("Now on swift-1, but its effort was not changed. "),
+        "{message}"
+    );
+}
+
 #[test]
 fn the_worker_launches_fixture_agents_in_its_tmux_server() {
     let world = World::with_tmux();

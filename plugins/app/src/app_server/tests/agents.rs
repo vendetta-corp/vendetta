@@ -1500,6 +1500,11 @@ fn set_agent_choice_runs_on_its_own_control_connection() {
                 "id": "a1", "changed": false, "switching": true,
                 "queued": false, "model": "slow", "effort": null, "saved": false
             }))),
+            "set_agent_choice" if params["model"] == "half" => Some(Ok(json!({
+                "id": "a1", "changed": true, "queued": false, "model": "half", "effort": null,
+                "saved": true, "rejected": true, "reason": "terminal_prompt",
+                "message": "Now on half, but its effort was not changed. A dialog is open."
+            }))),
             "set_agent_choice" => Some(Ok(json!({
                 "id": "a1", "changed": true,
                 "queued": false, "model": "gemini-4", "effort": "medium", "saved": true
@@ -1531,6 +1536,18 @@ fn set_agent_choice_runs_on_its_own_control_connection() {
     let slow_reply = next_of(&mut socket, "agents_result");
     assert_eq!(slow_reply["ok"], true, "{slow_reply}");
     assert_eq!(slow_reply["value"]["switching"], true, "{slow_reply}");
+    // A model that took whose effort did not says both.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c3","action":"set_choice","args":{"topic":topic,"model":"half","effort":"high"}}),
+    );
+    let half = next_of(&mut socket, "agents_result");
+    assert_eq!(
+        (&half["ok"], &half["uncertain"]),
+        (&json!(false), &json!(false))
+    );
+    let message = half["message"].as_str().unwrap();
+    assert!(message.starts_with("Now on half, but"), "{half}");
     write(
         &mut socket,
         json!({"type":"agents","request":"int1","action":"interrupt","args":{"topic":topic}}),

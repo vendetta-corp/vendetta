@@ -332,15 +332,15 @@ pub struct ChoiceSet {
     /// Not finished: it may yet change, ask, or be refused.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub switching: bool,
-    /// Why nothing changed.
+    /// Why nothing changed, or, beside what was `applied`, why the rest did not.
     #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
     pub refused: Option<Refused>,
-    /// What changed, or may yet.
+    /// What changed, or may yet: a part asked for and not here did not.
     #[serde(default, flatten, skip_serializing_if = "Option::is_none")]
     pub applied: Option<ChoiceApplied>,
 }
 
-/// Why nothing was sent.
+/// Why something was not sent.
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Refused {
     pub rejected: bool,
