@@ -62,7 +62,7 @@ pub use keys::{
 pub use master::{Deletion, DeletionState, Destination, Master, MasterStart, TopicRef};
 pub use messages::{
     FinalReference, InputBlockReason, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES,
-    MAX_PROGRESS_TEXT_BYTES, MessageImage, ProgressContent, THINKING, inside_thinking,
+    MAX_PROGRESS_TEXT_BYTES, MessageImage, NoFinal, ProgressContent, THINKING, inside_thinking,
     trim_progress,
 };
 pub use page_check::{MAX_PAGE_BYTES, page_problems};

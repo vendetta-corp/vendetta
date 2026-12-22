@@ -24,9 +24,10 @@ impl std::fmt::Debug for MessageImage {
 
 /// Durable identity only: never contains assistant text or image data. `digest` proves
 /// the record: it covers all of it and every field above `digest`, `path` among them, so
-/// a transcript moved to another path reads as gone. `offset` is only where the record
-/// was. One is kept for as long as its reply may be read again, so a field another
-/// build gave it is ignored.
+/// a transcript moved to another path reads as gone. Its first half is of the record
+/// alone, so one pass over a transcript can look for the records of many. `offset` is
+/// only where the record was. One is kept for as long as its reply may be read again, so
+/// a field another build gave it is ignored.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct FinalReference {
     pub provider: String,
@@ -80,6 +81,48 @@ impl FinalReference {
             "Invalid final reference"
         );
         Ok(())
+    }
+}
+
+/// Why `read_final` gave no text. Its error's text says which by a code, on
+/// whichever host it was read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoFinal {
+    /// Its record is in its transcript no more, as far back as one is looked
+    /// for, or the transcript itself is removed or moved.
+    Gone,
+    /// No reference to a reply that can be read, now or later.
+    Refused,
+    /// It may still be there: its host or harness is out of reach, or the
+    /// search ran out of time. Asking again later may give it.
+    NotNow,
+}
+
+impl NoFinal {
+    const GONE: &str = "final_gone";
+    const REFUSED: &str = "final_refused";
+
+    /// What `error`, the text of a failed `read_final`, says. Only a code says
+    /// that the reply is gone or refused, never a call that failed otherwise.
+    pub fn of(error: &str) -> Self {
+        error
+            .split(": ")
+            .find_map(|part| match part {
+                Self::GONE => Some(Self::Gone),
+                Self::REFUSED | "invalid" | "unsupported" => Some(Self::Refused),
+                _ => None,
+            })
+            .unwrap_or(Self::NotNow)
+    }
+
+    /// The error that a reply is gone, `why` for people.
+    pub fn gone(why: impl std::fmt::Display) -> anyhow::Error {
+        anyhow::anyhow!("{}: {why}", Self::GONE)
+    }
+
+    /// The error that a reference is refused, `why` for people.
+    pub fn refused(why: impl std::fmt::Display) -> anyhow::Error {
+        anyhow::anyhow!("{}: {why}", Self::REFUSED)
     }
 }
 
@@ -338,6 +381,32 @@ mod tests {
             sandbox: None,
             peer: None,
             worker: None,
+        }
+    }
+
+    #[test]
+    fn only_a_code_says_that_a_final_is_gone_or_refused() {
+        let gone = NoFinal::gone("its record moved").to_string();
+        let refused = NoFinal::refused("no such reference").to_string();
+        for (error, why) in [
+            (gone.as_str(), NoFinal::Gone),
+            // As an error of a host's on the way here.
+            (&format!("Asking worker w: {gone}"), NoFinal::Gone),
+            (&refused, NoFinal::Refused),
+            ("invalid: unknown field `x`", NoFinal::Refused),
+            ("unsupported: x keeps no transcripts", NoFinal::Refused),
+            (
+                "harness_unavailable: the transcript could not be searched",
+                NoFinal::NotNow,
+            ),
+            (
+                "peer_unreachable: this reply is on another's",
+                NoFinal::NotNow,
+            ),
+            ("Control request read_final timed out", NoFinal::NotNow),
+            ("Permission denied (os error 13)", NoFinal::NotNow),
+        ] {
+            assert_eq!(NoFinal::of(error), why, "{error}");
         }
     }
 

@@ -384,7 +384,8 @@ pub fn read_tool_detail(
         })
 }
 
-/// The full text of one unchanged final reply.
+/// The full text of one unchanged final reply; `vendetta_protocol::NoFinal`
+/// says why there is none.
 pub fn read_final(reference: &FinalReference) -> Result<String> {
     anyhow::ensure!(
         keeps_transcripts(&reference.provider),
@@ -397,8 +398,12 @@ pub fn read_final(reference: &FinalReference) -> Result<String> {
     );
     // A sandbox's or a person's: only their route reads it, there.
     anyhow::ensure!(
-        reference.sandbox.is_none() && reference.peer.is_none(),
-        "sandbox_unreachable: this reply is on another host, which cannot be reached right now"
+        reference.sandbox.is_none(),
+        "sandbox_unreachable: this reply is in a sandbox, which cannot be reached right now"
+    );
+    anyhow::ensure!(
+        reference.peer.is_none(),
+        "peer_unreachable: this reply is on another person's Vendetta, which cannot be reached right now"
     );
     harness_link::link(&reference.provider)?
         .get()

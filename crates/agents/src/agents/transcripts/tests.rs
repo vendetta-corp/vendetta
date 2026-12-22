@@ -3,7 +3,7 @@
 use super::*;
 use crate::agents::prompts::{Origin, OriginKind};
 use serde_json::Value;
-use vendetta_protocol::MAX_PROGRESS_TEXT_BYTES;
+use vendetta_protocol::{MAX_PROGRESS_TEXT_BYTES, NoFinal};
 
 use serde_json::json;
 use std::io::Write;
@@ -393,12 +393,13 @@ fn another_hosts_final_is_never_opened_here() {
     };
     for (marker, name, code) in [
         ("sandbox", "groceries", "sandbox_unreachable: "),
-        ("peer", "georgi", "sandbox_unreachable: "),
+        ("peer", "georgi", "peer_unreachable: "),
         ("worker", "00112233aabbccdd", "worker_unreachable: "),
     ] {
         let error = read_final(&reference(marker, name))
             .unwrap_err()
             .to_string();
         assert!(error.starts_with(code), "{marker}: {error}");
+        assert_eq!(NoFinal::of(&error), NoFinal::NotNow);
     }
 }

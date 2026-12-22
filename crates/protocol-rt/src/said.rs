@@ -15,6 +15,8 @@ const CODES: &[&str] = &[
     "coordinator_unreachable",
     "credential_conflict",
     "declared_not_running",
+    "final_gone",
+    "final_refused",
     "focus_unavailable",
     "harness_denied",
     "harness_unavailable",
