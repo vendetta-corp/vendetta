@@ -666,11 +666,13 @@ def main():
                 entries = [entry for file in (directory / 'state/vendetta/history').glob('hook-opencode-*.json')
                            for entry in json.loads(file.read_bytes()) if entry['session_id'] == session]
                 return max(entries, key=lambda entry: entry['updated_ms'])['activity'] in ('completed', 'stopped')
+            start('d', '--session', sessions['Alpha'])
+            at('d', 'idle', 'It did not open the session')
+            for name in ('a', 'b'):
+                shows(name, 'Beta')
             for what in ('moved on', 'exited'):
-                start('d', '--session', sessions['Alpha'])
-                at('d', 'input' if what == 'exited' else 'idle', 'It did not open the session')
-                for name in ('a', 'b'):
-                    shows(name, 'Beta')
+                if what == 'exited':
+                    shows('d', 'Alpha')
                 gate = hold('d')
                 kept('d')
                 leave_worker()
