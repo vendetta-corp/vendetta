@@ -94,6 +94,7 @@ directory (so one per user), mode 0600; peers must share the worker's uid.
 {"type":"request","id":1,"method":"list_agents","params":{}}
 {"type":"response","id":1,"result":{"agents":[]}}
 {"type":"response","id":2,"error":"Unknown agent"}
+{"type":"response","id":3,"error":"The outcome is unknown: …","uncertain":true}
 {"type":"event","seq":4,"event":{"kind":"transcript","process_key":"..."}}
 ```
 
@@ -106,26 +107,38 @@ A connection answers one request at a time, so give slow calls their own. A malf
 frame ends the connection without a response, as does a reply its client leaves unread
 for 30 s. `Client` gives up on a worker that has not welcomed it within 60 s.
 
-An error response means the core reports the outcome. A connection that ends,
-or a timeout, after a request was written is **uncertain**: the core may have
-acted. `Client` returns `Uncertain` for that case. Never repeat an uncertain
+An error response is a refusal: the request did nothing. With `uncertain: true` it is
+not: the request may have run, whole or in part, because the link to the worker,
+sandbox, or person that runs it ended, or because what ran it cannot tell how it ended.
+A connection that ends, or a timeout, after a request was written is uncertain too.
+Only the flag says so, never the error's words, and the links carry it alike. `Client`
+returns `Uncertain` for each, and `vendetta agent` exits 2. Never repeat an uncertain
 mutation, except under its request ID (below).
 
 ### Retried commands
 
 `send_message`, `send_image`, `create_agent`, `interrupt_agent`, `close_agent`,
-`kill_agent`, `answer_agent_question`, `answer_agent_approval`, and
+`kill_agent`, `restart_agent`, `answer_agent_question`, `answer_agent_approval`, and
 `answer_agent_dialog` take an optional `request_id`: 1 to 64 bytes, no control
 characters, new for each command (`vendetta_protocol_rt::RETRIED` lists them). The
 worker saves it, keyed by method and ID, before the command runs, and runs it at
 most once: the same method and ID again answers the first result, or waits up to
-30 s for one still running and then says so. A command running when the worker
-restarted answers an error saying its outcome is uncertain, as does one whose own
-error said so. A refusal (`rejected`) or any other error ran nothing and is
-forgotten, so the same ID may run again. IDs and results only, never a prompt's
-text, private in the state directory, kept a day, at most 1024.
+30 s for one still running and then answers uncertain. A command running when the
+worker restarted answers uncertain, as does one whose own error was. A refusal
+(`rejected`, or an error without `uncertain`) ran nothing and is forgotten, so the
+same ID may run again. IDs and results only, never a prompt's text, private in the
+state directory, kept a day, at most 1024 for each person who shares with this worker
+and 1024 for all other callers.
 
-So asking again under the same ID after an uncertain outcome is safe.
+A command about an agent of another worker, a sandbox, or a person carries its ID to the
+worker that runs it, which keeps it as above. Asked again after an uncertain outcome, it
+goes there once more under the same ID, so once that worker is reachable its first
+result comes back and nothing runs twice; until then every answer is uncertain. One that
+never left (`worker_unreachable`, `sandbox_unreachable`, `peer_unreachable`) is a
+refusal. IDs of different callers never meet: each link passes an ID on as one of its
+own caller's.
+
+So asking again under the same ID after an uncertain outcome is safe, on any connection.
 `Client::call_once` makes the ID and, when the call is uncertain, connects once
 more and asks once more under it; only an answer settles it, and an error to the
 re-ask stays uncertain (the first connection's agent handles are unknown to a new
@@ -511,7 +524,7 @@ id no harness has as the id itself with their generic agent icon.
   types nothing refuses it (`unavailable`), a pane held past the wait by
   another key sequence refuses with `busy` (for `send_message`,
   `set_agent_choice`, and `interrupt_agent` as well), and a `send_message` it
-  cannot find on the screen after typing is an error, not
+  cannot find on the screen after typing is an uncertain error, not
   `submitted`, as is a `set_agent_choice` command it refuses or never takes, not `changed`),
   `idle_until_recorded` (its first status record comes with its first prompt: until one, its
   process reads idle, "Ready for a prompt"), `system_instructions` (its extension
@@ -1217,13 +1230,10 @@ sentence for people. Nothing was sent to the sandbox, so it is never uncertain:
 exact-session schedule; a sandbox manager with host or other sandboxes' members (a host manager's team, which may hold sandbox agents, is the host's: `create_agent`, `assign_agents`, `release_agents`, `set_managers`, `mute_agents`, and `delete_agent` about it are answered there); an agent changing a sandbox's own teams or mutes; a key of one sandbox in a call about another; interactive preview input. |
 
 A request already written when a sandbox's link ends is **uncertain**, as for any
-connection, and is never repeated. The host never answers it: it ends the caller's
-whole control connection, so `Client` returns `Uncertain`, as when the worker itself
-goes away. Everything on that connection ends with it: requests sent after it go
-unanswered (treat them as uncertain too), and its handles, subscription, held alerts,
-and offered actions are gone. Reconnect, `hello` again, subscribe again, and list again
-for new handles. A failure before the request reached the sandbox, a refusal included,
-is an error response and leaves the connection open.
+connection, and is never repeated but under its [request ID](#retried-commands): its
+error response says `uncertain`, and the connection stays open with its handles and
+subscription. A failure before the request reached the sandbox, a refusal included, is
+an error response without it.
 
 A paused sandbox reads `state: "unreachable"` with an `error` saying it is paused in
 `list_sandboxes`, and calls about its agents are refused up front with
@@ -1295,8 +1305,7 @@ only these, with the caller's shares applied:
 
 Everything a link says is untrusted input, as a sandbox's is: keys wrapped with the
 link's person, sizes bounded, events only rereads. A request written when a link ends is
-uncertain: the worker ends its caller's connection unanswered, as for a sandbox, and
-never repeats it.
+uncertain, as for a sandbox, and never repeated but under its request ID.
 
 ### Notes between people
 
@@ -1697,8 +1706,8 @@ The far worker runs only a method whose `remote` names the caller, `host` or `ad
 as any call; the link waits 5 s longer. A sandbox the worker has not looked at yet, or
 whose link has not said hello yet, as right after the worker starts, is waited for up to
 half the deadline first, and the far worker gets what is left. `args` are at most 23 MiB. A call is written
-once and never resent: when a link ends after it, the caller gets `service_uncertain` (it
-may have run) and the far worker cancels it. Other errors: `sandbox_unknown`,
+once and never resent: when a link ends after it, the caller gets `service_uncertain`,
+flagged `uncertain` (it may have run), and the far worker cancels it. Other errors: `sandbox_unknown`,
 `person_unknown`, `sandbox_unreachable`, `peer_unreachable`, and the far side's own.
 The far worker serves it as `remote_service_call`: a sandbox's worker on its control socket
 to its host's link alone, a person's worker over the admin's link.
