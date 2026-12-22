@@ -387,7 +387,6 @@ pub(super) fn sandbox_history(link: &Link, limit: usize) -> (SandboxState, Vec<V
     (state, entries)
 }
 
-/// Keeps the host's copy of a sandbox's history, as metadata only.
 /// How long each call of a reply read through a link may take.
 const REPLY_CALL: Duration = Duration::from_secs(5);
 
@@ -431,9 +430,55 @@ pub fn last_reply(process: &str, wait: Duration) -> Option<(String, String)> {
     Some((last.text.clone(), anchor))
 }
 
+/// Keeps the host's copy of a sandbox's history, as metadata only: once its
+/// link has read one, and on each change.
 pub(crate) fn save_history(sandbox: &Sandbox, entries: &[Value]) {
     let keep: Vec<Value> = entries.iter().map(history_metadata).collect();
     let _ = write_cache(&sandbox.history_cache(), &json!({"entries": keep}));
+    let link = crate::people::sandboxes::link::links().and_then(|links| links.get(&sandbox.name));
+    if let Some(link) = link {
+        keep_harnesses(&link);
+    }
+}
+
+/// The harnesses a sandbox's image has, as it said when it last ran.
+#[derive(PartialEq, serde::Serialize, serde::Deserialize)]
+struct Harnesses {
+    /// The image they are in: another one's are not known.
+    image: String,
+    ids: Vec<String>,
+}
+
+fn read_harnesses(sandbox: &Sandbox) -> Option<Harnesses> {
+    serde_json::from_slice(&std::fs::read(sandbox.harnesses_cache()).ok()?).ok()
+}
+
+/// Keeps which harnesses running sandbox `link` has, to judge a start by
+/// while it is stopped.
+pub(super) fn keep_harnesses(link: &Link) {
+    let now = Harnesses {
+        image: link.known().image,
+        ids: link.providers(),
+    };
+    if now.image.is_empty()
+        || now.ids.is_empty()
+        || read_harnesses(&link.sandbox).as_ref() == Some(&now)
+    {
+        return;
+    }
+    if let Err(error) = write_cache(&link.sandbox.harnesses_cache(), &json!(now)) {
+        eprintln!(
+            "Sandbox {}: keeping its harnesses: {error:#}",
+            link.sandbox.name
+        );
+    }
+}
+
+/// The harnesses sandbox `link`, stopped, had when it last ran; none when it
+/// never did, or its container is another image's since.
+pub(super) fn kept_harnesses(link: &Link) -> Option<Vec<String>> {
+    let kept = read_harnesses(&link.sandbox)?;
+    (kept.image == link.known().image).then_some(kept.ids)
 }
 
 /// What the host keeps of a sandbox's history entry: identity and

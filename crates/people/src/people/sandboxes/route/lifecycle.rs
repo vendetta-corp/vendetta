@@ -2,7 +2,9 @@
 
 use super::attach::ensure_attach;
 use super::forward::{forward, forward_raw};
-use super::listings::{ENTRY_SERVER, is_master_folder, sandbox_history};
+use super::listings::{
+    ENTRY_SERVER, is_master_folder, keep_harnesses, kept_harnesses, sandbox_history,
+};
 use super::{Handle, Target, host_key, id_target, link, timeout, unwrap_key, wrap};
 use crate::people::remote::text;
 use crate::people::sandboxes::link::{Link, Links};
@@ -101,6 +103,36 @@ fn allowed(
         .ok_or(refused)
 }
 
+/// Those of `harnesses` made for sandboxes.
+fn made_for_sandboxes(harnesses: Vec<String>) -> impl Iterator<Item = String> {
+    harnesses.into_iter().filter(|id| {
+        vendetta_base::harnesses::get(id).is_some_and(|harness| {
+            harness
+                .declaration
+                .has(vendetta_protocol::Capability::Sandboxes)
+        })
+    })
+}
+
+/// Those a start naming none may take in a sandbox whose image has
+/// `harnesses`: the ones made for sandboxes, `default` first; `default` alone
+/// where none of them has a login there.
+fn startable(
+    sandbox: &crate::people::sandboxes::Sandbox,
+    harnesses: Vec<String>,
+    default: String,
+) -> Vec<String> {
+    let mut made: Vec<String> = made_for_sandboxes(harnesses).collect();
+    made.sort_by_key(|id| *id != default);
+    if !made
+        .iter()
+        .any(|id| crate::people::sandboxes::login_missing(sandbox, id).is_none())
+    {
+        made.insert(0, default);
+    }
+    made
+}
+
 pub(super) fn create(
     control: &mut dyn Handle,
     links: &Arc<Links>,
@@ -142,36 +174,46 @@ pub(super) fn create(
     }
     // Placement rules, also for a check, before anything starts: with the
     // harness it names, else the one a running sandbox would take; a stopped
-    // one, which says what it runs once started, while its default or any
-    // harness made for sandboxes may start there.
+    // one, while any its image had when it last ran may start there, and one
+    // that never ran on its image, while its default or any harness made for
+    // sandboxes may.
     let login: Option<vendetta_protocol::rpc::launch::LoginPick> = match &args["login"] {
         Value::Null => None,
         value => Some(serde_json::from_value(value.clone()).context("login")?),
     };
     let known = match args["provider"].as_str() {
         Some(provider) => Some(provider.to_owned()),
-        None => vendetta_agents::agents::harnesses::default_provider()
-            .ok()
-            .and_then(|default| link.sandbox_provider(default.as_ref())),
+        None => {
+            // Just after the worker starts, not read yet.
+            link.settle(Duration::from_secs(5));
+            vendetta_agents::agents::harnesses::default_provider()
+                .ok()
+                .and_then(|default| link.sandbox_provider(default.as_ref()))
+        }
     };
     match &known {
         Some(provider) => crate::people::above::above().check_start(&name, provider, login)?,
         None => {
             let default = vendetta_agents::agents::harnesses::default_provider()?.to_string();
-            let made = vendetta_base::harnesses::launchable()
-                .filter(|harness| {
-                    harness
-                        .declaration
-                        .has(vendetta_protocol::Capability::Sandboxes)
-                })
-                .map(|harness| harness.id().to_string());
-            allowed(&name, std::iter::once(default).chain(made), login)?;
+            let candidates = match kept_harnesses(&link) {
+                Some(kept) => startable(&link.sandbox, kept, default),
+                None => {
+                    let launchable = vendetta_base::harnesses::launchable()
+                        .map(|harness| harness.id().to_string())
+                        .collect();
+                    std::iter::once(default)
+                        .chain(made_for_sandboxes(launchable))
+                        .collect()
+                }
+            };
+            allowed(&name, candidates.into_iter(), login)?;
         }
     }
     if args["check_only"] == true {
         return Ok(Some(json!({"checked": true, "sandbox": name})));
     }
     let link = links.start_sandbox(&name)?;
+    keep_harnesses(&link);
     // Unnamed: the default when the image runs it in sandboxes, else the
     // image's first harness made for sandboxes, else the default.
     let fallback = || -> Result<String> {
@@ -184,13 +226,7 @@ pub(super) fn create(
         Some(provider) => provider.to_owned(),
         None if known.is_some() => fallback()?,
         None => {
-            let made = link.providers().into_iter().filter(|id| {
-                vendetta_base::harnesses::get(id).is_some_and(|harness| {
-                    harness
-                        .declaration
-                        .has(vendetta_protocol::Capability::Sandboxes)
-                })
-            });
+            let made = made_for_sandboxes(link.providers());
             allowed(&name, std::iter::once(fallback()?).chain(made), login)?
         }
     };

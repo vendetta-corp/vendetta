@@ -66,7 +66,7 @@ pub static SHOWN: Mutex<BTreeMap<u32, Option<Shown>>> = Mutex::new(BTreeMap::new
 
 /// The harness the tests of where a login comes from reach: it uses Codex's
 /// and Google's, launches where a test's config gives it a command, and has
-/// no Codex login of its own.
+/// no Codex login of its own. It is made for sandboxes, and in none's image.
 pub const ROUTED: &str = "routed";
 
 /// The turns [`SHARED`]'s server was told to end, in order; one of
@@ -400,7 +400,7 @@ impl Plugin for Routed {
             "id": ROUTED,
             "name": "Routed",
             "icon": {"glyph": "R", "fallback": "Routed", "color": "#89abcd"},
-            "capabilities": ["launch"],
+            "capabilities": ["launch", "sandboxes"],
             "detect": {"names": ["routed-agent"]},
             "logins": ["codex", "google"],
         }))

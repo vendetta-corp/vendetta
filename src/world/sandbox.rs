@@ -46,6 +46,8 @@ struct State {
     /// Volume to its labels.
     volumes: BTreeMap<String, BTreeMap<String, String>>,
     containers: BTreeMap<String, Made>,
+    /// How many times one was started.
+    starts: usize,
 }
 
 struct Made {
@@ -156,6 +158,11 @@ impl Boxes {
             .map(|running| running.worker.clone())
     }
 
+    /// How many times a container of its was started.
+    pub(crate) fn starts(&self) -> usize {
+        self.state().starts
+    }
+
     /// Makes container `spec` and starts it, as a runtime's `run` does.
     fn create(&self, spec: Spec) -> Result<()> {
         let name = spec.name.clone();
@@ -252,6 +259,7 @@ impl Boxes {
             }
             (made.process("worker"), made.process("scheduler"))
         };
+        self.state().starts += 1;
         // What the image's entrypoint does: its folders, its tmux session in
         // the clone, and the harness its agents run (the fixture's, whose
         // folder and transcripts are in the state volume).
