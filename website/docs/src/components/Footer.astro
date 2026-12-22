@@ -1,6 +1,7 @@
 ---
 // Page foot: previous and next, then the date of the last change.
 import Pagination from "virtual:starlight/components/Pagination";
+import LookSwitch from "./LookSwitch.astro";
 
 const { lastUpdated } = Astro.locals.starlightRoute;
 const date = lastUpdated?.toISOString().slice(0, 10);
@@ -12,3 +13,4 @@ const date = lastUpdated?.toISOString().slice(0, 10);
     {date && <time datetime={date}>{date}</time>}
   </p>
 </footer>
+<LookSwitch />

@@ -19,7 +19,7 @@ const groups = presentGroups([...titles.keys()]).filter((group) => group.listed.
   <div class="vt-index">
     {
       groups.map((group) => (
-        <section>
+        <section data-group={group.dir}>
           <h2>{group.label}</h2>
           <p>{group.line}</p>
           <ul>

@@ -1,8 +1,13 @@
 ---
-// Under the pages in the phone's menu: the links the nav bar has no room for.
+// Under the pages in the phone's menu: what the nav bar has no room for.
 import { SITE_URL } from "../consts";
+import ModeSigns from "./ModeSigns.astro";
 ---
 
 <div class="vt-menu-foot">
   <a href={SITE_URL}>vendetta.sh</a>
+  <button type="button" class="vt-mode" data-mode-toggle>
+    <ModeSigns />
+    <span class="sun">Light</span><span class="moon">Dark</span>
+  </button>
 </div>

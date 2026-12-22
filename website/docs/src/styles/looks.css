@@ -1,0 +1,168 @@
+/* The two other looks, for the pick: ?look=b and ?look=c. */
+@import "../../../shared/looks.css";
+
+/* B, soft: round corners, light that lifts, a wash of the group's colour at the top. */
+:root[data-look="b"] {
+  --sl-nav-height: 68px;
+  --sl-text-h1: 3rem;
+}
+:root[data-look="b"] .main-frame::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: 640px;
+  background:
+    radial-gradient(44% 74% at 30% 0%, color-mix(in oklab, var(--tone) 34%, transparent), transparent 74%),
+    radial-gradient(40% 62% at 96% 4%, color-mix(in oklab, var(--tone) 18%, transparent), transparent 74%);
+}
+/* The front page has every group's. */
+:root[data-look="b"]:has(.vt-index) .main-frame::before {
+  background:
+    radial-gradient(38% 70% at 12% 0%, color-mix(in oklab, var(--tone-live) 28%, transparent), transparent 74%),
+    radial-gradient(44% 76% at 92% 0%, color-mix(in oklab, var(--tone-ready) 34%, transparent), transparent 74%),
+    radial-gradient(40% 46% at 52% 30%, color-mix(in oklab, var(--tone-ask) 18%, transparent), transparent 76%);
+}
+:root[data-look="b"] .page > .header {
+  border: 0;
+  background: none;
+  backdrop-filter: none;
+}
+/* What scrolls under the bar blurs and fades rather than ending at a line. */
+:root[data-look="b"] .page > .header::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -18px;
+  background: color-mix(in oklab, var(--page) 62%, transparent);
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-mask: linear-gradient(#000 62%, transparent);
+  mask: linear-gradient(#000 62%, transparent);
+  pointer-events: none;
+}
+/* With "On this page" in a bar under it, the two are one ground. */
+@media (max-width: 1159px) {
+  :root[data-look="b"]:has(mobile-starlight-toc) .page > .header::before {
+    inset: 0;
+    -webkit-mask: none;
+    mask: none;
+  }
+  :root[data-look="b"] mobile-starlight-toc summary {
+    border: 0;
+    background: color-mix(in oklab, var(--page) 62%, transparent);
+    backdrop-filter: blur(18px) saturate(1.5);
+  }
+}
+:root[data-look="b"] .content-panel h1 {
+  font-size: clamp(2.25rem, 1.7rem + 2vw, 3.125rem);
+}
+:root[data-look="b"] .sl-markdown-content h2 {
+  font-size: 1.75rem;
+}
+:root[data-look="b"] .vt-install {
+  height: 38px;
+  padding-inline: 18px;
+}
+:root[data-look="b"] site-search button[data-open-modal] {
+  box-shadow: var(--lift);
+}
+:root[data-look="b"] .vt-media {
+  border-color: transparent;
+  background:
+    radial-gradient(90% 80% at 0% 0%, color-mix(in oklab, var(--tone) 34%, var(--card)), transparent 75%),
+    radial-gradient(90% 90% at 100% 100%, color-mix(in oklab, var(--tone) 14%, var(--card)), transparent 80%),
+    var(--tint);
+}
+:root[data-look="b"] .vt-index section::before {
+  border-radius: 13px;
+  background: linear-gradient(color-mix(in oklab, var(--tone) 76%, #fff), var(--tone));
+  box-shadow: 0 8px 18px -8px var(--tone);
+}
+:root[data-look="b"] .vt-index section::after {
+  background: #fff;
+}
+:root[data-look="b"] .starlight-aside {
+  border-color: transparent;
+  background: color-mix(in oklab, var(--note) 12%, var(--card));
+}
+:root[data-look="b"] .vt-tablist [role="tab"] {
+  border-radius: 999px;
+}
+:root[data-look="b"] .vt-code pre {
+  padding: 18px 22px;
+}
+
+/* C, colour: the head stands on a field of the group's colour; no lines, no shadows. */
+:root[data-look="c"] .page > .header {
+  border: 0;
+  background: var(--hero);
+  backdrop-filter: none;
+}
+:root[data-look="c"] .vt-nav :is(.vt-docs, .vt-mode) {
+  color: #fff;
+}
+:root[data-look="c"] .vt-logo .logo-v {
+  fill: #fff;
+}
+:root[data-look="c"] .vt-logo .logo-cursor {
+  fill: #ffd166;
+}
+:root[data-look="c"] .vt-version {
+  background: rgb(255 255 255 / 0.18);
+  color: #fff;
+}
+:root[data-look="c"] .vt-install {
+  background: #fff;
+  color: #15171b;
+}
+:root[data-look="c"] site-search button[data-open-modal] {
+  border-color: transparent;
+}
+:root[data-look="c"] .main-pane main {
+  border: 0;
+  background: none;
+}
+:root[data-look="c"] .content-panel:first-child {
+  border-radius: var(--r-card);
+  padding-block: 44px;
+  background: var(--field);
+}
+:root[data-look="c"] .sidebar-content a[aria-current="page"],
+:root[data-look="c"] .sidebar-content a[aria-current="page"]:hover {
+  background: var(--tone);
+  color: var(--on-tone);
+}
+:root[data-look="c"] .vt-media {
+  border-color: transparent;
+  background: color-mix(in oklab, var(--tone) 27%, var(--page));
+}
+:root[data-look="c"] .vt-index section::before {
+  background: var(--tone);
+  box-shadow: none;
+}
+:root[data-look="c"] .vt-index section::after {
+  background: var(--on-tone);
+}
+:root[data-look="c"] .starlight-aside {
+  border-color: transparent;
+  background: color-mix(in oklab, var(--note) 17%, var(--page));
+}
+:root[data-look="c"] .pagination-links a {
+  border-color: transparent;
+}
+@media (max-width: 49.99rem) {
+  :root[data-look="b"] {
+    --sl-nav-height: 60px;
+    --r-card: 22px;
+  }
+  :root[data-look="b"] .main-frame::before,
+  :root[data-look="b"]:has(.vt-index) .main-frame::before {
+    height: 520px;
+    background:
+      radial-gradient(110% 66% at 0% 0%, color-mix(in oklab, var(--tone) 30%, transparent), transparent 76%),
+      radial-gradient(90% 60% at 100% 8%, color-mix(in oklab, var(--tone) 16%, transparent), transparent 76%);
+  }
+  :root[data-look="c"] .content-panel:first-child {
+    padding-block: 28px;
+  }
+}

@@ -9,6 +9,8 @@ import { sidebar } from "./src/sidebar";
 import { MISSING_MEDIA, remarkVendetta } from "./src/plugins/remark-vendetta";
 
 const shared = fileURLToPath(new URL("../shared", import.meta.url));
+// The app's tokens, which shared/look.css builds on.
+const tokens = fileURLToPath(new URL("../../web/src/styles", import.meta.url));
 
 // MEDIA_BASE as a folder: the dev server answers /media/ from it, and a build links
 // dist/media to it so `bun run preview` shows the same files. Never deploy that build.
@@ -30,7 +32,7 @@ export default defineConfig({
     // Tokens are coloured by CSS variables, set from the product's --tok-* in code.css.
     shikiConfig: { theme: "css-variables", wrap: false },
   },
-  vite: { server: { fs: { allow: [".", shared] } } },
+  vite: { server: { fs: { allow: [".", shared, tokens] } } },
   integrations: [
     starlight({
       title: "Vendetta docs",
@@ -42,7 +44,7 @@ export default defineConfig({
       lastUpdated: true,
       pagination: true,
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
-      customCss: ["./src/styles/fonts.css", "./src/styles/theme.css", "./src/styles/content.css"],
+      customCss: ["./src/styles/theme.css", "./src/styles/content.css", "./src/styles/looks.css"],
       sidebar: sidebar(),
       components: {
         Header: "./src/components/Header.astro",

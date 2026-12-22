@@ -1,20 +1,12 @@
 /* Two more looks over the same pages, for the pick: ?look=b and ?look=c. */
+@import "../../../shared/looks.css";
 
 /* B, soft: round corners, light that lifts, a wash of the state colours, headings in two tones. */
 :root[data-look="b"] {
-  --page: light-dark(#f7f7fa, #0b0c10);
-  --card: light-dark(#ffffff, #15171c);
-  --well: light-dark(#f4f5f9, #1b1e24);
-  --edge: light-dark(rgb(16 20 28 / 0.055), rgb(255 255 255 / 0.07));
-  --lift: 0 1px 2px light-dark(rgb(24 32 56 / 0.05), rgb(0 0 0 / 0.3)), 0 24px 48px -26px light-dark(rgb(24 32 56 / 0.24), rgb(0 0 0 / 0.85));
-  --r-card: 28px;
-  --r-in: 16px;
-  --r-btn: 999px;
   --s-h1: clamp(2.625rem, 1.5rem + 5vw, 5.25rem);
   --s-h1-page: clamp(2.375rem, 1.75rem + 2.6vw, 3.75rem);
   --s-h2: clamp(1.75rem, 1.4rem + 1.7vw, 2.75rem);
   --s-section: clamp(80px, 10vw, 144px);
-  --wash: light-dark(26%, 24%);
 }
 :root[data-look="b"] :is(h1, h2) > span:first-child:not(.ic):not(:only-child) {
   color: var(--ink-3);
@@ -58,8 +50,17 @@
   backdrop-filter: none;
   border-color: transparent;
 }
-:root[data-look="b"] .nav.scrolled {
-  background: linear-gradient(var(--page) 40%, transparent);
+/* What scrolls under the bar blurs and fades rather than ending at a line. */
+:root[data-look="b"] .nav.scrolled::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -18px;
+  background: color-mix(in oklab, var(--page) 62%, transparent);
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-mask: linear-gradient(#000 62%, transparent);
+  mask: linear-gradient(#000 62%, transparent);
+  pointer-events: none;
 }
 :root[data-look="b"] .nav-in {
   position: relative;
@@ -125,24 +126,10 @@
 
 /* C, colour: each part stands on a field of its own colour, edge to edge; no lines, no shadows. */
 :root[data-look="c"] {
-  --page: light-dark(#ffffff, #0a0b0d);
-  --card: light-dark(#ffffff, #121519);
-  --well: light-dark(#f4f5f7, #181b1f);
-  --edge: transparent;
-  --lift: none;
-  --r-card: 20px;
-  --r-in: 12px;
-  --r-btn: 10px;
   --s-section: 0px;
   --s-h1: clamp(2.625rem, 1.4rem + 5vw, 5rem);
   --s-h1-page: clamp(2.375rem, 1.75rem + 2.6vw, 3.75rem);
   --s-h2: clamp(1.75rem, 1.4rem + 1.7vw, 2.75rem);
-  --hero: light-dark(#2563d6, #1c3f86);
-}
-:root[data-look="c"],
-:root[data-look="c"] [data-tone] {
-  --tint: color-mix(in oklab, var(--tone) 17%, var(--page));
-  --field: color-mix(in oklab, var(--tone) 15%, var(--page));
 }
 :root[data-look="c"] main {
   padding-bottom: 0;

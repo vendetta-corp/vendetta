@@ -2,9 +2,9 @@
 
 .sl-markdown-content {
   --vt-gap: 16px;
-  color: var(--color-ink-2);
+  color: var(--read);
   font-size: 1rem;
-  line-height: 1.6;
+  line-height: 1.65;
 }
 .sl-markdown-content :not(a, strong, em, del, span, input, code, br) + :not(a, strong, em, del, span, input, code, br, :where(.not-content *)) {
   margin-top: var(--vt-gap);
@@ -12,31 +12,33 @@
 
 /* Headings */
 .sl-markdown-content :is(h1, h2, h3, h4, h5, h6) {
-  color: var(--color-ink);
-  font-weight: 500;
+  color: var(--ink);
+  font-weight: 600;
   text-wrap: balance;
 }
 .sl-markdown-content h2 {
-  font-size: 1.5rem;
-  line-height: 1.25;
-  letter-spacing: -0.01em;
+  font-size: 1.625rem;
+  font-weight: 620;
+  line-height: 1.2;
+  letter-spacing: -0.024em;
 }
 .sl-markdown-content h3 {
-  font-size: 1.125rem;
+  font-size: 1.1875rem;
   line-height: 1.35;
+  letter-spacing: -0.014em;
 }
 .sl-markdown-content :is(h4, h5, h6) {
   font-size: 1rem;
   line-height: 1.4;
 }
 .sl-markdown-content .sl-heading-wrapper.level-h2 {
-  margin-top: 48px;
+  margin-top: 56px;
 }
 .sl-markdown-content .sl-heading-wrapper.level-h3 {
-  margin-top: 32px;
+  margin-top: 36px;
 }
 .sl-markdown-content .sl-heading-wrapper:is(.level-h4, .level-h5, .level-h6) {
-  margin-top: 24px;
+  margin-top: 26px;
 }
 .sl-markdown-content .sl-heading-wrapper + * {
   margin-top: 12px;
@@ -45,35 +47,36 @@
   margin-top: 16px;
 }
 .sl-markdown-content .sl-anchor-link {
-  color: var(--color-muted);
+  color: var(--ink-3);
 }
 .sl-markdown-content .sl-anchor-link:hover {
-  color: var(--color-ink);
+  color: var(--tone-ink);
 }
 
 /* Text */
 .sl-markdown-content strong {
-  font-weight: 500;
-  color: var(--color-ink);
+  font-weight: 600;
+  color: var(--ink);
 }
 .sl-markdown-content em {
   font-style: normal;
-  color: var(--color-ink);
+  font-weight: 550;
+  color: var(--ink);
 }
 .sl-markdown-content a:not(.sl-anchor-link, .vt-term) {
-  color: var(--color-ink);
+  color: var(--tone-ready-ink);
   text-decoration: underline;
-  text-decoration-color: var(--color-rule-2);
+  text-decoration-color: color-mix(in oklab, var(--tone-ready-ink) 36%, transparent);
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
   transition: text-decoration-color 150ms ease-out;
 }
 .sl-markdown-content a:not(.sl-anchor-link, .vt-term):hover {
-  text-decoration-color: var(--color-ink);
+  text-decoration-color: currentColor;
 }
 .sl-markdown-content a.vt-term {
   color: inherit;
-  text-decoration: underline dotted var(--color-muted);
+  text-decoration: underline dotted var(--ink-3);
   text-underline-offset: 3px;
 }
 /* A glossary word's card: its one-line definition, on hover and on keyboard focus. */
@@ -88,12 +91,12 @@
   width: max-content;
   max-width: min(320px, calc(100vw - 32px));
   margin-top: 6px;
-  border: 1px solid var(--color-rule-2);
-  border-radius: var(--radius-control);
-  padding: 8px 12px;
-  background: var(--color-paper);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-in);
+  padding: 10px 14px;
+  background: var(--float);
   box-shadow: var(--shadow-card);
-  color: var(--color-ink-2);
+  color: var(--ink-2);
   font: 400 14px/1.5 var(--font-body);
   letter-spacing: 0;
   text-align: start;
@@ -110,8 +113,8 @@
   inset: -7px 0 100% 0;
 }
 .vt-term-name {
-  color: var(--color-ink);
-  font-weight: 500;
+  color: var(--ink);
+  font-weight: 600;
 }
 .vt-term-wrap:is(:hover, :focus-within):not([data-closed]) > .vt-term-card {
   display: block;
@@ -121,36 +124,38 @@
 }
 .sl-markdown-content li + li,
 .sl-markdown-content li > :is(ul, ol) {
-  margin-top: 6px;
+  margin-top: 7px;
 }
 /* Loose lists keep the same rhythm: Starlight would put 20px under each item's last block. */
 .sl-markdown-content li > * {
   margin-bottom: 0;
 }
 .sl-markdown-content li > :is(p, ul, ol) + :is(p, ul, ol) {
-  margin-top: 6px;
+  margin-top: 7px;
 }
 .sl-markdown-content li::marker {
-  color: var(--color-muted);
+  color: var(--tone);
 }
 .sl-markdown-content hr {
   border: 0;
-  border-top: 1px solid var(--color-rule);
+  border-top: 1px solid var(--line);
   margin-block: 40px;
 }
 .sl-markdown-content blockquote {
-  border-inline-start: 2px solid var(--color-rule-2);
+  border-inline-start: 3px solid var(--line-2);
   padding-inline-start: 16px;
-  color: var(--color-ink-2);
+  color: var(--ink-2);
 }
 
 /* Inline code and keycaps */
 .sl-markdown-content :not(pre) > code {
-  border-radius: var(--radius-tag);
-  padding: 1px 4px;
-  background: var(--color-paper-2);
-  color: var(--color-ink);
+  border-radius: 5px;
+  padding: 1px 5px;
+  background: color-mix(in oklab, var(--code-ink) 9%, transparent);
+  color: var(--code-ink);
   font: 400 0.875em/1.5 var(--font-mono);
+  font-feature-settings: normal;
+  letter-spacing: 0;
   overflow-wrap: break-word;
 }
 .sl-markdown-content code.vt-nowrap {
@@ -160,16 +165,18 @@
   color: inherit;
 }
 .sl-markdown-content :is(h2, h3, h4) code {
-  font-size: 0.9em;
+  font-size: 0.88em;
 }
 .sl-markdown-content kbd {
   display: inline-block;
-  border: 1px solid var(--color-rule-2);
-  border-radius: var(--radius-tag);
+  border: 1px solid var(--line-2);
+  border-bottom-width: 2px;
+  border-radius: 5px;
   padding: 0 6px;
-  background: var(--color-paper-3);
-  color: var(--color-ink);
+  background: var(--fill);
+  color: var(--ink);
   font: 400 13px/20px var(--font-mono);
+  letter-spacing: 0;
   white-space: nowrap;
 }
 .vt-keys {
@@ -178,15 +185,15 @@
   vertical-align: baseline;
 }
 
-/* Code blocks */
+/* Code blocks: a command is a terminal, a file is a page. */
 .vt-code {
   position: relative;
-  border: 1px solid var(--color-rule);
-  border-radius: var(--radius-card);
-  background: var(--color-code);
+  border: 1px solid var(--line);
+  border-radius: var(--r-in);
+  background: var(--code);
   overflow: hidden;
 
-  --astro-code-foreground: var(--color-ink);
+  --astro-code-foreground: var(--ink);
   --astro-code-background: transparent;
   --astro-code-token-constant: var(--tok-number);
   --astro-code-token-string: var(--tok-string);
@@ -194,26 +201,25 @@
   --astro-code-token-comment: var(--tok-comment);
   --astro-code-token-keyword: var(--tok-keyword);
   --astro-code-token-function: var(--tok-type);
-  --astro-code-token-parameter: var(--color-ink);
-  --astro-code-token-punctuation: var(--color-ink-2);
-  --astro-code-token-link: var(--color-ink);
+  --astro-code-token-parameter: var(--ink);
+  --astro-code-token-punctuation: var(--ink-2);
+  --astro-code-token-link: var(--ink);
 }
-/* A command is ink; only its comments are muted. */
-.vt-code:has(pre:is([data-language="sh"], [data-language="bash"], [data-language="shell"], [data-language="zsh"], [data-language="fish"])) {
-  --astro-code-token-constant: var(--color-ink);
-  --astro-code-token-string: var(--color-ink);
-  --astro-code-token-string-expression: var(--color-ink);
-  --astro-code-token-keyword: var(--color-ink);
-  --astro-code-token-function: var(--color-ink);
-  --astro-code-token-punctuation: var(--color-ink);
+.vt-code:has(pre:is(.vt-console, [data-language="sh"], [data-language="bash"], [data-language="shell"], [data-language="zsh"], [data-language="fish"])) {
+  color-scheme: dark;
+  border-color: var(--line-2);
+  background: var(--terminal);
+  --astro-code-foreground: var(--terminal-ink);
 }
 .vt-code pre {
   margin: 0;
   border: 0;
-  padding: 16px;
+  padding: 16px 18px;
   background: none !important;
-  color: var(--color-ink);
-  font: 400 14px/1.6 var(--font-mono);
+  color: var(--ink);
+  font: 400 14px/1.65 var(--font-mono);
+  font-feature-settings: normal;
+  letter-spacing: 0;
   overflow-x: auto;
   tab-size: 2;
 }
@@ -226,24 +232,25 @@
   outline-offset: -2px;
 }
 .vt-code-title {
-  border-bottom: 1px solid var(--color-rule);
-  padding: 8px 16px;
-  color: var(--color-muted);
+  border-bottom: 1px solid var(--line);
+  padding: 9px 18px;
+  color: var(--ink-2);
   font: 400 13px/1.5 var(--font-mono);
+  letter-spacing: 0;
 }
 .vt-copy {
   position: absolute;
   top: 10px;
   inset-inline-end: 10px;
-  border: 1px solid var(--color-rule-2);
-  border-radius: var(--radius-tag);
-  padding: 2px 8px;
-  background: var(--color-code);
-  color: var(--color-muted);
-  font: 400 12px/18px var(--font-body);
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  padding: 4px 10px;
+  background: var(--float);
+  color: var(--ink);
+  font: 500 12.5px/18px var(--font-body);
   cursor: pointer;
   opacity: 0;
-  transition: opacity 150ms ease-out, color 150ms ease-out;
+  transition: opacity 150ms ease-out, background-color 150ms ease-out;
 }
 .vt-code-title ~ .vt-copy {
   top: 6px;
@@ -253,7 +260,7 @@
   opacity: 1;
 }
 .vt-copy:hover {
-  color: var(--color-ink);
+  background: var(--fill);
 }
 @media (hover: none) {
   .vt-copy {
@@ -261,15 +268,24 @@
   }
 }
 .vt-prompt {
-  color: var(--color-muted);
+  color: #3ecf8e;
   user-select: none;
 }
 .vt-out {
-  color: var(--color-muted);
+  color: #8b919a;
 }
 
-/* Tables */
+/* Tables. One wider than its page scrolls in its own box, which is shaded on the side with more. */
 .vt-table {
+  --more: light-dark(rgb(16 20 28 / 0.13), rgb(0 0 0 / 0.55));
+  border: 1px solid var(--line);
+  border-radius: var(--r-in);
+  background:
+    linear-gradient(to right, var(--card) 40%, transparent) 0 0 / 40px 100% no-repeat local,
+    linear-gradient(to left, var(--card) 40%, transparent) 100% 0 / 40px 100% no-repeat local,
+    linear-gradient(to right, var(--more), transparent) 0 0 / 14px 100% no-repeat scroll,
+    linear-gradient(to left, var(--more), transparent) 100% 0 / 14px 100% no-repeat scroll,
+    var(--card);
   overflow-x: auto;
 }
 .sl-markdown-content table {
@@ -280,26 +296,28 @@
   line-height: 1.5;
 }
 .sl-markdown-content :is(th, td) {
-  border-bottom: 1px solid var(--color-rule);
-  padding: 12px 16px 12px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 11px 16px;
   text-align: start;
   vertical-align: top;
 }
-.sl-markdown-content :is(th, td):last-child {
-  padding-inline-end: 0;
+.sl-markdown-content tbody tr:last-child td {
+  border-bottom: 0;
 }
 .sl-markdown-content th {
-  padding-block: 10px;
-  color: var(--color-muted);
-  font-size: 14px;
-  font-weight: 400;
+  padding-block: 9px;
+  background: color-mix(in oklab, var(--ink) 4.5%, transparent);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 600;
   white-space: nowrap;
 }
 .sl-markdown-content td {
-  color: var(--color-ink-2);
+  color: var(--read);
 }
 .sl-markdown-content td:first-child {
-  color: var(--color-ink);
+  color: var(--ink);
 }
 .sl-markdown-content tr:nth-child(2n) {
   background: none;
@@ -307,51 +325,85 @@
 .sl-markdown-content td code {
   overflow-wrap: normal;
 }
+/* A long value breaks rather than push what follows it out of the page; a name stays whole. */
+.sl-markdown-content td:not(:first-child) code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+/* Five columns take the page's margins too, and keep most of the room for the last. */
+@media (min-width: 72rem) {
+  .sl-markdown-content .vt-table:has(th:nth-child(5)) {
+    margin-inline: calc(24px - var(--sl-content-pad-x));
+  }
+  .sl-markdown-content .vt-table:has(th:nth-child(5)) :is(table, td code) {
+    font-size: 14px;
+  }
+  .sl-markdown-content .vt-table:has(th:nth-child(5)) td code {
+    font-size: 12.5px;
+    white-space: normal;
+  }
+  .sl-markdown-content .vt-table:has(th:nth-child(5)) :is(th, td) {
+    padding-inline: 12px;
+  }
+  .sl-markdown-content .vt-table:has(th:nth-child(5)) :is(th, td):last-child {
+    width: 40%;
+  }
+  .sl-markdown-content .vt-table th:nth-child(3):not(:last-child) {
+    width: 92px;
+  }
+}
 @media (max-width: 50rem) {
   .sl-markdown-content table {
     min-width: 560px;
   }
 }
 
-/* Notes: two kinds, a 2px ink rule, no fill. "Careful" carries the approval triangle. */
+/* Notes: each kind on its own colour, with its sign. */
 .starlight-aside {
-  border: 0;
-  border-inline-start: 2px solid var(--color-ink);
-  padding: 2px 0 2px 16px;
-  background: none;
-  color: var(--color-ink-2);
+  --note: var(--tone-ready);
+  --note-ink: var(--tone-ready-ink);
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 2px 12px;
+  border: 1px solid color-mix(in oklab, var(--note) 32%, transparent);
+  border-radius: var(--r-in);
+  padding: 14px 18px 15px 16px;
+  background: color-mix(in oklab, var(--note) 9%, var(--card));
+  color: var(--read);
+}
+.starlight-aside--tip {
+  --note: var(--tone-live);
+  --note-ink: var(--tone-live-ink);
+}
+.starlight-aside--caution {
+  --note: var(--tone-ask);
+  --note-ink: var(--tone-ask-ink);
+}
+.starlight-aside--danger {
+  --note: var(--tone-alarm);
+  --note-ink: var(--tone-alarm-ink);
 }
 .sl-markdown-content .starlight-aside {
   margin-top: 24px;
 }
 .starlight-aside__title {
-  display: inline;
-  margin-inline-end: 8px;
-  color: var(--color-ink);
-  font-size: 1rem;
-  font-weight: 500;
-  line-height: inherit;
+  display: contents;
+  color: var(--note-ink);
+  font-size: 0.9375rem;
+  font-weight: 600;
 }
 .starlight-aside__icon {
-  display: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  color: var(--note-ink);
 }
-.starlight-aside:is(.starlight-aside--caution, .starlight-aside--danger) .starlight-aside__title::after {
-  content: "";
-  display: inline-block;
-  margin-inline-start: 8px;
-  border-inline: 6px solid transparent;
-  border-bottom: 10px solid var(--tone-alarm);
-}
-.starlight-aside__title + .starlight-aside__content,
-.starlight-aside__title + .starlight-aside__content > p:first-child {
-  display: inline;
+.starlight-aside .starlight-aside__content {
+  grid-column: 2;
   margin-top: 0;
 }
 .starlight-aside__content > :first-child + * {
   margin-top: 12px;
-}
-.starlight-aside__content a {
-  color: var(--color-ink);
 }
 
 /* Images and screenshots */
@@ -359,8 +411,8 @@
   display: block;
   max-width: 100%;
   height: auto;
-  border: 1px solid var(--color-rule);
-  border-radius: var(--radius-card);
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
 }
 /* Phone screenshots from the product's pages sit side by side at phone width. */
 .sl-markdown-content p:has(> img + img) {
@@ -384,14 +436,19 @@
   border-radius: 0;
 }
 
-/* Clips, films, and stills */
+/* Clips, films, and stills, on the group's colour */
 .vt-media {
   margin-top: 28px;
+  border: 1px solid var(--tint-edge);
+  border-radius: var(--r-card);
+  padding: clamp(14px, 3vw, 28px);
+  background: var(--tint);
 }
 .vt-frame {
-  border: 1px solid var(--color-rule);
-  border-radius: var(--radius-card);
-  background: var(--color-paper-2);
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: var(--shadow-float);
   overflow: hidden;
 }
 .vt-media :is(video, img) {
@@ -404,34 +461,39 @@
 .vt-frame-bar {
   display: block;
   height: 28px;
-  border-bottom: 1px solid var(--color-rule);
+  border-bottom: 1px solid var(--line);
   background:
-    radial-gradient(circle 4px, var(--color-rule-2) 98%, transparent) 14px 50% / 8px 8px no-repeat,
-    radial-gradient(circle 4px, var(--color-rule-2) 98%, transparent) 28px 50% / 8px 8px no-repeat,
-    radial-gradient(circle 4px, var(--color-rule-2) 98%, transparent) 42px 50% / 8px 8px no-repeat;
+    radial-gradient(circle 4px, var(--line-2) 98%, transparent) 14px 50% / 8px 8px no-repeat,
+    radial-gradient(circle 4px, var(--line-2) 98%, transparent) 28px 50% / 8px 8px no-repeat,
+    radial-gradient(circle 4px, var(--line-2) 98%, transparent) 42px 50% / 8px 8px no-repeat;
 }
-/* A terminal is dark in both themes, so its bar takes its tones from the terminal's ink. */
+/* A terminal is dark in both themes. */
 .vt-frame-terminal .vt-frame {
-  background: var(--color-terminal);
-  --color-rule: color-mix(in oklab, var(--color-terminal-ink) 16%, transparent);
-  --color-rule-2: color-mix(in oklab, var(--color-terminal-ink) 28%, transparent);
+  color-scheme: dark;
+  background: var(--terminal);
 }
-/* A phone's rim is a shadow, so it follows the screen's corners; an iPhone's are the stills' own,
-   62 of its 402 points. */
+/* A phone: its bezel and rim are shadows, so they follow the screen's corners; an iPhone's are
+   the stills' own, 62 of its 402 points. */
 .vt-frame-phone .vt-frame {
-  max-width: 300px;
+  max-width: 288px;
+  margin: 10px auto;
   border: 0;
   border-radius: 34px;
-  box-shadow: 0 0 0 2px var(--color-rule-2);
+  background: #0b0c0e;
+  box-shadow: 0 0 0 7px #0b0c0e, 0 0 0 8.5px #4a4e55, 0 28px 56px -16px rgb(8 9 10 / 0.42);
 }
 .vt-iphone .vt-frame {
   border-radius: 15.42% / 7.09%;
-  background: var(--color-rule-2);
 }
 .vt-media figcaption {
-  margin-top: 8px;
+  margin-top: 14px;
   font-size: 14px;
-  color: var(--color-muted);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.vt-frame-phone figcaption {
+  margin-top: 22px;
+  text-align: center;
 }
 .vt-on-light,
 :root[data-theme="light"] .vt-on-dark {
@@ -444,13 +506,13 @@
 /* Path: a line with a dot per stage. The headings carry the order. */
 .vt-path {
   margin-top: 40px;
-  margin-inline-start: 4px;
-  border-inline-start: 1px solid var(--color-rule-2);
+  margin-inline-start: 6px;
+  border-inline-start: 2px solid color-mix(in oklab, var(--tone) 34%, var(--line));
   padding-inline-start: 28px;
 }
 .vt-stage {
   position: relative;
-  padding-bottom: 40px;
+  padding-bottom: 44px;
 }
 .vt-stage:last-child {
   padding-bottom: 0;
@@ -458,13 +520,14 @@
 .vt-stage::before {
   content: "";
   position: absolute;
-  inset-inline-start: -33px;
-  top: 8px;
-  width: 9px;
-  height: 9px;
+  inset-inline-start: -36px;
+  top: 5px;
+  width: 14px;
+  height: 14px;
+  border: 3.5px solid var(--tone);
   border-radius: 50%;
-  background: var(--color-ink);
-  box-shadow: 0 0 0 4px var(--color-paper);
+  background: var(--card);
+  box-shadow: 0 0 0 5px var(--card);
 }
 .sl-markdown-content .vt-stage + .vt-stage,
 .sl-markdown-content .vt-stage > .sl-heading-wrapper:first-child {
@@ -474,72 +537,113 @@
   margin-top: 48px;
 }
 
-/* Tabs: text on a hairline, the chosen one underlined in ink. */
+/* Tabs: a switch, the chosen one raised. */
 .vt-tabs {
   margin-top: 24px;
 }
 .vt-tablist {
   display: flex;
-  gap: 24px;
-  border-bottom: 1px solid var(--color-rule);
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--r-in);
+  padding: 3px;
+  background: var(--well);
   overflow-x: auto;
+  scrollbar-width: none;
 }
 .vt-tablist [role="tab"] {
-  margin: 0 0 -1px;
+  margin: 0;
   border: 0;
-  border-bottom: 2px solid transparent;
-  padding: 8px 0;
+  border-radius: 7px;
+  padding: 6px 14px;
   background: none;
-  color: var(--color-muted);
-  font: 400 14px/1.5 var(--font-body);
+  color: var(--ink-2);
+  font: 550 14px/1.5 var(--font-body);
+  letter-spacing: inherit;
   white-space: nowrap;
   cursor: pointer;
-  transition: color 150ms ease-out;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
 }
 .vt-tablist [role="tab"]:hover {
-  color: var(--color-ink);
+  color: var(--ink);
 }
 .vt-tablist [role="tab"][aria-selected="true"] {
-  border-bottom-color: var(--color-ink);
-  color: var(--color-ink);
+  background: light-dark(#ffffff, var(--press));
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-panel);
+  color: var(--ink);
 }
 .vt-tablist [role="tab"]:focus-visible {
   outline-offset: -2px;
 }
 .sl-markdown-content .vt-tabpanel {
-  margin-top: 16px;
+  margin-top: 14px;
 }
 .sl-markdown-content .vt-tablist [role="tab"] + [role="tab"] {
   margin-top: 0;
 }
 
-/* The front page */
+/* The front page: a part per group, in its colour */
 .vt-index section {
-  border-top: 1px solid var(--color-rule);
-  padding: 24px 0 28px;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  column-gap: 18px;
+  border-top: 1px solid var(--line);
+  padding: 28px 0 30px;
 }
-.vt-index section:first-child {
-  margin-top: 16px;
+.vt-index section > * {
+  grid-column: 2;
 }
-.vt-index h2 {
-  font-size: 1.125rem;
-  line-height: 1.35;
-  letter-spacing: 0;
+.vt-index section::before {
+  content: "";
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background:
+    linear-gradient(var(--tone-ink), var(--tone-ink)) center / 0 no-repeat,
+    var(--tint);
+  box-shadow: inset 0 0 0 1px var(--tint-edge);
+}
+.vt-index section::after {
+  content: "";
+  grid-column: 1;
+  grid-row: 1;
+  width: 22px;
+  height: 22px;
+  margin: 11px;
+  background: var(--tone-ink);
+  -webkit-mask: var(--sign) center / contain no-repeat;
+  mask: var(--sign) center / contain no-repeat;
+}
+.sl-markdown-content .vt-index section + section {
+  margin-top: 0;
+}
+.sl-markdown-content .vt-index h2 {
+  font-size: 1.25rem;
+  line-height: 1.3;
 }
 .sl-markdown-content .vt-index h2 + p {
-  margin-top: 4px;
-  color: var(--color-muted);
+  margin-top: 2px;
+  color: var(--ink-2);
 }
 .sl-markdown-content .vt-index ul {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 6px 24px;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 7px 24px;
   margin-top: 16px;
   padding: 0;
   list-style: none;
 }
 .sl-markdown-content .vt-index li {
   margin: 0;
+}
+@media (max-width: 40rem) {
+  .vt-index section > ul {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
