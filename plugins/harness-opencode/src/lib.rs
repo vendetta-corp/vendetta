@@ -70,7 +70,12 @@ impl Plugin for OpenCode {
             status_source: "plugin".into(),
             logins: vec![vendetta_protocol::LoginProvider::Native],
             open_transcript_prefix: None,
-            pane_title: Default::default(),
+            pane_title: vendetta_protocol::PaneTitle {
+                steps: vec![vendetta_protocol::TitleStep::Prefix {
+                    any: vendetta_harness::owned(&["OC | "]),
+                }],
+                ..Default::default()
+            },
         }
     }
     fn stored_title(&self, id: &str) -> Option<String> {

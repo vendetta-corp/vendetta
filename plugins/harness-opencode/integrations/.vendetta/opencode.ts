@@ -337,7 +337,7 @@ export function createReporter(file: (session: string) => string, serve: () => I
       if (location[0] !== tmux_session || location[1] !== pane) return NOWHERE;
       const managed = await managedProject(location[6], location[7], location[5]) !== undefined;
       return { managed, project: (location[6] || location[7]) && !managed ? "" : location[2] ?? "",
-        tab: location[3] ?? "", title: location[4] ?? "" };
+        tab: location[3] ?? "", title: (location[4] ?? "").replace(/^OC \| /, "") };
     } catch { return NOWHERE; }
   }
 

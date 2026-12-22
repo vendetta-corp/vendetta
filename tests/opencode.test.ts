@@ -218,12 +218,13 @@ exec /bin/cat '${response}'
     try {
       for (const item of cases) {
         writeFileSync(response, [item.session ?? "$0", item.pane ?? "%98", item.physical ?? "physical",
-          "2: agent", "Agent title", String(process.pid), item.owner, item.metadata].join("\t") + "\n");
+          "2: agent", "OC | Agent title", String(process.pid), item.owner, item.metadata].join("\t") + "\n");
         await emit("session.created", { info: { id: "root" } });
         await emit("session.status", { sessionID: "root", status: { type: "busy" } });
         const now = (await history()).at(-1);
         expect(now).toMatchObject({ project: item.expected, tmux_session: "$0", pane: "%98",
-          session_id: "root", activity: "working", managed: item.managed ?? false });
+          session_id: "root", activity: "working", managed: item.managed ?? false,
+          title: item.session || item.pane ? "" : "Agent title" });
         expect(now).not.toHaveProperty("scope");
         await emit("session.idle", { sessionID: "root" });
         await history();

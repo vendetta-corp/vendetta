@@ -27,13 +27,10 @@ fn it_conforms() {
                 ("node", b"node\0opencode\0"),
                 ("bash", b"bash\0-c\0opencode\0"),
             ],
-            pane_titles: &[(
-                "  OpenCode session  ",
-                Some("Named"),
-                "app",
-                "/w/app",
-                "OpenCode session",
-            )],
+            pane_titles: &[
+                ("  OpenCode  ", Some("Named"), "app", "/w/app", "OpenCode"),
+                ("OC | A task", Some("Named"), "app", "/w/app", "A task"),
+            ],
             ..Default::default()
         },
     );
