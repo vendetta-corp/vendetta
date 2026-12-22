@@ -272,13 +272,13 @@ final class NewAgentTests: XCTestCase {
     /// Another worker of the fleet: with no checkout it clones there first;
     /// not linked now, it cannot start there and says so.
     func testAFleetWorkerIsAPlace() {
-        let mac = WireProjectPlace(place: "mac", kind: .host, on: nil, os: "macos", tags: [], checkout: nil, clonable: true, refused: nil, reason: nil)
+        let mac = WireProjectPlace(place: "mac", kind: .host, on: nil, host: nil, beside_hosts: nil, os: "macos", tags: [], checkout: nil, clonable: true, refused: nil, reason: nil)
         XCTAssertEqual(ProjectPlace.title(mac.place), "mac")
         XCTAssertEqual(shown(mac).detail, "macOS")
         XCTAssertEqual(shown(mac).status, "Clones it there first")
         XCTAssertTrue(shown(mac).starts)
         let edge = WireProjectPlace(
-            place: "edge", kind: .host, on: nil, os: "linux", tags: [], checkout: nil, clonable: false,
+            place: "edge", kind: .host, on: nil, host: nil, beside_hosts: nil, os: "linux", tags: [], checkout: nil, clonable: false,
             refused: .workerUnreachable, reason: nil)
         XCTAssertFalse(shown(edge).starts)
         XCTAssertEqual(shown(edge).status, "Not reachable now")
@@ -289,11 +289,11 @@ final class NewAgentTests: XCTestCase {
     /// A project's sandbox reads as one, after the hosts; one not made yet as new.
     func testASandboxReadsAsOne() {
         let fresh = WireProjectPlace(
-            place: "shop", kind: .sandbox, on: nil, os: "linux", tags: [], checkout: nil, clonable: true, refused: nil, reason: nil)
+            place: "shop", kind: .sandbox, on: nil, host: nil, beside_hosts: nil, os: "linux", tags: [], checkout: nil, clonable: true, refused: nil, reason: nil)
         let made = WireProjectPlace(
-            place: "mac/shop", kind: .sandbox, on: "mac", os: "linux", tags: [], checkout: "/src/shop", clonable: false,
+            place: "mac/shop", kind: .sandbox, on: "mac", host: nil, beside_hosts: nil, os: "linux", tags: [], checkout: "/src/shop", clonable: false,
             refused: nil, reason: nil)
-        let host = WireProjectPlace(place: "host", kind: nil, on: nil, os: "linux", tags: [], checkout: "/h/shop", clonable: false, refused: nil, reason: nil)
+        let host = WireProjectPlace(place: "host", kind: nil, on: nil, host: nil, beside_hosts: nil, os: "linux", tags: [], checkout: "/h/shop", clonable: false, refused: nil, reason: nil)
         XCTAssertEqual(shown(fresh, project: "shop").name, "New sandbox for shop")
         XCTAssertEqual(shown(fresh, project: "shop").sandboxName, "new sandbox")
         XCTAssertEqual(shown(fresh).detail, "On this computer · Linux")

@@ -5,22 +5,31 @@ import Foundation
 public struct PlacePart: Decodable, Hashable, Sendable {
     public enum Kind: String, Decodable, Sendable { case host, sandbox, project, branch, manager }
     public var kind: Kind
+    /// All of it: "garden stopped on lab".
     public var text: String
+    /// Its name alone, the state it is in, and what a sandbox is on.
+    public var name: String
+    public var word: String?
+    public var on: String?
     /// It says something is wrong: an unreachable host, a stopped sandbox.
     public var down = false
 
     public init(kind: Kind, text: String, down: Bool = false) {
         self.kind = kind
         self.text = text
+        name = text
         self.down = down
     }
 
-    private enum Key: String, CodingKey { case kind, text, down }
+    private enum Key: String, CodingKey { case kind, text, name, word, on, down }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: Key.self)
         kind = try values.decode(Kind.self, forKey: .kind)
         text = try values.decode(String.self, forKey: .text)
+        name = try values.decode(String.self, forKey: .name)
+        word = try values.decodeIfPresent(String.self, forKey: .word)
+        on = try values.decodeIfPresent(String.self, forKey: .on)
         down = try values.decodeIfPresent(Bool.self, forKey: .down) ?? false
     }
 
@@ -30,8 +39,10 @@ public struct PlacePart: Decodable, Hashable, Sendable {
         /// The host can't be reached.
         public var away = false
         public var sandbox: String?
-        /// Why the sandbox is down: "stopped".
+        /// Its state in a word while it is not running: "stopped", "starting".
         public var sandboxDown: String?
+        /// The computer or cluster the sandbox is on, where that is not the host.
+        public var sandboxHost: String?
         public var project: String?
         public var branch: String?
         /// Its manager's name.
@@ -50,6 +61,7 @@ public struct PlacePart: Decodable, Hashable, Sendable {
         var facts = Facts()
         facts.sandbox = sandbox?.name
         facts.sandboxDown = sandbox?.stateLabel
+        facts.sandboxHost = sandbox?.host
         facts.project = ProjectGroup.title(project, sharedBy: shared?.by)
         if let worded = worded[facts] { return worded }
         let parts = line(facts)

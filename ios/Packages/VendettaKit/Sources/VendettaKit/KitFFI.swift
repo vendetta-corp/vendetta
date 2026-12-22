@@ -9161,7 +9161,11 @@ public struct KitHostWords {
      */
     public var sandbox: String?
     /**
-     * Both, as a screen reader says them: "vm, sandbox shop".
+     * The host the sandbox is on, where that is not the computer above.
+     */
+    public var sandboxHost: String?
+    /**
+     * All of it, as a screen reader says it: "vm, sandbox shop on lab".
      */
     public var said: String
 
@@ -9175,10 +9179,14 @@ public struct KitHostWords {
          * "shop", "new sandbox", or "sandbox" where its name is not known.
          */sandbox: String?, 
         /**
-         * Both, as a screen reader says them: "vm, sandbox shop".
+         * The host the sandbox is on, where that is not the computer above.
+         */sandboxHost: String?, 
+        /**
+         * All of it, as a screen reader says it: "vm, sandbox shop on lab".
          */said: String) {
         self.host = host
         self.sandbox = sandbox
+        self.sandboxHost = sandboxHost
         self.said = said
     }
 }
@@ -9196,6 +9204,9 @@ extension KitHostWords: Equatable, Hashable {
         if lhs.sandbox != rhs.sandbox {
             return false
         }
+        if lhs.sandboxHost != rhs.sandboxHost {
+            return false
+        }
         if lhs.said != rhs.said {
             return false
         }
@@ -9205,6 +9216,7 @@ extension KitHostWords: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(host)
         hasher.combine(sandbox)
+        hasher.combine(sandboxHost)
         hasher.combine(said)
     }
 }
@@ -9220,6 +9232,7 @@ public struct FfiConverterTypeKitHostWords: FfiConverterRustBuffer {
             try KitHostWords(
                 host: FfiConverterString.read(from: &buf), 
                 sandbox: FfiConverterOptionString.read(from: &buf), 
+                sandboxHost: FfiConverterOptionString.read(from: &buf), 
                 said: FfiConverterString.read(from: &buf)
         )
     }
@@ -9227,6 +9240,7 @@ public struct FfiConverterTypeKitHostWords: FfiConverterRustBuffer {
     public static func write(_ value: KitHostWords, into buf: inout [UInt8]) {
         FfiConverterString.write(value.host, into: &buf)
         FfiConverterOptionString.write(value.sandbox, into: &buf)
+        FfiConverterOptionString.write(value.sandboxHost, into: &buf)
         FfiConverterString.write(value.said, into: &buf)
     }
 }
@@ -13913,6 +13927,7 @@ public struct KitRowFacts {
     public var state: String
     public var away: Bool
     public var sandboxDown: Bool
+    public var sandboxStarting: Bool
     public var unlinked: Bool
     public var muted: Bool
     public var kept: Bool
@@ -13935,13 +13950,14 @@ public struct KitRowFacts {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(state: String, away: Bool, sandboxDown: Bool, unlinked: Bool, muted: Bool, kept: Bool, unread: UInt32, starting: Bool, failed: String?, deleting: Bool, stopping: Bool, forceStopping: Bool, restarting: Bool, interrupting: Bool, renaming: Bool, muting: Bool, keeping: Bool, teamUpdating: Bool, 
+    public init(state: String, away: Bool, sandboxDown: Bool, sandboxStarting: Bool, unlinked: Bool, muted: Bool, kept: Bool, unread: UInt32, starting: Bool, failed: String?, deleting: Bool, stopping: Bool, forceStopping: Bool, restarting: Bool, interrupting: Bool, renaming: Bool, muting: Bool, keeping: Bool, teamUpdating: Bool, 
         /**
          * Drawn in a chat's header rather than its row.
          */header: Bool) {
         self.state = state
         self.away = away
         self.sandboxDown = sandboxDown
+        self.sandboxStarting = sandboxStarting
         self.unlinked = unlinked
         self.muted = muted
         self.kept = kept
@@ -13975,6 +13991,9 @@ extension KitRowFacts: Equatable, Hashable {
             return false
         }
         if lhs.sandboxDown != rhs.sandboxDown {
+            return false
+        }
+        if lhs.sandboxStarting != rhs.sandboxStarting {
             return false
         }
         if lhs.unlinked != rhs.unlinked {
@@ -14032,6 +14051,7 @@ extension KitRowFacts: Equatable, Hashable {
         hasher.combine(state)
         hasher.combine(away)
         hasher.combine(sandboxDown)
+        hasher.combine(sandboxStarting)
         hasher.combine(unlinked)
         hasher.combine(muted)
         hasher.combine(kept)
@@ -14063,6 +14083,7 @@ public struct FfiConverterTypeKitRowFacts: FfiConverterRustBuffer {
                 state: FfiConverterString.read(from: &buf), 
                 away: FfiConverterBool.read(from: &buf), 
                 sandboxDown: FfiConverterBool.read(from: &buf), 
+                sandboxStarting: FfiConverterBool.read(from: &buf), 
                 unlinked: FfiConverterBool.read(from: &buf), 
                 muted: FfiConverterBool.read(from: &buf), 
                 kept: FfiConverterBool.read(from: &buf), 
@@ -14086,6 +14107,7 @@ public struct FfiConverterTypeKitRowFacts: FfiConverterRustBuffer {
         FfiConverterString.write(value.state, into: &buf)
         FfiConverterBool.write(value.away, into: &buf)
         FfiConverterBool.write(value.sandboxDown, into: &buf)
+        FfiConverterBool.write(value.sandboxStarting, into: &buf)
         FfiConverterBool.write(value.unlinked, into: &buf)
         FfiConverterBool.write(value.muted, into: &buf)
         FfiConverterBool.write(value.kept, into: &buf)
@@ -15394,7 +15416,7 @@ public func FfiConverterTypeKitSlashCommandList_lower(_ value: KitSlashCommandLi
  */
 public struct KitStartView {
     /**
-     * `launching`, `waiting`, `needs_you`, or `failed`.
+     * `sandbox`, `launching`, `waiting`, `needs_you`, or `failed`.
      */
     public var phase: String
     /**
@@ -15423,7 +15445,7 @@ public struct KitStartView {
     // declare one manually.
     public init(
         /**
-         * `launching`, `waiting`, `needs_you`, or `failed`.
+         * `sandbox`, `launching`, `waiting`, `needs_you`, or `failed`.
          */phase: String, 
         /**
          * The line beside the spinner or warning.
@@ -18706,6 +18728,10 @@ public struct PlaceView {
      */
     public var sandboxName: String?
     /**
+     * The host the sandbox is on, or would be made on, where that is not its computer.
+     */
+    public var sandboxHost: String?
+    /**
      * Where a sandbox is, then its system and tags: "Sandbox on mac · Linux".
      */
     public var detail: String
@@ -18744,6 +18770,9 @@ public struct PlaceView {
          * The sandbox beside its computer: "vendetta", "new sandbox".
          */sandboxName: String?, 
         /**
+         * The host the sandbox is on, or would be made on, where that is not its computer.
+         */sandboxHost: String?, 
+        /**
          * Where a sandbox is, then its system and tags: "Sandbox on mac · Linux".
          */detail: String, 
         /**
@@ -18761,6 +18790,7 @@ public struct PlaceView {
         self.name = name
         self.host = host
         self.sandboxName = sandboxName
+        self.sandboxHost = sandboxHost
         self.detail = detail
         self.note = note
         self.status = status
@@ -18793,6 +18823,9 @@ extension PlaceView: Equatable, Hashable {
         if lhs.sandboxName != rhs.sandboxName {
             return false
         }
+        if lhs.sandboxHost != rhs.sandboxHost {
+            return false
+        }
         if lhs.detail != rhs.detail {
             return false
         }
@@ -18823,6 +18856,7 @@ extension PlaceView: Equatable, Hashable {
         hasher.combine(name)
         hasher.combine(host)
         hasher.combine(sandboxName)
+        hasher.combine(sandboxHost)
         hasher.combine(detail)
         hasher.combine(note)
         hasher.combine(status)
@@ -18847,6 +18881,7 @@ public struct FfiConverterTypePlaceView: FfiConverterRustBuffer {
                 name: FfiConverterString.read(from: &buf), 
                 host: FfiConverterOptionString.read(from: &buf), 
                 sandboxName: FfiConverterOptionString.read(from: &buf), 
+                sandboxHost: FfiConverterOptionString.read(from: &buf), 
                 detail: FfiConverterString.read(from: &buf), 
                 note: FfiConverterString.read(from: &buf), 
                 status: FfiConverterString.read(from: &buf), 
@@ -18863,6 +18898,7 @@ public struct FfiConverterTypePlaceView: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterOptionString.write(value.host, into: &buf)
         FfiConverterOptionString.write(value.sandboxName, into: &buf)
+        FfiConverterOptionString.write(value.sandboxHost, into: &buf)
         FfiConverterString.write(value.detail, into: &buf)
         FfiConverterString.write(value.note, into: &buf)
         FfiConverterString.write(value.status, into: &buf)
@@ -29169,13 +29205,14 @@ public func placeDeclared(rows: [KitDeclaredChat], files: [KitDeclaredFile], key
 }
 /**
  * The place a chat's header and details show, and search matches:
- * `arch`, `arch · sandbox home`, `sandbox home`; none as [`short`].
+ * `arch`, `arch · sandbox home`, `arch · sandbox home on lab`, `sandbox home`; none as [`short`].
  */
-public func placeFull(worker: String?, sandbox: String?) -> String?  {
+public func placeFull(worker: String?, sandbox: String?, on: String?) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_place_full(
         FfiConverterOptionString.lower(worker),
-        FfiConverterOptionString.lower(sandbox),$0
+        FfiConverterOptionString.lower(sandbox),
+        FfiConverterOptionString.lower(on),$0
     )
 })
 }
@@ -29187,19 +29224,6 @@ public func placeLine(json: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_place_line(
         FfiConverterString.lower(json),$0
-    )
-})
-}
-/**
- * The place a chat row shows before its folder: `arch`, `arch/home` for a
- * sandbox on a worker, `home` for one off a coordinator; none for a host's
- * own agent off a coordinator.
- */
-public func placeShort(worker: String?, sandbox: String?) -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_place_short(
-        FfiConverterOptionString.lower(worker),
-        FfiConverterOptionString.lower(sandbox),$0
     )
 })
 }
@@ -29433,12 +29457,14 @@ public func rowWords(json: String) -> String  {
 })
 }
 /**
- * The same while its sandbox `name` is down: why it is, the chat's strip says.
+ * The same while its sandbox `name` is not running, which the chat's strip
+ * says: the worker's `reason` in a sentence, then what that means here.
  */
-public func sandboxDownNote(name: String) -> String  {
+public func sandboxDownNote(name: String, reason: String?) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_sandbox_down_note(
-        FfiConverterString.lower(name),$0
+        FfiConverterString.lower(name),
+        FfiConverterOptionString.lower(reason),$0
     )
 })
 }
@@ -31079,13 +31105,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_place_declared() != 56144) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_place_full() != 14217) {
+    if (uniffi_vendetta_kit_checksum_func_place_full() != 51429) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_place_line() != 2089) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_place_short() != 19396) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_placement_of_chat() != 43406) {
@@ -31154,7 +31177,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_row_words() != 58099) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_sandbox_down_note() != 4680) {
+    if (uniffi_vendetta_kit_checksum_func_sandbox_down_note() != 56940) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_save_as_app_draft() != 26834) {

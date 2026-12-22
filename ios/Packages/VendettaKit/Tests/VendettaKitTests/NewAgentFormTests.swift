@@ -7,7 +7,7 @@ import XCTest
 final class NewAgentFormTests: XCTestCase {
     private func place(_ name: String, sandbox: Bool = false, on: String? = nil, refused: WireProjectRefusal? = nil) -> WireProjectPlace {
         WireProjectPlace(
-            place: name, kind: sandbox ? .sandbox : .host, on: on, os: "linux", tags: [], checkout: "/home/me/shop", clonable: false,
+            place: name, kind: sandbox ? .sandbox : .host, on: on, host: nil, beside_hosts: nil, os: "linux", tags: [], checkout: "/home/me/shop", clonable: false,
             refused: refused, reason: nil)
     }
 

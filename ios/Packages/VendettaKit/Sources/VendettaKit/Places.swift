@@ -77,9 +77,7 @@ public struct CheckoutLine: Equatable, Sendable {
 /// worker, as every endpoint of a coordinator's fleet names it, and its project
 /// sandbox; off a coordinator only a sandbox (the kit's `place`).
 public struct AgentPlace: Equatable, Sendable {
-    /// Before a row's folder: `arch`, `arch/home`, or `home` off a coordinator.
-    public var short: String
-    /// In a header and details, and what search matches: `arch · sandbox home`.
+    /// In a header and details, and what search matches: `arch · sandbox home on lab`.
     public var full: String
     /// It is a sandbox, not a host.
     public var sandbox: Bool
@@ -89,11 +87,10 @@ public struct AgentPlace: Equatable, Sendable {
     /// `workerIcon`); nil for a worker the app's workers list lacks, which is named instead.
     public var icon: String?
 
-    /// The place of an agent on `worker` in `sandbox`; nil when neither is named.
-    public init?(worker: String?, sandbox: String?, icon: String? = nil) {
-        guard let words = Self.words(worker: worker, sandbox: sandbox) else { return nil }
-        short = words.short
-        full = words.full
+    /// The place of an agent on `worker` in `sandbox`, which is on `host`; nil when none is named.
+    public init?(worker: String?, sandbox: String?, host: String? = nil, icon: String? = nil) {
+        guard let words = Self.words(Named(worker: worker, sandbox: sandbox, host: host)) else { return nil }
+        full = words
         self.sandbox = sandbox?.isEmpty == false
         sandboxName = self.sandbox ? sandbox : nil
         self.icon = worker == nil ? nil : icon
@@ -105,18 +102,16 @@ public struct AgentPlace: Equatable, Sendable {
     private struct Named: Hashable {
         var worker: String?
         var sandbox: String?
+        var host: String?
     }
 
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var said: [Named: (short: String, full: String)?] = [:]
+    nonisolated(unsafe) private static var said: [Named: String?] = [:]
 
     /// The kit's words for a place, asked once for each: every row asks as it draws.
-    private static func words(worker: String?, sandbox: String?) -> (short: String, full: String)? {
-        let named = Named(worker: worker, sandbox: sandbox)
+    private static func words(_ named: Named) -> String? {
         if let known = lock.withLock({ said[named] }) { return known }
-        let words = placeShort(worker: worker, sandbox: sandbox).flatMap { short in
-            placeFull(worker: worker, sandbox: sandbox).map { (short: short, full: $0) }
-        }
+        let words = placeFull(worker: named.worker, sandbox: named.sandbox, on: named.host)
         lock.withLock {
             if said.count >= 1000 { said.removeAll() }
             said[named] = .some(words)
@@ -128,6 +123,6 @@ public struct AgentPlace: Equatable, Sendable {
 extension Topic {
     /// Where its agent runs in words, as search matches it; nil when unnamed.
     public var place: String? {
-        AgentPlace(worker: worker?.name, sandbox: sandbox?.name)?.full
+        AgentPlace(worker: worker?.name, sandbox: sandbox?.name, host: sandbox?.host)?.full
     }
 }

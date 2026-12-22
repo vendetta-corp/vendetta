@@ -20,7 +20,7 @@ final class SandboxTests: XCTestCase {
 
     func testAChatNamesItsSandboxAndFollowsItsState() throws {
         XCTAssertNil(chat().sandbox)
-        XCTAssertEqual(chat(["sandbox": groceries]).sandbox, WireAgentSandbox(name: "groceries", state: .running))
+        XCTAssertEqual(chat(["sandbox": groceries]).sandbox, WireAgentSandbox(name: "groceries", state: .running, host: nil, reason: nil))
         var state = ChatState()
         _ = state.apply(["type": "topic", "seq": 1, "topic": topic(["sandbox": groceries])])
         XCTAssertEqual(state.topics["t1"]?.sandbox?.state, .running)
@@ -30,16 +30,16 @@ final class SandboxTests: XCTestCase {
         XCTAssertEqual(state.topics["t1"]?.sandbox?.state, .unreachable)
         // Saved with the chat, for a resumed connection that sends no topics.
         let saved = try JSONDecoder().decode(ChatState.self, from: JSONEncoder().encode(state))
-        XCTAssertEqual(saved.topics["t1"]?.sandbox, WireAgentSandbox(name: "groceries", state: .unreachable))
+        XCTAssertEqual(saved.topics["t1"]?.sandbox, WireAgentSandbox(name: "groceries", state: .unreachable, host: nil, reason: nil))
     }
 
     func testOnlyARunningSandboxShowsUndimmedAndWithoutAState() {
-        let running = WireAgentSandbox(name: "groceries", state: .running)
+        let running = WireAgentSandbox(name: "groceries", state: .running, host: nil, reason: nil)
         XCTAssertFalse(running.dimmed)
         XCTAssertNil(running.stateLabel)
         XCTAssertEqual(running.accessibilityLabel, "In the groceries sandbox")
         for (state, label) in [(WireSandboxState.stopped, "stopped"), (.unreachable, "unreachable"), (.unavailable, "unavailable"), (.updating, "updating")] {
-            let sandbox = WireAgentSandbox(name: "groceries", state: state)
+            let sandbox = WireAgentSandbox(name: "groceries", state: state, host: nil, reason: nil)
             XCTAssertTrue(sandbox.dimmed)
             XCTAssertEqual(sandbox.stateLabel, label)
             XCTAssertEqual(sandbox.accessibilityLabel, "In the groceries sandbox, \(label)")

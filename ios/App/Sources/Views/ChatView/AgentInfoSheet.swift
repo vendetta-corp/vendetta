@@ -218,8 +218,15 @@ struct AgentInfoSheet: View {
                 if let host { FactRow(label: "Host", control: true) { self.host(host, info) } }
                 if let sandbox {
                     FactRow(label: "Sandbox") {
-                        Text(info.sandbox?.name ?? sandbox.text).lineLimit(1)
-                        Text(info.sandbox?.stateLabel ?? "running").foregroundStyle(sandbox.down ? Quiet.alarmInk : Quiet.muted)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(info.sandbox?.named ?? sandbox.text).lineLimit(1).truncationMode(.middle)
+                                Text(info.sandbox?.stateLabel ?? "running").foregroundStyle(sandbox.down ? Quiet.alarmInk : Quiet.muted).fixedSize()
+                            }
+                            if let reason = info.sandbox?.reason {
+                                Text(reason).foregroundStyle(Quiet.ink2).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }
                 }
                 if info.group != nil {
@@ -269,7 +276,8 @@ struct AgentInfoSheet: View {
     private func there(_ host: PlacePart, _ info: Topic) -> [UIMenuElement] {
         var items: [UIMenuElement] = []
         if !host.down, let beside = model.beside(info) {
-            let sandbox = beside.place.sandboxName.map { ", sandbox \($0)" } ?? ""
+            let on = beside.place.sandboxHost.map { " on \($0)" } ?? ""
+            let sandbox = beside.place.sandboxName.map { ", sandbox \($0)\(on)" } ?? ""
             items.append(
                 UIAction(
                     title: "New \(beside.project.name) agent on \(host.text)\(sandbox)", subtitle: beside.place.starts ? nil : beside.place.status,

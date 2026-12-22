@@ -203,7 +203,7 @@ extension AppModel {
         let worker = namedWorker(topic)
         return AgentPlace(
             worker: worker.map { Self.displayName($0, names: knownWorkerNames) }, sandbox: topic.sandbox?.name,
-            icon: worker.flatMap { listedWorkerIcon($0.id) })
+            host: topic.sandbox?.host, icon: worker.flatMap { listedWorkerIcon($0.id) })
     }
 
     /// The worker a chat names. Off a fleet only the chat itself says one: no endpoint lookup for each row's draw.
@@ -243,13 +243,15 @@ extension AppModel {
     }
 
     /// Why a chat's agent hears nothing from here; none in reach. As its shown state (`headState`): an ended
-    /// one runs nowhere, so its sandbox down says nothing of it, and a message starts it again.
+    /// one runs nowhere, so its sandbox down says nothing of it, and a message starts it again. A new agent
+    /// whose sandbox is still on its way is in reach: what is written waits for its start.
     func outOfReach(_ topic: Topic?) -> OutOfReach? {
         guard let topic else { return nil }
         if let host = unreachableWorker(topic) { return .host(host) }
         if let note = topic.access.composerNote { return .share(note: note) }
-        if let sandbox = topic.sandbox, sandbox.stateLabel != nil, shownState(topic) != .exited {
-            return .sandbox(name: sandbox.name)
+        if let sandbox = topic.sandbox, sandbox.stateLabel != nil, shownState(topic) != .exited,
+            topic.start == nil || sandbox.state != .starting {
+            return .sandbox(name: sandbox.name, reason: sandbox.reason)
         }
         return nil
     }
@@ -289,7 +291,7 @@ extension AppModel {
         switch gone {
         case .host(let worker): unreachableNote(worker.name)
         case .share(let note): note
-        case .sandbox(let name): sandboxDownNote(name: name)
+        case .sandbox(let name, let reason): sandboxDownNote(name: name, reason: reason)
         }
     }
 
@@ -841,7 +843,7 @@ extension AppModel {
 enum OutOfReach: Equatable {
     case host(WireTopicWorker)
     case share(note: String)
-    case sandbox(name: String)
+    case sandbox(name: String, reason: String?)
 
     var host: WireTopicWorker? {
         if case .host(let worker) = self { worker } else { nil }

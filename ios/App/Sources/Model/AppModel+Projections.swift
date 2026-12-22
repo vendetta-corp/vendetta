@@ -237,6 +237,7 @@ extension AppModel {
             place.away = away != nil
             place.sandbox = topic.sandbox?.name
             place.sandboxDown = topic.sandbox?.stateLabel
+            place.sandboxHost = topic.sandbox?.host
             place.project = topic.group.flatMap { listing.groups[$0]?.title }
             place.branch = topic.checkout?.branch
             // The Master manages everyone: it goes unsaid.

@@ -24,6 +24,8 @@ public struct RowLook: Equatable, Sendable {
         public var state: AgentState
         public var away = false
         public var sandboxDown = false
+        /// Its sandbox is on its way up.
+        public var sandboxStarting = false
         public var unlinked = false
         public var muted = false
         public var kept = false
@@ -50,6 +52,7 @@ public struct RowLook: Equatable, Sendable {
         /// A chat's own facts; the app adds its worker's reach, the unread count and what is on its way.
         public init(_ topic: Topic) {
             state = topic.state
+            sandboxStarting = topic.sandbox?.state == .starting
             sandboxDown = topic.sandbox?.dimmed == true
             unlinked = !topic.access.reachable
             muted = topic.muted
@@ -61,7 +64,7 @@ public struct RowLook: Equatable, Sendable {
 
         var kit: KitRowFacts {
             KitRowFacts(
-                state: state.rawValue, away: away, sandboxDown: sandboxDown, unlinked: unlinked, muted: muted, kept: kept,
+                state: state.rawValue, away: away, sandboxDown: sandboxDown, sandboxStarting: sandboxStarting, unlinked: unlinked, muted: muted, kept: kept,
                 unread: UInt32(clamping: max(unread, 0)), starting: starting, failed: failed, deleting: deleting, stopping: stopping,
                 forceStopping: forceStopping, restarting: restarting, interrupting: interrupting, renaming: renaming, muting: muting, keeping: keeping,
                 teamUpdating: teamUpdating, header: header)

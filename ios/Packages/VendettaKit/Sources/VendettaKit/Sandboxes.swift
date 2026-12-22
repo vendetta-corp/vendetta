@@ -2,8 +2,8 @@ import Foundation
 
 /// How clients show the sandbox an agent runs in (docs/sandboxes.md).
 extension WireAgentSandbox {
-    /// A sandbox that is not running: its agents are shown dimmed, with the state.
-    public var dimmed: Bool { state != .running }
+    /// A sandbox that is not running, nor on its way up: its agents are shown dimmed, with the state.
+    public var dimmed: Bool { state != .running && state != .starting }
 
     /// The sandbox's state in a word, only when it is not running.
     public var stateLabel: String? {
@@ -13,13 +13,12 @@ extension WireAgentSandbox {
         case .unreachable: "unreachable"
         case .unavailable: "unavailable"
         case .updating: "updating"
+        case .starting: "starting"
         }
     }
 
-    /// What VoiceOver reads for the badge, such as "In the groceries sandbox, stopped".
-    public var accessibilityLabel: String {
-        "In the \(name) sandbox" + (stateLabel.map { ", \($0)" } ?? "")
-    }
+    /// Its name, and the host it is on where that is not its computer: "groceries on lab".
+    public var named: String { host.map { "\(name) on \($0)" } ?? name }
 }
 
 extension WireRefusal {

@@ -673,10 +673,21 @@ struct HostLabel: View {
             Text(host.host)
         } else {
             WorkerGlyph(icon: model.hostIcon(form), size: 13).accessibilityHidden(true)
-            Text(host.host).layoutPriority(1)
-            if let box = host.sandbox {
+            if let on = host.sandboxHost {
+                // Each name gives way in its middle: hosts alike differ at their ends.
+                Text(host.host).truncationMode(.middle)
                 Image(systemName: "shippingbox").font(.system(size: 12)).accessibilityHidden(true)
-                Text(box)
+                HStack(spacing: 0) {
+                    Text(host.sandbox ?? "").truncationMode(.middle)
+                    Text(verbatim: " on ").fixedSize()
+                    Text(on).truncationMode(.middle)
+                }
+            } else {
+                Text(host.host).layoutPriority(1)
+                if let box = host.sandbox {
+                    Image(systemName: "shippingbox").font(.system(size: 12)).accessibilityHidden(true)
+                    Text(box)
+                }
             }
         }
     }

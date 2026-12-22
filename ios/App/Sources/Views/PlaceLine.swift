@@ -30,15 +30,21 @@ struct PlaceLine: View {
     var without: Set<PlacePart.Kind> = []
     var font: Font = Quiet.Fonts.meta
     var logo: CGFloat = 13
+    /// Whether a sandbox on another computer says its state; not in a chat's title, whose strip says it.
+    var states = true
 
     var body: some View {
         let shown = parts.filter { !without.contains($0.kind) }
         HStack(spacing: 5) {
             if let provider, !provider.isEmpty { ProviderIcon(provider: provider, size: logo) }
-            Self.text(shown)
-                .font(font)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            if let pair = shown.firstIndex(where: { $0.on != nil }) {
+                PlacePair(parts: Array(shown[...pair]), rest: Array(shown[(pair + 1)...]), states: states).font(font)
+            } else {
+                Self.text(shown)
+                    .font(font)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("place-line")
@@ -54,5 +60,56 @@ struct PlaceLine: View {
             line = line + Text(verbatim: part.text).foregroundStyle(ink)
         }
         return line
+    }
+}
+
+/// A computer and a sandbox on another one: "desk · ⬚ groceries starting on lab". The three names give way
+/// alike: the sandbox's at its end, the computers' in their middle, as those alike differ at their ends. None
+/// goes, and the project and branch after them show only where there is room.
+private struct PlacePair: View {
+    var parts: [PlacePart]
+    var rest: [PlacePart]
+    var states: Bool
+
+    var body: some View {
+        if rest.isEmpty {
+            names
+        } else {
+            let after = Text(verbatim: " · ").foregroundStyle(Quiet.faint) + PlaceLine.text(rest)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) { names.fixedSize(); after.lineLimit(1).fixedSize() }
+                HStack(spacing: 0) {
+                    names.fixedSize()
+                    after.lineLimit(1).truncationMode(.tail).frame(minWidth: 56, idealWidth: 56, maxWidth: .infinity, alignment: .leading)
+                }
+                names
+            }
+        }
+    }
+
+    private var names: some View {
+        HStack(spacing: 0) {
+            ForEach(parts, id: \.kind) { part in
+                let ink = part.down ? Quiet.alarmInk : Quiet.ink2
+                if part.kind != parts.first?.kind { word(" · ", Quiet.faint) }
+                if part.kind == .sandbox {
+                    Image(systemName: "shippingbox").foregroundStyle(ink).padding(.trailing, 3).accessibilityHidden(true)
+                }
+                name(part.name, ink, cut: part.kind == .sandbox ? .tail : .middle)
+                if states, let state = part.word { word(" " + state, ink) }
+                if let on = part.on {
+                    word(" on ", Quiet.ink2)
+                    name(on, Quiet.ink2)
+                }
+            }
+        }
+    }
+
+    private func name(_ text: String, _ ink: Color, cut: Text.TruncationMode = .middle) -> some View {
+        Text(verbatim: text).foregroundStyle(ink).lineLimit(1).truncationMode(cut)
+    }
+
+    private func word(_ text: String, _ ink: Color) -> some View {
+        Text(verbatim: text).foregroundStyle(ink).lineLimit(1).fixedSize()
     }
 }

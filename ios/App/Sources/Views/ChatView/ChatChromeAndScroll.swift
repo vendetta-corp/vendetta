@@ -135,7 +135,7 @@ private struct ChatTitleWords: View {
             if feed.place.contains(where: { $0.kind != .manager }) {
                 PlaceLine(
                     parts: feed.place, provider: feed.topic?.provider ?? topic.flatMap { model.historyProvider(for: $0) },
-                    without: [.manager], font: .system(size: place), logo: 12)
+                    without: [.manager], font: .system(size: place), logo: 12, states: false)
             }
         }
     }

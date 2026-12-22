@@ -234,7 +234,7 @@ public struct NewAgentForm: Equatable, Sendable {
         if let lost = shown.lost, let view = shown.place {
             offered?.places.append(
                 WireProjectPlace(
-                    place: view.place, kind: view.sandbox ? .sandbox : .host, on: seen?.on, os: seen?.os ?? "", tags: seen?.tags ?? [],
+                    place: view.place, kind: view.sandbox ? .sandbox : .host, on: seen?.on, host: seen?.host, beside_hosts: seen?.beside_hosts, os: seen?.os ?? "", tags: seen?.tags ?? [],
                     checkout: seen?.checkout, clonable: false, refused: WireProjectRefusal(rawValue: lost), reason: nil))
         }
         if rowsFor != [provider, shown.provider] {

@@ -2139,17 +2139,12 @@ RustBuffer uniffi_vendetta_kit_fn_func_place_declared(RustBuffer rows, RustBuffe
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_FULL
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_FULL
-RustBuffer uniffi_vendetta_kit_fn_func_place_full(RustBuffer worker, RustBuffer sandbox, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_place_full(RustBuffer worker, RustBuffer sandbox, RustBuffer on, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_LINE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_LINE
 RustBuffer uniffi_vendetta_kit_fn_func_place_line(RustBuffer json, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_SHORT
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_SHORT
-RustBuffer uniffi_vendetta_kit_fn_func_place_short(RustBuffer worker, RustBuffer sandbox, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACEMENT_OF_CHAT
@@ -2265,7 +2260,7 @@ RustBuffer uniffi_vendetta_kit_fn_func_row_words(RustBuffer json, RustCallStatus
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SANDBOX_DOWN_NOTE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SANDBOX_DOWN_NOTE
-RustBuffer uniffi_vendetta_kit_fn_func_sandbox_down_note(RustBuffer name, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_sandbox_down_note(RustBuffer name, RustBuffer reason, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SAVE_AS_APP_DRAFT
@@ -4039,12 +4034,6 @@ uint16_t uniffi_vendetta_kit_checksum_func_place_full(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACE_LINE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACE_LINE
 uint16_t uniffi_vendetta_kit_checksum_func_place_line(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACE_SHORT
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACE_SHORT
-uint16_t uniffi_vendetta_kit_checksum_func_place_short(void
     
 );
 #endif

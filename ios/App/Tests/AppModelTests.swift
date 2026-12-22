@@ -164,7 +164,7 @@ final class AppModelTests: XCTestCase {
             Set(tree.sections.map(\.title)),
             ["Chats", "vendetta", "shop", "peak-coach", "groceries", "legacy", "notes", "blog", "xdealer"])
         // An agent in a sandbox names it; local agents have none.
-        XCTAssertEqual(model.state.topics["t-grocery"]?.sandbox, WireAgentSandbox(name: "groceries", state: .running))
+        XCTAssertEqual(model.state.topics["t-grocery"]?.sandbox, WireAgentSandbox(name: "groceries", state: .running, host: nil, reason: nil))
         XCTAssertNil(model.state.topics["t-running"]?.sandbox)
         // A running chat carries the tool calls in flight, newest current.
         let running = model.state.topics["t-running"]?.currentTool
@@ -3679,8 +3679,8 @@ extension AppModelTests {
         XCTAssertTrue(sections.contains { model.workerNames($0.topics) == ["desk", "vm"] }, "a project on both names both")
         let running = try XCTUnwrap(model.state.topics["t-running"])
         let thinking = try XCTUnwrap(model.state.topics["t-thinking"])
-        XCTAssertEqual(model.place(of: running)?.short, "vm")
-        XCTAssertEqual(model.place(of: thinking)?.short, "desk")
+        XCTAssertEqual(model.place(of: running)?.full, "vm")
+        XCTAssertEqual(model.place(of: thinking)?.full, "desk")
         XCTAssertNil(model.unreachableWorker(running))
         let menu = { (topic: Topic) in
             ChatAction.menu(for: topic, interrupt: false, unreachable: model.unreachableWorker(topic) != nil).joined()
@@ -3693,7 +3693,7 @@ extension AppModelTests {
         let away = try XCTUnwrap(model.state.topics["t-running"])
         XCTAssertEqual(model.unreachableWorker(away)?.name, "vm")
         XCTAssertTrue(workerUnreachableNote(name: "vm", direct: true).hasPrefix("vm can't be reached while the coordinator is down."))
-        XCTAssertEqual(model.place(of: try XCTUnwrap(model.state.topics["t-thinking"]))?.short, "desk")
+        XCTAssertEqual(model.place(of: try XCTUnwrap(model.state.topics["t-thinking"]))?.full, "desk")
         XCTAssertFalse(menu(away).contains(.terminal))
         XCTAssertFalse(menu(away).contains(.stop))
         XCTAssertFalse(menu(away).contains(.restart))
@@ -3848,7 +3848,7 @@ extension AppModelTests {
         XCTAssertTrue(model.state.tree().sections.flatMap { model.workerMarks($0.topics) }.allSatisfy { $0.icon == nil })
         let running = try XCTUnwrap(model.state.topics["t-running"])
         XCTAssertNil(model.place(of: running)?.icon)
-        XCTAssertEqual(model.place(of: running)?.short, "vm")
+        XCTAssertEqual(model.place(of: running)?.full, "vm")
     }
 
     /// Direct to desk, which names vm's chats' worker by its id: the marks say vm, never the id.
@@ -3861,7 +3861,7 @@ extension AppModelTests {
         XCTAssertTrue(direct)
         let running = try XCTUnwrap(model.state.topics["t-running"])
         XCTAssertEqual(model.unreachableWorker(running)?.name, "vm")
-        XCTAssertEqual(model.place(of: running)?.short, "vm")
+        XCTAssertEqual(model.place(of: running)?.full, "vm")
         XCTAssertFalse(model.state.tree().sections.flatMap { model.workerNames($0.topics) }.contains("8899aabbccddeeff"))
     }
 

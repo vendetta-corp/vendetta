@@ -1276,16 +1276,26 @@ public enum WireSandboxState: String, Codable, Equatable, Sendable {
 	case unavailable
 	/// Its container is being made again on a new image, its volumes kept.
 	case updating
+	/// It is on its way without anyone's help: its image is being pulled, its
+	/// disk attached, or it waits for memory. It takes no input until it runs.
+	case starting
 }
 
 /// The project sandbox an agent runs in; absent for the host's own.
 public struct WireAgentSandbox: Codable, Equatable, Sendable {
 	public let name: String
 	public let state: WireSandboxState
+	/// The computer or cluster its container is on, by its `[hosts]` name;
+	/// none on the computer whose Vendetta runs it.
+	public let host: String?
+	/// Why it is not running, a sentence for people; none while it runs.
+	public let reason: String?
 
-	public init(name: String, state: WireSandboxState) {
+	public init(name: String, state: WireSandboxState, host: String?, reason: String?) {
 		self.name = name
 		self.state = state
+		self.host = host
+		self.reason = reason
 	}
 }
 
@@ -1758,6 +1768,9 @@ public struct WireTopicCheckout: Codable, Equatable, Sendable {
 
 /// Where a new agent's start is.
 public enum WireStartPhase: String, Codable, Equatable, Sendable {
+	/// Its sandbox is being made, or is on its way up; `reason` says what it
+	/// waits for.
+	case sandbox
 	/// The worker is starting its process.
 	case launching
 	/// Its process runs and does not take input yet.
@@ -2757,6 +2770,12 @@ public struct WireProjectPlace: Codable, Equatable, Sendable {
 	public let kind: WirePlaceKind?
 	/// A sandbox's host by its worker's name; none for this host.
 	public let on: String?
+	/// The computer or cluster of that worker's `[hosts]` its container is on,
+	/// or would be made on; none on the worker's own.
+	public let host: String?
+	/// The project's own sandbox, not made yet, could be made on a host instead,
+	/// each a place of its own in this list: so it says which computer it is on.
+	public let beside_hosts: Bool?
 	/// `linux` or `macos`; empty when the place did not say.
 	public let os: String
 	public let tags: [String]
@@ -2768,10 +2787,12 @@ public struct WireProjectPlace: Codable, Equatable, Sendable {
 	/// Why it cannot start there, for people.
 	public let reason: String?
 
-	public init(place: String, kind: WirePlaceKind?, on: String?, os: String, tags: [String], checkout: String?, clonable: Bool, refused: WireProjectRefusal?, reason: String?) {
+	public init(place: String, kind: WirePlaceKind?, on: String?, host: String?, beside_hosts: Bool?, os: String, tags: [String], checkout: String?, clonable: Bool, refused: WireProjectRefusal?, reason: String?) {
 		self.place = place
 		self.kind = kind
 		self.on = on
+		self.host = host
+		self.beside_hosts = beside_hosts
 		self.os = os
 		self.tags = tags
 		self.checkout = checkout
@@ -3237,6 +3258,8 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case busy = "sandbox_busy"
 	/// The sandbox is being made again on a new image: try once it runs.
 	case updating = "sandbox_updating"
+	/// The sandbox is on its way up; the sentence says what it waits for.
+	case sandboxStarting = "sandbox_starting"
 	/// The project is not shared with this person.
 	case shareNone = "share_none"
 	/// Only the sharer does this: stop, delete, and the sandbox's own.

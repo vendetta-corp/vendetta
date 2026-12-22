@@ -681,7 +681,8 @@ struct ProjectSettingsSheet: View {
                 }
                 if !project.places.isEmpty {
                     Section {
-                        ForEach(project.places, id: \.place) { option in
+                        // A sandbox made on a host becomes a project of its own: never where this one starts.
+                        ForEach(project.places.filter { $0.host == nil || $0.checkout != nil }, id: \.place) { option in
                             PlaceRow(
                                 view: project.view(option), isDefault: option.place == project.defaultPlace,
                                 chosen: option.place == place

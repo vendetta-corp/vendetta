@@ -33,6 +33,8 @@ extension MockSocket {
     nonisolated(unsafe) static var startStates: [String: String] = [:]
     /// Each new chat's first message as the server keeps it.
     nonisolated(unsafe) static var firstMessages: [String: JSON] = [:]
+    /// The sandbox a new chat waits for, or runs in, on a host.
+    nonisolated(unsafe) static var startSandboxes: [String: JSON] = [:]
     /// Each new chat's run of its start: a retry or delete ends the steps of the run before.
     nonisolated(unsafe) static var startRuns: [String: Int] = [:]
     /// Tests pick the scenario and its pace without launch arguments.
@@ -55,6 +57,7 @@ extension MockSocket {
         if manager { return [StartStep(after: 3, phase: "ready")] }
         switch name {
         case "starting": return []
+        case "sandbox_failed": return [StartStep(after: 1, phase: "failed", reason: "Its sandbox was not made: \(MockHosts.lab) does not answer.", retry: true)]
         case "needs_you":
             return [StartStep(after: 2, phase: "waiting"), StartStep(after: 4, phase: "needs_you", reason: trustReason)]
         case "failed":
@@ -75,6 +78,7 @@ extension MockSocket {
     static func startFields(_ id: String, into topic: inout [String: JSON]) {
         if let state = startStates[id] { topic["state"] = .string(state) }
         if let start = starts[id] { topic["start"] = start }
+        if let sandbox = startSandboxes[id] { topic["sandbox"] = sandbox }
     }
 
     /// The chat's first message, shown at once as the owner's with `receipt: waiting`:
@@ -108,6 +112,14 @@ extension MockSocket {
     func beginStart(_ id: String, manager: Bool, args: JSON) {
         Self.starts[id] = ["phase": "launching", "since_ms": .number(Self.nowMs()), "manager": .bool(manager)]
         Self.startStates[id] = "starting"
+        // One on a host waits for its sandbox first.
+        let made = (args["place"].string ?? "").split(separator: "@").map(String.init)
+        if made.count == 2, let name = made[0].split(separator: "/").last.map({ JSON.string(String($0)) }) {
+            let host = made[1]
+            let reason = JSON.string("\(host) is pulling its image, 2.1 of 3.4 GB")
+            Self.starts[id] = ["phase": "sandbox", "since_ms": .number(Self.nowMs()), "reason": reason]
+            Self.startSandboxes[id] = ["name": name, "state": "starting", "host": .string(host), "reason": reason]
+        }
         if !manager, let first = firstMessage(id, args: args) { Self.firstMessages[id] = first }
     }
 
@@ -131,6 +143,8 @@ extension MockSocket {
         if step.retry { start["retry"] = true }
         Self.starts[id] = .object(start)
         Self.startStates[id] = step.phase == "failed" ? "exited" : "starting"
+        // One that was not made is no place of the chat's.
+        if step.phase == "failed" { Self.startSandboxes[id] = nil }
         if let topic = topicJSON(id) { event(["type": "topic", "topic": topic]) }
     }
 
@@ -223,6 +237,8 @@ extension MockSocket {
         var place: String
         var kind: String?
         var on: String?
+        var host: String?
+        var besideHosts = false
         var os = "linux"
         var tags: [String] = []
         var checkout: String?
@@ -236,6 +252,8 @@ extension MockSocket {
             ]
             if let kind { object["kind"] = .string(kind) }
             if let on { object["on"] = .string(on) }
+            if let host { object["host"] = .string(host) }
+            if besideHosts { object["beside_hosts"] = true }
             if let checkout { object["checkout"] = .string(checkout) }
             if let refused { object["refused"] = .string(refused) }
             if let reason { object["reason"] = .string(reason) }
