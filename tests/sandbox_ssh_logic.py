@@ -30,7 +30,7 @@ from fixtures import build, reaper  # noqa: E402
 import git_proxy  # noqa: E402
 import owned_worker  # noqa: E402
 from sandboxes import GIT_TOKEN, RELAY, Owner, git_fixture, proxy_fixture, run, sandbox_agents, wait  # noqa: E402
-from fixtures.boxes import FAKE, Boxes  # noqa: E402
+from fixtures.boxes import FAKE, Boxes, remove_scratch  # noqa: E402
 from sandboxes_ssh import Remote, ssh_tree  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
@@ -427,7 +427,7 @@ listen = "{relay_socket}"
             if options.keep:
                 print(f'Kept {folder}')
             else:
-                shutil.rmtree(folder, ignore_errors=True)
+                remove_scratch(folder)
 
 
 

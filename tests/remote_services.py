@@ -26,7 +26,7 @@ import tempfile
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fixtures.boxes import Boxes, host_binary, runtime_choice  # noqa: E402
+from fixtures.boxes import Boxes, host_binary, remove_scratch, runtime_choice  # noqa: E402
 import owned_worker  # noqa: E402
 from sandboxes import BINARY, RELAY, Owner, proxy_fixture, run, wait  # noqa: E402
 
@@ -232,7 +232,7 @@ listen = "{relay_socket}"
         run(['tmux', '-S', str(tmux_socket), 'kill-server'], check=False)
         shutil.rmtree(runtime_dir, ignore_errors=True)
         if not options.keep:
-            shutil.rmtree(scratch, ignore_errors=True)
+            remove_scratch(scratch)
         left = boxes.containers()
         assert container not in left, f'{container} was left behind'
     print('remote_services: ok')

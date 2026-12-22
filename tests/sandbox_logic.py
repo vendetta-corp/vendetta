@@ -39,7 +39,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fixtures import build  # noqa: E402
-from fixtures.boxes import FAKE, Boxes  # noqa: E402
+from fixtures.boxes import FAKE, Boxes, remove_scratch  # noqa: E402
 import codex_late_bridge  # noqa: E402
 import git_proxy  # noqa: E402
 import github  # noqa: E402
@@ -1188,7 +1188,7 @@ listen = "{relay_socket}"
         run(['tmux', '-S', str(tmux_socket), 'kill-server'], check=False)
         shutil.rmtree(runtime_dir, ignore_errors=True)
         if not options.keep:
-            shutil.rmtree(scratch, ignore_errors=True)
+            remove_scratch(scratch)
         # Only a run that passed must have removed its own; a failed one's are removed above.
         if sys.exc_info()[0] is None:
             assert container not in left_containers, f'{container} was left behind'

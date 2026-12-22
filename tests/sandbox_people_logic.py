@@ -27,7 +27,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fixtures import build  # noqa: E402
-from fixtures.boxes import FAKE, Boxes  # noqa: E402
+from fixtures.boxes import FAKE, Boxes, remove_scratch  # noqa: E402
 import owned_worker  # noqa: E402
 import people as people_fixture  # noqa: E402
 from sandboxes import RELAY, ROOT, Owner, proxy_fixture, run, wait  # noqa: E402
@@ -340,7 +340,7 @@ listen = "{relay_socket}"
         boxes.remove('vendetta.')
         shutil.rmtree(runtime_dir, ignore_errors=True)
         if not options.keep:
-            shutil.rmtree(scratch, ignore_errors=True)
+            remove_scratch(scratch)
 
 
 if __name__ == '__main__':

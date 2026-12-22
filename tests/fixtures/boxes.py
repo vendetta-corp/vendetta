@@ -4,7 +4,9 @@
 `Boxes(runtime, scratch, env)` points the fake at its own folder in `scratch`
 through `env`, which the worker and CLI then run with."""
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 
 from fixtures import build
@@ -121,6 +123,13 @@ def host_binary(runtime, real):
     """The `vendetta` a test runs: this build's on the fake, which runs on this host;
     the image's (tests/fixtures/sandbox_build.py) on a real runtime."""
     return build.BIN / 'vendetta' if runtime == 'fake' else real
+
+
+def remove_scratch(folder):
+    """Removes a test's own scratch `folder`: a worker's tool store in it is read-only."""
+    for path, _, _ in os.walk(folder):
+        os.chmod(path, 0o700)
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def runtime_choice(parser):
