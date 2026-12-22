@@ -313,7 +313,8 @@ fn sandbox_agents_carry_their_sandbox() {
         entries[0].sandbox,
         Some(wire::AgentSandbox {
             name: "groceries".into(),
-            state: wire::SandboxState::Stopped
+            state: wire::SandboxState::Stopped,
+            ..Default::default()
         })
     );
     assert_eq!(entries[1].sandbox, None);

@@ -399,11 +399,23 @@ pub fn worker_unreachable_note(name: &str, direct: bool) -> String {
     }
 }
 
-/// The same while its sandbox `name` is down: why it is, the chat's strip says.
+/// The same while its sandbox `name` is not running, which the chat's strip
+/// says: the worker's `reason` in a sentence, then what that means here.
 #[cfg_attr(feature = "ffi", uniffi::export(name = "sandbox_down_note"))]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = sandboxDownNote))]
-pub fn sandbox_down_note(name: &str) -> String {
-    format!("This chat is read-only until {name} runs again.")
+pub fn sandbox_down_note(name: &str, reason: Option<String>) -> String {
+    let why = reason.map(|reason| sentence(&reason)).unwrap_or_default();
+    format!("{why} This chat is read-only until {name} runs again.")
+        .trim_start()
+        .to_owned()
+}
+
+/// The worker's `text` with a stop last. It begins as the worker wrote it: often
+/// with a host's name.
+pub fn sentence(text: &str) -> String {
+    let text = text.trim();
+    let stopped = text.is_empty() || text.ends_with(['.', '!', '?', '\u{2026}']);
+    format!("{text}{}", if stopped { "" } else { "." })
 }
 
 #[cfg(test)]
@@ -421,8 +433,12 @@ mod tests {
             "box isn't linked to the coordinator. What shows is the last it sent; send again once it's back."
         );
         assert_eq!(
-            sandbox_down_note("groceries"),
+            sandbox_down_note("groceries", None),
             "This chat is read-only until groceries runs again."
+        );
+        assert_eq!(
+            sandbox_down_note("groceries", Some("lab ran out of memory".into())),
+            "lab ran out of memory. This chat is read-only until groceries runs again."
         );
     }
 

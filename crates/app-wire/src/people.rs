@@ -421,6 +421,7 @@ impl From<Option<SandboxState>> for SandboxProjectState {
             Some(SandboxState::Unreachable) => Self::Unreachable,
             Some(SandboxState::Unavailable) => Self::Unavailable,
             Some(SandboxState::Updating) => Self::Updating,
+            Some(SandboxState::Starting) => Self::Starting,
         }
     }
 }

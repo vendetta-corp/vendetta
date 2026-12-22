@@ -46,7 +46,9 @@ pub struct KitHostWords {
     pub host: String,
     /// "shop", "new sandbox", or "sandbox" where its name is not known.
     pub sandbox: Option<String>,
-    /// Both, as a screen reader says them: "vm, sandbox shop".
+    /// The host the sandbox is on, where that is not the computer above.
+    pub sandbox_host: Option<String>,
+    /// All of it, as a screen reader says it: "vm, sandbox shop on lab".
     pub said: String,
 }
 
@@ -266,6 +268,7 @@ fn host_words(
             said: host.clone(),
             host,
             sandbox: None,
+            sandbox_host: None,
         };
     }
     let host = place
@@ -275,15 +278,18 @@ fn host_words(
     let inside = place
         .and_then(|place| place.sandbox_name.clone())
         .or_else(|| sandbox.then(|| "sandbox".to_owned()));
+    let sandbox_host = place.and_then(|place| place.sandbox_host.clone());
     let said = match &inside {
         Some(name) if name.ends_with("sandbox") => format!("{host}, {name}"),
         Some(name) => format!("{host}, sandbox {name}"),
         None => host.to_owned(),
     };
+    let at = sandbox_host.as_deref().map(|on| format!(" on {on}"));
     KitHostWords {
         host: host.to_owned(),
         sandbox: inside,
-        said,
+        said: said + at.as_deref().unwrap_or_default(),
+        sandbox_host,
     }
 }
 
@@ -511,6 +517,10 @@ fn row(project: &LaunchProject, ask: &NewAgentAsk, known: &Known) -> KitProjectR
             Some("sandbox") => format!("{} · sandbox", words.host),
             Some(name) => format!("{} · sandbox {name}", words.host),
             None => words.host,
+        };
+        let host = match &words.sandbox_host {
+            Some(on) => format!("{host} on {on}"),
+            None => host,
         };
         // Its folder is another host's while the one it starts on has none.
         let status = if project.chats {

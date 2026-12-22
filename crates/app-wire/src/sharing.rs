@@ -214,4 +214,7 @@ pub enum SandboxState {
     Unavailable,
     /// Its container is being made again on a new image, its volumes kept.
     Updating,
+    /// It is on its way without anyone's help: its image is being pulled, its
+    /// disk attached, or it waits for memory. It takes no input until it runs.
+    Starting,
 }

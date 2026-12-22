@@ -844,6 +844,7 @@ fn status_line(start: Option<&StartRecord>) -> String {
         return "The agent is up; its own status follows.".to_owned();
     };
     let phase = match start.phase {
+        StartPhase::Sandbox => "Starting the sandbox.",
         StartPhase::Launching => "Starting the agent.",
         StartPhase::Waiting => "Waiting for the agent to take input.",
         StartPhase::NeedsYou => "Waiting for you in its terminal.",

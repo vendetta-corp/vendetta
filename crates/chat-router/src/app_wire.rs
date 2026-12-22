@@ -149,7 +149,10 @@ pub(crate) fn sandbox_from_info(sandbox: &vendetta_protocol::Sandbox) -> Option<
             vendetta_protocol::SandboxState::Unreachable => SandboxState::Unreachable,
             vendetta_protocol::SandboxState::Unavailable => SandboxState::Unavailable,
             vendetta_protocol::SandboxState::Updating => SandboxState::Updating,
+            vendetta_protocol::SandboxState::Starting => SandboxState::Starting,
         },
+        host: None,
+        reason: None,
     })
 }
 
@@ -161,6 +164,8 @@ pub fn sandbox_from_entry(entry: &serde_json::Value) -> Option<AgentSandbox> {
         name: name.to_owned(),
         state: serde_json::from_value(sandbox["state"].clone())
             .unwrap_or(SandboxState::Unreachable),
+        host: sandbox["host"].as_str().map(str::to_owned),
+        reason: sandbox["reason"].as_str().map(str::to_owned),
     })
 }
 

@@ -290,6 +290,7 @@ fn a_sandbox_agents_chat_shows_its_sandbox_and_devices_hear_its_state_change() {
             sandbox: sandbox.map(|state| wire::AgentSandbox {
                 name: "groceries".into(),
                 state,
+                ..Default::default()
             }),
             ..Default::default()
         }]
@@ -338,6 +339,7 @@ fn a_shared_project_is_its_own_group_with_its_sharer_and_its_chats_say_who_share
     let sandbox = wire::AgentSandbox {
         name: "groceries".into(),
         state: wire::SandboxState::Running,
+        ..Default::default()
     };
     let given = wire::ShareTo {
         id: "s-1".into(),

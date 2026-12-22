@@ -10,7 +10,7 @@ pub const SLOW_AFTER_MS: i64 = 20_000;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct KitStartView {
-    /// `launching`, `waiting`, `needs_you`, or `failed`.
+    /// `sandbox`, `launching`, `waiting`, `needs_you`, or `failed`.
     pub phase: String,
     /// The line beside the spinner or warning.
     pub title: String,
@@ -59,6 +59,18 @@ pub fn start_view(start: &Start, now_ms: i64) -> KitStartView {
     let who = if start.manager { "manager" } else { "agent" };
     let slow = now_ms - start.since_ms >= SLOW_AFTER_MS;
     let (phase, title, detail, tone, spinner) = match start.phase {
+        // Its header says which sandbox, and on what.
+        StartPhase::Sandbox => (
+            "sandbox",
+            "Starting the sandbox…".to_owned(),
+            start
+                .reason
+                .as_deref()
+                .map(crate::connect::sentence)
+                .or_else(|| slow.then(|| "This is taking longer than usual.".to_owned())),
+            "quiet",
+            true,
+        ),
         StartPhase::Launching => (
             "launching",
             format!("Starting the {who}…"),

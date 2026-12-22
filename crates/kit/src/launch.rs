@@ -36,6 +36,18 @@ fn is_new_sandbox(place: &ProjectPlace) -> bool {
     is_sandbox(place) && place.checkout.is_none()
 }
 
+/// The host a sandbox is on, which its worker reaches, and the sandbox's own name.
+fn sandbox_on(place: &ProjectPlace) -> (&str, Option<&str>) {
+    let own = place.place.rsplit('/').next().unwrap_or(&place.place);
+    match place.host.as_deref() {
+        Some(host) => (
+            own.strip_suffix(&format!("@{host}")).unwrap_or(own),
+            Some(host),
+        ),
+        None => (own, None),
+    }
+}
+
 /// The worker a place is on; none for the one Vendetta runs on.
 fn host_name(place: &ProjectPlace) -> Option<&str> {
     if is_sandbox(place) {
@@ -115,6 +127,8 @@ pub struct PlaceView {
     pub host: Option<String>,
     /// The sandbox beside its computer: "vendetta", "new sandbox".
     pub sandbox_name: Option<String>,
+    /// The host the sandbox is on, or would be made on, where that is not its computer.
+    pub sandbox_host: Option<String>,
     /// Where a sandbox is, then its system and tags: "Sandbox on mac · Linux".
     pub detail: String,
     /// What starting there brings about first, or why it cannot, under the
@@ -133,19 +147,20 @@ pub struct PlaceView {
 pub fn place_view(place: &ProjectPlace, project: &str, chats: bool) -> PlaceView {
     let sandbox = is_sandbox(place);
     let new_sandbox = is_new_sandbox(place);
+    let (own, on) = sandbox_on(place);
+    let host = host_name(place).map(str::to_owned);
+    // Beside the hosts it could be made on, a new sandbox says which computer it is on.
+    let chosen = on.is_some() || place.beside_hosts == Some(true);
     let name = if !sandbox {
         place_title(&place.place)
+    } else if new_sandbox && chosen {
+        let at = on.or(host.as_deref()).unwrap_or("this computer");
+        format!("New sandbox on {at}")
     } else if new_sandbox {
         format!("New sandbox for {project}")
     } else {
-        place
-            .place
-            .rsplit('/')
-            .next()
-            .unwrap_or(&place.place)
-            .into()
+        own.into()
     };
-    let host = host_name(place).map(str::to_owned);
     let sandbox_name = sandbox.then(|| {
         if new_sandbox {
             "new sandbox".to_owned()
@@ -160,15 +175,19 @@ pub fn place_view(place: &ProjectPlace, project: &str, chats: bool) -> PlaceView
         other => Some(other.to_owned()),
     };
     let at = sandbox.then(|| {
-        let on = host.as_deref().unwrap_or("this computer");
-        if new_sandbox {
-            format!("On {on}")
-        } else {
-            format!("Sandbox on {on}")
+        let computer = host.as_deref().unwrap_or("this computer");
+        match on {
+            _ if new_sandbox && chosen => None,
+            _ if new_sandbox => Some(format!("On {computer}")),
+            Some(on) => Some(match &host {
+                Some(host) => format!("{host} · Sandbox on {on}"),
+                None => format!("Sandbox on {on}"),
+            }),
+            None => Some(format!("Sandbox on {computer}")),
         }
     });
     let tags = (!place.tags.is_empty()).then(|| place.tags.join(", "));
-    let detail = [at, os, tags]
+    let detail = [at.flatten(), os, tags]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -178,7 +197,7 @@ pub fn place_view(place: &ProjectPlace, project: &str, chats: bool) -> PlaceView
     let note = if place.refused == Some(ProjectRefusal::WorkerUnreachable) {
         format!(
             "{} is unreachable",
-            host.as_deref()
+            on.or(host.as_deref())
                 .unwrap_or(if sandbox { &name } else { THIS_COMPUTER })
         )
     } else if place.refused == Some(ProjectRefusal::PlaceUnknown) {
@@ -192,6 +211,8 @@ pub fn place_view(place: &ProjectPlace, project: &str, chats: bool) -> PlaceView
         format!("Can't start here: {status}")
     } else if chats || place.checkout.is_some() {
         String::new()
+    } else if let (true, Some(on)) = (new_sandbox, on) {
+        format!("Makes a sandbox for {project} on {on} first")
     } else if new_sandbox {
         format!("Makes a sandbox for {project} first")
     } else {
@@ -206,8 +227,12 @@ pub fn place_view(place: &ProjectPlace, project: &str, chats: bool) -> PlaceView
     };
     PlaceView {
         place: place.place.clone(),
-        title: place_title(&place.place),
+        title: match on {
+            Some(on) => format!("{own} on {on}"),
+            None => place_title(&place.place),
+        },
         name,
+        sandbox_host: on.map(str::to_owned),
         host,
         sandbox_name,
         detail,
@@ -293,6 +318,8 @@ impl LaunchProject {
                     clonable: false,
                     refused: None,
                     reason: None,
+                    host: None,
+                    beside_hosts: None,
                 }
             });
         place.refused = Some(if is_sandbox(&place) && self.reaches(place.on.as_deref()) {

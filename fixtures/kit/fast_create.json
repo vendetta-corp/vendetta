@@ -745,6 +745,318 @@
      "topic": "t7"
     }
    }
+  },
+  {
+   "description": "Its sandbox is made first, and says what it waits for; then as any start.",
+   "expect": {
+    "first": {
+     "delivery": "accepted",
+     "receipt": "read"
+    },
+    "start": null,
+    "state": "running"
+   },
+   "frames": [
+    {
+     "device": "d1",
+     "epoch": "a",
+     "features": {
+      "admin": false,
+      "narration": false,
+      "narration_rewrite": false,
+      "personal_hub": false,
+      "transcription": false,
+      "voice_max_seconds": 0
+     },
+     "groups": [
+      {
+       "id": "g1",
+       "name": "vendetta"
+      }
+     ],
+     "messages": [],
+     "queues": [],
+     "root_read": "0",
+     "seq": 10,
+     "topics": [],
+     "type": "snapshot"
+    },
+    {
+     "seq": 11,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "sandbox",
+       "reason": "garage is pulling its image, 2.1 of 3.4 GB",
+       "since_ms": 1700000000000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "message": {
+      "format": "plain",
+      "from": "owner",
+      "id": "701",
+      "kind": "text",
+      "receipt": "waiting",
+      "same": [
+       "9c1d2e3f4a5b6c7d"
+      ],
+      "text": "Fix the failing test",
+      "topic": "t7",
+      "ts": 1700000000005
+     },
+     "seq": 12,
+     "type": "message"
+    },
+    {
+     "seq": 13,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000060000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 14,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "waiting",
+       "since_ms": 1700000002000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 15,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "waiting",
+       "since_ms": 1700000015000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "id": "701",
+     "outcome": "accepted",
+     "seq": 16,
+     "topic": "t7",
+     "type": "outcome"
+    },
+    {
+     "message": {
+      "format": "plain",
+      "from": "owner",
+      "id": "701",
+      "kind": "text",
+      "receipt": "read",
+      "same": [
+       "9c1d2e3f4a5b6c7d"
+      ],
+      "text": "Fix the failing test",
+      "topic": "t7",
+      "ts": 1700000000005
+     },
+     "seq": 17,
+     "type": "message"
+    },
+    {
+     "seq": 18,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "state": "running",
+      "title": "Fix the failing test"
+     },
+     "type": "topic"
+    }
+   ],
+   "name": "sandbox",
+   "now_ms": 1700000020000,
+   "reply": {
+    "action": "create",
+    "ok": true,
+    "request": "r1",
+    "type": "agents_result",
+    "value": {
+     "topic": "t7"
+    }
+   }
+  },
+  {
+   "description": "Its sandbox could not be made: failed with Retry; the first message stays waiting.",
+   "expect": {
+    "first": {
+     "receipt": "waiting"
+    },
+    "start": {
+     "phase": "failed",
+     "reason": "Its sandbox was not made: garage does not answer.",
+     "retry": true,
+     "since_ms": 1700000004000
+    },
+    "state": "exited"
+   },
+   "frames": [
+    {
+     "device": "d1",
+     "epoch": "a",
+     "features": {
+      "admin": false,
+      "narration": false,
+      "narration_rewrite": false,
+      "personal_hub": false,
+      "transcription": false,
+      "voice_max_seconds": 0
+     },
+     "groups": [
+      {
+       "id": "g1",
+       "name": "vendetta"
+      }
+     ],
+     "messages": [],
+     "queues": [],
+     "root_read": "0",
+     "seq": 10,
+     "topics": [],
+     "type": "snapshot"
+    },
+    {
+     "seq": 11,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "sandbox",
+       "reason": "garage is pulling its image, 2.1 of 3.4 GB",
+       "since_ms": 1700000000000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "message": {
+      "format": "plain",
+      "from": "owner",
+      "id": "701",
+      "kind": "text",
+      "receipt": "waiting",
+      "same": [
+       "9c1d2e3f4a5b6c7d"
+      ],
+      "text": "Fix the failing test",
+      "topic": "t7",
+      "ts": 1700000000005
+     },
+     "seq": 12,
+     "type": "message"
+    },
+    {
+     "seq": 13,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "failed",
+       "reason": "Its sandbox was not made: garage does not answer.",
+       "retry": true,
+       "since_ms": 1700000004000
+      },
+      "state": "exited",
+      "title": "Claude"
+     },
+     "type": "topic"
+    }
+   ],
+   "name": "sandbox_failed",
+   "now_ms": 1700000005000,
+   "reply": {
+    "action": "create",
+    "ok": true,
+    "request": "r1",
+    "type": "agents_result",
+    "value": {
+     "topic": "t7"
+    }
+   }
   }
  ],
  "views": [
@@ -863,6 +1175,23 @@
     "retry": false,
     "spinner": true,
     "title": "Starting the manager…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000003000,
+   "start": {
+    "phase": "sandbox",
+    "reason": "garage is pulling its image, 2.1 of 3.4 GB",
+    "since_ms": 1700000000000
+   },
+   "view": {
+    "detail": "garage is pulling its image, 2.1 of 3.4 GB.",
+    "phase": "sandbox",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Starting the sandbox…",
     "tone": "quiet"
    }
   }

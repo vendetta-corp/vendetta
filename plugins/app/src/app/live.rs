@@ -624,6 +624,7 @@ mod tests {
             let sandbox = wire::AgentSandbox {
                 name: "home".into(),
                 state,
+                ..Default::default()
             };
             let set = |held: &mut State| {
                 held.sandboxes.insert(topic.clone(), sandbox.clone());

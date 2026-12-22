@@ -37,6 +37,7 @@ fn a_sandbox_agents_chat_carries_its_sandbox() {
         Some(crate::app_wire::AgentSandbox {
             name: "groceries".into(),
             state: crate::app_wire::SandboxState::Running,
+            ..Default::default()
         })
     );
     // A listing whose sandbox this plugin cannot read is not a host agent:

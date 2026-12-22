@@ -54,8 +54,10 @@ pub struct RowFacts {
     pub state: Option<AgentState>,
     /// Its worker is out of reach.
     pub away: bool,
-    /// Its sandbox is not running.
+    /// Its sandbox is not running, and nor is it on its way up.
     pub sandbox_down: bool,
+    /// Its sandbox is on its way up.
+    pub sandbox_starting: bool,
     /// Shared with the owner, and the share is not linked.
     pub unlinked: bool,
     pub muted: bool,
@@ -106,6 +108,8 @@ pub fn look(facts: &RowFacts) -> RowLook {
     let gone = facts.sandbox_down || facts.unlinked;
     let state = if facts.away || gone && known != AgentState::Exited {
         AgentState::Unknown
+    } else if facts.sandbox_starting && known != AgentState::Exited {
+        AgentState::Starting
     } else {
         known
     };
@@ -491,7 +495,7 @@ pub struct StripFacts {
     pub state: Option<AgentState>,
     /// Its host's name, when it can't be reached.
     pub away: Option<String>,
-    /// Its sandbox's name and why it is down.
+    /// Its sandbox's name and the state it is in while it is not running.
     pub sandbox: Option<String>,
     pub sandbox_down: Option<String>,
     /// A card in the chat takes the answer it waits for (`Chat::asking` names its message):
@@ -555,7 +559,12 @@ pub fn strip(facts: &StripFacts) -> Option<Strip> {
     if let (Some(sandbox), Some(why)) = (&facts.sandbox, &facts.sandbox_down)
         && state != AgentState::Exited
     {
-        return say(AgentState::Unknown, format!("{sandbox} is {why}"), None);
+        let state = if why == crate::place::STARTING {
+            AgentState::Starting
+        } else {
+            AgentState::Unknown
+        };
+        return say(state, format!("{sandbox} is {why}"), None);
     }
     let step = || {
         facts

@@ -168,10 +168,17 @@ pub struct TopicWorker {
 
 /// The project sandbox an agent runs in; absent for the host's own.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentSandbox {
     pub name: String,
     pub state: SandboxState,
+    /// The computer or cluster its container is on, by its `[hosts]` name;
+    /// none on the computer whose Vendetta runs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// Why it is not running, a sentence for people; none while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// Why the worker refused a request about a project sandbox, before
@@ -194,6 +201,9 @@ pub enum Refusal {
     /// The sandbox is being made again on a new image: try once it runs.
     #[serde(rename = "sandbox_updating")]
     Updating,
+    /// The sandbox is on its way up; the sentence says what it waits for.
+    #[serde(rename = "sandbox_starting")]
+    SandboxStarting,
     /// The project is not shared with this person.
     #[serde(rename = "share_none")]
     ShareNone,
@@ -263,6 +273,7 @@ impl Refusal {
             "sandbox_unsupported" => Self::Unsupported,
             "sandbox_busy" => Self::Busy,
             "sandbox_updating" => Self::Updating,
+            "sandbox_starting" => Self::SandboxStarting,
             "share_none" => Self::ShareNone,
             "sharer_only" => Self::SharerOnly,
             "share_revoked" => Self::ShareRevoked,
@@ -304,6 +315,9 @@ impl Refusal {
             Self::Busy => "This sandbox is busy; nothing was sent. Try again shortly.",
             Self::Updating => {
                 "This sandbox is being updated; nothing was sent. Try again once it runs."
+            }
+            Self::SandboxStarting => {
+                "This sandbox is starting; nothing was sent. Try again once it runs."
             }
             Self::ShareNone => "This is not shared with you.",
             Self::SharerOnly => "Only the person who shares it can do this.",

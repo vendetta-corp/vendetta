@@ -567,6 +567,8 @@ fn project_place(place: vendetta_protocol::rpc::projects::PlaceChoice) -> wire::
             vendetta_protocol::rpc::projects::PlaceKind::Sandbox => wire::PlaceKind::Sandbox,
         }),
         on: Some(place.on).filter(|on| !on.is_empty()),
+        host: place.host,
+        beside_hosts: (!place.hosts.is_empty()).then_some(true),
         place: place.place,
         os: place.os,
         tags: place.tags,

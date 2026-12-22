@@ -50,6 +50,14 @@ pub struct ProjectPlace {
     /// A sandbox's host by its worker's name; none for this host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<String>,
+    /// The computer or cluster of that worker's `[hosts]` its container is on,
+    /// or would be made on; none on the worker's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// The project's own sandbox, not made yet, could be made on a host instead,
+    /// each a place of its own in this list: so it says which computer it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beside_hosts: Option<bool>,
     /// `linux` or `macos`; empty when the place did not say.
     pub os: String,
     pub tags: Vec<String>,
@@ -324,6 +332,9 @@ pub struct RetriedStart {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StartPhase {
+    /// Its sandbox is being made, or is on its way up; `reason` says what it
+    /// waits for.
+    Sandbox,
     /// The worker is starting its process.
     Launching,
     /// Its process runs and does not take input yet.

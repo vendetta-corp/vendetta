@@ -356,6 +356,7 @@ fn copies(known: &[&str]) -> (tempfile::TempDir, Arc<Hub>, [String; 3]) {
             sandbox: Some(wire::AgentSandbox {
                 name: "shop".into(),
                 state: wire::SandboxState::Running,
+                ..Default::default()
             }),
             ..bound(&chats[1], &on(ARCH, &boxed()))
         },

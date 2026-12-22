@@ -156,6 +156,10 @@ pub struct PlaceChoice {
     /// launch may make it on (`on_host`), besides this host.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hosts: Vec<String>,
+    /// The host a container place is on, or would be made on, where that is
+    /// not the computer that runs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     /// Why it cannot start there: one of [`refusals`] and its reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,

@@ -373,5 +373,6 @@ pub(super) fn state_name(state: Option<SandboxState>) -> &'static str {
         Some(SandboxState::Unreachable) => "unreachable",
         Some(SandboxState::Unavailable) => "unavailable",
         Some(SandboxState::Updating) => "updating",
+        Some(SandboxState::Starting) => "starting",
     }
 }
