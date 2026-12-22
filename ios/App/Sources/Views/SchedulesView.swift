@@ -45,10 +45,7 @@ struct SchedulesView: View {
                         ForEach(off) { ScheduleLink(schedule: $0) }
                     }
                 } else if let error = model.schedulesError {
-                    EmptyState("Schedules unavailable", error) {
-                        Button("Try again") { model.refreshSchedules() }.buttonStyle(QuietButtonStyle(primary: true))
-                    }
-                    .aloneInScroll()
+                    SchedulesUnavailable(error: error).aloneInScroll()
                 } else {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                 }
@@ -80,7 +77,8 @@ struct SchedulesView: View {
             model.refreshSchedules()
             try? await Task.sleep(nanoseconds: 600_000_000)
         }
-        .onAppear { model.refreshSchedules() }
+        // Read as it opens, and again as the link comes back.
+        .task(id: model.isOnline) { model.refreshSchedules() }
         .animation(Quiet.motion(reduceMotion), value: model.schedules)
         .accessibilityIdentifier("schedules-list")
     }
@@ -289,6 +287,18 @@ enum ScheduleText {
     }
 }
 
+/// No list of schedules came yet: why, and another try.
+private struct SchedulesUnavailable: View {
+    @Environment(AppModel.self) private var model
+    let error: String
+
+    var body: some View {
+        EmptyState("Schedules unavailable", error) {
+            Button("Try again") { model.refreshSchedules() }.buttonStyle(QuietButtonStyle(primary: true))
+        }
+    }
+}
+
 struct ScheduleDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -319,10 +329,12 @@ struct ScheduleDetailView: View {
         Group {
             if let schedule {
                 form(schedule)
-            } else if model.schedules == nil {
-                ProgressView()
-            } else {
+            } else if model.schedules != nil {
                 EmptyState("Schedule removed")
+            } else if let error = model.schedulesError {
+                SchedulesUnavailable(error: error)
+            } else {
+                ProgressView()
             }
         }
         .navigationTitle(name)
@@ -338,17 +350,15 @@ struct ScheduleDetailView: View {
         .sheet(isPresented: $editing) {
             if let schedule { ScheduleEditor(original: schedule) }
         }
-        .onAppear {
-            if model.schedules == nil { model.refreshSchedules() }
-            loadHistory()
-        }
+        // The runs are read with the list: as it opens, as the link comes back, on a pull, and after a change made here.
+        .task(id: model.isOnline) { model.refreshSchedules() }
+        .onChange(of: model.schedulesRead) { loadHistory() }
         .task(id: schedule?.conversation?.conversationKey) {
             // History names the reused agent's chat.
             if schedule?.conversation != nil { await model.refreshHistory() }
         }
         .refreshable {
             model.refreshSchedules()
-            loadHistory()
             try? await Task.sleep(nanoseconds: 600_000_000)
         }
         .confirmationDialog(title(confirm), isPresented: confirming, titleVisibility: .visible) {
@@ -589,7 +599,6 @@ struct ScheduleDetailView: View {
             let outcome = await model.changeSchedule(action, args, success: success)
             busy = nil
             if case .done = outcome { then?() }
-            loadHistory()
         }
     }
 

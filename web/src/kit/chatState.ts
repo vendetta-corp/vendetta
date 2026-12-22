@@ -31,7 +31,6 @@ export {
   findLocal,
   forgetDropped,
   knownKeys,
-  latest,
   referenceReply,
   referenceTopic,
   removeWhere,

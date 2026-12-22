@@ -203,17 +203,23 @@ impl View {
 
     /// Drops persisted filter facet keys no longer offered by this page's `filter_bar`.
     fn prune_filter(&mut self) {
-        if self.filter.facets.is_empty()
-            || !self
-                .page
-                .nodes
-                .values()
-                .any(|node| node["kind"] == "filter_bar")
-        {
+        let Some(bar) = self
+            .page
+            .nodes
+            .values()
+            .find(|node| node["kind"] == "filter_bar")
+        else {
             return;
-        }
-        let known: HashSet<String> = self.facets().into_iter().map(|facet| facet.id).collect();
-        self.filter.facets.retain(|id, _| known.contains(id));
+        };
+        let known: HashSet<&str> = bar["facets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|facet| text(&facet["id"]))
+            .collect();
+        self.filter
+            .facets
+            .retain(|id, _| known.contains(id.as_str()));
     }
 
     /// Whether `key` has the focus, as drawn: never while the document's
@@ -252,7 +258,7 @@ impl View {
             .collect()
     }
 
-    /// The page's `filter_bar`, if any.
+    /// The facets the page's `filter_bar` shows, if any.
     pub(crate) fn facets(&self) -> Vec<Facet> {
         self.page
             .nodes
@@ -263,6 +269,8 @@ impl View {
                     .as_array()
                     .into_iter()
                     .flatten()
+                    // A `line` is picked by the page's rows alone.
+                    .filter(|facet| facet["style"] != "line")
                     .map(|facet| Facet {
                         id: text(&facet["id"]).to_owned(),
                         label: text(&facet["label"]).to_owned(),

@@ -1,7 +1,7 @@
 // The web client against the mock endpoint: mentions, slash commands, settings, and links.
 // Scrolling, Connections' scroll into view, a photo's decoding, and a page's own script:
 // e2e/composer-settings.spec.ts.
-import { fireEvent } from "@testing-library/react";
+import { act, fireEvent } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { conversationHash } from "../kit/rust";
 import { type Opened, agentsSent, all, go, mock, openApp, openProject, openRow, poll, projectGroup, reloadApp, screen, sentFrames, waitFor, within } from "../test/app";
@@ -530,6 +530,35 @@ test("reads a schedule's history when opened straight from its address", async (
   await openApp("#/schedule/daily-health-check");
   await waitFor(() => expect(document.querySelector(".run")).not.toBeNull());
   await waitFor(() => expect(document.querySelector(".run--linked")).toHaveTextContent("Prompt sent"));
+});
+
+test("an open schedule shows a run that a webhook or the clock started, once the list is read again", async () => {
+  const { user } = await openApp("#/schedule/daily-health-check");
+  await waitFor(() => expect(all(".run").length).toBeGreaterThan(0));
+  const before = all(".run").length;
+  const { store } = await import("../model/store");
+  // As a webhook does: nothing on this page asked for it.
+  expect(await store.call("schedule", "run", { id: "daily-health-check" })).toMatchObject({ kind: "done" });
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(all(".run")).toHaveLength(before + 1));
+});
+
+test("a schedule's own agent is named apart from the manager it is under", async () => {
+  await openApp("#/schedule/daily-health-check");
+  const { store } = await import("../model/store");
+  const listed = () => store.schedules?.schedules ?? [];
+  await waitFor(() => expect(listed().some((s) => s.id === "daily-health-check")).toBe(true));
+  await store.refreshHistory();
+  const conversationKey = store.history!.find((entry) => entry.topic === "t1")!.conversationKey;
+  await act(async () => {
+    const conversation = { provider: "claude", sessionId: "s1", conversationKey, since: new Date() };
+    store.schedules = { ...store.schedules!, schedules: listed().map((s) => (s.id === "daily-health-check" ? { ...s, reuse: true, conversation } : s)) };
+    store.changed();
+  });
+  const agent = await screen.findByRole("link", { name: "Web client parity" });
+  // As text it reads "Web client parity under Fix the HUD resize", not in one word.
+  expect(agent.nextSibling?.textContent).toBe(" ");
+  expect(agent.parentElement!.querySelector(".team-tag")).not.toBeNull();
 });
 
 test("adds to the queue with Ctrl+Enter", async () => {

@@ -3,7 +3,6 @@ import * as kit from "../rust";
 import { type AgentState, type ChatRow, type Message, type Resolution, type Topic, needsAttention } from "../models";
 import type * as Wire from "../wire";
 import { type ChatState, engineReading, key } from "./engine";
-import { latest } from "./messages";
 
 /** `read`, once per state and chat: every row asks on each change of the store, and the state rarely changes. */
 function once<T>(read: (state: ChatState, topic: string | undefined, agent: AgentState) => T) {
@@ -332,6 +331,14 @@ export function questions(state: ChatState, topic: string | undefined, last: num
   return threaded(shown, threads);
 }
 
+/** When each chat was last active, while its messages are the same: every row asks on each change of the store. */
+const active = new WeakMap<Message[], number>();
+
+/** When a chat was last active, as the kit says it: a manager's folded routine updates leave it as it was. */
 export function activity(state: ChatState, topic: Topic): number {
-  return latest(state, topic.id)?.ts ?? topic.createdMs;
+  const list = state.messages[topic.id];
+  if (!list?.length) return topic.createdMs;
+  let at = active.get(list);
+  if (at === undefined) active.set(list, (at = engineReading(state)?.activity(topic.id) ?? topic.createdMs));
+  return at;
 }

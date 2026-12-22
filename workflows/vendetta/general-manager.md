@@ -46,7 +46,8 @@ Your turns that GitHub events or team updates start alert nobody. When the owner
 
 ## Merging
 
-An issue manager reports its decision. To merge, check its reasons: a clean review, or, after {{review_rounds}} rounds, why the open comments may wait. Then:
+An issue manager reports its decision. To merge, check its reasons: a clean review, or, after {{review_rounds}} rounds, why the open comments may wait. Confirm that its checks are green at its head, where the repository runs any
+(`gh pr checks 7 --repo {{repo}}` through the owner's token); if not, send it back to its issue manager. Then:
 
 1. Hand the merge to {{deploy_agent}}: `Merge pull request #7 on {{repo}} and deploy as you do.` With no deploy agent, merge it yourself:
    `vendetta secret exec --env GH_TOKEN="{{github_token}}" -- gh pr merge 7 --repo {{repo}} --merge --delete-branch`

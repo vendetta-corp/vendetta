@@ -4,7 +4,6 @@ import { Container } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 import { type PlaceFacts, type PlacePart, placeLine } from "../../kit/lists";
 import { type SandboxState, type Topic, unreachableWorker } from "../../kit/models";
-import { groupTitle } from "../../kit/sharing";
 import type { HistoryEntry } from "../../kit/support";
 import { useApp } from "../../model/store";
 import { cx } from "./controls";
@@ -24,14 +23,23 @@ export function usePlace(topic: Topic | undefined, without?: readonly PlacePart[
   const sharer = topic?.shared && topic.shared.state !== "linked" ? topic.shared.by : undefined;
   const away = useApp((s) => !!sharer || (!!topic && !!unreachableWorker(topic, s.endpoints)));
   const host = useApp((s) => sharer ?? s.workerNameOf(topic?.worker));
-  const project = useApp((s) => (topic?.group && s.state.groups[topic.group] ? groupTitle(s.state.groups[topic.group]) : undefined));
+  const group = useApp((s) => (topic?.group ? s.state.groups[topic.group] : undefined));
   const manager = useApp((s) => (topic ? s.managerNameOf(topic.id) : undefined));
   return useMemo(() => {
     if (!topic) return [];
     const down = topic.sandbox && topic.sandbox.state !== "running" ? SANDBOX_DOWN[topic.sandbox.state] : undefined;
-    const facts: PlaceFacts = { host, away, sandbox: topic.sandbox?.name, sandboxDown: down, project, branch: topic.checkout?.branch, manager };
+    const facts: PlaceFacts = {
+      host,
+      away,
+      sandbox: topic.sandbox?.name,
+      sandboxDown: down,
+      project: group?.name,
+      sharedBy: group?.sharedBy,
+      branch: topic.checkout?.branch,
+      manager,
+    };
     return placeLine(facts).filter((part) => !without?.includes(part.kind));
-  }, [topic, host, away, project, manager, without]);
+  }, [topic, host, away, group, manager, without]);
 }
 
 /** A conversation without a chat here: history and the Overview name its project and sandbox, and no host. */
@@ -40,7 +48,8 @@ export function entryPlace(entry: Pick<HistoryEntry, "project" | "sandbox" | "sh
   return placeLine({
     sandbox: sandbox?.name,
     sandboxDown: sandbox && sandbox.state !== "running" ? SANDBOX_DOWN[sandbox.state] : undefined,
-    project: groupTitle({ name: entry.project, sharedBy: shared?.by }),
+    project: entry.project,
+    sharedBy: shared?.by,
   });
 }
 

@@ -164,6 +164,45 @@ fn filters_and_search_narrow_the_lanes_and_their_counts() {
     assert!(shown.contains("/ first"), "{shown}");
 }
 
+/// The chooser draws the Overview as the dashboard has it, chats put away and all: the line that
+/// counts them in the apps never shows, and is no filter of the bar's.
+#[test]
+fn the_line_of_chats_put_away_is_the_apps_alone() {
+    let mut page = dashboard();
+    let facets = page.nodes.get_mut("filters").unwrap()["facets"]
+        .as_array_mut()
+        .unwrap();
+    facets.push(json!({"id": "away", "label": "Put away", "style": "line",
+        "options": [{"value": "show", "label": "Shown"}]}));
+    page.nodes.extend([
+        (
+            "away".to_owned(),
+            json!({"kind": "list", "children": ["away:line"]}),
+        ),
+        (
+            "away:line".to_owned(),
+            json!({"kind": "row", "awake": true, "only": {"away": ["never"]},
+                "on": {"filter": {"away": ["show"]}}}),
+        ),
+    ]);
+    let without = View::new(dashboard(), Filter::default());
+    page.nodes.get_mut("top").unwrap()["children"] =
+        json!(["head", "filters", "notices", "lanes", "away", "strip"]);
+    let mut view = View::new(page, Filter::default());
+    let ids: Vec<String> = view.facets().into_iter().map(|facet| facet.id).collect();
+    assert_eq!(ids, ["project"]);
+    assert_eq!(screen(&view, 160, 30), screen(&without, 160, 30));
+    let picked = Filter {
+        facets: [("away".to_owned(), vec!["show".to_owned()])].into(),
+        query: String::new(),
+    };
+    view.set_filter(picked.clone());
+    assert_eq!(
+        view.filter.facets, picked.facets,
+        "kept: the page still has it"
+    );
+}
+
 #[test]
 fn arrows_move_along_a_lane_and_between_lanes_as_the_apps_do() {
     let mut view = View::new(dashboard(), Filter::default());

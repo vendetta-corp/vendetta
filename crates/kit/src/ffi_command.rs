@@ -126,8 +126,8 @@ impl KitCommandLine {
         self.with(Line::hush)
     }
 
-    pub fn read(&self, id: String) {
-        self.with(|line| line.read(&id));
+    pub fn read(&self, id: String, heard: bool) {
+        self.with(|line| line.read(&id, heard));
     }
 
     pub fn note(&self, now_ms: f64, looking_at: Option<String>, seen: Vec<String>) {
@@ -155,8 +155,14 @@ impl KitCommandLine {
         self.with(|line| line.heard(&text, turn, looking_at.as_deref(), master_busy, &seen))
     }
 
-    pub fn step(&self, ms: f64, phase: VoicePhase, heard: bool) -> Vec<CommandAction> {
-        self.with(|line| line.step(ms, phase, heard))
+    pub fn step(
+        &self,
+        ms: f64,
+        phase: VoicePhase,
+        heard: bool,
+        on_way: bool,
+    ) -> Vec<CommandAction> {
+        self.with(|line| line.step(ms, phase, heard, on_way))
     }
 
     pub fn answer(&self, card: PriorityCard, allow: bool) -> Option<CommandAction> {

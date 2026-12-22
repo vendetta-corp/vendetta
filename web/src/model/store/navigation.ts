@@ -165,25 +165,25 @@ export class NavigationSlice {
    */
   ask(this: AppStore, what: { topic?: string; command?: true }) {
     this.endVoiceMode();
-    const until = Date.now() + testMs("VOICE_WAIT", 30_000);
     // A dialog says nothing as it closes: looked at again meanwhile.
-    const looking = setInterval(() => {
-      if (Date.now() <= until) return this.startAsked();
-      this.askedTooLongAgo();
-      if (document.visibilityState === "visible" && !this.isOnline) this.showToast("Couldn't reach Vendetta to start listening", true);
-    }, 200);
-    this.asked = { ...what, until, looking };
+    this.asked = { ...what, until: Date.now() + 30_000, looking: setInterval(() => this.startAsked(), 200) };
     this.startAsked();
     this.changed();
   }
 
-  /** Starts what was asked for, if it can start now. */
+  /** Starts what was asked for, if it can start now, or gives it up once its time is over. */
   startAsked(this: AppStore) {
     const asked = this.asked;
-    if (!asked || document.visibilityState !== "visible") return;
-    // A tab behind others, or suspended, has its timers late.
-    if (Date.now() > asked.until) return this.askedTooLongAgo();
-    if (!this.isOnline || !this.state.epoch || pageCovered()) return;
+    if (!asked) return;
+    const seen = document.visibilityState === "visible";
+    // Too late, which a tab behind others, or suspended, may hear late too: the Command screen, with no line to come, closes.
+    if (Date.now() > asked.until) {
+      if (asked.command) this.leaveCommand();
+      else this.forgetAsked();
+      if (seen && !this.isOnline) this.showToast("Couldn't reach Vendetta to start listening", true);
+      return;
+    }
+    if (!seen || !this.isOnline || !this.state.epoch || pageCovered()) return;
     if (asked.command) {
       // Not on the way out, before the address change is heard.
       if (parseRoute(location.hash).kind === "command") this.openLine();
@@ -194,12 +194,6 @@ export class NavigationSlice {
     // Its chat is not here, or was left meanwhile.
     if (topic !== undefined && !(this.route.kind === "topic" && this.route.topic === topic && this.state.topics[topic])) return;
     this.startVoiceMode(topic ?? this.masterTopic);
-  }
-
-  /** What was asked for did not start in time: the Command screen, with no line to come, closes. */
-  askedTooLongAgo(this: AppStore) {
-    if (this.asked?.command) this.leaveCommand();
-    else this.forgetAsked();
   }
 
   /** What was asked for starts no more: it did, or the owner started or ended something themselves. */

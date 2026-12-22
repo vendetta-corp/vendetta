@@ -1,6 +1,6 @@
 // One message in a chat: its bubble, media, question card, and actions.
 import { AlertCircle, ChevronRight, AppWindow, FilePen, FileText, Globe, Highlighter, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Share, Trash2, User, Volume2, Puzzle, SquareTerminal, Terminal, Wrench } from "lucide-react";
-import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
 import { type Blob, type Message, type Origin, isFinal, originLabel, originTitle, sourceLabel, takesInput } from "../kit/models";
 import { isVideo, isVisual } from "../kit/media";
@@ -460,7 +460,18 @@ function VoiceTranscript({ text, short, collapsed, onToggle }: { text: string; s
   );
 }
 
-export function MessageContent({ message, look, collapsed, onToggle, gallery, onLink }: { message: Message; look?: MessageLook; collapsed: boolean; onToggle?: () => void; gallery: ViewerItem[]; onLink?: LinkHandler }) {
+interface ContentProps {
+  message: Message;
+  look?: MessageLook;
+  collapsed: boolean;
+  onToggle?: () => void;
+  gallery: ViewerItem[];
+  onLink?: LinkHandler;
+  /** Holds its words alone: what came with them, a photo or a player, stays whole. */
+  fold?: (words: ReactNode) => ReactNode;
+}
+
+export function MessageContent({ message, look, collapsed, onToggle, gallery, onLink, fold = (words) => words }: ContentProps) {
   const short = look?.short;
   const pages = message.blobs.filter(isPage);
   const files = message.blobs.filter((b) => !isPage(b) && !isVisual(b));
@@ -484,15 +495,9 @@ export function MessageContent({ message, look, collapsed, onToggle, gallery, on
     }
   };
   const hasParts = message.kind === "text" && !!message.parts?.length;
-  return (
-    <div className="content">
-      {(message.kind === "image" || message.kind === "video" || message.kind === "album") && <ImageGrid blobs={message.blobs} gallery={gallery} message={message} />}
-      {(message.kind === "speech" || message.kind === "voice") && message.blobs[0] && <AudioBubble blob={message.blobs[0]} owner={message.from === "owner"} />}
-      {message.kind === "audio" && message.blobs[0] && <AudioFile blob={message.blobs[0]} topic={message.topic} />}
+  const words = (
+    <>
       {message.transcript && <VoiceTranscript text={message.transcript} short={short} collapsed={collapsed} onToggle={onToggle} />}
-      {message.kind === "document" && message.blobs[0] && !isPage(message.blobs[0]) && <DocumentBubble blob={message.blobs[0]} />}
-      {message.kind === "album" && files.map((b, i) => <DocumentBubble key={`${i}-${b.id}`} blob={b} />)}
-      {message.from === "owner" && message.delivery === "sending" && <UploadProgress message={message} />}
       {hasParts ? (
         message.format === "progress" ? (
           <ProgressContent message={message} collapsed={collapsed} cut={look?.collapse} onToggle={onToggle} onLink={onLink} />
@@ -513,6 +518,17 @@ export function MessageContent({ message, look, collapsed, onToggle, gallery, on
           {message.edits?.length ? <LiveEdits edits={message.edits} link={message.editsLink} /> : null}
         </>
       )}
+    </>
+  );
+  return (
+    <div className="content">
+      {(message.kind === "image" || message.kind === "video" || message.kind === "album") && <ImageGrid blobs={message.blobs} gallery={gallery} message={message} />}
+      {(message.kind === "speech" || message.kind === "voice") && message.blobs[0] && <AudioBubble blob={message.blobs[0]} owner={message.from === "owner"} />}
+      {message.kind === "audio" && message.blobs[0] && <AudioFile blob={message.blobs[0]} topic={message.topic} />}
+      {message.kind === "document" && message.blobs[0] && !isPage(message.blobs[0]) && <DocumentBubble blob={message.blobs[0]} />}
+      {message.kind === "album" && files.map((b, i) => <DocumentBubble key={`${i}-${b.id}`} blob={b} />)}
+      {message.from === "owner" && message.delivery === "sending" && <UploadProgress message={message} />}
+      {message.text || message.transcript || hasParts || message.edits?.length ? fold(words) : null}
       {/* A history copy of a reply carries its photos and videos under its text. */}
       {message.kind === "text" && message.blobs.some(isVisual) && <ImageGrid blobs={message.blobs} gallery={gallery} message={message} />}
       {/* The owner's marks, drawn over the media they mark, then their notes. */}
@@ -555,7 +571,7 @@ const ORIGIN_ICONS: Record<Origin["kind"], typeof Bot> = { worker: UsersRound, a
 
 /**
  * A prompt someone else sent in the owner's place: a card labeled with its sender,
- * whose name opens the sender's chat, a few lines tall until opened.
+ * whose name opens the sender's chat, its words a few lines tall until opened.
  */
 function OriginCard({ message, origin, onLink, gallery, highlighted, preview }: { message: Message; origin: Origin; onLink: LinkHandler; gallery: ViewerItem[]; highlighted?: boolean; preview?: boolean }) {
   // Origin cards start closed, so the collapsed list records those opened.
@@ -570,7 +586,7 @@ function OriginCard({ message, origin, onLink, gallery, highlighted, preview }: 
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [message.text, open]);
+  }, [message.text, message.transcript, open]);
   const { lead, name } = originLabel(origin);
   const Icon = ORIGIN_ICONS[origin.kind];
   const label = originTitle(origin);
@@ -588,14 +604,24 @@ function OriginCard({ message, origin, onLink, gallery, highlighted, preview }: 
             <span className="origin__name">{name}</span>
           ))}
       </span>
-      <div ref={body} className={cx("origin__body", !open && "is-clamped", !open && overflows && "is-faded")}>
-        <MessageContent message={message} collapsed={false} gallery={gallery} onLink={onLink} />
-      </div>
-      {!preview && (open || overflows) && (
-        <MoreButton expand={!open} onClick={() => store.toggleCollapsed(message.id)}>
-          {open ? "Show less" : "Show more"}
-        </MoreButton>
-      )}
+      <MessageContent
+        message={message}
+        collapsed={false}
+        gallery={gallery}
+        onLink={onLink}
+        fold={(words) => (
+          <>
+            <div ref={body} className={cx("origin__body", !open && "is-clamped", !open && overflows && "is-faded")}>
+              {words}
+            </div>
+            {!preview && (open || overflows) && (
+              <MoreButton expand={!open} onClick={() => store.toggleCollapsed(message.id)}>
+                {open ? "Show less" : "Show more"}
+              </MoreButton>
+            )}
+          </>
+        )}
+      />
     </div>
   );
 }

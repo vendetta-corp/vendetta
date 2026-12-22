@@ -63,10 +63,10 @@ struct UiScope {
         page.keys(node, field).filter { !layout.unshown.contains($0) }
     }
 
-    func node(_ key: String) -> JSON { page.nodes[key] ?? .null }
+    func node(_ key: String) -> JSON { page.node(key, in: layout) }
 
     /// A node as the kit read it for drawing.
-    func read(_ key: String) -> UiRead { page.read(key) }
+    func read(_ key: String) -> UiRead { page.read(key, in: layout) }
 
     /// Whether a shown node draws anything, as the kit laid the page out: a
     /// grid or section only while one of its children does, so a section of
@@ -79,6 +79,7 @@ private struct UiSectionDepthKey: EnvironmentKey { static let defaultValue = 0 }
 private struct UiCardKey: EnvironmentKey { static let defaultValue = false }
 private struct UiNarrowCardsKey: EnvironmentKey { static let defaultValue = false }
 private struct UiLaneKey: EnvironmentKey { static let defaultValue = false }
+private struct UiBesideLanesKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
     /// Rows drawn as a grid's cells: tiles on a wide window, a ruled list on a phone.
@@ -99,6 +100,11 @@ extension EnvironmentValues {
     var uiLane: Bool {
         get { self[UiLaneKey.self] }
         set { self[UiLaneKey.self] = newValue }
+    }
+    /// In a list beside the lanes: a quieter line than a row of its own.
+    var uiBesideLanes: Bool {
+        get { self[UiBesideLanesKey.self] }
+        set { self[UiBesideLanesKey.self] = newValue }
     }
     /// How deep in sections a node is: a section in a section is a quieter label.
     var uiSectionDepth: Int {
@@ -222,7 +228,7 @@ struct PluginPageScreen: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     ForEach(keys, id: \.self) { key in
                         UiButton(node: data.nodes[key] ?? .null, read: data.read(key), key: key, plugin: plugin, page: page, bar: true, iconOnly: true) {
-                            filter.wrappedValue = filter.wrappedValue.adding($0)
+                            filter.wrappedValue = filter.wrappedValue.setting($0)
                         }
                     }
                 }
@@ -239,7 +245,7 @@ struct PluginPageScreen: View {
                     Haptics.select()
                     filtering = true
                 } label: {
-                    let toggles = (bar.node["facets"].array ?? []).map(UiFacet.init).filter(\.toggle)
+                    let toggles = (bar.node["facets"].array ?? []).map(UiFacet.init).filter(\.keeps)
                     Image(
                         systemName: filter.wrappedValue.without(toggles).picks
                             ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
@@ -289,7 +295,7 @@ struct PluginPageScreen: View {
                 let node = data.nodes[key] ?? .null
                 if node["kind"] == "button", data.read(key).drawable, node["show"] != "narrow" {
                     UiButton(node: node, read: data.read(key), key: key, plugin: plugin, page: page, bar: true) {
-                        filter.wrappedValue = filter.wrappedValue.adding($0)
+                        filter.wrappedValue = filter.wrappedValue.setting($0)
                     }
                 }
             }

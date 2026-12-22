@@ -53,7 +53,7 @@ Keys act alone, with no leader key, whenever no text box has the caret. <kbd>Esc
 | <kbd>T</kbd> | Tasks | <kbd>H</kbd> | History |
 | <kbd>C</kbd> | Calendar | <kbd>M</kbd> | Master |
 | <kbd>R</kbd> | Schedules | <kbd>S</kbd> | Settings |
-| <kbd>E</kbd> | Sharing | <kbd>/</kbd> | Search chats |
+| <kbd>/</kbd> | Search chats | | |
 
 A plugin's screen takes the letter its plugin asks for when it is free (Resources: F), else the first free letter of its name (Usage: U), or else the last free letter, and keeps it. The worker gives the letter, so the chooser uses the same one after <kbd>g</kbd>. Rebinding a key to a plugin screen's letter gives that screen another.
 

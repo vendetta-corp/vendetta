@@ -76,6 +76,15 @@ const CALLS: Record<string, J> = {
   command: { tool: "Bash", title: "Rebuild every image", code: numbered(60, (n) => `docker build --tag registry.example.com/shop/service-${n}:2.4.0 services/service-${n} &&`), args: "timeout: 600000\nrun_in_background: true", reason: "Running containers needs approval." },
   /** An edit of 40 lines. */
   edit: { tool: "Edit", title: "Rename the retry settings", path: "/home/me/notes/config/retries.toml", old: numbered(20, (n) => `retry_${n} = ${n}`), new: numbered(20, (n) => `attempts_${n} = ${n * 2}`), reason: "Edits outside the project need approval." },
+  /** Lines set in deeper than a phone's card is wide, by blanks and by tabs, that start with a word longer than its row; and one of blanks alone. */
+  deep: {
+    tool: "Edit",
+    path: "/home/me/notes/serve.go",
+    old: `${"\t".repeat(12)}serveTheWholeConnectionUntilItIsClosedAgainByTheOther(side)`,
+    new: `${" ".repeat(60)}serveTheWholeConnectionUntilItIsClosedAgainByTheOther(side)\n${" ".repeat(80)}\n    serveTheWholeConnectionUntilItIsClosedAgainByTheOther(side)`,
+    args: `body:\n  ${" ".repeat(60)}serveTheWholeConnectionUntilItIsClosedAgainByTheOther(side)\n  end`,
+    reason: "Edits outside the project need approval.",
+  },
   /** Eight arguments, one of several lines. */
   args: {
     tool: "mcp__mail__send",

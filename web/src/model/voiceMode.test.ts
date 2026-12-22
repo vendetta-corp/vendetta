@@ -15,15 +15,18 @@ class FakeInput implements VoiceInput {
   listening = false;
   onHeard?: () => void;
   onEnded?: () => void;
+  onLost?: () => void;
   onChange?: () => void;
   async start() {
     this.listening = true;
     return true;
   }
+  finished = 0;
   async finish(): Promise<VoiceNote | undefined> {
     if (!this.listening) return undefined;
     this.listening = false;
-    return { kind: "voice", mime: "audio/webm;codecs=opus", data: new Blob(["x"]), fileName: "voice.webm", duration: 3 };
+    this.finished++;
+    return { kind: "voice", mime: "audio/webm;codecs=opus", data: new Blob(["x"]), fileName: `voice-${this.finished}.webm`, duration: 3 };
   }
   cancel() {
     this.listening = false;
@@ -93,11 +96,14 @@ function conversation(given: VoiceOptions | ((state: () => chat.ChatState) => Vo
   const input = new FakeInput();
   const speaker = new FakeSpeaker();
   let sentClient: string | undefined;
+  /** The notes sent, by the order they were recorded in. */
+  const sent: string[] = [];
   const voice = new VoiceMode(
     topic,
     {
       sendVoice: (t, note) => {
         sentClient = crypto.randomUUID();
+        sent.push(note.fileName);
         state = chat.addOutgoing(state, { clientId: sentClient, topic: t, text: "", kind: "voice", blobs: [{ id: `local-${sentClient}-0`, mime: note.mime, size: 1, duration: 3 }] });
         return sentClient;
       },
@@ -134,7 +140,7 @@ function conversation(given: VoiceOptions | ((state: () => chat.ChatState) => Vo
     frame({ type: "edit", message: { ...note, transcript: "What needs me?", outcome: "accepted" } });
     return note;
   };
-  return { voice, input, speaker, frame, agent, reply, speak, next };
+  return { voice, input, speaker, frame, agent, reply, speak, next, sent };
 }
 
 describe("voice mode", () => {
@@ -574,6 +580,31 @@ describe("command mode's line without on-device words", () => {
     ]);
   });
 
+  it("sends a turn that ended while the one before was still being made out right after it, once", async () => {
+    const made: ((text: string) => void)[] = [];
+    const c = conversation({ continuous: true, bargeIn: true, transcribe: () => new Promise((resolve) => made.push(resolve)), intercept: () => false });
+    c.voice.start();
+    await tick();
+    c.input.say();
+    await tick();
+    c.voice.say("note", "Deploy needs you.");
+    c.input.speakOver();
+    c.input.onEnded?.();
+    await tick();
+    expect(c.sent).toEqual([]);
+    expect(made).toHaveLength(1);
+    made[0]("What needs me?");
+    await tick();
+    await tick();
+    expect(c.sent).toEqual(["voice-1.webm"]);
+    expect(made).toHaveLength(2);
+    made[1]("And the deploy?");
+    await tick();
+    await tick();
+    expect(c.sent).toEqual(["voice-1.webm", "voice-2.webm"]);
+    expect(c.voice.phase).toBe("waiting");
+  });
+
   it("has the server transcribe a short note and handles a word without sending it", async () => {
     const intercepted: string[] = [];
     const transcribed: string[] = [];
@@ -600,6 +631,38 @@ describe("command mode's line without on-device words", () => {
 });
 
 describe("a microphone that fails", () => {
+  it("starts over on the next when it goes, and pauses when there is none", async () => {
+    const input = new FakeInput();
+    const { voice, toasts } = voiceWith(input);
+    voice.start();
+    await tick();
+    input.onHeard?.();
+    expect(voice.heard).toBe(true);
+    input.listening = false;
+    voice.input.onLost?.();
+    await tick();
+    expect([voice.phase, voice.heard, input.listening]).toEqual(["listening", false, true]);
+    input.start = async () => false;
+    voice.input.onLost?.();
+    await tick();
+    expect(voice.phase).toBe("paused");
+    expect(toasts).toEqual([VoiceMode.micNotice]);
+  });
+
+  it("listens again when the recording cannot be finished", async () => {
+    const input = new FakeInput();
+    const { voice } = voiceWith(input);
+    voice.start();
+    await tick();
+    input.finish = async () => {
+      throw new Error("recorder");
+    };
+    input.say();
+    await tick();
+    await tick();
+    expect(voice.phase).toBe("listening");
+  });
+
   const voiceWith = (input: VoiceInput) => {
     const toasts: string[] = [];
     const voice = new VoiceMode(topic, { sendVoice: () => undefined, state: () => engineState([]), toast: (text) => toasts.push(text) }, new FakeSpeaker(), input, {});

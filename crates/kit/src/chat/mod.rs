@@ -9,7 +9,7 @@ mod events;
 mod messages;
 mod state;
 
-pub use messages::Asking;
+pub use messages::{Asking, last_active};
 pub(crate) use state::strip_nulls;
 pub use state::{
     Changes, ChatChange, ChatReport, Effect, FORMAT, Features, KNOWN_KEYS, MAX_MESSAGES, Pinned,

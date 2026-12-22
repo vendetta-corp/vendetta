@@ -32,7 +32,7 @@
   font-size: var(--text-sm);
   color: var(--ink);
 }
-.q-ruled__value.is-mono {
+.q-ruled__value.mono {
   font-size: var(--text-xs);
 }
 

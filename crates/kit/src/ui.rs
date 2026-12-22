@@ -11,11 +11,14 @@ pub mod read;
 use crate::fold::Matcher;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 pub use vendetta_plugin_ui::{
-    FIELD_MAX, Filter, MULTILINE_MAX, PREVIEW_ASPECT, PREVIEW_WIDTH, Page, Patch, ROUTES, TeamTree,
-    VERSION, Visible, apply, diff, field_text, multiline_fields, page_name,
+    AwayLine, FIELD_MAX, Filter, MULTILINE_MAX, PREVIEW_ASPECT, PREVIEW_WIDTH, Page, Patch, ROUTES,
+    TeamTree, VERSION, Visible, apply, diff, field_text, multiline_fields, page_name,
 };
+
+/// The facet that shows the cards put away.
+pub const AWAY: &str = "away";
 
 fn strings(value: &Value) -> impl Iterator<Item = &str> {
     value
@@ -63,12 +66,21 @@ pub fn passes(node: &Value, filter: &Filter, search: &Matcher) -> bool {
 /// with `count: "visible"`.
 pub fn visible(page: &Page, filter: &Filter) -> Visible {
     let search = Matcher::new(filter.query.trim());
-    let hidden: HashSet<&String> = page
+    let lines: BTreeMap<String, AwayLine> = page
+        .nodes
+        .iter()
+        .filter(|(_, node)| node["put_away"].is_object())
+        .filter_map(|(key, node)| Some((key.clone(), away_line(page, node, filter, &search)?)))
+        .collect();
+    let mut hidden: HashSet<&String> = page
         .nodes
         .iter()
         .filter(|(_, node)| !passes(node, filter, &search))
         .map(|(key, _)| key)
         .collect();
+    let idle =
+        |(key, node): &(&String, &Value)| node["put_away"].is_object() && !lines.contains_key(*key);
+    hidden.extend(page.nodes.iter().filter(idle).map(|(key, _)| key));
     let counts = page
         .nodes
         .iter()
@@ -94,6 +106,45 @@ pub fn visible(page: &Page, filter: &Filter) -> Visible {
         hidden,
         counts,
         trees,
+        lines,
+    }
+}
+
+/// `put_away` of a row: how many of the cards it names pass the filter once
+/// those put away show; none when no card does.
+fn away_line(page: &Page, node: &Value, filter: &Filter, search: &Matcher) -> Option<AwayLine> {
+    let shows = |filter: &Filter| filter.facets.get(AWAY).is_some_and(|p| !p.is_empty());
+    let mut with = filter.clone();
+    with.facets.insert(AWAY.into(), vec!["show".into()]);
+    let count = |why: &str| {
+        strings(&node["put_away"][why])
+            .filter_map(|key| page.nodes.get(key))
+            .filter(|card| passes(card, &with, search))
+            .count()
+    };
+    let (snoozed, settled) = (count("snoozed"), count("settled"));
+    if snoozed + settled == 0 {
+        return None;
+    }
+    let shown = shows(filter);
+    let chats = put_away_words(snoozed, settled);
+    Some(AwayLine {
+        title: format!("{} {chats}", if shown { "Hide" } else { "Show" }),
+        pick: if shown { vec![] } else { vec!["show".into()] },
+    })
+}
+
+/// `2 snoozed chats`, `1 settled chat`, `2 snoozed and 1 settled chats`.
+pub fn put_away_words(snoozed: usize, settled: usize) -> String {
+    let chats = if snoozed + settled == 1 {
+        "chat"
+    } else {
+        "chats"
+    };
+    match (snoozed, settled) {
+        (n, 0) => format!("{n} snoozed {chats}"),
+        (0, n) => format!("{n} settled {chats}"),
+        (a, b) => format!("{a} snoozed and {b} settled {chats}"),
     }
 }
 
@@ -244,7 +295,6 @@ pub fn visible_json(page: &str, filter: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::collections::BTreeMap;
 
     fn page(nodes: Value) -> Page {
         Page {
@@ -303,6 +353,47 @@ mod tests {
         assert_eq!(visible(&held, &web).hidden, ["plain"]);
         web.facets.insert("project".into(), vec!["api".into()]);
         assert_eq!(visible(&held, &web).hidden, ["card", "member", "plain"]);
+    }
+
+    #[test]
+    fn the_line_of_cards_put_away_counts_those_the_filter_leaves() {
+        let card = |project: &str, provider: &str| {
+            json!({"kind": "agent", "only": {"away": ["show"]},
+                "facets": {"project": [project], "provider": [provider], "away": ["show"]}})
+        };
+        let held = page(json!({
+            "a": card("web", "claude"), "b": card("web", "codex"), "c": card("api", "claude"),
+            "line": {"kind": "row", "put_away": {"snoozed": ["a", "b", "gone"], "settled": ["c"]}},
+            "none": {"kind": "row", "put_away": {"snoozed": [], "settled": []}},
+        }));
+        let filter = |facets: &[(&str, &str)]| Filter {
+            facets: facets
+                .iter()
+                .map(|(facet, value)| ((*facet).to_owned(), vec![(*value).to_owned()]))
+                .collect(),
+            query: String::new(),
+        };
+        let line = |facets: &[(&str, &str)]| visible(&held, &filter(facets)).lines.remove("line");
+        let said = |facets: &[(&str, &str)]| line(facets).map(|line| line.title);
+        assert_eq!(said(&[]).unwrap(), "Show 2 snoozed and 1 settled chats");
+        assert_eq!(line(&[]).unwrap().pick, ["show"]);
+        let shown = line(&[("away", "show")]).unwrap();
+        assert_eq!(shown.title, "Hide 2 snoozed and 1 settled chats");
+        assert!(shown.pick.is_empty());
+        assert_eq!(said(&[("project", "web")]).unwrap(), "Show 2 snoozed chats");
+        assert_eq!(said(&[("project", "api")]).unwrap(), "Show 1 settled chat");
+        // One card has the project, another the harness: none has both.
+        let neither = [("project", "api"), ("provider", "codex")];
+        assert_eq!(said(&neither), None);
+        assert!(
+            visible(&held, &filter(&neither))
+                .hidden
+                .contains(&"line".to_owned())
+        );
+        assert_eq!(
+            visible(&held, &Filter::default()).hidden,
+            ["a", "b", "c", "none"]
+        );
     }
 
     #[test]

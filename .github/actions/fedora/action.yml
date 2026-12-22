@@ -1,0 +1,53 @@
+name: Rust on Fedora
+description: >-
+  What the Rust checks need in a fedora:43 container, the HUD's GTK 4.20 included (as release.yml builds
+  the HUD): the system packages, mke2fs, stable Rust with nextest, and the build cache. The checkout
+  comes first, and needs git.
+inputs:
+  cache:
+    description: The build cache's name; a run on main saves it, every other only reads it.
+    required: true
+outputs:
+  cache-hit:
+    description: Whether the cache of this Cargo.lock was there.
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Build tools
+      shell: bash
+      run: |
+        dnf -y -q install git gcc gcc-c++ clang pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel \
+          alsa-lib-devel pipewire-devel tmux bubblewrap python3 procps-ng util-linux util-linux-script which xz \
+          openssl e2fsprogs libarchive-devel make qemu-img nodejs
+        # Every later curl retries a dropped or refused connection.
+        printf 'retry = 5\nretry-connrefused\nconnect-timeout = 30\n' > "$HOME/.curlrc"
+        git config --global --add safe.directory "$PWD"
+    # mke2fs with tar input (-d FILE.tar) for the VM crate's tests: Fedora builds it without libarchive.
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: e2fsprogs
+      with:
+        path: /opt/e2fsprogs
+        key: fedora43 ${{ hashFiles('.github/scripts/mke2fs.sh') }}
+    - name: mke2fs
+      shell: bash
+      run: .github/scripts/mke2fs.sh /opt/e2fsprogs
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: github.ref == 'refs/heads/main' && steps.e2fsprogs.outputs.cache-hit != 'true'
+      with:
+        path: /opt/e2fsprogs
+        key: ${{ steps.e2fsprogs.outputs.cache-primary-key }}
+    - name: Rust
+      shell: bash
+      run: |
+        .github/scripts/retry sh -c 'curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -c rustfmt,clippy'
+        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        mkdir -p "$HOME/.cargo/bin"
+        .github/scripts/retry sh -c 'curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C "$HOME/.cargo/bin"'
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      id: cache
+      with:
+        shared-key: ${{ inputs.cache }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+        # The dependencies it built are as good when a check failed.
+        cache-on-failure: true

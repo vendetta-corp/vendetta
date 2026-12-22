@@ -10,7 +10,7 @@ public struct Listing: Equatable, Sendable {
     public private(set) var groups: [String: ProjectGroup] = [:]
     /// The groups any chat is in, the Master's included.
     public var chatGroups: Set<String> { Set(topics.values.compactMap(\.group)) }
-    /// Each chat's newest message time, or when it was created.
+    /// When each chat was last active (`ChatState.activity`).
     private(set) var activity: [String: Int64] = [:]
     /// The exited agents' chats with unread messages: the kit's view lists
     /// one with exited agents hidden until it is read, so a finished task's
@@ -245,6 +245,8 @@ public struct ChatSummary: Equatable, Sendable {
     public var topic: Topic?
     /// The newest message, as the chat's row previews it.
     public var latest: Message?
+    /// When it was last active (`ChatState.activity`).
+    public var active: Int64?
     public var unread: Int
     /// The messages waiting in the chat's queue, as the server holds them.
     public var queue: MessageQueue?
@@ -257,6 +259,7 @@ public struct ChatSummary: Equatable, Sendable {
     public init(_ state: ChatState, topic id: String?) {
         topic = id.flatMap { state.topics[$0] }
         latest = state.latest(id)
+        active = topic.map(state.activity)
         unread = state.unread(id)
         queue = id.flatMap { state.queues[$0] }
         dropped = id.flatMap { state.droppedQueues[$0] }

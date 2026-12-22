@@ -166,8 +166,10 @@ function Line({ href, at, what, where, late = false }: { href: string; at: strin
   return (
     <a className="item when-line" href={href}>
       <span className={cx("when-line__at num", late && "tone-alarm-text")}>{at}</span>
-      <span className="item__title">{what}</span>
-      <span className="item__end">{where}</span>
+      <span className="item__line">
+        <span className="item__title">{what}</span>
+        <span className="item__end">{where}</span>
+      </span>
     </a>
   );
 }

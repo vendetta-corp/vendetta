@@ -587,9 +587,15 @@ export function pageTitleOf(blobId: string): string | undefined {
 
 export const tasksZone = process.env.MOCK_DEMO ? "Europe/Berlin" : "Europe/Athens";
 export const day = (offset: number) => new Date(now + offset * 86_400_000).toLocaleDateString("en-CA", { timeZone: tasksZone });
+/** On the hour in two to three hours; half an hour before midnight in `tasksZone` when that would be tomorrow. */
+const laterToday = () => {
+  let at = Math.ceil(now / 3_600_000) * 3_600_000 + 2 * 3_600_000;
+  while (new Date(at).toLocaleDateString("en-CA", { timeZone: tasksZone }) !== day(0)) at -= 1_800_000;
+  return new Date(at).toISOString();
+};
 export let tasks: J[] = [
   { id: "task-1", hash: "h1", title: "Renew the domain", status: "open", priority: "high", project_ids: ["acme-art.shop"], deadline: { date: day(-1), zone: tasksZone } },
-  { id: "task-2", hash: "h2", title: "Coach check-in", status: "open", priority: "normal", scheduled: { instant: new Date(Math.ceil(now / 3_600_000) * 3_600_000 + 2 * 3_600_000).toISOString(), zone: tasksZone } },
+  { id: "task-2", hash: "h2", title: "Coach check-in", status: "open", priority: "normal", scheduled: { instant: laterToday(), zone: tasksZone } },
   { id: "task-3", hash: "h3", title: "Review the iOS build", status: "in_progress", priority: "normal", project_ids: ["vendetta"], scheduled: { date: day(-2), zone: tasksZone } },
   { id: "task-4", hash: "h4", title: "Call the accountant", status: "open", priority: "urgent", deadline: { instant: new Date(now + 2 * 86_400_000).toISOString(), zone: tasksZone } },
   { id: "task-5", hash: "h5", title: "Read the Bun 2 changelog", status: "open", priority: "low" },
@@ -922,7 +928,7 @@ export const features: J = { ...INITIAL_FEATURES };
 /** Marked sends and replies to mark (mock/marks.ts). */
 export const marks = createMarks({ add, emit, out, later, blobs, messages, features, failures, svg, keep: keepMedia, tone });
 /** People, shares, sandbox projects, and jobs (mock/sharing.ts). */
-export const sharing = createSharing({ add, emit, out, later, blob, svg, groups, topics, messages, features, sockets, sandboxes });
+export const sharing = createSharing({ add, emit, out, later, blob, svg, voice, groups, topics, messages, features, sockets, sandboxes });
 /** Made-up providers' plugins for Settings → Connections, New project, and People (mock/providers.ts). */
 export const connections = createProviders();
 sharing.install();
@@ -1077,10 +1083,9 @@ export function demoWorld() {
 
   // The owner's own to-dos, and how they sit on a calendar.
   const task = (id: string, title: string, fields: J) => ({ id, hash: `h-${id}`, title, status: "open", priority: "normal", ...fields });
-  const hourFromNow = (hours: number) => new Date(Math.ceil(now / 3_600_000) * 3_600_000 + hours * 3_600_000).toISOString();
   tasks = [
     task("task-1", "Renew the TLS certificate", { priority: "high", project_ids: ["infra"], deadline: { date: day(-1), zone: tasksZone } }),
-    task("task-2", "Review the Q4 roadmap", { scheduled: { instant: hourFromNow(2), zone: tasksZone } }),
+    task("task-2", "Review the Q4 roadmap", { scheduled: { instant: laterToday(), zone: tasksZone } }),
     task("task-3", "Approve the checkout copy", { status: "in_progress", project_ids: ["atlas-web"], scheduled: { date: day(0), zone: tasksZone } }),
     task("task-4", "Rotate the staging API keys", { priority: "urgent", project_ids: ["atlas-api"], deadline: { instant: new Date(now + 2 * 86_400_000).toISOString(), zone: tasksZone } }),
     task("task-5", "Read the Postgres 17 release notes", { priority: "low", project_ids: ["infra"] }),

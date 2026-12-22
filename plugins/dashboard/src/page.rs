@@ -40,10 +40,11 @@ const LANES: [(&str, &str, &str, &str, &str, &str); 4] = [
     ),
 ];
 
-/// The page and the count of agents needing the owner, for the nav badge.
+/// The page and the agents needing the owner, for the nav badge.
 pub struct Built {
     pub page: Value,
-    pub needs: usize,
+    /// The conversations, sorted: their order on the page is no news to the badge.
+    pub needs: Vec<String>,
 }
 
 fn text(value: &Value) -> &str {
@@ -93,23 +94,6 @@ fn team(key: &str, managers: &HashMap<String, Vec<String>>) -> Vec<String> {
     seen
 }
 
-/// The top bar's verdict: how many need the owner and how many work, in the
-/// words the apps' own screens use.
-pub fn verdict(needs: usize, working: usize) -> String {
-    let parts: Vec<String> = [
-        (needs > 0).then(|| format!("{needs} {} you", if needs == 1 { "needs" } else { "need" })),
-        (working > 0).then(|| format!("{working} working")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    if parts.is_empty() {
-        "All quiet".into()
-    } else {
-        parts.join(" · ")
-    }
-}
-
 /// What a schedule is called: a project file's by its id there, any other by its own.
 fn schedule_name(schedule: &Value) -> &str {
     schedule["name"]
@@ -154,6 +138,9 @@ fn project(name: &str) -> Value {
 /// The longest node key the worker takes.
 const MAX_KEY: usize = 200;
 
+/// The most live agents a project's row names, each 19 bytes: the worker takes nodes of 16 KiB.
+const MAX_AWAKE: usize = 700;
+
 /// A node's key: `PREFIX:NAME`, or, when that is longer than the worker
 /// takes (sandboxes' conversation keys are long, and a team's names two),
 /// `PREFIX#` and a stable hash of the name.
@@ -162,11 +149,7 @@ fn node_key(prefix: &str, name: &str) -> String {
     if key.len() <= MAX_KEY && !key.chars().any(char::is_control) {
         return key;
     }
-    // FNV-1a: the same name keys the same node on every build.
-    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    });
-    format!("{prefix}#{hash:016x}")
+    format!("{prefix}#{}", overview::short_key(name))
 }
 
 /// Each manager's tree: its card's `team` lists `team:MANAGER:MEMBER` nodes,
@@ -290,7 +273,12 @@ pub fn build_with(
 
     let shown = overview::lanes(overview);
     // What shows before the owner asks for the muted ones too.
-    let seen = |lane: &[&Value]| lane.iter().filter(|agent| !overview::quiet(agent)).count();
+    let seen = |lane: &[&Value]| -> Vec<String> {
+        lane.iter()
+            .filter(|agent| !overview::quiet(agent))
+            .map(|agent| key(agent))
+            .collect()
+    };
     let (asking, busy) = (seen(&shown.needs), seen(&shown.working));
     let mut lanes = Vec::new();
     let mut projects: Vec<(bool, String)> = Vec::new();
@@ -331,12 +319,14 @@ pub fn build_with(
             let mut node = json!({
                 "kind": "agent",
                 "style": "card",
+                "lane": id,
                 "agent": agent,
                 "facets": {
                     "project": [agent_project],
                     "provider": [provider],
                     "team": team(&card, &managers),
                     "muted": ["show"],
+                    "away": ["show"],
                 },
                 "search": [name, text(&agent["detail"]), text(&agent["project"]), text(&agent["provider"])],
             });
@@ -374,19 +364,25 @@ pub fn build_with(
         lanes.push(lane_key);
     }
     trees(&mut nodes, &carded, &managers);
-    let open = if asking > 0 {
-        "lane:needs"
-    } else {
-        "lane:working"
-    };
+    let open = overview::open_lane(asking.len());
     nodes.insert(
         "lanes".into(),
-        json!({"kind": "lanes", "open": open, "animate": "move", "children": lanes}),
+        json!({"kind": "lanes", "open": open, "awake": true, "animate": "move", "children": lanes}),
+    );
+    // What shows or hides the cards put away: messaging fills it in, as it alone knows the chats
+    // the owner snoozed or settled. It does not show until then.
+    nodes.insert(
+        "away:line".into(),
+        json!({"kind": "row", "awake": true, "only": {"away": ["never"]},
+            "on": {"filter": {"away": ["show"]}}}),
+    );
+    nodes.insert(
+        "away".into(),
+        json!({"kind": "list", "children": ["away:line"]}),
     );
 
     // The filters.
-    // Chats first, then those needing the owner, then by name.
-    projects.sort_by_key(|(needs, name)| (name != vendetta_protocol::CHATS, !needs, name.clone()));
+    projects.sort_by_cached_key(|(needs, name)| overview::project_option_key(name, *needs));
     leaders.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
     let project_options: Vec<Value> = projects
         .iter()
@@ -403,12 +399,14 @@ pub fn build_with(
         .collect();
     nodes.insert(
         "filters".into(),
-        json!({"kind": "filter_bar", "facets": [
+        json!({"kind": "filter_bar", "awake": true, "facets": [
             {"id": "muted", "label": "Hide muted", "style": "toggle",
                 "options": [{"value": "show", "label": "Show muted"}]},
             {"id": "project", "label": "Project", "style": "menu", "options": project_options},
             {"id": "provider", "label": "Harness", "style": "menu", "options": provider_options},
             {"id": "team", "label": "Team", "style": "menu", "icon": {"symbol": "team"}, "options": team_options},
+            {"id": "away", "label": "Put away", "style": "line",
+                "options": [{"value": "show", "label": "Shown"}]},
         ]}),
     );
 
@@ -416,7 +414,7 @@ pub fn build_with(
     nodes.insert(
         "head".into(),
         json!({"kind": "header", "title": "Overview",
-            "subtitle": verdict(asking, busy),
+            "subtitle": overview::verdict(asking.len(), busy.len()), "awake": true,
             "search": true, "search_label": "Search agents", "trailing": ["projects_btn", "new"]}),
     );
     nodes.insert(
@@ -534,18 +532,12 @@ pub fn build_with(
         }
         seen.len()
     };
-    let active_projects = live_projects.len();
-    let projects_text = if total_projects == 0 {
-        "None yet".to_owned()
-    } else if active_projects > 0 {
-        format!("{total_projects} · {active_projects} active")
-    } else {
-        total_projects.to_string()
-    };
+    let projects_text = overview::projects_text(total_projects, live_projects.len());
+    let projects_awake = json!({"projects": total_projects});
     nodes.insert(
         "coming:projects".into(),
         json!({"kind": "row", "title": "Projects",
-            "spans": [{"text": projects_text, "faint": true}],
+            "spans": [{"text": projects_text, "faint": true}], "awake": projects_awake,
             "on": {"page": "projects"}}),
     );
     coming.push("coming:projects".into());
@@ -558,6 +550,7 @@ pub fn build_with(
         "strip:projects".into(),
         json!({"kind": "row", "kicker": "Projects", "label": "Projects",
             "spans": [{"text": projects_text, "faint": total_projects == 0, "mono": true}],
+            "awake": projects_awake,
             "on": {"page": "projects"}}),
     );
 
@@ -610,11 +603,15 @@ pub fn build_with(
     );
     nodes.insert(
         "top".into(),
-        json!({"kind": "stack", "children": ["head", "filters", "notices", "lanes", "strip"]}),
+        json!({"kind": "stack", "children": ["head", "filters", "notices", "lanes", "away", "strip"]}),
     );
     Built {
         page: json!({"page": PAGE, "title": "Overview", "root": "top", "nodes": nodes}),
-        needs: asking,
+        needs: {
+            let mut needs = asking;
+            needs.sort_unstable();
+            needs
+        },
     }
 }
 
@@ -627,10 +624,10 @@ pub fn build_projects(overview: &Value, projects_list: &Value, pins: &Value) -> 
 
     #[derive(Default)]
     struct Counts {
-        needs: usize,
-        working: usize,
-        ready: usize,
-        ended: usize,
+        needs: Vec<String>,
+        working: Vec<String>,
+        ready: Vec<String>,
+        ended: Vec<String>,
         default_place: String,
     }
 
@@ -659,10 +656,10 @@ pub fn build_projects(overview: &Value, projects_list: &Value, pins: &Value) -> 
             }
             let entry = by_name.entry(name.to_owned()).or_default();
             match slot {
-                "needs" => entry.needs += 1,
-                "working" => entry.working += 1,
-                "ready" => entry.ready += 1,
-                _ => entry.ended += 1,
+                "needs" => entry.needs.push(key(agent)),
+                "working" => entry.working.push(key(agent)),
+                "ready" => entry.ready.push(key(agent)),
+                _ => entry.ended.push(key(agent)),
             }
         }
     }
@@ -672,18 +669,22 @@ pub fn build_projects(overview: &Value, projects_list: &Value, pins: &Value) -> 
         .filter_map(Value::as_str)
         .collect();
     let mut ordered: Vec<(String, Counts)> = by_name.into_iter().collect();
+    // Chats first, then the pinned in their order, then the rest.
+    let rank = |name: &str| match name {
+        vendetta_protocol::CHATS => 0,
+        _ => {
+            1 + pinned_order
+                .iter()
+                .position(|p| *p == name)
+                .unwrap_or(pinned_order.len())
+        }
+    };
     ordered.sort_by_key(|(name, counts)| {
-        let pin_idx = pinned_order
-            .iter()
-            .position(|p| p == name)
-            .unwrap_or(usize::MAX);
         (
-            name != vendetta_protocol::CHATS,
-            pin_idx == usize::MAX,
-            pin_idx,
-            counts.needs == 0,
-            counts.working == 0,
-            counts.ready == 0,
+            rank(name),
+            counts.needs.is_empty(),
+            counts.working.is_empty(),
+            counts.ready.is_empty(),
             name.clone(),
         )
     });
@@ -696,25 +697,11 @@ pub fn build_projects(overview: &Value, projects_list: &Value, pins: &Value) -> 
         if pinned {
             spans.push(json!({"text": "Pinned", "tone": "accent"}));
         }
-        if counts.needs > 0 {
-            spans.push(json!({
-                "text": format!("{} {}", counts.needs, if counts.needs == 1 { "needs you" } else { "need you" }),
-                "tone": "ask"
-            }));
-        }
-        if counts.working > 0 {
-            spans.push(json!({"text": format!("{} working", counts.working), "tone": "ok"}));
-        }
-        if counts.ready > 0 {
-            spans.push(json!({"text": format!("{} ready", counts.ready)}));
-        }
-        if counts.needs == 0 && counts.working == 0 && counts.ready == 0 {
-            if counts.ended > 0 {
-                spans.push(json!({"text": format!("{} ended today", counts.ended), "faint": true}));
-            } else {
-                spans.push(json!({"text": "No live agents", "faint": true}));
-            }
-        }
+        let lead = spans.len();
+        spans.extend(overview::project_spans(
+            [&counts.needs, &counts.working, &counts.ready, &counts.ended].map(Vec::len),
+        ));
+        let counted = spans.len() - lead;
         if !counts.default_place.is_empty() && counts.default_place != "host" {
             spans.push(json!({"text": counts.default_place, "faint": true, "mono": true}));
         }
@@ -735,18 +722,25 @@ pub fn build_projects(overview: &Value, projects_list: &Value, pins: &Value) -> 
             "on": {"navigate": {"project": {"name": name}}}
         }));
         let key = node_key("project", name);
-        nodes.insert(
-            key.clone(),
-            json!({
-                "kind": "row",
-                "project": project(name),
-                "title": name,
-                "spans": spans,
-                "search": [name, counts.default_place],
-                "on": {"navigate": {"project": {"name": name}}},
-                "actions": actions,
-            }),
-        );
+        let mut row = json!({
+            "kind": "row",
+            "project": project(name),
+            "title": name,
+            "spans": spans,
+            "search": [name, counts.default_place],
+            "on": {"navigate": {"project": {"name": name}}},
+            "actions": actions,
+        });
+        // Messaging counts these again without the chats put away, and orders the rows by it.
+        let live = [&counts.needs, &counts.working, &counts.ready];
+        let short = |lane: &Vec<String>| -> Vec<String> {
+            lane.iter().map(|key| overview::short_key(key)).collect()
+        };
+        if live.map(Vec::len).iter().sum::<usize>() <= MAX_AWAKE {
+            row["awake"] = json!({"spans": [lead, counted], "chats": live.map(short),
+                "ended": counts.ended.len(), "row": key, "rank": rank(name)});
+        }
+        nodes.insert(key.clone(), row);
         children.push(key);
     }
 
@@ -759,34 +753,12 @@ pub fn build_projects(overview: &Value, projects_list: &Value, pins: &Value) -> 
 
     let active = ordered
         .iter()
-        .filter(|(_, c)| c.needs + c.working + c.ready > 0)
+        .filter(|(_, c)| c.needs.len() + c.working.len() + c.ready.len() > 0)
         .count();
-    let subtitle = if ordered.is_empty() {
-        "No projects yet".to_owned()
-    } else if active > 0 {
-        format!(
-            "{} {} · {active} active",
-            ordered.len(),
-            if ordered.len() == 1 {
-                "project"
-            } else {
-                "projects"
-            }
-        )
-    } else {
-        format!(
-            "{} {}",
-            ordered.len(),
-            if ordered.len() == 1 {
-                "project"
-            } else {
-                "projects"
-            }
-        )
-    };
     nodes.insert(
         "head".into(),
-        json!({"kind": "header", "title": "Projects", "subtitle": subtitle,
+        json!({"kind": "header", "title": "Projects", "awake": {"projects": ordered.len()},
+            "subtitle": overview::projects_subtitle(ordered.len(), active),
             "search": true, "search_label": "Search projects", "trailing": ["back", "new"]}),
     );
     nodes.insert(
@@ -806,7 +778,10 @@ pub fn build_projects(overview: &Value, projects_list: &Value, pins: &Value) -> 
                 "text": "Start an agent in a folder to track its project here."}),
         );
     } else {
-        nodes.insert("list".into(), json!({"kind": "list", "children": children}));
+        nodes.insert(
+            "list".into(),
+            json!({"kind": "list", "children": children, "awake": true}),
+        );
     }
     nodes.insert(
         "top".into(),
@@ -816,9 +791,9 @@ pub fn build_projects(overview: &Value, projects_list: &Value, pins: &Value) -> 
 }
 
 /// The nav entry that opens the page, with the count needing the owner.
-pub fn contributions(needs: usize) -> Value {
+pub fn contributions(needs: &[String]) -> Value {
     json!([{"id": PAGE, "slot": "nav", "label": "Overview", "icon": {"symbol": "grid"},
-        "home": true, "order": 0, "badge": needs,
+        "home": true, "order": 0, "badge": needs.len(), "badge_chats": needs,
         "on": {"page": PAGE}}])
 }
 
@@ -882,7 +857,7 @@ mod tests {
     fn lanes_hold_each_conversation_once_with_its_facets() {
         let built = build(&overview(), &HashMap::new());
         let nodes = nodes(&built);
-        assert_eq!(built.needs, 1);
+        assert_eq!(built.needs.len(), 1);
         assert_eq!(nodes["lane:needs"]["children"], json!(["agent:member"]));
         assert_eq!(nodes["lane:working"]["children"], json!(["agent:lead"]));
         // The ended copy of a live conversation stays out.
@@ -937,8 +912,8 @@ mod tests {
         assert_eq!(card["agent"]["topic"], "chat-1");
         assert_eq!(card["agent"]["state"], "idle");
         assert_eq!(card["facets"]["project"], json!(["ui-project"]));
-        assert_eq!(built.needs, 0);
-        assert_eq!(contributions(built.needs)[0]["badge"], 0);
+        assert_eq!(built.needs.len(), 0);
+        assert_eq!(contributions(&built.needs)[0]["badge"], 0);
 
         let mut asking = idle;
         asking["state"] = json!("approval");
@@ -949,7 +924,7 @@ mod tests {
         assert_eq!(needs["lane:ready"]["children"], json!([]));
         assert_eq!(needs["agent:fixture"]["answers"], true);
         assert_eq!(needs["agent:fixture"]["agent"]["state"], "approval");
-        let entry = &contributions(built.needs)[0];
+        let entry = &contributions(&built.needs)[0];
         assert!(
             entry["home"] == true && entry["slot"] == "nav" && entry["badge"] == 1,
             "{entry}"
@@ -975,7 +950,7 @@ mod tests {
             &HashMap::new(),
         );
         let nodes = nodes(&built);
-        assert_eq!(built.needs, 3);
+        assert_eq!(built.needs.len(), 3);
         assert_eq!(nodes["head"]["subtitle"], "3 need you · 1 working");
         let lane = |id: &str| -> BTreeSet<String> {
             list(&nodes[&format!("lane:{id}")], "children")
@@ -994,6 +969,63 @@ mod tests {
         let hidden = |id: &str| nodes[&format!("agent:{id}")]["only"].is_object();
         assert!(hidden("quiet") && hidden("member"));
         assert!(!hidden("approves") && !hidden("spent"));
+    }
+
+    /// Messaging alone knows the chats put away: this is what it counts again without them.
+    #[test]
+    fn what_counts_agents_is_marked_for_messaging_and_draws_the_same_without_it() {
+        let built = build(&overview(), &HashMap::new());
+        let page = nodes(&built);
+        for (card, lane) in [
+            ("member", "needs"),
+            ("lead", "working"),
+            ("sub", "ready"),
+            ("gone", "ended"),
+        ] {
+            assert_eq!(page[&format!("agent:{card}")]["lane"], lane);
+        }
+        assert!(
+            page[&team_key("lead", "sub")]["lane"].is_null(),
+            "a copy is not counted"
+        );
+        for key in ["head", "lanes", "filters", "away:line"] {
+            assert_eq!(page[key]["awake"], true, "{key}");
+        }
+        for key in ["strip:projects", "coming:projects"] {
+            assert_eq!(page[key]["awake"], json!({"projects": 2}), "{key}");
+        }
+        // Until messaging fills it in, the line does not show.
+        let drawn: vendetta_kit::ui::Page = serde_json::from_value(built.page.clone()).unwrap();
+        let seen = vendetta_kit::ui::visible(&drawn, &vendetta_kit::ui::Filter::default());
+        assert!(seen.hidden.contains(&"away:line".to_owned()) && seen.lines.is_empty());
+
+        // The badge names its chats, in one order however they sit in the lane.
+        let asking = |order: [&str; 2]| {
+            let agents = order.map(|id| agent(id, "web", "claude", "question"));
+            contributions(&build(&json!({"attention": agents}), &HashMap::new()).needs)
+        };
+        assert_eq!(asking(["b", "a"])[0]["badge_chats"], json!(["a", "b"]));
+        assert_eq!(asking(["b", "a"]), asking(["a", "b"]));
+    }
+
+    #[test]
+    fn a_projects_row_names_its_live_agents_unless_they_are_too_many() {
+        let many = |count: usize| {
+            let agents: Vec<Value> = (0..count)
+                .map(|n| agent(&format!("a{n}"), "web", "claude", "running"))
+                .collect();
+            let overview =
+                json!({"running": agents, "ended": [agent("old", "web", "claude", "exited")]});
+            let page = build_projects(&overview, &json!({}), &json!({}));
+            page["nodes"]["project:web"].clone()
+        };
+        assert_eq!(
+            many(1)["awake"],
+            json!({"spans": [0, 1], "chats": [[], [overview::short_key("a0")], []],
+                "ended": 1, "row": "project:web", "rank": 1})
+        );
+        assert!(many(MAX_AWAKE).to_string().len() < 16 * 1024);
+        assert!(many(MAX_AWAKE + 1)["awake"].is_null());
     }
 
     #[test]
@@ -1324,6 +1356,6 @@ mod tests {
         assert_eq!(nodes["lanes"]["open"], "lane:working");
         assert_eq!(nodes["head"]["subtitle"], "All quiet");
         assert_eq!(nodes["strip:today"]["spans"][0]["text"], "Tasks are off");
-        assert_eq!(contributions(0)[0]["badge"], 0);
+        assert_eq!(contributions(&[])[0]["badge"], 0);
     }
 }

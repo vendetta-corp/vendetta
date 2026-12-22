@@ -1,0 +1,16 @@
+name: Web tools
+description: >-
+  What the web client's checks need on ubuntu-24.04: the kit's WebAssembly target, wasm-bindgen at the
+  version crates/kit pins, and Chrome's path.
+runs:
+  using: composite
+  steps:
+    - name: Web tools
+      shell: bash
+      run: |
+        rustup target add wasm32-unknown-unknown
+        want=$(sed -n 's/^wasm-bindgen = { version = "=\([^"]*\)".*/\1/p' crates/kit/Cargo.toml)
+        url="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$want/wasm-bindgen-$want-x86_64-unknown-linux-musl.tar.gz"
+        .github/scripts/retry curl -fsSL -o /tmp/wasm-bindgen.tar.gz "$url"
+        tar xzf /tmp/wasm-bindgen.tar.gz -C "$HOME/.cargo/bin" --strip-components=1 "wasm-bindgen-$want-x86_64-unknown-linux-musl/wasm-bindgen"
+        echo "CHROME_PATH=/usr/bin/google-chrome-stable" >> "$GITHUB_ENV"

@@ -51,6 +51,8 @@ pub struct LevelGate {
     loud_since: Option<f64>,
     quiet_since: Option<f64>,
     pub heard_at: Option<f64>,
+    /// It ended, and hears speech that goes on as `Heard` again.
+    pub paused: bool,
 }
 
 impl LevelGate {
@@ -59,11 +61,14 @@ impl LevelGate {
             self.floor = Some(level);
             return None;
         };
-        if self.heard_at.is_none() {
+        if self.heard_at.is_none() || self.paused {
             if level > (floor + SPEECH_MARGIN).max(SPEECH_FLOOR) {
                 let since = *self.loud_since.get_or_insert(time);
                 if time - since > SPEECH_HOLD {
-                    self.heard_at = Some(time);
+                    self.heard_at.get_or_insert(time);
+                    self.paused = false;
+                    self.quiet_since = None;
+                    self.loud_since = None;
                     return Some(LevelGateEvent::Heard);
                 }
             } else {
@@ -80,6 +85,7 @@ impl LevelGate {
         if level < floor + SILENCE_MARGIN {
             let since = *self.quiet_since.get_or_insert(time);
             if time - since > END_SILENCE {
+                self.paused = true;
                 return Some(LevelGateEvent::Ended);
             }
         } else {
@@ -107,6 +113,8 @@ pub enum LevelTurnEvent {
 pub struct LevelTurn {
     gate: LevelGate,
     limit: f64,
+    /// It reached its longest or the limit, and said so.
+    full: bool,
 }
 
 impl LevelTurn {
@@ -115,17 +123,21 @@ impl LevelTurn {
         LevelTurn {
             gate: LevelGate::default(),
             limit,
+            full: false,
         }
     }
 
-    /// The level at `time`, seconds since the turn began.
+    /// The level at `time`, seconds since the turn began. A turn still fed after its end hears
+    /// speech that goes on as `Heard` again, and ends again.
     pub fn feed(&mut self, level: f32, time: f64) -> Option<LevelTurnEvent> {
         let event = self.gate.feed(level, time);
         if event == Some(LevelGateEvent::Ended) {
             return Some(LevelTurnEvent::End);
         }
         match self.gate.heard_at {
+            Some(_) if self.full || self.gate.paused => None,
             Some(heard) if time - heard > LONGEST_TURN || time >= self.limit => {
+                self.full = true;
                 Some(LevelTurnEvent::End)
             }
             Some(_) => event.map(|_| LevelTurnEvent::Heard),
@@ -143,6 +155,11 @@ impl LevelTurn {
 
     pub fn heard(&self) -> bool {
         self.gate.heard_at.is_some()
+    }
+
+    /// It ended, and nothing was said since.
+    pub fn ended(&self) -> bool {
+        self.full || self.gate.paused
     }
 }
 
