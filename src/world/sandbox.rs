@@ -508,6 +508,7 @@ impl Boxes {
             vendetta_instance::spawn(move || relay_while_thawed(from, to, &frozen));
         }
         let alive = reporter.alive.clone();
+        let quiet = far.try_clone()?;
         if let Some(running) = self
             .state()
             .containers
@@ -527,6 +528,9 @@ impl Boxes {
                         far,
                         Box::new(output),
                         connect,
+                        move || {
+                            let _ = quiet.shutdown(std::net::Shutdown::Both);
+                        },
                     ) {
                         eprintln!("world: the reporter ended: {error:#}");
                     }

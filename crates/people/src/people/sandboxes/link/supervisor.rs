@@ -1,7 +1,7 @@
 //! Sandbox link registry, supervisor polling loop, runtime describe, and
 //! default provider selection.
 
-use super::{Known, Link, POLL};
+use super::{Known, Link, PING, POLL};
 use crate::people::sandboxes::provisioner::{Runtime, Status};
 use crate::people::sandboxes::{Sandbox, Settings, cli, configured, instance, settings};
 use anyhow::{Context, Result, anyhow, bail};
@@ -119,6 +119,11 @@ pub fn start(config: Option<PathBuf>, publish: Publish) -> Arc<Links> {
         .name("sandboxes".into())
         .spawn(move || supervisor.supervise())
         .expect("sandbox supervisor thread");
+    let pinged = links.clone();
+    vendetta_instance::Builder::new()
+        .name("link pings".into())
+        .spawn(move || pinged.ping())
+        .expect("sandbox pings' thread");
     links
 }
 
@@ -177,6 +182,19 @@ impl Links {
                 .or_insert_with(|| Arc::new(Link::new(sandbox.clone())));
         }
         configured
+    }
+
+    /// Asks every link's reporter for a sign of life, on a pace of its own.
+    fn ping(self: Arc<Self>) {
+        let heartbeat =
+            vendetta_protocol_rt::Heartbeat::new("Sandbox pings", Duration::from_secs(60));
+        loop {
+            heartbeat.beat();
+            for link in self.all() {
+                link.ping();
+            }
+            thread::sleep(vendetta_protocol::timer("LINK_PING", PING));
+        }
     }
 
     fn supervise(self: Arc<Self>) {
@@ -323,15 +341,6 @@ impl Links {
                 }
                 Some(container) => match container.status {
                     Status::Running => {
-                        let live = link.conn.lock().unwrap().clone();
-                        if let Some(conn) = &live {
-                            if conn.stalled() {
-                                // It stopped reading or answering: relink.
-                                conn.close();
-                            } else {
-                                conn.ping();
-                            }
-                        }
                         link.ensure_conn(self, runtime);
                         let conn = link.conn.lock().unwrap().clone();
                         let up = conn.is_some_and(|conn| {

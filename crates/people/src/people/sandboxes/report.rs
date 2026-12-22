@@ -2,7 +2,7 @@
 //! worker runs it with `RUNTIME exec -i`; it carries several connections to
 //! the sandbox's control socket over stdio as JSON lines, and runs a few tmux
 //! operations of its own. It reads stdin and exits on EOF, so a host link that
-//! dies ends it.
+//! dies ends it, and on [`SILENCE`], as one cut without an EOF says nothing more.
 //!
 //! The lines are `vendetta_link`'s, the host its dialer: the host opens
 //! channels (`open`, `frame`, `close`), the reporter answers on them (`frame`,
@@ -21,8 +21,8 @@ use std::{
     collections::{BTreeMap, HashMap},
     io::{BufReader, Write},
     os::unix::net::UnixStream,
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::{Arc, Mutex, Weak},
+    time::{Duration, Instant},
 };
 use vendetta_link::{Channels, Line, Pipes, Side, read_line};
 
@@ -216,24 +216,69 @@ pub fn run() -> Result<()> {
         std::io::stdin().lock(),
         Box::new(std::io::stdout()),
         Box::new(move || UnixStream::connect(&socket)),
+        || std::process::exit(0),
     )?;
     // The host is gone: end every connection with this process.
     std::process::exit(0);
 }
 
 /// A test's reporter in this process, on `input` and `output`, reaching
-/// its worker through `connect`.
+/// its worker through `connect`; `end` ends `input`.
 #[cfg(feature = "test-hooks")]
 pub fn serve_with(
     input: impl std::io::Read,
     output: Box<dyn Write + Send>,
     connect: Connect,
+    end: impl FnOnce() + Send + 'static,
 ) -> Result<()> {
-    serve(input, output, connect)
+    serve(input, output, connect, end)
 }
 
-/// The reporter on `input` and `output`, until the host ends `input`.
-fn serve(input: impl std::io::Read, output: Box<dyn Write + Send>, connect: Connect) -> Result<()> {
+/// When the reporter last heard its host.
+struct Heard(Mutex<Instant>);
+
+impl Heard {
+    /// Whether the host was quiet for too long until now; heard from now on.
+    fn again(&self) -> bool {
+        let mut last = self.0.lock().unwrap();
+        let quiet = last.elapsed() >= silence();
+        *last = Instant::now();
+        quiet
+    }
+}
+
+fn silence() -> Duration {
+    vendetta_protocol::deadline("LINK_REPORTER_SILENCE", SILENCE)
+}
+
+/// Calls `end` once the host was quiet for [`SILENCE`], from a thread of its
+/// own: the reporter's blocks on a read that nothing will end.
+fn watch(heard: Weak<Heard>, end: impl FnOnce() + Send + 'static) -> Result<()> {
+    vendetta_instance::Builder::new()
+        .name("host silence".into())
+        .spawn(move || {
+            // Gone with the reporter it watches.
+            while let Some(heard) = heard.upgrade() {
+                let left = silence().saturating_sub(heard.0.lock().unwrap().elapsed());
+                if left.is_zero() {
+                    return end();
+                }
+                drop(heard);
+                std::thread::sleep(left);
+            }
+        })
+        .context("Start the silence's thread")?;
+    Ok(())
+}
+
+/// The reporter on `input` and `output`, until the host ends `input`, or
+/// went quiet: `end` then ends it.
+fn serve(
+    input: impl std::io::Read,
+    output: Box<dyn Write + Send>,
+    connect: Connect,
+    end: impl FnOnce() + Send + 'static,
+) -> Result<()> {
     let sandbox =
         vendetta_instance::var(INSIDE_ENV).context("sandbox-report runs only in a sandbox")?;
     let connect: Arc<Connect> = Arc::new(connect);
@@ -257,6 +302,8 @@ fn serve(input: impl std::io::Read, output: Box<dyn Write + Send>, connect: Conn
             copied: super::copies::marks(),
         })),
     );
+    let heard = Arc::new(Heard(Mutex::new(Instant::now())));
+    watch(Arc::downgrade(&heard), end)?;
     let up: Arc<dyn Fn(&Up) + Send + Sync> = {
         let out = out.clone();
         Arc::new(move |up: &Up| send_up(&out, up))
@@ -278,7 +325,9 @@ fn serve(input: impl std::io::Read, output: Box<dyn Write + Send>, connect: Conn
     });
     let mut input = BufReader::new(input);
     loop {
-        let Some(line) = read_line(&mut input)? else {
+        // A line left on a link its host gave up, read once this process was
+        // thawed, is as good as its end.
+        let Some(line) = read_line(&mut input)?.filter(|_| !heard.again()) else {
             for (_, stream) in channels.streams.lock().unwrap().drain() {
                 let _ = stream.shutdown(std::net::Shutdown::Both);
             }
@@ -562,6 +611,83 @@ mod tests {
                 ..
             }))
         ));
+    }
+
+    /// A reporter whose worker is a socket nobody answers on, `input` its
+    /// host: the connections it made, and what it wrote.
+    fn reporter(
+        silence_ms: &str,
+        input: impl std::io::Read + Send + 'static,
+        output: UnixStream,
+        end: impl FnOnce() + Send + 'static,
+    ) -> (
+        std::thread::JoinHandle<Result<()>>,
+        std::sync::mpsc::Receiver<UnixStream>,
+    ) {
+        vendetta_layers_testing::serve();
+        let instance = vendetta_instance::Instance::new("reporter");
+        instance.set_var(INSIDE_ENV, "m");
+        instance.set_var("VENDETTA_TEST_LINK_REPORTER_SILENCE_MS", silence_ms);
+        let (made, connections) = std::sync::mpsc::channel();
+        let connect = move || {
+            let (near, far) = UnixStream::pair()?;
+            let _ = made.send(far);
+            Ok(near)
+        };
+        let serving = instance.run(|| {
+            vendetta_instance::spawn(move || serve(input, Box::new(output), Box::new(connect), end))
+        });
+        (serving, connections)
+    }
+
+    /// A link cut without an end: nothing more is ever read from it.
+    #[test]
+    fn a_reporter_whose_host_went_quiet_ends_with_its_connections() {
+        use std::io::Read;
+        let (mut host, input) = UnixStream::pair().unwrap();
+        let (output, ending) = (input.try_clone().unwrap(), input.try_clone().unwrap());
+        let (serving, connections) = reporter("400", input, output, move || {
+            let _ = ending.shutdown(std::net::Shutdown::Both);
+        });
+        host.write_all(b"{\"open\":{\"c\":1}}\n").unwrap();
+        // The first only asks whether the worker is up.
+        let _asked = connections.recv().unwrap();
+        let mut opened = connections.recv().unwrap();
+        serving.join().unwrap().unwrap();
+        assert_eq!(opened.read(&mut [0; 1]).unwrap(), 0, "its connection ended");
+    }
+
+    /// One stopped for longer than that finds lines of a link its host gave
+    /// up long ago, whose commands went over the next one since.
+    #[test]
+    fn a_reporter_does_nothing_it_was_told_before_a_long_stop() {
+        struct Stopped(Option<Vec<u8>>);
+        impl std::io::Read for Stopped {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                let Some(line) = self.0.take() else {
+                    return Ok(0);
+                };
+                // sleep-ok: the process was stopped for longer than the silence.
+                std::thread::sleep(Duration::from_millis(300));
+                buffer[..line.len()].copy_from_slice(&line);
+                Ok(line.len())
+            }
+        }
+        let line = b"{\"open\":{\"c\":1}}\n".to_vec();
+        let (_host, output) = UnixStream::pair().unwrap();
+        // Its watchdog slept as long as its reader did.
+        let (serving, connections) = reporter("200", Stopped(Some(line)), output, || {});
+        serving.join().unwrap().unwrap();
+        assert_eq!(connections.iter().count(), 1, "the stale open was served");
+    }
+
+    #[test]
+    fn a_host_is_quiet_only_after_a_whole_silence_without_a_line() {
+        let heard = Heard(Mutex::new(Instant::now()));
+        assert!(!heard.again());
+        *heard.0.lock().unwrap() -= SILENCE;
+        assert!(heard.again());
+        assert!(!heard.again(), "heard since");
     }
 
     #[test]

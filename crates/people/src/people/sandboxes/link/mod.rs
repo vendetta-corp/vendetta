@@ -790,27 +790,41 @@ impl Link {
         }
     }
 
-    /// Starts the reporter when none runs and the backoff allows.
-    fn ensure_conn(self: &Arc<Self>, links: &Arc<Links>, runtime: &Runtime) {
-        let mut slot = self.conn.lock().unwrap();
-        if slot
-            .as_ref()
-            .is_some_and(|conn| !conn.closed.load(Ordering::Acquire))
-        {
+    /// A sign of life asked of its reporter, whose link is closed when it
+    /// stopped reading or answering, to be made again. A paused container's
+    /// is left as it is.
+    fn ping(&self) {
+        if self.known().paused() {
             return;
         }
-        if !self.retry.lock().unwrap().ready() {
+        let live = self.conn.lock().unwrap().clone();
+        if let Some(conn) = live.filter(|conn| !conn.closed.load(Ordering::Acquire)) {
+            if conn.stalled() {
+                conn.close();
+            } else {
+                conn.ping();
+            }
+        }
+    }
+
+    /// Starts the reporter when none runs and the backoff allows. Only the
+    /// supervisor does, and what asks for the link meanwhile, which may take a
+    /// host's runtime a while, finds it down rather than wait.
+    fn ensure_conn(self: &Arc<Self>, links: &Arc<Links>, runtime: &Runtime) {
+        let live = self.conn.lock().unwrap().clone();
+        if live.is_some_and(|conn| !conn.closed.load(Ordering::Acquire))
+            || !self.retry.lock().unwrap().ready()
+        {
             return;
         }
         match spawn(runtime, &self.sandbox.container) {
             Ok((conn, stdout)) => {
-                *slot = Some(conn.clone());
+                *self.conn.lock().unwrap() = Some(conn.clone());
                 let (link, links) = (self.clone(), links.clone());
                 vendetta_instance::spawn(move || read(link, links, conn, stdout));
             }
             Err(error) => {
                 self.backoff();
-                drop(slot);
                 self.set(
                     links,
                     Known {
