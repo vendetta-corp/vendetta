@@ -127,7 +127,7 @@ most once: the same method and ID again answers the first result, or waits up to
 worker restarted answers uncertain, as does one whose own error was. A refusal
 (`rejected`, or an error without `uncertain`) ran nothing and is forgotten, so the
 same ID may run again. IDs and results only, never a prompt's text, private in the
-state directory, kept a day, at most 1024 for each person who shares with this worker
+state directory, kept a day, at most 1024 for each person this worker shares with
 and 1024 for all other callers.
 
 A command about an agent of another worker, a sandbox, or a person carries its ID to the
@@ -135,8 +135,8 @@ worker that runs it, which keeps it as above. Asked again after an uncertain out
 goes there once more under the same ID, so once that worker is reachable its first
 result comes back and nothing runs twice; until then every answer is uncertain. One that
 never left (`worker_unreachable`, `sandbox_unreachable`, `peer_unreachable`) is a
-refusal. IDs of different callers never meet: each link passes an ID on as one of its
-own caller's. A worker or coordinator below link protocol 8 keeps no results for others:
+refusal. Each link passes an ID on as its own caller's, so those of different people,
+sandboxes and workers never meet; all callers on one worker share its IDs. A worker or coordinator below link protocol 8 keeps no results for others:
 the command goes there without its ID, and cut off it stays uncertain, never run again.
 
 So asking again under the same ID after an uncertain outcome is safe, on any connection.
@@ -1709,8 +1709,9 @@ The far worker runs only a method whose `remote` names the caller, `host` or `ad
 as any call; the link waits 5 s longer. A sandbox the worker has not looked at yet, or
 whose link has not said hello yet, as right after the worker starts, is waited for up to
 half the deadline first, and the far worker gets what is left. `args` are at most 23 MiB. A call is written
-once and never resent: when a link ends after it, the caller gets `service_uncertain`,
-flagged `uncertain` (it may have run), and the far worker cancels it. Other errors: `sandbox_unknown`,
+once and never resent: when its link ends or its wait runs out after that, the caller gets
+`service_uncertain`, flagged `uncertain` (it may have run), and the far worker cancels it; a
+far worker that answers uncertain reads the same. Other errors: `sandbox_unknown`,
 `person_unknown`, `sandbox_unreachable`, `peer_unreachable`, and the far side's own.
 The far worker serves it as `remote_service_call`: a sandbox's worker on its control socket
 to its host's link alone, a person's worker over the admin's link.

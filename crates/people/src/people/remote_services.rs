@@ -74,13 +74,14 @@ fn from_here(inside_a_sandbox: bool) -> Result<()> {
     Ok(())
 }
 
-/// What a link's failure means to the caller: certain refusals as they are,
-/// an end of the link after the call was written as uncertain.
+/// What a call's failure means to the caller: certain refusals as they are,
+/// and one that may have run (its link ended or its wait ran out after it was
+/// written, or the far worker says so) as uncertain.
 fn outcome(target: &str, result: Result<Value>) -> Result<Value> {
     result.map_err(|error| {
         if vendetta_protocol_rt::uncertain(&error) {
             vendetta_protocol_rt::Uncertain(format!(
-                "service_uncertain: {target}'s link ended during the call: {error:#}; it may have run, and was not resent"
+                "service_uncertain: {target}: {error:#}; it may have run, and was not resent"
             ))
             .into()
         } else {
