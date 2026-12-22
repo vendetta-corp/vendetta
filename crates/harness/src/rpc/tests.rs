@@ -2,6 +2,7 @@
 
 use super::*;
 use std::sync::atomic::{AtomicU32, Ordering};
+use vendetta_protocol::uncertain;
 
 /// A harness whose every answer is made from its request, so a round trip
 /// shows each field arrived.
@@ -820,6 +821,47 @@ fn a_harness_that_trickles_its_answer_is_cut_off_at_the_deadline() {
     );
     // The call's deadline is 2 s, however long the trickle goes on.
     assert!(started.elapsed() < Duration::from_millis(4500));
+}
+
+/// A prompt or a turn's end the harness had whole may have been carried out,
+/// a read did nothing, and an error it answers says which it is.
+#[test]
+fn only_a_call_that_acts_is_uncertain_once_the_harness_had_it() {
+    let prompt = crate::wire::SharedPrompt {
+        server: crate::wire::Process {
+            pid: 1,
+            start: "1".into(),
+        },
+        session_id: "s1".into(),
+        text: "hi".into(),
+    };
+    let turn = crate::wire::SharedTurn {
+        server: prompt.server.clone(),
+        session_id: "s1".into(),
+        all: false,
+    };
+    let reads = |answer: &'static str| {
+        stand_in(move |stream| {
+            let mut line = String::new();
+            let _ = BufReader::new(&stream).read_line(&mut line);
+            let _ = (&stream).write_all(answer.as_bytes());
+        })
+    };
+    let (_directory, ends) = reads("");
+    for error in [
+        ends.prompt(&prompt).unwrap_err(),
+        ends.end_turn(&turn).unwrap_err(),
+    ] {
+        assert!(uncertain(&error) && unavailable(&error), "{error:#}");
+    }
+    let error = ends.user_input_since(&watch()).unwrap_err();
+    assert!(!uncertain(&error) && unavailable(&error), "{error:#}");
+    let (_directory, garbled) = reads("no answer\n");
+    assert!(uncertain(&garbled.prompt(&prompt).unwrap_err()));
+    let (_directory, unknown) = reads("{\"error\":\"Lost\",\"uncertain\":true}\n");
+    assert!(uncertain(&unknown.prompt(&prompt).unwrap_err()));
+    let (_directory, refuses) = reads("{\"error\":\"invalid: uncertain\"}\n");
+    assert!(!uncertain(&refuses.prompt(&prompt).unwrap_err()));
 }
 
 #[test]

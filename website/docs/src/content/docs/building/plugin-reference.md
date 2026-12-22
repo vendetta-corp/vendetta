@@ -475,7 +475,9 @@ worker's calls about them: their transcripts, usage, titles, and launch argument
 
 It serves a Unix socket at
 `$XDG_RUNTIME_DIR/vendetta/harnesses/<control socket's name>-ID.sock`, mode 0600 in a 0700
-directory, answering only the worker's process, one JSON line per request and per answer.
+directory, answering only the worker's process, one JSON line per request and per answer:
+`{"ok": VALUE}` or `{"error": MESSAGE}`, with `"uncertain": true` when a `prompt` or
+`end_turn` may have done its work all the same.
 Then it calls `set_harness {declaration}` on its control connection
 ([protocol](/building/protocol/#harnesses)): the worker reaches its socket as the plugin's own
 process before it accepts. Rust harnesses implement `Plugin` in

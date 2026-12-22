@@ -22,8 +22,9 @@ use vendetta_harness::{
     wire::{Client, Clients, ClientsQuery, SharedPrompt, SharedTurn, Took, Viewer},
 };
 use vendetta_protocol_rt::{
+    acting,
     bounded::{self, Within},
-    process,
+    process, unknown,
 };
 
 /// The server's control socket, under its `CODEX_HOME`.
@@ -146,22 +147,26 @@ pub(crate) fn end_turn(turn: &SharedTurn) -> Result<()> {
     let mut ends = vec![turn.session_id.clone()];
     if turn.all {
         ends.extend(asked.descendants(&turn.session_id)?);
+    }
+    acting(|| {
+        if turn.all {
+            for id in &ends {
+                asked.call("thread/backgroundTerminals/clean", json!({"threadId": id}))?;
+            }
+        }
         for id in &ends {
-            asked.call("thread/backgroundTerminals/clean", json!({"threadId": id}))?;
+            // No turn named: whichever runs.
+            asked.call("turn/interrupt", json!({"threadId": id, "turnId": ""}))?;
         }
-    }
-    for id in &ends {
-        // No turn named: whichever runs.
-        asked.call("turn/interrupt", json!({"threadId": id, "turnId": ""}))?;
-    }
-    for id in &ends {
-        let goes_on = "The turn did not end";
-        while asked.runs(id).context(goes_on)? {
-            ensure!(Instant::now() + ENDING < deadline, goes_on);
-            std::thread::sleep(ENDING);
+        for id in &ends {
+            let goes_on = "The turn did not end";
+            while asked.runs(id).context(goes_on)? {
+                ensure!(Instant::now() + ENDING < deadline, goes_on);
+                std::thread::sleep(ENDING);
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// Gives `prompt` to its conversation as a terminal's Enter does: it starts a
@@ -208,7 +213,9 @@ pub(crate) fn prompt(prompt: &SharedPrompt) -> Result<Took> {
     }
     let mut params = its.params;
     params["threadId"] = json!(prompt.session_id);
-    Ok(match asked.answer(its.method, params)? {
+    // Lost after this, the server may have taken it.
+    let answer = asked.answer(its.method, params).map_err(unknown)?;
+    Ok(match answer {
         Ok(_) => Took::Taken,
         Err(error) => match refused(&error) {
             // Its terminal holds a message back until such a turn has ended.
