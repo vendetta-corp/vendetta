@@ -1719,6 +1719,30 @@ final class ChatScrollTests: XCTestCase {
         return columns
     }
 
+    /// The gap after "Progress" and before a chevron is a stretch of its own: kern on the word's last letter opens
+    /// before that letter in isim ("Progres s 0/5").
+    func testAHeadingsGapIsNoLettersKern() throws {
+        let item = WireProgressItem(id: "1", text: "Fix overlaps", status: .active, link: nil, change: nil)
+        var message = Message(id: "card", topic: "t-lead", from: .agent, ts: 10, kind: .text, text: "Progress 0/5", format: .progressCard)
+        message.progress = WireProgress(
+            id: "p", rev: 1,
+            summary: WireProgressSummary(done: 0, total: 5, active: 1, pending: 4, blocked: 0, abandoned: 0, now: item, next: nil, last_done: nil),
+            phases: [WireProgressPhase(name: "Fix", items: [item])])
+        let row = try XCTUnwrap(ChatBubble.Row(
+            message: message, look: XCTUnwrap(kitLooks([message])[message.id]), day: nil, collapsed: false, active: false, hidesToolCalls: false, sender: nil))
+        guard case .kicker(let heading)? = ChatBubble.content(row).parts.first else { return XCTFail("a heading") }
+        XCTAssertEqual(heading.string, "Progress\u{FFFC}0/5")
+        for line in [heading, ChatBubble.moreTitle("Show more", expand: true)] {
+            line.enumerateAttributes(in: NSRange(location: 0, length: line.length)) { attributes, _, _ in
+                XCTAssertFalse(attributes.keys.contains { $0 == .kern || $0.rawValue == "NSKern" }, line.string)
+            }
+        }
+        // Six points between the word and the figures.
+        let word = heading.attributedSubstring(from: NSRange(location: 0, length: 8)).size().width
+        let figures = heading.attributedSubstring(from: NSRange(location: 9, length: 3)).size().width
+        XCTAssertEqual(heading.size().width, word + 6 + figures, accuracy: 0.5)
+    }
+
     /// `ChatBubble.Row` accepts common text rows (including Markdown tools, tables, cards, and
     /// inactive progress), rejects media and active turns, renders in light and dark, and
     /// re-measures in `ChatScroll` when `hidesToolCalls` toggles without a revision bump.
