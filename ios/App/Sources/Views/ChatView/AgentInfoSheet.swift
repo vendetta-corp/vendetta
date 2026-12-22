@@ -219,10 +219,10 @@ struct AgentInfoSheet: View {
                 if let sandbox {
                     FactRow(label: "Sandbox") {
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Text(info.sandbox?.named ?? sandbox.text).lineLimit(1).truncationMode(.middle)
-                                Text(info.sandbox?.stateLabel ?? "running").foregroundStyle(sandbox.down ? Quiet.alarmInk : Quiet.muted).fixedSize()
-                            }
+                            // Whole, on as many lines as it takes: here is where a name cut elsewhere is read.
+                            (Text(info.sandbox?.named ?? sandbox.text) + Text(verbatim: " ")
+                                + Text(info.sandbox?.stateLabel ?? "running").foregroundStyle(sandbox.down ? Quiet.alarmInk : Quiet.muted))
+                                .fixedSize(horizontal: false, vertical: true)
                             if let reason = info.sandbox?.reason {
                                 Text(reason).foregroundStyle(Quiet.ink2).fixedSize(horizontal: false, vertical: true)
                             }

@@ -851,7 +851,7 @@ struct PlaceRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         // A long name truncates; the badge keeps its word whole.
-                        Text(model.placeName(view)).font(Quiet.Fonts.rowTitle).foregroundStyle(starts ? Quiet.ink : Quiet.muted)
+                        name.font(Quiet.Fonts.rowTitle).foregroundStyle(starts ? Quiet.ink : Quiet.muted)
                             .lineLimit(1).truncationMode(.middle)
                         if isDefault {
                             Text("Default")
@@ -883,6 +883,20 @@ struct PlaceRow: View {
         .buttonStyle(.plain)
         .disabled(!starts && !chosen)
         .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    /// Its name. A new sandbox's keeps "New sandbox on" whole: hosts named alike differ at their ends.
+    @ViewBuilder private var name: some View {
+        let text = model.placeName(view)
+        if view.newSandbox, let host = view.sandboxHost ?? view.host, text.hasSuffix(" \(host)") {
+            HStack(spacing: 0) {
+                Text(verbatim: String(text.dropLast(host.count))).fixedSize()
+                Text(verbatim: host)
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            Text(text)
+        }
     }
 }
 

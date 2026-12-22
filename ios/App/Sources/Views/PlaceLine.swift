@@ -39,6 +39,8 @@ struct PlaceLine: View {
             if let provider, !provider.isEmpty { ProviderIcon(provider: provider, size: logo) }
             if let pair = shown.firstIndex(where: { $0.on != nil }) {
                 PlacePair(parts: Array(shown[...pair]), rest: Array(shown[(pair + 1)...]), states: states).font(font)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(shown.map { $0.kind == .sandbox ? "sandbox \($0.text)" : $0.text }.joined(separator: ", "))
             } else {
                 Self.text(shown)
                     .font(font)
