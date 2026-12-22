@@ -674,14 +674,17 @@ struct HostLabel: View {
         } else {
             WorkerGlyph(icon: model.hostIcon(form), size: 13).accessibilityHidden(true)
             if let on = host.sandboxHost {
-                // Each name gives way in its middle: hosts alike differ at their ends.
+                // Computers give way in their middle, as those alike differ at their ends; "new sandbox" stays whole.
                 Text(host.host).truncationMode(.middle)
                 Image(systemName: "shippingbox").font(.system(size: 12)).accessibilityHidden(true)
-                HStack(spacing: 0) {
-                    Text(host.sandbox ?? "").truncationMode(.middle)
-                    Text(verbatim: " on ").fixedSize()
-                    Text(on).truncationMode(.middle)
+                // Beside each other, never in a stack of their own: the row would give that too little.
+                if form.shown.place?.newSandbox == true {
+                    Text(verbatim: "\(host.sandbox ?? "") on").fixedSize()
+                } else {
+                    Text(host.sandbox ?? "").truncationMode(.tail)
+                    Text(verbatim: "on").fixedSize()
                 }
+                Text(on).truncationMode(.middle)
             } else {
                 Text(host.host).layoutPriority(1)
                 if let box = host.sandbox {
