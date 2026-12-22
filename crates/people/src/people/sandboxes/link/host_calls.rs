@@ -142,8 +142,10 @@ impl<'a> Serving<'a> {
     /// whatever it says.
     fn begin(link: &'a Link, call: u64) -> Option<Self> {
         let mut serving = link.serving.lock().unwrap();
-        (serving.len() < crate::people::sandboxes::host_calls::MAX && serving.insert(call))
-            .then_some(Self(link, call))
+        if serving.len() >= crate::people::sandboxes::host_calls::MAX || !serving.insert(call) {
+            return None;
+        }
+        Some(Self(link, call))
     }
 }
 
