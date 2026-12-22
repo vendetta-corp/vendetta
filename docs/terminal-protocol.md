@@ -27,16 +27,18 @@ popup that waits for the owner holds up nothing else.
 {"method":"capture","params":{"pane":{"server":"kitty:/tmp/k.sock,4242,1731400000,b1","target":"s:w.p"},"lines":200}}
 {"ok":"…text…"}
 {"error":"That terminal has closed"}
+{"error":"The outcome is unknown: …","uncertain":true}
 ```
 
 A request is `{"method": NAME}` or `{"method": NAME, "params": {...}}`. The answer is
-`{"ok": VALUE}` (`null` for methods that return nothing) or `{"error": MESSAGE}`. An
+`{"ok": VALUE}` (`null` for methods that return nothing) or `{"error": MESSAGE}`, with
+`"uncertain": true` when the request may have acted all the same. An
 unknown method or malformed line answers an `error` and keeps the connection open.
 
 Callers wait 10 seconds for an answer, 30 for `place` and `create_session`, and as long
 as it takes for `popup`. A connection that drops after a request was written is
 **uncertain**: the plugin may have acted, and nothing retries it. Refuse before acting when
-you can, so an error means nothing happened.
+you can, so an error means nothing happened; once you may have acted, say `uncertain`.
 
 ## Identities
 

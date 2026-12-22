@@ -20,7 +20,8 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vendetta_protocol_rt::{Uncertain, bounded::Within};
+use vendetta_protocol::Failed;
+use vendetta_protocol_rt::{Uncertain, acting, bounded::Within, certain};
 
 /// A screen or a long paste fits; anything larger is refused.
 const MAX_LINE: u64 = 64 * 1024 * 1024;
@@ -140,6 +141,34 @@ pub enum Request {
     },
 }
 
+impl Request {
+    /// Whether it changes something, so that one cut off may have: a read cut
+    /// off did nothing.
+    fn acts(&self) -> bool {
+        !matches!(
+            self,
+            Self::Hello
+                | Self::ServerKey
+                | Self::Panes
+                | Self::Hosts
+                | Self::Sessions
+                | Self::Capture { .. }
+                | Self::Screen { .. }
+                | Self::InputActivity { .. }
+                | Self::InputRevisions
+                | Self::LaunchProject { .. }
+                | Self::Root { .. }
+                | Self::Viewports
+                | Self::CurrentViewport { .. }
+                | Self::CurrentPane { .. }
+                | Self::GraphicsPass
+                | Self::RecentPanes
+                | Self::AttachCommand { .. }
+                | Self::Placement { .. }
+        )
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Hello {
     kind: String,
@@ -236,19 +265,23 @@ fn connection(
                     }
                     serde_json::json!({"ok": panes})
                 }
-                Err(error) => serde_json::json!({"error": format!("{error:#}")}),
+                Err(error) => failed(&error)?,
             },
             Ok(request) => match answer(backend, request) {
                 Ok(value) => serde_json::json!({"ok": value}),
-                Err(error) => serde_json::json!({"error": format!("{error:#}")}),
+                Err(error) => failed(&error)?,
             },
-            Err(error) => serde_json::json!({"error": format!("Invalid request: {error}")}),
+            Err(error) => failed(&anyhow!("Invalid request: {error}"))?,
         };
         let mut text = serde_json::to_vec(&answer)?;
         text.push(b'\n');
         writer.write_all(&text)?;
     }
     Ok(())
+}
+
+fn failed(error: &anyhow::Error) -> Result<Value> {
+    Ok(serde_json::to_value(Failed::of(error))?)
 }
 
 /// What `request` answers on `backend`.
@@ -504,7 +537,13 @@ impl Remote {
     }
 
     fn call_within<T: DeserializeOwned>(&self, request: &Request, timeout: Duration) -> Result<T> {
-        let answer = call_on(&self.path, &self.idle, request, timeout)?;
+        let answer = call_on(&self.path, &self.idle, request, timeout).map_err(|error| {
+            if request.acts() {
+                error
+            } else {
+                certain(error)
+            }
+        })?;
         *self.answered.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
         Ok(answer)
     }
@@ -543,11 +582,14 @@ fn call_on<T: DeserializeOwned>(
         drop(reader);
         idle.give(stream);
     }
-    let mut answer: Value = serde_json::from_str(&answer).context("Invalid terminal answer")?;
-    if let Some(error) = answer.get("error").and_then(Value::as_str) {
-        return Err(anyhow!("{error}"));
+    let mut answer: Value =
+        serde_json::from_str(&answer).map_err(|error| uncertain(error.into()))?;
+    if answer.get("error").is_some() {
+        let failed: Failed =
+            serde_json::from_value(answer).map_err(|error| uncertain(error.into()))?;
+        return Err(failed.into_error(anyhow::Error::msg));
     }
-    Ok(serde_json::from_value(answer["ok"].take())?)
+    acting(|| Ok(serde_json::from_value(answer["ok"].take())?))
 }
 
 /// `line` sent by `deadline` on a connection of its own.
@@ -906,6 +948,46 @@ mod tests {
         assert_eq!(accepted.load(Ordering::SeqCst), 1);
         assert_eq!(remote.kept(), 1);
         assert!(remote.standing());
+    }
+
+    /// What was cut off after a terminal had it may have acted; a read did
+    /// nothing, and an error it answers says which it is.
+    #[test]
+    fn only_a_request_that_acts_is_uncertain_once_the_terminal_had_it() {
+        let remote = |answer: &'static str| {
+            let (path, gone) = stand_in(move |stream| {
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|read| read > 0) {
+                    let hello = r#"{"ok":{"kind":"fake","persistent":false}}"#;
+                    let known = line.contains(r#""hello""#);
+                    let answer = if known { hello } else { answer };
+                    let _ = (&stream).write_all(answer.as_bytes());
+                    let _ = (&stream).write_all(if answer.is_empty() { b"" } else { b"\n" });
+                    if !known {
+                        return;
+                    }
+                    line.clear();
+                }
+            });
+            (Remote::connect(&path).unwrap(), gone)
+        };
+        let pane = TerminalRef::new("fake,1".into(), "$1:@1.%1".into());
+        for (answer, acted, read) in [
+            ("", true, false),
+            ("no answer", true, false),
+            (r#"{"error":"Lost","uncertain":true}"#, true, false),
+            (r#"{"error":"The outcome is uncertain"}"#, false, false),
+        ] {
+            let (terminal, _gone) = remote(answer);
+            let error = terminal.close(Scope::Pane, &pane).unwrap_err();
+            let known = error.downcast_ref::<Uncertain>().is_none();
+            assert_eq!(!known, acted, "{answer}: {error:#}");
+            let (terminal, _gone) = remote(answer);
+            let error = terminal.capture(&pane, 0).unwrap_err();
+            let known = error.downcast_ref::<Uncertain>().is_none();
+            assert_eq!(!known, read, "{answer}: {error:#}");
+        }
     }
 
     /// An instance whose terminals directory is in `directory`, and the

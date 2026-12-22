@@ -53,7 +53,7 @@ fn set_title(kitty: &Kitty, window: &str, title: &str) {
         return;
     };
     if let Some(instance) = kitty.instance_with_pid(pid) {
-        let _ = rc::call(
+        let _ = rc::act(
             &instance.socket,
             "set-tab-title",
             json!({"title": title, "match": format!("id:{tab}")}),

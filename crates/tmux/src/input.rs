@@ -60,7 +60,7 @@ impl Target {
             "set-option -p -t {} @vendetta_input_revision {revision} ; {command}",
             self.pane,
         );
-        let output = tmux.call(&[
+        let output = tmux.act(&[
             "if-shell",
             "-F",
             "-t",

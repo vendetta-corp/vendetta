@@ -15,7 +15,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vendetta_protocol_rt::process::{process_start, server_identity};
+use vendetta_protocol_rt::{
+    acting, certain,
+    process::{process_start, server_identity},
+    unknown,
+};
 use vendetta_terminal::{
     Backend, Input, KeyPress, LaunchDestination, LaunchReceipt, Pane, Pin, Placement, Root, Scope,
     Screen, Session, TerminalRef, Viewport, split_target, validate_session,
@@ -254,12 +258,12 @@ impl Kitty {
                 "match": format!("id:{window}"),
             }),
         )?;
-        kitten_answer(&answer)
+        kitten_answer(&answer).map_err(certain)
     }
 
     fn typed(&self, pin: &Pin, kind: &str, payload: &str) -> Result<()> {
         let (instance, window) = self.window_of(&pin.location)?;
-        let answer = rc::call(
+        let answer = rc::act(
             &instance.socket,
             "kitten",
             json!({
@@ -281,13 +285,14 @@ impl Kitty {
     }
 
     fn launch(&self, instance: &Instance, payload: Value) -> Result<u64> {
-        let data = rc::call(&instance.socket, "launch", payload);
+        let data = rc::act(&instance.socket, "launch", payload);
         self.listing_changed();
         let data = data?;
         data.as_str()
             .and_then(|id| id.trim().parse().ok())
             .or_else(|| data.as_u64())
             .context("Kitty sent no window; inspect it before retrying")
+            .map_err(unknown)
     }
 
     /// The location of a window a launch just made.
@@ -313,7 +318,10 @@ impl Kitty {
 
 /// What the kitten said, as a result.
 fn kitten_answer(data: &Value) -> Result<Value> {
-    let answer: Value = serde_json::from_str(data.as_str().context("The kitten said nothing")?)?;
+    let answer: Value = acting(|| {
+        let text = data.as_str().context("The kitten said nothing")?;
+        Ok(serde_json::from_str(text)?)
+    })?;
     if let Some(error) = answer["error"].as_str() {
         bail!("{error}");
     }
@@ -541,7 +549,7 @@ impl Backend for Kitty {
             }
         }
         let window = self.launch(&instance, payload)?;
-        let location = self.located(&instance, window)?;
+        let location = self.located(&instance, window).map_err(unknown)?;
         Ok(LaunchReceipt {
             target: location.target,
             server_key: location.server,
@@ -654,13 +662,13 @@ impl Backend for Kitty {
         if found.managed_project.is_some() {
             let tab = tree::kitty_id(&found.window, instance.pid)?;
             // A layout the owner disabled leaves the window unzoomed, not unfocused.
-            let _ = rc::call(
+            let _ = rc::act(
                 &instance.socket,
                 "goto-layout",
                 json!({"layout": "stack", "match": format!("id:{tab}")}),
             );
         }
-        rc::call(
+        rc::act(
             &instance.socket,
             "focus-window",
             json!({"match": format!("id:{window}")}),
@@ -690,14 +698,14 @@ impl Backend for Kitty {
             tab_of(self.listing(&instance)?.as_slice()).context("That terminal has closed")?;
         let matched = format!("id:{tab}");
         if zoomed && !stacked {
-            rc::call(
+            rc::act(
                 &instance.socket,
                 "goto-layout",
                 json!({"layout": tree::STACK, "match": matched}),
             )
             .context("This tab cannot use Kitty's stack layout")?;
         } else if !zoomed && stacked {
-            rc::call(
+            rc::act(
                 &instance.socket,
                 "last-used-layout",
                 json!({"match": matched}),
@@ -706,14 +714,14 @@ impl Backend for Kitty {
             // A tab that never had another layout takes its first other one.
             if tab_of(self.listing(&instance)?.as_slice()).is_some_and(|(stacked, _)| stacked) {
                 let other = other.context("This tab's only layout is stack")?;
-                rc::call(
+                rc::act(
                     &instance.socket,
                     "goto-layout",
                     json!({"layout": other, "match": matched}),
                 )?;
             }
         }
-        rc::call(
+        rc::act(
             &instance.socket,
             "focus-window",
             json!({"match": format!("id:{window}")}),
@@ -740,7 +748,7 @@ impl Backend for Kitty {
                 "tab_title": name,
             }),
         )?;
-        let location = self.located(&instance, window)?;
+        let location = self.located(&instance, window).map_err(unknown)?;
         Ok(TerminalRef::new(location.server, tree::session_id(name)))
     }
 
@@ -752,7 +760,7 @@ impl Backend for Kitty {
             Scope::Session => bail!("Kitty sessions keep their name"),
             Scope::Window => {
                 let tab = tree::kitty_id(tab.context("Invalid tab")?, instance.pid)?;
-                rc::call(
+                rc::act(
                     &instance.socket,
                     "set-tab-title",
                     json!({"title": name, "match": format!("id:{tab}")}),
@@ -760,7 +768,7 @@ impl Backend for Kitty {
             }
             Scope::Pane => {
                 let window = tree::kitty_id(pane.context("Invalid pane")?, instance.pid)?;
-                rc::call(
+                rc::act(
                     &instance.socket,
                     "set-window-title",
                     json!({"title": name, "match": format!("id:{window}")}),
@@ -777,7 +785,7 @@ impl Backend for Kitty {
         match scope {
             Scope::Pane => {
                 let window = tree::kitty_id(pane.context("Invalid pane")?, instance.pid)?;
-                rc::call(
+                rc::act(
                     &instance.socket,
                     "close-window",
                     json!({"match": format!("id:{window}")}),
@@ -785,7 +793,7 @@ impl Backend for Kitty {
             }
             Scope::Window => {
                 let tab = tree::kitty_id(tab.context("Invalid tab")?, instance.pid)?;
-                rc::call(
+                rc::act(
                     &instance.socket,
                     "close-tab",
                     json!({"match": format!("id:{tab}")}),
@@ -800,7 +808,7 @@ impl Backend for Kitty {
                 );
                 for found in panes.iter().filter(|found| found.session == session) {
                     let window = tree::kitty_id(&found.id, instance.pid)?;
-                    rc::call(
+                    rc::act(
                         &instance.socket,
                         "close-window",
                         json!({"match": format!("id:{window}")}),
@@ -815,7 +823,7 @@ impl Backend for Kitty {
         let (socket, window) = parse_viewport(viewport)?;
         let mut args: Vec<String> = vec!["popup".into(), self.popup.as_str().into()];
         args.extend(command.iter().map(|part| (*part).to_owned()));
-        let answer = rc::call(
+        let answer = rc::act(
             socket,
             "kitten",
             json!({
@@ -848,7 +856,7 @@ impl Backend for Kitty {
             )),
             None => args.extend(program.iter().cloned()),
         }
-        let answer = rc::call(
+        let answer = rc::act(
             &instance.socket,
             "kitten",
             json!({"kitten": self.kitten()?, "args": args, "match": "recent:0"}),
@@ -865,7 +873,7 @@ impl Backend for Kitty {
         };
         let mut args: Vec<String> = vec!["popup".into(), "panel".into()];
         args.extend(command.iter().cloned());
-        let answer = rc::call(
+        let answer = rc::act(
             &instance.socket,
             "kitten",
             json!({"kitten": self.kitten()?, "args": args}),
@@ -879,7 +887,7 @@ impl Backend for Kitty {
             Some(viewport) => parse_viewport(viewport)?.0.to_owned(),
             None => self.first_instance()?.socket,
         };
-        rc::call(&socket, "action", json!({"action": "select_tab"}))?;
+        rc::act(&socket, "action", json!({"action": "select_tab"}))?;
         Ok(())
     }
 

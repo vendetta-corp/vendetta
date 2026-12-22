@@ -1,13 +1,13 @@
 //! Native project agent panes. A gate preserves the root PID across exec so
 //! provenance is installed before providers or their hooks can run.
 use crate::{LaunchDestination, LaunchReceipt, Tmux, server_identity, server_parts};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
 };
-use vendetta_protocol_rt::process::process_start;
+use vendetta_protocol_rt::{acting, process::process_start, unknown};
 
 pub const WINDOW_OPTION: &str = "@vendetta_agents";
 const METADATA: &str = "@vendetta_launch";
@@ -630,7 +630,8 @@ pub(crate) fn launch(
     }
     let output = launch
         .output()
-        .context("Managed launch may have started; do not replay")?;
+        .context("Managed launch may have started; do not replay")
+        .map_err(unknown)?;
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr);
         // With no server before and none after, nothing of this launch runs:
@@ -638,141 +639,147 @@ pub(crate) fn launch(
         if current.is_none() && matches!(tmux.server_running(), Ok(false)) {
             bail!("Managed launch did not start: {}", error.trim());
         }
-        bail!("Managed launch may have started; do not replay: {error}");
+        return Err(unknown(anyhow!(
+            "Managed launch may have started; do not replay: {error}"
+        )));
     }
-    let launched =
-        String::from_utf8(output.stdout).context("Invalid launch identity; do not replay")?;
-    let fields: Vec<_> = launched.trim_end_matches('\n').split('\t').collect();
-    ensure!(
-        fields.len() == 3,
-        "Managed launch returned no identity; do not replay"
-    );
-    let target = fields[0];
-    let (session, rest) = target
-        .split_once(':')
-        .context("Invalid managed target; do not replay")?;
-    let (window, pane) = rest
-        .split_once('.')
-        .context("Invalid managed target; do not replay")?;
-    ensure!(
-        id(session, '$') && id(window, '@') && id(pane, '%'),
-        "Invalid managed target; do not replay"
-    );
-    let server_key = server_identity(fields[1]);
-    let (_, server_pid, start, boot) =
-        server_parts(&server_key).context("Missing launch server identity; do not replay")?;
-    ensure!(
-        !start.is_empty()
-            && boot.is_some()
-            && current
-                .as_ref()
-                .is_none_or(|expected| *expected == server_key),
-        "Managed launch server changed; do not replay"
-    );
-    let pid: u32 = fields[2].parse()?;
-    let start = process_start(pid);
-    ensure!(
-        !start.is_empty(),
-        "Managed root process unavailable; gate remains closed; do not replay"
-    );
-    if let LaunchDestination::Existing { session_id, .. } = destination {
+    // The pane is there, and its gate may open: nothing past here is a refusal.
+    acting(|| {
+        let launched =
+            String::from_utf8(output.stdout).context("Invalid launch identity; do not replay")?;
+        let fields: Vec<_> = launched.trim_end_matches('\n').split('\t').collect();
         ensure!(
-            session == *session_id,
-            "Managed project changed; gate remains closed"
+            fields.len() == 3,
+            "Managed launch returned no identity; do not replay"
         );
-    }
-    ensure!(
-        expected_window
-            .as_deref()
-            .is_none_or(|expected| expected == window),
-        "Agents window changed; gate remains closed"
-    );
-    let metadata = serde_json::to_string(&Provenance {
-        owner: owner.clone(),
-        project: project.into(),
-        pid,
-        start,
-    })?;
-    // Native panes retain live scrollback across switches and disappear on exit;
-    // no dead panes or placeholder shells accumulate. All other terminal options
-    // (including history-limit, prefix and mouse) inherit the user's configuration.
-    let mut install = queue(&["set-option", "-w", "-t", window, WINDOW_OPTION, &owner]);
-    install.push_str(" ; ");
-    install.push_str(&queue(&[
-        "set-option",
-        "-w",
-        "-t",
-        window,
-        "remain-on-exit",
-        "off",
-    ]));
-    install.push_str(" ; ");
-    install.push_str(&queue(&[
-        "set-option",
-        "-w",
-        "-t",
-        window,
-        "automatic-rename",
-        "off",
-    ]));
-    install.push_str(" ; ");
-    install.push_str(&queue(&["rename-window", "-t", window, "Agents"]));
-    install.push_str(" ; ");
-    let indices = tmux.call(&[
-        "list-windows",
-        "-t",
-        session,
-        "-F",
-        "#{window_id} #{window_index}",
-    ])?;
-    let pinned_identity = format!("{window} 0");
-    let pinned = indices.lines().any(|line| line == pinned_identity);
-    if !pinned {
-        let destination = format!("{session}:0");
-        let occupied = indices.lines().any(|line| line.ends_with(" 0"));
-        let mut pin = vec!["move-window", "-d", "-s", window, "-t", &destination];
-        if occupied {
-            pin.push("-b");
+        let target = fields[0];
+        let (session, rest) = target
+            .split_once(':')
+            .context("Invalid managed target; do not replay")?;
+        let (window, pane) = rest
+            .split_once('.')
+            .context("Invalid managed target; do not replay")?;
+        ensure!(
+            id(session, '$') && id(window, '@') && id(pane, '%'),
+            "Invalid managed target; do not replay"
+        );
+        let server_key = server_identity(fields[1]);
+        let (_, server_pid, start, boot) =
+            server_parts(&server_key).context("Missing launch server identity; do not replay")?;
+        ensure!(
+            !start.is_empty()
+                && boot.is_some()
+                && current
+                    .as_ref()
+                    .is_none_or(|expected| *expected == server_key),
+            "Managed launch server changed; do not replay"
+        );
+        let pid: u32 = fields[2].parse()?;
+        let start = process_start(pid);
+        ensure!(
+            !start.is_empty(),
+            "Managed root process unavailable; gate remains closed; do not replay"
+        );
+        if let LaunchDestination::Existing { session_id, .. } = destination {
+            ensure!(
+                session == *session_id,
+                "Managed project changed; gate remains closed"
+            );
         }
-        install.push_str(&queue(&pin));
+        ensure!(
+            expected_window
+                .as_deref()
+                .is_none_or(|expected| expected == window),
+            "Agents window changed; gate remains closed"
+        );
+        let metadata = serde_json::to_string(&Provenance {
+            owner: owner.clone(),
+            project: project.into(),
+            pid,
+            start,
+        })?;
+        // Native panes retain live scrollback across switches and disappear on exit;
+        // no dead panes or placeholder shells accumulate. All other terminal options
+        // (including history-limit, prefix and mouse) inherit the user's configuration.
+        let mut install = queue(&["set-option", "-w", "-t", window, WINDOW_OPTION, &owner]);
         install.push_str(" ; ");
-    }
-    install.push_str(&queue(&[
-        "set-option",
-        "-p",
-        "-t",
-        pane,
-        METADATA,
-        &metadata,
-    ]));
-    install.push_str(" ; ");
-    if zoom_singleton {
-        // A singleton is fullscreen without tmux's zoom flag. Preserve that
-        // presentation after its first background split without selecting it.
         install.push_str(&queue(&[
-            "if-shell",
-            "-F",
+            "set-option",
+            "-w",
             "-t",
             window,
-            "#{==:#{window_zoomed_flag},0}",
-            &queue(&["resize-pane", "-Z", "-t", window]),
+            "remain-on-exit",
+            "off",
         ]));
         install.push_str(" ; ");
-    }
-    install.push_str(&queue(&["wait-for", "-S", &channel]));
-    install.push_str(" ; display-message -p managed-ready");
-    let condition = format!("#{{&&:#{{==:#{{pid}},{server_pid}}},#{{==:#{{pane_pid}},{pid}}}}}");
-    let released = tmux
-        .call(&["if-shell", "-F", "-t", target, &condition, &install])
-        .context("Managed launch release is uncertain; do not replay")?;
-    ensure!(
-        released.trim() == "managed-ready",
-        "Managed launch target changed; do not replay"
-    );
-    Ok(LaunchReceipt {
-        target: target.into(),
-        server_key,
-        launch_token: None,
+        install.push_str(&queue(&[
+            "set-option",
+            "-w",
+            "-t",
+            window,
+            "automatic-rename",
+            "off",
+        ]));
+        install.push_str(" ; ");
+        install.push_str(&queue(&["rename-window", "-t", window, "Agents"]));
+        install.push_str(" ; ");
+        let indices = tmux.call(&[
+            "list-windows",
+            "-t",
+            session,
+            "-F",
+            "#{window_id} #{window_index}",
+        ])?;
+        let pinned_identity = format!("{window} 0");
+        let pinned = indices.lines().any(|line| line == pinned_identity);
+        if !pinned {
+            let destination = format!("{session}:0");
+            let occupied = indices.lines().any(|line| line.ends_with(" 0"));
+            let mut pin = vec!["move-window", "-d", "-s", window, "-t", &destination];
+            if occupied {
+                pin.push("-b");
+            }
+            install.push_str(&queue(&pin));
+            install.push_str(" ; ");
+        }
+        install.push_str(&queue(&[
+            "set-option",
+            "-p",
+            "-t",
+            pane,
+            METADATA,
+            &metadata,
+        ]));
+        install.push_str(" ; ");
+        if zoom_singleton {
+            // A singleton is fullscreen without tmux's zoom flag. Preserve that
+            // presentation after its first background split without selecting it.
+            install.push_str(&queue(&[
+                "if-shell",
+                "-F",
+                "-t",
+                window,
+                "#{==:#{window_zoomed_flag},0}",
+                &queue(&["resize-pane", "-Z", "-t", window]),
+            ]));
+            install.push_str(" ; ");
+        }
+        install.push_str(&queue(&["wait-for", "-S", &channel]));
+        install.push_str(" ; display-message -p managed-ready");
+        let condition =
+            format!("#{{&&:#{{==:#{{pid}},{server_pid}}},#{{==:#{{pane_pid}},{pid}}}}}");
+        let released = tmux
+            .call(&["if-shell", "-F", "-t", target, &condition, &install])
+            .context("Managed launch release is uncertain; do not replay")?;
+        ensure!(
+            released.trim() == "managed-ready",
+            "Managed launch target changed; do not replay"
+        );
+        Ok(LaunchReceipt {
+            target: target.into(),
+            server_key,
+            launch_token: None,
+        })
     })
 }
 
