@@ -16,7 +16,8 @@ use std::{
 use vendetta_protocol::{
     BuildInfo, Event,
     rpc::coordinator::{
-        LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, Worker, WorkerState, valid_worker_id,
+        LINK_PROTOCOL, LINK_PROTOCOL_MIN, LinkHello, MasterStart, Worker, WorkerState,
+        valid_worker_id,
     },
 };
 use vendetta_protocol_rt::write_private;
@@ -400,6 +401,27 @@ impl Registry {
         Ok(session)
     }
 
+    /// What worker `id`'s Master starts on now, said on its link `session`:
+    /// the next pick of the Master's worker judges rules by it.
+    pub fn set_master_start(&self, id: &str, session: u64, start: MasterStart) -> Result<()> {
+        if !self.holds(id, session) {
+            return Ok(());
+        }
+        let mut records = self.records.lock().unwrap();
+        let Some(record) = records.iter_mut().find(|record| record.id == id) else {
+            return Ok(());
+        };
+        if (&record.master_harness, &record.master_logins) == (&start.harness, &start.logins) {
+            return Ok(());
+        }
+        record.master_harness = start.harness;
+        record.master_logins = start.logins;
+        self.save(&records)?;
+        drop(records);
+        self.changed();
+        Ok(())
+    }
+
     /// Whether `session` still holds worker `id`: it was neither removed nor replaced.
     pub fn holds(&self, id: &str, session: u64) -> bool {
         self.live.lock().unwrap().get(id) == Some(&session)
@@ -603,6 +625,33 @@ mod tests {
                 .unwrap(),
             "0000000000000003"
         );
+    }
+
+    #[test]
+    fn what_a_workers_master_starts_on_follows_its_link_and_outlasts_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = registry(dir.path());
+        let a = "00112233aabbccdd";
+        registry.enroll(record(a, "a"), "token-a").unwrap();
+        let old = registry.link(&hello(a, "token-a", "b1")).unwrap();
+        let now = registry.link(&hello(a, "token-a", "b1")).unwrap();
+        let on = |harness: &str| MasterStart {
+            harness: Some(harness.into()),
+            logins: Some(Default::default()),
+        };
+        // A link another replaced says nothing more.
+        registry.set_master_start(a, old, on("omp")).unwrap();
+        assert_eq!(registry.records()[0].master_harness, None);
+        let version = registry.version();
+        registry.set_master_start(a, now, on("claude")).unwrap();
+        assert!(registry.version() > version);
+        let version = registry.version();
+        registry.set_master_start(a, now, on("claude")).unwrap();
+        assert_eq!(registry.version(), version, "said again, nothing changed");
+        let (registry, _) = self::registry(dir.path());
+        let kept = &registry.records()[0];
+        assert_eq!(kept.master_harness.as_deref(), Some("claude"));
+        assert_eq!(kept.master_logins, on("claude").logins);
     }
 
     #[test]

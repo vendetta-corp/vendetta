@@ -571,6 +571,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
     let mut socket = dial(url, Duration::from_secs(10))?;
     let build = vendetta_people::people::sharing::build_info();
     let (mut plugins_told, plugins_state) = crate::plugins::install::auto::state();
+    let mut start_told = master_start(path).unwrap_or_default();
     serve::send(
         &mut socket,
         &Line::Other(Own::Hello(LinkHello {
@@ -581,8 +582,8 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
             revision: build.revision,
             build: build.build,
             app_url: app_url(path),
-            master_harness: master_harness(path),
-            master_logins: master_harness(path).map(|harness| master_logins(&harness)),
+            master_harness: start_told.harness.clone(),
+            master_logins: start_told.logins.clone(),
             plugins_state: Some(plugins_state),
         })),
     )?;
@@ -822,6 +823,16 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
                 if target(path).is_none_or(|(now, again)| now != url || again != *enrolled) {
                     return Ok(false);
                 }
+                // What its Master starts on, whenever the config, Sharing, or
+                // the coordinator's logins change it. Not before a harness is
+                // there: the default one would be waited for.
+                if vendetta_base::harnesses::launchable().next().is_some()
+                    && let Some(start) = master_start(path)
+                    && start != start_told
+                {
+                    link.send(&Line::Other(Own::MasterStart(start.clone())))?;
+                    start_told = start;
+                }
             }
             Ok(true)
         },
@@ -840,20 +851,24 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
     result
 }
 
-/// This worker's app endpoint, where apps reach it while the coordinator
-/// does not answer: its app plugin's `public_url` as `ws(s)://…/v1`.
-/// The harness this worker's Master starts on: `[master.start] harness`,
-/// else the default harness; none when it starts by a command of its own.
-fn master_harness(path: &Path) -> Option<String> {
+/// What this worker's Master starts on: `[master.start] harness`, else the
+/// default harness, with its logins; no harness when it starts by a command
+/// of its own, or none is set to start. None while that cannot be told: the
+/// config cannot be read, or no harness is there yet.
+fn master_start(path: &Path) -> Option<vendetta_protocol::rpc::coordinator::MasterStart> {
     let config = vendetta_base::config::Config::load(Some(path.to_owned())).ok()?;
-    let start = config.master.start?;
-    if !start.command.is_empty() {
-        return None;
-    }
-    start.harness.or_else(|| {
-        vendetta_agents::agents::harnesses::default_provider()
-            .ok()
-            .map(|provider| provider.to_string())
+    let harness = match config.master.start {
+        Some(start) if start.command.is_empty() => Some(match start.harness {
+            Some(harness) => harness,
+            None => vendetta_agents::agents::harnesses::default_provider()
+                .ok()?
+                .to_string(),
+        }),
+        _ => None,
+    };
+    Some(vendetta_protocol::rpc::coordinator::MasterStart {
+        logins: harness.as_deref().map(master_logins),
+        harness,
     })
 }
 
@@ -878,6 +893,8 @@ fn master_logins(harness: &str) -> vendetta_protocol::rpc::coordinator::MasterLo
     }
 }
 
+/// This worker's app endpoint, where apps reach it while the coordinator
+/// does not answer: its app plugin's `public_url` as `ws(s)://…/v1`.
 fn app_url(path: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(path).ok()?;
     let table: toml::Table = toml::from_str(&raw).ok()?;

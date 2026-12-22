@@ -280,7 +280,8 @@ pub struct LinkHello {
     pub build: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_url: Option<String>,
-    /// The harness its Master starts on, when it starts one by a harness:
+    /// The harness its Master starts on, when it starts one by a harness, as
+    /// `master_start` says it again on each change with its logins:
     /// the coordinator's pick of the Master's worker skips one whose
     /// placement rules deny it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -423,6 +424,17 @@ pub struct PluginInstallRetry {
 }
 
 request!(PluginInstallRetry = "plugin_install_retry" => FleetInstall);
+
+/// What a worker's Master starts on, as [`LinkHello`] says first and the
+/// worker says again on each change.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MasterStart {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logins: Option<MasterLogins>,
+}
 
 /// The logins a worker's Master harness takes and may take, by source.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

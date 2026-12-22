@@ -2372,7 +2372,7 @@ revision?, build, identity_pub, seal_pub}`: the worker's Ed25519 identity key, w
 the releases it publishes, and its X25519 key, which synced credentials are sealed to,
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
-and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
+and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?, master_harness?, master_logins?, plugins_state?}`.
 Every link speaks link protocol 6 or 7 (`LINK_PROTOCOL_MIN` = 6, `LINK_PROTOCOL` = 7);
 anything outside that range is refused.
 
@@ -2381,7 +2381,7 @@ first line is the worker's:
 
 | First line | Answer |
 |---|---|
-| `{"hello": {worker_id, token, protocol, version, revision?, build, app_url?}}` | `{"welcome": {worker_id, build: {version, revision?, build}, master, proxies: {claude, git, tools?}, protocol?}}` (`protocol` set when ≥ 7), and the link stays open. |
+| `{"hello": {worker_id, token, protocol, version, revision?, build, app_url?, master_harness?, master_logins?, plugins_state?}}` | `{"welcome": {worker_id, build: {version, revision?, build}, master, proxies: {claude, git, tools?}, protocol?}}` (`protocol` set when ≥ 7), and the link stays open. |
 | `{"join": {code, name, …}}` (`join`) | `{"joined": {worker_id, token}}`, then the connection closes. |
 | `{"leave": {worker_id, token}}` (`leave`) | `"left"`, then the connection closes. |
 
@@ -2391,7 +2391,11 @@ coordinator each send `"ping"` every 10 s and answer `"pong"`; a link silent 30 
 and the worker relinks with backoff (1 to 30 s). A removed worker's link ends with
 `refused`. A channel the coordinator does not serve is answered `closed`. A worker's
 `hello` carries `app_url`, its app plugin's `public_url` as `wss://…/v1`, which apps
-fall back to.
+fall back to, and what its Master starts on: `master_harness` and `master_logins`
+(`{defaults, pick?, offered}`, the logins it takes and may take, by source). The coordinator
+picks the Master's worker by them, so the worker says them again whenever its config,
+Sharing or the coordinator's logins change them: `{"master_start": {harness?, logins?}}`.
+Its plugins (`plugins_state`) it says again the same way.
 
 ### Routing
 

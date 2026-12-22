@@ -13,4 +13,5 @@ Every new start path must check: `create_agent`, `resume_agent`, the sandbox rou
 - A login named explicitly is never swapped: denied is refused. A start naming no login moves to the first allowed.
 - A schedule names no login, so it fails only where every start is denied.
 - Another worker's place is judged with this worker's logins; the worker that starts the agent checks again with its own, so a start shown allowed can still be refused there.
+- The coordinator picks the Master's worker by what each worker last said its Master starts on: the link's `hello`, then `master_start` on each change (never from a config that can't be read).
 - Clients read `placement` through the kit: the apps by a new agent's form (`new_agent::new_agent`), the chooser by `logins::row` and `placement::denied`.

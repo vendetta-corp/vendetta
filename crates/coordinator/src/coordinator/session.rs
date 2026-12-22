@@ -352,6 +352,14 @@ impl At {
                 }
             }
             Own::PluginsState(plugins) => coordinator.installs.report(id, name, &plugins),
+            Own::MasterStart(start) => {
+                if let Err(error) = coordinator
+                    .registry
+                    .set_master_start(id, self.session, start)
+                {
+                    eprintln!("Coordinator: what {name}'s Master starts on: {error:#}");
+                }
+            }
             Own::Reads { reads } => {
                 if let Err(error) = super::plugins::take_reads(&reads) {
                     eprintln!("Coordinator: {name}'s read markers: {error:#}");
