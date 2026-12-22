@@ -358,6 +358,11 @@ a.origin__name:hover {
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
+.origin__body {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+}
 /* About four lines until opened. */
 .origin__body.is-clamped {
   max-height: calc(4em * var(--leading));
@@ -617,7 +622,7 @@ button.thinking__label {
   grid-template-columns: minmax(0, 1fr);
 }
 .live-edit__hunk .ui-line__code {
-  padding: 0 var(--space-sm);
+  --from: var(--space-sm);
 }
 .live-edit__sep {
   height: 1px;
@@ -748,7 +753,8 @@ button.thinking__label {
   padding: 2px var(--space-sm) 10px;
   overflow: auto;
   color: var(--ink);
-  font: 400 var(--text-xs) / 1.55 var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
   tab-size: 4;

@@ -14,7 +14,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::{collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc, slice};
 
 /// What the first screen spends on hunks before later files come on request.
 const FIRST: usize = 200 * 1024;
@@ -23,14 +23,14 @@ const FIRST_FILES: usize = 40;
 /// What a page spends on hunks at most, files the owner opened included.
 const MOST: usize = 1800 * 1024;
 /// Commits a list shows at a time.
-const COMMITS: usize = 200;
+pub(crate) const COMMITS: usize = if cfg!(test) { 10 } else { 200 };
 /// Files a view shows at a time.
 const FILES: usize = 300;
 
 /// What a built page holds, to read the owner's marks on it back.
 #[derive(Default)]
 pub struct PageIndex {
-    /// The revision it shows, or that was latest when built.
+    /// The revision it shows; for a commit the latest one that has it, for a work tree the latest there was.
     pub rev: u32,
     /// The commit it shows.
     pub commit: Option<String>,
@@ -436,14 +436,16 @@ impl Plugin {
             .cache
             .commits(mirror, &revision.merge_base, &revision.tip)?;
         let limit = self.more.get(page).copied().unwrap_or(COMMITS);
+        let shown = &commits[..limit.min(commits.len())];
+        let counts = self.cache.line_counts(mirror, shown)?;
         let mut nodes = Vec::new();
         let mut keys = Vec::new();
-        for commit in commits.iter().take(limit) {
+        for (commit, (add, del)) in shown.iter().zip(counts) {
             let short = &commit.sha[..12.min(commit.sha.len())];
             let key = format!("commit:{short}");
             let spans = vec![
                 json!({"text": &commit.sha[..8.min(commit.sha.len())], "mono": true, "faint": true}),
-                json!({"text": format!("+{} −{}", commit.add, commit.del), "mono": true}),
+                json!({"text": format!("+{add} −{del}"), "mono": true}),
                 json!({"time": commit.time_ms, "style": "age"}),
             ];
             nodes.push((
@@ -508,30 +510,26 @@ impl Plugin {
     /// One commit's own diff, against its first parent.
     fn commit_page(&mut self, page: &str, change: &Change, short: &str) -> Result<Value> {
         let latest = change.latest().map_or(0, |r| r.n);
-        let revision = change.latest().context("No revision")?.clone();
         self.mirror(&change.repo.common)?;
         let mirror = &self.mirrors[&change.repo.common];
-        // Past the commits a revision keeps, its commits are read again.
-        let mut sha = None;
+        // From the latest revision that has it: a rebase or an amend leaves it to the ones before.
+        let mut found = None;
         for r in change.revisions.iter().rev() {
-            let listed = if r.whole() {
-                r.commits.iter().map(|c| c.sha.clone()).collect()
-            } else {
-                let read = self.cache.commits(mirror, &r.merge_base, &r.tip)?;
-                read.iter().map(|c| c.sha.clone()).collect::<Vec<_>>()
-            };
-            sha = listed.into_iter().find(|s| s.starts_with(short));
-            if sha.is_some() {
+            // What a revision keeps answers for it; past that its commits are read.
+            if r.whole() && !r.commits.iter().any(|c| c.sha.starts_with(short)) {
+                continue;
+            }
+            let all = self.cache.commits(mirror, &r.merge_base, &r.tip)?;
+            if let Some(commit) = all.iter().find(|c| c.sha.starts_with(short)) {
+                found = Some((commit.clone(), r));
                 break;
             }
         }
-        let sha = sha.context("That commit is in none of the change's revisions")?;
+        let (commit, revision) =
+            found.context("That commit is in none of the change's revisions")?;
+        let (add, del) = self.cache.line_counts(mirror, slice::from_ref(&commit))?[0];
+        let sha = commit.sha;
         let parent = mirror.parent(&sha);
-        let stat = self
-            .cache
-            .commits(mirror, &revision.merge_base, &revision.tip)
-            .ok()
-            .and_then(|all| all.iter().find(|c| c.sha == sha).cloned());
         let local = if change.repo.remote.is_some() {
             Some(self.cache.not_on_remote(mirror, &revision.tip)?)
         } else {
@@ -565,7 +563,7 @@ impl Plugin {
         let short8 = &sha[..8];
         let item = |path: &str| format!("change {} commit {short8} · {path}", change.id);
         let mut index = PageIndex {
-            rev: latest,
+            rev: revision.n,
             commit: Some(sha.clone()),
             ..PageIndex::default()
         };
@@ -587,17 +585,19 @@ impl Plugin {
                 None
             }
         });
-        let (subject, author, add, del) = stat
-            .map(|s| (s.subject, s.author, s.add, s.del))
-            .unwrap_or_else(|| (sha.clone(), String::new(), 0, 0));
-        let mut header = json!({"kind": "header", "title": subject,
-            "subtitle": format!("{short8} · {author} · +{add} −{del}"), "trailing": []});
+        let mut header = json!({"kind": "header", "title": commit.subject,
+            "subtitle": format!("{short8} · {} · +{add} −{del}", commit.author), "trailing": []});
         let mut notices = Vec::new();
         let mut extra = Vec::new();
+        let list = if revision.n == latest {
+            format!("commits-{}", change.id)
+        } else {
+            format!("commits-{}-r{}", change.id, revision.n)
+        };
         notices.push((
             "back".to_owned(),
             json!({"kind": "button", "label": "Back to commits", "style": "ghost", "back": true,
-            "on": {"page": format!("commits-{}", change.id)}}),
+            "on": {"page": list}}),
         ));
         if let (Some(base), Some(local)) = (
             change.repo.remote.as_deref().and_then(crate::git::web_base),

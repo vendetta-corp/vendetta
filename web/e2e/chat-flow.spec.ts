@@ -69,6 +69,8 @@ test("orders Master first, then live agents newest first with each team beneath 
 
 test("sends a message, follows the turn, and reads the reply", async ({ page }) => {
   await open(page, "#/topic/t4");
+  // The turn goes on only once the page showed where it is.
+  await fetch(`${MOCK}/turn-hold`);
   await page.getByLabel("Message", { exact: true }).fill("Shorter please");
   await page.keyboard.press("Enter");
   const mine = page.locator(".message--owner", { hasText: "Shorter please" });
@@ -77,7 +79,9 @@ test("sends a message, follows the turn, and reads the reply", async ({ page }) 
   await expect(mine.locator(".receipt")).toHaveText("Read");
   await expect(page.locator(".strip__text")).toHaveText(/^(Working|Reading ui\.rs)$/);
   await expect(page.locator(".message--agent", { hasText: "Looking at that now." })).toBeVisible();
-  await expect(page.locator(".message--agent", { hasText: "Here is my answer" })).toBeVisible({ timeout: 8000 });
+  // Its second step, then its reply.
+  for (let step = 0; step < 2; step++) await fetch(`${MOCK}/turn-hold?go`);
+  await expect(page.locator(".message--agent", { hasText: "Here is my answer" })).toBeVisible();
   await expect(page.locator(".strip")).toHaveCount(0);
   await expect(row(page, "Checkout copy").locator(".badge")).toHaveCount(0);
 });

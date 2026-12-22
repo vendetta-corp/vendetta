@@ -179,9 +179,7 @@ struct MarkEditor: View {
                         cancelling: $cancelRecording, slide: $recordingSlide, voice: model.listing.transcription,
                         voiceLeft: draft.voiceSecondsLeft(maxSeconds: model.voiceLimit),
                         recorded: { note in
-                            if let old = draft.replyVoice { model.blobs.release(old.id) }
-                            draft.replyVoice = model.keepClip(note)
-                            save()
+                            keepReply(note)
                         },
                         discardVoice: {
                             if let old = draft.replyVoice { model.blobs.release(old.id) }
@@ -249,6 +247,11 @@ struct MarkEditor: View {
             }
             .presentationDetents([.medium, .large])
         }
+        .onChange(of: draft.text) { save() }
+        .asLinkCloses {
+            guard recorder.active, let note = recorder.finish() else { return }
+            if composing { keepReply(note) } else if let selected { setVoice(model.keepClip(note), on: selected) }
+        }
         .onChange(of: draft.marks, initial: true) { _, _ in pictureCount = draft.pictures.count }
         .onChange(of: current) { old, id in
             stopLive(old)
@@ -264,6 +267,13 @@ struct MarkEditor: View {
             stopLive()
             videos.values.forEach { $0.stop() }
         }
+    }
+
+    /// Keeps a spoken reply in place of the one before.
+    private func keepReply(_ note: OutgoingAttachment) {
+        if let old = draft.replyVoice { model.blobs.release(old.id) }
+        draft.replyVoice = model.keepClip(note)
+        save()
     }
 
     /// The tracks to load: the shown video's, and every track the draft's cue

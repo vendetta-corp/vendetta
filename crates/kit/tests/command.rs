@@ -441,11 +441,28 @@ fn allow_by_voice_is_read_back_waits_and_can_be_cancelled() {
     );
     let read_id = line.pending().unwrap().read_id.clone();
     // Reading, then the owner speaking: the countdown waits.
-    assert!(line.step(1000.0, VoicePhase::Speaking, false).is_empty());
-    line.read(&read_id);
-    assert!(line.step(1000.0, VoicePhase::Listening, true).is_empty());
-    assert!(line.step(1000.0, VoicePhase::Sending, false).is_empty());
-    assert!(line.step(100.0, VoicePhase::Listening, false).is_empty());
+    assert!(
+        line.step(1000.0, VoicePhase::Speaking, false, false)
+            .is_empty()
+    );
+    line.read(&read_id, true);
+    assert!(
+        line.step(1000.0, VoicePhase::Listening, true, false)
+            .is_empty()
+    );
+    assert!(
+        line.step(1000.0, VoicePhase::Sending, false, false)
+            .is_empty()
+    );
+    // What the owner said is still being made out while a reply is read.
+    assert!(
+        line.step(1000.0, VoicePhase::Speaking, false, true)
+            .is_empty()
+    );
+    assert!(
+        line.step(100.0, VoicePhase::Listening, false, false)
+            .is_empty()
+    );
     assert_eq!(line.pending().unwrap().left_ms, 200.0);
     let cancel = say(&mut line, "cancel that", None, &[]).unwrap();
     assert_eq!(
@@ -460,8 +477,8 @@ fn allow_by_voice_is_read_back_waits_and_can_be_cancelled() {
     // Again, through to the press.
     say(&mut line, "approve", None, &[]).unwrap();
     let id = line.pending().unwrap().read_id.clone();
-    line.read(&id);
-    let press = line.step(400.0, VoicePhase::Listening, false);
+    line.read(&id, true);
+    let press = line.step(400.0, VoicePhase::Listening, false, false);
     assert!(
         matches!(&press[..], [CommandAction::Press { message, button, .. }] if message == "m-t3" && button.data == "t3:allow")
     );
@@ -784,4 +801,59 @@ fn slash_lists_read_as_typed() {
             case["why"]
         );
     }
+}
+
+#[test]
+fn an_answer_whose_read_back_was_not_heard_never_goes() {
+    let release = card("t3", "Release notes");
+    let mut line = Line::new(300.0, 0.0);
+    line.start(0, vec![release]);
+    // "stop" while the read-back still waits or is read: it takes the answer with it.
+    say(&mut line, "allow", None, &[]).unwrap();
+    let stop = say(&mut line, "stop", None, &[]).unwrap();
+    assert_eq!(stop[0], CommandAction::StopReading);
+    assert_eq!(
+        said(&stop),
+        vec!["Cancelled. Release notes still waits.".to_owned()]
+    );
+    assert!(line.pending().is_none());
+    // The voice drops it unread, as the Stop key does.
+    say(&mut line, "allow", None, &[]).unwrap();
+    let id = line.pending().unwrap().read_id.clone();
+    line.read(&id, false);
+    assert!(line.pending().is_none());
+    assert!(
+        line.step(5000.0, VoicePhase::Listening, false, false)
+            .is_empty()
+    );
+    // "stop" said over the read-back ended it as heard, before the word was made out.
+    say(&mut line, "allow", None, &[]).unwrap();
+    let id = line.pending().unwrap().read_id.clone();
+    line.read(&id, true);
+    say(&mut line, "stop", None, &[]).unwrap();
+    assert!(line.pending().is_none());
+    // Heard: it goes.
+    say(&mut line, "allow", None, &[]).unwrap();
+    let id = line.pending().unwrap().read_id.clone();
+    line.read(&id, true);
+    assert_eq!(
+        line.step(5000.0, VoicePhase::Listening, false, false).len(),
+        1
+    );
+}
+
+#[test]
+fn an_answer_that_makes_way_for_another_is_told() {
+    let mut line = Line::new(300.0, 0.0);
+    line.start(0, vec![card("t3", "Release notes"), card("t4", "Deploy")]);
+    say(&mut line, "allow release notes", None, &[]).unwrap();
+    let second = said(&say(&mut line, "allow deploy", None, &[]).unwrap());
+    assert!(
+        second[0].starts_with("Release notes still waits. Allowing "),
+        "{second:?}"
+    );
+    assert_eq!(line.pending().unwrap().card.title, "Deploy");
+    // The same one again says nothing of itself.
+    let again = said(&say(&mut line, "allow deploy", None, &[]).unwrap());
+    assert!(again[0].starts_with("Allowing "), "{again:?}");
 }

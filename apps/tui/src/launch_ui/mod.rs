@@ -10,9 +10,15 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak, mpsc};
+use vendetta_app_wire::{LaunchModel, PlaceKind, ProjectPlace};
+use vendetta_kit::agent_toasts::refused;
+use vendetta_kit::launch::{self, KitLaunchPick, LaunchProject};
+use vendetta_kit::new_agent::{KitNewAgent, NewAgentAsk, cannot_start, cannot_use};
 use vendetta_protocol::Profile;
-use vendetta_protocol::rpc::projects::{HOST, ListedProject, PlaceChoice, refusals};
+use vendetta_protocol::rpc::projects::{HOST, ListedProject};
 
+/// Said when what was reviewed is no longer what would start.
+const CHANGED: &str = "What this starts has changed: review it again";
 /// How often a launch that clones first asks whether the clone is done.
 const CLONE_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 /// The longest request a new manager's brief carries, as the worker allows.
@@ -130,50 +136,10 @@ enum Input {
     Request,
 }
 
-/// A harness placement denies on the place, with its reason.
-fn harness_denied_words(harness: &str, reason: &str) -> String {
-    format!("{harness} can't start here: {reason}")
-}
-
-/// A login placement denies on the place, with its reason.
-fn login_denied_words(label: &str, reason: &str) -> String {
-    format!("{label} can't be used here: {reason}")
-}
-
-/// The codes a start's refusal begins with: the place's and placement's.
-const REFUSALS: [&str; 9] = [
-    refusals::HARNESS_DENIED,
-    refusals::LOGIN_DENIED,
-    "login_unavailable",
-    "login_sandbox",
-    refusals::UNKNOWN,
-    refusals::NO_CHECKOUT,
-    refusals::UNREACHABLE,
-    refusals::PLACE_UNKNOWN,
-    refusals::WORKER_UNREACHABLE,
-];
-
-/// A refused start's message without its code; none for other errors.
-fn refused(error: &str) -> Option<&str> {
-    REFUSALS.iter().find_map(|code| {
-        error
-            .strip_prefix(code)?
-            .strip_prefix(':')
-            .map(str::trim)
-            .filter(|said| !said.is_empty())
-    })
-}
-
-/// The provider's suggested model on `login` after `current`, or before it;
-/// the provider's default, empty, is first. A typed model leaves the list
-/// where it starts.
-fn cycled_model(
-    provider: &str,
-    login: Option<crate::launch_options::Pick>,
-    current: &str,
-    backwards: bool,
-) -> String {
-    let models = crate::launch_options::models_on(provider, login);
+/// The suggested one of `models` after `current`, or before it; the
+/// provider's default, empty, is first. A typed model leaves the list where
+/// it starts.
+fn cycled_model(models: &[LaunchModel], current: &str, backwards: bool) -> String {
     let mut choices = vec![""];
     choices.extend(models.iter().map(|model| model.id.as_str()));
     let count = choices.len();
@@ -190,10 +156,9 @@ fn cycled(index: usize, count: usize, backwards: bool) -> usize {
     (index + if backwards { count - 1 } else { 1 }) % count
 }
 
-/// The launchable provider after `current`, or before it, in the worker's
-/// order; the first when `current` is not one.
-fn cycled_provider(current: &str, backwards: bool) -> String {
-    let providers = crate::harnesses::launchable();
+/// The one of `providers` after `current`, or before it; the first when
+/// `current` is not one.
+fn cycled_provider(providers: Vec<String>, current: &str, backwards: bool) -> String {
     let next = match providers.iter().position(|provider| provider == current) {
         Some(index) => cycled(index, providers.len(), backwards),
         None => 0,
@@ -223,17 +188,12 @@ fn effort_index(provider: &str, effort: Option<&str>) -> usize {
         .map_or(0, |index| index + 1)
 }
 
-/// A typed model, refused unless it is one word not starting with -.
+/// A typed model, refused as the kit refuses it.
 fn checked_model(model: &str) -> anyhow::Result<Option<&str>> {
-    let model = model.trim();
-    if model.is_empty() {
-        return Ok(None);
+    if let Some(problem) = launch::model_problem(model) {
+        anyhow::bail!(problem);
     }
-    anyhow::ensure!(
-        !model.starts_with('-') && !model.chars().any(char::is_whitespace),
-        "A model is one word, not starting with -"
-    );
-    Ok(Some(model))
+    Ok(Some(model.trim()).filter(|model| !model.is_empty()))
 }
 
 /// "Default", naming the workflows' team setting when there is one.
@@ -258,6 +218,11 @@ fn default_model(fallback: Option<&str>, focused: bool) -> String {
 pub struct Dialog {
     /// The provider's id; empty while the worker lists none to launch.
     provider: String,
+    /// The provider the owner picked, which a sandbox may not run: outside
+    /// it, that one is back.
+    picked: String,
+    /// The default the dialog last started on.
+    seeded: String,
     project: String,
     cwd: String,
     profiles: Vec<Profile>,
@@ -275,7 +240,8 @@ pub struct Dialog {
     /// The login picked; `None` is the default on the place.
     login: Option<crate::launch_options::Pick>,
     field: usize,
-    confirming: bool,
+    /// What the review shown starts, as `create_agent` takes it.
+    reviewed: Option<serde_json::Value>,
     dispatched: bool,
     /// Start in a new `[launch] window` window instead of tmux.
     window: bool,
@@ -310,65 +276,56 @@ pub struct Dialog {
     /// worker's harnesses come up.
     provisional: bool,
     /// The place picked; `None` is the project's `default_place`.
-    place: Option<String>,
+    place: Option<PickedPlace>,
+    /// The record it starts in, as last listed, once it no longer is.
+    gone: Option<ListedProject>,
+    /// The sandbox it starts in is no longer listed.
+    sandbox_gone: bool,
     /// The owner typed in the Folder: it stays theirs on any place.
     folder_edited: bool,
-    /// The sandbox projects, as `list_sandboxes` lists them: a project
-    /// named here starts in its sandbox.
+    /// The sandbox projects, as `list_sandboxes` lists them: one no record
+    /// lists starts in its sandbox by name.
     sandboxes: Vec<crate::sandboxes_ui::Project>,
-    /// The place and options read the picks were last settled on.
-    settled: Option<(String, u64)>,
+    /// The place, whether it is a sandbox, and the reads of the options and
+    /// harnesses, the picks were last settled on.
+    settled: Option<(String, bool, u64, u64)>,
+}
+
+/// A place the owner picked: it belongs to its project, and is kept as last
+/// listed, which words it once it is gone.
+struct PickedPlace {
+    /// Its record's id.
+    project: String,
+    seen: ProjectPlace,
 }
 
 /// What a place offers a launch, in words: its os and tags, then its
-/// checkout, a clone, or why it cannot start there.
-fn place_words(choice: &PlaceChoice) -> String {
-    let sandbox = choice.kind == vendetta_protocol::rpc::projects::PlaceKind::Sandbox;
-    let on = if choice.on.is_empty() {
-        "this host"
-    } else {
-        choice.on.as_str()
-    };
-    let mut words = vec![match (sandbox, &choice.checkout) {
-        (false, _) => choice.place.clone(),
+/// checkout or a clone, unless it starts `by_folder`, or why it cannot start
+/// there. `on` is the computer a sandbox is on, none for this one.
+fn place_words(place: &ProjectPlace, on: Option<&str>, by_folder: bool) -> String {
+    let on = on.unwrap_or("this host");
+    let sandbox = place.kind == Some(PlaceKind::Sandbox);
+    let mut words = vec![match (sandbox, &place.checkout) {
+        (false, _) => place.place.clone(),
         (true, None) => format!("new sandbox on {on}"),
-        (true, Some(_)) => format!("sandbox {} on {on}", choice.place),
+        (true, Some(_)) => format!("sandbox {} on {on}", place.place),
     }];
-    match choice.os.as_str() {
-        "" => {}
-        "linux" => words.push("Linux".into()),
-        "macos" => words.push("macOS".into()),
-        os => words.push(os.to_owned()),
+    if !place.os.is_empty() {
+        words.push(vendetta_kit::names::os_name(&place.os));
     }
-    if !choice.tags.is_empty() {
-        words.push(choice.tags.join(", "));
+    if !place.tags.is_empty() {
+        words.push(place.tags.join(", "));
     }
-    words.push(match (&choice.reason, &choice.checkout) {
-        (Some(reason), _) => format!("cannot start: {}", refusal(reason)),
-        (None, Some(path)) => path.clone(),
-        (None, None) if choice.clonable => "clones it there".into(),
-        (None, None) => "no checkout".into(),
-    });
+    if !launch::starts(place, false) {
+        let why = launch::status(place, false);
+        words.push(format!("can't start: {}", why.trim_end_matches('.')));
+    } else if !by_folder {
+        words.push(match &place.checkout {
+            Some(path) => path.clone(),
+            None => "clones it there".into(),
+        });
+    }
     words.join(" · ")
-}
-
-/// A place's refusal in words: the worker's reason after its code, else
-/// what the code means.
-fn refusal(reason: &str) -> String {
-    let (code, said) = reason
-        .split_once(':')
-        .map_or((reason, ""), |(code, said)| (code.trim(), said.trim()));
-    if !said.is_empty() {
-        return said.to_owned();
-    }
-    match code {
-        refusals::NO_CHECKOUT => "no checkout there, and it cannot be cloned there".into(),
-        refusals::UNREACHABLE => "its remote does not answer from there".into(),
-        refusals::PLACE_UNKNOWN => "no such place".into(),
-        refusals::UNKNOWN => "the worker has no such project".into(),
-        refusals::WORKER_UNREACHABLE => "that host does not answer now".into(),
-        _ => reason.to_owned(),
-    }
 }
 
 /// Another person's project this person may start agents in.
@@ -379,6 +336,8 @@ pub struct SharedProject {
     pub project: String,
     /// Their display name.
     pub by: String,
+    /// Their Vendetta does not answer now.
+    pub gone: bool,
 }
 
 mod draw;

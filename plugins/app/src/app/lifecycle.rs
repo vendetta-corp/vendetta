@@ -31,6 +31,13 @@ pub(super) struct Seen {
     since_ms: i64,
 }
 
+/// Why the owner's list holds a chat back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Away {
+    Snoozed,
+    Settled,
+}
+
 /// The states that ask for the owner, or report an error.
 fn calls_owner(state: TopicState) -> bool {
     matches!(
@@ -48,6 +55,43 @@ impl State {
     /// `[plugins.app] settle_after`, in milliseconds; none leaves idle chats alone.
     pub(crate) fn set_settle_after(&mut self, ms: Option<i64>) {
         self.settle_after_ms = ms;
+    }
+
+    /// Whether the owner put a chat away: snoozed until later, or settled; the Master never is.
+    pub(crate) fn put_away(&self, topic: &str, now_ms: i64) -> Option<Away> {
+        let meta = self.topic(topic)?;
+        if self.has_master && self.masters.contains(topic) {
+            None
+        } else if meta.settled.is_some() {
+            Some(Away::Settled)
+        } else {
+            meta.snoozed_until_ms
+                .filter(|until| *until > now_ms)
+                .map(|_| Away::Snoozed)
+        }
+    }
+
+    /// Every conversation whose chat the owner put away, by its key. Until the router first reports
+    /// its chats, as after a restart, `saved` names each conversation's.
+    pub(crate) fn chats_put_away(
+        &self,
+        saved: &HashMap<String, String>,
+        now_ms: i64,
+    ) -> HashMap<String, Away> {
+        let away = |topic, key: &String| Some((key.clone(), self.put_away(topic, now_ms)?));
+        if self.conversation_keys.is_empty() {
+            return saved
+                .iter()
+                .filter_map(|(key, topic)| away(topic, key))
+                .collect();
+        }
+        let bound = self.conversation_keys.iter();
+        bound.filter_map(|(topic, key)| away(topic, key)).collect()
+    }
+
+    /// Goes up each time a chat is put away or comes back, or a conversation gets another chat.
+    pub(crate) fn put_away_changes(&self) -> u64 {
+        self.put_away_changes
     }
 
     fn lifecycle_meta(&mut self, topic: &str) -> Result<&mut TopicMeta> {
@@ -91,6 +135,7 @@ impl State {
             ) = before;
             return Err(error);
         }
+        self.put_away_changes += 1;
         self.emit_topic(&shown);
         Ok(())
     }

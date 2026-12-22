@@ -275,9 +275,50 @@ extension AppModelTests {
         input.begin()
         XCTAssertTrue(command.voice.heard)
         MockSocket.heldTranscripts?.first?()
+        // Not over what the owner is saying: once they are done.
+        let matched = await wait { !command.voice.onWay }
+        XCTAssertTrue(matched)
+        XCTAssertEqual(command.voice.read.last, "note")
+        input.cancel()
+        input.onEnded?()
         let unread = await wait { command.voice.read.last?.hasPrefix("unread-") == true }
         XCTAssertTrue(unread)
         XCTAssertNil(command.pending)
+        endCommand(model)
+    }
+
+    /// Said while Vendetta still makes out the turn before, a turn goes right after it, once; one the owner went on
+    /// with after its pause goes whole.
+    func testATurnThatEndsWhileTheOneBeforeIsMadeOutGoesRightAfterIt() async throws {
+        let (model, command, input) = try await commandLine()
+        input.recognizes = false
+        MockSocket.heldTranscripts = []
+        MockSocket.transcript = "check the build"
+        defer {
+            MockSocket.heldTranscripts = nil
+            MockSocket.transcript = "allow"
+        }
+        func mine() -> [Message] { (model.state.messages["t-master"] ?? []).filter { $0.from == .owner } }
+        let before = mine().count
+        input.say("check the build")
+        let asked = await wait { MockSocket.heldTranscripts?.count == 1 }
+        XCTAssertTrue(asked)
+        command.voice.say(id: "note", text: "Deploy needs you.")
+        input.elapsed = 8
+        input.begin()
+        input.onEnded?()
+        XCTAssertTrue(command.voice.onWay)
+        input.onHeard?()
+        MockSocket.heldTranscripts?.first?()
+        let first = await wait { mine().count == before + 1 }
+        XCTAssertTrue(first)
+        XCTAssertTrue(input.listening, "the owner went on: still recorded")
+        input.onEnded?()
+        let second = await wait { mine().count == before + 2 }
+        XCTAssertTrue(second)
+        XCTAssertEqual(mine().suffix(2).map(\.kind), [.text, .voice])
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(mine().count, before + 2)
         endCommand(model)
     }
 

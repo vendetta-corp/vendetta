@@ -1,7 +1,8 @@
 # The project sandbox image (docs/sandboxes.md) and its VM images, guest and host
 # (docs/dev/plans/vms.md), built from each push to main that changes what they hold and
 # published to ghcr.io/vendetta-corp as the one tag :latest each, labeled with the commit and
-# its sources' hash (integrations/sandbox/sources.sh). It uses the run's own token alone.
+# its sources' hash (integrations/sandbox/sources.sh). It uses the run's own token alone. The build
+# cache is the tag :buildcache beside it: in the repository's Actions cache (10 GB) it would push out ci.yml's.
 name: sandbox-image
 on:
   push:
@@ -77,12 +78,13 @@ jobs:
           build-args: |
             REVISION=${{ github.sha }}
             SOURCES=${{ steps.sources.outputs.hash }}
-          cache-from: type=gha,scope=sandbox-${{ matrix.target }}
-          cache-to: type=gha,scope=sandbox-${{ matrix.target }},mode=max
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ matrix.image }}:buildcache
+          # One manifest, not an index: the step below would delete an index's untagged parts.
+          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ matrix.image }}:buildcache,mode=max,image-manifest=true,oci-mediatypes=true
           push: true
           provenance: false
           tags: ${{ env.REGISTRY }}/${{ matrix.image }}:latest
-      # Each image keeps :latest alone.
+      # Each image keeps :latest and :buildcache alone.
       - uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
         with:
           package-name: ${{ matrix.image }}

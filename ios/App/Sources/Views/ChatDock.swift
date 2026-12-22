@@ -9,7 +9,7 @@ struct MessageBox<Content: View>: View {
     @ViewBuilder var content: Content
 
     static var radius: CGFloat { 22 }
-    /// The room over it, which gives way to a list with what stands there.
+    /// The room over it, which gives way with what stands there.
     static var above: CGFloat { 6 }
 
     var body: some View {
@@ -19,7 +19,7 @@ struct MessageBox<Content: View>: View {
         }
         .frame(maxWidth: .infinity)
         .modifier(BoxCard())
-        .padding(.bottom, 8)
+        .padding(.bottom, pickerSpace?.short == true ? 4 : 8)
     }
 }
 
@@ -462,27 +462,30 @@ struct NewlyQueued: View {
 }
 
 /// Changing a queued message's words.
-private struct EditsQueued: ViewModifier {
+struct EditsQueued: ViewModifier {
     @Environment(AppModel.self) private var model
     let topic: String
     @Binding var editing: QueuedCard?
     @State private var text = ""
+    /// The message asked about: the alert closes before its button acts.
+    @State private var card: QueuedCard?
 
     func body(content: Content) -> some View {
-        content
-            .onChange(of: editing?.id) { _, id in if id != nil { text = editing?.text ?? "" } }
-            .alert("Edit queued message", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
-                TextField("Message", text: $text, axis: .vertical)
-                Button("Save") {
-                    guard let card = editing else { return }
-                    // The agent still gets the references for the names the edit keeps.
-                    let item = model.feed(topic).queue?.items.first { $0.id == card.id }
-                    let edited = item?.edited(text) ?? text
-                    Task { await model.queue("edit", topic: topic, id: card.id, text: edited) }
-                    editing = nil
-                }
-                Button("Cancel", role: .cancel) { editing = nil }
+        content.modifier(AsksWords(
+            title: "Edit queued message", form: "queued \(editing?.id ?? "")", start: editing?.text ?? "", text: $text,
+            isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })
+        ) {
+            TextField("Message", text: $text, axis: .vertical)
+            Button("Save") {
+                guard let card else { return }
+                // The agent still gets the references for the names the edit keeps.
+                let item = model.feed(topic).queue?.items.first { $0.id == card.id }
+                let edited = item?.edited(text) ?? text
+                Task { await model.queue("edit", topic: topic, id: card.id, text: edited) }
             }
+            Button("Cancel", role: .cancel) {}
+        } message: {})
+        .onChange(of: editing?.id, initial: true) { if let editing { card = editing } }
     }
 }
 

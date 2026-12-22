@@ -103,7 +103,7 @@ pub(crate) mod tests {
                 "codex",
                 "Codex",
                 ["\u{ec81}", "Codex", "#cba6f7"],
-                &["launch", "transcripts"],
+                &["launch", "transcripts", "sandboxes"],
                 &["minimal", "low", "medium", "high", "xhigh"]
             ),
             harness(
@@ -114,7 +114,8 @@ pub(crate) mod tests {
                     "launch",
                     "transcripts",
                     "session_profiles",
-                    "changes_model_live"
+                    "changes_model_live",
+                    "sandboxes"
                 ],
                 &["off", "minimal", "low", "medium", "high", "xhigh", "max"]
             ),
@@ -126,7 +127,8 @@ pub(crate) mod tests {
                     "launch",
                     "transcripts",
                     "session_profiles",
-                    "changes_model_live"
+                    "changes_model_live",
+                    "sandboxes"
                 ],
                 &["low", "medium", "high", "xhigh", "max"]
             ),

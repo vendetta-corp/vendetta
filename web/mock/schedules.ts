@@ -10,7 +10,8 @@ export function timing(record: J): J {
   const s = record.schedule;
   const words: Record<string, string> = { "0 9 * * *": "Every day at 09:00", "30 7 * * 1-5": "Weekdays at 07:30", "0 3 * * *": "Every day at 03:00", "0 9 * * 1": "Mondays at 09:00" };
   const next = s.enabled && !record.recovery_needed ? (s.cron ? new Date(now + 3 * 3_600_000).toISOString() : record.last_claimed_at === s.at ? null : s.at) : null;
-  return { ...record, next_run: next, description: s.cron ? words[s.cron] ?? null : null, ...custom.timing?.(record) };
+  const { ran: _ran, ...status } = record;
+  return { ...status, next_run: next, description: s.cron ? words[s.cron] ?? null : null, ...custom.timing?.(record) };
 }
 
 /** A schedule's config as `create` and `update` take it, stored as the scheduler stores it; or why the scheduler refuses it. */
@@ -73,6 +74,7 @@ export function handleSchedule(ws: any, frame: J) {
             : []),
           { id: args.id, occurrence: "minute:1", status: "succeeded", started_ms: now - 30 * 3_600_000, finished_ms: now - 30 * 3_600_000 + 4000, receipt: { tmux_session: schedules.find((r) => r.schedule.id === args.id)?.schedule.tmux_session ?? "vendetta" }, topic: "t4" },
           { id: args.id, occurrence: "manual-1", status: "failed", started_ms: now - 6 * 3_600_000, finished_ms: now - 6 * 3_600_000 + 2000, error: "The project session is gone" },
+          ...(find()?.ran ?? []),
         ],
       });
     case "create":
@@ -101,7 +103,14 @@ export function handleSchedule(ws: any, frame: J) {
       if (record?.schedule.reuse && !record.conversation) {
         later(() => (record.conversation = { provider: record.schedule.provider, session_id: `sess-${record.schedule.id}`, conversation_key: keyOf("t5"), since_ms: Date.now() }), 1000);
       }
-      return setTimeout(() => ok({ status: "submitted" }), 1500);
+      const started = Date.now();
+      return setTimeout(() => {
+        if (record) {
+          (record.ran ??= []).push({ id: args.id, occurrence: `manual-${started}`, status: "submitted", started_ms: started, finished_ms: Date.now(), receipt: { action: "prompted", tmux_session: record.schedule.tmux_session } });
+          record.last_outcome = { status: "submitted", at_ms: started, occurrence: `manual-${started}` };
+        }
+        ok({ status: "submitted" });
+      }, 1500);
     }
     case "delete":
       if (find()?.schedule.source) return out(ws, JSON.stringify({ type: "schedule_result", request: frame.request, action: frame.action, ok: false, uncertain: false, message: "read_only: its project's vendetta.toml declares it; edit the file" }));

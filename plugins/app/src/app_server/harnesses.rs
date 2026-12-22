@@ -66,8 +66,7 @@ pub(super) fn watch_harnesses(shared: Arc<Shared>) -> Result<()> {
     Ok(())
 }
 
-/// The harnesses as the apps read them: capabilities as strings, logos as
-/// blob IDs.
+/// The harnesses as the apps read them, logos as blob IDs.
 pub(super) fn wire_harnesses(harnesses: &vendetta_protocol::Harnesses) -> Vec<wire::Harness> {
     harnesses.iter().map(wire_harness).collect()
 }
@@ -87,23 +86,8 @@ fn wire_harness(harness: &HarnessInfo) -> wire::Harness {
             .map(|dark| logo_blob(LogoFormat::Png, dark, id)),
     });
     wire::Harness {
-        id: id.to_owned(),
-        name: harness.name.clone(),
         logo,
-        capabilities: harness
-            .capabilities
-            .iter()
-            .filter_map(|capability| {
-                serde_json::to_value(capability)
-                    .ok()?
-                    .as_str()
-                    .map(str::to_owned)
-            })
-            .filter(|capability| capability != "other")
-            .collect(),
-        efforts: harness.efforts.clone(),
-        launchable: harness.launchable,
-        running: harness.running,
+        ..harness.wire()
     }
 }
 

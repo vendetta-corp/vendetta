@@ -48,6 +48,7 @@ A :term[slot] is a place that takes contributions. An app skips a contribution f
 | `id`, `slot`, `label` | Required. `id` and `slot` are lowercase words; `label` is one line of up to 64 characters. |
 | `icon` | `{symbol}`: a provider's symbol, or `grid`, `plus`, `team`, `list`, `bell`, `check`, `image`, `table`, `form`, `chart`, `cards`, `calendar`, `columns`, `utensils`, `calculator`, `pin`, `undo`, `refresh`. Any other draws as `box`. |
 | `badge` | A count the plugin keeps current. |
+| `badge_chats` | The conversation keys of the chats `badge` counts, at most 1000 (128 KiB). Those you snoozed or settled are taken off the count. |
 | `status` | `nav` only. `{text, tone?}`, at most 12 characters, drawn where the count goes; `ask` or `alarm` adds a dot. Drawn instead of `badge`. |
 | `key` | `nav` only. The letter the page's keyboard shortcut asks for; the worker gives another of the label's when that one is taken. |
 | `home` | `nav` only. The desktop's main area shows this page when no chat is open. The first such contribution wins. |
@@ -134,7 +135,7 @@ The worker checks these, that every key in `children`, `footer`, and `trailing` 
 | `row` | `kicker?`, `icon?`, `title?`, `spans?`, `text?` (up to two lines under the title), `project?`, `tone?`, `on?`, `actions?`, `media?` (a `page_preview` node's key, drawn on top of a tile) |
 | `page_preview` | `page` (a page an agent wrote), `aspect?` (width over height, 0.25 to 4; a phone's when absent), `label`. Draws the page as it looks, scaled down, with no input. |
 | `notice` | `kicker`, `text`, `tone`, `project?`, `on` |
-| `filter_bar` | `facets: [{id, label, style: chips\|menu\|toggle, icon?, options: [{value, label, project?, provider?}]}]`; `toggle` has one option and draws a switch |
+| `filter_bar` | `facets: [{id, label, style: chips\|menu\|toggle\|line, icon?, options: [{value, label, project?, provider?}]}]`; `toggle` has one option and draws a switch; a `line` is not drawn: rows of the page pick it with `on.filter`, and Clear keeps it |
 | `empty` | `title`, `text?` |
 | `agent` | `agent`, `answers?`, `actions?`, `team?` (keys of its members' `agent` nodes, drawn as a tree under the card) |
 | `usage` | None: the app's usage summary |

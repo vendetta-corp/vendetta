@@ -166,8 +166,8 @@ impl WebCommandLine {
         json(&self.line.hush())
     }
 
-    pub fn read(&mut self, id: &str) {
-        self.line.read(id);
+    pub fn read(&mut self, id: &str, heard: bool) {
+        self.line.read(id, heard);
     }
 
     pub fn note(&mut self, now_ms: f64, looking_at: Option<String>, seen: Vec<String>) {
@@ -199,8 +199,8 @@ impl WebCommandLine {
             .map(|actions| json(&actions))
     }
 
-    pub fn step(&mut self, ms: f64, phase: &str, heard: bool) -> String {
-        json(&self.line.step(ms, VoicePhase::read(phase), heard))
+    pub fn step(&mut self, ms: f64, phase: &str, heard: bool, on_way: bool) -> String {
+        json(&self.line.step(ms, VoicePhase::read(phase), heard, on_way))
     }
 
     /// The card's Allow or Deny: `[action]`, or `[]` without that button.

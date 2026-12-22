@@ -70,7 +70,8 @@ export function loadSilero(): Promise<Silero> {
  * Turn-taking from speech probabilities, frame by frame: a turn starts once
  * speech has gone on for `minSpeech`, so a click or a cough starts nothing and
  * noise, which Silero does not take for speech, never does; it ends `endAfter`
- * seconds after the last frame of speech.
+ * seconds after the last frame of speech. Fed on after its end, it hears
+ * speech that goes on as "heard" again, and ends again.
  */
 export class SpeechGate {
   static readonly speech = 0.5;
@@ -80,6 +81,8 @@ export class SpeechGate {
   /** Where the speech that started the turn began, in seconds. */
   onset?: number;
   heard = false;
+  /** It ended, and no speech came since. */
+  paused = false;
   lastSpeech?: number;
   private run = 0;
   private runStart?: number;
@@ -90,9 +93,10 @@ export class SpeechGate {
       this.runStart ??= time - length;
       this.run += length;
       this.lastSpeech = time;
-      if (!this.heard && this.run >= SpeechGate.minSpeech) {
+      if ((!this.heard || this.paused) && this.run >= SpeechGate.minSpeech) {
+        this.paused = false;
+        if (!this.heard) this.onset = this.runStart;
         this.heard = true;
-        this.onset = this.runStart;
         return "heard";
       }
       return undefined;
@@ -102,7 +106,7 @@ export class SpeechGate {
       if (this.heard) this.lastSpeech = time;
       return undefined;
     }
-    if (!this.heard) {
+    if (!this.heard || this.paused) {
       // A short burst that stopped: not yet a turn.
       if (this.lastSpeech !== undefined && time - this.lastSpeech > 0.3) {
         this.run = 0;
@@ -110,7 +114,11 @@ export class SpeechGate {
       }
       return undefined;
     }
-    return time - (this.lastSpeech ?? time) >= SpeechGate.endAfter ? "ended" : undefined;
+    if (time - (this.lastSpeech ?? time) < SpeechGate.endAfter) return undefined;
+    this.paused = true;
+    this.run = 0;
+    this.runStart = undefined;
+    return "ended";
   }
 }
 

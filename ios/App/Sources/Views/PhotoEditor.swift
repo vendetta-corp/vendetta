@@ -6,7 +6,10 @@ import UIKit
 /// ellipses, arrows, and text in a few colours, crop it, turn it, and undo
 /// any of it. Done hands back the photo with all of it drawn in.
 struct PhotoEditor: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    /// Names the photo's draft.
+    private let photo: String
     var done: (UIImage) -> Void
 
     enum Tool: String, CaseIterable, Identifiable {
@@ -60,8 +63,9 @@ struct PhotoEditor: View {
     @State private var typing: MarkPoint?
     @State private var typed = ""
 
-    init(image: UIImage, done: @escaping (UIImage) -> Void) {
+    init(image: UIImage, photo: String, done: @escaping (UIImage) -> Void) {
         _edit = State(initialValue: PhotoEditState(base: PhotoRender.upright(image), shapes: []))
+        self.photo = photo
         self.done = done
     }
 
@@ -88,7 +92,25 @@ struct PhotoEditor: View {
             Button("Cancel", role: .cancel) { typing = nil }
             Button("Add") { addText() }
         }
+        .onAppear {
+            if let kept = model.forms.take(draftName, as: Draft.self) { (edit, history, undone, typing, typed) = (kept.edit, kept.history, kept.undone, kept.typing, kept.typed) }
+        }
+        .keepsDraft(draftName) {
+            history.isEmpty && undone.isEmpty && (typing == nil || typed.isEmpty)
+                ? nil : Draft(edit: edit, history: history, undone: undone, typing: typing, typed: typed)
+        }
     }
+
+    /// What was drawn and typed, kept as a link closes the editor.
+    struct Draft {
+        var edit: PhotoEditState
+        var history, undone: [PhotoEditState]
+        var typing: MarkPoint?
+        var typed: String
+    }
+
+    private var draftName: String { Self.draftName(photo) }
+    static func draftName(_ photo: String) -> String { "photo \(photo)" }
 
     private var typingShown: Binding<Bool> {
         Binding(get: { typing != nil }, set: { if !$0 { typing = nil } })

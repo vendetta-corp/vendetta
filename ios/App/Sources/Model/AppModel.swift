@@ -189,7 +189,7 @@ final class AppModel {
     /// The chat whose snooze time is being chosen.
     var snoozing: SnoozePick?
     @ObservationIgnored var snoozeWake: Task<Void, Never>?
-    /// One tick each minute for the rows' times, while the home list shows.
+    /// One tick each minute for the rows' times, while a screen listing chats shows (`minuteTimes`).
     let minute = MinuteClock()
     /// The tab the phone shows.
     var tab: HomeTabID = .inbox
@@ -198,8 +198,8 @@ final class AppModel {
     /// What the More tab asks of the home list once it shows.
     var homeAction: HomeAction?
     /// A listing that differs from the one shown only in when chats were last active,
-    /// as with every new message: shown at most once a second, and not while a chat
-    /// covers the home list (`homeCovered`), which alone orders chats by it.
+    /// as with every new message: shown at most once a second. A home list a chat covers
+    /// stays as it is (`homeListing`).
     @ObservationIgnored var lateListing: Listing?
     @ObservationIgnored var lateListingTask: Task<Void, Never>?
     @ObservationIgnored var listingShown = Date.distantPast
@@ -305,6 +305,37 @@ final class AppModel {
     }
 
     var place: Place { Place(tab: tab, path: path, more: morePath, selection: selection) }
+
+    /// Where a push was tapped: the screens open then, and what stood over them (`here`).
+    final class PushFrom {
+        private struct Cover {
+            weak var shown: UIViewController?
+        }
+
+        var place: Place
+        private let covers: [Cover]
+
+        /// Nothing stands over the screens now but what did then.
+        @MainActor var uncovered: Bool {
+            guard let top = UIApplication.shared.covers.last else { return true }
+            return covers.contains { $0.shown === top }
+        }
+
+        @MainActor init(place: Place) {
+            self.place = place
+            covers = UIApplication.shared.covers.map { Cover(shown: $0) }
+        }
+    }
+
+    /// Those that something still waits on, which `movingScreens` moves along.
+    @ObservationIgnored let tapped = NSHashTable<PushFrom>.weakObjects()
+    /// Where the owner was as the share extension opened the app, until its files are in their chat.
+    @ObservationIgnored var sharedFrom: PushFrom?
+
+    /// What was typed in forms a link closed.
+    @ObservationIgnored let forms = FormDrafts()
+    /// How often what stands over the chats was closed (`closeCovers`).
+    @ObservationIgnored var coverings = 0
 
     /// The search over the chats is open: from the list's search field, or Cmd+K.
     var searchOpen = false
@@ -423,7 +454,7 @@ final class AppModel {
     var deletingAgents: Set<String> = [] { didSet { busyChanged(oldValue, deletingAgents) } }
     /// The chat Create answered with, opened once it is listed: the server
     /// sends it before its answer, so this is only for a frame that lags.
-    @ObservationIgnored var opening: String?
+    @ObservationIgnored var opening: (topic: String, from: PushFrom)?
     /// Chats whose failed start is being retried, until the server answers.
     var retryingStarts: Set<String> = []
     /// Chats being renamed, until the server answers.
@@ -464,6 +495,8 @@ final class AppModel {
     /// The owner's pinned chats and projects, as the server keeps them for every device.
     var pins: Pins { listing.pins }
     var schedules: SchedulerStatus?
+    /// How many times that list was asked for and answered: an open schedule then reads its runs.
+    var schedulesRead = 0
     var schedulesError: String?
     var schedulesLoading = false
     var lastIncoming: Message?
@@ -644,7 +677,7 @@ final class AppModel {
     @ObservationIgnored let alerts = AlertPlayer()
     /// A push for another chat while the app is open.
     var pushNotice: PushNotice?
-    @ObservationIgnored var pendingPush: (target: PushTarget, from: Place, expiry: Task<Void, Never>)?
+    @ObservationIgnored var pendingPush: (target: PushTarget, from: PushFrom, expiry: Task<Void, Never>)?
     /// The server has said on this connection what it offers.
     @ObservationIgnored var offersKnown = false
     /// Voice or command mode a link or Siri asked for, until it can start, and until when it still may.

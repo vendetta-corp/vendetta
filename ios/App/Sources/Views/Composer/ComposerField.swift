@@ -16,6 +16,8 @@ struct ComposerField: UIViewRepresentable {
     /// The display names of a shared chat's people: each `@Name` shows as a chip, as `@Photo N` does.
     var chips: [String] = []
     var maxLines = 8
+    /// The most room there is for the text.
+    var most: CGFloat = .infinity
     /// Fills the height it is given, as the full-screen editors do, instead of growing.
     var fills = false
     var textStyle: UIFont.TextStyle = .callout
@@ -118,13 +120,13 @@ struct ComposerField: UIViewRepresentable {
             DispatchQueue.main.async { report?(lines) }
         }
         if fills, let height = proposal.height, height.isFinite { return CGSize(width: width, height: max(ceil(line), height)) }
-        return CGSize(width: width, height: Self.height(fitted: fitted, line: line, maxLines: maxLines, screen: UIScreen.main.bounds.height))
+        return CGSize(width: width, height: Self.height(fitted: fitted, line: line, maxLines: maxLines, screen: UIScreen.main.bounds.height, most: most))
     }
 
-    /// The field grows with its text to `maxLines` lines, at most 40% of the
+    /// The field grows with its text to `maxLines` lines, or those that fit in `most`, at most 40% of the
     /// screen, and scrolls inside itself past that.
-    static func height(fitted: CGFloat, line: CGFloat, maxLines: Int, screen: CGFloat) -> CGFloat {
-        let limit = max(ceil(line), min(ceil(line * CGFloat(maxLines)), floor(screen * 0.4)))
+    static func height(fitted: CGFloat, line: CGFloat, maxLines: Int, screen: CGFloat, most: CGFloat = .infinity) -> CGFloat {
+        let limit = max(ceil(line), min(ceil(line * min(CGFloat(maxLines), floor(most / line))), floor(screen * 0.4)))
         return max(ceil(line), min(ceil(fitted), limit))
     }
 

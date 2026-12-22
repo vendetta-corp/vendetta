@@ -88,11 +88,6 @@ export function forgetDropped(state: ChatState, topic: string): ChatState {
   return call(state, (e) => e.forgetDropped(topic))[0];
 }
 
-export function latest(state: ChatState, topic?: string): Message | undefined {
-  const list = state.messages[key(topic)];
-  return list?.[list.length - 1];
-}
-
 export function displayName(state: ChatState, topic?: string): string {
   return (topic && state.topics[topic]?.title) || "Vendetta";
 }

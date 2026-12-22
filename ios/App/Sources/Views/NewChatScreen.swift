@@ -15,9 +15,12 @@ struct NewChatScreen: View {
     var started: () -> Void = {}
     /// A manager's chat: the new agent starts in its team.
     var inTeam: String? = nil
+    /// The project and place it opened on.
+    private let opened: [String?]
 
     @State private var text = ""
-    @State private var attachments: [OutgoingAttachment] = []
+    /// Its photos and files; one still being prepared as a link closes the form joins those kept.
+    @State private var carried = Carried()
     /// Where it starts and what it runs on, as picked.
     @State private var form: NewAgentForm
     /// A voice note whose start was refused, kept to be sent once one can.
@@ -49,10 +52,24 @@ struct NewChatScreen: View {
         self.draft = draft
         self.started = started
         self.inTeam = inTeam
+        opened = [project, opensAt]
         _form = State(initialValue: NewAgentForm(opened: project, place: opensAt))
     }
 
     private var session: ProjectSession? { form.project }
+
+    @MainActor @Observable
+    fileprivate final class Carried {
+        var attachments: [OutgoingAttachment] = []
+        /// How many more are being prepared.
+        var preparing = 0
+        var isEmpty: Bool { attachments.isEmpty && preparing == 0 }
+    }
+
+    private var attachments: [OutgoingAttachment] {
+        get { carried.attachments }
+        nonmutating set { carried.attachments = newValue }
+    }
 
     /// A manager's request takes no photos or files.
     private var filesRefused: Bool { managing && !attachments.isEmpty }
@@ -76,7 +93,7 @@ struct NewChatScreen: View {
 
     var body: some View {
         FullEditor(
-            text: $text, attachments: $attachments,
+            text: $text, attachments: Bindable(carried).attachments, preparing: Bindable(carried).preparing,
             placeholder: managing ? "What should the team get done?" : "What should it do?",
             attaches: !managing,
             voice: { spoken in
@@ -85,6 +102,7 @@ struct NewChatScreen: View {
                 start()
             },
             voiceWaits: voiceWaits,
+            keptVoice: { model.forms.keep($0, for: Draft.spoken) },
             beside: { canSend in AnyView(toMasterButton((canSend || note != nil) && !both)) },
             actionsStay: true
         ) {
@@ -179,27 +197,25 @@ struct NewChatScreen: View {
         // What a start was refused for may be past once it starts elsewhere, or what refuses it changes.
         .onChange(of: form.create) { failure = nil }
         .onChange(of: refusal) { failure = nil }
-        .alert(typingTeam ? "Other team model" : "Other model", isPresented: $typingModel) {
-            TextField("Model", text: $typedModel.text)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-            Button("Use") {
-                guard let typed = typedModel.model else { return }
-                if typingTeam { form.teamPick.model = typed } else { form.agentPick.model = typed }
-            }
-                .disabled(typedModel.model == nil)
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Any model \(model.harnessName(form.shown.runs)) takes: one word, as its --model flag names it.")
-        }
+        .modifier(TypesModel(
+            title: typingTeam ? "Other team model" : "Other model", harness: model.harnessName(form.shown.runs),
+            typed: $typedModel, isPresented: $typingModel
+        ) { typed in
+            if typingTeam { form.teamPick.model = typed } else { form.agentPick.model = typed }
+        })
         .sheet(isPresented: $pickingProject) {
             ProjectPickerSheet(form: form) { form.pick(project: $0) }.presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $pickingPlace) {
             PlacePickerSheet(form: form) { form.pick(place: $0) }.presentationDetents([.medium, .large])
         }
-        .onAppear {
-            if text.isEmpty, let draft { text = draft }
+        .onAppear(perform: load)
+        .keepsDraft(Draft.form) {
+            // What a page wrote is not the owner's until they change it.
+            let words = text != draft && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return words || note != nil || !carried.isEmpty
+                ? Draft(
+                    text: words ? text : "", carried: carried, note: note, ephemeral: ephemeral, kind: kind, form: form, opened: opened) : nil
         }
         // Files shared from another app join the first message.
         .onChange(of: model.shared != nil, initial: true) { _, shared in
@@ -223,6 +239,45 @@ struct NewChatScreen: View {
             if model.launchOptions == nil { await model.refreshLaunchOptions() }
             await model.refreshProjects()
         }
+    }
+
+    // MARK: Draft
+
+    /// What the form held as a link closed it.
+    private struct Draft {
+        static let form = "new agent"
+        /// The voice note being recorded then.
+        static let spoken = "new agent voice"
+        var text: String
+        var carried: Carried
+        var note: OutgoingAttachment?
+        var ephemeral: Bool
+        var kind: NewAgentSheet.Kind
+        var form: NewAgentForm
+        var opened: [String?]
+    }
+
+    private func load() {
+        guard text.isEmpty, attachments.isEmpty, note == nil else { return }
+        note = model.forms.take(Draft.spoken)
+        let kept = model.forms.take(Draft.form, as: Draft.self)
+        text = Self.opening(draft, kept: kept?.text ?? "")
+        guard let kept else { return }
+        carried = kept.carried
+        note = note ?? kept.note
+        // Opened with a page's words, or from elsewhere, it starts as that says.
+        if draft == nil { (ephemeral, kind) = (kept.ephemeral, kept.kind) }
+        if kept.opened == opened { form = kept.form }
+        form.manager = managing
+        form.know(model.newAgentKnown)
+    }
+
+    /// The first message a page's `draft` opens it with: the draft, then what was typed before,
+    /// unless that starts with it already.
+    static func opening(_ draft: String?, kept: String) -> String {
+        guard let draft else { return kept }
+        if kept.hasPrefix(String(draft.reversed().drop(while: \.isWhitespace).reversed())) { return kept }
+        return kept.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? draft : draft + kept
     }
 
     // MARK: Top bar
@@ -482,35 +537,37 @@ struct NewChatScreen: View {
         let launch = form.create
         let manager = managing
         let files = manager ? [] : sent.filter(\.uploads)
+        let (from, going) = (model.here(), model.forms.send(Draft.form))
+        // Said in a toast where a link closed the form meanwhile.
+        func refused(_ why: String?) {
+            starting = false
+            failure = why
+            model.forms.settle(going, taken: false)
+            if let why, !model.forms.stands(going) { model.toast = .init(text: why, isError: true) }
+        }
         work = Task {
             // Videos and large files go first, in pieces, while this screen shows how far.
             if !files.isEmpty {
                 uploading = 0
                 let failed = await model.upload(files) { uploading = $0 }
                 uploading = nil
-                if Task.isCancelled {
-                    starting = false
-                    return
-                }
-                if let failed {
-                    starting = false
-                    failure = failed
-                    return
-                }
+                if Task.isCancelled { return refused(nil) }
+                if let failed { return refused(failed) }
             }
             // Vendetta answers at once with the new chat, which opens and shows the start.
             let ok = await model.startAgent(
                 launch, manager: manager, task: manager ? first : "", prompt: manager ? "" : first, ephemeral: ephemeral,
-                attachments: manager ? spoken : sent, inTeam: inTeam)
-            starting = false
+                attachments: manager ? spoken : sent, inTeam: inTeam, from: from)
             if ok {
+                starting = false
+                model.forms.settle(going, taken: true)
                 // Vendetta holds what it was given now.
                 model.cancelUploads(files.compactMap(\.upload))
                 files.forEach { Staging.remove($0.file) }
                 started()
                 dismiss()
-            } else if let toast = model.toast, toast.isError {
-                failure = toast.text
+            } else {
+                refused(model.toast.flatMap { $0.isError ? $0.text : nil })
             }
         }
     }
@@ -550,6 +607,7 @@ struct NewChatScreen: View {
 
     private func toMaster(_ master: Topic) {
         model.send(text: text, topic: master.id, attachments: attachments + (note.map { [$0] } ?? []))
+        model.forms.settle(model.forms.send(Draft.form), taken: true)
         dismiss()
         model.push(.topic(master.id))
     }

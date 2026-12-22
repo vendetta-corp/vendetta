@@ -2,7 +2,7 @@
 // title, command and edit, the provider's reason, and Allow once answering in place.
 // APPROVAL_SHOTS names a folder for pictures.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, chatAtRest, open, row, sentFrames, settled, test } from "./helpers";
+import { MOCK, chatAtRest, codeLines, open, row, sentFrames, settled, test } from "./helpers";
 
 const SHOTS = process.env.APPROVAL_SHOTS;
 
@@ -45,8 +45,8 @@ test("approvals are cards that fold, open, and answer in place", async ({ page }
   await settled.nth(1).locator(".approval-card__line").click();
   const edit = settled.nth(1);
   await expect(edit.locator(".approval-card__path")).toHaveText("/home/me/notes/CHANGELOG.md");
-  await expect(edit.locator(".approval-card__diff-line.is-removed")).toHaveText("-## Unreleased");
-  await expect(edit.locator(".approval-card__diff-line.is-added")).toHaveText("+## 2.4.0");
+  await expect(edit.locator(".approval-card__diff-line.is-removed")).toHaveText("−Removed## Unreleased");
+  await expect(edit.locator(".approval-card__diff-line.is-added")).toHaveText("+Added## 2.4.0");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/web-opened.png` });
   await survey.locator(".approval-card__line").click();
   await edit.locator(".approval-card__line").click();
@@ -171,4 +171,21 @@ test("an approval card fits a phone", async ({ page }) => {
   await expect(card.getByRole("button", { name: "Allow once" })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/web-phone.png` });
+});
+
+test("lines set in deeper than a phone's card is wide keep half of it for their words", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 1400 });
+  await open(page, "#/topic/t4");
+  await fetch(`${MOCK}/command-approval?topic=t4&call=deep`);
+  const card = page.locator(".chat__column").getByTestId("approval-card");
+  await expect(card).toHaveCount(1);
+  for (const part of ["approval-diff", "approval-args"]) {
+    const block = card.getByTestId(part);
+    const lines = await codeLines(block.locator(".code-line"));
+    expect(lines.length).toBeGreaterThan(2);
+    // Each starts on its first row, in the row's first half or so, and stays inside the card.
+    expect(lines.filter((line) => line.below > 0 || line.before > 0.6 || line.past > 0), part).toEqual([]);
+    expect(await block.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  }
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/web-deep.png` });
 });

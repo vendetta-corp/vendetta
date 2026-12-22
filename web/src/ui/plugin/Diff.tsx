@@ -36,7 +36,7 @@ import {
 } from "../../kit/ui";
 import { readLocal, writeLocal } from "../../model/storage";
 import { store } from "../../model/store";
-import { Button, FilePath, cx } from "../common";
+import { Button, CodeLine, FilePath, cx } from "../common";
 import { Age } from "./motion";
 
 const text = (v: unknown) => (typeof v === "string" ? v : "");
@@ -812,17 +812,6 @@ const HUNK_HEAD_PX = 27;
 const FILE_HEAD_PX = 40;
 const THREAD_PX = 96;
 
-/** How far a line is indented, in characters: what it wraps onto lines up beneath its first word. */
-function indentOf(line: string): number {
-  let at = 0;
-  for (let i = 0; i < line.length && at < 40; i++) {
-    if (line[i] === " ") at++;
-    else if (line[i] === "\t") at += 4 - (at % 4);
-    else break;
-  }
-  return at;
-}
-
 const Hunk = memo(function Hunk({ k, node, read, first, split, eager, markable, editing, pins, threads, actions }: HunkProps) {
   const box = useRef<HTMLDivElement>(null);
   const near = useNear(box, !eager);
@@ -895,16 +884,7 @@ const Hunk = memo(function Hunk({ k, node, read, first, split, eager, markable, 
     );
   };
   const cell = (line: DiffLine | undefined) =>
-    line ? (
-      <span className="ui-line__code" style={{ "--in": indentOf(line.text) } as React.CSSProperties}>
-        <span className="ui-line__sign" aria-hidden>
-          {line.op === " " ? " " : line.op === "-" ? "−" : "+"}
-        </span>
-        {line.text}
-      </span>
-    ) : (
-      <span className="ui-line__code is-empty" />
-    );
+    line ? <CodeLine className="ui-line__code" op={line.op} text={line.text} /> : <span className="ui-line__code is-empty" />;
   const tone = (line: DiffLine | undefined) => (line?.op === "+" ? "is-add" : line?.op === "-" ? "is-del" : line ? "is-ctx" : "is-none");
   let body: React.ReactNode;
   if (!drawn) body = <div className="ui-hunk__skip" style={{ height }} aria-hidden />;
@@ -944,7 +924,7 @@ const Hunk = memo(function Hunk({ k, node, read, first, split, eager, markable, 
       );
     });
   return (
-    <div className={cx("ui-hunk", split ? "is-split" : "is-unified", continued && "is-continued")} role="group" aria-label={header || (continued ? "Lines, continued" : `Lines from ${read.lines[0]?.new ?? read.lines[0]?.old ?? 1}`)} data-node={k} id={domId(k)}>
+    <div className={cx("ui-hunk mono", split ? "is-split" : "is-unified", continued && "is-continued")} role="group" aria-label={header || (continued ? "Lines, continued" : `Lines from ${read.lines[0]?.new ?? read.lines[0]?.old ?? 1}`)} data-node={k} id={domId(k)}>
       {/* What the lines are in, such as their function; between two places in a file, at least a mark that lines are left out. */}
       {(header || (!first && !continued)) && <div className="ui-hunk__head">{header || "⋯"}</div>}
       {/* Drawn, it is still skipped while off the screen; the room it holds is what it last took. */}

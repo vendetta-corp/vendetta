@@ -97,7 +97,7 @@ final class CommandMode {
             },
             onSpeech: { [weak self] turn in self?.speechBegan(turn) },
             onPhase: { [weak self] phase in self?.onPhase(phase) },
-            onRead: { [weak self] id in self?.onRead(id) })
+            onRead: { [weak self] id, heard in self?.onRead(id, heard) })
         voice = VoiceMode(topic: master, model: model, speaker: speaker, input: input, options: options)
         cards = model.state.priorityCards(away: model.hostsAway)
         kit.start(newest: newest, cards: cards)
@@ -342,9 +342,9 @@ final class CommandMode {
         changed()
     }
 
-    /// A reading ended: a read-back's countdown starts.
-    private func onRead(_ id: String) {
-        kit.read(id: id)
+    /// A reading ended: a read-back's countdown starts, or its answer goes with one nobody heard.
+    private func onRead(_ id: String, _ heard: Bool) {
+        kit.read(id: id, heard: heard)
         refresh()
         changed()
     }
@@ -366,7 +366,7 @@ final class CommandMode {
     /// The countdown's step: it waits while the read-back is read, and while
     /// the owner speaks or what they said is being matched.
     func tick(_ step: TimeInterval) {
-        run(kit.step(ms: step * 1000, phase: voice?.phase.kit ?? .listening, heard: voice?.heard ?? false))
+        run(kit.step(ms: step * 1000, phase: voice?.phase.kit ?? .listening, heard: voice?.heard ?? false, onWay: voice?.onWay ?? false))
         refresh()
     }
 

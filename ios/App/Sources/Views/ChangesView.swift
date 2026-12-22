@@ -345,7 +345,7 @@ struct ChangeLanding: Equatable {
 
 /// Views of the same thing in one row, the one shown underlined; more than fit scroll sideways.
 struct UnderlinedTabs: View {
-    struct Tab: Identifiable {
+    struct Tab: Identifiable, Equatable {
         var id: String
         var label: String
         var selected: Bool
@@ -381,11 +381,17 @@ struct UnderlinedTabs: View {
                 .padding(.horizontal, Quiet.Metrics.chatEdge)
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .onAppear { if let shown = tabs.first(where: \.selected) { proxy.scrollTo(shown.id) } }
+            .onAppear { show(proxy) }
+            // One more tab before the selected one may push it out of sight.
+            .onChange(of: tabs) { show(proxy) }
         }
         .overlay(alignment: .bottom) { Hairline() }
         // One group: what its caller names it stays off the tabs.
         .accessibilityElement(children: .contain)
+    }
+
+    private func show(_ proxy: ScrollViewProxy) {
+        if let shown = tabs.first(where: \.selected) { proxy.scrollTo(shown.id, anchor: .center) }
     }
 }
 
@@ -411,6 +417,7 @@ private struct ChangeChoices: View {
     /// The file asked for, which none of them changes.
     var missing: String?
     let pick: (ChangeChoice) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         ScrollView {
@@ -431,7 +438,8 @@ private struct ChangeChoices: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                     Text(choice.node["title"].string ?? choice.page)
-                        .font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(2).multilineTextAlignment(.leading)
+                        .font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2).multilineTextAlignment(.leading)
                     let line = UiSpanLine(node: choice.node, now: now)
                     if line.draws { line }
                 }
@@ -608,16 +616,9 @@ private struct ChangesPager: View {
             add += doc.node(file)["add"].int ?? 0
             del += doc.node(file)["del"].int ?? 0
         }
-        return HStack(spacing: 6) {
-            Text("\(files.count) file\(files.count == 1 ? "" : "s")").foregroundStyle(Quiet.ink2)
-            Text("+\(add)").foregroundStyle(Quiet.add)
-            Text("−\(del)").foregroundStyle(Quiet.remove)
-            Spacer(minLength: 8)
-            WrapSwitch()
-        }
-        .font(Quiet.Fonts.time)
-        .monospacedDigit()
-        .accessibilityIdentifier("changes-summary")
+        return FilesHeading(files: files.count, added: add, removed: del)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("changes-summary")
     }
 
     @ViewBuilder
@@ -677,31 +678,42 @@ private struct ChangesPager: View {
 
     private func bar(_ doc: DiffDocument, number: Int, count: Int, drafts: Int) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                stepper("chevron.left", label: "Previous hunk", enabled: landing.missing == nil && number > 0) { move(-1, count: count) }
-                Text(count == 0 ? "No hunks" : landing.missing != nil ? "\(count) hunk\(count == 1 ? "" : "s")" : "Hunk \(number + 1) of \(count)")
-                    .font(Quiet.Fonts.time).foregroundStyle(Quiet.ink2)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityIdentifier("changes-position")
-                stepper("chevron.right", label: "Next hunk", enabled: landing.missing != nil && count > 0 || number < count - 1) { move(1, count: count) }
-                if drafts > 0 {
-                    let ready = doc.problem(change.flatMap { model.pageMarks(Self.plugin, $0).marks }) == nil
-                    Button {
-                        Haptics.select()
-                        // The screen stays until Vendetta has taken them; a refusal leaves them to send again.
-                        Task { if await model.sendChangeMarks(Self.plugin, pages: change) { dismiss() } }
-                    } label: {
-                        Text("Send \(drafts) comment\(drafts == 1 ? "" : "s")").fixedSize()
-                    }
-                    .buttonStyle(ChatButtonStyle(primary: true, fills: false))
-                    .disabled(!ready)
-                    .accessibilityIdentifier("changes-send")
-                }
+            // The comments' button beneath the steps where they don't share a line.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { steps(number: number, count: count); send(doc, drafts: drafts) }
+                VStack(alignment: .leading, spacing: 8) { steps(number: number, count: count); send(doc, drafts: drafts) }
             }
             .padding(.horizontal, 16).padding(.vertical, 6)
         }
         .background(Quiet.paper)
         .overlay(alignment: .top) { Hairline() }
+    }
+
+    private func steps(number: Int, count: Int) -> some View {
+        HStack(spacing: 8) {
+            stepper("chevron.left", label: "Previous hunk", enabled: landing.missing == nil && number > 0) { move(-1, count: count) }
+            Text(count == 0 ? "No hunks" : landing.missing != nil ? "\(count) hunk\(count == 1 ? "" : "s")" : "Hunk \(number + 1) of \(count)")
+                .font(Quiet.Fonts.time).foregroundStyle(Quiet.ink2)
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("changes-position")
+            stepper("chevron.right", label: "Next hunk", enabled: landing.missing != nil && count > 0 || number < count - 1) { move(1, count: count) }
+        }
+    }
+
+    @ViewBuilder private func send(_ doc: DiffDocument, drafts: Int) -> some View {
+        if drafts > 0 {
+            let ready = doc.problem(change.flatMap { model.pageMarks(Self.plugin, $0).marks }) == nil
+            Button {
+                Haptics.select()
+                // The screen stays until Vendetta has taken them; a refusal leaves them to send again.
+                Task { if await model.sendChangeMarks(Self.plugin, pages: change) { dismiss() } }
+            } label: {
+                Text("Send \(drafts) comment\(drafts == 1 ? "" : "s")").fixedSize()
+            }
+            .buttonStyle(ChatButtonStyle(primary: true, fills: false))
+            .disabled(!ready)
+            .accessibilityIdentifier("changes-send")
+        }
     }
 
     private func stepper(_ symbol: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -752,7 +764,19 @@ struct FileChange: View {
                 // Large letters: the name on a line of its own.
                 VStack(alignment: .leading, spacing: 2) {
                     name
-                    HStack(spacing: 8) { folder; Spacer(minLength: 0); facts }
+                    // Its folder beside the counts, else over them, and its note over the counts where they need the line.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { folder; Spacer(minLength: 0); facts }
+                        VStack(alignment: .leading, spacing: 2) {
+                            folder
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 8) { facts }
+                                VStack(alignment: .trailing, spacing: 2) { facts }
+                                VStack(alignment: .trailing, spacing: 2) { facts(stacked: true) }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                    }
                 }
                 .padding(.vertical, 6)
             } else {
@@ -765,17 +789,20 @@ struct FileChange: View {
 
     private var name: some View {
         Text(Self.name(path)).fontWeight(weight).foregroundStyle(dimmed ? Quiet.ink2 : Quiet.ink)
-            .lineLimit(1).truncationMode(.middle)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.middle).unhyphenated()
     }
 
     private var folder: some View {
         Text(path.split(separator: "/").dropLast().joined(separator: "/"))
-            .foregroundStyle(Quiet.muted).lineLimit(1).truncationMode(.head)
+            .foregroundStyle(Quiet.muted)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.head).unhyphenated()
     }
 
-    @ViewBuilder private var facts: some View {
+    private var facts: some View { facts() }
+
+    @ViewBuilder private func facts(stacked: Bool = false) -> some View {
         if let note { Text(note.0).foregroundStyle(note.1).fixedSize() }
-        LinesChanged(added: UInt32(max(0, added)), removed: UInt32(max(0, removed)), digits: digits)
+        LinesChanged(added: UInt32(max(0, added)), removed: UInt32(max(0, removed)), digits: digits, stacked: stacked)
     }
 }
 

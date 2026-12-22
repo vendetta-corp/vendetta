@@ -20,6 +20,10 @@ vendetta secret exec --env GH_TOKEN="{{github_token}}" -- gh pr create --repo {{
   --base {{main_branch}} --head issue-42-retry-uploads --title "Retry failed uploads" --body-file /tmp/pr-42.md
 ```
 
+When the repository runs checks on the pull request, wait for them with `gh pr checks NUMBER --repo {{repo}} --watch`
+through the same token, here and after each push: fix what fails, and rerun a job that was cancelled. They replace
+running the full suite yourself. When it runs none, `{{checks}}` is what proves the work.
+
 Then end your turn reporting the pull request's link. The general manager starts its reviewer and tells you when each review is posted.
 
 ## Each review
@@ -33,6 +37,8 @@ The reviewer is independent: never send to it, read its transcript, or brief it.
 3. Run `{{checks}}` again, then push. The push starts the next round. When you only answered and pushed nothing, ask the general manager to have the reviewer read your answers.
 
 ## Deciding
+
+Report a merge only with the pull request's checks green at that head, or `{{checks}}` passing there when it has none.
 
 - The reviewer approved: report to the general manager that pull request #N is ready to merge, at which head.
 - Round {{review_rounds}} passed with comments open: decide. Merge only if each open comment can wait, and open a GitHub issue for each one that should be done later; otherwise don't merge. Report your decision and its reasons to the general manager either way.

@@ -344,6 +344,8 @@ struct LinesChanged: View {
     let removed: UInt32
     /// The digits each count is as wide as, so a list's counts stand in columns.
     var digits = Digits()
+    /// One above the other, for a place narrower than both in the largest letters.
+    var stacked = false
 
     /// The most digits a list's counts have.
     struct Digits {
@@ -365,7 +367,8 @@ struct LinesChanged: View {
     }
 
     var body: some View {
-        HStack(spacing: 5) {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0)) : AnyLayout(HStackLayout(spacing: 5))
+        layout {
             Text(Self.count("+", added, digits.added)).foregroundStyle(Quiet.add)
             Text(Self.count("−", removed, digits.removed)).foregroundStyle(Quiet.remove)
         }

@@ -133,7 +133,9 @@ extension AppModel {
     /// `from` is the chat the link was tapped in: another chat opens over it,
     /// so going back returns there.
     func openReference(_ reference: Reference, refs: [WireRef]? = nil, from: String? = nil) async {
-        guard let topic = await chat(for: reference, refs: refs) else { return }
+        let tapped = here()
+        // Asked of the server, it may take a while: the owner may have gone elsewhere.
+        guard let topic = await chat(for: reference, refs: refs), stayed(tapped) else { return }
         var target = ReferenceTarget(topic: topic, message: nil)
         if let anchor = reference.anchor {
             target.message = state.reply(anchored: anchor, in: topic)?.id
@@ -142,7 +144,7 @@ extension AppModel {
             }
         }
         referenceTarget = target
-        if case .topic(topic)? = current { return }
+        if case .topic(topic)? = current { return closeCovers() }
         if let from, case .topic(from)? = current { push(.topic(topic)) } else { show(.topic(topic)) }
     }
 
@@ -281,11 +283,11 @@ extension AppModel {
     /// is briefed with `task`. An agent's `prompt` is its
     /// first message, shown in the chat at once and sent once it takes input,
     /// with `attachments`, photos and voice notes. An `ephemeral` one goes
-    /// once idle for the server's `ephemeral_after_ms`.
+    /// once idle for the server's `ephemeral_after_ms`. `from` is where Start was tapped, when it was before this.
     @discardableResult
     func startAgent(
         _ launch: [String: JSON], manager: Bool = false, members: [String] = [], task: String = "", prompt: String = "",
-        ephemeral: Bool = false, attachments: [OutgoingAttachment] = [], inTeam: String? = nil
+        ephemeral: Bool = false, attachments: [OutgoingAttachment] = [], inTeam: String? = nil, from: PushFrom? = nil
     ) async -> Bool {
         var args = launch
         let task = task.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -301,6 +303,7 @@ extension AppModel {
             if !members.isEmpty { args["members"] = .array(members.map(JSON.string)) }
             if !task.isEmpty { args["task"] = .string(task) }
         }
+        let asked = from ?? here()
         switch await request("agents", "create", .object(args)) {
         case .done(let value):
             Haptics.success()
@@ -308,7 +311,7 @@ extension AppModel {
                 say("create", "unread")
                 return false
             }
-            opening = created.topic
+            opening = (created.topic, asked)
             openCreated()
             return true
         case .failed(let message):
@@ -322,11 +325,12 @@ extension AppModel {
         return false
     }
 
-    /// Opens the chat Create answered with once it is listed: over a
-    /// project's screen, so going back returns to it.
+    /// Opens the chat Create answered with once it is listed, unless the owner
+    /// went elsewhere meanwhile: over a project's screen, so going back returns to it.
     func openCreated() {
-        guard let topic = opening, state.topics[topic] != nil else { return }
+        guard let (topic, from) = opening, state.topics[topic] != nil else { return }
         opening = nil
+        guard stayed(from) else { return }
         if case .topic = current { show(.topic(topic)) } else { push(.topic(topic)) }
     }
 

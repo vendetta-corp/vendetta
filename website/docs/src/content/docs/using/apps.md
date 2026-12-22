@@ -105,7 +105,10 @@ this device: agents, team members, and project headers. Chats keep their size.
   with **Send now**, **Edit** and **Remove** (**Cancel** on one the harness holds) where its harness
   allows them. While its host, its sandbox or whoever shares it is out of reach, a chat is read-only
   and says so there. Under the text are the model and effort, the permission mode, and how much of the
-  context is used (on a phone in the mode's place, from 80%).
+  context is used (on a phone in the mode's place, from 80%). On a phone held sideways, while you type,
+  they stand beside the text, or a note's warning in their place, and the line on its top edge, the pinned
+  pages, and an open search make room for the messages. A search you type in has the box's place; **Search
+  in chat** in the chat's menu brings it back.
 - **Changes** lists the chat's changes first when it has several (title and +/−), then reads the
   change one hunk at a time: switch between This turn, uncommitted work and the branch, step with the
   arrows or a swipe, long-press a line to comment, and **Send N comments** sends every comment on the
@@ -280,7 +283,9 @@ The iPhone app gets pushes once `[plugins.app.apns]` is set up
 notifications while its tab is in the background, and with **Push notifications** on in
 Settings, with no tab open; on an iPhone the web client must be on the Home Screen
 first. Reading a chat, or answering its question, removes its notifications. While an
-app is open, a message for another chat shows as a banner for 5 seconds. What alerts and
+app is open, a message for another chat shows as a banner for 5 seconds. On iPhone, tapping one,
+or a link to a chat, closes any sheet or picture over the chats; a form in it keeps what you typed for when you
+open it again. What alerts and
 what stays quiet: [Notifications](/using/notifications/).
 
 ## Web client

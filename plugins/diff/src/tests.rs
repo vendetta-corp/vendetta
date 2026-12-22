@@ -848,6 +848,128 @@ fn a_long_branch_keeps_its_newest_commits_and_still_counts_and_opens_the_rest() 
     assert!(page.to_string().contains("long.rs"), "{page}");
 }
 
+#[test]
+fn the_commits_page_counts_lines_only_for_the_commits_it_shows() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    git(&project, &["init", "-q", "-b", "main"]);
+    commit(&project, "a.txt", "start\n", "Start");
+    git(&project, &["checkout", "-q", "-b", "long"]);
+    for step in 0..build::COMMITS + 2 {
+        let text: String = (0..=step).map(|line| format!("{line}\n")).collect();
+        commit(&project, "a.txt", &text, &format!("Step {step}"));
+    }
+    let mut rig = rig(temp);
+    let opened = rig
+        .plugin
+        .command("open", &json!({"title": "Long"}), &caller(&project))
+        .unwrap();
+    let change = opened["id"].as_str().unwrap().to_owned();
+    let reads = |rig: &Rig| rig.plugin.cache.numstat_reads;
+    let rows = |page: &Value| -> Vec<Value> {
+        let keys = kind(page, "list")[0].1["children"].as_array().unwrap();
+        keys.iter()
+            .map(|key| page["nodes"][key.as_str().unwrap()].clone())
+            .collect()
+    };
+
+    // The oldest commit's page counts it alone.
+    let sha = git(
+        &project,
+        &["rev-parse", &format!("long~{}", build::COMMITS + 1)],
+    );
+    let one = rig.open(&format!("commit-{change}-{}", &sha[..12]));
+    let header = kind(&one, "header")[0].1;
+    assert_eq!(header["title"], "Step 0");
+    assert!(
+        header["subtitle"].as_str().unwrap().ends_with("+1 −1"),
+        "{header}"
+    );
+    assert_eq!(reads(&rig), 1);
+
+    let id = format!("commits-{change}");
+    let page = rig.open(&id);
+    let first = rows(&page);
+    assert_eq!(first.len(), build::COMMITS);
+    assert_eq!(reads(&rig), 1 + build::COMMITS);
+    assert_eq!(page["nodes"]["more"]["label"], "Show 2 more");
+    assert_eq!(first[0]["spans"][1]["text"], "+1 −0");
+
+    rig.plugin.load(&id, &json!({}), true).unwrap();
+    let page = rig.page(&id);
+    let all = rows(&page);
+    assert_eq!(all[..build::COMMITS], first[..]);
+    assert_eq!(all[build::COMMITS + 1]["spans"][1]["text"], "+1 −1");
+    assert_eq!(reads(&rig), build::COMMITS + 2);
+    assert!(page["nodes"].get("more").is_none(), "{page}");
+}
+
+#[test]
+fn a_commit_a_later_revision_replaced_opens_as_its_own_revision_s() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    git(&project, &["init", "-q", "-b", "main"]);
+    let forge = "https://forge.example/team/work";
+    git(&project, &["remote", "add", "origin", forge]);
+    commit(&project, "a.txt", "one\n", "Start");
+    git(&project, &["checkout", "-q", "-b", "work"]);
+    commit(&project, "a.txt", "two\nthree\n", "First try");
+    let mut rig = rig(temp);
+    let opened = rig
+        .plugin
+        .command("open", &json!({"title": "Work"}), &caller(&project))
+        .unwrap();
+    let id = opened["id"].as_str().unwrap().to_owned();
+    let replaced = git(&project, &["rev-parse", "work"]);
+    std::fs::write(project.join("a.txt"), "four\n").unwrap();
+    git(
+        &project,
+        &["commit", "-q", "-a", "--amend", "-m", "Second try"],
+    );
+    assert!(rig.plugin.refresh_repo(&project.join(".git")).unwrap());
+
+    let mut pages = Vec::new();
+    let first = (1, "First try", "+2 −1", format!("commits-{id}-r1"));
+    let second = (2, "Second try", "+1 −1", format!("commits-{id}"));
+    for (revision, title, counts, list) in [first, second] {
+        let commits = rig.open(&format!("commits-{id}-r{revision}"));
+        let key = kind(&commits, "list")[0].1["children"][0].as_str().unwrap();
+        let row = &commits["nodes"][key];
+        assert_eq!(row["title"], title);
+        assert_eq!(row["spans"][1]["text"], counts);
+        let one = row["on"]["page"].as_str().unwrap().to_owned();
+        let page = rig.open(&one);
+        assert_eq!(page["nodes"]["back"]["on"], json!({"page": list}));
+        let marked = rig.plugin.index[&one].rev;
+        assert_eq!(marked, revision, "a mark on it is on its own revision");
+        pages.push(one);
+        let header = kind(&page, "header")[0].1;
+        assert_eq!(header["title"], title);
+        assert!(page["nodes"].get("forge").is_none(), "not pushed: {page}");
+        let subtitle = header["subtitle"].as_str().unwrap();
+        let words: Vec<&str> = subtitle.split(" · ").collect();
+        assert_eq!(words.len(), 3, "{subtitle}");
+        assert!(!words[1].is_empty(), "its author: {subtitle}");
+        assert_eq!(words[2], counts);
+    }
+
+    // Pushed before it was replaced: the forge has the first, not the second.
+    git(
+        &project,
+        &["update-ref", "refs/remotes/origin/work", &replaced],
+    );
+    rig.plugin.refresh_repo(&project.join(".git")).unwrap();
+    let page = rig.open(&pages[0]);
+    assert_eq!(
+        page["nodes"]["forge"]["on"]["url"],
+        format!("{forge}/commit/{replaced}")
+    );
+    let page = rig.open(&pages[1]);
+    assert!(page["nodes"].get("forge").is_none(), "{page}");
+}
+
 /// A change as the plugin keeps it: merged by agent `n`, its branch and base gone.
 fn merged_change(n: usize, project: &Path, tip: &str) -> Value {
     json!({
@@ -1208,24 +1330,19 @@ fn a_range_s_commit_counts_match_git_log_and_a_second_load_reads_only_new_commit
     let mut cache = cache::Cache::default();
     let first = cache.commits(&mirror, &base, &tip).unwrap();
     assert!(first.len() > 100, "four jobs run past 100 commits");
+    assert_eq!(cache.numstat_reads, 0, "a range's list reads no counts");
+    let counts = cache.line_counts(&mirror, &first).unwrap();
     assert_eq!(cache.numstat_reads, first.len());
-    for commit in first.iter() {
+    for (commit, counted) in first.iter().zip(&counts) {
         let expected = oracle.get(&commit.sha).copied().unwrap_or((0, 0));
-        assert_eq!((commit.add, commit.del), expected, "{}", commit.subject);
+        assert_eq!(*counted, expected, "{}", commit.subject);
     }
-    let by = |subject: &str| first.iter().find(|c| c.subject == subject).unwrap();
-    assert_eq!((by("Three files").add, by("Three files").del), (5, 3));
-    assert_eq!(
-        (by("Rename").add, by("Rename").del),
-        (3, 3),
-        "a rename is a delete and an add"
-    );
-    assert_eq!((by("Binary").add, by("Binary").del), (0, 0));
-    assert_eq!(
-        (by("Newline in a path").add, by("Newline in a path").del),
-        (2, 0)
-    );
-    assert_eq!((by("Nothing").add, by("Nothing").del), (0, 0));
+    let by = |subject: &str| counts[first.iter().position(|c| c.subject == subject).unwrap()];
+    assert_eq!(by("Three files"), (5, 3));
+    assert_eq!(by("Rename"), (3, 3), "a rename is a delete and an add");
+    assert_eq!(by("Binary"), (0, 0));
+    assert_eq!(by("Newline in a path"), (2, 0));
+    assert_eq!(by("Nothing"), (0, 0));
 
     // A new commit moves the tip: only it is read.
     git(&repo, &["checkout", "-q", "work"]);
@@ -1233,9 +1350,10 @@ fn a_range_s_commit_counts_match_git_log_and_a_second_load_reads_only_new_commit
     mirror.fetch(&repo.join(".git")).unwrap();
     let tip = git(&repo, &["rev-parse", "work"]);
     let second = cache.commits(&mirror, &base, &tip).unwrap();
-    assert_eq!(second.len(), first.len() + 1);
+    let recounted = cache.line_counts(&mirror, &second).unwrap();
     assert_eq!(cache.numstat_reads, first.len() + 1);
     assert_eq!(second[1..], first[..]);
+    assert_eq!(recounted[1..], counts[..]);
 }
 
 #[test]
@@ -1248,18 +1366,14 @@ fn the_commit_counts_cache_keeps_its_bound_and_the_hits_of_a_range_bigger_than_i
     cache.numstat_cap = 40;
     let all = cache.commits(&mirror, &base, &tip).unwrap();
     assert!(all.len() > 100);
-    for commit in all.iter() {
-        assert_eq!(
-            (commit.add, commit.del),
-            oracle.get(&commit.sha).copied().unwrap_or((0, 0))
-        );
+    let counts = cache.line_counts(&mirror, &all).unwrap();
+    for (commit, counted) in all.iter().zip(&counts) {
+        assert_eq!(*counted, oracle.get(&commit.sha).copied().unwrap_or((0, 0)));
     }
     assert_eq!(cache.numstat_len(), 40, "never past its bound");
-    // The 40 kept are hits on a reload; the rest are read again.
+    // The 40 kept are hits when counted again; the rest are read again.
     let before = cache.numstat_reads;
-    cache.forget_ranges();
-    let again = cache.commits(&mirror, &base, &tip).unwrap();
-    assert_eq!(again[..], all[..]);
+    assert_eq!(cache.line_counts(&mirror, &all).unwrap(), counts);
     assert_eq!(cache.numstat_reads - before, all.len() - 40);
     assert_eq!(cache.numstat_len(), 40);
 }

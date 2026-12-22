@@ -1007,15 +1007,13 @@ pub struct FileStat {
     pub binary: bool,
 }
 
-/// A commit with its author and size.
+/// A commit with its author.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CommitStat {
+pub struct Logged {
     pub sha: String,
     pub author: String,
     pub time_ms: i64,
     pub subject: String,
-    pub add: u32,
-    pub del: u32,
 }
 
 /// `--name-status -z` and `--numstat -z` output read together, in order.
@@ -1126,9 +1124,8 @@ impl Mirror {
         self.git(&args)
     }
 
-    /// `from..to`'s commits, newest first, with author and subject, counts zero:
-    /// `commit_counts` reads those, for the commits not yet known.
-    pub fn commit_list(&self, from: &str, to: &str, deadline: Instant) -> Result<Vec<CommitStat>> {
+    /// `from..to`'s commits, newest first, with author and subject.
+    pub fn commit_list(&self, from: &str, to: &str, limit: Duration) -> Result<Vec<Logged>> {
         let (ok, out) = run_env(
             Some(&self.dir),
             &[
@@ -1139,7 +1136,7 @@ impl Mirror {
             ],
             None,
             &[],
-            deadline.saturating_duration_since(Instant::now()),
+            limit,
         )?;
         ensure!(ok, "git log found nothing");
         let out = text(out);
@@ -1147,13 +1144,11 @@ impl Mirror {
             .lines()
             .filter_map(|line| {
                 let mut head = line.splitn(4, '\0');
-                Some(CommitStat {
+                Some(Logged {
                     sha: head.next()?.to_owned(),
                     author: head.next()?.to_owned(),
                     time_ms: head.next()?.parse::<i64>().ok()? * 1000,
                     subject: head.next().unwrap_or_default().to_owned(),
-                    add: 0,
-                    del: 0,
                 })
             })
             .collect())
@@ -1164,7 +1159,7 @@ impl Mirror {
     pub fn commit_counts(
         &self,
         shas: &[String],
-        deadline: Instant,
+        limit: Duration,
     ) -> Result<HashMap<String, (u32, u32)>> {
         let size = shas.len().div_ceil(NUMSTAT_JOBS).max(NUMSTAT_MIN);
         let dir = self.dir.as_path();
@@ -1187,7 +1182,7 @@ impl Mirror {
                             ],
                             Some(input.as_bytes()),
                             &[],
-                            deadline.saturating_duration_since(Instant::now()),
+                            limit,
                         )?;
                         ensure!(ok, "git diff-tree found nothing");
                         Ok(text(out))

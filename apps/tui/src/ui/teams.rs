@@ -51,6 +51,8 @@ pub(in crate::ui) struct Teams {
     pub(super) sandboxes: crate::sandboxes_ui::Sandboxes,
     /// Every sandbox project, agents or none, as `list_sandboxes` lists them.
     pub(super) sandbox_projects: Vec<crate::sandboxes_ui::Project>,
+    /// The worker said which there are.
+    pub(super) sandboxes_read: bool,
     /// Conversations a project file declares, by conversation.
     pub(super) declared: HashMap<String, crate::project_file_ui::Mark>,
     /// Every project file and its declared agents, as `project_files` lists them.

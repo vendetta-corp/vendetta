@@ -582,6 +582,30 @@ impl HarnessInfo {
     pub fn has(&self, capability: Capability) -> bool {
         self.capabilities.contains(&capability)
     }
+
+    /// It as the apps and their kit read it: capabilities as strings, those
+    /// of another build left out, and no logo.
+    pub fn wire(&self) -> vendetta_app_wire::Harness {
+        vendetta_app_wire::Harness {
+            id: self.id.to_string(),
+            name: self.name.clone(),
+            logo: None,
+            capabilities: self
+                .capabilities
+                .iter()
+                .filter_map(|capability| {
+                    serde_json::to_value(capability)
+                        .ok()?
+                        .as_str()
+                        .map(str::to_owned)
+                })
+                .filter(|capability| capability != "other")
+                .collect(),
+            efforts: self.efforts.clone(),
+            launchable: self.launchable,
+            running: self.running,
+        }
+    }
 }
 
 /// The harnesses a client knows, in the worker's order. An id it does not

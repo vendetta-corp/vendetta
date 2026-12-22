@@ -45,10 +45,7 @@ struct SchedulesView: View {
                         ForEach(off) { ScheduleLink(schedule: $0) }
                     }
                 } else if let error = model.schedulesError {
-                    EmptyState("Schedules unavailable", error) {
-                        Button("Try again") { model.refreshSchedules() }.buttonStyle(QuietButtonStyle(primary: true))
-                    }
-                    .aloneInScroll()
+                    SchedulesUnavailable(error: error).aloneInScroll()
                 } else {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                 }
@@ -80,7 +77,8 @@ struct SchedulesView: View {
             model.refreshSchedules()
             try? await Task.sleep(nanoseconds: 600_000_000)
         }
-        .onAppear { model.refreshSchedules() }
+        // Read as it opens, and again as the link comes back.
+        .task(id: model.isOnline) { model.refreshSchedules() }
         .animation(Quiet.motion(reduceMotion), value: model.schedules)
         .accessibilityIdentifier("schedules-list")
     }
@@ -289,6 +287,18 @@ enum ScheduleText {
     }
 }
 
+/// No list of schedules came yet: why, and another try.
+private struct SchedulesUnavailable: View {
+    @Environment(AppModel.self) private var model
+    let error: String
+
+    var body: some View {
+        EmptyState("Schedules unavailable", error) {
+            Button("Try again") { model.refreshSchedules() }.buttonStyle(QuietButtonStyle(primary: true))
+        }
+    }
+}
+
 struct ScheduleDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -319,10 +329,12 @@ struct ScheduleDetailView: View {
         Group {
             if let schedule {
                 form(schedule)
-            } else if model.schedules == nil {
-                ProgressView()
-            } else {
+            } else if model.schedules != nil {
                 EmptyState("Schedule removed")
+            } else if let error = model.schedulesError {
+                SchedulesUnavailable(error: error)
+            } else {
+                ProgressView()
             }
         }
         .navigationTitle(name)
@@ -338,17 +350,15 @@ struct ScheduleDetailView: View {
         .sheet(isPresented: $editing) {
             if let schedule { ScheduleEditor(original: schedule) }
         }
-        .onAppear {
-            if model.schedules == nil { model.refreshSchedules() }
-            loadHistory()
-        }
+        // The runs are read with the list: as it opens, as the link comes back, on a pull, and after a change made here.
+        .task(id: model.isOnline) { model.refreshSchedules() }
+        .onChange(of: model.schedulesRead) { loadHistory() }
         .task(id: schedule?.conversation?.conversationKey) {
             // History names the reused agent's chat.
             if schedule?.conversation != nil { await model.refreshHistory() }
         }
         .refreshable {
             model.refreshSchedules()
-            loadHistory()
             try? await Task.sleep(nanoseconds: 600_000_000)
         }
         .confirmationDialog(title(confirm), isPresented: confirming, titleVisibility: .visible) {
@@ -589,7 +599,6 @@ struct ScheduleDetailView: View {
             let outcome = await model.changeSchedule(action, args, success: success)
             busy = nil
             if case .done = outcome { then?() }
-            loadHistory()
         }
     }
 
@@ -681,6 +690,46 @@ struct ScheduleEditor: View {
     /// The scheduler's reading of the draft's cron and zone.
     @State private var preview: Result<TimingPreview, AppModel.PreviewProblem>?
 
+    /// What the form holds, kept as a link closes it.
+    private struct Fields: Equatable {
+        var id: String
+        var when: Timing
+        var repeatKind: Repeat
+        var time: Date
+        var weekday: Int
+        var cron, timezone: String
+        var at: Date
+        var target: ScheduleTarget
+        var provider, sessionId, cwd, tmuxSession, prompt: String
+        var filled: Bool
+    }
+
+    private var fields: Fields {
+        get {
+            Fields(
+                id: id, when: when, repeatKind: repeatKind, time: time, weekday: weekday, cron: cron, timezone: timezone, at: at,
+                target: target, provider: provider, sessionId: sessionId, cwd: cwd, tmuxSession: tmuxSession, prompt: prompt, filled: filled)
+        }
+        nonmutating set {
+            (id, when, repeatKind, time, weekday) = (newValue.id, newValue.when, newValue.repeatKind, newValue.time, newValue.weekday)
+            (cron, timezone, at, target) = (newValue.cron, newValue.timezone, newValue.at, newValue.target)
+            (provider, sessionId, cwd) = (newValue.provider, newValue.sessionId, newValue.cwd)
+            (tmuxSession, prompt, filled) = (newValue.tmuxSession, newValue.prompt, newValue.filled)
+        }
+    }
+
+    /// What it opened with: anything else was typed or picked here.
+    @State private var opened: Fields?
+
+    /// Something was typed or picked, other than the folder the form fills in.
+    private var typed: Bool {
+        guard var opened else { return false }
+        if filled { opened.cwd = cwd }
+        return opened != fields
+    }
+
+    private var draftName: String { original.map { "schedule \($0.id)" } ?? "new schedule \(project ?? "")" }
+
     /// While recovery is needed, only timing and prompt may change.
     private var pinned: Bool { original?.recoveryNeeded == true }
 
@@ -725,7 +774,13 @@ struct ScheduleEditor: View {
                 }
             }
             .interactiveDismissDisabled(saving)
-            .onAppear(perform: load)
+            .onAppear {
+                guard opened == nil else { return }
+                load()
+                opened = fields
+                if let kept = model.forms.take(draftName, as: Fields.self) { fields = kept }
+            }
+            .keepsDraft(draftName) { typed ? fields : nil }
             .onChange(of: tmuxSession) { fillFolder() }
             .onChange(of: target) { _, target in
                 // Each choice offers its own providers; one it lacks falls back.
@@ -1011,11 +1066,14 @@ struct ScheduleEditor: View {
     private func save() {
         saving = true
         let config = draft.config
+        let going = model.forms.send(draftName)
         Task {
             let outcome = await model.changeSchedule(
                 original == nil ? "create" : "update", config, success: original == nil ? "Schedule added" : "Saved")
             saving = false
-            if case .done = outcome { dismiss() }
+            guard case .done = outcome else { return model.forms.settle(going, taken: false) }
+            model.forms.settle(going, taken: true)
+            dismiss()
         }
     }
 }

@@ -535,8 +535,7 @@ fn known_keys_list_the_newest_messages_first_up_to_the_limit() {
     }));
     assert_eq!(chat.known_keys(10), ["t1/k3", "t1/k4", "/k2", "t1/k1"]);
     assert_eq!(chat.known_keys(3), ["t1/k3", "t1/k4", "/k2"]);
-    let topic = chat.state.topics["t1"].clone();
-    assert_eq!(chat.activity(&topic), 30);
+    assert_eq!(chat.activity(&chat.state.topics["t1"]), 30);
     let client = json!({"topic": "t1", "ts": 40, "text": "hi"});
     assert!(chat.add_outgoing("c1", &client));
     assert_eq!(chat.find_local("c1").map(|m| m.text.as_str()), Some("hi"));

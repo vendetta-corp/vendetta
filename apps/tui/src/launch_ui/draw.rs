@@ -17,7 +17,7 @@ impl Dialog {
             format!("{} · {}'s sandbox", shared.project, shared.by)
         });
         let place = self.place().map_or_else(String::new, |(record, choice)| {
-            let words = place_words(choice);
+            let words = place_words(&choice, self.computer(&choice).as_deref(), self.by_folder());
             if choice.place == record.record.default_place {
                 format!("{words} · default")
             } else {
@@ -26,20 +26,18 @@ impl Dialog {
         });
         let here = self.here_instead();
         let elsewhere = self.elsewhere().map(|(_, choice)| {
-            if choice.reason.is_some() {
-                return format!("none on {}", choice.place);
+            let at = if choice.kind == Some(PlaceKind::Sandbox) {
+                "in the sandbox".to_owned()
+            } else {
+                format!("on {}", choice.place)
+            };
+            if !launch::starts(&choice, false) {
+                return format!("none {at}");
             }
-            let checkout = choice
-                .checkout
-                .clone()
-                .unwrap_or_else(|| "a new clone".into());
+            let checkout = choice.checkout.as_deref().unwrap_or("a new clone");
             match self.subdir() {
-                Some(subdir) => format!(
-                    "{}/{subdir} on {}",
-                    checkout.trim_end_matches('/'),
-                    choice.place
-                ),
-                None => format!("{checkout} on {}", choice.place),
+                Some(subdir) => format!("{}/{subdir} {at}", checkout.trim_end_matches('/')),
+                None => format!("{checkout} {at}"),
             }
         });
         let effort =
@@ -48,28 +46,30 @@ impl Dialog {
         let team_effort = effort_name(&self.provider, self.team_effort)
             .unwrap_or_else(|| team_default(fallback.effort.as_deref()));
         let provider = crate::harnesses::name(&self.provider);
-        let harness_denied = self.harness_denied();
+        let form = self.form();
+        let harness_denied = form
+            .harnesses
+            .iter()
+            .find(|harness| harness.id == self.provider)
+            .and_then(|harness| harness.reason.clone());
         let provider_value = harness_denied.as_deref().map_or_else(
             || provider.clone(),
-            |reason| harness_denied_words(&provider, reason),
+            |reason| cannot_start(&provider, reason),
         );
-        let login_row = self.login_row();
-        let login = self.login();
-        let login_value = login
-            .as_ref()
-            .map_or_else(String::new, |login| match &login.denied {
-                Some(reason) => login_denied_words(&login.label, reason),
-                None => login.label.clone(),
-            });
+        let login = form.logins.iter().find(|login| login.selected);
+        let login_value = login.map_or_else(String::new, |login| match &login.reason {
+            Some(reason) => cannot_use(&login.label, reason),
+            None => login.label.clone(),
+        });
         // With nothing allowed here, the row says so rather than naming one.
-        let none_allowed = !login_row.logins.is_empty()
-            && login_row.logins.iter().all(|login| login.denied.is_some());
+        let none_allowed =
+            !form.logins.is_empty() && form.logins.iter().all(|login| !login.allowed);
         let login_value = if none_allowed {
             "None allowed here".to_owned()
         } else {
             login_value
         };
-        let editing = !self.confirming && !self.dispatched;
+        let editing = !self.confirming() && !self.dispatched;
         let inputs = self.inputs();
         let focused = editing.then(|| self.field.min(inputs.len() - 1));
         let team_model = default_model(
@@ -96,12 +96,11 @@ impl Dialog {
                 }
                 Input::Provider => dialog::Field::choice("Provider", &provider_value)
                     .muted(harness_denied.is_some()),
-                Input::Login if login_row.logins.len() == 1 && !none_allowed => {
+                Input::Login if form.logins.len() == 1 && !none_allowed => {
                     dialog::Field::fixed("Login", &login_value)
                 }
-                Input::Login => dialog::Field::choice("Login", &login_value).muted(
-                    none_allowed || login.as_ref().is_some_and(|login| login.denied.is_some()),
-                ),
+                Input::Login => dialog::Field::choice("Login", &login_value)
+                    .muted(none_allowed || login.is_some_and(|login| !login.allowed)),
                 Input::Project if self.window => dialog::Field::fixed("Project", &terminal_project),
                 Input::Project if self.shared.is_some() => {
                     dialog::Field::fixed("Project", &shared_project)
@@ -165,10 +164,9 @@ impl Dialog {
             }
         }
         let status = if self.cloning() {
-            let place = self.place().map_or_else(
-                || "its place".to_owned(),
-                |(_, choice)| choice.place.clone(),
-            );
+            let place = self
+                .place()
+                .map_or_else(|| "its place".to_owned(), |(_, choice)| choice.place);
             Some((
                 format!(
                     "Cloning it on {place} first; it starts once the clone is done. Esc closes this; the clone and the launch go on."
@@ -192,11 +190,16 @@ impl Dialog {
             Some((self.warning.clone(), dialog::Tone::Warn))
         } else if !self.error.is_empty() {
             Some((self.error.clone(), dialog::Tone::Bad))
-        } else if self.confirming {
+        } else if self.confirming() {
             Some((
                 self.review(&provider, &keys.label(Action::Confirm)),
                 dialog::Tone::Warn,
             ))
+        } else if form.lost.is_some() || self.project_gone() {
+            // Said at once: it went away with the form open.
+            form.refused
+                .clone()
+                .map(|refused| (refused, dialog::Tone::Bad))
         } else {
             None
         };
@@ -210,7 +213,7 @@ impl Dialog {
         } else {
             members.len() as u16 + 1
         };
-        let title = match (self.confirming, self.manager, self.members.len()) {
+        let title = match (self.confirming(), self.manager, self.members.len()) {
             (true, true, _) => "Launch this manager?".to_owned(),
             (true, false, _) => "Launch this agent?".to_owned(),
             (false, true, 0) => "New manager".to_owned(),
@@ -261,7 +264,7 @@ impl Dialog {
             dialog::action_hints(keys, &[(Action::Cancel, "close")])
         } else if self.dispatched {
             dialog::action_hints(keys, &[(Action::Cancel, "close; inspect before retrying")])
-        } else if self.confirming {
+        } else if self.confirming() {
             dialog::action_hints(
                 keys,
                 &[(Action::Confirm, "launch"), (Action::Cancel, "cancel")],
