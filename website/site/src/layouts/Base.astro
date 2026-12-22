@@ -1,9 +1,10 @@
 ---
 // Every page: head, nav, footer, and the few lines of script the site uses.
-import "../../../shared/product-tokens.css";
+import "../../../../web/src/styles/tokens.css";
 import "../styles/global.css";
-import plex400 from "../../../shared/fonts/ibm-plex-sans-latin-400-normal.woff2?url";
-import plex500 from "../../../shared/fonts/ibm-plex-sans-latin-500-normal.woff2?url";
+import "../styles/looks.css";
+import LookSwitch from "../components/LookSwitch.astro";
+import inter from "../../../shared/fonts/inter-latin-opsz-normal.woff2?url";
 import Logo from "../components/Logo.astro";
 import { SITE_URL, nav, footer } from "../lib/site";
 
@@ -34,11 +35,10 @@ const current = (href: string) => (path === href ? "page" : undefined);
     <link rel="canonical" href={canonical} />
     {noindex && <meta name="robots" content="noindex" />}
     <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="#0e0f11" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#fcfcfd" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#08090a" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f2f3f5" media="(prefers-color-scheme: light)" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="preload" href={plex400} as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href={plex500} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={inter} as="font" type="font/woff2" crossorigin />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Vendetta" />
     <meta property="og:title" content={title} />
@@ -54,6 +54,7 @@ const current = (href: string) => (path === href ? "page" : undefined);
     <script is:inline>
       document.documentElement.classList.add("js");
       // A light or dark choice made with the header's button; without one, the system's.
+      try { const l = new URLSearchParams(location.search).get("look") || sessionStorage.getItem("look"); if (l) { document.documentElement.dataset.look = l; sessionStorage.setItem("look", l); } } catch {}
       try { const m = localStorage.getItem("mode"); if (m === "light" || m === "dark") document.documentElement.dataset.mode = m; } catch {}
     </script>
   </head>
@@ -103,6 +104,7 @@ const current = (href: string) => (path === href ? "page" : undefined);
         )}
       </div>
     </footer>
+    <LookSwitch />
     <dialog class="zoom" id="zoom" aria-label="Desktop view">
       <div class="zoom-stage"></div>
       <button class="zoom-close" type="button">Close</button>
@@ -144,13 +146,15 @@ const current = (href: string) => (path === href ? "page" : undefined);
         }
         for (const meta of document.querySelectorAll<HTMLMetaElement>("meta[name=theme-color]")) {
           meta.dataset.color ??= meta.content;
-          meta.content = mode ? (mode === "light" ? "#fcfcfd" : "#0e0f11") : meta.dataset.color;
+          meta.content = mode ? (mode === "light" ? "#f2f3f5" : "#08090a") : meta.dataset.color;
         }
         const next = isLight() ? "dark" : "light";
         for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode-toggle]")) {
           button.setAttribute("aria-label", `Switch to ${next} mode`);
           button.title = `Switch to ${next} mode`;
         }
+        // The hero's map keeps its pictures in a shadow root and swaps them itself.
+        dispatchEvent(new Event("modechange"));
       };
       for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode-toggle]")) {
         button.addEventListener("click", () => {

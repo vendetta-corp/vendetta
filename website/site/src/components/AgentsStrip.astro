@@ -155,7 +155,7 @@ const agents: Agent[] = [
     </div>
   </li>
 </ul>
-<p class="small muted agents-note">Without its integration an agent is still listed and one key away; its state reads unknown.</p>
+<p class="agents-note">Without its integration an agent is still listed and one key away; its state reads unknown.</p>
 
 <script>
   // Hover opens a card on a pointer that can hover; a tap or click pins it open, and a second
@@ -213,83 +213,83 @@ const agents: Agent[] = [
   .agents {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 8px;
-    margin: 12px 0 0;
-    padding: 0;
-    list-style: none;
+    gap: var(--s-gap);
   }
   .agent {
     position: relative;
   }
   .card {
+    --brand: var(--ink-3);
     display: flex;
-    align-items: center;
-    gap: 12px;
+    flex-direction: column;
+    gap: 18px;
     width: 100%;
-    min-height: 64px;
-    padding: 12px;
-    border: 1px solid var(--color-rule);
-    border-radius: var(--radius-card);
-    background: var(--color-paper-2);
-    color: var(--color-ink);
+    padding: 20px;
+    border: 1px solid var(--edge);
+    border-radius: var(--r-card);
+    background: var(--card);
+    box-shadow: var(--lift);
+    color: var(--ink);
     font: inherit;
+    letter-spacing: inherit;
     text-align: left;
     cursor: pointer;
     transition: border-color 150ms ease-out, background-color 150ms ease-out;
   }
   .card:hover,
   .agent[data-open] .card {
-    border-color: var(--color-rule-2);
-    background: color-mix(in oklab, var(--color-paper-2), var(--color-ink) 4%);
+    border-color: var(--line-2);
+    background: color-mix(in oklab, var(--card), var(--ink) 3%);
   }
   .card:focus-visible {
-    outline: 2px solid var(--color-focus);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
+  /* Each on a tint of its own brand's colour. */
   .mark {
+    --brand: var(--ink);
     display: grid;
     place-items: center;
     flex: none;
-    width: 36px;
-    height: 36px;
-    border-radius: 9px;
-    border: 1px solid var(--color-rule);
-    background: var(--color-paper);
-    color: var(--color-ink);
+    width: 48px;
+    height: 48px;
+    border-radius: 13px;
+    background: color-mix(in oklab, var(--brand) 12%, var(--card));
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--brand) 26%, transparent);
+    color: var(--ink);
   }
   .mark.claude {
-    background: color-mix(in oklab, var(--color-paper), #d97757 14%);
-    border-color: color-mix(in oklab, var(--color-rule), #d97757 30%);
+    --brand: #d97757;
   }
   .mark.omp {
-    background: color-mix(in oklab, var(--color-paper), #9362f4 14%);
-    border-color: color-mix(in oklab, var(--color-rule), #9362f4 30%);
+    --brand: #9362f4;
   }
   .mark.agy {
-    background: color-mix(in oklab, var(--color-paper), #89b4fa 14%);
-    border-color: color-mix(in oklab, var(--color-rule), #89b4fa 30%);
+    --brand: #4285f4;
   }
   .mark.own {
-    border-style: dashed;
-    border-color: var(--color-rule-2);
-    background: transparent;
-    color: var(--color-muted);
+    border: 1px dashed var(--line-2);
+    background: none;
+    box-shadow: none;
+    color: var(--ink-2);
   }
   .own .card {
     border-style: dashed;
-    background: transparent;
+    border-color: var(--line-2);
+    background: none;
+    box-shadow: none;
   }
   .own .card:hover,
   .own[data-open] .card {
-    background: var(--color-hover);
+    background: var(--hover);
   }
   .does code {
     font-family: var(--font-mono);
     font-size: 0.8125rem;
-    color: var(--color-ink);
+    color: var(--ink);
   }
   .own .does svg {
-    stroke: var(--color-muted);
+    stroke: var(--ink-3);
   }
   .pop-links {
     display: flex;
@@ -301,12 +301,12 @@ const agents: Agent[] = [
     margin-top: 0;
   }
   .mark svg {
-    width: 20px;
-    height: 20px;
+    width: 26px;
+    height: 26px;
   }
   .mark.opencode svg {
-    width: 16px;
-    height: 16px;
+    width: 21px;
+    height: 21px;
   }
   .mark .stroke {
     fill: none;
@@ -322,14 +322,16 @@ const agents: Agent[] = [
   }
   .name {
     font-size: var(--s-ui);
-    font-weight: 500;
+    font-weight: 600;
+    line-height: 1.35;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .via {
-    font-size: 0.8125rem;
-    color: var(--color-muted);
+    font-size: var(--s-xs);
+    line-height: 1.35;
+    color: var(--ink-2);
   }
   .chev {
     display: none;
@@ -338,7 +340,7 @@ const agents: Agent[] = [
     margin-left: auto;
     flex: none;
     fill: none;
-    stroke: var(--color-muted);
+    stroke: var(--ink-3);
     stroke-width: 1.5;
     transition: transform 150ms ease-out;
   }
@@ -347,14 +349,14 @@ const agents: Agent[] = [
     z-index: 20;
     top: calc(100% + 8px);
     left: 0;
-    width: 320px;
-    padding: 16px;
-    border: 1px solid var(--color-rule-2);
-    border-radius: var(--radius-card);
-    background: var(--color-paper-2);
-    box-shadow: 0 12px 32px oklch(0% 0 0 / 0.28);
+    width: 340px;
+    padding: 18px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--r-card);
+    background: var(--float);
+    box-shadow: var(--shadow-card);
     font-size: var(--s-small);
-    color: var(--color-ink-2);
+    color: var(--ink-2);
     opacity: 0;
     visibility: hidden;
     transform: translateY(-4px);
@@ -377,13 +379,13 @@ const agents: Agent[] = [
     justify-content: space-between;
     gap: 4px 12px;
     margin: 0;
-    color: var(--color-ink);
-    font-weight: 500;
+    color: var(--ink);
+    font-weight: 600;
   }
   .needs {
     font-size: 0.8125rem;
     font-weight: 400;
-    color: var(--color-muted);
+    color: var(--ink-3);
   }
   .does {
     display: grid;
@@ -403,29 +405,30 @@ const agents: Agent[] = [
     height: 16px;
     margin-top: 1px;
     fill: none;
-    stroke: var(--color-live);
+    stroke: var(--tone-live);
     stroke-width: 1.75;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
   .note {
     margin: 12px 0 0;
-    color: var(--color-muted);
+    color: var(--ink-3);
     line-height: 1.45;
   }
   .pop-more {
     display: inline-block;
     margin-top: 14px;
-    color: var(--color-ink);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-    text-decoration-color: var(--color-rule-2);
+    color: var(--tone-ready-ink);
+    font-weight: 550;
   }
   .pop-more:hover {
-    text-decoration-color: currentColor;
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
   .agents-note {
-    margin: 12px 0 0;
+    margin-top: 16px;
+    color: var(--ink-2);
+    font-size: var(--s-ui);
   }
   /* Two rows of three where six would cut the names; the right column's cards open leftward. */
   @media (min-width: 900px) and (max-width: 1179px) {
@@ -440,6 +443,13 @@ const agents: Agent[] = [
   @media (max-width: 899px) {
     .agents {
       grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    }
+    .card {
+      flex-direction: row;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 14px;
     }
     .chev {
       display: block;
@@ -458,7 +468,7 @@ const agents: Agent[] = [
       display: none;
       width: auto;
       border-top: 0;
-      border-color: var(--color-rule-2);
+      border-color: var(--line-2);
       border-top-left-radius: 0;
       border-top-right-radius: 0;
       box-shadow: none;

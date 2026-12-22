@@ -58,37 +58,33 @@ const { steps } = Astro.props;
     display: inline-flex;
     gap: 2px;
     padding: 3px;
-    margin-bottom: 20px;
-    border: 1px solid var(--color-rule);
-    border-radius: var(--radius-card);
-    background: var(--color-paper-2);
+    margin-bottom: 28px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-in);
+    background: var(--well);
   }
   .switch button {
     display: inline-flex;
     align-items: center;
     gap: 8px;
     min-height: 36px;
-    padding: 0 14px;
+    padding: 0 16px;
     border: 0;
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--color-muted);
-    font: inherit;
-    font-size: var(--s-ui);
+    border-radius: 7px;
+    background: none;
+    color: var(--ink-2);
+    font: 550 var(--s-ui) / 1 var(--font-body);
+    letter-spacing: inherit;
     cursor: pointer;
     transition: background-color 150ms ease-out, color 150ms ease-out;
   }
   .switch button:hover {
-    color: var(--color-ink);
+    color: var(--ink);
   }
   .switch button[aria-selected="true"] {
-    background: var(--color-paper);
-    color: var(--color-ink);
-    box-shadow: 0 0 0 1px var(--color-rule-2);
-  }
-  .switch button:focus-visible {
-    outline: 2px solid var(--color-focus);
-    outline-offset: 1px;
+    background: light-dark(#ffffff, var(--press));
+    color: var(--ink);
+    box-shadow: 0 0 0 1px var(--line), var(--shadow-panel);
   }
   .switch svg {
     width: 16px;
@@ -99,15 +95,19 @@ const { steps } = Astro.props;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
+  .switch button[aria-selected="true"] svg {
+    color: var(--tone-ink);
+  }
   .agent-lede,
   .agent-after {
-    margin: 0 0 16px;
-    color: var(--color-ink-2);
-    max-width: 40em;
+    max-width: 44em;
+    color: var(--ink-2);
+  }
+  .agent-lede {
+    margin-bottom: 18px;
   }
   .agent-after {
-    margin: 16px 0 0;
-    color: var(--color-muted);
+    margin-top: 16px;
     font-size: var(--s-small);
   }
   .ways :global(.prompt-code pre) {
@@ -115,10 +115,5 @@ const { steps } = Astro.props;
     overflow-y: auto;
     white-space: pre-wrap;
     word-break: break-word;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .switch button {
-      transition: none;
-    }
   }
 </style>

@@ -22,13 +22,18 @@ def data(name, mime):
 
 
 KEYS = ("q-web", "q-tui2", "q-ios", "web-full", "tty-full", "claude-full", "ios-full", "z-web", "z-tty", "secret-card", "diff-full", "diff-card")
+LIGHT = [k for k in KEYS if (site / f"public/hero/{k}-light.webp").exists()]
 fonts = site.parent / "shared/fonts"
 if standalone:
+    # The page's own colours, which the drawing takes: the app's tokens and the site's over them.
+    TOKENS = (site.parents[1] / "web/src/styles/tokens.css").read_text() + re.search(r":root \{.*?\n\}", (site / "src/styles/global.css").read_text(), re.S).group(0)
     IMG = {k: data(site / f"public/hero/{k}.webp", "image/webp") for k in KEYS}
+    IMG_LIGHT = {k: data(site / f"public/hero/{k}-light.webp", "image/webp") for k in LIGHT}
     FONTS = {f: data(fonts / f"{n}.woff2", "font/woff2") for f, n in
-             [("p4", "ibm-plex-sans-latin-400-normal"), ("p5", "ibm-plex-sans-latin-500-normal"), ("m4", "jetbrains-mono-latin-400-normal")]}
+             [("sans", "inter-latin-opsz-normal"), ("mono", "jetbrains-mono-latin-400-normal")]}
 else:
     IMG = {k: f"/hero/{k}.webp" for k in KEYS}
+    IMG_LIGHT = {k: f"/hero/{k}-light.webp" for k in LIGHT}
 SRC = {"q-web.jpg": "q-web", "q-tui2.jpg": "q-tui2", "q-claude.jpg": "claude-full", "q-ios.jpg": "q-ios",
        "z-web.jpg": "z-web", "z-ios.jpg": "ios-full", "z-tty.jpg": "z-tty", "z-claude.jpg": "claude-full", "z-secret.jpg": "secret-card", "z-diff.jpg": "diff-full", "f-diff.jpg": "diff-card"}
 
@@ -38,7 +43,6 @@ def parts(file):
     style = re.search(r"<style>(.*?)</style>", text, re.S).group(1)
     body = re.search(r"<body>(.*?)<script>", text, re.S).group(1)
     script = re.search(r"<script>(.*?)</script>", text, re.S).group(1)
-    style = re.sub(r"@font-face\{[^}]*\}\n?", "", style)
     style = style.replace("html,body{", ":host{display:block;").replace(":root{", ":host{")
     for name, key in SRC.items():
         body = body.replace(f'src="{name}"', f'data-src="{key}"')
@@ -83,34 +87,34 @@ PAUSE = """
 DESK_CSS = """
 .paused .bars i.on::after{animation-play-state:paused}
 #web,#term,#phone{cursor:zoom-in}
-#web:hover,#term:hover,#phone:hover{outline:2px solid var(--ink-2);outline-offset:3px}
-.hint{margin-top:12px;font-size:12px;color:var(--muted)}
-.peek{position:absolute;inset:0;z-index:30;background:oklch(12% 0.004 264/.92);opacity:0;pointer-events:none;display:grid;place-items:center;transition:opacity .25s}
+#web:hover,#term:hover,#phone:hover{outline:2px solid var(--tone-ready);outline-offset:3px}
+.hint{margin-top:12px;font-size:12px;color:var(--ink-2)}
+.peek{position:absolute;inset:0;z-index:30;background:color-mix(in oklab,var(--page) 92%,transparent);opacity:0;pointer-events:none;display:grid;place-items:center;transition:opacity .25s}
 .peek.on{opacity:1}
 .peek.pinned{pointer-events:auto;cursor:zoom-out}
-.pk{display:none;border:1px solid var(--rule-2);border-radius:10px;overflow:hidden;box-shadow:0 30px 90px oklch(5% 0 0/.8);background:var(--term)}
+.pk{display:none;border:1px solid var(--line-2);border-radius:14px;overflow:hidden;box-shadow:var(--lifted);background:var(--terminal)}
 .pk img{display:block}
 .peek[data-k=web] #pk-web,.peek[data-k=phone] #pk-phone,.peek[data-k=term] #pk-term{display:block}
 #pk-web img{width:1090px}
 #pk-phone{border:0;border-radius:44px;background:none}#pk-phone img{height:670px}
-#pk-term{width:1240px}
-.pkbar{height:34px;background:var(--paper-3);display:flex;align-items:center;padding:0 12px;font:13px Mono,monospace;color:var(--muted)}
+#pk-term{width:1240px;color-scheme:dark}
+.pkbar{height:34px;background:var(--rise);display:flex;align-items:center;padding:0 12px;font:13px var(--font-mono);color:var(--ink-3)}
 .pkbar .sw{margin-left:auto;display:flex;gap:2px}.pkbar button{font:inherit;color:inherit;background:none;border:0;padding:3px 12px;border-radius:4px;cursor:pointer}.pkbar button:hover{color:var(--ink)}
-.pkx{position:absolute;top:16px;right:16px;width:40px;height:40px;border-radius:50%;border:1px solid var(--rule-2);background:var(--paper-3);color:var(--ink);font:24px/1 inherit;cursor:pointer;display:none}.peek.pinned .pkx{display:block}.pkx:hover{background:var(--rule-2)}
+.pkx{position:absolute;top:16px;right:16px;width:40px;height:40px;border-radius:50%;border:1px solid var(--line-2);background:var(--float);color:var(--ink);font:24px/1 inherit;box-shadow:var(--chip);cursor:pointer;display:none}.peek.pinned .pkx{display:block}.pkx:hover{background:var(--fill)}
 .peek.pinned .pk{cursor:default}
-.pkbar .t1,.peek.claude .pkbar .t2{background:var(--ink);color:var(--paper)}.peek.claude .pkbar .t1{background:none;color:var(--muted)}
+.pkbar .t1,.peek.claude .pkbar .t2{background:var(--ink);color:var(--card)}.peek.claude .pkbar .t1{background:none;color:var(--ink-3)}
 .pkshots{position:relative;height:544px}
 .pkshots img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:left top;transition:opacity .4s}
 .pkshots .claude{opacity:0;object-fit:cover}.peek.claude .pkshots .claude{opacity:1}.peek.claude .pkshots .tui{opacity:0}
-.pknote{position:absolute;left:0;right:0;bottom:10px;text-align:center;font-size:12px;color:var(--muted)}
+.pknote{position:absolute;left:0;right:0;bottom:10px;text-align:center;font-size:12px;color:var(--ink-2)}
 """
 # One popover for both versions: it opens where you point or tap, with a caret at that spot.
 POP_CSS = r'''
-.pop{position:absolute;z-index:60;width:var(--pw);background:var(--paper-3);border:var(--pb) solid var(--rule-2);border-radius:var(--pr);padding:var(--pp);font-size:var(--pf);line-height:1.45;color:var(--ink-2);box-shadow:0 18px 50px oklch(5% 0 0/.65);opacity:0;transform:scale(.94);transform-origin:var(--cx) 0;pointer-events:none;transition:opacity .14s,transform .14s}
+.pop{position:absolute;z-index:60;width:var(--pw);background:var(--float);border:var(--pb) solid var(--line-2);border-radius:var(--pr);padding:var(--pp);font-size:var(--pf);line-height:1.45;color:var(--ink-2);box-shadow:var(--lifted);opacity:0;transform:scale(.94);transform-origin:var(--cx) 0;pointer-events:none;transition:opacity .14s,transform .14s}
 .pop.up{transform-origin:var(--cx) 100%}
 .pop.on{opacity:1;transform:none}
-.pop b{display:block;color:var(--ink);font-size:var(--pt);font-weight:500;margin-bottom:.25em}
-.pop::before{content:"";position:absolute;left:calc(var(--cx) - var(--ca));top:calc(var(--ca) * -1 - var(--pb) / 2);width:calc(var(--ca) * 2);height:calc(var(--ca) * 2);background:var(--paper-3);border-left:var(--pb) solid var(--rule-2);border-top:var(--pb) solid var(--rule-2);transform:rotate(45deg) scale(.72)}
+.pop b{display:block;color:var(--ink);font-size:var(--pt);font-weight:600;margin-bottom:.25em}
+.pop::before{content:"";position:absolute;left:calc(var(--cx) - var(--ca));top:calc(var(--ca) * -1 - var(--pb) / 2);width:calc(var(--ca) * 2);height:calc(var(--ca) * 2);background:var(--float);border-left:var(--pb) solid var(--line-2);border-top:var(--pb) solid var(--line-2);transform:rotate(45deg) scale(.72)}
 .pop.up::before{top:auto;bottom:calc(var(--ca) * -1 - var(--pb) / 2);transform:rotate(225deg) scale(.72)}
 [data-tip]{cursor:pointer}
 .key [data-tip],.row [data-tip]{position:relative}
@@ -160,8 +164,8 @@ stg.addEventListener("click", e => {
 }, true);
 '''
 HOT = r'''
-.hot{position:absolute;top:calc(var(--hs) / -2);right:calc(var(--hs) / -2);width:var(--hs);height:var(--hs);border-radius:50%;background:var(--ready);pointer-events:none;z-index:6;animation:blink 2.6s ease-in-out infinite}
-.hot::after{content:"";position:absolute;inset:calc(var(--hs) / -2);border-radius:50%;border:1px solid var(--ready);opacity:0;animation:ring 2.6s ease-out infinite}
+.hot{position:absolute;top:calc(var(--hs) / -2);right:calc(var(--hs) / -2);width:var(--hs);height:var(--hs);border-radius:50%;background:var(--tone-ready);pointer-events:none;z-index:6;animation:blink 2.6s ease-in-out infinite}
+.hot::after{content:"";position:absolute;inset:calc(var(--hs) / -2);border-radius:50%;border:1px solid var(--tone-ready);opacity:0;animation:ring 2.6s ease-out infinite}
 @keyframes blink{0%,100%{opacity:.3;transform:scale(.8)}50%{opacity:.95;transform:scale(1)}}
 @keyframes ring{0%{opacity:.6;transform:scale(.6)}70%,100%{opacity:0;transform:scale(1.6)}}
 '''
@@ -174,7 +178,7 @@ HOT_P = HOT + r'''
 .stage{--hs:15px}
 .client .dev{position:relative}
 [data-cur="1"] .scrim,[data-cur="2"] .scrim,[data-cur="3"] .scrim,.zs .scrim,.zd .scrim{pointer-events:auto}
-.skip{position:absolute;left:0;right:0;top:1236px;text-align:center;font-size:18px;color:var(--muted);opacity:0;z-index:9;pointer-events:none}
+.skip{position:absolute;left:0;right:0;top:1236px;text-align:center;font-size:19px;color:var(--ink-2);opacity:0;z-index:9;pointer-events:none}
 [data-cur="1"] .skip,[data-cur="2"] .skip,[data-cur="3"] .skip,.zs .skip,.zd .skip{opacity:1}
 '''
 HOT_JS_D = r'''
@@ -240,19 +244,19 @@ PHONE_CSS = """
 .client,.zoom{cursor:pointer}
 .zoom{pointer-events:none}
 [data-cur="1"] #zw,[data-cur="2"] #zp,[data-cur="3"] #zt{pointer-events:auto}
-.hint{position:absolute;right:44px;top:50px;font-size:20px;color:var(--muted);z-index:21}
-.viewer{position:fixed;inset:0;z-index:2147483000;background:var(--paper);display:none;flex-direction:column;font:16px Plex,system-ui,sans-serif}
+.hint{position:absolute;right:44px;top:50px;font-size:20px;color:var(--ink-2);z-index:21}
+.viewer{position:fixed;inset:0;z-index:2147483000;background:var(--card);color:var(--ink);display:none;flex-direction:column;font:16px var(--font-body)}
 .viewer.on{display:flex}
-.vbar{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 16px;border-bottom:1px solid var(--rule);font-size:17px}
-.vsw{margin-left:auto;display:none;background:var(--term);border-radius:9px;padding:3px}
+.vbar{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 16px;border-bottom:1px solid var(--line);font-size:17px}
+.vsw{margin-left:auto;display:none;background:var(--fill);border-radius:9px;padding:3px}
 .viewer.tty .vsw{display:flex}
-.vsw button{font:15px Mono,monospace;color:var(--muted);background:none;border:0;padding:0 14px;min-height:38px;border-radius:7px}
-.vsw button.on{background:var(--ink);color:var(--paper)}
+.vsw button{font:15px var(--font-mono);color:var(--ink-3);background:none;border:0;padding:0 14px;min-height:38px;border-radius:7px}
+.vsw button.on{background:var(--ink);color:var(--card)}
 .vx{width:44px;height:44px;font-size:30px;line-height:1;background:none;border:0;color:var(--ink);margin-left:auto}
 .viewer.tty .vx{margin-left:0}
 .vscroll{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 .vscroll img{display:block;max-width:none}
-.vhint{position:absolute;bottom:calc(24px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:9px 16px;border-radius:20px;font-size:15px;transition:opacity .6s;pointer-events:none;white-space:nowrap}
+.vhint{position:absolute;bottom:calc(24px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:var(--ink);color:var(--card);padding:9px 16px;border-radius:20px;font-size:15px;transition:opacity .6s;pointer-events:none;white-space:nowrap}
 """
 PHONE_HINT = '<div class="hint">Tap anything</div><div class="pop" id="pop"></div>'
 PHONE_VIEWER = """
@@ -263,10 +267,10 @@ PHONE_VIEWER = """
 """
 PHONE_JS = f"""
 const IM = {{
-  web: [IMGS["web-full"], "1500px", "Web app"],
-  phone: [IMGS["ios-full"], "100%", "iPhone app"],
-  tty: [IMGS["tty-full"], "1700px", "Terminal"],
-  claude: [IMGS["claude-full"], "900px", "Terminal"],
+  web: ["web-full", "1500px", "Web app"],
+  phone: ["ios-full", "100%", "iPhone app"],
+  tty: ["tty-full", "1700px", "Terminal"],
+  claude: ["claude-full", "900px", "Terminal"],
 }};
 // The viewer lives in its own root on <body>: inside the page's layout, a transformed
 // ancestor would trap it under the site's sticky header.
@@ -274,8 +278,8 @@ const VR = document.body.appendChild(document.createElement("div")).attachShadow
 VR.append(R.querySelector("style").cloneNode(true), R.getElementById("viewer"));
 const V = VR.getElementById("viewer"), vimg = VR.getElementById("vimg"), vs = VR.getElementById("vs"), vh = VR.getElementById("vh");
 function show(k) {{
-  const [src, w, t] = IM[k];
-  vimg.src = src; vimg.style.width = w; VR.getElementById("vt").textContent = t; vs.scrollTo(0, 0);
+  const [key, w, t] = IM[k];
+  vimg.src = pic(key); vimg.style.width = w; VR.getElementById("vt").textContent = t; vs.scrollTo(0, 0);
   VR.querySelectorAll(".vsw button").forEach(b => b.classList.toggle("on", b.dataset.v === k));
   vh.style.opacity = k === "phone" ? 0 : 1; setTimeout(() => vh.style.opacity = 0, 2600);
 }}
@@ -297,9 +301,6 @@ def version(file, css, html_in_stage, html_after, js):
         body = body[:cut] + html_in_stage + body[cut:]
     script = script.replace('go(+(new URLSearchParams(location.search).get("s") ?? 0));', "")
     style += css
-    if not standalone:  # the site's own font faces, by family
-        style = re.sub(r"\bPlex,", '"IBM Plex Sans",', style)
-        style = re.sub(r"\bMono,", '"JetBrains Mono",', style)
     return style, body, html_after, script + PAUSE + js + "\ngo(+(new URLSearchParams(location.search).get(\"s\") ?? 0));\n"
 
 
@@ -316,12 +317,16 @@ def boot(width, param):
     """The script that picks a version for the host's width, scales it to fit, and runs it."""
     return f"""<script>
 (() => {{
-const IMGS = {json.dumps(IMG)};
+const DARK = {json.dumps(IMG)}, LIGHT = {json.dumps(IMG_LIGHT)};
+const isLight = () => (document.documentElement.dataset.mode || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")) === "light";
+const pic = k => (isLight() && LIGHT[k]) || DARK[k];
 const host = document.getElementById("hero");
 const desk = {width} >= 860;
 const R = host.attachShadow({{ mode: "open" }});
 R.append(document.getElementById(desk ? "t-desk" : "t-phone").content.cloneNode(true));
-R.querySelectorAll("img[data-src]").forEach(i => i.src = IMGS[i.dataset.src]);
+const pictures = () => R.querySelectorAll("img[data-src]").forEach(i => i.src = pic(i.dataset.src));
+pictures();
+addEventListener("modechange", pictures);
 const W = desk ? 1280 : 720;
 function scale() {{ R.getElementById("scale").style.zoom = {width} / W; }}
 addEventListener("resize", scale); scale();
@@ -340,12 +345,10 @@ if standalone:
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Vendetta: how it fits together</title>
 <style>
-@font-face{{font-family:Plex;src:url({FONTS['p4']});font-weight:400}}
-@font-face{{font-family:Plex;src:url({FONTS['p5']});font-weight:500}}
-@font-face{{font-family:Mono;src:url({FONTS['m4']})}}
-:root{{--bg:oklch(16.5% 0.004 264);--fg:oklch(95% 0.003 264)}}
-@media (prefers-color-scheme: dark){{:root{{--bg:oklch(16.5% 0.004 264);--fg:oklch(95% 0.003 264)}}}}
-html,body{{margin:0;background:var(--bg);color:var(--fg)}}
+@font-face{{font-family:"Inter Variable";src:url({FONTS['sans']});font-weight:100 900}}
+@font-face{{font-family:"JetBrains Mono";src:url({FONTS['mono']})}}
+{TOKENS}
+html,body{{margin:0;background:var(--card);color:var(--ink)}}
 #hero{{display:block;margin:0 auto}}
 </style></head><body>
 <div id="hero"></div>

@@ -5,7 +5,7 @@ const { code, lang = "text", file, class: cls } = Astro.props;
 const lines = code.replace(/\n$/, "").split("\n");
 const isComment = (line: string) => /^\s*#/.test(line);
 ---
-<div class:list={["code", file && "has-file", cls]}>
+<div class:list={["code", lang === "sh" && "sh", file && "has-file", cls]}>
   {file && <div class="code-file">{file}</div>}
   <button class="code-copy" type="button" data-copy={code.replace(/\n$/, "")}>Copy</button>
   <pre><code>{lines.map((line, i) => (

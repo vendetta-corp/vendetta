@@ -66,9 +66,9 @@ const films = ["tour", "tour-vertical", "hero", "hero-vertical"].map((slug) => g
 
 <style>
   .logo-box {
-    margin-top: 20px;
-    border: 1px solid var(--color-rule);
-    border-radius: var(--radius-card);
+    border: 1px solid var(--line);
+    border-radius: var(--r-in);
+    background: var(--well);
     padding: 48px;
     display: flex;
     justify-content: center;
@@ -81,12 +81,15 @@ const films = ["tour", "tour-vertical", "hero", "hero-vertical"].map((slug) => g
     width: 147px;
     height: 96px;
   }
-  .shots {
+  .logo-box + p {
+    margin-top: 16px;
+  }
+  ul.shots {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 24px !important;
+    gap: 28px 24px;
   }
   .shots li {
-    padding: 0 !important;
+    padding: 0;
     font-size: var(--s-small);
   }
   .shots li::before {
@@ -94,11 +97,11 @@ const films = ["tour", "tour-vertical", "hero", "hero-vertical"].map((slug) => g
   }
   /* Under 760 px each is its phone take at a size that reads, one to a row. */
   @media (max-width: 759px) {
-    .shots {
+    ul.shots {
       grid-template-columns: minmax(0, 1fr);
     }
   }
   .shots :global(.media) {
-    margin-bottom: 8px;
+    margin-bottom: 10px;
   }
 </style>

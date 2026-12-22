@@ -1,0 +1,253 @@
+/* Two more looks over the same pages, for the pick: ?look=b and ?look=c. */
+
+/* B, soft: round corners, light that lifts, a wash of the state colours, headings in two tones. */
+:root[data-look="b"] {
+  --page: light-dark(#f7f7fa, #0b0c10);
+  --card: light-dark(#ffffff, #15171c);
+  --well: light-dark(#f4f5f9, #1b1e24);
+  --edge: light-dark(rgb(16 20 28 / 0.055), rgb(255 255 255 / 0.07));
+  --lift: 0 1px 2px light-dark(rgb(24 32 56 / 0.05), rgb(0 0 0 / 0.3)), 0 24px 48px -26px light-dark(rgb(24 32 56 / 0.24), rgb(0 0 0 / 0.85));
+  --r-card: 28px;
+  --r-in: 16px;
+  --r-btn: 999px;
+  --s-h1: clamp(2.625rem, 1.5rem + 5vw, 5.25rem);
+  --s-h1-page: clamp(2.375rem, 1.75rem + 2.6vw, 3.75rem);
+  --s-h2: clamp(1.75rem, 1.4rem + 1.7vw, 2.75rem);
+  --s-section: clamp(80px, 10vw, 144px);
+  --wash: light-dark(26%, 24%);
+}
+:root[data-look="b"] :is(h1, h2) > span:first-child:not(.ic):not(:only-child) {
+  color: var(--ink-3);
+}
+:root[data-look="b"] .hero {
+  margin-top: calc(-1 * var(--s-nav));
+  padding-top: calc(var(--s-nav) + clamp(44px, 5.4vw, 84px));
+  text-align: center;
+  background:
+    radial-gradient(48% 62% at 8% 4%, color-mix(in oklab, var(--tone-live) 24%, transparent), transparent 72%),
+    radial-gradient(56% 70% at 94% 0%, color-mix(in oklab, var(--tone-ready) 32%, transparent), transparent 72%),
+    radial-gradient(60% 46% at 52% 78%, color-mix(in oklab, var(--tone-ask) 22%, transparent), transparent 76%);
+}
+:root[data-look="b"] .hero .actions {
+  justify-content: center;
+}
+:root[data-look="b"] .hero .map {
+  text-align: left;
+}
+/* A page's head stands in a wash of its own colour, up behind the nav. */
+:root[data-look="b"] .page-head {
+  position: relative;
+  padding-top: clamp(48px, 6vw, 92px);
+}
+:root[data-look="b"] .page-head::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: calc(-1 * var(--s-nav));
+  width: 100vw;
+  height: 620px;
+  transform: translateX(-50%);
+  background:
+    radial-gradient(52% 78% at 10% 0%, color-mix(in oklab, var(--tone) 30%, transparent), transparent 74%),
+    radial-gradient(46% 66% at 96% 6%, color-mix(in oklab, var(--tone) 16%, transparent), transparent 74%);
+}
+:root[data-look="b"] .nav,
+:root[data-look="b"] .nav.scrolled {
+  background: none;
+  backdrop-filter: none;
+  border-color: transparent;
+}
+:root[data-look="b"] .nav.scrolled {
+  background: linear-gradient(var(--page) 40%, transparent);
+}
+:root[data-look="b"] .nav-in {
+  position: relative;
+}
+:root[data-look="b"] .nav-links {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--card) 86%, transparent);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--lift);
+}
+:root[data-look="b"] .ic {
+  border-radius: 12px;
+  background: linear-gradient(color-mix(in oklab, var(--tone) 76%, #fff), var(--tone));
+  box-shadow: 0 8px 18px -8px var(--tone);
+  color: #fff;
+}
+:root[data-look="b"] .page-head .ic {
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+}
+:root[data-look="b"] .page-head .ic svg {
+  width: 28px;
+  height: 28px;
+}
+:root[data-look="b"] :is(.stage, .pv, .path-visual, .tile .shot) {
+  border-color: transparent;
+  background:
+    radial-gradient(90% 80% at 0% 0%, color-mix(in oklab, var(--tone) 34%, var(--card)), transparent 75%),
+    radial-gradient(90% 90% at 100% 100%, color-mix(in oklab, var(--tone) 14%, var(--card)), transparent 80%),
+    var(--tint);
+}
+:root[data-look="b"] .btn {
+  height: 48px;
+  padding: 0 24px;
+}
+:root[data-look="b"] .nav .btn {
+  height: 38px;
+  padding: 0 18px;
+}
+:root[data-look="b"] .code {
+  border-radius: 18px;
+}
+:root[data-look="b"] .code pre {
+  padding: 20px 22px;
+  padding-right: 96px;
+}
+:root[data-look="b"] .code.has-file pre {
+  padding-right: 22px;
+}
+:root[data-look="b"] .code-copy {
+  top: 14px;
+  right: 14px;
+}
+:root[data-look="b"] .frame {
+  border-radius: 16px;
+}
+
+/* C, colour: each part stands on a field of its own colour, edge to edge; no lines, no shadows. */
+:root[data-look="c"] {
+  --page: light-dark(#ffffff, #0a0b0d);
+  --card: light-dark(#ffffff, #121519);
+  --well: light-dark(#f4f5f7, #181b1f);
+  --edge: transparent;
+  --lift: none;
+  --r-card: 20px;
+  --r-in: 12px;
+  --r-btn: 10px;
+  --s-section: 0px;
+  --s-h1: clamp(2.625rem, 1.4rem + 5vw, 5rem);
+  --s-h1-page: clamp(2.375rem, 1.75rem + 2.6vw, 3.75rem);
+  --s-h2: clamp(1.75rem, 1.4rem + 1.7vw, 2.75rem);
+  --hero: light-dark(#2563d6, #1c3f86);
+}
+:root[data-look="c"],
+:root[data-look="c"] [data-tone] {
+  --tint: color-mix(in oklab, var(--tone) 17%, var(--page));
+  --field: color-mix(in oklab, var(--tone) 15%, var(--page));
+}
+:root[data-look="c"] main {
+  padding-bottom: 0;
+}
+:root[data-look="c"] .nav {
+  background: var(--hero);
+  backdrop-filter: none;
+  border: 0;
+}
+:root[data-look="c"] .nav-in,
+:root[data-look="c"] .nav :is(.nav-links, .nav-links a, .nav-mode) {
+  color: #fff;
+}
+:root[data-look="c"] .nav .nav-links a:is(:hover, [aria-current="page"]) {
+  background: rgb(255 255 255 / 0.16);
+}
+:root[data-look="c"] .nav .logo-v {
+  fill: #fff;
+}
+:root[data-look="c"] .nav .logo-cursor {
+  fill: #ffd166;
+}
+:root[data-look="c"] :is(.nav, .hero) .btn {
+  background: #fff;
+  color: #15171b;
+}
+:root[data-look="c"] .hero {
+  padding-bottom: clamp(48px, 7vw, 104px);
+  background: var(--hero);
+  color: #fff;
+}
+:root[data-look="c"] .hero :is(.more, .link, .hero-note) {
+  color: #fff;
+}
+:root[data-look="c"] .hero .link {
+  text-decoration-color: rgb(255 255 255 / 0.5);
+}
+:root[data-look="c"] .hero .map {
+  color: var(--ink);
+}
+:root[data-look="c"] .part,
+:root[data-look="c"] .close {
+  margin-top: 0;
+  padding: clamp(64px, 8vw, 120px) 0;
+}
+:root[data-look="c"] .part[data-tone] {
+  background: var(--field);
+}
+:root[data-look="c"] .part[data-tone] .stage {
+  background: color-mix(in oklab, var(--tone) 27%, var(--page));
+}
+:root[data-look="c"] .tg {
+  background: var(--field);
+}
+:root[data-look="c"] .tg li:is(.on, :hover) {
+  background: var(--card);
+  box-shadow: none;
+}
+:root[data-look="c"] .pv {
+  border-color: transparent;
+  background: color-mix(in oklab, var(--tone) 32%, var(--page));
+}
+:root[data-look="c"] .stage {
+  border-color: transparent;
+}
+:root[data-look="c"] .ic {
+  background: var(--tone);
+  box-shadow: none;
+  color: var(--on-tone);
+}
+:root[data-look="c"] .close {
+  background: light-dark(#15171b, #1b1f25);
+}
+:root[data-look="c"] .close .close-in {
+  padding-block: 0;
+  background: none;
+  color: #f3f4f6;
+}
+:root[data-look="c"] .close .close-in :is(p, code) {
+  color: #b9bec7;
+}
+:root[data-look="c"] .close .btn {
+  background: #fff;
+  color: #15171b;
+}
+:root[data-look="c"] .agents .card {
+  background: var(--well);
+}
+:root[data-look="c"] :is(.sheet, .related ul) {
+  background: var(--field);
+}
+:root[data-look="c"] .tile {
+  background: var(--field);
+}
+:root[data-look="c"] .page-head {
+  padding-bottom: 12px;
+}
+:root[data-look="c"] :is(.sheet, .related, .kind):last-child {
+  margin-bottom: 96px;
+}
+@media (max-width: 760px) {
+  :root[data-look="b"] .nav-links {
+    display: none;
+  }
+  :root[data-look="b"] {
+    --r-card: 22px;
+  }
+}

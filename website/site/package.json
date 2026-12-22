@@ -16,6 +16,7 @@
     "astro": "^7.4.12"
   },
   "devDependencies": {
+    "@lucide/astro": "^1.95.0",
     "@types/node": "^26.6.6",
     "playwright-core": "^1.65.1",
     "sharp": "0.35.5",

@@ -4,80 +4,103 @@
 import Media from "./Media.astro";
 import Arrow from "./Arrow.astro";
 import { docs } from "../lib/site";
-const pieces = [
-  ["Claude", "Your login through a proxy that never hands them the token, or their own."],
-  ["Git", "Your login for a host, or their own GitHub."],
-  ["Voice", "Transcription and reading aloud, through your worker."],
-  ["Skills and MCP servers", "Yours, one by one or all of them."],
-  ["Passwords", "A whole vault of your password manager, or one item."],
-  ["Limits", "Memory, CPUs, processes, and how many sandboxes they make."],
+import Bot from "@lucide/astro/icons/bot";
+import Gauge from "@lucide/astro/icons/gauge";
+import GitBranch from "@lucide/astro/icons/git-branch";
+import KeyRound from "@lucide/astro/icons/key-round";
+import Mic from "@lucide/astro/icons/mic";
+import Wrench from "@lucide/astro/icons/wrench";
+const pieces: [name: string, text: string, icon: typeof Bot][] = [
+  ["Claude", "Your login through a proxy that never hands them the token, or their own.", Bot],
+  ["Git", "Your login for a host, or their own GitHub.", GitBranch],
+  ["Voice", "Transcription and reading aloud, through your worker.", Mic],
+  ["Skills and MCP servers", "Yours, one by one or all of them.", Wrench],
+  ["Passwords", "A whole vault of your password manager, or one item.", KeyRound],
+  ["Limits", "Memory, CPUs, processes, and how many sandboxes they make.", Gauge],
 ];
 ---
-<section class="sec share">
-  <div class="col wide share-in">
-    <div class="share-text">
-      <h2>Share a project, and choose what goes with it.</h2>
-      <p class="share-lede">Each person you add gets their own chats and the projects you share. You pick the rest, piece by piece.</p>
-      <dl>
-        {pieces.map(([name, text]) => (
-          <div><dt>{name}</dt><dd>{text}</dd></div>
-        ))}
-      </dl>
-      <p class="share-note">A consumer Claude subscription is for one person, so check your plan before serving someone else from it.</p>
-      <p class="sec-more"><a class="more" href={docs("running/people")}>What a person you add gets<Arrow /></a></p>
-    </div>
-    <div class="share-shot">
-      <Media slug="person-sharing-focus" sizes="(max-width: 899px) 100vw, 640px" />
+<section class="part share" data-tone="agent">
+  <div class="wrap">
+    <div class="share-in">
+      <div>
+        <h2><span>Share a project, </span><span>and choose what goes with it.</span></h2>
+        <p class="say">Each person you add gets their own chats and the projects you share. You pick the rest, piece by piece.</p>
+        <dl>
+          {pieces.map(([name, text, Icon]) => (
+            <div><dt><Icon aria-hidden="true" />{name}</dt><dd>{text}</dd></div>
+          ))}
+        </dl>
+        <p class="share-note">A consumer Claude subscription is for one person, so check your plan before serving someone else from it.</p>
+        <p class="sec-more"><a class="more" href={docs("running/people")}>What a person you add gets<Arrow /></a></p>
+      </div>
+      <div class="stage">
+        <Media slug="person-sharing-focus" sizes="(max-width: 899px) 100vw, 640px" />
+      </div>
     </div>
   </div>
 </section>
 
 <style>
+  .share {
+    margin-top: var(--s-section);
+  }
   .share-in {
     display: grid;
     grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-    gap: 48px;
+    gap: 32px 64px;
     align-items: center;
   }
-  .share-lede {
-    margin-top: 8px;
-    color: var(--color-ink-2);
+  .say {
+    margin-top: 14px;
+    color: var(--ink-2);
+    font-size: var(--s-lead);
+    line-height: 1.5;
+    letter-spacing: -0.012em;
   }
   dl {
-    margin: 20px 0 0;
-    border-top: 1px solid var(--color-rule);
+    margin-top: 24px;
+    border-top: 1px solid var(--line-2);
   }
   dl div {
     display: grid;
-    grid-template-columns: 11rem minmax(0, 1fr);
-    gap: 16px;
-    padding: 10px 0;
-    border-bottom: 1px solid var(--color-rule);
+    grid-template-columns: 11.5rem minmax(0, 1fr);
+    gap: 2px 16px;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--line);
     font-size: var(--s-ui);
+    line-height: 1.45;
   }
   dt {
-    font-weight: 500;
-    color: var(--color-ink);
+    display: flex;
+    gap: 10px;
+    font-weight: 600;
+  }
+  dt :global(svg) {
+    flex: none;
+    width: 17px;
+    height: 17px;
+    margin-top: 2px;
+    color: var(--tone-ink);
   }
   dd {
-    margin: 0;
-    color: var(--color-ink-2);
+    color: var(--ink-2);
   }
   .share-note {
-    margin-top: 14px;
+    margin-top: 16px;
     font-size: var(--s-small);
-    color: var(--color-muted);
+    color: var(--ink-2);
   }
   @media (max-width: 899px) {
     .share-in {
       grid-template-columns: minmax(0, 1fr);
-      gap: 24px;
     }
   }
   @media (max-width: 520px) {
     dl div {
       grid-template-columns: minmax(0, 1fr);
-      gap: 2px;
+    }
+    dd {
+      margin-left: 27px;
     }
   }
 </style>

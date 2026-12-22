@@ -1,17 +1,49 @@
 ---
-// The band that closes a page: one statement, a command to copy, one button.
+// What closes a page: one statement, one button, and the command to copy.
 import Code from "./Code.astro";
 import { INSTALL_COMMANDS } from "../lib/site";
 interface Props { title: string; text?: string; code?: string; lang?: "sh" | "text"; file?: string }
 const { title, text, code = INSTALL_COMMANDS, lang = "sh", file } = Astro.props;
 ---
-<section class="sec" id="install">
-  <div class="col">
-    <div class="band">
-      <h2 set:html={title} />
-      {text && <p set:html={text} />}
+<section class="close" id="install">
+  <div class="wrap">
+    <div class="close-in">
+      <div>
+        <h2 set:html={title} />
+        {text && <p set:html={text} />}
+        <div class="actions"><a class="btn" href="/install">Install Vendetta</a></div>
+      </div>
       <Code code={code} lang={lang} file={file} />
-      <div class="actions"><a class="btn" href="/install">Install Vendetta</a></div>
     </div>
   </div>
 </section>
+
+<style>
+  .close {
+    margin-top: var(--s-section);
+  }
+  .close-in {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    gap: 32px 48px;
+    align-items: center;
+    padding: clamp(28px, 5vw, 64px);
+    border: 1px solid var(--edge);
+    border-radius: var(--r-card);
+    background: var(--card);
+    box-shadow: var(--lift);
+  }
+  p {
+    margin-top: 16px;
+    color: var(--ink-2);
+  }
+  .actions {
+    margin-top: 28px;
+  }
+  @media (max-width: 899px) {
+    .close-in {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 28px 20px;
+    }
+  }
+</style>
