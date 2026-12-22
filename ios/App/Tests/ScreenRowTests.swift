@@ -631,6 +631,25 @@ final class ScreenRowTests: XCTestCase {
         XCTAssertFalse(PhoneHeader.fits("Changes to review now", icons: 3, width: 390))
     }
 
+    /// A header's button for some picks alone shows while they are picked, and one that filters is among them.
+    func testAPhonesHeaderShowsTheButtonsItsFilterLeaves() throws {
+        let page = try XCTUnwrap(UiPage.parse([
+            "type": "ui_page", "plugin": "p", "page": "q", "rev": 1, "title": "Changes", "root": "top",
+            "nodes": [
+                "top": ["kind": "stack", "children": ["head", "bar"]],
+                "head": ["kind": "header", "title": "Changes", "trailing": ["old", "close", "new"]],
+                "old": ["kind": "button", "label": "2 from deleted chats", "on": ["filter": ["chat": ["gone"]]]],
+                "close": ["kind": "button", "label": "Close 2", "only": ["chat": ["gone"]], "on": ["action": "close"]],
+                "new": ["kind": "button", "label": "New", "show": "wide", "on": ["action": "new"]],
+                "bar": ["kind": "filter_bar", "facets": [["id": "chat", "label": "Chat", "style": "menu", "options": [["value": "gone", "label": "Deleted"]]]]],
+            ],
+        ]))
+        let head = try XCTUnwrap(page.nodes["head"])
+        XCTAssertEqual(PhoneHeader.buttons(page, head, page.layouts(UiFilter()).narrow), ["old"])
+        guard case .filter(let picks)? = page.read("old").on else { return XCTFail("it filters") }
+        XCTAssertEqual(PhoneHeader.buttons(page, head, page.layouts(UiFilter().adding(picks)).narrow), ["old", "close"])
+    }
+
     /// Schedules with no time ahead: those run on demand apart from those whose hours never come.
     func testSchedulesWithNoTimeAheadSayWhy() {
         let hand = Schedule(id: "hand", onDemand: true)
