@@ -845,6 +845,11 @@ export interface LaunchLogin {
 	 * it words the others by the place's computer ("Claude on desk").
 	 */
 	label: string;
+	/**
+	 * Neither this worker nor its coordinator has this login, in words: an
+	 * agent started on it would wait at its sign-in.
+	 */
+	missing?: string;
 }
 
 /** A login a placement rule denies, and why. */

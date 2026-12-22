@@ -332,6 +332,15 @@ pub trait Plugin: Send + Sync {
         Vec::new()
     }
 
+    /// Of the logins it declares, those an agent started as `_request` says
+    /// has none of its own for: only ones it is sure of, read from its files.
+    fn signed_out(
+        &self,
+        _request: &crate::wire::ModelsRequest,
+    ) -> Vec<vendetta_protocol::LoginProvider> {
+        Vec::new()
+    }
+
     /// What it refuses in `profile`, beyond its declared `profile_tools`.
     fn check_profile(&self, _profile: &vendetta_protocol::Profile) -> Result<()> {
         Ok(())

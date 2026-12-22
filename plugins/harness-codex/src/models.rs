@@ -107,6 +107,39 @@ impl Listing for Cache {
     }
 }
 
+/// Whether a Codex started as `request` says has no login of its own, as its
+/// home says: `codex logout` removes the file a sign-in writes. Not where it
+/// may run on something else: a key, another store or another provider.
+pub(crate) fn signed_out(request: &ModelsRequest) -> bool {
+    const TOKENS: [&str; 3] = ["CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY"];
+    const ELSEWHERE: [&str; 6] = [
+        "cli_auth_credentials_store",
+        "model_provider",
+        "profile",
+        "--oss",
+        "--local-provider",
+        "-p",
+    ];
+    let set = |name: &&str| {
+        request.variable(name).is_some()
+            || std::env::var_os(name).is_some_and(|value| !value.is_empty())
+    };
+    let elsewhere = |argument: &String| ELSEWHERE.iter().any(|name| argument.contains(name));
+    let Some(home) = vendetta_harness::config_folder(&request.environment, "CODEX_HOME", ".codex")
+    else {
+        return false;
+    };
+    let config = match std::fs::read_to_string(home.join("config.toml")) {
+        Ok(text) => text.parse::<toml_edit::DocumentMut>().ok(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Default::default()),
+        Err(_) => None,
+    };
+    !TOKENS.iter().any(|name| set(&name))
+        && !request.arguments.iter().any(elsewhere)
+        && config.is_some_and(|config| !ELSEWHERE.iter().any(|key| config.contains_key(key)))
+        && matches!(home.join("auth.json").try_exists(), Ok(false))
+}
+
 /// When access token `token` expires, as it says itself.
 fn expiry_ms(token: &Value) -> Option<i64> {
     let claims = URL_SAFE_NO_PAD.decode(token.as_str()?.split('.').nth(1)?);
@@ -175,6 +208,38 @@ mod tests {
         let token = format!("e30.{}.x", URL_SAFE_NO_PAD.encode(claims.to_string()));
         json!({"auth_mode": "chatgpt", "last_refresh": "2026-12-21T00:00:00Z", "tokens":
             {"id_token": token, "access_token": token, "refresh_token": "spent once", "account_id": "a"}})
+    }
+
+    #[test]
+    fn only_a_home_without_a_login_or_another_way_in_is_signed_out() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let out = |set: &[&str], arguments: &[&str]| {
+            let mut environment = vec![format!("CODEX_HOME={}", home.display())];
+            environment.extend(set.iter().map(|&set| set.to_owned()));
+            signed_out(&ModelsRequest {
+                environment,
+                arguments: arguments.iter().map(|&argument| argument.into()).collect(),
+                ..ModelsRequest::default()
+            })
+        };
+        assert!(out(&[], &["--search"]));
+        assert!(!out(&["CODEX_API_KEY=k"], &[]));
+        assert!(!out(&[], &["-c", "model_provider=\"local\""]));
+        let config = home.join("config.toml");
+        fs::write(&config, "model = \"gpt-6\"\n").unwrap();
+        assert!(out(&[], &[]));
+        for other in [
+            "cli_auth_credentials_store = \"keyring\"",
+            "model_provider = \"local\"",
+            "not toml",
+        ] {
+            fs::write(&config, other).unwrap();
+            assert!(!out(&[], &[]), "{other}");
+        }
+        fs::write(&config, "").unwrap();
+        write(&home.join("auth.json"), &login(61));
+        assert!(!out(&[], &[]));
     }
 
     /// Another Codex may be spending the same refresh token.

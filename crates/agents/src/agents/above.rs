@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
+use vendetta_protocol::LoginProvider;
 use vendetta_protocol::rpc::workflows::Settings;
 
 pub trait Above: Send + Sync {
@@ -34,10 +35,13 @@ pub trait Above: Send + Sync {
         provider: &str,
         logins: &vendetta_base::logins::Logins,
     ) -> Vec<String>;
-    /// Where the agents this worker starts on its host take their Claude login.
-    fn host_login(&self) -> vendetta_base::logins::Login;
+    /// Where the agents this worker starts on its host take `login` unless
+    /// their harness's config names a source.
+    fn host_login(&self, login: LoginProvider) -> vendetta_base::logins::Login;
     /// Whether the coordinator's proxy serves its logins now.
-    fn coordinator_login(&self) -> bool;
+    fn coordinator_serves(&self) -> bool;
+    /// Whether the coordinator has `login`, as it last said; none before it did.
+    fn coordinator_has(&self, login: LoginProvider) -> Option<bool>;
     /// What an agent `provider` starts here with takes of `launch_environment`
     /// that says whose models it lists: it changes nothing, and a sandbox's
     /// says what its image does. agy's reads take theirs themselves.
@@ -109,11 +113,14 @@ pub fn stand_in() {
         fn models_environment(&self, _: &str, _: &vendetta_base::logins::Logins) -> Vec<String> {
             Vec::new()
         }
-        fn host_login(&self) -> vendetta_base::logins::Login {
+        fn host_login(&self, _: LoginProvider) -> vendetta_base::logins::Login {
             vendetta_base::logins::Login::Own
         }
-        fn coordinator_login(&self) -> bool {
+        fn coordinator_serves(&self) -> bool {
             false
+        }
+        fn coordinator_has(&self, _: LoginProvider) -> Option<bool> {
+            None
         }
         fn launch_arguments(&self, _: &str, _: &vendetta_base::logins::Logins) -> Vec<String> {
             Vec::new()

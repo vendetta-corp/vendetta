@@ -231,7 +231,8 @@ Everyone. The worker's default is `[claude] login` in its config:
 ```toml
 # ~/.config/vendetta/config.toml
 [claude]
-login = "auto"  # the coordinator's while joined to one that runs it, else this worker's
+login = "auto"  # the coordinator's while joined to one that runs it, else this worker's;
+                # for this worker's own agents, also this worker's where the coordinator has none
                 # "own": always this worker's; "coordinator": always the coordinator's
 ```
 
@@ -273,7 +274,12 @@ for any `agy` started on it, the placeholder is removed and `agy` signs in as be
 
 Each harness uses some of these logins: Claude Claude's, Codex Codex's, Antigravity Google's,
 and omp Claude's and Codex's. Each follows the host's source unless its harness's
-config names another:
+config names another. With `login = "auto"`, one the coordinator says it doesn't have, say
+Codex where nobody signed in to it there, is this worker's own instead, until someone signs in
+there; the coordinator's last word holds while it is down, and before its first, new agents
+take the coordinator's. Where neither has it, the apps' Login row and `vendetta agent options`
+say so for Codex and, on Linux, Claude. A source you name, in the config or for one agent, is
+never swapped:
 
 ```toml
 # ~/.config/vendetta/config.toml

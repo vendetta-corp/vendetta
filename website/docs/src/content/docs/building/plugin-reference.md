@@ -1,7 +1,7 @@
 ---
 title: "Writing a plugin"
 description: "A plugin is a program the worker starts, keeps running, and stops with itself; it reaches Vendetta only through the worker's control socket (Control protocol)."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -520,6 +520,9 @@ writes it and passes the arguments, and the worker's configured program as
 login environment and arguments, and its program (`wire::ModelsRequest`). It answers at once
 with the list it holds. The worker then asks again with `renewed`, for the next ask: a stale
 list is renewed first (`listing::Keeper`).
+`signed_out` says which of its declared `logins` an agent started so has none of its own for,
+read from its files; it names only those it is sure of (a key, another credential store or
+another provider makes it unsure), and none by default.
 A harness whose sub-agents leave records of their own gives `subagents`: those its
 session runs now, read with each progress read (Codex reads its spawned agents' rollouts).
 An extension on the interactive bridge lists them live with its `subagents` option instead.

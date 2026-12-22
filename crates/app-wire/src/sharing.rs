@@ -169,6 +169,10 @@ pub struct LaunchLogin {
     /// What the Login row calls a harness's own login ("omp's own login");
     /// it words the others by the place's computer ("Claude on desk").
     pub label: String,
+    /// Neither this worker nor its coordinator has this login, in words: an
+    /// agent started on it would wait at its sign-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
 }
 
 /// What placement rules deny one harness on one place (`options.placement`).
