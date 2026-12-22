@@ -35,11 +35,6 @@ extension UIApplication {
     var windowTopInset: CGFloat {
         connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 0
     }
-
-    /// Whether a sheet, a dialog or a picture stands over the app's own screen.
-    var covered: Bool {
-        connectedScenes.contains { ($0 as? UIWindowScene)?.keyWindow?.rootViewController?.presentedViewController != nil }
-    }
 }
 
 /// A bell in a neutral circle, as a row's mark; red only for the alarm.

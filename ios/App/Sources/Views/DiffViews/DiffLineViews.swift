@@ -149,6 +149,7 @@ struct CodeScale: DynamicProperty {
 
     var value: CGFloat { min(scaled / 100, 2) }
     var font: Font { .system(size: 12 * value, design: .monospaced) }
+    static let standard = Font.system(size: 12, design: .monospaced)
     var numbers: Font { .system(size: 11 * value, design: .monospaced) }
     /// What stands between two lines.
     var between: CGFloat { CodeLine.between * value }
@@ -188,6 +189,7 @@ struct HunkHead: View {
     let header: String
     /// Right under its file's head, whose rule is the only one.
     var first = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     private let scale = CodeScale()
 
     /// `@@ -10,5 +12,8 @@ fn send(` as its numbers and what follows them.
@@ -211,7 +213,7 @@ struct HunkHead: View {
                 Text(place)
                     .font(scale.font)
                     .foregroundStyle(Quiet.muted)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
                     .padding(.top, 8)
@@ -254,7 +256,10 @@ struct Code: View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(line.map { sign($0.op) } ?? " ").foregroundStyle(line?.op == .added ? Quiet.add : line?.op == .removed ? Quiet.remove : Quiet.faint)
                 .padding(.trailing, 5)
-            if !indent.isEmpty { Text(indent).fixedSize().accessibilityHidden(true) }
+            if !indent.isEmpty {
+                // Wrapped, the indentation keeps the standard size: in large letters the words need its room.
+                Text(indent).font(wraps ? CodeScale.standard : scale.font).fixedSize().accessibilityHidden(true)
+            }
             Text(rest).foregroundStyle(Quiet.ink).lineLimit(wraps ? nil : 1).fixedSize(horizontal: !wraps, vertical: true)
         }
         .font(scale.font)
@@ -474,13 +479,14 @@ struct MarksTray: View {
     var doc: DiffDocument
     var scope: UiScope
     @State private var open = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let drafts = model.pageMarks(scope.plugin, scope.pageID)
         let problem = doc.problem(drafts.marks)
         let count = drafts.marks.count
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
+            AdaptiveStack(spacing: 10) {
                 Button {
                     Haptics.select()
                     withAnimation(.snappy) { open.toggle() }
@@ -495,7 +501,7 @@ struct MarksTray: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("page-marks-toggle")
-                Spacer(minLength: 0)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 Button {
                     model.sendPageMarks(scope.plugin, scope.pageID, scope.page)
                 } label: {
@@ -515,10 +521,11 @@ struct MarksTray: View {
                                 HStack(alignment: .top, spacing: 10) {
                                     MarkNumber(number: number + 1)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(doc.place(draft)).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted).lineLimit(1)
-                                            .truncationMode(.head)
+                                        Text(doc.place(draft)).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.head)
                                         Text(draft.note.isEmpty ? "No note" : draft.note).secondFont()
-                                            .foregroundStyle(draft.note.isEmpty ? Quiet.faint : Quiet.ink).lineLimit(2)
+                                            .foregroundStyle(draft.note.isEmpty ? Quiet.faint : Quiet.ink)
+                                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                                     }
                                     Spacer(minLength: 0)
                                 }

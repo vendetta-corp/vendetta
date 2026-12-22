@@ -136,7 +136,7 @@ struct UiButton: View {
         .confirmationDialog(node["confirm"].string ?? "", isPresented: $confirming, titleVisibility: .visible) {
             Button(label) { run() }
         }
-        .uiAsk($asking) { choice, _, context in
+        .uiAsk($asking, node: [plugin, page ?? "", key]) { choice, _, context in
             Task { await model.uiChoice(choice, plugin: plugin, node: key, page: page, context: context) }
         }
     }
@@ -425,7 +425,7 @@ struct UiRow: View {
                 .strokeBorder(Quiet.rule, lineWidth: Quiet.Metrics.hairline)
         }
         .contextMenu { items(actions) }
-        .uiAsk($asking) { choice, item, context in
+        .uiAsk($asking, node: [scope.plugin, scope.pageID, key]) { choice, item, context in
             Task { await model.uiChoice(choice, plugin: scope.plugin, node: key, page: scope.pageID, item: item, context: context) }
         }
     }
@@ -473,7 +473,7 @@ struct UiRow: View {
         .contextMenu {
             if !inline { items(actions) }
         }
-        .uiAsk($asking) { choice, item, context in
+        .uiAsk($asking, node: [scope.plugin, scope.pageID, key]) { choice, item, context in
             Task { await model.uiChoice(choice, plugin: scope.plugin, node: key, page: scope.pageID, item: item, context: context) }
         }
     }
@@ -733,7 +733,7 @@ struct UiAgent: View {
                     UiTeamTree(key: key, node: node, tree: tree, title: agent.title, scope: scope)
                 }
             }
-            .uiAsk($asking) { choice, item, context in
+            .uiAsk($asking, node: [scope.plugin, scope.pageID, key]) { choice, item, context in
                 Task { await model.uiChoice(choice, plugin: scope.plugin, node: key, page: scope.pageID, item: item, context: context) }
             }
         }

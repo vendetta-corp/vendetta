@@ -14,8 +14,13 @@ extension AppModel {
     func takeShares() {
         guard hasCredentials, let queue = ShareQueue.shared() else { return }
         queue.prune()
+        let from = sharedFrom ?? here()
+        var waits = false
         for record in queue.pendingShares() {
-            if case .chat = record.target, !isOnline { continue }
+            if case .chat = record.target, !isOnline {
+                waits = true
+                continue
+            }
             guard let taken = queue.take(record.id) else { continue }
             preparing += 1
             Task {
@@ -34,7 +39,8 @@ extension AppModel {
                 case .chat(let id):
                     guard !attachments.isEmpty || !record.caption.isEmpty else { return }
                     send(text: record.caption, topic: id, attachments: attachments)
-                    show(.topic(id))
+                    // The owner went elsewhere while its files were prepared.
+                    if stayed(from) { show(.topic(id)) }
                 case .newChat(let project):
                     sharedProject = project
                     if !record.caption.isEmpty {
@@ -44,6 +50,7 @@ extension AppModel {
                 }
             }
         }
+        if !waits { sharedFrom = nil }
     }
 
     /// Moves a shared file into a staged folder of its own under the name it

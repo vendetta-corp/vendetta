@@ -566,6 +566,26 @@ struct TaskEditor: View {
     @State private var saving = false
     @FocusState private var titleFocused: Bool
 
+    /// What the form holds, kept as a link closes it.
+    private struct Draft: Equatable {
+        var title, notes, project: String
+        var priority: PersonalTask.Priority
+        var status: PersonalTask.Status
+        var start, deadline: DateChoice
+    }
+
+    private var draft: Draft {
+        Draft(title: title, notes: notes, project: project, priority: priority, status: status, start: start, deadline: deadline)
+    }
+
+    /// What it opened with: anything else was typed or picked here.
+    @State private var opened: Draft?
+
+    private var draftName: String {
+        if case .new(let project) = target { return "new task \(project ?? "")" }
+        return "task \(target.id)"
+    }
+
     /// An optional day, with or without a time.
     struct DateChoice: Equatable {
         var on = false
@@ -662,6 +682,7 @@ struct TaskEditor: View {
             }
             .interactiveDismissDisabled(saving)
             .onAppear(perform: load)
+            .keepsDraft(draftName) { opened.flatMap { $0 == draft ? nil : draft } }
         }
     }
 
@@ -711,6 +732,15 @@ struct TaskEditor: View {
 
     private func load() {
         Task { if model.projects.isEmpty { await model.refreshProjects() } }
+        guard opened == nil else { return }
+        fill()
+        opened = draft
+        guard let kept = model.forms.take(draftName, as: Draft.self) else { return }
+        (title, notes, project) = (kept.title, kept.notes, kept.project)
+        (priority, status, start, deadline) = (kept.priority, kept.status, kept.start, kept.deadline)
+    }
+
+    private func fill() {
         guard let task = target.task else {
             if case .new(let filed?) = target { project = filed }
             titleFocused = true
@@ -732,10 +762,13 @@ struct TaskEditor: View {
         let change = TaskChange.details(
             target.task, title: trimmed, notes: notes, scheduled: start.value(zone: zone), deadline: deadline.value(zone: zone),
             priority: priority, status: target.task == nil ? nil : status, projects: projects)
+        let going = model.forms.send(draftName)
         Task {
             let applied = await model.changeTask(change, success: target.task == nil ? "Task added" : nil)
+            model.forms.settle(going, taken: applied != nil)
             saving = false
-            if applied != nil { dismiss() }
+            guard applied != nil else { return }
+            dismiss()
         }
     }
 }
