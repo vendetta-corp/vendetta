@@ -239,11 +239,13 @@ fn declared_guard(
             let paused = vendetta_agents::agents::bindings::pause(&refs)?;
             let result = forward(control, links, target, method, args.clone());
             // Not stopped after all: not paused either. One still stopping
-            // got the SIGTERM, and may be force stopped: it stays paused.
-            if !result
-                .as_ref()
-                .is_ok_and(|result| result["terminated"] == true || result["stopping"] == true)
-            {
+            // got the SIGTERM, and may be force stopped, and one whose stop was
+            // cut off may have ended: both stay paused.
+            let refused = match &result {
+                Ok(result) => result["terminated"] != true && result["stopping"] != true,
+                Err(error) => !vendetta_protocol_rt::uncertain(error),
+            };
+            if refused {
                 let _ = vendetta_agents::agents::bindings::unpause(&paused, &keys);
             }
             result.map(Some)

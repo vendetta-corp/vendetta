@@ -204,7 +204,14 @@ impl Carry for Deletion {
                     .filter(|pane| Self::contains(&target_scope, pane))
                     .map(|pane| (pane.server.as_str(), pane.id.as_str()))
                     .collect();
-                terminals.close((*kind).into(), target)?;
+                let closed = terminals.close((*kind).into(), target);
+                // One that may have closed counts as closed: its agents stay paused.
+                if closed
+                    .as_ref()
+                    .is_err_and(|error| !vendetta_protocol::uncertain(error))
+                {
+                    return closed;
+                }
                 remaining.targets.retain(|(_, pending)| {
                     pending != target
                         && !pending.target.rsplit_once('.').is_some_and(|(_, id)| {
@@ -231,6 +238,7 @@ impl Carry for Deletion {
                         )
                     })
                     .collect();
+                closed?;
             }
             let deadline = Instant::now() + Duration::from_secs(2);
             while self
