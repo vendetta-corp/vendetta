@@ -152,9 +152,10 @@ Methods for the keeper alone, checked on the coordinator (the owner's own worker
 sandboxes, whose own worker keeps the turns while the host checks place and shares. Each names the group, its place and the member's `no`:
 
 - `group_member {address, join?}`: `{ok, reason?, place, name, provider, asks?, shared_with, …}`: may it join; with `join`, the record too, and
-  the `cursor` it starts from. `asks` is whether its mode is known to ask the owner first.
+  the `cursor` it starts from; none for a conversation with no transcript yet, which is read from its start. `asks` is whether its mode is known
+  to ask the owner first.
 - `group_turn_start {turn, conversation, text, files?}`: checks again; resumes an exited conversation under one claim, waits for its input; needs it
-  at rest, and in the conversation the text was written for, else it is rejected with the one it is in now and a cursor at its start; puts the files where its own chat's go;
+  at rest, and in the conversation the text was written for, else it is rejected with the one it is in now, which is read from its start; puts the files where its own chat's go;
   submits. `{taken}`, `{rejected: true, reason}` or `{not_confirmed}`, with `asks` and `shared_with` as they are now.
 - `group_read {cursor}`: what came after: each final reply with its turn (text and reference, or that it is elsewhere), each turn's state and
   its prompt's reference, the next cursor. After a clear, what was left of the old conversation first, then the new one and a cursor at
@@ -194,8 +195,8 @@ Fix the server side first.
   and is nothing the harness is known to add, is another prompt: the reply is in the agent's own chat only.
 - Role words stand outside the quoted names, which lose quotes and line breaks. Agents' and people's text is quoted on every line
   break, owner messages for others too; only an owner message to this member stands unquoted.
-- In quoted text an `@` that a harness would read a file for gets a word joiner behind it, which messages lose when they are
-  sent; so quoting can be undone exactly, and a message is read back from here (4).
+- In quoted text an `@` gets a backslash before it, so no harness reads a file for it (one drops a word joiner and reads the file all
+  the same); the backslash is taken off again exactly, and a message is read back from here (4).
 - A reply to an entry names it by its number, or gives its first line if this member may see it and it is not here.
 - An ask of an agent's says so: "Agent "iOS app" asks you; the owner has not." A new conversation is named from the message, never from
   this header.
@@ -243,7 +244,7 @@ One row, one test. "Once": the member's transcript holds the turn once and the t
 | 8 | Member's host out of reach | Waits, says so, goes when it is back, in order | fleet |
 | 9 | Keeper's host out of reach | Read-only everywhere; nothing runs twice when it is back | app |
 | 10 | The coordinator's app is relayed by another worker; the app sits on one host, the keeper on a second, a member on a third | Same rows, IDs and names | fleet, app |
-| 11 | Member busy, asking, in a restart, at its limit or about to resume from it | Rejected, waits, goes in a new turn with all asked meanwhile; its own resume runs first | engine |
+| 11 | Member busy, asking, in a restart, at its limit or about to resume from it, or stopped with Escape at its terminal, where it takes nothing until something is typed | Rejected, waits, goes in a new turn with all asked meanwhile; its own resume runs first | engine |
 | 12 | It became busy between check and submit, the owner prompts it privately, a team update joins | The reply is in its own chat only; the group says so, to everyone, without its text | engine |
 | 13 | It ends with background work running, a private prompt or the next ask comes, then the result; a private job ends while it answers the group; a job started for a private prompt that joined the group's turn; a job of unknown origin | The next ask need not wait; the result lands in the turn that started the job; the answer is the group's; the last two's stay in its own chat | engine |
 | 14 | A usage limit mid-turn; Vendetta's own continuation; an API error that recovers | The same turn; the reply after it counts | engine |
