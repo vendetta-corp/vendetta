@@ -39,7 +39,7 @@ CLIP_COLS, CLIP_PAD = 108, 21
 
 # What no frame may show: the machine's own names and the capture's scratch paths.
 LEAKS = re.compile(r'gngeorgiev|claude-1000|/tmp/|/home/|\barch\b|bombay|(?<!example\.)ts\.net|vendetta-wt|mxs|vtc-|vtcap|scratchpad'
-                   r'|[\w.+-]+@[\w-]+\.[a-z]{2,}|gh[pousr]_\w{20}|sk-\w{20}|vendetta/?\s*$', re.M)
+                   r'|[\w.+-]+@(?![\w-]+\.service\b)[\w-]+\.[a-z]{2,}|gh[pousr]_\w{20}|sk-\w{20}|vendetta/?\s*$', re.M)
 SGR = re.compile(r'\x1b\[[0-9;:]*m')
 # Fixture panes run in scratch directories, which the preview's header names. Each
 # shows as the demo's project path, in the same cells; the world's runtime folder,

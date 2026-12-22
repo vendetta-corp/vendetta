@@ -137,6 +137,8 @@ export interface OpenOptions {
   clock?: boolean;
   /** The part of the viewport that is published, in CSS pixels. */
   crop?: { x: number; y: number; w: number; h: number };
+  /** Before a still's second theme, when the first take changed the world. */
+  fresh?: () => Promise<void>;
 }
 const clipOf = (o: OpenOptions) => (o.crop ? { clip: { x: o.crop.x, y: o.crop.y, width: o.crop.w, height: o.crop.h } } : {});
 /** The full window, for /press and the docs: published as SLUG-full. */
@@ -233,6 +235,7 @@ export async function still(browser: any, slug: string, meta: Meta, o: OpenOptio
   if (DRAFT) themes = themes.slice(0, 1);
   mkdirSync(out, { recursive: true });
   for (const scheme of themes) {
+    if (scheme !== themes[0]) await o.fresh?.();
     const page = await open(browser, { ...o, scheme });
     try {
       if (arrange) await arrange(page);

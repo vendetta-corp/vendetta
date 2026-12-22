@@ -19,7 +19,7 @@ const DIALOG: OpenOptions = { w: 1279, h: 700, scale: 2, crop: { x: 180, y: 0, w
 /** The chat, tall enough for its whole menu. */
 const TALL = main(780);
 
-type Take = { slug: string; world: string; route: string; view: OpenOptions; alt: string; prefs?: Record<string, string>; env?: Record<string, string>; arrange?: (page: Page) => Promise<void> };
+type Take = { slug: string; world: string; route: string; view: OpenOptions; alt: string; prefs?: Record<string, string>; env?: Record<string, string>; /** The arrangement changes the world, so each theme starts afresh. */ changes?: boolean; arrange?: (page: Page) => Promise<void> };
 
 const field = (page: Page) => page.getByRole("textbox", { name: /^(Message|Your answer|Queue a message)/ }).last();
 const menu = async (page: Page) => {
@@ -84,11 +84,7 @@ const takes: Take[] = [
     arrange: async (page) => { await page.getByRole("button", { name: /Other \/ custom/ }).last().click(); await sleep(500); await page.keyboard.type("Everyone at renewal, but give annual customers a month free."); await sleep(3500); } },
   { slug: "terminal-prompt-focus", world: "showcase", route: "#/topic/ef", view: MAIN, alt: "Claude's own confirmation from its terminal as a card in the chat: make this edit to the invoice template, allow all edits this session, or tell Claude what to do instead" },
   { slug: "waiting-message-focus", world: "showcase", route: "#/topic/pm", view: MAIN, alt: "A message sent while a question is open waits behind it, marked Queued, with Cancel",
-    arrange: async (page) => {
-      // The mock keeps the message from the other theme's take.
-      const cancel = page.getByRole("button", { name: "Cancel", exact: true }).last();
-      if (await page.getByText("Also check what the annual plan").count()) { await cancel.click(); await sleep(800); }
-      await field(page).click(); await page.keyboard.type("Also check what the annual plan does to the Stripe tax settings."); await page.keyboard.press("Enter"); await sleep(1200); } },
+    changes: true, arrange: async (page) => { await field(page).click(); await page.keyboard.type("Also check what the annual plan does to the Stripe tax settings."); await page.keyboard.press("Enter"); await sleep(1200); } },
 
   // The chat.
   { slug: "chat-menu-focus", world: "showcase", route: "#/topic/e1", view: TALL, alt: "A chat's menu: Interrupt, voice mode, the terminal, search, usage, pin, snooze, settle, unmute, changes, keep or make ephemeral, rename, managers, picture, restart, and stop",
@@ -246,7 +242,7 @@ for (const take of takes.toSorted((a, b) => a.world.localeCompare(b.world))) {
   await up(take.world, take.env);
   const meta: Meta = { ...web, alt: take.alt };
   try {
-    await still(browser, take.slug, meta, { ...take.view, route: take.route, prefs: take.prefs }, take.arrange);
+    await still(browser, take.slug, meta, { ...take.view, route: take.route, prefs: take.prefs, fresh: take.changes ? () => up(take.world, take.env) : undefined }, take.arrange);
   } catch (error) {
     failed.push(`${take.slug}: ${String(error).slice(0, 200)}`);
   }

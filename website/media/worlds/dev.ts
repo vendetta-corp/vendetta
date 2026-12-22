@@ -10,6 +10,8 @@ export default function dev(m: Mock) {
   const t = tools(m);
   const { now, ago, said, working } = t;
   connections(m, "mara-k");
+  // The mock's drawn pictures stand in for the opt-in pictures plugin's; the agents here have none.
+  for (const topic of Object.values(w.topics)) if (topic.avatar?.generated) delete topic.avatar;
 
   // No project file waits for anything, and nothing of the test fixtures' is left.
   w.projectFiles.length = 0;
