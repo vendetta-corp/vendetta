@@ -28,6 +28,18 @@ pub(super) enum Reply {
     Uncertain(String),
 }
 
+/// A request that was never written, as the link ended first: certainly not done.
+#[derive(Debug)]
+pub(super) struct Unwritten(pub(super) String);
+
+impl std::fmt::Display for Unwritten {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unwritten {}
+
 /// What carries a link: the runtime's exec stream, or a process whose
 /// stdio is the pipe.
 pub(super) enum Carrier {
@@ -145,7 +157,10 @@ impl Conn {
     }
 
     fn send(&self, line: Vec<u8>) -> Result<()> {
-        ensure!(!self.closed.load(Ordering::Acquire), "The link is down");
+        ensure!(
+            !self.closed.load(Ordering::Acquire),
+            "sandbox_unreachable: the sandbox's link ended"
+        );
         if self.writer.send(line).is_err() {
             self.close();
             bail!("sandbox_unreachable: the sandbox stopped reading its link");
@@ -235,8 +250,7 @@ impl Conn {
         };
         if let Err(error) = self.send_frame(c, &frame) {
             self.pending.lock().unwrap().remove(&(c, id));
-            // Not written: certainly not done.
-            return Err(error);
+            return Err(Unwritten(format!("{error:#}")).into());
         }
         self.wait((c, id), receiver, timeout)
     }
@@ -347,11 +361,21 @@ impl Lease {
         }
         result
     }
+
+    /// Whether every call on it was answered, so another may go on it.
+    pub(super) fn healthy(&self) -> bool {
+        self.healthy
+    }
+
+    /// Whether its link ended.
+    pub(super) fn closed(&self) -> bool {
+        self.conn.closed.load(Ordering::Acquire)
+    }
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        if self.healthy && !self.conn.closed.load(Ordering::Acquire) {
+        if self.healthy && !self.closed() {
             self.conn.free.lock().unwrap().push(self.c);
         } else {
             let _ = self.conn.write(&Down::Close { c: self.c });

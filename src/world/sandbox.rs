@@ -37,6 +37,30 @@ const HOME: &str = "/home/agent";
 pub(crate) struct Boxes {
     root: tempfile::TempDir,
     state: Mutex<State>,
+    cuts: Arc<Mutex<Vec<Cut>>>,
+    /// The containers whose reporters take until told otherwise to start.
+    slow: Mutex<std::collections::BTreeSet<String>>,
+}
+
+/// When a container's link is cut, by the next request of a method on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum At {
+    /// Before it reaches the sandbox.
+    Request,
+    /// Once it ran, before its answer reaches the host.
+    Answer,
+    /// Before it reaches the sandbox, and no link comes back until
+    /// [`Boxes::relink`].
+    Good,
+}
+
+struct Cut {
+    container: String,
+    method: &'static str,
+    at: At,
+    /// The request whose answer is waited for: its channel and id. Of one cut
+    /// for good, that it was.
+    asked: Option<(u64, u64)>,
 }
 
 #[derive(Default)]
@@ -104,6 +128,8 @@ impl Boxes {
                 let boxes = Arc::new(Self {
                     root: vendetta_layers_testing::tempdir().unwrap(),
                     state: Mutex::default(),
+                    cuts: Arc::default(),
+                    slow: Mutex::default(),
                 });
                 vendetta_provision::install(RUNTIME, boxes.clone());
                 // A static never drops: its containers stop and its folder
@@ -487,6 +513,18 @@ impl Boxes {
     /// The reporter, on a thread of container `name`'s instance: the near
     /// end of its stdio.
     fn reporter(&self, name: &str) -> Result<UnixStream> {
+        ensure!(
+            !self
+                .cuts
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|cut| cut.container == name && cut.at == At::Good && cut.asked.is_some()),
+            "{name} cannot be reached"
+        );
+        while self.slow.lock().unwrap().contains(name) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let worker = self
             .worker(name)
             .with_context(|| format!("{name} is not running"))?;
@@ -503,9 +541,20 @@ impl Boxes {
             alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             frozen: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
-        for (from, to) in [(relay.try_clone()?, inner.try_clone()?), (inner, relay)] {
+        let ways: [(UnixStream, UnixStream, CutBy); 2] = [
+            (relay.try_clone()?, inner.try_clone()?, cut_down),
+            (inner, relay, cut_up),
+        ];
+        for (from, to, cut) in ways {
             let frozen = reporter.frozen.clone();
-            vendetta_instance::spawn(move || relay_while_thawed(from, to, &frozen));
+            let (cuts, name) = (self.cuts.clone(), name.to_owned());
+            let cut = move |line: &[u8]| {
+                let mut cuts = cuts.lock().unwrap();
+                !cuts.is_empty()
+                    && serde_json::from_slice::<Value>(line)
+                        .is_ok_and(|line| cut(&mut cuts, &name, &line))
+            };
+            vendetta_instance::spawn(move || relay_while_thawed(from, to, &frozen, cut));
         }
         let alive = reporter.alive.clone();
         let quiet = far.try_clone()?;
@@ -585,6 +634,44 @@ impl Boxes {
                 reporter.end();
             }
         });
+    }
+
+    /// Has container `name`'s next reporters take as long to start as this is
+    /// `slow`, as through a host's runtime under load.
+    pub(crate) fn slow_reporters(&self, name: &str, slow: bool) {
+        let mut names = self.slow.lock().unwrap();
+        if slow {
+            names.insert(name.to_owned());
+        } else {
+            names.remove(name);
+        }
+    }
+
+    /// Cuts container `name`'s link by the next request of `method`; several
+    /// happen in the order they were asked for.
+    pub(crate) fn cut(&self, name: &str, method: &'static str, at: At) {
+        self.cuts.lock().unwrap().push(Cut {
+            container: name.to_owned(),
+            method,
+            at,
+            asked: None,
+        });
+    }
+
+    /// The cuts of container `name`'s link that have not happened yet.
+    pub(crate) fn cuts_left(&self, name: &str) -> usize {
+        let cuts = self.cuts.lock().unwrap();
+        cuts.iter()
+            .filter(|cut| cut.container == name && (cut.at != At::Good || cut.asked.is_none()))
+            .count()
+    }
+
+    /// Lets container `name` be linked again after [`At::Good`].
+    pub(crate) fn relink(&self, name: &str) {
+        self.cuts
+            .lock()
+            .unwrap()
+            .retain(|cut| cut.container != name);
     }
 
     /// How many reporters run in container `name`, and of those how many
@@ -1379,26 +1466,68 @@ impl Reporter {
     }
 }
 
-/// Copies `from` to `to` until either ends, holding each chunk while
-/// `frozen`.
+/// Whether a line of container `name`'s link cuts it.
+type CutBy = fn(&mut Vec<Cut>, &str, &Value) -> bool;
+
+/// Whether container `name`'s link is cut before this line of its host's.
+fn cut_down(cuts: &mut Vec<Cut>, name: &str, line: &Value) -> bool {
+    let Some(at) = cuts.iter().position(|cut| cut.container == name) else {
+        return false;
+    };
+    let (cut, frame) = (&mut cuts[at], &line["frame"]["frame"]);
+    if cut.asked.is_some() || frame["method"] != cut.method {
+        return false;
+    }
+    cut.asked = line["frame"]["c"].as_u64().zip(frame["id"].as_u64());
+    let when = cut.at;
+    match when {
+        At::Request => {
+            cuts.remove(at);
+            true
+        }
+        At::Answer => false,
+        At::Good => true,
+    }
+}
+
+/// Whether container `name`'s link is cut before this line of its reporter's.
+fn cut_up(cuts: &mut Vec<Cut>, name: &str, line: &Value) -> bool {
+    let frame = &line["frame"]["frame"];
+    let answered = line["frame"]["c"].as_u64().zip(frame["id"].as_u64());
+    let at = cuts.iter().position(|cut| cut.container == name);
+    let cut = at.filter(|at| {
+        cuts[*at].at == At::Answer
+            && frame["type"] == "response"
+            && answered.is_some()
+            && cuts[*at].asked == answered
+    });
+    cut.map(|at| cuts.remove(at)).is_some()
+}
+
+/// Copies `from` to `to` line by line until either ends, holding each while
+/// `frozen`; a line that `cut` names ends both.
 fn relay_while_thawed(
-    mut from: UnixStream,
+    from: UnixStream,
     mut to: UnixStream,
     frozen: &std::sync::atomic::AtomicBool,
+    cut: impl Fn(&[u8]) -> bool,
 ) {
-    use std::io::{Read, Write};
-    let mut buffer = [0; 64 << 10];
-    loop {
-        let read = match from.read(&mut buffer) {
-            Ok(0) | Err(_) => break,
-            Ok(read) => read,
-        };
+    use std::io::{BufRead, Write};
+    let mut from = std::io::BufReader::with_capacity(64 << 10, from);
+    let mut line = Vec::new();
+    while from.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
         while frozen.load(std::sync::atomic::Ordering::Acquire) {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        if to.write_all(&buffer[..read]).is_err() {
+        if cut(&line) {
+            let _ = from.get_ref().shutdown(std::net::Shutdown::Both);
+            let _ = to.shutdown(std::net::Shutdown::Both);
+            return;
+        }
+        if to.write_all(&line).is_err() {
             break;
         }
+        line.clear();
     }
     let _ = to.shutdown(std::net::Shutdown::Write);
 }

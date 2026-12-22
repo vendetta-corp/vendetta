@@ -2,7 +2,8 @@
 //! `vendetta diff`. The sandbox's worker holds each call and announces it
 //! (`host_call`); its host's link takes it (`host_take`), asks the host's
 //! plugin with the caller pinned to this sandbox, and answers (`host_reply`).
-//! Nothing here runs anything of the host's: the sandbox only waits.
+//! Nothing here runs anything of the host's: the sandbox only waits. Calls
+//! are kept in memory only, as one may hold a secret.
 
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -19,18 +20,21 @@ use std::{
 /// time, with room for the link.
 pub const WAIT: Duration = Duration::from_secs(40);
 /// Calls waiting at once, at most.
-const MAX: usize = 32;
+pub(super) const MAX: usize = 32;
 
 struct Call {
     payload: Value,
-    taken: bool,
+    /// The request ID that took it.
+    taken: Option<String>,
     reply: SyncSender<Result<Value, String>>,
 }
 
 #[derive(Default)]
 struct Registry {
     calls: HashMap<u64, Call>,
-    next: u64,
+    /// The last call's number: the first is any, so an answer still on its
+    /// way when this worker restarted never fits a call of the next run.
+    last: Option<u64>,
     /// The worker stops: no host takes a call any more.
     closed: bool,
 }
@@ -42,6 +46,14 @@ fn registry() -> &'static Mutex<Registry> {
     REGISTRY.get_or_init(Mutex::default)
 }
 
+/// This run's first call number: random, and small enough for any JSON reader.
+fn first() -> Result<u64> {
+    let uuid = vendetta_protocol_rt::process::uuid()?;
+    let digits: String = uuid.chars().filter(char::is_ascii_hexdigit).collect();
+    let digits = digits.get(..12).context("A short UUID")?;
+    Ok(u64::from_str_radix(digits, 16)?)
+}
+
 /// Holds a call for the host: its number, and where its answer comes.
 pub fn begin(payload: Value) -> Result<(u64, Receiver<Result<Value, String>>)> {
     let mut registry = registry().lock().unwrap();
@@ -50,14 +62,17 @@ pub fn begin(payload: Value) -> Result<(u64, Receiver<Result<Value, String>>)> {
         registry.calls.len() < MAX,
         "host_busy: too many commands wait for the host"
     );
-    registry.next += 1;
-    let call = registry.next;
+    let call = match registry.last {
+        Some(last) => last + 1,
+        None => first()?,
+    };
+    registry.last = Some(call);
     let (reply, answer) = mpsc::sync_channel(1);
     registry.calls.insert(
         call,
         Call {
             payload,
-            taken: false,
+            taken: None,
             reply,
         },
     );
@@ -108,35 +123,34 @@ pub fn untaken() -> Vec<u64> {
     let mut calls: Vec<u64> = registry
         .calls
         .iter()
-        .filter(|(_, call)| !call.taken)
+        .filter(|(_, call)| call.taken.is_none())
         .map(|(id, _)| *id)
         .collect();
     calls.sort_unstable();
     calls
 }
 
-/// The host's link reads a call, once.
-pub fn take(call: u64) -> Result<Value> {
+/// The host's link reads a call. The first `request_id` to ask takes it, and
+/// asking again after a cut link reads it again; another is refused, as the
+/// call is being served: its announcement and a new link's own look can both
+/// find one, as can a second Vendetta's link.
+pub fn take(call: u64, request_id: &str) -> Result<Value> {
     let mut registry = registry().lock().unwrap();
     let held = registry
         .calls
         .get_mut(&call)
-        .context("host_gone: no such call, or it was taken")?;
-    anyhow::ensure!(!held.taken, "host_gone: that call was taken");
-    held.taken = true;
+        .context("host_gone: no such call: it ended")?;
+    let taker = held.taken.get_or_insert_with(|| request_id.to_owned());
+    anyhow::ensure!(taker == request_id, "host_gone: that call was taken");
     Ok(held.payload.clone())
 }
 
-/// The host's link answers a call it took.
-pub fn reply(call: u64, result: Result<Value, String>) -> Result<()> {
-    let held = registry()
-        .lock()
-        .unwrap()
-        .calls
-        .remove(&call)
-        .context("host_gone: no such call: it ended first")?;
-    let _ = held.reply.try_send(result);
-    Ok(())
+/// The host's link answers a call it took. One that ended first, or was
+/// answered already, by the same answer over a link since cut, is let be.
+pub fn reply(call: u64, result: Result<Value, String>) {
+    if let Some(held) = registry().lock().unwrap().calls.remove(&call) {
+        let _ = held.reply.try_send(result);
+    }
 }
 
 /// Waits for the host's answer; past `WAIT` the call is dropped.
@@ -190,17 +204,44 @@ mod tests {
     }
 
     #[test]
-    fn a_call_is_taken_once_and_answered() {
+    fn a_call_is_taken_by_one_request_and_answered_once() {
         let (call, answer) = begin(json!({"plugin": "diff"})).unwrap();
         assert!(untaken().contains(&call));
-        assert_eq!(take(call).unwrap(), json!({"plugin": "diff"}));
+        assert_eq!(take(call, "one").unwrap(), json!({"plugin": "diff"}));
         assert!(!untaken().contains(&call), "taken, it is no longer offered");
-        assert!(take(call).is_err(), "taken once");
-        reply(call, Ok(json!({"id": "c1"}))).unwrap();
+        // Its answer lost with a link, the same request reads it again;
+        // another one, which would run it a second time, does not.
+        assert_eq!(take(call, "one").unwrap(), json!({"plugin": "diff"}));
+        let error = take(call, "two").unwrap_err().to_string();
+        assert!(error.contains("was taken"), "{error}");
+        assert_eq!(take(call, "one").unwrap(), json!({"plugin": "diff"}));
+        reply(call, Ok(json!({"id": "c1"})));
+        // Answered again over the next link: the first answer stands.
+        reply(call, Ok(json!({"id": "c2"})));
         assert_eq!(wait(call, &answer).unwrap(), json!({"id": "c1"}));
-        assert!(reply(call, Ok(json!(1))).is_err(), "answered once");
+        let error = take(call, "one").unwrap_err().to_string();
+        assert!(error.contains("it ended"), "{error}");
         let (call, answer) = begin(json!({})).unwrap();
-        reply(call, Err("refused".into())).unwrap();
+        reply(call, Err("refused".into()));
         assert_eq!(wait(call, &answer).unwrap_err().to_string(), "refused");
+    }
+
+    #[test]
+    fn an_answer_from_before_a_restart_fits_no_call_after_it() {
+        let run = |name: &str| {
+            vendetta_instance::Instance::new(name).run(|| {
+                let (call, answer) = begin(json!({})).unwrap();
+                (call, answer)
+            })
+        };
+        let (before, _) = run("before");
+        vendetta_instance::Instance::new("after").run(|| {
+            let (call, answer) = begin(json!({"plugin": "diff"})).unwrap();
+            assert_ne!(call, before);
+            reply(before, Ok(json!("another agent's")));
+            assert_eq!(untaken(), [call], "still waiting for its own answer");
+            reply(call, Ok(json!("its own")));
+            assert_eq!(wait(call, &answer).unwrap(), json!("its own"));
+        });
     }
 }

@@ -6,6 +6,7 @@
 //! (`sockets.rs`, `vendetta_link::pipes`). The host is the link's dialer.
 //! Everything a link reads is untrusted input from that sandbox.
 
+mod command;
 mod conn;
 mod host_calls;
 #[cfg(test)]
@@ -134,6 +135,8 @@ pub struct Link {
     activity_seq: Mutex<Option<u64>>,
     /// The newest note number of its worker taken (`read_notes`).
     notes_seen: Mutex<Option<u64>>,
+    /// Its calls for the host being served now (`serve_host_call`).
+    serving: Mutex<BTreeSet<u64>>,
 }
 
 /// A sandbox's listings, as its own worker returned them (keys unwrapped).
@@ -220,6 +223,7 @@ impl Link {
             team_updates_sync: Mutex::new((0, None)),
             activity_seq: Mutex::new(None),
             notes_seen: Mutex::new(None),
+            serving: Mutex::default(),
             copied: Mutex::new(None),
             copying: Mutex::default(),
             platform: Mutex::new((None, None)),
@@ -657,7 +661,7 @@ impl Link {
 
     /// Waits up to `timeout` for the sandbox's link to say hello.
     pub fn ready(&self, timeout: Duration) -> Result<()> {
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now() + vendetta_protocol_rt::deadline::within(timeout);
         loop {
             if let Ok(conn) = self.conn()
                 && conn.hello.lock().unwrap().is_some()

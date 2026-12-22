@@ -608,3 +608,57 @@ fn a_teams_read_that_failed_is_made_again_while_other_events_come() {
         });
     }
 }
+
+/// The take and the answer are each asked again over the next link, under the
+/// same request ID, and the command they are about runs here once.
+#[test]
+fn a_sandboxs_command_for_the_host_survives_a_cut_before_its_take_and_before_its_answer() {
+    for (take, reply) in [
+        (Next::CutUnread, Next::CutUnread),
+        (Next::CutRun, Next::CutUnread),
+        (Next::CutUnread, Next::CutRun),
+        (Next::CutRun, Next::CutRun),
+    ] {
+        // No agent asks for it, and its refusal is an answer too.
+        let payload = json!({"secret": "none"});
+        let linked = linked(&[("host_take", Ok(payload))]);
+        running(&linked);
+        let _relinking = linked.relinking();
+        linked.sandbox.next("host_take", &[take]);
+        linked.sandbox.next("host_reply", &[reply]);
+        linked.serve_host_call(7);
+        let takes = linked.sandbox.asked("host_take");
+        assert_eq!(takes.len(), 2, "{takes:?}");
+        assert_eq!(takes[0], takes[1]);
+        assert!(takes[0]["request_id"].is_string(), "{takes:?}");
+        let replies = linked.sandbox.asked("host_reply");
+        assert_eq!(replies.len(), 2, "{replies:?}");
+        assert_eq!(replies[0], replies[1]);
+        assert!(replies[0]["error"].is_string(), "{replies:?}");
+    }
+}
+
+/// A call's announcement, and a new link's look at the held ones, both name it.
+#[test]
+fn a_host_call_named_twice_is_taken_once() {
+    let linked = linked(&[("host_take", Err("host_gone: that call was taken".into()))]);
+    running(&linked);
+    // Its take, by whichever names it first, waits for a link while the call
+    // is named again and again.
+    linked.sandbox.next("host_take", &[Next::CutUnread]);
+    linked
+        .sandbox
+        .answer("host_calls", Ok(json!({"calls": [7]})));
+    linked.sandbox.event(Event::HostCall { call: 7 });
+    wait("the take", || !linked.sandbox.asked("host_take").is_empty());
+    for _ in 0..5 {
+        linked.serve_host_call(7);
+    }
+    assert_eq!(linked.sandbox.asked("host_take").len(), 1);
+    let _relinking = linked.relinking();
+    wait("the take again", || {
+        linked.sandbox.asked("host_take").len() >= 2
+    });
+    let takes = linked.sandbox.asked("host_take");
+    assert_eq!(takes[0], takes[1]);
+}

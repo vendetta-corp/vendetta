@@ -34,12 +34,11 @@ pub(super) fn forward_raw(
     method: &str,
     mut args: Value,
 ) -> Result<Value> {
-    let link = link(links, &target.sandbox)?;
-    let mut lease = link.lease()?;
-    let id = inner_id(&mut lease, target)?;
-    let host_id = args["id"].clone();
-    args["id"] = json!(id);
-    let mut result = lease.call(method, args.clone(), timeout(method, &args))?;
+    let bound = timeout(method, &args);
+    let host_id = args["id"].take();
+    let mut result = link(links, &target.sandbox)?.command_about(method, args, bound, |lease| {
+        inner_id(lease, target).map(Some)
+    })?;
     crate::people::remote::restore_id(&mut result, host_id);
     Ok(result)
 }
@@ -62,7 +61,8 @@ pub(super) fn by_id(
         let mut args = args.clone();
         args["conversation_key"] = json!(inner);
         let link = link(links, name)?;
-        let mut result = link.call(method, args, Duration::from_secs(60))?;
+        let bound = timeout(method, &args);
+        let mut result = link.command(method, args, bound)?;
         wrap(name, &mut result);
         return Ok(Some(result));
     }
@@ -234,11 +234,13 @@ fn declared_guard(
             let paused = vendetta_agents::agents::bindings::pause(&refs)?;
             let result = forward(links, target, method, args.clone());
             // Not stopped after all: not paused either. One still stopping
-            // got the SIGTERM, and may be force stopped: it stays paused.
-            if !result
-                .as_ref()
-                .is_ok_and(|result| result["terminated"] == true || result["stopping"] == true)
-            {
+            // got the SIGTERM, and may be force stopped: it stays paused. So
+            // does one whose stop has no known outcome: gone, it would start
+            // again against the owner's word.
+            if !match &result {
+                Ok(result) => result["terminated"] == true || result["stopping"] == true,
+                Err(error) => vendetta_protocol_rt::uncertain(error),
+            } {
                 let _ = vendetta_agents::agents::bindings::unpause(&paused, &keys);
             }
             result.map(Some)

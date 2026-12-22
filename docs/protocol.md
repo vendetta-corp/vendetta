@@ -133,7 +133,8 @@ So asking again under the same ID after an uncertain outcome is safe.
 `Client::call_once` makes the ID and, when the call is uncertain, connects once
 more and asks once more under it; only an answer settles it, and an error to the
 re-ask stays uncertain (the first connection's agent handles are unknown to a new
-one). `vendetta agent` and the chat routers use it.
+one). `vendetta agent` and the chat routers use it, and the host does the same for a
+[sandbox](#sandboxes) whose link was cut.
 
 ## Events
 
@@ -1077,10 +1078,14 @@ untrusted input from that sandbox.
 Inside a sandbox, `plugin_call` for a plugin its worker does not run, such as `vendetta
 diff`'s, waits for the host (40 s): the sandbox's worker publishes `host_call {call}`
 (topic `host_calls`), with the caller's work tree `top` and `branch` as its own git reads
-them, and the host's link reads it with `host_take {call}` and answers with `host_reply
+them, and the host's link reads it with `host_take {call, request_id}` and answers with `host_reply
 {call, result?, error?}`; with `host_calls {}`, `{calls}` the ones no host took, which a link
 asks once subscribed and after a `resync`, so a call announced while no link heard it is still
-answered. All three are only for the host's link. The host asks its own plugin
+answered. All three are only for the host's link. A call is taken once: the same `request_id`
+reads it again while it waits, any other is refused (`host_gone`). A reply to a call that is
+answered, given up, or from before the worker restarted does nothing. So a link that is cut
+asks both again over the next one, and the command runs once. What a call carries, which may
+be a secret, is held in memory only. The host asks its own plugin
 with the caller's key wrapped as this sandbox's, `sandbox` its name, and `cwd` and `top`
 only inside its clone; a call from no agent is refused. Shipped plugins with commands for
 sandboxes register them inside one though no such plugin runs there. The sandbox's worker asks the same way
@@ -1218,8 +1223,13 @@ sentence for people. Nothing was sent to the sandbox, so it is never uncertain:
 | `sandbox_unsupported` | What sandboxes do not do: `placement: "terminal"`; the Master or a Master project; session profiles (`bind_session_profile`, provider-tagged profiles); a provider the sandbox's image lacks; a reusing or
 exact-session schedule; a sandbox manager with host or other sandboxes' members (a host manager's team, which may hold sandbox agents, is the host's: `create_agent`, `assign_agents`, `release_agents`, `set_managers`, `mute_agents`, and `delete_agent` about it are answered there); an agent changing a sandbox's own teams or mutes; a key of one sandbox in a call about another; interactive preview input. |
 
-A request already written when a sandbox's link ends is **uncertain**, as for any
-connection, and is never repeated. The host never answers it: it ends the caller's
+A [retried command](#retried-commands) whose link is cut is asked again over the next one,
+under a request ID the host makes for it, until the time it may take in all is over: its
+caller gets the one answer. Its outcome is **uncertain** when that time is over, when the
+sandbox stopped or its worker restarted meanwhile, or when asking again met another error.
+So is any other request already written when a link ends, as for any connection, and it is
+never repeated: a read, which its caller may ask again; a `service_call`; and a write that
+is not a retried command. The host never answers it: it ends the caller's
 whole control connection, so `Client` returns `Uncertain`, as when the worker itself
 goes away. Everything on that connection ends with it: requests sent after it go
 unanswered (treat them as uncertain too), and its handles, subscription, held alerts,

@@ -127,9 +127,44 @@ pub(super) fn take_held(link: &Arc<Link>, links: &Arc<Links>) {
         });
 }
 
-/// Takes one of a sandbox's plugin commands, asks the host's plugin, and answers.
+/// How long the host tries to take a call, and then to answer it, over links
+/// that are cut: the longest one waits in its sandbox. One that ended sooner
+/// says so at the first ask that reaches it.
+const HELD: Duration = Duration::from_millis(vendetta_protocol::secrets::MAX_WAIT_MS)
+    .saturating_add(crate::people::sandboxes::host_calls::WAIT);
+
+/// One of a sandbox's calls being served here, until dropped.
+struct Serving<'a>(&'a Link, u64);
+
+impl<'a> Serving<'a> {
+    /// None for a call served already, as its announcement and a new link's
+    /// look at the held ones both name it, and past the most a sandbox holds,
+    /// whatever it says.
+    fn begin(link: &'a Link, call: u64) -> Option<Self> {
+        let mut serving = link.serving.lock().unwrap();
+        (serving.len() < crate::people::sandboxes::host_calls::MAX && serving.insert(call))
+            .then_some(Self(link, call))
+    }
+}
+
+impl Drop for Serving<'_> {
+    fn drop(&mut self) {
+        self.0.serving.lock().unwrap().remove(&self.1);
+    }
+}
+
+/// Takes one of a sandbox's plugin commands, asks the host's plugin once, and
+/// answers. The take and the answer are each repeated over the next link when
+/// one is cut: neither loses the command, and nothing runs it twice.
 pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
-    let Ok(payload) = link.call("host_take", json!({"call": call}), Duration::from_secs(10)) else {
+    let Some(_serving) = Serving::begin(link, call) else {
+        return;
+    };
+    let Ok(request_id) = vendetta_protocol_rt::process::uuid() else {
+        return;
+    };
+    let take = json!({"call": call, "request_id": request_id});
+    let Ok(payload) = link.persist("host_take", take, HELD) else {
         return;
     };
     let result = (|| -> Result<Value> {
@@ -152,7 +187,7 @@ pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
         Ok(result) => json!({"call": call, "result": result}),
         Err(error) => json!({"call": call, "error": format!("{error:#}")}),
     };
-    if let Err(error) = link.call("host_reply", reply, Duration::from_secs(10)) {
+    if let Err(error) = link.persist("host_reply", reply, HELD) {
         eprintln!(
             "Sandbox {}: answering a plugin command: {error:#}",
             link.sandbox.name

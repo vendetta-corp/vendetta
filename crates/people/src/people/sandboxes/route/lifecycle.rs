@@ -270,11 +270,8 @@ pub(super) fn create(
             .collect();
         vendetta_agents::agents::joining::begin_in_sandbox(manager, &name, before)
     });
-    let mut receipt = link.call(
-        "create_agent",
-        forwarded.clone(),
-        timeout("create_agent", &forwarded),
-    )?;
+    let bound = timeout("create_agent", &forwarded);
+    let mut receipt = link.command("create_agent", forwarded, bound)?;
     wrap(&name, &mut receipt);
     if let (Some(joining), Some(key)) = (&joining, receipt["process_key"].as_str()) {
         joining.keyed(key);
@@ -414,7 +411,8 @@ pub(super) fn resume(
     let mut receipt = forward(links, target, "resume_agent", args.clone())?;
     let name = target.sandbox.clone();
     // The resumed process, once the sandbox lists it.
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let deadline =
+        std::time::Instant::now() + vendetta_protocol_rt::deadline::within(Duration::from_secs(20));
     let mut process = None;
     while process.is_none() && std::time::Instant::now() < deadline {
         if let Ok(listing) = link.call("list_agents", json!({}), Duration::from_secs(30)) {
@@ -516,12 +514,12 @@ pub(super) fn delete_history(
         serde_json::to_value(&fresh)? == serde_json::to_value(&host)?,
         "This conversation or its chats changed; review the deletion again"
     );
-    let result = link(links, name)?.call(
+    let result = link(links, name)?.command(
         "delete_history",
         serde_json::to_value(DeleteHistory {
             plan: args.plan["inner"].clone(),
         })?,
-        Duration::from_secs(60),
+        timeout("delete_history", &Value::Null),
     )?;
     let deleted: HistoryDeleted = serde_json::from_value(result)?;
     control.carry_out_deletion(&fresh)?;

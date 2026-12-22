@@ -22,7 +22,10 @@ use super::link::{Link, Links};
 use crate::people::remote::{Bounds, Wrapping};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use vendetta_protocol::rpc::people as wire;
 use vendetta_protocol::{SandboxState, process_identity, sandbox_identity, sandbox_key};
 
@@ -106,7 +109,9 @@ pub(super) fn unwrap_key<'a>(sandbox: &str, key: &'a str) -> Result<&'a str> {
     Ok(inner)
 }
 
-/// How long a forwarded method may take: waits and launches long, the rest short.
+/// How long a forwarded method may take, every ask of it together: waits and
+/// launches long, the rest short. The apps wait 180 s for the longest; its
+/// answer, or that there is none, comes before they stop listening.
 const BOUNDS: Bounds = Bounds {
     wait_max: 600,
     slow: &[
@@ -118,7 +123,7 @@ const BOUNDS: Bounds = Bounds {
         "restart_agent",
         "close_idle_agent",
     ],
-    long: Duration::from_secs(180),
+    long: Duration::from_secs(170),
     short: Duration::from_secs(60),
 };
 
@@ -126,8 +131,17 @@ pub(super) fn timeout(method: &str, args: &Value) -> Duration {
     BOUNDS.timeout(method, args)
 }
 
-/// Routes one call, or `None` for the host to answer alone.
+/// Routes one call, or `None` for the host to answer alone. A command's
+/// [`BOUNDS`] hold for all of it, a sandbox's start before it included.
 pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Option<Value>> {
+    if vendetta_protocol::RETRIED.contains(&name) {
+        let end = Instant::now() + timeout(name, args);
+        return vendetta_protocol_rt::deadline::by(end, || routed(control, name, args));
+    }
+    routed(control, name, args)
+}
+
+fn routed(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Option<Value>> {
     let Some(links) = super::link::links() else {
         return Ok(None);
     };
@@ -347,10 +361,10 @@ fn cancel_prompt(control: &mut dyn Handle, links: &Links, args: &Value) -> Resul
         return Ok(None);
     };
     control.require_owner_or_worker("cancel_prompt")?;
-    let mut result = link.call(
+    let mut result = link.command(
         "cancel_prompt",
         json!({"prompt": id}),
-        Duration::from_secs(60),
+        timeout("cancel_prompt", args),
     )?;
     result["prompt"] = json!(format!("{name}:{id}"));
     Ok(Some(result))

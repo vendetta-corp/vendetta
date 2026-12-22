@@ -1218,11 +1218,15 @@ pub struct HostCallList {
     pub calls: Vec<u64>,
 }
 
-/// In a sandbox: reads a call held for the host, once. Its host's link only.
+/// In a sandbox: reads a call held for the host. Its host's link only. The
+/// first take gets it; the same `request_id` again, after a cut link lost the
+/// answer, reads it again, and any other is refused.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostTake {
     pub call: u64,
+    /// 1 to 64 bytes, new for each call the link serves.
+    pub request_id: String,
 }
 
 request!(HostTake = "host_take" => HostCall);
@@ -1270,7 +1274,8 @@ pub struct HostCall {
     pub caller: Value,
 }
 
-/// In a sandbox: answers a call the host took. Its host's link only.
+/// In a sandbox: answers a call the host took. Its host's link only. An
+/// answer to a call that ended, or was answered already, changes nothing.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HostReply {

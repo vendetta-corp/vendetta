@@ -4,9 +4,13 @@
 //!   replaced;
 //! - a paused sandbox refuses calls about its agents up front with
 //!   `sandbox_unreachable`, and the caller's connection stays;
-//! - a reporter that ends is restarted, and only the new one runs.
+//! - a reporter that ends is restarted, and only the new one runs; one slow to
+//!   start holds up no call;
+//! - a command whose link is cut runs once, whether or not it had arrived;
+//! - one that no link brings back in time is uncertain, and never holds up
+//!   the project files' loop past its heartbeat.
 
-use super::sandbox::{Host, PREFIX};
+use super::sandbox::{At, Host, PREFIX};
 use super::wait;
 use serde_json::{Value, json};
 
@@ -112,9 +116,230 @@ fn a_frozen_paused_or_ended_reporter_never_stalls_the_host_and_its_link_comes_ba
 
     // A reporter that ends is restarted; only the new one runs.
     host.boxes.end_reporters(&container);
-    wait("the link back, with exactly one reporter", || {
-        state(&host)["state"] == "running"
-            && !host.agents(NAME).is_empty()
-            && host.boxes.reporter_count(&container) == (1, 0)
+    let back = || {
+        wait("the link back, with exactly one reporter", || {
+            state(&host)["state"] == "running"
+                && !host.agents(NAME).is_empty()
+                && host.boxes.reporter_count(&container) == (1, 0)
+        })
+    };
+    back();
+
+    // One slow to start holds up nothing that asks for the link meanwhile.
+    host.boxes.slow_reporters(&container, true);
+    host.boxes.end_reporters(&container);
+    wait("the link down", || state(&host)["state"] == "unreachable");
+    let started = std::time::Instant::now();
+    let message = json!({"id": agent["id"], "text": "x"});
+    let refused = host.worker.call("send_message", message).unwrap_err();
+    assert!(
+        format!("{refused:#}").starts_with("sandbox_unreachable"),
+        "{refused:#}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "a call waited for a reporter to start"
+    );
+    host.boxes.slow_reporters(&container, false);
+    back();
+}
+
+#[test]
+fn a_command_whose_link_is_cut_runs_once_and_answers_its_caller() {
+    let host = Host::start_with(
+        "host",
+        &[NAME],
+        "",
+        &[("VENDETTA_TEST_LINK_REFRESH_MS", "200")],
+    );
+    host.create(NAME);
+    let container = format!("{PREFIX}{NAME}");
+    let owner = host.worker.owner();
+    // `method`, its link cut at each of `cuts` in turn before it is answered.
+    let cut = |cuts: &[At], method: &'static str, params: Value| {
+        for at in cuts {
+            host.boxes.cut(&container, method, *at);
+        }
+        // A history handle is the connection's that listed it.
+        let answer = if method == "resume_agent" {
+            host.worker.call(method, params)
+        } else {
+            host.worker.as_agent(&owner, method, params)
+        };
+        let answer = answer.unwrap_or_else(|error| panic!("{method} cut at {cuts:?}: {error:#}"));
+        assert_eq!(host.boxes.cuts_left(&container), 0, "{method} at {cuts:?}");
+        answer
+    };
+    let listed = |key: &Value| {
+        host.agents(NAME)
+            .into_iter()
+            .find(|agent| agent["conversation_key"] == *key)
+    };
+
+    // Two launches, each cut once: two agents.
+    let mut idle = Vec::new();
+    for at in [At::Request, At::Answer] {
+        let made = cut(
+            &[at],
+            "create_agent",
+            json!({"project": NAME, "provider": "fixture", "cwd": host.repos[NAME]}),
+        );
+        assert_eq!(made["sandbox"]["name"], NAME, "{made}");
+        let count = idle.len() + 1;
+        wait("the launched agent idle", || {
+            idle = host.agents(NAME);
+            idle.retain(|agent| agent["state"] == "idle" && agent["session_id"] != "");
+            idle.len() == count
+        });
+        assert_eq!(host.agents(NAME).len(), count, "{:?}", host.agents(NAME));
+    }
+
+    // Prompts, each with none to three cuts, before or after it ran.
+    let prompted = &idle[0]["conversation_key"];
+    for round in 0..16_usize {
+        let cuts: Vec<At> = (0..round % 4)
+            .map(|cut| [At::Request, At::Answer][(round >> (2 + cut)) & 1])
+            .collect();
+        let sent = cut(
+            &cuts,
+            "send_message",
+            json!({"id": prompted, "text": format!("prompt {round}.")}),
+        );
+        assert_ne!(sent["rejected"], true, "{sent}");
+    }
+    let log = host.home(NAME).join(format!(
+        ".local/state/world/input-{}.log",
+        idle[0]["sandbox"]["pid"]
+    ));
+    let mut typed = String::new();
+    wait("the last prompt", || {
+        typed = std::fs::read_to_string(&log).unwrap_or_default();
+        typed.contains("prompt 15.")
     });
+    for round in 0..16 {
+        let prompt = format!("prompt {round}.");
+        assert_eq!(typed.matches(&prompt).count(), 1, "{prompt} in {typed}");
+    }
+
+    // A close, a resume and a delete that ran: what they were about has
+    // changed by the time they are asked about again.
+    let other = idle[1]["conversation_key"].clone();
+    let closed = cut(&[At::Answer], "close_agent", json!({"id": other}));
+    assert_eq!(closed["terminated"], true, "{closed}");
+    let mut exited = Value::Null;
+    wait("the closed conversation", || {
+        let history = host.worker.call("list_history", json!({})).unwrap();
+        exited = history["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|entry| entry["conversation_key"] == other && entry["exited"] == true)
+            .cloned()
+            .unwrap_or(Value::Null);
+        !exited.is_null()
+    });
+    cut(&[At::Answer], "resume_agent", json!({"id": exited["id"]}));
+    wait("the resumed agent idle", || {
+        listed(&other).is_some_and(|agent| agent["state"] == "idle")
+    });
+    assert_eq!(host.agents(NAME).len(), 2, "{:?}", host.agents(NAME));
+    let deleted = cut(&[At::Answer], "delete_agent", json!({"agent": other}));
+    assert_eq!(deleted["deleted"], true, "{deleted}");
+    wait("the deleted agent gone", || listed(&other).is_none());
+}
+
+const FILE: &str = r#"
+[agents.helper]
+name = "Helper"
+provider = "fixture"
+brief = "HELPER BRIEF"
+"#;
+
+#[test]
+fn a_declared_agents_uncertain_start_and_stop_are_the_owners_to_settle() {
+    let host = Host::start_with(
+        "host",
+        &[NAME],
+        "",
+        &[
+            ("VENDETTA_TEST_PROJECT_READ_MS", "100"),
+            ("VENDETTA_TEST_FAST_RESTARTS", "1"),
+            ("VENDETTA_TEST_AGENT_SCAN_MS", "100"),
+            ("VENDETTA_TEST_LINK_REFRESH_MS", "100"),
+            ("VENDETTA_TEST_SANDBOX_GONE_MS", "300"),
+            // A loop quiet for this long ends this process, as a worker's does.
+            ("VENDETTA_TEST_PROJECT_FILES_HUNG_MS", "8000"),
+        ],
+    );
+    host.create(NAME);
+    super::commit(&host.repos[NAME], "vendetta.toml", FILE);
+    let container = format!("{PREFIX}{NAME}");
+    let folder = host
+        .inside(NAME)
+        .run(|| vendetta_instance::var("VENDETTA_PROJECT_DIR").unwrap());
+    let owner = host.worker.owner();
+    let as_owner = |method: &str, params: Value| host.worker.as_agent(&owner, method, params);
+    let file = || {
+        let files = host.worker.call("project_files", json!({})).unwrap();
+        files["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|file| file["folder"] == folder.as_str())
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let helper = || file()["agents"][0].clone();
+    wait("the sandbox's project file", || !file()["hash"].is_null());
+
+    // Its launch is lost with a host that does not come back: the loop that
+    // asked goes on before it counts as hung, and leaves the start to the owner.
+    host.boxes.cut(&container, "create_agent", At::Good);
+    let trust = json!({"folder": folder, "trusted": true, "hash": file()["hash"]});
+    as_owner("trust_project", trust).unwrap();
+    wait("the start uncertain", || {
+        helper()["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.starts_with("start_uncertain"))
+    });
+    assert_eq!(host.boxes.cuts_left(&container), 0);
+    host.boxes.relink(&container);
+    wait("the link back", || state(&host)["state"] == "running");
+    assert!(host.agents(NAME).is_empty(), "{:?}", host.agents(NAME));
+    let started = json!({"folder": folder, "id": "helper"});
+    as_owner("start_declared", started).unwrap();
+    let mut running = Value::Null;
+    wait("the helper running", || {
+        running = host.agents(NAME).pop().unwrap_or(Value::Null);
+        helper()["state"] == "running" && running["session_id"].is_string()
+    });
+
+    // The owner's stop is lost with its sandbox: whether or not it ran, the
+    // agent is not started again against it.
+    host.boxes.cut(&container, "close_agent", At::Good);
+    std::thread::scope(|scope| {
+        let closing =
+            scope.spawn(|| as_owner("close_agent", json!({"id": running["conversation_key"]})));
+        wait("the cut", || host.boxes.cuts_left(&container) == 0);
+        host.sandbox(vendetta_people::people::sandboxes::cli::Command::Stop {
+            name: NAME.into(),
+            person: None,
+        })
+        .unwrap();
+        assert!(closing.join().unwrap().is_err(), "its outcome is unknown");
+    });
+    host.boxes.relink(&container);
+    host.sandbox(vendetta_people::people::sandboxes::cli::Command::Start {
+        name: NAME.into(),
+        person: None,
+    })
+    .unwrap();
+    host.wait_state(NAME, "running");
+    // Restarts are fast here: one not paused would have started by now.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        assert_eq!(helper()["state"], "paused", "{}", helper());
+        assert!(host.agents(NAME).is_empty(), "{:?}", host.agents(NAME));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }

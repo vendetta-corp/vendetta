@@ -268,13 +268,20 @@ pub(super) fn try_handle(
             }
             if method == "host_take" {
                 let args: vendetta_protocol::rpc::ui::HostTake = serde_json::from_value(params)?;
-                let taken = vendetta_people::people::sandboxes::host_calls::take(args.call)?;
+                ensure!(
+                    vendetta_protocol_rt::valid_request_id(&args.request_id),
+                    "request_id is 1 to 64 bytes with no control characters"
+                );
+                let taken = vendetta_people::people::sandboxes::host_calls::take(
+                    args.call,
+                    &args.request_id,
+                )?;
                 let taken: vendetta_protocol::rpc::ui::HostCall = serde_json::from_value(taken)?;
                 return Ok(serde_json::to_value(taken)?);
             }
             let args: vendetta_protocol::rpc::ui::HostReply = serde_json::from_value(params)?;
             let result = replied(args.result, args.error);
-            vendetta_people::people::sandboxes::host_calls::reply(args.call, result)?;
+            vendetta_people::people::sandboxes::host_calls::reply(args.call, result);
             Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
         })(),
         // In a sandbox, its host's link asks after a caller its copy of the
