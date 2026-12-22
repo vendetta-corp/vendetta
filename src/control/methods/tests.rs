@@ -2130,7 +2130,11 @@ impl Asking {
         let took = super::conversation::submit_seen(self, text, None, holds, shows, false);
         let said = match took {
             Ok(Ok(())) => "sent".to_owned(),
-            Ok(Err(error)) => error.to_string(),
+            Ok(Err(error)) => {
+                let typed = vendetta_protocol::uncertain(&error);
+                assert!(typed, "typed, so no refusal: {error:#}");
+                error.to_string()
+            }
             Err(reason) => format!("{reason:?}"),
         };
         (said, self.0.lock().unwrap().did.clone())

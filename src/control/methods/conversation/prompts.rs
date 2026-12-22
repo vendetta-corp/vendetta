@@ -335,6 +335,7 @@ pub(in crate::control::methods) fn submit_seen(
 ) -> std::result::Result<Result<()>, InputBlockReason> {
     use vendetta_agents::{agents::screen_input::TypingLock, terminals::terminal::KeyPress};
     use vendetta_harness::native::Typed;
+    use vendetta_protocol::Uncertain;
     let mut text = text.trim().to_owned();
     // A space ends what a list under the prompt completes, which Enter would
     // pick from, and keeps a last backslash from continuing the line.
@@ -372,14 +373,15 @@ pub(in crate::control::methods) fn submit_seen(
     if let Err(error) = target.paste(&text) {
         return Ok(Err(error));
     }
+    // It stands in the terminal: nothing past here is a refusal.
+    let unknown = |error| Ok(Err(vendetta_protocol::unknown(error)));
     let seen = within(entered, there) && shows() && there();
     if !seen || std::time::Instant::now() >= by {
-        return Ok(Err(anyhow::anyhow!(
-            "Not sent: something opened in the terminal as this was typed, or it was too slow to tell or could not be read; it may stand unsent in the terminal's prompt"
-        )));
+        return unknown(Uncertain(
+            "Not sent: something opened in the terminal as this was typed, or it was too slow to tell or could not be read; it may stand unsent in the terminal's prompt".into()).into());
     }
     if let Err(error) = target.key(KeyPress::plain("enter")) {
-        return Ok(Err(error));
+        return unknown(error);
     }
     drop(typing);
     // A terminal still switching draws nothing of it until it has.
@@ -390,16 +392,14 @@ pub(in crate::control::methods) fn submit_seen(
         }
     };
     if !within(vendetta_protocol::deadline("TAKEN", DRAWN), taken) {
-        return Ok(Err(anyhow::anyhow!(
-            "The terminal did not take what was typed, or could not be read since, so whether it runs is not known; look at the terminal"
-        )));
+        return unknown(Uncertain(
+            "The terminal did not take what was typed, or could not be read since, so whether it runs is not known; look at the terminal".into()).into());
     }
     if !switches {
         std::thread::sleep(discovery::switching());
         if !within(NAMED, shows) {
-            return Ok(Err(anyhow::anyhow!(
-                "The terminal may have switched to another conversation as this was typed, so which one took it is not known; look at the terminal"
-            )));
+            return unknown(Uncertain(
+                "The terminal may have switched to another conversation as this was typed, so which one took it is not known; look at the terminal".into()).into());
         }
     }
     Ok(Ok(()))
