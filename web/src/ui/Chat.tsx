@@ -93,7 +93,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   // Its sandbox down or its share out of reach keeps an answer or a message from it as its host does.
   const unheard = useApp((s) => outOfReach(info, s.endpoints));
   const standing = useShown(info).state;
-  const down = info?.sandbox && sandboxDown(info.sandbox) ? sandboxDownNote(info.sandbox.name) : "";
+  const down = info?.sandbox && sandboxDown(info.sandbox) ? sandboxDownNote(info.sandbox.name, info.sandbox.reason) : "";
   const awayNote = useApp((s) => (away ? (s.endpoints?.unreachableNote(away.name) ?? "") : down));
   const historyProvider = useApp((s) => (topic && !info?.provider ? s.history?.find((e) => e.topic === topic)?.provider : undefined));
   const provider = info?.provider ?? historyProvider;

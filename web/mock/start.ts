@@ -4,7 +4,7 @@
 import fixture from "../../fixtures/kit/fast_create.json";
 import { type J } from "./base";
 import { emit, later } from "./engine";
-import { add, stoppedMs, topics } from "./world";
+import { add, sandboxes, stoppedMs, topics } from "./world";
 
 interface Scenario {
   name: string;
@@ -103,11 +103,18 @@ function next(topic: string, delay: number) {
 /** One frame, on this chat; true when the script holds here. */
 function play(topic: string, s: Start, frame: J): boolean {
   if (frame.type === "topic") {
-    const { start, state, title } = frame.topic;
+    const { state, title } = frame.topic;
+    // The fixture's sandbox is on garage; this one's where it was picked.
+    const start = frame.topic.start && { ...frame.topic.start, ...(frame.topic.start.reason ? { reason: frame.topic.start.reason.replace("garage", sandboxes[topic]?.host ?? "garage") } : {}) };
     const { start: _, ...base } = topics[topic];
     // Failed, its agent exited: auto-delete would count from now, as for any stopped chat.
     if (state === "exited") stoppedMs[topic] ??= Date.now();
     else delete stoppedMs[topic];
+    // Its sandbox is up once its agent starts, and is no place of the chat's when it was not made.
+    if (sandboxes[topic]?.state === "starting" && start?.phase !== "sandbox") {
+      if (start?.phase === "failed") delete sandboxes[topic];
+      else sandboxes[topic] = { ...sandboxes[topic], state: "running", reason: undefined };
+    }
     const named = title !== "Claude" && title !== "Manager" && s.title ? { title: s.title } : {};
     topics[topic] = { ...base, ...named, state, ...(start ? { start: { ...start, ...(s.manager ? { manager: true } : {}), since_ms: Date.now() - script.age } } : {}) };
     emit({ type: "topic", topic: topics[topic] });

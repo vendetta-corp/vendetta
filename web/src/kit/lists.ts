@@ -148,8 +148,10 @@ export interface PlaceFacts {
   /** The host can't be reached. */
   away?: boolean;
   sandbox?: string;
-  /** Why the sandbox is down: "stopped". */
+  /** Its state in a word while it is not running: "stopped", "starting". */
   sandboxDown?: string;
+  /** The computer or cluster the sandbox is on, where that is not the host. */
+  sandboxHost?: string;
   project?: string;
   branch?: string;
   manager?: string;
@@ -157,7 +159,12 @@ export interface PlaceFacts {
 
 export interface PlacePart {
   kind: "host" | "sandbox" | "project" | "branch" | "manager";
+  /** All of it: "garden stopped on lab". */
   text: string;
+  /** Its name alone, the state it is in, and what a sandbox is on. */
+  name: string;
+  word?: string;
+  on?: string;
   /** It says something is wrong: an unreachable host, a stopped sandbox. */
   down?: boolean;
 }

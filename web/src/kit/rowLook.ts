@@ -7,6 +7,8 @@ export interface RowFacts {
   state?: AgentState;
   away?: boolean;
   sandbox_down?: boolean;
+  /** Its sandbox is on its way up. */
+  sandbox_starting?: boolean;
   unlinked?: boolean;
   muted?: boolean;
   kept?: boolean;
@@ -49,13 +51,15 @@ export function rowLook(facts: RowFacts): RowLook {
 }
 
 /** What keeps an agent from hearing anything: its host (`away`), its sandbox or its share out of reach. */
-export function reach(topic: Topic | undefined, away: boolean): Pick<RowFacts, "away" | "sandbox_down" | "unlinked"> {
-  return { away, sandbox_down: sandboxDown(topic?.sandbox), unlinked: !!topic?.shared && topic.shared.state !== "linked" };
+export function reach(topic: Topic | undefined, away: boolean): Pick<RowFacts, "away" | "sandbox_down" | "sandbox_starting" | "unlinked"> {
+  const starting = topic?.sandbox?.state === "starting";
+  return { away, sandbox_down: !starting && sandboxDown(topic?.sandbox), sandbox_starting: starting, unlinked: !!topic?.shared && topic.shared.state !== "linked" };
 }
 
-/** Whether a chat shows Unknown because its agent is out of reach: nothing in it is answered or replied to. */
+/** Whether a chat's agent is out of reach: nothing in it is answered or replied to. A new agent whose sandbox is still on its way
+    is not: what is written waits for its start. */
 export function outOfReach(topic: Topic | undefined, endpoints: Parameters<typeof unreachableWorker>[1]): boolean {
-  return rowLook({ state: topic?.state === "exited" ? "exited" : "idle", ...reach(topic, !!unreachableWorker(topic, endpoints)), header: true }).state === "unknown";
+  return rowLook({ state: topic?.state === "exited" ? "exited" : "idle", ...reach(topic, !!unreachableWorker(topic, endpoints)), header: true }).state === "unknown" || (topic?.state !== "exited" && topic?.sandbox?.state === "starting" && !topic.start);
 }
 
 /** The kit's words for marks drawn apart from a chat's row, as a history entry's or a chat header's. */

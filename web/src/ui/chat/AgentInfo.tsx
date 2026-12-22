@@ -16,7 +16,7 @@ import { contextLine, percentOf, providerName, recordedAgo, tokens } from "../..
 import { ago, staleFor } from "../../kit/words";
 import { osName } from "../../kit/workers";
 import { store, useApp } from "../../model/store";
-import { Button, ChatPicture, type Confirmation, Dialog, Menu, type MenuItem, ProviderIcon, SANDBOX_DOWN, Spinner, StateGlyph, TopicGlyph, WorkerGlyph, cx, separator, useMenu, useShown } from "../common";
+import { Button, ChatPicture, type Confirmation, Dialog, Menu, type MenuItem, ProviderIcon, Spinner, StateGlyph, TopicGlyph, WorkerGlyph, cx, sandboxWord, separator, useMenu, useShown } from "../common";
 import { ModelPicks } from "../ModelPicks";
 import { NewChat } from "../NewChat";
 import { StartStatus } from "../Start";
@@ -142,8 +142,10 @@ function Place({ topic, info, away, onChanges }: { topic: string; info: Topic; a
         )}
         {sandbox && (
           <Row label="Sandbox">
-            <span>{sandbox.name}</span>
-            {sandboxDown(sandbox) ? <span className="about__down">{SANDBOX_DOWN[sandbox.state as keyof typeof SANDBOX_DOWN]}</span> : <span className="about__aside">running</span>}
+            <span className="about__sandbox">
+              {sandbox.host ? `${sandbox.name} on ${sandbox.host}` : sandbox.name} <span className={sandboxDown(sandbox) && sandbox.state !== "starting" ? "about__down" : "about__aside"}>{sandboxWord(sandbox) ?? "running"}</span>
+              {sandbox.reason && <span className="about__why">{sandbox.reason}</span>}
+            </span>
           </Row>
         )}
         {group && (

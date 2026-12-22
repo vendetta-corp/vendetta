@@ -45,12 +45,64 @@
 .place__dot {
   color: var(--ink-3);
 }
+/* A computer and a sandbox on another one: the names give way alike, the sandbox's at its end, the computers'
+   each in its middle; none goes, and where there is least room the sandbox's gives most. */
+.place__pair {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: pre;
+}
+.place__pair > .place__dot,
+.place__pair > .place__box,
+.place__word {
+  flex: none;
+}
+/* What the row's mark says too, and in a chat's title the strip over its message box: the room goes to the names. */
+.chat__head .place__state,
+.shell:not(.is-narrow) .sidebar .place__pair.is-long .place__state {
+  display: none;
+}
+.place__name {
+  flex: none;
+}
+.place__name.is-cut {
+  flex: 0 1 auto;
+  min-width: 3.4ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A name cut in its middle: its last letters stay, what comes before gives way. A short one is never cut. */
+.ends {
+  flex: none;
+  display: inline-flex;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: pre;
+}
+.ends.is-cut {
+  flex: 0 1 auto;
+  min-width: 6.4ch;
+}
+.ends__head {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ends__tail {
+  flex: none;
+}
 .place__box {
   display: inline-block;
   margin-right: 3px;
   vertical-align: -1.5px;
 }
-.place__part.is-down {
+.place__part.is-down,
+.place__pair .is-down {
   color: var(--tone-alarm-ink);
 }
 
@@ -72,10 +124,14 @@
 }
 
 /* A project's sandbox: a box, and why it takes no input. */
+/* Short of room its host goes first, then its state: each wraps out of sight whole, the box stays. */
 .sandbox-mark {
   flex: none;
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  height: 1lh;
+  overflow: hidden;
   gap: 4px;
   color: var(--ink-2);
   font-size: var(--text-xs);
@@ -85,9 +141,17 @@
 }
 .sandbox-mark svg {
   flex: none;
+  height: 1lh;
 }
 .sandbox-mark.is-down {
   color: var(--tone-alarm-ink);
+}
+.sandbox-mark__on {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ink-2);
+  white-space: pre;
 }
 .worker-glyph__emoji {
   line-height: 1;

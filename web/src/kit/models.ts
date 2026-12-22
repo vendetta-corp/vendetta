@@ -1,7 +1,7 @@
 // Local views of the app protocol's generated wire types (wire.ts).
 import type * as Wire from "./wire";
 import { type Timer } from "./timers";
-import { agentNeedsAttention, agentStateLabel, agentWaitsOnOwner, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, latestLine as kitLatestLine, messageFromWire, originTitle as kitOriginTitle, placeFull, placeShort, subagentTool as kitSubagentTool, toolCallLine, toolKind, topicTool } from "./rust";
+import { agentNeedsAttention, agentStateLabel, agentWaitsOnOwner, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, latestLine as kitLatestLine, messageFromWire, originTitle as kitOriginTitle, placeFull, subagentTool as kitSubagentTool, toolCallLine, toolKind, topicTool } from "./rust";
 import { type Ref } from "./references";
 import { type PeerState, type ShareTo, type SharedFrom } from "./sharing";
 
@@ -165,7 +165,7 @@ export const startable = (declared?: Declared): boolean => !!declared && (declar
 
 export type AgentSandbox = Wire.AgentSandbox;
 export type SandboxState = Wire.SandboxState;
-const SANDBOX_STATES: SandboxState[] = ["running", "stopped", "unreachable", "unavailable", "updating"];
+const SANDBOX_STATES: SandboxState[] = ["running", "stopped", "unreachable", "unavailable", "updating", "starting"];
 
 /**
  * An agent's project sandbox. A state this client does not know reads
@@ -178,10 +178,12 @@ export function parseSandbox(value: unknown): AgentSandbox | undefined {
   const name = str(fields.name);
   if (!name || name.length > 63 || !/^[a-z0-9][a-z0-9_.-]*$/.test(name)) return undefined;
   const state = SANDBOX_STATES.includes(fields.state as SandboxState) ? (fields.state as SandboxState) : "unreachable";
-  return { name, state };
+  const host = str(fields.host);
+  const reason = str(fields.reason);
+  return { name, state, ...(host ? { host } : {}), ...(reason ? { reason } : {}) };
 }
 
-/** A sandbox agent that takes no input now: its sandbox is stopped, out of reach, being updated, or its runtime is unusable. */
+/** A sandbox agent that takes no input now: its sandbox is stopped, out of reach, starting, being updated, or its runtime is unusable. */
 export const sandboxDown = (sandbox?: AgentSandbox): boolean => !!sandbox && sandbox.state !== "running";
 
 const REFUSALS: Wire.Refusal[] = [
@@ -191,6 +193,7 @@ const REFUSALS: Wire.Refusal[] = [
   "sandbox_unsupported",
   "sandbox_busy",
   "sandbox_updating",
+  "sandbox_starting",
   "share_none",
   "sharer_only",
   "share_revoked",
@@ -554,10 +557,9 @@ export function onWorkers(topics: Record<string, Topic>): boolean {
   return false;
 }
 
-/** Where a chat's agent runs, as iOS's `AgentPlace` (#381): `short` before a row's folder
- *  (`arch`, `arch/home`), `full` in its header and what search matches (`arch · sandbox home`). */
+/** Where a chat's agent runs, as iOS's `AgentPlace` (#381): `full` in its details and what search
+ *  matches (`arch · sandbox home on lab`). */
 export interface AgentPlace {
-  short: string;
   full: string;
   sandbox: boolean;
   /** Its worker's id, whose icon stands in its name's place while the workers list has it. */
@@ -568,17 +570,16 @@ export interface AgentPlace {
 
 /** The place of an agent on worker `worker` in sandbox `sandbox`: none when neither is named,
  *  as a host's own agent off a coordinator. */
-export function agentPlace(worker: string | undefined, sandbox: string | undefined): AgentPlace | undefined {
-  const short = placeShort(worker, sandbox);
-  const full = placeFull(worker, sandbox);
-  return short && full ? { short, full, sandbox: !!sandbox } : undefined;
+export function agentPlace(worker: string | undefined, sandbox: string | undefined, host?: string): AgentPlace | undefined {
+  const full = placeFull(worker, sandbox, host);
+  return full ? { full, sandbox: !!sandbox } : undefined;
 }
 
 /** A chat's place, its worker as `worker` names it when given (the one the coordinator
  *  named, while the app is direct to another). */
 export function topicPlace(topic: Pick<Topic, "worker" | "sandbox">, worker?: Wire.TopicWorker): AgentPlace | undefined {
   const on = topic.worker ?? worker;
-  const place = agentPlace(on?.name, topic.sandbox?.name);
+  const place = agentPlace(on?.name, topic.sandbox?.name, topic.sandbox?.host);
   return place && { ...place, worker: on?.id, sandboxName: place.sandbox ? topic.sandbox?.name : undefined };
 }
 

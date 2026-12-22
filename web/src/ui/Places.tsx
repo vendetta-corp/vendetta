@@ -6,7 +6,7 @@ import { store } from "../model/store";
 import { HOST, placeDetail, placeGroups, placesOf, startsThere, statusThere } from "../kit/places";
 import type { ProjectSession } from "../kit/support";
 import type * as Wire from "../kit/wire";
-import { Button, Dialog, cx, useDark, useProjectColor } from "./common";
+import { Button, Dialog, EndsName, cx, useDark, useProjectColor } from "./common";
 import { usePlaceName } from "./picks";
 import { NEW_AGENT_WORDS } from "../kit/newAgent";
 
@@ -17,12 +17,18 @@ import { NEW_AGENT_WORDS } from "../kit/newAgent";
 export function PlaceRow({ place, project, isDefault, chosen, onPick, chats = false }: { place: Wire.ProjectPlace; project: string; isDefault: boolean; chosen: boolean; onPick: () => void; chats?: boolean }) {
   const nameOf = usePlaceName();
   const starts = startsThere(place, chats);
+  const name = nameOf(place, project);
+  // Hosts named alike differ at their ends.
+  const on = place.kind === "sandbox" ? / on (\S+)$/.exec(name)?.[1] : undefined;
   const detail = placeDetail(place);
   return (
     <button type="button" role="option" aria-selected={chosen} className={cx("item place-row", chosen && "is-chosen")} disabled={!starts && !chosen} onClick={onPick}>
       <span className="item__body">
         <span className="item__line">
-          <span className="item__title">{nameOf(place, project)}</span>
+          <span className={cx("item__title", on && "place-row__on")}>
+            {on ? name.slice(0, -on.length) : name}
+            {on && <EndsName name={on} />}
+          </span>
           {isDefault && <span className="place-row__default">Default</span>}
         </span>
         <span className="item__sub is-prose">
@@ -139,7 +145,8 @@ export function ProjectSettings({ project, onClose }: { project: ProjectSession;
       {placesOf(project).length > 0 && (
         <fieldset className="field">
           <legend className="field__label">Default place</legend>
-          <PlaceRows project={project} chosen={place} label="Default place" onPick={setPlace} />
+          {/* A sandbox made on a host becomes a project of its own: never where this one starts. */}
+          <PlaceRows project={{ ...project, places: project.places?.filter((p) => !p.host || p.checkout) }} chosen={place} label="Default place" onPick={setPlace} />
           <p className="field__help">New agents start here unless you pick another place.</p>
         </fieldset>
       )}

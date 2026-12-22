@@ -12,7 +12,7 @@ import { colorList, setColor } from "./colors";
 import { drainQueue, turns } from "./chat";
 import { forgetPin, renamePinned } from "./pins";
 import { keptUpload, uploadRefusal } from "./uploads";
-import { endStart, firstMessage, playStart, retryStart } from "./start";
+import { endStart, firstMessage, playStart, retryStart, script } from "./start";
 
 /** Why the worker would refuse a provider's model and effort, as it checks a launch's; nothing when it takes them. */
 function choiceRefusal(provider: string | undefined, choice: J): string | undefined {
@@ -858,7 +858,13 @@ export function handleAgents(ws: any, frame: J) {
       if (startLogin) loginsOf[topicId] = { provider: startLogin.provider, source: startLogin.source };
       // As the server: the chat is made and Create replies with it at once; the agent starts after, its start on the chat.
       const title = managing ? `New ${args.provider ? `${args.provider} ` : ""}manager` : `New ${args.provider ?? "agent"}`;
-      topics[topicId] = { id: topicId, title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now(), ...(managing ? { manager: true } : {}), ...(lead ? { managers: [lead.id], muted: true } : {}) };
+      topics[topicId] = { id: topicId, title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now(), ...(topics.master?.worker ? { worker: { ...topics.master.worker } } : {}), ...(managing ? { manager: true } : {}), ...(lead ? { managers: [lead.id], muted: true } : {}) };
+      // One made on a host waits for its sandbox first.
+      const [box, boxHost] = String(args.place ?? "").split("@");
+      if (boxHost) {
+        sandboxes[topicId] = { name: box.split("/").pop()!, state: "starting", host: boxHost, reason: `${boxHost} is pulling its image, 2.1 of 3.4 GB` };
+        script.scenario ??= "sandbox";
+      }
       if (lead && !lead.manager) join(lead, []);
       if (sharedGroup) sharing.adopt(topicId, sharedGroup.id);
       if (managing && args.team) teamChoices[topicId] = structuredClone(args.team);

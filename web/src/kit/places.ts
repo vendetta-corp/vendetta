@@ -19,6 +19,8 @@ export interface PlaceView {
   host: string | null;
   /** The sandbox beside it: "shop", "new sandbox". */
   sandbox_name: string | null;
+  /** The host the sandbox is on, or would be made on, where that is not its computer. */
+  sandbox_host: string | null;
   detail: string;
   note: string;
   status: string;

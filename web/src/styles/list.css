@@ -522,6 +522,9 @@ span.row__delete {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.project__open > .project__sandbox {
+  min-width: 12px;
+}
 .state-counts {
   flex: none;
   display: inline-flex;

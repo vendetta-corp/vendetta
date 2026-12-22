@@ -9,7 +9,7 @@ import { HOST, placeName, picksPlace } from "../kit/places";
 import { workerIcon } from "../kit/workers";
 import type * as Wire from "../kit/wire";
 import { useApp } from "../model/store";
-import { ChatPicture, Menu, type MenuItem, MutedMark, PlaceLine, ProviderIcon, TopicGlyph, WorkerGlyph, colorStyle, colored, cx, providerName, useMenu, usePlace, useProjectColor } from "./common";
+import { ChatPicture, EndsName, Menu, type MenuItem, MutedMark, PlaceLine, ProviderIcon, TopicGlyph, WorkerGlyph, colorStyle, colored, cx, providerName, useMenu, usePlace, useProjectColor } from "./common";
 import { useOwnName } from "./newAgentForm";
 import { highlight } from "./TopicRow";
 
@@ -96,11 +96,17 @@ export function HostPick({ project, form, field, onOpen }: { project: LaunchProj
   ) : (
     <>
       <WorkerGlyph icon={icon} size={14} />
-      <span className="pick__value pick__host">{host.host}</span>
+      {host.sandbox_host ? <EndsName name={host.host} /> : <span className="pick__value pick__host">{host.host}</span>}
       {host.sandbox && (
         <>
           <Container size={13} aria-hidden />
-          <span className="pick__value">{host.sandbox}</span>
+          {host.sandbox_host ? (
+            <span className="pick__pair">
+              <span className={cx("place__name", !place?.new_sandbox && host.sandbox.length > 8 && "is-cut")}>{host.sandbox}</span> on <EndsName name={host.sandbox_host} />
+            </span>
+          ) : (
+            <span className="pick__value">{host.sandbox}</span>
+          )}
         </>
       )}
     </>

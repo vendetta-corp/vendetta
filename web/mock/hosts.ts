@@ -18,6 +18,8 @@ interface Chat {
   /** Its sandbox runs on another computer. */
   host?: string;
   sandbox?: string | null;
+  /** Why it is not running, as the worker says it. */
+  why?: string;
   branch?: string;
   asked: string;
   told: string;
@@ -35,8 +37,8 @@ export function hostsWorld(long: boolean) {
     { id: "h-week", title: "Plan the week's groceries", state: "running", project: groceries, host: lab, branch: long ? "meal-plan-for-the-long-weekend" : "meal-plan", asked: "Plan five dinners from what is in the pantry.", told: "Reading the pantry list first.", minutes: 3 },
     { id: "h-prices", title: "Compare the shops' prices", project: groceries, host: garage, asked: "Which shop is cheapest for the list?", told: "The market on the corner, by 4.20.", minutes: 12 },
     { id: "h-stock", title: "Count the pantry", project: groceries, attic: true, host: lab, asked: "What is running low?", told: "Rice, olive oil and coffee.", minutes: 25 },
-    { id: "h-garden", title: "Water the seedlings", project: garden, host: lab, sandbox: "stopped", asked: "Water the seedlings every other day.", told: "The timer runs every other day at 07:00.", minutes: 48 },
-    { id: "h-recipes", title: "Scan the recipe cards", project: recipes, host: garage, sandbox: "unreachable", asked: "Read the cards I photographed.", told: "Twelve cards read, three are blurred.", minutes: 61 },
+    { id: "h-garden", title: "Water the seedlings", project: garden, host: lab, sandbox: "stopped", why: `${lab} ran out of memory and stopped it`, asked: "Water the seedlings every other day.", told: "The timer runs every other day at 07:00.", minutes: 48 },
+    { id: "h-recipes", title: "Scan the recipe cards", project: recipes, host: garage, sandbox: "starting", why: `${garage} is pulling its image, 2.1 of 3.4 GB`, asked: "Read the cards I photographed.", told: "Twelve cards read, three are blurred.", minutes: 61 },
     { id: "h-receipts", title: "Sort the receipts", project: receipts, asked: "Sort last month's receipts.", told: "Sorted into food, tools and travel.", minutes: 75 },
     { id: "h-notes", title: "Tidy the workshop notes", project: notes, attic: true, sandbox: null, asked: "Tidy the notes.", told: "Grouped by tool, oldest last.", minutes: 90 },
   ];
@@ -55,14 +57,15 @@ export function hostsWorld(long: boolean) {
     providers[chat.id] = "claude";
     topics[chat.id] = { id: chat.id, title: chat.title, state: chat.state ?? "idle", group: `g-${chat.project}`, master: false, provider: "claude", read: "0", created_ms: now - 200 * minute, worker: { ...(chat.attic ? VM : WORKER) } };
     const sandbox = chat.sandbox === undefined ? "running" : chat.sandbox;
-    if (sandbox) sandboxes[chat.id] = { name: chat.project, state: sandbox };
+    if (sandbox) sandboxes[chat.id] = { name: chat.project, state: sandbox, ...(chat.host ? { host: chat.host } : {}), ...(chat.why ? { reason: chat.why } : {}) };
     add({ topic: chat.id, from: "owner", ts: now - (chat.minutes + 1) * minute, text: chat.asked, format: "plain", outcome: "accepted" });
     add({ topic: chat.id, from: "agent", ts: now - chat.minutes * minute, text: chat.told, format: "markdown" });
   }
   // A sandbox project's group says how its sandbox is, as the server's does.
-  for (const chat of [...chats].reverse()) {
-    const group = groups.find((g) => g.name === chat.project) as J;
-    if (sandboxes[chat.id]) group.sandbox = { ...sandboxes[chat.id] };
+  // One whose chats run in several says none.
+  for (const group of groups) {
+    const all = chats.filter((chat) => chat.project === group.name).map((chat) => sandboxes[chat.id]);
+    if (all[0] && all.length === 1) group.sandbox = { ...all[0] };
   }
   drawPictures(topics, blobs, chats.map((chat) => chat.id));
 
@@ -80,8 +83,8 @@ export function hostsWorld(long: boolean) {
   setHostRecords(
     [
       record("chats", "Chats", "host", [{ place: "host", checkout: "/home/me/.local/share/vendetta/chats" }], true),
-      record(`git:https://forge.example/me/${groceries}`, groceries, "host", [{ place: "host", checkout: folder(groceries) }, { place: attic, kind: "host", clonable: true }, { place: groceries, kind: "sandbox", clonable: true }]),
-      record(`local:${garden}:/work`, garden, garden, [{ place: garden, kind: "sandbox", checkout: folder(garden) }]),
+      record(`git:https://forge.example/me/${groceries}`, groceries, "host", [{ place: "host", checkout: folder(groceries) }, { place: attic, kind: "host", clonable: true }, { place: groceries, kind: "sandbox", clonable: true, beside_hosts: true }, ...[lab, garage].map((host) => ({ place: `${groceries}@${host}`, kind: "sandbox", host, clonable: true }))]),
+      record(`local:${garden}:/work`, garden, garden, [{ place: garden, kind: "sandbox", host: lab, checkout: folder(garden) }]),
       record(`local:${folder(notes)}`, notes, "host", [{ place: "host", checkout: folder(notes) }]),
     ],
     Object.fromEntries(chats.map((chat) => [chat.id, { place: chat.sandbox === null ? "host" : chat.project, path: folder(chat.project), name: chat.project, branch: chat.branch ?? "main", cwd: `~/projects/${chat.project}` }])),

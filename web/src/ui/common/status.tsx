@@ -7,7 +7,7 @@ import { memberNames, memberSpoken, memberTags } from "../../kit/teams";
 import { useApp } from "../../model/store";
 import { cx } from "./controls";
 import { useBlobUrl } from "./media";
-import { SANDBOX_DOWN } from "./place";
+import { EndsName, sandboxWord } from "./place";
 import { colorStyle, colored, useManagerColor } from "./theme";
 
 /** A picture filling its square, fetched once and cached; nothing while it loads or when it cannot be shown. */
@@ -88,6 +88,7 @@ const SANDBOX_TITLE: Record<SandboxState, string> = {
   unreachable: "its sandbox is out of reach: the state shown is the last one reported, and it takes no input until the sandbox is back",
   unavailable: "the container runtime cannot be used",
   updating: "its sandbox is being updated to Vendetta's new version: it takes input again once it runs",
+  starting: "its sandbox is starting: it takes input once it runs",
 };
 
 const WORKER_GLYPHS: Record<string, typeof Server> = { linux: Terminal, apple: Apple, desktop: Monitor, laptop: Laptop, server: Server, "raspberry-pi": Cpu, cloud: Cloud };
@@ -98,13 +99,19 @@ export function WorkerGlyph({ icon, size = 12 }: { icon: string; size?: number }
   return Glyph ? <Glyph size={size} aria-hidden /> : <span className="worker-glyph__emoji" style={{ fontSize: size }} aria-hidden>{icon}</span>;
 }
 
-/** A project's sandbox: a box, and its state in a word when it is not running. */
+/** A project's sandbox: a box, its state in a word when it is not running, and the host it is on, where that is not its computer. */
 export function SandboxMark({ sandbox, className }: { sandbox: AgentSandbox; className?: string }) {
-  const down = sandbox.state === "running" ? undefined : SANDBOX_DOWN[sandbox.state];
+  const word = sandboxWord(sandbox);
+  const on = sandbox.host ? ` on ${sandbox.host}` : "";
   return (
-    <span className={cx("sandbox-mark", down && "is-down", className)} title={`Sandbox ${sandbox.name}: ${SANDBOX_TITLE[sandbox.state]}`} aria-label={`Sandbox ${sandbox.name}${down ? `, ${down}` : ""}`} role="img">
+    <span className={cx("sandbox-mark", word && sandbox.state !== "starting" && "is-down", className)} title={`Sandbox ${sandbox.name}${on}: ${sandbox.reason ?? SANDBOX_TITLE[sandbox.state]}`} aria-label={`Sandbox ${sandbox.name}${on}${word ? `, ${word}` : ""}`} role="img">
       <Container size={12} aria-hidden />
-      {down}
+      {word}
+      {sandbox.host && (
+        <span className="sandbox-mark__on">
+          on <EndsName name={sandbox.host} />
+        </span>
+      )}
     </span>
   );
 }

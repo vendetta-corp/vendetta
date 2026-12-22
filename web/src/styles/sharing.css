@@ -36,6 +36,9 @@
   color: var(--ink-2);
   font-size: var(--text-sm);
 }
+.shared-line > svg {
+  flex: none;
+}
 .shared-line.is-down {
   color: var(--tone-alarm-ink);
 }

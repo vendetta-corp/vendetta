@@ -14,6 +14,8 @@ interface Place {
   place: string;
   kind?: "host" | "sandbox";
   on?: string;
+  host?: string;
+  beside_hosts?: boolean;
   os: string;
   tags: string[];
   checkout?: string;
@@ -97,6 +99,13 @@ let hostCheckouts: Record<string, J> = {};
 export function setHostRecords(next: Record_[], checkouts: Record<string, J>) {
   records = next;
   hostCheckouts = checkouts;
+}
+
+/** `/host-away?host=NAME`: that host does not answer, so no sandbox is made on it. */
+export function hostAway(host: string) {
+  for (const place of records.flatMap((record) => record.places)) {
+    if (place.host === host && !place.checkout) Object.assign(place, { clonable: false, refused: "worker_unreachable", reason: `${host} does not answer` });
+  }
 }
 
 /** Each of these chats works on its branch, in a worktree of its own. */

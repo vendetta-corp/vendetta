@@ -37,6 +37,8 @@ export interface RowLogin extends Login {
 export interface HostWords {
   host: string;
   sandbox: string | null;
+  /** The host that is on, where it is not the computer above. */
+  sandbox_host: string | null;
   said: string;
 }
 

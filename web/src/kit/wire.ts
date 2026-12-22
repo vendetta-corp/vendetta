@@ -775,12 +775,19 @@ export interface MessageCopy {
 export type PeerState = "linked" | "unreachable";
 
 /** Whether a project sandbox can be reached (docs/sandboxes.md). */
-export type SandboxState = "running" | "stopped" | "unreachable" | "unavailable" | "updating";
+export type SandboxState = "running" | "stopped" | "unreachable" | "unavailable" | "updating" | "starting";
 
 /** The project sandbox an agent runs in; absent for the host's own. */
 export interface AgentSandbox {
 	name: string;
 	state: SandboxState;
+	/**
+	 * The computer or cluster its container is on, by its `[hosts]` name;
+	 * none on the computer whose Vendetta runs it.
+	 */
+	host?: string;
+	/** Why it is not running, a sentence for people; none while it runs. */
+	reason?: string;
 }
 
 export interface Group {
@@ -1080,7 +1087,7 @@ export interface TopicCheckout {
 }
 
 /** Where a new agent's start is. */
-export type StartPhase = "launching" | "waiting" | "needs_you" | "failed";
+export type StartPhase = "sandbox" | "launching" | "waiting" | "needs_you" | "failed";
 
 /** A new agent's start, on its chat until the agent is ready. */
 export interface Start {
@@ -1784,6 +1791,16 @@ export interface ProjectPlace {
 	kind?: PlaceKind;
 	/** A sandbox's host by its worker's name; none for this host. */
 	on?: string;
+	/**
+	 * The computer or cluster of that worker's `[hosts]` its container is on,
+	 * or would be made on; none on the worker's own.
+	 */
+	host?: string;
+	/**
+	 * The project's own sandbox, not made yet, could be made on a host instead,
+	 * each a place of its own in this list: so it says which computer it is on.
+	 */
+	beside_hosts?: boolean;
 	/** `linux` or `macos`; empty when the place did not say. */
 	os: string;
 	tags: string[];
@@ -2108,5 +2125,5 @@ export type SettingSource = "default" | "coordinator" | "here";
  * anything reached it: `send_failed` and `*_result` carry it as `reason`
  * beside a `message` for people.
  */
-export type Refusal = "sandbox_stopped" | "sandbox_unreachable" | "sandbox_unavailable" | "sandbox_unsupported" | "sandbox_busy" | "sandbox_updating" | "share_none" | "sharer_only" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_sandbox" | "not_git" | "admin_only" | "starting" | "owner_only" | "sharing_not_here" | "sharing_chats" | "sharing_unknown" | "sharing_busy" | "host_busy" | "host_needs_coordinator" | "worker_unreachable" | "coordinator_unreachable";
+export type Refusal = "sandbox_stopped" | "sandbox_unreachable" | "sandbox_unavailable" | "sandbox_unsupported" | "sandbox_busy" | "sandbox_updating" | "sandbox_starting" | "share_none" | "sharer_only" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_sandbox" | "not_git" | "admin_only" | "starting" | "owner_only" | "sharing_not_here" | "sharing_chats" | "sharing_unknown" | "sharing_busy" | "host_busy" | "host_needs_coordinator" | "worker_unreachable" | "coordinator_unreachable";
 

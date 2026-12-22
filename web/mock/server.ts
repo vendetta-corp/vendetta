@@ -24,7 +24,7 @@ import { type J, newId, sockets } from "./base";
 import { hostsWorld } from "./hosts";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setSubagents, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
-import { fleetChats, fleetWorkers, projectSet, recordNamed, resetProjects, setBranches, setWorktreeChats } from "./projects";
+import { fleetChats, fleetWorkers, hostAway, projectSet, recordNamed, resetProjects, setBranches, setWorktreeChats } from "./projects";
 import { INITIAL_STARTED_BY, INITIAL_TODOS, demoSubagents, startedBy, todos, add, addLive, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, dropOnce, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, sandboxes, marks, PROJECTS, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setPicturesWithheld, setUnanswerable, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, activeMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, teamUpdates, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
@@ -332,6 +332,11 @@ const served = Bun.serve({
     if (url.pathname === "/fleet-places") {
       fleetWorkers();
       return new Response("fleet-places");
+    }
+    if (url.pathname === "/host-away") {
+      // A host sandboxes could be made on does not answer.
+      hostAway(url.searchParams.get("host") ?? "");
+      return new Response("host-away");
     }
     if (url.pathname === "/checkouts") {
       // Some of vendetta's chats work in its worktree: the next snapshot says so.
@@ -763,9 +768,11 @@ const served = Bun.serve({
       // A project sandbox changes state: each of its chats' topic events follows.
       const name = url.searchParams.get("name") ?? "";
       const state = url.searchParams.get("state") ?? "running";
+      const reason = url.searchParams.get("reason");
       const changed = Object.keys(sandboxes).filter((topic) => sandboxes[topic].name === name);
       for (const topic of changed) {
-        sandboxes[topic] = { name, state };
+        const { host } = sandboxes[topic];
+        sandboxes[topic] = { name, state, ...(host ? { host } : {}), ...(reason ? { reason } : {}) };
         emit({ type: "topic", topic: topics[topic] });
       }
       return new Response(changed.length ? "changed" : "no such sandbox");

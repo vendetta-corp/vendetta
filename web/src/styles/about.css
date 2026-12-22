@@ -124,6 +124,19 @@
 .about__down {
   color: var(--tone-alarm-ink);
 }
+/* A sandbox's name and state wrap as words; why it is not running has a line of its own. */
+.about__sandbox {
+  min-width: 0;
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.about__sandbox > :is(.about__down, .about__aside) {
+  margin-left: 4px;
+}
+.about__why {
+  display: block;
+  color: var(--ink-2);
+}
 
 /* What can be picked or opened from its value: a control that shows as one. */
 .about__pick,
