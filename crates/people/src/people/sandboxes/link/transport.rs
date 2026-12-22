@@ -2,10 +2,10 @@
 
 use super::conn::{Carrier, Conn, OPS, Reading, Reply, ToolsPush};
 use super::host_calls::{serve_host_call, take_held};
-use super::{Dirty, Known, Link, Links, REFRESH, REFRESH_GAP, SOCKETS};
+use super::{Dirty, Known, Link, Links, REFRESH, REFRESH_GAP, SHELLS, SOCKETS};
 use crate::people::sandboxes::provisioner::{self, Runtime};
 use crate::people::sandboxes::report::{Down, FromSandbox, LINK_PROTOCOL, Up};
-use crate::people::sandboxes::{engine, sockets};
+use crate::people::sandboxes::{engine, shells, sockets};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -136,10 +136,17 @@ pub(super) fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: 
                 .name("link sockets".into())
                 .spawn(move || {
                     let mut tools = ToolsPush::default();
+                    // A link that was cut may have left shells: asked at once.
+                    let mut shells = Instant::now();
                     while !conn.closed.load(Ordering::Acquire) {
                         thread::sleep(vendetta_protocol::timer("LINK_SOCKETS", SOCKETS));
                         conn.serve(&folders);
                         tools.push(&link);
+                        if Instant::now() >= shells {
+                            shells::reap(&link);
+                            shells =
+                                Instant::now() + vendetta_protocol::timer("LINK_SHELLS", SHELLS);
+                        }
                     }
                 })
                 .context("Start the link's socket thread")?;

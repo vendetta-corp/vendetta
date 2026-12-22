@@ -205,7 +205,7 @@ project already has it, which the refusal names.
 | `vendetta sandbox login NAME` | Runs `claude` inside, for `/login`: only for a project that does not have your Claude ([sharing](/running/people/#sharing)). |
 | `vendetta sandbox fetch NAME` | Brings the sandbox's branches into your repo as `refs/remotes/sandbox/*`. |
 | `vendetta sandbox update NAME [REF]` | Sends your `REF` (default: your current branch) into the sandbox, as `refs/remotes/owner/*`. |
-| `vendetta sandbox shell NAME` | A shell in the clone. |
+| `vendetta sandbox shell NAME` | A shell in the clone. Closed or cut off here, it is hung up inside as well; what you started with `nohup` keeps running. |
 | `vendetta sandbox runtimes` | What a new project can run on here: the container runtime, `vm`, and `microvm`, each available or why not, VMs' default sizes, and the disk budget. |
 
 ## The image

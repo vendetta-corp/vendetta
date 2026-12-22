@@ -23,6 +23,7 @@ pub mod report;
 pub mod route;
 pub mod runtimes;
 pub mod secrets;
+pub mod shells;
 pub mod sockets;
 pub mod ssh_hosts;
 pub mod stats;
@@ -38,6 +39,9 @@ use vendetta_base::settings::sandboxes::{
 
 /// What an attach pane's in-sandbox tmux client carries, so stale ones are reaped.
 pub(super) const ATTACH_ENV: &str = "VENDETTA_ATTACH";
+/// What a shell opened here (`vendetta sandbox shell`) carries inside, and all
+/// it runs, so one whose end here is gone is found (`shells.rs`).
+pub(super) const SHELL_ENV: &str = "VENDETTA_SHELL";
 /// The in-sandbox tmux server.
 pub(super) const TMUX_NAME: &str = "vendetta";
 /// The image's user and its home, which the volumes mount under.

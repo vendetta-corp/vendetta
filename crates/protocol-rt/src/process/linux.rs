@@ -37,7 +37,7 @@ impl Pinned {
         self.signal(libc::SIGKILL)
     }
 
-    fn signal(&self, signal: libc::c_int) -> io::Result<()> {
+    pub(super) fn signal(&self, signal: libc::c_int) -> io::Result<()> {
         // Never retried, even when the call reports an interruption.
         let result = unsafe {
             libc::syscall(

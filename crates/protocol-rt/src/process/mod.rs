@@ -383,6 +383,13 @@ impl Pinned {
         self.0.kill()
     }
 
+    /// Send SIGHUP to the pinned process alone, and wake it if it is stopped:
+    /// what each program on a terminal gets when that closes.
+    pub fn hang_up(&self) -> std::io::Result<()> {
+        self.0.signal(libc::SIGHUP)?;
+        self.0.signal(libc::SIGCONT)
+    }
+
     /// Wait up to `timeout` for the pinned process to exit: `true` once it
     /// has.
     pub fn wait(&self, timeout: std::time::Duration) -> std::io::Result<bool> {

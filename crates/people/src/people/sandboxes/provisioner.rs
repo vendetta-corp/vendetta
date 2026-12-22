@@ -734,13 +734,14 @@ impl Runtime {
         )
     }
 
-    /// A command in the clone, on this terminal.
+    /// A command in the clone, on this terminal, tagged as an attach pane is.
     pub(crate) fn interactive_command(
         &self,
         container: &str,
         workdir: &Path,
         command: &[&str],
     ) -> Result<Command> {
+        let tag = vendetta_protocol_rt::process::uuid()?;
         self.driver.command(
             Request::ExecCommand {
                 name: container.into(),
@@ -748,7 +749,10 @@ impl Runtime {
                 workdir: Some(workdir.into()),
                 command: strings(command),
                 terminal: Some(Terminal {
-                    env: vec![("LANG".into(), "C.UTF-8".into())],
+                    env: vec![
+                        ("LANG".into(), "C.UTF-8".into()),
+                        (super::SHELL_ENV.into(), tag),
+                    ],
                 }),
             },
             DEADLINE,

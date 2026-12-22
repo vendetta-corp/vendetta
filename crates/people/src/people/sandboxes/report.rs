@@ -58,6 +58,10 @@ pub enum Op {
     Reap { keep: Vec<String> },
     /// Make sure the project's session exists, for an attach pane to show.
     Attach { session: String },
+    /// The tags of the host's shells still open in here (`shells.rs`).
+    Shells,
+    /// Hang up the shells with these tags: their hosts' ends are gone.
+    HangUp { tags: Vec<String> },
     /// A sign of life; the host closes a link that stops answering.
     Ping,
 }
@@ -125,8 +129,14 @@ pub fn is_reporter(pid: u32) -> bool {
     info.is_some_and(|(parent, name)| {
         name == "vendetta"
             && runs(pid, super::provisioner::VENDETTA, "sandbox-report")
-            && (parent == 0 || is_guest_agent(parent))
+            && from_outside(parent)
     })
+}
+
+/// Whether a process whose parent is `parent` entered this sandbox from its
+/// host: from outside its PID namespace, or in a VM through root's guest agent.
+pub(super) fn from_outside(parent: u32) -> bool {
+    parent == 0 || is_guest_agent(parent)
 }
 
 /// A VM's guest agent, as `vendetta-guest.service` runs it.
@@ -458,6 +468,11 @@ fn operate(op: Op) -> Result<Value> {
             Ok(json!({"reaped": reaped}))
         }
         Op::Ping => Ok(json!({})),
+        Op::Shells => Ok(json!({"tags": super::shells::open()})),
+        Op::HangUp { tags } => {
+            super::shells::hang_up(&tags);
+            Ok(json!({}))
+        }
         Op::Attach { session } => {
             ensure!(
                 vendetta_protocol::valid_sandbox_name(&session),

@@ -671,7 +671,9 @@ sandboxes' containers' states through that socket the same way, each poll, and a
 git, providers, shared MCP servers), served inside at `/run/vendetta-link`: a sandbox
 needs no socket mounted, only that pipe. An attach pane's argv has `name` as one argument and ends one argument
 with each `terminal.env` pair, `NAME=VALUE`, by which the core finds the panes that
-show a sandbox. A provisioner keeps nothing of its own between calls.
+show a sandbox. A shell's argv holds them too, for as long as it runs: once no process here
+does, the core hangs up what was left of the shell inside. A provisioner keeps nothing of its
+own between calls.
 
 Rust provisioners implement `Provisioner` in crates/provision (`crates/provision/src/lib.rs`)
 and make `main` call `vendetta_provision::run`. `crates/provision/src/oci.rs`

@@ -66,6 +66,12 @@ const KNOWN_CALL: Duration = Duration::from_millis(750);
 const REFRESH: Duration = Duration::from_secs(5);
 /// How often the supervisor reads its sandboxes' containers.
 const POLL: Duration = Duration::from_secs(2);
+/// How often each reporter is asked for a sign of life, however long the
+/// supervisor's passes take: well within what a reporter takes for a cut link
+/// (`report::SILENCE`), and the host for a dead one (`vendetta_link::SILENCE`).
+const PING: Duration = Duration::from_secs(2);
+/// How often a sandbox is asked for shells whose hosts' ends are gone.
+const SHELLS: Duration = Duration::from_secs(30);
 /// A failed push of the global Manager updates setting waits this long.
 const SYNC_RETRY: Duration = Duration::from_secs(5);
 /// Refreshes, and the events they publish, are at least this far apart.
