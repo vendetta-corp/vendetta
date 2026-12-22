@@ -15,7 +15,7 @@ mod supervisor;
 mod tests;
 mod transport;
 
-pub use conn::{Lease, certain};
+pub use conn::Lease;
 #[cfg(test)]
 pub(crate) use host_calls::host_caller;
 pub use host_calls::take_activity;

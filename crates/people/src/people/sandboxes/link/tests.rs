@@ -1,11 +1,12 @@
 //! Unit tests for sandbox link connections, protocol checks, tools delivery,
 //! and socket forwarding.
 
-use super::conn::{Carrier, Conn, Reply};
+use super::conn::{Carrier, Conn};
 use super::host_calls::notes_after;
 use super::supervisor::{delivered_report, sandbox_provider};
 use super::*;
 use vendetta_link::Side;
+use vendetta_protocol::{Failed, certain};
 
 /// A note number that went back, however far it went first, starts
 /// afresh: nothing is shown again.
@@ -370,7 +371,10 @@ fn a_call_written_before_its_channel_ended_is_uncertain() {
     // The sandbox's own refusal is certain.
     let (sender, receiver) = mpsc::sync_channel(1);
     sender
-        .try_send(Reply::Refused("sandbox says no".into()))
+        .try_send(Err(Failed {
+            error: "sandbox says no".into(),
+            uncertain: false,
+        }))
         .ok();
     let error = conn
         .wait((3, 2), receiver, Duration::from_secs(1))

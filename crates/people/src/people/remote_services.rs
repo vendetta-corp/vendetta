@@ -79,9 +79,10 @@ fn from_here(inside_a_sandbox: bool) -> Result<()> {
 fn outcome(target: &str, result: Result<Value>) -> Result<Value> {
     result.map_err(|error| {
         if vendetta_protocol_rt::uncertain(&error) {
-            anyhow!(
+            vendetta_protocol_rt::Uncertain(format!(
                 "service_uncertain: {target}'s link ended during the call: {error:#}; it may have run, and was not resent"
-            )
+            ))
+            .into()
         } else {
             anyhow!("{error:#}")
         }
@@ -234,8 +235,9 @@ mod tests {
             "web",
             Err(vendetta_protocol_rt::Uncertain("The sandbox's link ended".into()).into()),
         )
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
+        assert!(vendetta_protocol_rt::uncertain(&uncertain), "typed so");
+        let uncertain = uncertain.to_string();
         assert!(
             uncertain.starts_with("service_uncertain: web"),
             "{uncertain}"

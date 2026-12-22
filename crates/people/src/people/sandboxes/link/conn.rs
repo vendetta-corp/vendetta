@@ -3,7 +3,7 @@
 use super::Link;
 use crate::people::sandboxes::report::{Down, Hello, Op, ToSandbox};
 use crate::people::sandboxes::sockets;
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -17,16 +17,12 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_link::{Channels, Pipe, Pipes, SILENCE, Side, WRITE_DEADLINE, Writer};
-use vendetta_protocol::Frame;
+use vendetta_protocol::{Failed, Frame, certain};
 use vendetta_protocol_rt::Uncertain;
 
-/// A call's answer: a result, the sandbox's error (certain), or an end of
-/// the link or channel after the call was written (uncertain).
-pub(super) enum Reply {
-    Done(Value),
-    Refused(String),
-    Uncertain(String),
-}
+/// A call's answer: a result, or the sandbox's error, uncertain when it says
+/// so, or when the link or channel ended after the call was written.
+pub(super) type Reply = std::result::Result<Value, Failed>;
 
 /// What carries a link: the runtime's exec stream, or a process whose
 /// stdio is the pipe.
@@ -180,7 +176,7 @@ impl Conn {
         self.carrier.lock().unwrap().end();
         self.pipes.shut_all();
         for (_, waiter) in self.pending.lock().unwrap().drain() {
-            let _ = waiter.try_send(Reply::Uncertain("The sandbox's link ended".into()));
+            let _ = waiter.try_send(Err(Failed::lost("The sandbox's link ended")));
         }
     }
 
@@ -195,7 +191,7 @@ impl Conn {
         for key in keys {
             if let Some(waiter) = pending.remove(&key) {
                 // Written, then the channel ended: it may have run.
-                let _ = waiter.try_send(Reply::Uncertain(error.to_owned()));
+                let _ = waiter.try_send(Err(Failed::lost(error)));
             }
         }
     }
@@ -207,9 +203,7 @@ impl Conn {
         timeout: Duration,
     ) -> Result<Value> {
         match receiver.recv_timeout(vendetta_protocol_rt::deadline::within(timeout)) {
-            Ok(Reply::Done(value)) => Ok(value),
-            Ok(Reply::Refused(error)) => Err(anyhow!(error)),
-            Ok(Reply::Uncertain(error)) => Err(Uncertain(error).into()),
+            Ok(reply) => reply.map_err(|failed| failed.into_error(anyhow::Error::msg)),
             Err(_) => {
                 self.pending.lock().unwrap().remove(&key);
                 Err(Uncertain("The sandbox did not answer in time".into()).into())
@@ -357,14 +351,5 @@ impl Drop for Lease {
             let _ = self.conn.write(&Down::Close { c: self.c });
             self.conn.fail_channel(self.c, "Channel closed");
         }
-    }
-}
-
-/// A failure before anything was written: certain, whatever it says.
-pub fn certain(error: anyhow::Error) -> anyhow::Error {
-    if vendetta_protocol_rt::uncertain(&error) {
-        anyhow!("{error:#}")
-    } else {
-        error
     }
 }

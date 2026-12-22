@@ -34,7 +34,7 @@ use std::{
     time::Duration,
 };
 use vendetta_link::{Channels, EVENTS, Pipe, Pipes, Side, pipes::SuspendedPipe};
-use vendetta_protocol::{Event, Frame};
+use vendetta_protocol::{Event, Failed, Frame};
 use vendetta_protocol_rt::Uncertain;
 use wire::{Line, Own};
 
@@ -51,11 +51,9 @@ const LOCAL_WRITE: Duration = Duration::from_secs(5);
 /// many as a worker's target takes of both (`plugins/claude-proxy`).
 pub(crate) const PIPES: usize = 192;
 
-enum Reply {
-    Done(Value),
-    Refused(String),
-    Uncertain(String),
-}
+/// What the peer answered; uncertain when the link or its channel ended
+/// after the call was written.
+type Reply = std::result::Result<Value, Failed>;
 
 /// Opens a local stream for a channel the peer opened: control frames in
 /// and out, as a connection to a control socket carries.
@@ -260,7 +258,7 @@ impl Link {
 
     fn close_channels(&self) {
         for (_, waiter) in self.pending.lock().unwrap().drain() {
-            let _ = waiter.try_send(Reply::Uncertain("The coordinator's link ended".into()));
+            let _ = waiter.try_send(Err(Failed::lost("The coordinator's link ended")));
         }
         for (_, stream) in self.served.lock().unwrap().drain() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
@@ -443,7 +441,7 @@ impl Link {
             .collect();
         for key in keys {
             if let Some(waiter) = pending.remove(&key) {
-                let _ = waiter.try_send(Reply::Uncertain(error.to_owned()));
+                let _ = waiter.try_send(Err(Failed::lost(error)));
             }
         }
     }
@@ -462,9 +460,7 @@ impl Link {
             return Err(error);
         }
         match receiver.recv_timeout(vendetta_protocol_rt::deadline::within(timeout)) {
-            Ok(Reply::Done(value)) => Ok(value),
-            Ok(Reply::Refused(error)) => Err(anyhow!(error)),
-            Ok(Reply::Uncertain(error)) => Err(Uncertain(error).into()),
+            Ok(reply) => reply.map_err(|failed| failed.into_error(anyhow::Error::msg)),
             Err(_) => {
                 self.pending.lock().unwrap().remove(&(c, id));
                 Err(Uncertain("The other side did not answer in time".into()).into())
@@ -565,13 +561,15 @@ impl Link {
                 } else if self.channels.ours(c) && c != EVENTS {
                     let frame: Frame =
                         serde_json::from_str(frame.get()).context("Invalid frame")?;
-                    if let Frame::Response { id, result, error } = frame
+                    if let Frame::Response {
+                        id,
+                        result,
+                        error,
+                        uncertain,
+                    } = frame
                         && let Some(waiter) = self.pending.lock().unwrap().remove(&(c, id))
                     {
-                        let _ = waiter.try_send(match (result, error) {
-                            (_, Some(error)) => Reply::Refused(error),
-                            (result, None) => Reply::Done(result.unwrap_or(Value::Null)),
-                        });
+                        let _ = waiter.try_send(Frame::outcome(result, error, uncertain));
                     }
                 } else if c == EVENTS {
                     if let Ok(Frame::Event { event, .. }) = serde_json::from_str(frame.get()) {
