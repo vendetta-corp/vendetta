@@ -102,7 +102,7 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `worker_native_inspection` | The native question state could not be safely inspected. |
 | `worker_no_terminal` | This agent has no terminal that Vendetta can type into. |
 | `worker_not_running` | The agent isn't working on a turn. |
-| `worker_background_only` | No turn runs, only work left in the background, which stopping the agent ends. |
+| `worker_background_only` | No turn runs, only work the last one left in the background: an interrupt ends none of it, stopping the agent does. |
 | `worker_stopped` | Escape was pressed in this agent's terminal. It takes prompts from Vendetta again once something is typed there. |
 | `worker_working` | The agent is working, and what was asked waits for it to be idle. |
 | `worker_terminal_prompt` | A dialog in the agent's terminal waits for an answer there. |
@@ -110,7 +110,7 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `worker_harness_unavailable` | The plugin that knows the agent's screens did not answer, so a dialog could be open there. |
 | `worker_status_only` | A program that only reports its status: it is sent no prompts or answers. |
 | `worker_terminal_only` | The command opens a panel only the agent's terminal shows; never run. |
-| `worker_unsent_text` | The agent's terminal holds unsent text this message would remove. |
+| `worker_unsent_text` | The agent's terminal holds text its owner has not sent, which this message would take off the screen. |
 | `worker_taken` | Send now found the message already taken into the running turn, which goes on with it; nothing was interrupted. |
 | `worker_after_turn` | Send now found the message still waiting, but the running turn already took an earlier one: it goes when that turn ends; nothing was interrupted. |
 | `worker_busy` | Another key sequence is already being typed into the agent's pane. |
