@@ -201,6 +201,12 @@ impl Groups {
         ended
     }
 
+    /// Conversations were deleted, by their keys: the members in one leave.
+    /// One whose process went on to another conversation stays in that.
+    pub fn forget(&mut self, deleted: impl Fn(&str) -> bool) -> bool {
+        self.leave(|member| deleted(&member.conversation))
+    }
+
     pub fn turn(&self, id: &str) -> Option<&Turn> {
         self.turns.iter().find(|turn| turn.id == id)
     }
@@ -487,6 +493,20 @@ mod tests {
         assert!(groups.leave(|member| member.no == 1));
         assert_eq!(quiet(&groups), [false, false]);
         assert_eq!(groups.turns.len(), 2);
+    }
+
+    #[test]
+    fn a_member_leaves_with_the_conversation_it_is_in_not_with_an_older_one() {
+        let mut groups = Groups::default();
+        groups.join(membership("g", 1, "c1", "p1")).unwrap();
+        groups.join(membership("g", 2, "p2", "p2")).unwrap();
+        // Cleared, and exited since: its old conversation's process is its own.
+        assert!(groups.follow(&[listed("c2", "p1")], none));
+        assert!(!groups.forget(|key| ["c1", "p1"].contains(&key)));
+        assert!(groups.forget(|key| ["c2", "p1"].contains(&key)));
+        assert_eq!(groups.members.len(), 1);
+        // One its harness has not named goes by its process.
+        assert!(groups.forget(|key| key == "p2"));
     }
 
     #[test]
