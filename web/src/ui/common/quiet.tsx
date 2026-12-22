@@ -70,7 +70,7 @@ export function StateGlyph({ state, size = 14 }: { state: AgentState; size?: num
  * What a chat shows wherever it is named, as the kit decides it for its row: its state, unknown and dimmed while its
  * host, its sandbox or its share is out of reach. `state`, where the caller knows better than the chat.
  */
-export function useShown(topic: Topic | undefined, state: AgentState = topic?.start ? "starting" : (topic?.state ?? "unknown")): { state: AgentState; dimmed: boolean } {
+export function useShown(topic: Topic | undefined, state: AgentState = topic?.start && topic.start.phase !== "failed" ? "starting" : (topic?.state ?? "unknown")): { state: AgentState; dimmed: boolean } {
   const away = useApp((s) => !!unreachableWorker(topic, s.endpoints));
   return rowLook({ state, ...reach(topic, away), header: true });
 }
