@@ -1010,7 +1010,8 @@ struct StepMarker: View {
 
 // MARK: - Rows
 
-/// A mark set large: a chat's picture, else a monochrome symbol on a neutral ground. The words beside it say the rest.
+/// A mark set large: a chat's picture, the neutral ground alone while it loads, else a monochrome symbol on that
+/// ground. The words beside it say the rest.
 struct RowMark: View {
     var symbol: String? = nil
     var picture: ChatPicture? = nil
@@ -1032,8 +1033,11 @@ struct RowMark: View {
             .accessibilityHidden(true)
     }
 
+    /// The symbol that stands here: never for a chat with a picture, even while it loads.
+    var stands: String? { picture == nil ? symbol : nil }
+
     @ViewBuilder private func mark(_ size: CGFloat) -> some View {
-        if let symbol {
+        if let symbol = stands {
             Image(systemName: symbol).font(.system(size: size * 0.4, weight: .medium)).foregroundStyle(Quiet.ink2)
         }
     }

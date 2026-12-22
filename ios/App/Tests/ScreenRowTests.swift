@@ -264,6 +264,14 @@ final class ScreenRowTests: XCTestCase {
         XCTAssertEqual(size(.generated("gen-none")), size(.image("avatar-none")))
     }
 
+    /// While its picture loads, a chat's large mark is the neutral ground alone: no crown, no person.
+    func testALoadingPictureShowsNoSymbol() {
+        for picture in [ChatPicture.generated("gen-none"), .image("avatar-none")] {
+            XCTAssertNil(RowMark(symbol: "crown", picture: picture, size: 96).stands)
+        }
+        XCTAssertEqual(RowMark(symbol: "crown", size: 96).stands, "crown")
+    }
+
     /// At the accessibility sizes a row's time and marks take a line of their own, and the name keeps the row's width.
     func testRowsStackAtTheAccessibilitySizes() async throws {
         let model = await synced()
