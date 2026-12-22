@@ -396,6 +396,13 @@ pub fn forget(gone: &[String], processes: &[String]) {
             Ok(())
         });
     }
+    // It leaves its groups; what it said there stays while its files do.
+    let _ = crate::agents::group_members::update(|groups| {
+        groups.leave(|member| {
+            gone.contains(&member.conversation) || processes.contains(&member.process)
+        });
+        Ok(())
+    });
     // A declared agent whose conversation the owner deleted is paused, and
     // starts fresh when they start it again.
     let deleted: Vec<String> = gone.iter().chain(processes).cloned().collect();

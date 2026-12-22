@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -28,6 +29,52 @@ const STALE_IDLE: Duration = Duration::from_secs(10 * 60);
 const REPLACED_IDLE: Duration = Duration::from_secs(60);
 /// How long a restarted agent has to take input for what it is sent again.
 const READY: Duration = Duration::from_secs(120);
+
+/// A conversation whose agent is being started again.
+struct Coming {
+    since: Instant,
+    /// It is sent again what it had not answered, before any other prompt.
+    resends: bool,
+}
+
+vendetta_instance::instance_local! {
+    static COMING: Mutex<Option<HashMap<String, Coming>>> = Mutex::new(None);
+}
+
+fn coming_agents<T>(change: impl FnOnce(&mut HashMap<String, Coming>) -> T) -> T {
+    let ready = vendetta_protocol::deadline("RESTART_READY", READY);
+    let mut coming = COMING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let coming = coming.get_or_insert_with(HashMap::new);
+    coming.retain(|_, one| one.since.elapsed() < ready);
+    change(coming)
+}
+
+/// The agent of `conversation` is started again from now: until it is listed
+/// it is no exited one, and nobody starts it twice. `resends`: until
+/// [`came`], what it is sent again goes before any other prompt.
+pub fn starts(conversation: &str, resends: bool) {
+    let since = Instant::now();
+    coming_agents(|coming| coming.insert(conversation.to_owned(), Coming { since, resends }));
+}
+
+/// It runs again, with what it was sent again; or it did not start.
+pub fn came(conversation: &str) {
+    coming_agents(|coming| coming.remove(conversation));
+}
+
+/// Whether the agent of `conversation`, listed or not (`listed`), is still on
+/// its way back.
+pub fn is_coming(conversation: &str, listed: bool) -> bool {
+    coming_agents(|coming| {
+        let resends = coming.get(conversation).map(|one| one.resends);
+        if listed && resends == Some(false) {
+            coming.remove(conversation);
+        }
+        resends.is_some_and(|resends| resends || !listed)
+    })
+}
 
 /// What the checks remember, by conversation key.
 #[derive(Default)]
@@ -308,6 +355,7 @@ pub fn resend(tmux_socket: PathBuf, conversation_key: String, old_pid: u32, prom
                 std::thread::sleep(Duration::from_millis(500));
             };
             let Some(id) = id else {
+                came(&conversation_key);
                 crate::agents::annotations::worker_note(
                     &conversation_key,
                     &format!(
@@ -327,6 +375,7 @@ pub fn resend(tmux_socket: PathBuf, conversation_key: String, old_pid: u32, prom
                     Err(error) => eprintln!("Restart: a message to {id} not sent again: {error:#}"),
                 }
             }
+            came(&conversation_key);
         });
     if let Err(error) = spawned {
         eprintln!("Restart: messages not sent again: {error}");
@@ -351,6 +400,20 @@ fn ready(listing: &Value, conversation_key: &str, old_pid: u32) -> Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_on_its_way_back_is_no_exited_one() {
+        assert!(!is_coming("back", false));
+        starts("back", false);
+        assert!(is_coming("back", false));
+        // Listed: it is there, and exited the next time it is not.
+        assert!(!is_coming("back", true) && !is_coming("back", false));
+        // One sent something again is on its way until that went.
+        starts("back", true);
+        assert!(is_coming("back", false) && is_coming("back", true));
+        came("back");
+        assert!(!is_coming("back", true) && !is_coming("back", false));
+    }
 
     fn agent(key: &str, state: &str, updated: i64) -> Value {
         json!({"id": format!("agent-{key}"), "conversation_key": key, "state": state,

@@ -110,6 +110,8 @@ pub(super) enum Reason {
     Team,
     /// A schedule reuses it or targets it by session: the schedule's id.
     Schedule(String),
+    /// It is a member of a group chat.
+    Group,
     /// `projects` is set and matches none of its project.
     NotIncluded,
     /// A `skip_projects` pattern matches its project.
@@ -135,6 +137,7 @@ impl Reason {
             Self::Manager => "manager",
             Self::Team => "team",
             Self::Schedule(_) => "schedule",
+            Self::Group => "group",
             Self::NotIncluded => "not_included",
             Self::Skipped(_) => "skipped",
             Self::Requested => "requested",
@@ -153,6 +156,7 @@ impl Reason {
             Self::Manager => "It manages a team that still has members".into(),
             Self::Team => "One of its managers is running".into(),
             Self::Schedule(id) => format!("Schedule {id} reuses or targets it"),
+            Self::Group => "It is a member of a group chat".into(),
             Self::NotIncluded => "Its project matches none of auto_delete.projects".into(),
             Self::Skipped(pattern) => format!("Its project matches skip_projects {pattern:?}"),
             Self::Requested => {
@@ -236,6 +240,7 @@ pub(super) struct Judge {
     ephemeral: Arc<crate::agents::kept::Kept>,
     declared: Result<crate::agents::bindings::Store, String>,
     teams: Result<Arc<crate::agents::teams::Teams>, String>,
+    groups: Result<Arc<crate::agents::group_members::Groups>, String>,
     /// Each schedule's id, provider, and the session it reuses or targets.
     schedules: Result<Vec<(String, String, String)>, String>,
     /// The conversations with a deletion request in the lifecycle journal.
@@ -284,6 +289,8 @@ impl Judge {
             declared: crate::agents::bindings::store()
                 .map_err(|error| format!("Declared agents: {error:#}")),
             teams: crate::agents::teams::checked().map_err(|error| format!("Teams: {error}")),
+            groups: crate::agents::group_members::checked()
+                .map_err(|error| format!("Group members: {error}")),
             schedules,
             requested: crate::agents::lifecycle::list(&crate::agents::lifecycle::directory())
                 .map(|requests| {
@@ -311,6 +318,10 @@ impl Judge {
             .map_err(|why| Reason::Unreadable(why.clone()))?;
         let teams = self
             .teams
+            .as_ref()
+            .map_err(|why| Reason::Unreadable(why.clone()))?;
+        let groups = self
+            .groups
             .as_ref()
             .map_err(|why| Reason::Unreadable(why.clone()))?;
         let schedules = self
@@ -375,6 +386,13 @@ impl Judge {
             })
         {
             return Err(Reason::Schedule(id.clone()));
+        }
+        if groups
+            .of(candidate.conversation, candidate.process)
+            .next()
+            .is_some()
+        {
+            return Err(Reason::Group);
         }
         if candidate.activity == Activity::Busy {
             return Err(Reason::Active);
@@ -869,6 +887,19 @@ mod tests {
             .unwrap()
             .members
             .push("shared".into());
+        let mut groups = crate::agents::group_members::Groups::default();
+        groups
+            .join(crate::agents::group_members::Membership {
+                group: "g".into(),
+                no: 1,
+                keeper: Some("away".into()),
+                place: vendetta_protocol::rpc::groups::Place::Own {},
+                sandbox: None,
+                conversation: "grouped".into(),
+                process: "grouped-process".into(),
+                before: Vec::new(),
+            })
+            .unwrap();
         Judge {
             policy: Arc::new(policy),
             enabled: true,
@@ -882,6 +913,7 @@ mod tests {
                 "kept-process".to_owned(),
             ]))),
             teams: Ok(Arc::new(teams)),
+            groups: Ok(Arc::new(groups)),
             declared: Ok(Default::default()),
             schedules: Ok(vec![(
                 "daily".into(),
@@ -967,6 +999,11 @@ mod tests {
         let mut by_process = candidate("unnamed-led", "work", "");
         by_process.process = "led";
         assert_eq!(at(by_process), Err(Reason::Team));
+        // A group's member stays, never asked yet and its keeper away.
+        assert_eq!(at(candidate("grouped", "work", "s1")), Err(Reason::Group));
+        let mut by_process = candidate("unnamed-grouped", "work", "");
+        by_process.process = "grouped-process";
+        assert_eq!(at(by_process), Err(Reason::Group));
         // At every level: a sub-manager with members stays, one with none
         // stays while its manager runs, and a member of a stopped
         // sub-manager goes.
@@ -1047,6 +1084,9 @@ mod tests {
             let mut member = live("fleeting-member", Activity::Idle);
             member.process = "led";
             assert_eq!(judge.verdict(&member), Err(Reason::Team));
+            let mut grouped = live("fleeting-member", Activity::Idle);
+            grouped.process = "grouped-process";
+            assert_eq!(judge.verdict(&grouped), Err(Reason::Group));
             let mut schedule = live("fleeting", Activity::Idle);
             schedule.session_id = "remembered";
             assert_eq!(

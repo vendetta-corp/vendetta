@@ -27,9 +27,9 @@ fn scheduled(agent: &str, now_ms: i64) -> (bool, bool) {
 fn a_quiet_schedules_turn_says_so_and_only_a_schedules_own_prompt_keeps_it() {
     begin_scheduled_quiet("sched", 1_000, "nightly");
     assert_eq!(scheduled("sched", 1_100), (true, true));
-    prompted("sched", Some("nightly"));
+    prompted("sched", Some(&By::Schedule("nightly".into())));
     assert_eq!(scheduled("sched", 1_200), (true, true), "its own prompt");
-    prompted("sched", Some("hourly"));
+    prompted("sched", Some(&By::Schedule("hourly".into())));
     assert_eq!(
         scheduled("sched", 1_300),
         (false, false),
@@ -42,7 +42,7 @@ fn a_quiet_schedules_turn_says_so_and_only_a_schedules_own_prompt_keeps_it() {
     // prompt does not keep it.
     begin_quiet("sched", 2_000);
     assert_eq!(scheduled("sched", 2_100), (true, false));
-    prompted("sched", Some("nightly"));
+    prompted("sched", Some(&By::Schedule("nightly".into())));
     assert_eq!(scheduled("sched", 2_200), (false, false));
     // A team update's turn replaces a schedule's mark, and an undo of a
     // schedule's mark leaves a team update's.

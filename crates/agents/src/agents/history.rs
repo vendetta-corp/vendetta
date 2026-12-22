@@ -902,6 +902,27 @@ fn recorded_in(dir: &Path, key: &str, now: i64) -> Vec<Entry> {
     })
 }
 
+/// The conversations a process ran, by its key, oldest first: each `/clear`
+/// starts one, and one it went back to stands where it ran last.
+pub fn ran(process: &str) -> Vec<String> {
+    ran_in(&directory(), process, chrono::Utc::now().timestamp_millis())
+}
+
+fn ran_in(dir: &Path, process: &str, now: i64) -> Vec<String> {
+    let newest_first = load_newest_where(dir, now, usize::MAX, Window::Any, |entry| {
+        entry.process() == process
+    });
+    let mut ran: Vec<String> = Vec::new();
+    for entry in newest_first {
+        let conversation = entry.conversation();
+        if !ran.contains(&conversation) {
+            ran.push(conversation);
+        }
+    }
+    ran.reverse();
+    ran
+}
+
 /// The history folder's journals, with their metadata. One listing serves
 /// every reader: a listing is reused by its site alone, so a reader that wants
 /// only some journals filters this one rather than listing with its own filter,

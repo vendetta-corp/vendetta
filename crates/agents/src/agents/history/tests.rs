@@ -1396,3 +1396,33 @@ fn age_journals(dir: &std::path::Path) {
         }
     }
 }
+
+#[test]
+fn a_process_ran_its_conversations_in_the_order_it_was_last_in_each() {
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
+    let one = entry();
+    let at = |session: &str, ago: i64| Entry {
+        session_id: session.into(),
+        updated_ms: now - ago,
+        ..one.clone()
+    };
+    // Cleared twice, then back in the first; two writers' journals.
+    let hooks = [at("a", 50), at("b", 40), at("a", 10)];
+    let observed = [at("a", 45), at("c", 30)];
+    let other = Entry {
+        pid: one.pid - 1,
+        ..at("d", 20)
+    };
+    for (name, entries) in [
+        ("hook", &hooks[..]),
+        ("observed", &observed),
+        ("x", &[other]),
+    ] {
+        let journal = dir.path().join(format!("{name}-codex-1-99.json"));
+        fs::write(journal, serde_json::to_vec(entries).unwrap()).unwrap();
+    }
+    let expected = ["b", "c", "a"].map(|session| at(session, 0).conversation());
+    assert_eq!(ran_in(dir.path(), &one.process(), now), expected);
+    assert!(ran_in(dir.path(), "unknown", now).is_empty());
+}

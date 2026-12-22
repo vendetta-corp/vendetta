@@ -4,8 +4,9 @@
 
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::PathBuf,
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -24,16 +25,40 @@ pub(crate) fn is_prompt(text: &str) -> bool {
     text.trim() == PROMPT
 }
 
+vendetta_instance::instance_local! {
+    /// The conversations whose resume is still to come, or going now.
+    static DUE: Mutex<BTreeSet<String>> = const { Mutex::new(BTreeSet::new()) };
+}
+
+/// Whether `conversation` is still to be prompted to go on after a limit:
+/// another prompt first would drop that one, and its work with it.
+pub fn is_due(conversation: &str) -> bool {
+    DUE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(conversation)
+}
+
+/// `waiting` still wait, and `sending` are prompted now.
+fn set_due(waiting: &Waiting, sending: &[(String, String)]) {
+    *DUE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = waiting
+        .0
+        .keys()
+        .chain(sending.iter().map(|(key, _)| key))
+        .cloned()
+        .collect();
+}
+
 /// The conversations seen limited with a known reset, by conversation key.
 #[derive(Default)]
 struct Waiting(HashMap<String, i64>);
 
 impl Waiting {
-    /// Takes in a `list_agents` listing at `now_ms`: the ids of the agents to
-    /// prompt now, sorted. One stays waiting while limited, or idle since its reset
+    /// Takes in a `list_agents` listing at `now_ms`: the agents to prompt now,
+    /// each `(conversation, id)`, sorted. One stays waiting while limited, or idle since its reset
     /// within `grace_ms`; any other state, a question, or leaving the listing
     /// means someone moved it on, and it is not prompted.
-    fn due(&mut self, agents: &[Value], now_ms: i64, grace_ms: i64) -> Vec<String> {
+    fn due(&mut self, agents: &[Value], now_ms: i64, grace_ms: i64) -> Vec<(String, String)> {
         let mut listed = HashMap::new();
         for agent in agents {
             let Some(key) = agent["conversation_key"]
@@ -67,7 +92,7 @@ impl Waiting {
                 return true;
             }
             if let Some(id) = agent["id"].as_str() {
-                due.push(id.to_owned());
+                due.push((key.clone(), id.to_owned()));
             }
             false
         });
@@ -103,6 +128,7 @@ pub fn start(
                 next = Instant::now() + every;
                 if !crate::agents::harnesses::resume_after_limit() {
                     waiting = Waiting::default();
+                    set_due(&waiting, &[]);
                     continue;
                 }
                 if control.is_none() {
@@ -129,8 +155,10 @@ pub fn start(
                 };
                 let agents = listing["agents"].as_array().cloned().unwrap_or_default();
                 let now_ms = chrono::Utc::now().timestamp_millis();
-                for id in waiting.due(&agents, now_ms, grace_ms) {
-                    match control.send_as_worker(&id, PROMPT, NAME) {
+                let due = waiting.due(&agents, now_ms, grace_ms);
+                set_due(&waiting, &due);
+                for (_, id) in &due {
+                    match control.send_as_worker(id, PROMPT, NAME) {
                         Ok(sent) if sent["submitted"] == true => {}
                         Ok(sent) => eprintln!(
                             "Limit resume: {id} not prompted: {}",
@@ -139,6 +167,7 @@ pub fn start(
                         Err(error) => eprintln!("Limit resume: {id} not prompted: {error:#}"),
                     }
                 }
+                set_due(&waiting, &[]);
             }
         })
         .map(drop)
@@ -182,11 +211,22 @@ mod tests {
                 .due(&[reset("a"), reset("b")], 1_050, 100)
                 .is_empty()
         );
+        set_due(&waiting, &[]);
+        assert!(is_due("a") && is_due("b"));
         // Past it: prompted, once.
+        let due = waiting.due(&[reset("a"), reset("b")], 1_100, 100);
         assert_eq!(
-            waiting.due(&[reset("a"), reset("b")], 1_100, 100),
-            ["agent-a", "agent-b"]
+            due,
+            [
+                ("a".to_owned(), "agent-a".to_owned()),
+                ("b".to_owned(), "agent-b".to_owned())
+            ]
         );
+        // Theirs until they are prompted: no other prompt goes first.
+        set_due(&waiting, &due);
+        assert!(is_due("a") && is_due("b"));
+        set_due(&waiting, &[]);
+        assert!(!is_due("a"));
         assert!(
             waiting
                 .due(&[reset("a"), reset("b")], 2_000, 100)

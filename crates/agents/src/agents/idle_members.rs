@@ -28,6 +28,9 @@ pub struct Stretch {
     managers: Vec<String>,
     /// Managers told of this stretch, or that acted on the member in it.
     told: HashSet<String>,
+    /// It answers a group chat now, which its managers hear nothing of: its
+    /// stretch goes on, told once the group is answered.
+    answers: bool,
 }
 
 vendetta_instance::instance_local! {
@@ -76,6 +79,12 @@ pub fn observe(agents: &mut [Value], now_ms: i64) {
                 continue;
             };
             if !idle_member(agent) {
+                if agent["group_turn"].is_object()
+                    && let Some(stretch) = idle.get_mut(&key)
+                {
+                    stretch.answers = true;
+                    seen.insert(key);
+                }
                 continue;
             }
             seen.insert(key.clone());
@@ -98,7 +107,9 @@ pub fn observe(agents: &mut [Value], now_ms: i64) {
                 since_ms: now_ms,
                 managers: Vec::new(),
                 told: HashSet::new(),
+                answers: false,
             });
+            stretch.answers = false;
             stretch.title = text("title");
             stretch.provider = text("provider");
             stretch.project = Some(text("project_name"))
@@ -141,7 +152,7 @@ pub fn due(now_ms: i64) -> Vec<(String, Vec<Stretch>)> {
     stretches(|idle| {
         let mut by_manager: Vec<(String, Vec<Stretch>)> = Vec::new();
         for stretch in idle.values_mut() {
-            if now_ms - stretch.since_ms < after {
+            if stretch.answers || now_ms - stretch.since_ms < after {
                 continue;
             }
             for manager in stretch.managers.clone() {
@@ -173,6 +184,7 @@ impl Stretch {
             since_ms,
             managers: vec!["m".into()],
             told: HashSet::new(),
+            answers: false,
         }
     }
 }

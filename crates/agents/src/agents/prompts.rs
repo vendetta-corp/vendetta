@@ -51,7 +51,7 @@ pub fn installed() -> Option<std::sync::Arc<std::sync::Mutex<Prompts>>> {
 
 /// The worker's prompt activity by conversation (see [`Prompts::activity`]);
 /// none outside the worker.
-pub(super) fn activity() -> HashMap<String, (i64, bool)> {
+pub fn activity() -> HashMap<String, (i64, bool)> {
     installed()
         .map(|prompts| {
             prompts
