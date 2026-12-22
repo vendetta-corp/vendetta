@@ -4,7 +4,7 @@
 //! failed, sent again once it takes input.
 
 use super::*;
-use vendetta_agents::agents::stopping;
+use vendetta_agents::agents::{restarts, stopping};
 use vendetta_harness::wire::Process;
 use vendetta_protocol::rpc::agents::{RestartAgent, Restarted};
 
@@ -148,8 +148,11 @@ impl Control {
         } else {
             Vec::new()
         };
-        // Last before the stop: what is withdrawn is sent again only after it.
-        let resend = self.withdraw_for_restart(id, failed_since);
+        // Last before the stop: what is withdrawn is sent again only after it,
+        // and told of when it is not.
+        let (resend, unsure) = self.withdraw_for_restart(id, failed_since);
+        let held = resend.len();
+        restarts::untold(&conversation, "Its restart", unsure);
         let stopped = Process {
             pid: agent.pid,
             start: identity.start.clone(),
@@ -164,10 +167,11 @@ impl Control {
                 &paused,
                 &[keys[0].into(), keys[1].into()],
             );
+            restarts::unsent(&conversation, "It did not restart", held);
             return Err(error);
         }
         // It was told to stop: nothing past here is a refusal.
-        vendetta_protocol::acting(|| {
+        let restarted = vendetta_protocol::acting(|| {
             if !process.exited(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))? {
                 process.kill()?;
                 process.wait_for_exit(vendetta_protocol::deadline("CLOSE_EXIT", CLOSE_EXIT))?;
@@ -208,31 +212,31 @@ impl Control {
                     .map(|error| format!("the restart's resume may have started it ({error:#})"));
                 let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
             }
-            let receipt = receipt.map_err(|error| {
-            error.context(
+            let receipt = receipt.context(
                 "It stopped, but its conversation did not resume: resume it from its chat or history",
-            )
-        })?;
+            )?;
             agents_launched();
-            let resent = resend.len();
-            if !resend.is_empty() {
-                vendetta_agents::agents::restarts::resend(
-                    self.terminals.socket().to_owned(),
-                    conversation.clone(),
-                    agent.pid,
-                    resend,
-                );
-            }
             Ok(Restarted {
                 id: id.to_owned(),
                 restarted: true,
                 target: Some(receipt.target),
                 conversation_key: Some(conversation.clone()),
-                resending: Some(resent),
+                resending: Some(held),
                 continues: continues.map(str::to_owned),
                 ..Restarted::default()
             })
-        })
+        });
+        if restarted.is_err() {
+            restarts::unsent(&conversation, "It stopped, but did not resume", held);
+        } else if held > 0 {
+            restarts::resend(
+                self.terminals.socket().to_owned(),
+                conversation,
+                agent.pid,
+                resend,
+            );
+        }
+        restarted
     }
 
     /// Whether agent `id`'s native bridge says its integration on disk was
@@ -263,13 +267,14 @@ impl Control {
 
     /// The prompts a restart sends again: each its bridge still held,
     /// withdrawn so it never runs twice, after the one a refused login failed.
+    /// And how many may have been withdrawn: those are not sent again.
     fn withdraw_for_restart(
         &mut self,
         id: &str,
         failed_since: Option<i64>,
-    ) -> Vec<vendetta_agents::agents::prompts::Held> {
+    ) -> (Vec<vendetta_agents::agents::prompts::Held>, usize) {
         let (Some(prompts), Some(target)) = (self.prompts.clone(), self.prompt_target(id)) else {
-            return Vec::new();
+            return (Vec::new(), 0);
         };
         let (held, failed) = {
             let prompts = prompts.lock().unwrap();
@@ -278,22 +283,26 @@ impl Control {
                 failed_since.and_then(|since| prompts.last_read(&target, since)),
             )
         };
-        let mut resend = Vec::new();
+        let (mut resend, mut unsure) = (Vec::new(), 0);
         if let Some(failed) = failed {
             prompts.lock().unwrap().forget_text(&failed.id);
             resend.push(failed);
         }
         for held in held {
             // One the bridge no longer holds reached the agent, or is going.
-            if vendetta_agents::agents::prompts::withdraw(&target, &held.command).is_ok() {
-                prompts
-                    .lock()
-                    .unwrap()
-                    .cancel(&held.id, chrono::Utc::now().timestamp_millis());
-                resend.push(held);
+            match vendetta_agents::agents::prompts::withdraw(&target, &held.command) {
+                Ok(()) => {
+                    prompts
+                        .lock()
+                        .unwrap()
+                        .cancel(&held.id, chrono::Utc::now().timestamp_millis());
+                    resend.push(held);
+                }
+                Err(error) if vendetta_protocol::uncertain(&error) => unsure += 1,
+                Err(_) => {}
             }
         }
-        resend
+        (resend, unsure)
     }
 
     /// Sends `text` to agent `id` as `origin` sent it first, through

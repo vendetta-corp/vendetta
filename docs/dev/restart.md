@@ -4,7 +4,7 @@ These rules are the owner's, as `agents.md`'s are (`restart_agent`, `src/control
 
 - Restart is the owner's and the worker's: the exact process stops and its conversation resumes through the same restore a resume uses; declared ones are paused while they stop and resumed as the owner's.
 - Refused mid-turn or with a question or approval open unless forced.
-- Prompts the bridge held are withdrawn first and sent again exactly once, never on failure; their text and the newest read prompt's stay in memory only.
+- Prompts the bridge held are withdrawn first and sent again exactly once, never on failure; the chat is told how many were not; their text and the newest read prompt's stay in memory only.
 - The worker restarts on its own only:
   - an agent whose turn ended on a refused login renewed since it started, once per 30 minutes, resending only a prompt it read within the ten minutes before;
   - with `[harnesses] restart_stale_when_idle`, one idle ten minutes on an older build, once per build (`agents::builds` judges builds from executables alone);
