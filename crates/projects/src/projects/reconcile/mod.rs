@@ -110,8 +110,10 @@ pub fn start(
     vendetta_instance::Builder::new()
         .name("project-files".into())
         .spawn(move || {
-            let heartbeat =
-                vendetta_protocol_rt::Heartbeat::new("Project files", Duration::from_secs(120));
+            let heartbeat = vendetta_protocol_rt::Heartbeat::new(
+                "Project files",
+                vendetta_protocol::deadline("PROJECT_FILES_HUNG", Duration::from_secs(120)),
+            );
             let mut reconciler = Reconciler::new(tmux_socket, alert, scans);
             // Agent listings keep the worker scanning: only while a trusted
             // file declares an agent.
@@ -433,7 +435,7 @@ impl Reconciler {
         if self.live.is_some() {
             self.agents(&trust, heartbeat)?;
         }
-        self.tell_sandboxes();
+        self.tell_sandboxes(heartbeat);
         self.publish(&trust);
         self.publish_workflows(&trust, heartbeat);
         Ok(())

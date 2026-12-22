@@ -14,7 +14,7 @@ impl Reconciler {
     /// Tells each running sandbox which of its agents its project file
     /// declares, when that changed and every [`TELL_AGAIN`], as its worker
     /// keeps that in memory only.
-    pub(super) fn tell_sandboxes(&mut self) {
+    pub(super) fn tell_sandboxes(&mut self, heartbeat: &vendetta_protocol_rt::Heartbeat) {
         let Ok(store) = bindings::current() else {
             return;
         };
@@ -36,8 +36,9 @@ impl Reconciler {
             }
             if let Some(link) =
                 vendetta_people::people::sandboxes::link::links().and_then(|links| links.get(&name))
-                && let Err(error) =
+                && let Err(error) = heartbeat.step(|| {
                     vendetta_people::people::sandboxes::project_file::tell_declared(&link, &keys)
+                })
             {
                 eprintln!("Project files: {name}: declared agents not told: {error:#}");
             }

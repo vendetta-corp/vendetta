@@ -209,12 +209,11 @@ impl Reconciler {
         let (control, _) = self.control().map_err(Failed::Certain)?;
         let args = create_args(spec, project, choice);
         // In its manager's team from the start, so a sub-manager's brief names it.
-        let created = match manager {
+        let created = heartbeat.step(|| match manager {
             Some(manager) => control.create_for(manager, args),
             None => control.call("create_agent", args),
-        };
+        });
         let receipt = created.map_err(Failed::Uncertain)?;
-        heartbeat.beat();
         // One bounded wait: for its process, or with a brief to send, for it
         // to take input. Each step below beats the heartbeat.
         let briefing = (!spec.manager).then_some(spec.brief.as_ref()).flatten();
@@ -246,9 +245,8 @@ impl Reconciler {
             for attempt in 0..BRIEF_TRIES {
                 match await_agent(control, &receipt, &spec.provider, true, claim, heartbeat) {
                     Ok(ready) => {
-                        heartbeat.beat();
-                        let sent = control.send_as_worker(&ready.id, brief, "Project brief");
-                        heartbeat.beat();
+                        let sent = heartbeat
+                            .step(|| control.send_as_worker(&ready.id, brief, "Project brief"));
                         if moved(&sent) && attempt + 1 < BRIEF_TRIES {
                             continue;
                         }
@@ -318,10 +316,9 @@ impl Reconciler {
         claim: &(String, String, i64),
     ) -> std::result::Result<Started, Failed> {
         let control = self.routed().map_err(Failed::Certain)?;
-        let receipt = control
-            .call("create_agent", create_args(spec, sandbox, choice))
+        let receipt = heartbeat
+            .step(|| control.call("create_agent", create_args(spec, sandbox, choice)))
             .map_err(sandbox_failure)?;
-        heartbeat.beat();
         let pane = receipt["sandbox"]["pane"]
             .as_str()
             .unwrap_or_default()
@@ -371,9 +368,8 @@ impl Reconciler {
                     heartbeat,
                 ) {
                     Ok(ready) => {
-                        heartbeat.beat();
-                        let sent = control.send_as_worker(&ready.id, brief, "Project brief");
-                        heartbeat.beat();
+                        let sent = heartbeat
+                            .step(|| control.send_as_worker(&ready.id, brief, "Project brief"));
                         if moved(&sent) && attempt + 1 < BRIEF_TRIES {
                             continue;
                         }
@@ -404,10 +400,9 @@ impl Reconciler {
         let control = self.routed().map_err(Failed::Certain)?;
         let mut args = create_args(spec, project, choice);
         args["place"] = json!(place);
-        let receipt = control
-            .call("create_agent", args)
+        let receipt = heartbeat
+            .step(|| control.call("create_agent", args))
             .map_err(sandbox_failure)?;
-        heartbeat.beat();
         let worker = place.split('/').next().unwrap_or_default().to_owned();
         let pane = receipt["pane"]
             .as_str()
@@ -456,9 +451,8 @@ impl Reconciler {
                     heartbeat,
                 ) {
                     Ok(ready) => {
-                        heartbeat.beat();
-                        let sent = control.send_as_worker(&ready.id, brief, "Project brief");
-                        heartbeat.beat();
+                        let sent = heartbeat
+                            .step(|| control.send_as_worker(&ready.id, brief, "Project brief"));
                         if moved(&sent) && attempt + 1 < BRIEF_TRIES {
                             continue;
                         }
@@ -494,8 +488,8 @@ impl Reconciler {
         // Asked of its worker by key, which finds one of any age while its
         // transcript is kept: a listing holds only each worker's newest
         // journals of the week. A worker that cannot be asked fails the call.
-        let history = control
-            .call("list_history", json!({"conversation_key": conversation}))
+        let history = heartbeat
+            .step(|| control.call("list_history", json!({"conversation_key": conversation})))
             .map_err(|error| {
                 Failed::Certain(anyhow::anyhow!(
                     "{worker}'s history cannot be read now: {error:#}"
@@ -513,10 +507,9 @@ impl Reconciler {
             )));
         };
         let id = entry["id"].as_str().unwrap_or_default().to_owned();
-        control
-            .call("resume_agent", json!({"id": id}))
+        heartbeat
+            .step(|| control.call("resume_agent", json!({"id": id})))
             .map_err(sandbox_failure)?;
-        heartbeat.beat();
         let provider = &spec.provider;
         let mut found = await_listed(
             control,
@@ -583,17 +576,16 @@ impl Reconciler {
             )));
         }
         let control = self.routed().map_err(Failed::Certain)?;
-        let history = control
-            .call("list_history", json!({"conversation_key": conversation}))
+        let history = heartbeat
+            .step(|| control.call("list_history", json!({"conversation_key": conversation})))
             .map_err(Failed::Certain)?;
         let entry = listed(&history, &conversation)
             .context("The host does not list its conversation yet")
             .map_err(Failed::Certain)?;
         let id = entry["id"].as_str().unwrap_or_default().to_owned();
-        control
-            .call("resume_agent", json!({"id": id}))
+        heartbeat
+            .step(|| control.call("resume_agent", json!({"id": id})))
             .map_err(sandbox_failure)?;
-        heartbeat.beat();
         let provider = &spec.provider;
         let mut found = await_listed(
             control,
@@ -811,11 +803,13 @@ pub(super) fn await_listed(
             };
             let taking = !ready
                 || (session.is_some()
-                    && control
-                        .call(
-                            "read_agent",
-                            json!({"id": found.id, "lines": 1, "check_input": true}),
-                        )
+                    && heartbeat
+                        .step(|| {
+                            control.call(
+                                "read_agent",
+                                json!({"id": found.id, "lines": 1, "check_input": true}),
+                            )
+                        })
                         .is_ok_and(|status| status["input_ready"] == true));
             if !found.process_key.is_empty() {
                 seen = Some(found.process_key.clone());

@@ -61,6 +61,16 @@ impl Heartbeat {
         }
         self.0.last.store(now(), Ordering::Release);
     }
+
+    /// Does `work` as one step of the loop, a beat before and after it: every
+    /// call to another process it makes, asked again or not, ends well before
+    /// the loop would count as hung ([`crate::deadline::by`]).
+    pub fn step<T>(&self, work: impl FnOnce() -> T) -> T {
+        self.beat();
+        let done = crate::deadline::by(Instant::now() + self.0.limit * 3 / 4, work);
+        self.beat();
+        done
+    }
 }
 
 /// The first watch quiet past its limit at `now`, with how long it was quiet.
@@ -155,6 +165,15 @@ fn monitor() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_steps_calls_end_before_its_loop_counts_as_hung() {
+        let limit = Duration::from_secs(120);
+        let heartbeat = Heartbeat::new("step", limit);
+        let left = heartbeat.step(crate::deadline::left).unwrap();
+        assert!(left > Duration::ZERO && left < limit, "{left:?}");
+        assert_eq!(crate::deadline::left(), None);
+    }
 
     #[test]
     fn only_watches_quiet_past_their_limit_are_hung() {
