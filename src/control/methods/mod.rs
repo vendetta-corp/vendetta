@@ -27,6 +27,7 @@ pub(crate) use vendetta_protocol::{
 };
 
 mod agent_ops;
+mod asked;
 mod auth;
 mod deletion_ops;
 mod discovery_ops;
@@ -38,6 +39,7 @@ mod team_ops;
 #[cfg(test)]
 pub(in crate::control::methods) use agent_ops::idle_activity_key;
 pub(in crate::control::methods) use agent_ops::{AgentProcess, CLOSE_EXIT, idle_state};
+pub(crate) use asked::still_unknown;
 pub(in crate::control::methods) use auth::claimed_origin;
 pub(crate) use auth::{CalledBy, ancestors, decode_image};
 pub(in crate::control::methods) use deletion_ops::{
@@ -147,6 +149,8 @@ pub(crate) struct Control {
     /// a person's link, whose shares are sandbox projects alone, so no
     /// listing it makes needs a scan of `/proc` or the terminals.
     sandboxes_only: bool,
+    /// The command it runs under a request ID ([`Self::begin_asked`]).
+    asked: Option<asked::Asked>,
 }
 
 impl Control {
@@ -202,6 +206,7 @@ impl Control {
             coordinator_link: false,
             linked_owner: false,
             sandboxes_only: false,
+            asked: None,
         }
     }
 
@@ -319,7 +324,10 @@ impl Control {
     }
 
     pub(crate) fn fleet_handle(&mut self, target: crate::worker::fleet::Target) -> String {
-        self.fleet_handles.handle("fleet", target)
+        // Its own connection's: a handle kept from another names nothing,
+        // rather than whichever agent this one listed in its place.
+        let namespace = self.namespace.clone();
+        self.fleet_handles.handle(&namespace, target)
     }
 
     pub(crate) fn fleet_target(&self, id: &str) -> Option<crate::worker::fleet::Target> {

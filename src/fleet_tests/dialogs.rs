@@ -26,19 +26,19 @@ fn another_workers_agent_in_input_has_its_dialog_read_and_answered_only_by_the_o
                     listed["worker"]["id"] == b_id.as_str()
                         && listed["worker"]["pid"] == agent.pid
                         && listed["state"] == "input"
+                        && listed["session_id"] != ""
                 })
                 .cloned()
         },
     );
-    let id = &seen["id"];
+    // By its key: a handle is the connection's that listed it.
+    let id = &seen["conversation_key"];
 
     let read = a.owner("read_agent_dialog", json!({"id": id}));
-    assert_eq!(read["id"], *id, "{read}");
     assert!(read["dialog"].is_null(), "{read}");
 
     let answer = json!({"id": id, "dialog_id": "none", "option": 0});
     let answered = a.owner("answer_agent_dialog", answer.clone());
-    assert_eq!(answered["id"], *id, "{answered}");
     assert_eq!(answered["answered"], false, "{answered}");
 
     // An agent of A's is refused here, before B runs it as its owner's.

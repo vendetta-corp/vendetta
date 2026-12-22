@@ -3,9 +3,11 @@
 //! `request_id` their caller made, so the same command asked again (after a
 //! lost connection) is answered with its first result and runs nothing.
 //! Each is saved, `Running`, before it runs; a refusal is forgotten, as it
-//! ran nothing; a `Running` left by a restart answers uncertain. IDs and
-//! results only: never a prompt's text. Kept a day, at most 1024.
-use anyhow::{Context, Result, anyhow, bail};
+//! ran nothing; a `Running` left by a restart answers uncertain. One passed on
+//! to another worker names it, which keeps the result under the same ID: while
+//! this one's is unknown, asking again asks there. IDs, keys and results only:
+//! never a prompt's text. Kept a day, at most 1024, and as many of each person's.
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -13,6 +15,8 @@ use std::{
     sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock},
     time::{Duration, Instant},
 };
+use vendetta_people::people::remote::PassedOn;
+use vendetta_protocol::{Uncertain, sandbox_identity, uncertain};
 
 const FILE: &str = "requests.json";
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
@@ -26,12 +30,24 @@ const WAIT: Duration = Duration::from_secs(30);
 const MAX_ERROR: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Request {
-    method: String,
-    id: String,
+    #[serde(flatten)]
+    key: Key,
     at_ms: i64,
     outcome: Outcome,
+    /// The worker it was passed on to run on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    passed_on: Option<PassedOn>,
+}
+
+/// What makes two asks the same command.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Key {
+    /// The person who asked across a share: their IDs are their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    person: Option<String>,
+    method: String,
+    id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -70,8 +86,11 @@ pub(crate) enum Begin {
 /// result. Dropped unfinished, it is uncertain.
 pub(crate) struct Ticket {
     ledger: Arc<Ledger>,
-    method: String,
-    id: String,
+    key: Key,
+    /// Asked before, its outcome unknown: where it went then.
+    before: Option<PassedOn>,
+    /// This ask went there too.
+    passed: bool,
     finished: bool,
 }
 
@@ -96,8 +115,12 @@ pub(crate) fn open_worker() -> Arc<Ledger> {
 
 /// Takes `request_id` out of a retried method's `params`, checked: what the
 /// call does under it. `None` for other methods, a call without one, or
-/// outside the worker, where it just runs.
-pub(crate) fn begin(method: &str, params: &mut Value) -> Result<Option<Begin>> {
+/// outside the worker, where it just runs. `person` asks across a share.
+pub(crate) fn begin(
+    person: Option<&str>,
+    method: &str,
+    params: &mut Value,
+) -> Result<Option<Begin>> {
     if !vendetta_protocol_rt::RETRIED.contains(&method) {
         return Ok(None);
     }
@@ -116,16 +139,15 @@ pub(crate) fn begin(method: &str, params: &mut Value) -> Result<Option<Begin>> {
     let Some(ledger) = INSTALLED.get() else {
         return Ok(None);
     };
-    ledger.begin(method, id).map(Some)
+    let key = Key {
+        person: person.map(str::to_owned),
+        method: method.to_owned(),
+        id: id.to_owned(),
+    };
+    ledger.begin(key).map(Some)
 }
 
 use vendetta_protocol::now_ms_i64 as now_ms;
-
-/// An error that leaves the outcome unknown: a lost link's, or one that says so.
-fn uncertain(error: &anyhow::Error) -> bool {
-    vendetta_protocol_rt::uncertain(error)
-        || format!("{error:#}").to_lowercase().contains("uncertain")
-}
 
 fn bounded(mut text: String) -> String {
     if text.len() > MAX_ERROR {
@@ -151,7 +173,7 @@ impl Ledger {
                 request.outcome = Outcome::Uncertain {
                     error: format!(
                         "Vendetta restarted while {} ran; its outcome is uncertain, check before trying again",
-                        request.method
+                        request.key.method
                     ),
                 };
             }
@@ -192,26 +214,32 @@ impl Ledger {
         .with_context(|| format!("Write {}", path.display()))
     }
 
-    pub(crate) fn begin(self: &Arc<Self>, method: &str, id: &str) -> Result<Begin> {
+    fn begin(self: &Arc<Self>, key: Key) -> Result<Begin> {
         let deadline = Instant::now() + WAIT;
         let mut requests = self.lock();
-        loop {
-            let found = requests
-                .iter()
-                .find(|request| request.method == method && request.id == id)
-                .map(|request| request.outcome.clone());
-            match found {
-                None => break,
-                Some(Outcome::Done { result }) => return Ok(Begin::Answer(Ok(result))),
-                Some(Outcome::Uncertain { error }) => {
-                    return Ok(Begin::Answer(Err(anyhow!("{error}"))));
+        while let Some(found) = requests.iter_mut().find(|request| request.key == key) {
+            match (&found.outcome, &found.passed_on) {
+                (Outcome::Done { result }, _) => return Ok(Begin::Answer(Ok(result.clone()))),
+                // The worker it went to knows, and runs it only if it never
+                // came there. Its age stays the first ask's, so it is
+                // forgotten here before it is there. On disk it is uncertain
+                // already, as a restart would make it.
+                (Outcome::Uncertain { .. }, Some(before)) => {
+                    let before = before.clone();
+                    found.outcome = Outcome::Running;
+                    return Ok(Begin::Run(self.ticket(key, Some(before))));
                 }
-                Some(Outcome::Running) => {
+                (Outcome::Uncertain { error }, None) => {
+                    return Ok(Begin::Answer(Err(Uncertain(error.clone()).into())));
+                }
+                (Outcome::Running, _) => {
                     let left = deadline.saturating_duration_since(Instant::now());
                     if left.is_zero() {
-                        return Ok(Begin::Answer(Err(anyhow!(
-                            "{method} under request_id {id} is still running; ask again under the same ID for its result"
-                        ))));
+                        return Ok(Begin::Answer(Err(Uncertain(format!(
+                            "{} under request_id {} is still running; ask again under the same ID for its result",
+                            key.method, key.id
+                        ))
+                        .into())));
                     }
                     #[cfg(test)]
                     self.waiting
@@ -228,68 +256,137 @@ impl Ledger {
         let before = requests.clone();
         let now = now_ms();
         requests.retain(|request| now - request.at_ms < KEPT_MS);
+        // A person's asks push out their own only.
+        let theirs = |request: &Request| request.key.person == key.person;
+        let mut excess =
+            (requests.iter().filter(|r| theirs(r)).count() + 1).saturating_sub(MAX_REQUESTS);
+        requests.retain(|request| {
+            let dropped = excess > 0 && theirs(request);
+            excess -= usize::from(dropped);
+            !dropped
+        });
         requests.push(Request {
-            method: method.to_owned(),
-            id: id.to_owned(),
+            key: key.clone(),
             at_ms: now,
             outcome: Outcome::Running,
+            passed_on: None,
         });
-        let excess = requests.len().saturating_sub(MAX_REQUESTS);
-        requests.drain(..excess);
         if let Err(error) = self.save(&requests, true) {
             *requests = before;
-            return Err(error.context(format!("{method} could not be recorded, so it did not run")));
+            return Err(error.context(format!(
+                "{} could not be recorded, so it did not run",
+                key.method
+            )));
         }
-        Ok(Begin::Run(Ticket {
-            ledger: self.clone(),
-            method: method.to_owned(),
-            id: id.to_owned(),
-            finished: false,
-        }))
+        Ok(Begin::Run(self.ticket(key, None)))
     }
 
-    fn end(&self, method: &str, id: &str, outcome: Option<Outcome>) {
-        let mut requests = self.lock();
-        match outcome {
-            Some(outcome) => {
-                if let Some(request) = requests
-                    .iter_mut()
-                    .find(|request| request.method == method && request.id == id)
-                {
-                    request.outcome = outcome;
-                }
-            }
-            None => requests.retain(|request| !(request.method == method && request.id == id)),
+    fn ticket(self: &Arc<Self>, key: Key, before: Option<PassedOn>) -> Ticket {
+        Ticket {
+            ledger: self.clone(),
+            key,
+            before,
+            passed: false,
+            finished: false,
         }
-        // Best effort: its effect is done either way.
+    }
+
+    /// `key`'s command, changed by `change`, or forgotten when it says so.
+    fn update(&self, key: &Key, change: impl FnOnce(&mut Request) -> bool) {
+        let mut requests = self.lock();
+        if let Some(at) = requests.iter().position(|request| request.key == *key)
+            && !change(&mut requests[at])
+        {
+            requests.remove(at);
+        }
+        // Best effort: without it, the start on disk answers uncertain.
         if let Err(error) = self.save(&requests, false) {
-            eprintln!("A retried command's result was not saved: {error:#}");
+            eprintln!("A retried command's progress was not saved: {error:#}");
         }
         drop(requests);
         self.ended.notify_all();
     }
+
+    fn end(&self, key: &Key, outcome: Option<Outcome>) {
+        self.update(key, |request| match outcome {
+            Some(outcome) => {
+                request.outcome = outcome;
+                true
+            }
+            None => false,
+        });
+    }
 }
 
 impl Ticket {
-    /// Records how the command ended: a result is kept, as is an uncertain
-    /// error; a refusal (`rejected`) or any other error ran nothing, and is
-    /// forgotten so the same command may run again.
-    pub(crate) fn finish(mut self, result: &Result<Value>) {
+    pub(crate) fn method(&self) -> &str {
+        &self.key.method
+    }
+
+    /// The ID the command goes to `to` under, which keeps all it is passed
+    /// under one caller, this worker: a person's IDs are made theirs, and a
+    /// sandbox's host's never meet the ones used inside.
+    pub(crate) fn id_for(&self, to: &PassedOn) -> String {
+        let scoped = |from: &str| vendetta_protocol_rt::scoped_request_id(from, &self.key.id);
+        let sandbox = to.to.starts_with("sandbox:") || sandbox_identity(&to.to).is_some();
+        match &self.key.person {
+            Some(person) => scoped(&format!("person:{person}")),
+            None if sandbox => scoped("host"),
+            None => self.key.id.clone(),
+        }
+    }
+
+    /// Where the command went when first asked, its outcome unknown since.
+    pub(crate) fn before(&self) -> Option<&PassedOn> {
+        self.before.as_ref()
+    }
+
+    /// The command goes to another worker, `to`, which keeps its result
+    /// under this ID. Asked again, only where it first went.
+    pub(crate) fn pass_on(&mut self, to: PassedOn) -> Result<()> {
+        if let Some(before) = &self.before {
+            ensure!(
+                *before == to,
+                "it first went to {}, and would now go to {}",
+                before.to,
+                to.to
+            );
+        }
+        self.passed = true;
+        self.ledger.update(&self.key, |request| {
+            request.passed_on = Some(to);
+            true
+        });
+        Ok(())
+    }
+
+    /// Records how the command ended, and gives what to answer: a result is
+    /// kept, as is an uncertain error; a refusal (`rejected`) or any other
+    /// error ran nothing, and is forgotten so the same command may run
+    /// again. One asked again is settled only by an answer of the worker it
+    /// first went to.
+    pub(crate) fn finish(mut self, result: Result<Value>) -> Result<Value> {
         self.finished = true;
-        let outcome = match result {
+        let result = match result {
+            result if self.before.is_none() => result,
+            Ok(value) if self.passed => Ok(value),
+            result => Err(crate::control::methods::still_unknown(
+                &self.key.method,
+                result,
+            )),
+        };
+        let outcome = match &result {
             Ok(value) if value["rejected"] == true => None,
             Ok(value) => Some(Outcome::Done {
                 result: value.clone(),
             }),
             Err(error) if uncertain(error) => Some(Outcome::Uncertain {
-                error: bounded(format!(
-                    "{} is uncertain: {error:#}; it ran at most once, check before trying again",
-                    self.method
-                )),
+                error: bounded(format!("{error:#}")),
             }),
             Err(_) => None,
         };
-        self.ledger.end(&self.method, &self.id, outcome);
+        self.ledger.end(&self.key, outcome);
+        result
     }
 }
 
@@ -297,12 +394,11 @@ impl Drop for Ticket {
     fn drop(&mut self) {
         if !self.finished {
             self.ledger.end(
-                &self.method,
-                &self.id,
+                &self.key,
                 Some(Outcome::Uncertain {
                     error: format!(
                         "{} ended without a result; its outcome is uncertain, check before trying again",
-                        self.method
+                        self.key.method
                     ),
                 }),
             );
@@ -319,15 +415,23 @@ mod tests {
         Arc::new(Ledger::open(Some(directory.path().join(FILE))).unwrap())
     }
 
+    fn key(method: &str, id: &str) -> Key {
+        Key {
+            person: None,
+            method: method.into(),
+            id: id.into(),
+        }
+    }
+
     fn run(ledger: &Arc<Ledger>, id: &str) -> Ticket {
-        match ledger.begin("send_message", id).unwrap() {
+        match ledger.begin(key("send_message", id)).unwrap() {
             Begin::Run(ticket) => ticket,
             Begin::Answer(answer) => panic!("asked before: {answer:?}"),
         }
     }
 
     fn answer(ledger: &Arc<Ledger>, id: &str) -> Result<Value> {
-        match ledger.begin("send_message", id).unwrap() {
+        match ledger.begin(key("send_message", id)).unwrap() {
             Begin::Run(_) => panic!("ran again"),
             Begin::Answer(answer) => answer,
         }
@@ -337,14 +441,16 @@ mod tests {
     fn the_same_id_again_answers_the_first_result_and_runs_once() {
         let directory = tempfile::tempdir().unwrap();
         let ledger = ledger(&directory);
-        run(&ledger, "a").finish(&Ok(json!({"id":"x","submitted":true})));
+        run(&ledger, "a")
+            .finish(Ok(json!({"id":"x","submitted":true})))
+            .unwrap();
         assert_eq!(
             answer(&ledger, "a").unwrap(),
             json!({"id":"x","submitted":true})
         );
         // Keyed by method too, and another ID runs.
         assert!(matches!(
-            ledger.begin("interrupt_agent", "a").unwrap(),
+            ledger.begin(key("interrupt_agent", "a")).unwrap(),
             Begin::Run(_)
         ));
         drop(run(&ledger, "b"));
@@ -371,7 +477,7 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "the ask never waited");
             std::thread::sleep(Duration::from_millis(1));
         }
-        ticket.finish(&Ok(json!({"interrupt_sent":true})));
+        ticket.finish(Ok(json!({"interrupt_sent":true}))).unwrap();
         assert_eq!(waiter.join().unwrap(), json!({"interrupt_sent":true}));
     }
 
@@ -384,41 +490,129 @@ mod tests {
         let reopened = self::ledger(&directory);
         let error = answer(&reopened, "a").unwrap_err();
         assert!(uncertain(&error), "{error:#}");
-        assert!(
-            !vendetta_protocol_rt::uncertain(&error),
-            "answered, not dropped"
-        );
+    }
+
+    /// A link's end after the command was written.
+    fn lost() -> anyhow::Error {
+        Uncertain("The sandbox's link ended".into()).into()
+    }
+
+    fn sandbox() -> PassedOn {
+        PassedOn::to("sandbox:groceries:k", false)
     }
 
     #[test]
-    fn a_refusal_or_error_is_forgotten_and_an_uncertain_one_kept() {
+    fn a_refusal_is_forgotten_and_an_unknown_outcome_kept_by_its_type_alone() {
         let directory = tempfile::tempdir().unwrap();
         let ledger = ledger(&directory);
-        run(&ledger, "a").finish(&Err(anyhow!("Unknown agent")));
-        run(&ledger, "a").finish(&Ok(json!({"submitted":false,"rejected":true})));
-        run(&ledger, "a").finish(&Err(vendetta_protocol_rt::Uncertain(
-            "The sandbox's link ended".into(),
-        )
-        .into()));
+        let end = |id: &str, result| run(&ledger, id).finish(result);
+        end("a", Err(anyhow::anyhow!("Unknown agent"))).unwrap_err();
+        end("a", Ok(json!({"submitted":false,"rejected":true}))).unwrap();
+        // Words say nothing: only what cannot know its outcome is uncertain.
+        end("a", Err(anyhow::anyhow!("uncertain what you mean"))).unwrap_err();
+        end("a", Err(lost())).unwrap_err();
         let error = answer(&ledger, "a").unwrap_err();
         assert!(format!("{error:#}").contains("link ended"), "{error:#}");
         assert!(uncertain(&error));
-        run(&ledger, "b").finish(&Err(anyhow!(
-            "Agent exit could not be observed; outcome is uncertain, do not retry"
-        )));
-        assert!(answer(&ledger, "b").is_err());
+        let plain = anyhow::anyhow!("Native text outcome is unknown");
+        end("b", Err(vendetta_protocol::unknown(plain))).unwrap_err();
+        assert!(uncertain(&answer(&ledger, "b").unwrap_err()));
+    }
+
+    #[test]
+    fn one_passed_on_is_asked_there_again_until_that_worker_answers() {
+        let directory = tempfile::tempdir().unwrap();
+        let ledger = ledger(&directory);
+        let mut ticket = run(&ledger, "a");
+        ticket.pass_on(sandbox()).unwrap();
+        ticket.finish(Err(lost())).unwrap_err();
+        // Kept across a restart, and one that ends while it runs too.
+        let ledger = self::ledger(&directory);
+        let ticket = run(&ledger, "a");
+        assert_eq!(ticket.before(), Some(&sandbox()));
+        // Refused before it went there again: still unknown, for the first.
+        let error = ticket
+            .finish(Err(anyhow::anyhow!("sandbox_unreachable: x")))
+            .unwrap_err();
+        assert!(uncertain(&error), "{error:#}");
+        // So is a refusal made here, or by the way there.
+        let error = run(&ledger, "a")
+            .finish(Ok(json!({"rejected":true,"reason":"kept"})))
+            .unwrap_err();
+        assert!(uncertain(&error), "{error:#}");
+        let mut ticket = run(&ledger, "a");
+        ticket.pass_on(sandbox()).unwrap();
+        let error = ticket.finish(Err(anyhow::anyhow!("busy"))).unwrap_err();
+        assert!(uncertain(&error), "{error:#}");
+        // Never elsewhere.
+        let mut ticket = run(&ledger, "a");
+        let elsewhere = ticket.pass_on(PassedOn::to("sandbox:other:k", false));
+        ticket.finish(elsewhere.map(|()| json!({}))).unwrap_err();
+        let mut ticket = run(&ledger, "a");
+        ticket.pass_on(sandbox()).unwrap();
+        ticket.finish(Ok(json!({"submitted":true}))).unwrap();
+        assert_eq!(answer(&ledger, "a").unwrap(), json!({"submitted":true}));
+    }
+
+    #[test]
+    fn a_persons_ids_are_their_own_and_push_out_no_one_elses() {
+        let directory = tempfile::tempdir().unwrap();
+        let ledger = ledger(&directory);
+        let theirs = |id: &str| Key {
+            person: Some("ana".into()),
+            ..key("send_message", id)
+        };
+        run(&ledger, "a").finish(Ok(json!({"mine":true}))).unwrap();
+        let Begin::Run(ticket) = ledger.begin(theirs("a")).unwrap() else {
+            panic!("answered with another's result");
+        };
+        ticket.finish(Ok(json!({"mine":false}))).unwrap();
+        ledger.lock().extend((0..MAX_REQUESTS).map(|n| Request {
+            key: theirs(&format!("n{n}")),
+            at_ms: now_ms(),
+            outcome: Outcome::Done { result: json!({}) },
+            passed_on: None,
+        }));
+        drop(ledger.begin(theirs("last")).unwrap());
+        assert_eq!(ledger.lock().len(), MAX_REQUESTS + 1);
+        assert_eq!(answer(&ledger, "a").unwrap(), json!({"mine":true}));
+    }
+
+    /// One ID of the owner's, of two people's, and of a caller inside the
+    /// sandbox are four commands there.
+    #[test]
+    fn an_id_is_passed_on_as_its_callers_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let ledger = ledger(&directory);
+        let inner = "vendetta:conversation:v1/7:fixture/3:one";
+        let agent = vendetta_protocol::sandbox_key("demo", inner).unwrap();
+        for to in [agent, "sandbox:demo".into()] {
+            let to = PassedOn::to(to, false);
+            let mut ids = std::collections::BTreeSet::from(["a".to_owned()]);
+            for person in [None, Some("ana"), Some("ben")] {
+                let key = Key {
+                    person: person.map(str::to_owned),
+                    ..key("send_message", "a")
+                };
+                ids.insert(ledger.ticket(key, None).id_for(&to));
+            }
+            assert_eq!(ids.len(), 4, "{ids:?}");
+        }
+        // The coordinator scopes another worker's.
+        let to = PassedOn::to("worker:b/demo", false);
+        assert_eq!(run(&ledger, "a").id_for(&to), "a");
     }
 
     #[test]
     fn request_ids_are_checked_and_taken_out() {
         let mut params = json!({"id":"x","request_id":"a\nb"});
-        assert!(begin("send_message", &mut params).is_err());
+        assert!(begin(None, "send_message", &mut params).is_err());
         let mut params = json!({"id":"x","request_id":"r"});
         // Outside the worker it just runs, without the field.
-        assert!(begin("send_message", &mut params).unwrap().is_none());
+        assert!(begin(None, "send_message", &mut params).unwrap().is_none());
         assert_eq!(params, json!({"id":"x"}));
         let mut params = json!({"request_id":"r"});
-        assert!(begin("list_agents", &mut params).unwrap().is_none());
+        assert!(begin(None, "list_agents", &mut params).unwrap().is_none());
         assert_eq!(params, json!({"request_id":"r"}));
     }
 }

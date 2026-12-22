@@ -3,25 +3,24 @@
 
 use super::lifecycle::resume;
 use super::{Handle, Target, id_target, link, timeout, wrap};
-use crate::people::remote::text;
-use crate::people::sandboxes::link::{Lease, Links};
+use crate::people::remote::{PassedOn, text};
+use crate::people::sandboxes::link::Links;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use vendetta_protocol::{sandbox_identity, sandbox_key};
 
-/// The sandbox's own handle for `target` on this channel.
-fn inner_id(lease: &mut Lease, target: &Target) -> Result<String> {
-    crate::people::remote::inner_handle(
-        |method, params| lease.call(method, params, Duration::from_secs(30)),
-        &target.key,
-        target.history,
-    )
-}
-
 /// Forwards a call about one sandbox agent or entry, its handle replaced by
 /// the sandbox's own, the answer's keys wrapped and handle the caller's.
-pub(super) fn forward(links: &Links, target: &Target, method: &str, args: Value) -> Result<Value> {
+pub(super) fn forward(
+    control: &mut dyn Handle,
+    links: &Links,
+    target: &Target,
+    method: &str,
+    mut args: Value,
+) -> Result<Value> {
+    let key = sandbox_key(&target.sandbox, &target.key).context("Not a sandbox's key")?;
+    control.pass_on(method, PassedOn::to(key, target.history), &mut args)?;
     let mut result = forward_raw(links, target, method, args)?;
     wrap(&target.sandbox, &mut result);
     Ok(result)
@@ -32,14 +31,20 @@ pub(super) fn forward_raw(
     links: &Links,
     target: &Target,
     method: &str,
-    mut args: Value,
+    args: Value,
 ) -> Result<Value> {
     let link = link(links, &target.sandbox)?;
     let mut lease = link.lease()?;
-    let id = inner_id(&mut lease, target)?;
     let host_id = args["id"].clone();
-    args["id"] = json!(id);
-    let mut result = lease.call(method, args.clone(), timeout(method, &args))?;
+    let timeout = timeout(method, &args);
+    let mut result = crate::people::remote::call_inner(
+        |method, params, timeout| lease.call(method, params, timeout),
+        &target.key,
+        target.history,
+        method,
+        args,
+        timeout,
+    )?;
     crate::people::remote::restore_id(&mut result, host_id);
     Ok(result)
 }
@@ -99,15 +104,15 @@ pub(super) fn by_id(
             &args["origin"],
             text(&args, "text")
         ));
-        return forward(links, &target, method, args).map(Some);
+        return forward(control, links, &target, method, args).map(Some);
     }
     if method == "send_image" {
         let mut args = args.clone();
         let origin = control.origin_for_sandbox(None)?;
         args["text"] = json!(attributed(links, &target, &origin, text(&args, "text")));
-        return forward(links, &target, method, args).map(Some);
+        return forward(control, links, &target, method, args).map(Some);
     }
-    let result = forward(links, &target, method, args.clone())?;
+    let result = forward(control, links, &target, method, args.clone())?;
     if matches!(method, "read_agent_messages" | "read_agent_history") {
         note_read(control, &target, method, &result);
     }
@@ -232,7 +237,7 @@ fn declared_guard(
         )?)),
         "close_agent" => {
             let paused = vendetta_agents::agents::bindings::pause(&refs)?;
-            let result = forward(links, target, method, args.clone());
+            let result = forward(control, links, target, method, args.clone());
             // Not stopped after all: not paused either. One still stopping
             // got the SIGTERM, and may be force stopped: it stays paused.
             if !result

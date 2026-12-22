@@ -20,7 +20,7 @@ use std::{
 };
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
 use vendetta_people::people::remote::{
-    SECTIONS, extend, restore_id, sort_history, sort_overview, text,
+    PassedOn, SECTIONS, extend, restore_id, sort_history, sort_overview, text,
 };
 use vendetta_protocol::{Event, worker_identity};
 
@@ -1108,6 +1108,8 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             .context("This worker has no id with the coordinator yet")?;
         forwarded["managed_by"] = json!(vendetta_agents::agents::shared::up(&me, manager));
     }
+    let to = PassedOn::to(format!("worker:{worker}/{rest}"), false);
+    control.pass_on("create_agent", to, &mut forwarded)?;
     let result = ask(
         link,
         "fleet_create",
@@ -1162,6 +1164,8 @@ fn by_id(
         forwarded["origin"] = control.origin_for_sandbox(args.get("origin").cloned())?;
     }
     let host_id = args["id"].clone();
+    let to = PassedOn::to(target.key.clone(), target.history);
+    control.pass_on(name, to, &mut forwarded)?;
     let mut result = ask(
         link,
         "fleet_call",

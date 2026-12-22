@@ -4,7 +4,7 @@ use super::attach::ensure_attach;
 use super::forward::{forward, forward_raw};
 use super::listings::{ENTRY_SERVER, is_master_folder, sandbox_history};
 use super::{Handle, Target, host_key, id_target, link, timeout, unwrap_key, wrap};
-use crate::people::remote::text;
+use crate::people::remote::{PassedOn, text};
 use crate::people::sandboxes::link::{Link, Links};
 use crate::people::sandboxes::report::Op;
 use crate::people::sandboxes::{
@@ -237,12 +237,16 @@ pub(super) fn create(
         forwarded["effort"] = json!(choice.effort);
     }
     let cwd = std::path::Path::new(text(args, "cwd"));
+    let mut passed = PassedOn::to(format!("sandbox:{name}"), false);
     if chats {
-        forwarded["cwd"] = json!(chats_cwd(
-            &link.sandbox.clone,
-            text(args, "cwd"),
-            args["name"].as_str()
-        )?);
+        // Asked again, the folder its first ask made is its own still.
+        let made = control
+            .passed_on("create_agent")
+            .and_then(|before| before.cwd);
+        let cwd = made.as_deref().unwrap_or(text(args, "cwd"));
+        let cwd = chats_cwd(&link.sandbox.clone, cwd, args["name"].as_str())?;
+        forwarded["cwd"] = json!(cwd);
+        passed.cwd = Some(cwd);
     } else if !cwd.starts_with(&link.sandbox.clone) {
         forwarded["cwd"] = json!(link.sandbox.clone);
     }
@@ -270,6 +274,7 @@ pub(super) fn create(
             .collect();
         vendetta_agents::agents::joining::begin_in_sandbox(manager, &name, before)
     });
+    control.pass_on("create_agent", passed, &mut forwarded)?;
     let mut receipt = link.call(
         "create_agent",
         forwarded.clone(),
@@ -411,7 +416,7 @@ pub(super) fn resume(
         crate::people::above::above().check_start(&target.sandbox, provider, None)?;
     }
     let link = links.start_sandbox(&target.sandbox)?;
-    let mut receipt = forward(links, target, "resume_agent", args.clone())?;
+    let mut receipt = forward(control, links, target, "resume_agent", args.clone())?;
     let name = target.sandbox.clone();
     // The resumed process, once the sandbox lists it.
     let deadline = std::time::Instant::now() + Duration::from_secs(20);

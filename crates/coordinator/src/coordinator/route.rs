@@ -77,6 +77,17 @@ const KEY_ARGS: &[&str] = &[
     "members",
 ];
 
+/// A request ID of worker `caller`'s, made its own on the worker that runs
+/// the request, which keeps every worker's: two using one never meet.
+fn scope_request(caller: &str, args: &mut Value) {
+    if let Some(id) = args["request_id"].as_str() {
+        args["request_id"] = json!(vendetta_protocol_rt::scoped_request_id(
+            &format!("worker:{caller}"),
+            id
+        ));
+    }
+}
+
 struct Session {
     name: String,
     link: Arc<Link>,
@@ -172,7 +183,7 @@ impl Router {
     ) -> Result<Value> {
         match method {
             "fleet_list" => self.list(caller, params),
-            "fleet_call" => self.call(owner_caller, params),
+            "fleet_call" => self.call(caller, owner_caller, params),
             "fleet_create" => self.create(caller, params),
             "fleet_schedule" => self.schedule(caller, params),
             "fleet_host" => self.host(params),
@@ -237,7 +248,7 @@ impl Router {
 
     /// A call about one worker's agent or entry, named by its wrapped `key`:
     /// a handle in its arguments is that worker's own for it again.
-    fn call(&self, owner_caller: bool, params: Value) -> Result<Value> {
+    fn call(&self, caller: &str, owner_caller: bool, params: Value) -> Result<Value> {
         let key = params["key"].as_str().context("fleet_call names a key")?;
         let (id, inner) =
             worker_identity(key).with_context(|| format!("Not a worker's key: {key}"))?;
@@ -254,16 +265,14 @@ impl Router {
         unwrap_keys(id, &mut args)?;
         let link = self.link(id)?;
         let mut lease = link.lease_for_caller(owner_caller)?;
-        if args.get("id").is_some() {
-            let id = vendetta_people::people::remote::inner_handle(
-                |method, params| lease.call(method, params, Duration::from_secs(30)),
-                inner,
-                history,
-            )?;
-            args["id"] = json!(id);
-        }
+        scope_request(caller, &mut args);
         let timeout = BOUNDS.timeout(method, &args);
-        let mut result = lease.call(method, args, timeout)?;
+        let mut call = |method: &str, params, timeout| lease.call(method, params, timeout);
+        let mut result = if args.get("id").is_some() {
+            vendetta_people::people::remote::call_inner(call, inner, history, method, args, timeout)
+        } else {
+            call(method, args, timeout)
+        }?;
         WRAPPING.wrap(id, &mut result);
         Ok(result)
     }
@@ -313,6 +322,7 @@ impl Router {
         {
             *manager = inner.to_owned();
         }
+        scope_request(caller, &mut args);
         let mut result = link.lease()?.call(
             "create_agent",
             args.clone(),

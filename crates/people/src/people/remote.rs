@@ -225,6 +225,66 @@ pub fn inner_handle(
         })
 }
 
+/// `method` on a remote worker's agent or entry `key`: `args` with that
+/// worker's own handle for it on this channel, which `call` asks. Under a
+/// request ID it is asked even when nothing there has the key now: that very
+/// command, asked before, may have ended it, which only that worker knows.
+pub fn call_inner(
+    mut call: impl FnMut(&str, Value, Duration) -> anyhow::Result<Value>,
+    key: &str,
+    history: bool,
+    method: &str,
+    mut args: Value,
+    timeout: Duration,
+) -> anyhow::Result<Value> {
+    let found = inner_handle(
+        |method, params| call(method, params, Duration::from_secs(30)),
+        key,
+        history,
+    );
+    let gone = match found {
+        Ok(id) => {
+            args["id"] = json!(id);
+            None
+        }
+        Err(gone) if args.get("request_id").is_some() => {
+            args["id"] = json!("");
+            Some(gone)
+        }
+        Err(gone) => return Err(gone),
+    };
+    call(method, args, timeout).map_err(|error| match gone {
+        Some(gone) if !vendetta_protocol::uncertain(&error) => gone,
+        _ => error,
+    })
+}
+
+/// Where a command under a `request_id` was passed on to run: that worker
+/// keeps its result, so asking again asks it. Names only.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PassedOn {
+    /// The agent's or entry's key, wrapped with who runs it; for a launch, the
+    /// place it went to (`worker:…`, `sandbox:NAME`, `peer:…`).
+    pub to: String,
+    /// `to` is a history entry's conversation key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub history: bool,
+    /// A launch's folder made for it, which asking again uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+}
+
+impl PassedOn {
+    pub fn to(to: impl Into<String>, history: bool) -> Self {
+        Self {
+            to: to.into(),
+            history,
+            cwd: None,
+        }
+    }
+}
+
 /// A forwarded answer's handle, the caller's again in place of the remote's.
 pub fn restore_id(result: &mut Value, host_id: Value) {
     if result.get("id").is_some() {

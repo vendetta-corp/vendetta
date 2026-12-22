@@ -159,7 +159,8 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             let Some(target) = id_target(control, args)? else {
                 return Ok(None);
             };
-            let image = forward::forward(&links, &target, name, serde_json::to_value(read)?)?;
+            let image =
+                forward::forward(control, &links, &target, name, serde_json::to_value(read)?)?;
             Ok(serde_json::to_value(serde_json::from_value::<
                 wire::AgentFileImage,
             >(image)?)?)
@@ -168,7 +169,8 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             let read: wire::ReadAgentPage = serde_json::from_value(args.clone())?;
             let target = id_target(control, args)?
                 .with_context(|| format!("{name} is for a sandbox agent"))?;
-            let page = forward::forward(&links, &target, name, serde_json::to_value(read)?)?;
+            let page =
+                forward::forward(control, &links, &target, name, serde_json::to_value(read)?)?;
             Ok(serde_json::to_value(serde_json::from_value::<
                 wire::AgentPage,
             >(page)?)?)

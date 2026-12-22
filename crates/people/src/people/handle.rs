@@ -1,6 +1,7 @@
 //! What people call on the worker's control handle, beyond agents' own
 //! ([`vendetta_agents::agents::handle`]).
 
+use super::remote::PassedOn;
 use anyhow::Result;
 use serde_json::Value;
 use std::sync::{Arc, OnceLock};
@@ -25,6 +26,25 @@ pub trait Handle: vendetta_agents::agents::handle::Handle {
     /// As `require_owner`, and over the coordinator's link only an owner's worker.
     fn require_linked_owner(&self, name: &str) -> Result<()>;
     fn server_key(&self) -> Result<String>;
+    /// Takes `request_id` out of a retried method's `params`, `person`'s when
+    /// one asks across a share: `Some` is the answer of the same command
+    /// asked before, which runs nothing. Else it runs, and [`Self::end_asked`]
+    /// takes its result.
+    fn begin_asked(
+        &mut self,
+        person: Option<&str>,
+        method: &str,
+        params: &mut Value,
+    ) -> Result<Option<Result<Value>>>;
+    /// Records how the command [`Self::begin_asked`] let run ended: what to
+    /// answer.
+    fn end_asked(&mut self, result: Result<Value>) -> Result<Value>;
+    /// Before `method`, if it is the command being asked, is passed on `to`
+    /// another worker with `args`: gives `args` its request ID, so that
+    /// worker runs it once however often it is asked.
+    fn pass_on(&mut self, method: &str, to: PassedOn, args: &mut Value) -> Result<()>;
+    /// Where the `method` being asked was passed on when first asked.
+    fn passed_on(&self, method: &str) -> Option<PassedOn>;
 }
 
 /// What a routed `read_agent_tool` asks before anything is forwarded: its

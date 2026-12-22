@@ -188,18 +188,13 @@ impl Session {
         // A state-changing command under a request ID asked before is
         // answered with its first result, and runs nothing.
         let mut params = params;
-        let ticket = match crate::control::requests::begin(&method, &mut params) {
-            Ok(None) => None,
-            Ok(Some(crate::control::requests::Begin::Run(ticket))) => Some(ticket),
-            Ok(Some(crate::control::requests::Begin::Answer(answer))) => {
-                respond(writer, &mut *reply_buf, id, answer)?;
-                return Ok(());
-            }
-            Err(error) => {
-                respond(writer, &mut *reply_buf, id, Err(error))?;
-                return Ok(());
-            }
-        };
+        if let Some(answer) = control
+            .begin_asked(None, &method, &mut params)
+            .unwrap_or_else(|error| Some(Err(error)))
+        {
+            respond(writer, &mut *reply_buf, id, answer)?;
+            return Ok(());
+        }
         let result = match method.as_str() {
             "hello" => Err(anyhow::anyhow!("hello was already sent")),
             "subscribe" if subscription.is_none() => {
@@ -422,17 +417,7 @@ impl Session {
                 error
             }
         });
-        if let Some(ticket) = ticket {
-            ticket.finish(&result);
-        }
-        // An outcome the worker cannot know, such as a sandbox's link
-        // ending after the call was written, is not answered: the client
-        // sees the connection end, which it treats as uncertain.
-        if let Err(error) = &result
-            && vendetta_protocol_rt::uncertain(error)
-        {
-            bail!("{method} is uncertain: {error:#}");
-        }
+        let result = control.end_asked(result);
         if let Some(raw) = raw_reply
             && result.is_ok()
         {

@@ -312,26 +312,19 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
     let shot = project.join("shot.png");
     std::fs::write(&shot, &png).unwrap();
     let path = shot.display().to_string();
+    // By its key: a handle is the connection's that listed it.
+    let id = &seen["conversation_key"];
     // A caller that is not the owner reads nothing of B's disk.
     let caller = a.0.start_agent(&a.0.dir, "a-caller");
     let refused =
         a.0.as_agent(
             &caller,
             "read_agent_file_image",
-            json!({"id": seen["id"], "path": path}),
+            json!({"id": id, "path": path}),
         )
         .unwrap_err();
     assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
-    let owned = a.owner("list_agents", json!({}));
-    let id = owned["agents"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["worker"]["pid"] == agent.pid)
-        .map(|entry| entry["id"].clone())
-        .unwrap();
     let read = a.owner("read_agent_file_image", json!({"id": id, "path": path}));
-    assert_eq!(read["id"], id, "{read}");
     assert_eq!(read["image"]["data"], data.as_str(), "{read}");
     // A linked document on B's disk, read in pieces for the owner on A.
     let doc = project.join("protocol.md");
@@ -367,7 +360,7 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         a.0.as_agent(
             &caller,
             "read_agent_file",
-            json!({"id": seen["id"], "anchor": &anchor, "path": doc_path}),
+            json!({"id": id, "anchor": &anchor, "path": doc_path}),
         )
         .unwrap_err();
     assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
@@ -375,7 +368,6 @@ fn a_coordinator_links_its_workers_and_reaches_one_from_another() {
         "read_agent_file",
         json!({"id": id, "anchor": &anchor, "path": doc_path, "offset": 0}),
     );
-    assert_eq!(piece["id"], id, "{piece}");
     assert_eq!(piece["size"], doc_bytes.len() as u64, "{piece}");
     assert_eq!(
         piece["data"],

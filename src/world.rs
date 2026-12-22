@@ -25,6 +25,7 @@ mod owner_run;
 mod peer_team_updates;
 pub(crate) mod people;
 pub(crate) mod people_overview;
+mod person_link;
 mod placement;
 mod plain_terminal;
 mod project_file;

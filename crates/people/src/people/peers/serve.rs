@@ -431,13 +431,8 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream, socket: &str) -> Result<()
             let result = if method == "subscribe" {
                 session.subscribe(&writer, params)
             } else {
-                session.call(&method, params)
+                session.asked(&method, params)
             };
-            if let Err(error) = &result
-                && vendetta_protocol_rt::uncertain(error)
-            {
-                bail!("{method} is uncertain: {error:#}");
-            }
             respond(&writer, id, result)?;
         }
         Ok(())
@@ -594,6 +589,19 @@ impl Session {
         };
         self.subscription = Some((stop, thread));
         Ok(json!({}))
+    }
+
+    /// [`Self::call`], a retried method under a request ID run at most once.
+    fn asked(&mut self, method: &str, mut params: Value) -> Result<Value> {
+        let person = self.person.name.clone();
+        let asked = self
+            .control
+            .begin_asked(Some(&person), method, &mut params)?;
+        if let Some(answer) = asked {
+            return answer;
+        }
+        let result = self.call(method, params);
+        self.control.end_asked(result)
     }
 
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {

@@ -208,6 +208,7 @@ fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) ->
 }
 
 fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    control.runs_here("create_agent")?;
     let mut args: CreateAgent = serde_json::from_value(arguments)?;
     super::projects::refuse_unplaced(&args)?;
     vendetta_base::settings::person::refuse_host("an agent")?;
