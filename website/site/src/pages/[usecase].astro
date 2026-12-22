@@ -26,7 +26,7 @@ const sharing = usecase.id === "friends" || usecase.id === "families";
   <section class="page-head">
     <div class="wrap">
       <span class="ic rise"><Icon aria-hidden="true" /></span>
-      <h1 class="rise">{usecase.h1}</h1>
+      <h1 class="rise">{usecase.h1.map((part) => <span>{part}</span>)}</h1>
       <p class="lead rise" style="--i:1">{usecase.sub}</p>
       <div class="actions rise" style="--i:2">
         <a class="btn" href="/install">Install Vendetta</a>

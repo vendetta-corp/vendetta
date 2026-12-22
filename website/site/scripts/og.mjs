@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 const live = "#16955c", ready = "#2f74e6", ask = "#d18a00", agent = "#c2417c", think = "#7a52dd", web = "#0d8594", slate = "#64778f";
 const pages = {
   home: ["Remote control for| the agents on your computer", ready],
-  developers: ["Run eight agents| and answer them from the train", live],
+  developers: ["Run agents in every project| and answer them from the train", live],
   founders: ["Give the company's recurring work| to a team of agents", agent],
   friends: ["Build something together,| each from your own phone", ready],
   families: ["A grocery list an agent keeps,| on both your phones", ask],

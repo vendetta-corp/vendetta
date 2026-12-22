@@ -23,7 +23,7 @@ const cases = usecases.map((usecase) => ({ usecase, look: usecaseLooks[usecase.i
       {cases.map(({ usecase, look: [tone, Icon] }) => (
         <li data-tone={tone}>
           <span class="ic"><Icon aria-hidden="true" /></span>
-          <h2><a href={`/${usecase.id}`}>{usecase.h1}</a></h2>
+          <h2><a href={`/${usecase.id}`}>{usecase.h1.join("")}</a></h2>
           <p>{usecase.sub}</p>
           <p><a class="more" href={`/${usecase.id}`} aria-label={`See how it goes ${usecase.label.toLowerCase()}`}>{usecase.label}<Arrow /></a></p>
         </li>
