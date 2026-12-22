@@ -401,7 +401,7 @@ struct ToastView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .accessibilityIdentifier("toast")
                 .task(id: toast.id) {
-                    try? await Task.sleep(nanoseconds: toast.isWarning ? 6_000_000_000 : 2_600_000_000)
+                    try? await Task.sleep(for: .seconds(toast.shownFor))
                     // A newer toast cancels this one's wait; it must not clear the newer one.
                     guard !Task.isCancelled else { return }
                     withAnimation(.snappy) { model.toast = nil }

@@ -14,7 +14,7 @@ import { type ProjectFile, changedRefusal, parseProjectFiles } from "../../kit/p
 import { type AgentInfo, parseAgentInfo } from "../../kit/usage";
 import { COMMANDS_TTL, parseCommands } from "../../kit/commands";
 import { restartOffersForce } from "../../kit/restart";
-import { type ToastSubject, agentToast, idleWords } from "../../kit/agentToasts";
+import { type AgentToast, type ToastSubject, agentToast, idleWords } from "../../kit/agentToasts";
 import * as kit from "../../kit/rust";
 import { type AppStore, type Outgoing, type RequestOutcome, type ChatCommands, uploads } from "../store";
 import type { VoiceNote } from "../recorder";
@@ -31,8 +31,7 @@ export class AgentsSlice {
   sayAgent(this: AppStore, action: string, outcome: RequestOutcome | "unread", subject: ToastSubject = {}) {
     const said = outcome === "unread" ? agentToast(action, "unread") : agentToast(action, outcome.kind, outcome.kind === "done" ? "" : outcome.message, subject);
     if (!said) return;
-    if (said.tone === "warning") this.showWarning(said.text);
-    else this.showToast(said.text, said.tone === "error");
+    this.showSaid(said);
   }
 
   // MARK: Project files
@@ -671,7 +670,7 @@ export class AgentsSlice {
     const keyOf = (t: DeleteTarget) => t.topic ?? t.conversationKey ?? "";
     this.deleting = new Set([...this.deleting, ...targets.map(keyOf)]);
     this.changed();
-    const deleted: string[] = [];
+    const deleted: { title: string; continues?: string }[] = [];
     let firstError: string | undefined;
     for (const target of targets) {
       const outcome = await this.call("agents", "delete", target.topic ? { topic: target.topic } : { conversation_key: target.conversationKey }, 60);
@@ -679,14 +678,16 @@ export class AgentsSlice {
       rest.delete(keyOf(target));
       this.deleting = rest;
       if (outcome.kind === "done") {
-        deleted.push(target.title);
+        // Why what it was doing goes on without it.
+        deleted.push({ title: target.title, continues: str(obj(outcome.value).continues) });
         const key = str(obj(outcome.value).conversation_key) ?? target.conversationKey;
         // Its entry goes now; its app chat goes with the server's topic_deleted.
         this.history = this.history?.filter((e) => !(key && e.conversationKey === key) && !(target.topic && e.topic === target.topic));
       } else firstError ??= agentToast("delete", outcome.kind, outcome.message)?.text ?? outcome.message;
       this.changed();
     }
-    this.showToast(kit.launchDeletionOutcome(JSON.stringify(deleted), targets.length, firstError), !!firstError);
+    const said = JSON.parse(kit.launchDeletionOutcome(JSON.stringify(deleted), targets.length, firstError)) as AgentToast;
+    this.showSaid(said);
     this.refreshHistory();
   }
 }

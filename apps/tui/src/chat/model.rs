@@ -710,15 +710,21 @@ impl Model {
             }
             // A read: no commands, no toast; the next open asks again.
             (Pending::Commands(_), Err(_)) => {}
-            (Pending::Delete(topic), Ok(_)) => {
-                self.toast = Some(("Deleted".into(), false));
+            (Pending::Delete(topic), Ok(value)) => {
+                // Why what it was doing goes on without it.
+                self.toast = Some(match value["continues"].as_str() {
+                    Some(why) => (format!("Deleted. {why}"), true),
+                    None => ("Deleted".into(), false),
+                });
                 if self.open.as_deref() == Some(topic) {
                     self.open = None;
                 }
                 changed.list = true;
             }
             (Pending::Stop(_) | Pending::ForceStop(_), Ok(value)) => {
-                if value["stopping"] == true {
+                if let Some(why) = value["continues"].as_str() {
+                    self.toast = Some((why.to_owned(), true));
+                } else if value["stopping"] == true {
                     self.toast = Some(("Stopping".into(), false));
                 }
             }
@@ -1017,6 +1023,11 @@ impl Model {
                     && value["dismissed"].as_array().is_some_and(|d| !d.is_empty())
                 {
                     subject.detail = "dismissed".into();
+                }
+                if action == "restart"
+                    && let Some(why) = value["continues"].as_str()
+                {
+                    subject.detail = why.to_owned();
                 }
                 (Outcome::Done, "")
             }

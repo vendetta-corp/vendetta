@@ -1,7 +1,7 @@
 # The gate
 
 What `python3 tests/run.py --changed main --run` runs. Owner's rule: a member's check before
-merging takes at most about a minute and stays light; Deploy runs a few minutes' smoke, and nightly ([nightly.md](nightly.md)) the heavy work. Setting up a
+merging takes at most about a minute and stays light; Deploy runs a smoke, nightly ([nightly.md](nightly.md)) the heavy work. Setting up a
 machine to run it: [machine-setup.md](machine-setup.md); build costs: [build-speed.md](build-speed.md).
 
 ## What it runs
@@ -18,8 +18,8 @@ machine to run it: [machine-setup.md](machine-setup.md); build costs: [build-spe
   entry that needs an itest or release build, a fixed port, the desktop, a container or VM, isim,
   or the e2e.
 
-Never in the gate: the `itest` build, python tests that start a worker, web e2e, website builds,
-iOS builds, Podman, VMs. They are `tier = "nightly"`, or `"deploy"` for the few seconds' smoke.
+Never in the gate: the `itest` build, tests that start a worker, web e2e, website or iOS builds, Podman,
+VMs. They are `tier = "nightly"`, or `"deploy"` for the smoke.
 
 ## On GitHub
 
@@ -33,11 +33,14 @@ merging (none today), Deploy's, and nightly's. Only main saves caches.
 
 The gate fails on a new slow test:
 
-- A Rust test the gate runs taking 2 s or more. It reruns alone, at most twice, and fails only if
-  it takes 3 s or more each time. A gate whose nextest wrote no report for this run, or whose rerun
-  did not run, fails.
-- A light check over 20 s, or its map entry's `budget = SECONDS`. It reruns alone first; one that
-  fails only there is reported as a flake.
+- A Rust test the gate runs taking 2 s or more. It reruns, at most twice, and fails only if it takes
+  3 s or more of its own time each time. No report of this run, or no rerun, fails too.
+- A light check over 20 s, or its map entry's `budget = SECONDS`. It reruns alone first and fails only
+  if its own time is over it there; one that fails only there is reported as a flake.
+
+Own time (`tests/fixtures/own_time.py`) is wall time less waits for a CPU or the disk, so load never
+fails it, but can hide a slow wait: `not judged` names the test. Without cgroups (macOS, a container:
+GitHub's gate) wall time counts. A gate reruns only its failed tests, and none that were over budget.
 
 Make it faster: wait on the event, not a fixed sleep; shorten the timer it waits out
 (`VENDETTA_TEST_<NAME>_MS`); in the World, let `TIME_SCALE` pace it. Or mark it slow, moving it to

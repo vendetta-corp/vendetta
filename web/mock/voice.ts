@@ -136,18 +136,18 @@ export function handleVoice(ws: any, frame: J): boolean {
       return true;
     }
     case "voice_focus":
-      if (session?.id !== frame.session) return true;
+      if (!session || session.id !== frame.session) return true;
       session.topic = typeof frame.topic === "string" ? frame.topic : undefined;
       note("voice_focus", { topic: frame.topic ?? null });
       phase(session, "live");
       return true;
     case "voice_provider":
-      if (session?.id !== frame.session) return true;
+      if (!session || session.id !== frame.session) return true;
       note("voice_provider", { event: frame.event });
       return true;
     case "voice_stop":
       note("voice_stop");
-      if (session?.id === frame.session) end(session, "stopped");
+      if (session && session.id === frame.session) end(session, "stopped");
       return true;
     default:
       return false;
@@ -156,7 +156,7 @@ export function handleVoice(ws: any, frame: J): boolean {
 
 /** The app's connection dropped: its conversation ends. */
 export function voiceDropped(ws: any) {
-  if (session?.app === ws) end(session, "connection", false);
+  if (session && session.app === ws) end(session, "connection", false);
 }
 
 /** The brain speaks first: the provider's nudge, which the client's transport sends when quiet. */
@@ -276,7 +276,7 @@ export function elevenLabsOpen(ws: any) {
 }
 
 export function elevenLabsClose(ws: any) {
-  if (session?.el !== ws) return;
+  if (!session || session.el !== ws) return;
   note("el_close");
   end(session, "provider");
 }
