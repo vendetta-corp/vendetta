@@ -4,6 +4,7 @@ pub mod agent;
 pub mod config;
 pub mod deletion;
 mod dictation;
+pub mod group_prompt;
 mod harness;
 pub mod history;
 mod keys;
