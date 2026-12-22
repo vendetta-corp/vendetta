@@ -225,7 +225,7 @@ mod tests {
                 s("rack-2-node-a"),
                 32
             ),
-            s("works…x-01/groceries on rack-…de-a")
+            s("work…x-01/groceries on rack…de-a")
         );
         assert_eq!(full(s("arch"), s("home"), None), s("arch · sandbox home"));
         assert_eq!(

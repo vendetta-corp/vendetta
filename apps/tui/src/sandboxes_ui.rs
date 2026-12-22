@@ -90,17 +90,20 @@ impl Project {
         }
     }
 
-    /// What its row says after its badge: the state it is in unless it runs,
-    /// then the host it is on: "stopped on lab", "on lab", "stopped".
-    pub(crate) fn words(&self) -> Option<String> {
-        let on = self.on_host.as_ref().map(|on| format!("on {on}"));
-        let words: Vec<String> = self
-            .state_label()
-            .map(str::to_owned)
-            .into_iter()
-            .chain(on)
-            .collect();
-        (!words.is_empty()).then(|| words.join(" "))
+    /// What its row says after its badge, in `room` columns: the state it is in
+    /// unless it runs, then the host it is on, cut in its middle and left out
+    /// where too little of it would show: "stopped on lab", "on lab", "stopped".
+    pub(crate) fn words(&self, room: usize) -> Option<String> {
+        let mut words = self.state_label().unwrap_or_default().to_owned();
+        if let Some(host) = &self.on_host {
+            let lead = if words.is_empty() { "on " } else { " on " };
+            let left = room.saturating_sub(words.chars().count() + lead.len());
+            if left >= host.chars().count().min(9) {
+                words.push_str(lead);
+                words.push_str(&vendetta_kit::place::cut_middle(host, left));
+            }
+        }
+        (!words.is_empty()).then_some(words)
     }
 
     /// Where it runs, as the launch review says it.
@@ -687,6 +690,24 @@ mod tests {
         assert_eq!(on(Some("b"), ""), "on b");
         assert_eq!(on(Some("b"), "groceries"), "sandbox groceries on b");
         assert_eq!(on(None, "groceries"), "sandbox groceries");
+    }
+
+    #[test]
+    fn a_projects_words_cut_its_host_in_the_middle_and_leave_it_out_before_the_state() {
+        let on = |state: &str, host: Option<&str>| Project {
+            state: state.into(),
+            on_host: host.map(str::to_owned),
+            ..Project::default()
+        };
+        let stopped = on("stopped", Some("rack-2-east-basement-node-a"));
+        assert_eq!(
+            stopped.words(80).unwrap(),
+            "stopped on rack-2-east-basement-node-a"
+        );
+        assert_eq!(stopped.words(24).unwrap(), "stopped on rack-2…node-a");
+        assert_eq!(stopped.words(15).unwrap(), "stopped");
+        assert_eq!(on("running", Some("lab")).words(6).unwrap(), "on lab");
+        assert_eq!(on("running", None).words(80), None);
     }
 
     #[test]

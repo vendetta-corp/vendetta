@@ -220,7 +220,11 @@ impl App {
             // running, before its folder when a pane of it is open here.
             let container = self.row_container(row).map(|project| {
                 let mut spans = vec![Span::styled(self.icons.get(Icon::Sandbox), SANDBOX)];
-                spans.extend(project.words().map(|words| Span::raw(format!(" {words}"))));
+                spans.extend(
+                    project
+                        .words(room.saturating_sub(3))
+                        .map(|words| Span::raw(format!(" {words}"))),
+                );
                 spans
             });
             let room = room.saturating_sub(
@@ -307,7 +311,9 @@ impl App {
                     ));
                     // A sandbox project that is not running says so, and one
                     // on another host which.
-                    if let Some(words) = self.row_container(row).and_then(|p| p.words()) {
+                    let room = usize::from(available.saturating_sub(counts_width))
+                        .saturating_sub(Line::from(spans.clone()).width() + 1);
+                    if let Some(words) = self.row_container(row).and_then(|p| p.words(room)) {
                         spans.push(Span::styled(format!(" {words}"), MUTED));
                     }
                     // This person's own, with how many people see some of it.

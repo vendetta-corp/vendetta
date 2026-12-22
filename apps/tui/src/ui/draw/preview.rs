@@ -55,8 +55,24 @@ impl App {
         let block = crate::dialog::quiet_panel(self.interaction.is_some(), compact).title(title);
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
+        let sandbox = selected
+            .is_none()
+            .then(|| self.selected_sandbox().cloned())
+            .flatten();
+        // Where a sandbox agent runs wraps, so its host and the reason show whole.
+        let header = match (self.selected_hostless(), &sandbox) {
+            (Some(agent), Some(sandbox)) => Some(
+                Paragraph::new(self.sandbox_header(agent, sandbox))
+                    .wrap(Wrap { trim: false })
+                    .style(Style::default().fg(BLUE)),
+            ),
+            _ => None,
+        };
+        let height = header
+            .as_ref()
+            .map_or(2, |header| header.line_count(inner.width).clamp(2, 6));
         let pieces = Layout::vertical([
-            Constraint::Length(if compact { 0 } else { 2 }),
+            Constraint::Length(if compact { 0 } else { height as u16 }),
             Constraint::Min(1),
         ])
         .split(inner);
@@ -116,52 +132,8 @@ impl App {
             );
         }
         self.preview_area = pieces[1];
-        let sandbox = selected
-            .is_none()
-            .then(|| self.selected_sandbox().cloned())
-            .flatten();
-        if let (None, Some(found), Some(sandbox)) = (&selected, self.selected_hostless(), &sandbox)
-        {
-            let agent = &found;
-            let state = match sandbox.state {
-                // The sharer's Vendetta, not the sandbox, is what does not answer.
-                _ if sandbox.shared.as_ref().is_some_and(|shared| {
-                    shared.state == vendetta_protocol::SharedState::Unreachable
-                }) =>
-                {
-                    format!(
-                        " · {}'s Vendetta is not reachable",
-                        sandbox
-                            .shared
-                            .as_ref()
-                            .map_or("", |shared| shared.by.as_str())
-                    )
-                }
-                vendetta_protocol::SandboxState::Running => String::new(),
-                down => {
-                    let word = vendetta_kit::place::sandbox_word(down).unwrap_or_default();
-                    match &sandbox.reason {
-                        Some(reason) => format!(" · {word}: {reason}"),
-                        None => format!(" · {word}"),
-                    }
-                }
-            };
-            frame.render_widget(
-                Paragraph::new(clean(&format!(
-                    "{}{}\n{} {}{state}",
-                    if agent.title.is_empty() {
-                        crate::harnesses::name(agent.provider.as_str())
-                    } else {
-                        agent.title.clone()
-                    },
-                    share_line(sandbox, &self.icons),
-                    self.icons.get(Icon::Sandbox),
-                    self.place_of(agent.pid)
-                        .map_or_else(|| sandbox.place(), |full| format!("on {full}")),
-                )))
-                .style(Style::default().fg(BLUE)),
-                pieces[0],
-            );
+        if let Some(header) = header {
+            frame.render_widget(header, pieces[0]);
         } else if let (None, Some(found)) = (&selected, self.selected_hostless()) {
             let agent = &found;
             let place = self
@@ -233,6 +205,37 @@ impl App {
                 );
             }
         }
+    }
+
+    /// A sandbox agent's title, then where it runs and, while its sandbox does
+    /// not, the state that is in and why.
+    fn sandbox_header(&self, agent: &Agent, sandbox: &crate::sandboxes_ui::SandboxAgent) -> String {
+        let state = match (&sandbox.shared, sandbox.state) {
+            // The sharer's Vendetta, not the sandbox, is what does not answer.
+            (Some(shared), _) if shared.state == vendetta_protocol::SharedState::Unreachable => {
+                format!(" · {}'s Vendetta is not reachable", shared.by)
+            }
+            (_, vendetta_protocol::SandboxState::Running) => String::new(),
+            (_, down) => {
+                let word = vendetta_kit::place::sandbox_word(down).unwrap_or_default();
+                match &sandbox.reason {
+                    Some(reason) => format!(" · {word}: {reason}"),
+                    None => format!(" · {word}"),
+                }
+            }
+        };
+        clean(&format!(
+            "{}{}\n{} {}{state}",
+            if agent.title.is_empty() {
+                crate::harnesses::name(agent.provider.as_str())
+            } else {
+                agent.title.clone()
+            },
+            share_line(sandbox, &self.icons),
+            self.icons.get(Icon::Sandbox),
+            self.place_of(agent.pid)
+                .map_or_else(|| sandbox.place(), |full| format!("on {full}")),
+        ))
     }
 }
 

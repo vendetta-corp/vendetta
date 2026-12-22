@@ -5421,6 +5421,41 @@ fn an_agent_row_leads_its_folder_with_where_it_runs_on_a_fleet() {
 }
 
 #[test]
+fn a_sandbox_on_another_host_is_searched_by_it_and_says_whole_why_it_is_not_running() {
+    let mut app = App::new(tree());
+    let mut value = sandbox_value(170, "idle", "stopped");
+    let host = "rack-2-east-basement-node-a";
+    value["sandbox"]["host"] = host.into();
+    value["sandbox"]["reason"] = format!("{host} ran out of memory and stopped it").into();
+    let mut listed = vec![value];
+    let sandboxes = crate::sandboxes_ui::assign(&mut listed);
+    app.unplaced = place_agents(&mut Vec::new(), &listed);
+    app.teams = Teams::listed(&listed, &[]);
+    app.teams.sandboxes = sandboxes;
+    app.teams.own_worker = Some("workshop-downstairs-linux-01".into());
+    // Search finds an agent outside tmux by where it runs.
+    for (query, found) in [("node-a", true), ("node-b", false)] {
+        app.query = query.into();
+        app.rebuild();
+        assert_eq!(
+            app.rows.iter().any(|row| row.hostless().is_some()),
+            found,
+            "{query}"
+        );
+    }
+    app.query.clear();
+    app.rebuild();
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| row.hostless().is_some())
+        .unwrap();
+    let screen = rendered(&mut app, 160, 36);
+    let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains("stopped it"), "{screen}");
+}
+
+#[test]
 fn an_agent_at_its_usage_limit_has_its_own_icon_colour_and_label() {
     let text = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
     let limited = Shown::of(State::Limited, false);

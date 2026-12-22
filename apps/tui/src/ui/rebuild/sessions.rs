@@ -277,13 +277,14 @@ impl App {
         for (index, found) in self.unplaced.iter().enumerate() {
             let agent = &found;
             let searchable = format!(
-                "{} {} {} {} {} {}",
+                "{} {} {} {} {} {} {}",
                 hostless_projects[index],
                 agent.provider,
                 agent.state.label(),
                 agent.detail,
                 agent.title,
-                agent.cwd
+                agent.cwd,
+                self.place_of(agent.pid).unwrap_or_default()
             )
             .folded();
             if !self.agent_filter.matches_provider(agent.provider.as_str())

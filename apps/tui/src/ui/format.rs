@@ -297,7 +297,7 @@ pub(in crate::ui) fn summary(
         spans.extend(sandbox_badge.or_else(|| {
             container.map(|_| Span::styled(format!("{} ", icons.get(Icon::Sandbox)), SANDBOX))
         }));
-        if let Some(words) = container.and_then(|project| project.words()) {
+        if let Some(words) = container.and_then(|project| project.words(26)) {
             spans.push(Span::styled(format!("{words} "), MUTED));
         }
         spans.extend(shares);
