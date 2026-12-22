@@ -92,7 +92,7 @@ struct UITestScenario {
 ///   MUX_FLEET_WORKER=1      the paired server is worker desk itself (`self_worker`): its list has
 ///                           no endpoints, and vm's chats are read-only there
 enum MockFleet {
-    static let worker: JSON = ["id": "00112233aabbccdd", "name": "desk", "os": "linux", "url": "wss://desk.mock.invalid/v1", "state": "linked"]
+    static let worker: JSON = ["id": "00112233aabbccdd", "name": .string(MockHosts.on ? MockHosts.desk : "desk"), "os": "linux", "url": "wss://desk.mock.invalid/v1", "state": "linked"]
 
     /// The paired server is worker desk, not the coordinator.
     nonisolated(unsafe) static var pairedWorker = ProcessInfo.processInfo.environment["MUX_FLEET_WORKER"] == "1"
@@ -127,7 +127,7 @@ enum MockFleet {
     }
 
     /// The coordinator's other worker, which serves only once desk fails.
-    static let other: JSON = ["id": "8899aabbccddeeff", "name": "vm", "os": "macos", "url": "wss://vm.mock.invalid/v1", "state": "linked"]
+    static let other: JSON = ["id": "8899aabbccddeeff", "name": .string(MockHosts.on ? MockHosts.attic : "vm"), "os": .string(MockHosts.on ? "linux" : "macos"), "url": "wss://vm.mock.invalid/v1", "state": "linked"]
     /// Whether the coordinator hears vm (`MUX_VM_DOWN=1` starts without it).
     nonisolated(unsafe) static var vmLinked = ProcessInfo.processInfo.environment["MUX_VM_DOWN"] == nil
 
@@ -160,7 +160,7 @@ enum MockFleet {
     /// The worker a chat's agent runs on, through the coordinator: desk's, but for a few on vm.
     static func worker(of topic: JSON) -> JSON {
         let id = topic["id"].string ?? ""
-        let on = ["t-running", "t-coach", "t-waiting"].contains(id) ? other : worker
+        let on = ["t-running", "t-coach", "t-waiting"].contains(id) || MockHosts.chat(id)?.attic == true ? other : worker
         return ["id": on["id"], "name": on["name"]]
     }
 

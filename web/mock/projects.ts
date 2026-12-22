@@ -92,6 +92,13 @@ export function setWorktreeChats(on: boolean) {
   worktreeChats = on;
 }
 
+/** Each chat's checkout in the world of sandboxes on hosts, whose records replace the others. */
+let hostCheckouts: Record<string, J> = {};
+export function setHostRecords(next: Record_[], checkouts: Record<string, J>) {
+  records = next;
+  hostCheckouts = checkouts;
+}
+
 /** Each of these chats works on its branch, in a worktree of its own. */
 export function setBranches(next: Record<string, string>) {
   branches = next;
@@ -159,6 +166,7 @@ export function withProjectId(group: J): J {
 
 /** A chat's checkout, as the plugin gives it: its project's folder on main, or a worktree on its branch; the agent's folder its root. */
 export function checkoutOf(topic: J, group?: J): J {
+  if (hostCheckouts[topic.id]) return { checkout: hostCheckouts[topic.id] };
   const record = !group || group.shared_by || group.name === "Chats" ? undefined : recordNamed(group.name);
   const home = record?.checkouts[0];
   if (!home) return {};

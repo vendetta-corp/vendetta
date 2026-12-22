@@ -279,6 +279,7 @@ extension MockSocket {
     static func resetRecords() { heldRecords = nil }
 
     private static func madeRecords() -> [MockRecord] {
+        if MockHosts.on { return MockHosts.records() }
         let gpu = MockPlace(place: "gpu-box", tags: ["gpu", "big"], clonable: true)
         let mac = MockPlace(
             place: "mac-mini", os: "macos", refused: "project_unreachable",

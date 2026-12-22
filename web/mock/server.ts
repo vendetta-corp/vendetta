@@ -21,6 +21,7 @@ import { deaf, hear, linkRequest, refused, resetLink, silent } from "./link";
 import { lostRequest, repeated, resetLedger, tellLost } from "./ledger";
 import { VM, WORKER, coordinatorDown, demoHosts, fleetFields, fleetRequest, handleWorkers, renumbered, resetFleet, workerOf } from "./fleet";
 import { type J, newId, sockets } from "./base";
+import { hostsWorld } from "./hosts";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setSubagents, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
 import { fleetChats, fleetWorkers, projectSet, recordNamed, resetProjects, setBranches, setWorktreeChats } from "./projects";
@@ -241,6 +242,8 @@ if (process.env.MOCK_RUN) {
   const { id: _id, ...rest } = reply;
   add(rest);
 }
+// MOCK_HOSTS=1 (or `long`) serves the world of sandboxes on other computers (mock/hosts.ts).
+if (process.env.MOCK_HOSTS) hostsWorld(process.env.MOCK_HOSTS === "long");
 if (process.env.MOCK_WORLD) {
   const arrange = (await import(resolve(process.env.MOCK_WORLD))).default;
   await arrange({ custom, world: await import("./world"), engine: await import("./engine"), questions: await import("./questions"), media: await import("./media"), subs: await import("./subs"), diff: await import("./diff"), base: await import("./base"), load: (name: string) => import(`./${name}.ts`) });

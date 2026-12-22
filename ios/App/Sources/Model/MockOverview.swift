@@ -19,6 +19,7 @@ extension MockSocket {
 
     /// Every conversation, as the server lists it: clean titles, live first, running leading.
     static func history(now: Double) -> [JSON] {
+        if MockHosts.on { return MockHosts.history(now: now) }
         let entries: [JSON] = [
             ["id": "h-1", "title": "Fix flaky tests", "provider": "claude", "project": "vendetta",
              "state": "running", "updated_ms": .number(now - 60_000), "topic": "t-running", "conversation_key": "conv-running", "kept": false, "ephemeral": false],
@@ -110,6 +111,7 @@ extension MockSocket {
         func said(_ owner: Bool, _ text: String, _ minutes: Double, response: Bool = false) -> JSON {
             ["owner": .bool(owner), "response": .bool(response), "text": .string(text), "ts_ms": .number(now - minutes * 60_000)]
         }
+        if let chat = MockHosts.chat(topic) { return MockHosts.peek(chat, now: now) }
         switch topic {
         case "t-coach":
             // As its chat history (MockWorld) ends: the set sent, then the running rest timer.
@@ -227,7 +229,7 @@ extension MockSocket {
             if running, let schedule = Self.started[id] ?? extra.flatMap({ $0.index % 7 == 2 ? "nightly-\($0.project)" : nil }) {
                 value["schedule"] = .string(schedule)
             }
-            value["sandbox"] = Self.sandboxes[id]
+            value["sandbox"] = MockHosts.sandbox(id) ?? Self.sandboxes[id]
             return Self.withKeep(.object(value))
         }
         let attention = Self.sortByLastReply(topics.filter { ["question", "approval"].contains($0["state"].string ?? "") }.map(agent))
@@ -244,7 +246,7 @@ extension MockSocket {
             if Self.muted.contains(id) { endedEntry["muted"] = true }
             return .object(endedEntry)
         }
-        let baseEnded: [JSON] = [
+        let baseEnded: [JSON] = MockHosts.on ? [] : [
             ["id": "h-3", "title": "Personal coach", "provider": "claude", "project": "peak-coach", "state": "exited",
              "detail": "", "updated_ms": .number(now - 3 * 3_600_000), "conversation_key": "conv-coach", "kept": false, "ephemeral": false],
             ["id": "h-6", "title": "Docs pass", "provider": "codex", "project": "vendetta", "state": "exited", "detail": "",

@@ -45,6 +45,14 @@ export function demoHosts(mac: string) {
   VM.name = mac;
 }
 
+/** The world of sandboxes on hosts (mock/hosts.ts): two Linux computers by these names. */
+export function hostsFleet(desk: string, attic: string) {
+  fleet.on = true;
+  WORKER.name = desk;
+  VM.name = attic;
+  OS[VM.id] = "linux";
+}
+
 export function resetFleet() {
   VM.name = "vm";
   unnamed = [];

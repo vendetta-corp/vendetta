@@ -249,7 +249,7 @@ extension MockSocket {
             for (key, item) in extra { value[key] = item }
             return .object(value)
         }
-        let groups: [JSON] = [
+        let groups: [JSON] = MockHosts.on ? MockHosts.groups() : [
             ["id": "g-mux", "name": "vendetta"], ["id": "g-shop", "name": "shop"],
             ["id": "g-master", "name": "Chats"], ["id": "g-coach", "name": "peak-coach"],
             ["id": "g-groceries", "name": "groceries"], ["id": "g-legacy", "name": "legacy"],
@@ -547,6 +547,10 @@ extension MockSocket {
         }
         messages += Self.progressMessages(message)
         messages += MockPerf.snapshotMessages()
+        if MockHosts.on {
+            topics = MockHosts.topics() + topics.filter { topic in Self.created.contains { $0.id == topic["id"].string } }
+            messages = MockHosts.messages(message)
+        }
         var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device"]
         snapshot["progress"] = Self.progressSnapshot()
         snapshot["harnesses"] = Self.harnesses
