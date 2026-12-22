@@ -22,7 +22,7 @@ use {
     },
     std::{sync::Arc, thread},
     transitions::{Observed, RUNNING_FRESH_MS, Released},
-    vendetta_agents::agents::history::{Activity, Entry},
+    vendetta_agents::agents::history::Activity,
     vendetta_base::settings::notifications::{Settings, visible},
 };
 
@@ -40,8 +40,11 @@ use std::{
     time::{Duration, Instant},
 };
 use told::Told;
-use transitions::{Awaiting, RUNNING_FILE, RUNNING_REFRESH, Running, Transitions};
-use vendetta_agents::agents::history;
+use transitions::{
+    Awaiting, LAST_READ_MS, RUNNING_FILE, RUNNING_REFRESH, Running, Transitions, process_of,
+};
+use vendetta_agents::agents::history::{self, Entry};
+use vendetta_agents::agents::hooks::background_left;
 use vendetta_agents::agents::relay::Relay;
 use vendetta_base::worker_state::{Paths, WorkerState};
 use vendetta_plugins::Supervisor;
@@ -49,7 +52,8 @@ pub(super) const POLL: Duration = Duration::from_secs(1);
 pub(super) const EXPIRY: Duration = Duration::from_secs(60);
 /// How long `vendetta notify test` waits for each plugin that delivers alerts.
 pub(crate) const TEST_WAIT: Duration = Duration::from_secs(30);
-/// How long an observed transition waits for a hook alert to supersede it.
+/// How long an observed transition waits for a hook alert to supersede it, and
+/// a starting worker for who listens.
 pub(super) const HOLD: Duration = Duration::from_secs(3);
 /// How long a due alert waits for a plugin that shows agents' replies to
 /// show what it announces, so a push never arrives before its message.
@@ -69,6 +73,60 @@ fn valid_id(id: &str) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         })
+}
+
+/// Routes what a journal's `entry` says: for how long it is worth telling,
+/// when its turn started, and how much its ended turn left at work in the
+/// background.
+fn hear(
+    router: &Router,
+    transitions: &mut Transitions,
+    awaiting: &mut Awaiting,
+    entry: &Entry,
+    (expiry, turn_started_ms, background): (Duration, Option<i64>, usize),
+) {
+    let Some(activity) = entry.activity else {
+        return;
+    };
+    let key = entry.conversation();
+    // Named by its project's record, which a worktree shares.
+    let project = vendetta_projects::projects::registry::shown_name(&entry.cwd)
+        .unwrap_or_else(|| entry.project.clone());
+    let process = process_of(entry);
+    // Its terminal may show another conversation by now, and another one this.
+    let listed = transitions.showing(&process, &key);
+    let title = shown_title(&entry.title, &key, listed);
+    let happened = Happened {
+        key: key.clone(),
+        provider: &entry.provider,
+        activity,
+        title: &title,
+        project: &project,
+        master: vendetta_agents::agents::master_start::is_master(
+            router.master,
+            &entry.project,
+            &entry.cwd,
+        ),
+        pane: listed.map_or(&entry.pane, |listed| &listed.pane),
+        session: &entry.session_id,
+        session_file: (!entry.session_file.is_empty()).then(|| Path::new(&entry.session_file)),
+        detail: &entry.detail,
+        updated_ms: entry.updated_ms,
+        expiry,
+        turn_started_ms,
+        events: &entry.events,
+        background,
+        // A host agent: the host's mutes say.
+        muted: false,
+        quiet: false,
+        process,
+    };
+    // A turn told its managers while background work runs holds back
+    // nothing: the owner hears of it once that work ends.
+    let early = happened.early();
+    if router.route(happened, awaiting) && !early {
+        transitions.alerted(Some(held_by(&key)), Instant::now(), entry.updated_ms);
+    }
 }
 
 struct WorkerGuard<'a> {
@@ -224,14 +282,18 @@ pub(crate) fn run(
     let owner_alert = control.as_ref().map(Server::owner_alert);
     let mut reported: Option<String> = None;
     let mut restart = None;
-    let mut scanner = Scanner::new(state.started_ms);
-    let mut transitions = Transitions::resumed(
-        paths.load::<Running>(RUNNING_FILE).ok().flatten(),
-        chrono::Utc::now().timestamp_millis(),
-    );
+    let kept = paths.load::<Running>(RUNNING_FILE).ok().flatten();
+    // When the last worker was still there, a short while ago.
+    let last_ms = kept.as_ref().filter(|kept| kept.fresh(state.started_ms));
+    let last_ms = last_ms.map(|kept| kept.saved_ms);
+    let mut scanner = Scanner::new(state.started_ms, last_ms.map(|at| at - LAST_READ_MS));
+    let mut transitions = Transitions::resumed(kept, state.started_ms);
     let mut kept_running: Option<(BTreeMap<String, String>, Instant)> = None;
+    // Plugins and apps connect first: an alert nobody listens for is lost. The
+    // last worker's list stays until then, should this one be replaced too.
+    let first_scan = Instant::now() + vendetta_protocol::timer("ALERT_HOLD", HOLD);
     let mut awaiting = Awaiting {
-        told: Told::open(paths, state.started_ms),
+        told: Told::open(paths, last_ms.unwrap_or(state.started_ms)),
         ..Awaiting::default()
     };
     let listings = control.as_ref().map(Server::watch_agents);
@@ -354,66 +416,31 @@ pub(crate) fn run(
             relay: relay.as_ref(),
             feed: feed.as_ref(),
         };
-        if history_changes.maybe(&directory) {
+        let settled = Instant::now() >= first_scan;
+        if settled && history_changes.maybe(&directory) {
             scanner.scan_with(
                 &directory,
                 chrono::Utc::now().timestamp_millis(),
                 |entry, remaining, turn_started_ms| {
-                    let Some(activity) = entry.activity else {
-                        return;
-                    };
-                    let key = vendetta_protocol::conversation_key(
-                        &entry.boot,
-                        &entry.provider,
-                        entry.pid,
-                        &entry.process_start,
-                        &entry.session_id,
+                    let left = background_left(&entry);
+                    hear(
+                        &router,
+                        &mut transitions,
+                        &mut awaiting,
+                        &entry,
+                        (remaining, turn_started_ms, left),
                     );
-                    // Named by its project's record, which a worktree shares.
-                    let shown = vendetta_projects::projects::registry::shown_name(&entry.cwd)
-                        .unwrap_or_else(|| entry.project.clone());
-                    let process = vendetta_protocol::process_key(
-                        &entry.boot,
-                        &entry.provider,
-                        entry.pid,
-                        &entry.process_start,
-                    );
-                    let title = shown_title(&entry.title, &key, transitions.listed.get(&process));
-                    let happened = Happened {
-                        process,
-                        key: key.clone(),
-                        provider: &entry.provider,
-                        activity,
-                        title: &title,
-                        project: &shown,
-                        master: vendetta_agents::agents::master_start::is_master(
-                            router.master,
-                            &entry.project,
-                            &entry.cwd,
-                        ),
-                        pane: &entry.pane,
-                        session: &entry.session_id,
-                        session_file: (!entry.session_file.is_empty())
-                            .then(|| Path::new(&entry.session_file)),
-                        detail: &entry.detail,
-                        updated_ms: entry.updated_ms,
-                        expiry: remaining,
-                        turn_started_ms,
-                        events: &entry.events,
-                        background: entry.background_jobs(),
-                        // A host agent: the host's mutes say.
-                        muted: false,
-                        quiet: false,
-                    };
-                    // A turn told its managers while background work runs holds back
-                    // nothing: the owner hears of it once that work ends.
-                    let early = happened.early();
-                    let at_ms = happened.updated_ms;
-                    if router.route(happened, &mut awaiting) && !early {
-                        transitions.alerted(Some(held_by(&key)), Instant::now(), at_ms);
-                    }
                 },
             )?;
+        }
+        for entry in scanner.over(|entry| transitions.shows(entry), background_left) {
+            hear(
+                &router,
+                &mut transitions,
+                &mut awaiting,
+                &entry,
+                (EXPIRY, None, 0),
+            );
         }
         // Sandboxes' agents, as their own workers saw them: routed here, as
         // hook records are, so a turn shorter than a listing is not missed.
@@ -459,7 +486,7 @@ pub(crate) fn run(
         for listing in listings.iter().flat_map(Receiver::try_iter) {
             transitions.observe(&listing, Instant::now());
         }
-        if transitions.states.is_some() {
+        if settled && transitions.states.is_some() {
             let running = transitions.running();
             if kept_running
                 .as_ref()

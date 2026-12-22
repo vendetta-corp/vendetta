@@ -3,9 +3,9 @@
 Rules for `plugins/harness-opencode`. `src/titles.rs` reads titles, read-only, from
 `opencode.db` only, never an agent's `OPENCODE_DB` or `opencode-CHANNEL.db`.
 
-`integrations/` is laid out as `install` writes it. OpenCode 1 runs `opencode.ts`'s `server`
-in the terminal; 2 runs its `setup` in the background server its terminals share, and
-`vendetta/tui.ts` in each terminal. `interactive.ts` is shared with omp.
+OpenCode 1 runs `integrations/opencode.ts`'s `server` in the terminal; 2 runs its `setup` in
+the background server its terminals share, and `vendetta/tui.ts` in each terminal.
+`interactive.ts` is shared with omp.
 
 ## Behavior to preserve
 

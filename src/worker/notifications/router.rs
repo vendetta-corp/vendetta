@@ -476,8 +476,11 @@ pub(super) struct Alert {
 }
 
 /// What a hook record's agent is called: its name, else as the worker last
-/// listed it, else the record's title. agy's records carry no title.
+/// listed it, else the record's title. agy's records carry no title. One the
+/// worker lists with another conversation by now has the record's first.
 pub(super) fn shown_title(recorded: &str, key: &str, listed: Option<&Observed>) -> String {
+    let listed =
+        listed.filter(|listed| recorded.is_empty() || held_by(&listed.key) == held_by(key));
     vendetta_agents::agents::names::current()
         .get(key)
         .cloned()

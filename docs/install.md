@@ -174,16 +174,16 @@ Vendetta writes, such as the Claude Mod and the extensions, get no backup.
 - **OpenCode 2**'s terminals share a background server: each is an agent, and the server is none.
   - Stopping the last terminal that shows a session ends its turn and its background commands;
     the server stays. A turn left running with `/new` goes on, as when you close OpenCode
-    yourself.
+    yourself; you are told how it ends while the terminal that left it is open.
   - `opencode mini` and `opencode run` load no terminal plugins, so they are process-only and
     don't count as showing a session: stopping the last full terminal on it ends the turn
     they follow.
   - A first message from an app starts its session with OpenCode's default agent, whichever the
     terminal's prompt has chosen. It is refused while that prompt holds text you have not
     sent; what you start typing just as it arrives goes into the new session's prompt.
-  - A background command, a server too, keeps its agent working until it ends, and you are
-    told the agent finished only then. One that OpenCode marks `persistent` (its
-    `experimental.subagent_join`) does neither.
+  - A background command keeps its agent working until it ends, and you are told the agent
+    finished only then. One that listens on a TCP port for 5 s, or that OpenCode marks
+    `persistent` (its `experimental.subagent_join`), does neither.
 - **Antigravity CLI** gets a Vendetta plugin in `~/.gemini/config/plugins/vendetta/`: its
   `hooks.json`, and two links, `skills` and `mcp_config.json`, to the `skills/` and `.mcp.json`
   of the folder of skills and tools you share with this worker's own agents. Its transcripts are

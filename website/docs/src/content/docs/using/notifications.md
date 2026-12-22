@@ -173,8 +173,6 @@ app_links = false     # tapping opens the chat in the Vendetta app
 - Alerts carry the provider, the event, and your `label`; the title and start of the
   reply only when `[notifications]` enables them; never prompts or paths.
 - Alerts expire after 60 s, are tried three times, and are not replayed after downtime. A
-  turn that ends while the worker restarts, within five minutes, is told once it is back,
-  unless its OpenCode terminal shows another session by then: that end is told once a terminal shows
-  its session again ([#812](https://github.com/vendetta-corp/vendetta/issues/812)).
+  turn that ends while the worker restarts, within five minutes, is told once it is back.
 - With the [app plugin](/using/apps/) on, an alert waits until the agent's chat shows what it
   announces, up to 12 s, so the push never beats the message.

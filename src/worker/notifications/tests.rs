@@ -115,7 +115,7 @@ fn a_status_probe_does_not_make_a_starting_worker_quit() {
 #[test]
 fn baseline_legacy_and_linked_panes_do_not_generate_notifications() {
     vendetta_layers_testing::serve();
-    let mut scanner = Scanner::new(1000);
+    let mut scanner = Scanner::new(1000, None);
     assert!(
         scanner
             .accept(&entry(Some(Activity::Approval), 999), 1100)
@@ -142,7 +142,7 @@ fn changed_journals_preserve_every_new_attention_transition() {
     let journal = dir.path().join("hook-codex-42-100.json");
     let mut entries = vec![entry(Some(Activity::Completed), 999)];
     fs::write(&journal, serde_json::to_vec(&entries).unwrap()).unwrap();
-    let mut scanner = Scanner::new(1000);
+    let mut scanner = Scanner::new(1000, None);
     let mut received = Vec::new();
     scanner
         .scan(dir.path(), 1000, |entry, _| {
@@ -200,8 +200,126 @@ fn changed_journals_preserve_every_new_attention_transition() {
         .unwrap();
     assert!(scanner.files.is_empty());
     assert!(scanner.seen.is_empty());
-    let mut restarted = Scanner::new(1004);
+    let mut restarted = Scanner::new(1004, None);
     assert!(restarted.accept(&entries[1], 1005).is_none());
+}
+
+/// `activity` of the conversation `session`, named by the id `event`.
+fn named(session: &str, activity: Activity, event: &str, at: i64) -> Entry {
+    let mut entry = entry(Some(activity), at);
+    entry.session_id = session.into();
+    entry.events = vec![event.into()];
+    entry
+}
+
+#[test]
+fn what_came_while_no_worker_ran_is_heard_at_the_first_scan() {
+    use Activity::{Approval, Completed, Error, Input, Working};
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    // The terminal went from `left` to `next`, which it exited in.
+    let moved = [
+        named("left", Completed, "told-before", 500),
+        named("left", Completed, "end", 700),
+        named("next", Input, "answered", 710),
+        named("next", Error, "failure", 720),
+        named("next", Approval, "waits", 730),
+        entry(Some(Completed), 740),
+        named("other", Input, "exited", 750),
+        named("other", Activity::Stopped, "", 760),
+        named("later", Working, "", 800),
+        named("later", Completed, "after", 1001),
+    ];
+    let journal = dir.path().join("hook-codex-42-100.json");
+    fs::write(&journal, serde_json::to_vec(&moved).unwrap()).unwrap();
+    let heard = |scanner: &mut Scanner, now| {
+        let mut heard = Vec::new();
+        scanner
+            .scan(dir.path(), now, |entry, remaining| {
+                heard.push((entry.events.concat(), remaining));
+            })
+            .unwrap();
+        heard
+    };
+    // Long ago, as the last worker may have stopped minutes before.
+    let now = 1000 + EXPIRY.as_millis() as i64;
+    let mut scanner = Scanner::new(1000, Some(600));
+    assert_eq!(
+        heard(&mut scanner, now),
+        [
+            ("end".into(), EXPIRY),
+            ("failure".into(), EXPIRY),
+            ("waits".into(), EXPIRY),
+            ("after".into(), Duration::from_millis(1)),
+        ]
+    );
+    // The journal grows: what it held before is no news.
+    let mut grown = moved.to_vec();
+    grown.push(named("later", Input, "new", now));
+    fs::write(&journal, serde_json::to_vec(&grown).unwrap()).unwrap();
+    assert_eq!(
+        heard(&mut scanner, now + 100),
+        [("new".into(), EXPIRY - Duration::from_millis(100))]
+    );
+    // With no worker a short while ago, nothing is replayed.
+    assert_eq!(heard(&mut Scanner::new(1000, None), 1002).len(), 1);
+}
+
+#[test]
+fn an_end_whose_background_work_only_serves_is_over_though_its_terminal_left() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let write = |pid: u32, start: &str, entries: &[Entry]| {
+        let journal = dir.path().join(format!("hook-codex-{pid}-{start}.json"));
+        fs::write(journal, serde_json::to_vec(entries).unwrap()).unwrap();
+    };
+    let pid = std::process::id();
+    let start = vendetta_agents::agents::discovery::process_start(pid);
+    let end = |session: &str, work: usize| {
+        let mut entry = named(session, Activity::Completed, session, 100);
+        entry.boot = vendetta_ui_common::process::boot_id().into();
+        (entry.pid, entry.process_start) = (pid, start.clone());
+        entry.background = vec![serde_json::json!({"id": "job", "kind": "shell"}); work];
+        entry
+    };
+    let mut gone = end("gone", 1);
+    gone.process_start = "1".into();
+    write(
+        pid,
+        &start,
+        &[
+            end("woken", 1),
+            end("serves", 1),
+            end("runs", 2),
+            end("shown", 1),
+            end("done", 0),
+        ],
+    );
+    write(pid, "1", &[gone]);
+    let mut scanner = Scanner::new(1000, None);
+    let scan = |scanner: &mut Scanner| scanner.scan(dir.path(), 1001, |_, _| {}).unwrap();
+    scan(&mut scanner);
+    // Its next turn runs: that one's end is told.
+    let mut entries = vec![
+        end("woken", 1),
+        end("serves", 1),
+        end("runs", 2),
+        end("shown", 1),
+    ];
+    let mut next = entries[0].clone();
+    next.activity = Some(Activity::Working);
+    entries.push(next);
+    write(pid, &start, &entries);
+    scan(&mut scanner);
+    let mut over = |shown: &str| -> Vec<String> {
+        let shows = |entry: &Entry| entry.session_id == shown;
+        let over = scanner.over(shows, |entry| entry.background.len() - 1);
+        over.into_iter().map(|entry| entry.session_id).collect()
+    };
+    assert_eq!(over("shown"), ["serves"]);
+    // Told once; and its terminal went on to another conversation.
+    assert_eq!(over(""), ["shown"]);
+    assert_eq!(over(""), Vec::<String>::new());
 }
 
 #[test]
@@ -1305,6 +1423,9 @@ fn a_hook_record_without_a_title_is_named_as_the_agent_is_listed() {
     let listed = transitions.listed.get("a");
     assert_eq!(shown_title("", "conversation-a", listed), "Refactor");
     assert_eq!(shown_title("Hooked", "conversation-a", None), "Hooked");
+    // Listed with another conversation by now: the record's own title.
+    assert_eq!(shown_title("Hooked", "conversation-b", listed), "Hooked");
+    assert_eq!(shown_title("", "conversation-b", listed), "Refactor");
     // The owner's name over both.
     vendetta_agents::agents::names::set("conversation-a", "Implement #506").unwrap();
     assert_eq!(
@@ -1420,7 +1541,7 @@ fn scanner_tracks_turn_start_across_working_and_completed_hooks() {
     vendetta_layers_testing::serve();
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let journal = dir.path().join("hook-fixture-42-100.json");
-    let mut scanner = Scanner::new(1000);
+    let mut scanner = Scanner::new(1000, None);
     let entries = vec![
         entry(Some(Activity::Working), 990),
         entry(Some(Activity::Completed), 995),

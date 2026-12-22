@@ -8,9 +8,14 @@ use std::{
     fs,
     path::PathBuf,
     sync::{Mutex, mpsc},
+    time::{Duration, Instant},
 };
 use vendetta_base::harnesses as registry;
-use vendetta_harness::{status::HookRecord, wire::Process};
+use vendetta_harness::{
+    serving::Judge,
+    status::{Background, BackgroundKind, HookRecord},
+    wire::Process,
+};
 
 pub fn directory() -> PathBuf {
     vendetta_protocol_rt::state_directory()
@@ -229,19 +234,75 @@ fn parsed(path: &std::path::Path) -> Option<HookRecord> {
     if let Some((known, record)) = cache.get(path)
         && *known == stamp
     {
-        return record.clone();
+        return record.clone().map(with_background);
     }
     let record = fs::read(path)
         .ok()
-        .and_then(|raw| serde_json::from_slice::<HookRecord>(&raw).ok())
-        // Background work keeps a finished turn working, whichever harness reports it.
-        .map(HookRecord::background_shown);
+        .and_then(|raw| serde_json::from_slice::<HookRecord>(&raw).ok());
     // Bounded: a path no longer listed goes once the cache outgrows the folder.
     if cache.len() > 4096 {
         cache.retain(|path, _| path.exists());
     }
     cache.insert(path.to_owned(), (stamp, record.clone()));
-    record
+    record.map(with_background)
+}
+
+/// The record as shown: background work keeps a finished turn working,
+/// whichever harness reports it, but for a shell that serves.
+fn with_background(mut record: HookRecord) -> HookRecord {
+    judge(&mut record.background);
+    record.background_shown()
+}
+
+/// Reads which background shells serve ([`vendetta_harness::serving`]), of
+/// those whose harness leaves that to the worker: each at most once a second,
+/// and none while nothing runs in the background.
+fn judge(background: &mut [Background]) {
+    judge_at(background, Instant::now());
+}
+
+fn judge_at(background: &mut [Background], now: Instant) {
+    const READ: Duration = Duration::from_secs(1);
+    /// How long one no longer asked about is kept.
+    const KEPT: Duration = Duration::from_secs(60);
+    type Judged = HashMap<(u32, String), (Judge, Instant)>;
+    vendetta_instance::instance_local! {
+        static JUDGED: Mutex<Option<Judged>> = Mutex::new(None);
+    }
+    for work in background {
+        let Some(pid) = work.pid.filter(|_| work.kind == BackgroundKind::Shell) else {
+            continue;
+        };
+        if work.serving {
+            continue;
+        }
+        let mut judged = JUDGED.lock().unwrap();
+        let judged = judged.get_or_insert_with(HashMap::new);
+        judged.retain(|_, (_, read)| now.duration_since(*read) < KEPT);
+        let known = judged.get(&(pid, work.id.clone()));
+        work.serving = match known {
+            Some((judge, read)) if now.duration_since(*read) < READ => judge.serving(),
+            _ => {
+                let listeners = vendetta_harness::serving::listeners(pid);
+                let (judge, read) = judged
+                    .entry((pid, work.id.clone()))
+                    .or_insert_with(|| (Judge::default(), now));
+                *read = now;
+                judge.read(&listeners, now)
+            }
+        };
+    }
+}
+
+/// How much of what `entry`'s ended turn left in the background still keeps
+/// it working, as [`judge`] reads it.
+pub fn background_left(entry: &vendetta_protocol::history::Entry) -> usize {
+    let work = entry.background.iter().cloned();
+    let mut known: Vec<Background> = work
+        .filter_map(|work| serde_json::from_value(work).ok())
+        .collect();
+    judge(&mut known);
+    entry.background.len() - known.iter().filter(|work| work.serving).count()
 }
 
 /// An agent's pid, start, and conversation.

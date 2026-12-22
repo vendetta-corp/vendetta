@@ -504,7 +504,10 @@ this is asked of it, and its bridge ends what a stopped terminal's conversation 
 A record's and a journal
 entry's `events` are the harness's own ids of the turn's end, or of the questions or
 approvals that wait: short tokens, never words, and never one that may name another later.
-The worker tells of each once, whichever terminals show it.
+The worker tells of each once, whichever terminals show it. A terminal that goes to another
+conversation while one runs journals how that one ends all the same, titled as it is. A
+background shell in either may give its `pid`: the worker then reads whether it serves, and
+one that does keeps nothing working.
 A harness that declares `completes` gives `complete_command`:
 the command that answers one prompt headless and prints the answer as plain text as it is
 written; narration runs it. One

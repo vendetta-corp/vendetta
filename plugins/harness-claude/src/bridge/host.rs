@@ -213,6 +213,7 @@ impl Host {
                         id: id.clone(),
                         kind: BackgroundKind::Shell,
                         serving: serves(id),
+                        pid: None,
                     });
                 }
             }

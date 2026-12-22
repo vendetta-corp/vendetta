@@ -10,7 +10,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vendetta_agents::agents::history::Activity;
+use vendetta_agents::agents::history::{Activity, Entry};
 /// The state transitions give an agent running only for the background work its
 /// ended turn left.
 const BACKGROUND: &str = "background";
@@ -24,6 +24,8 @@ pub(super) const RUNNING_FILE: &str = "running.json";
 pub(super) const RUNNING_REFRESH: Duration = Duration::from_secs(60);
 /// How old a kept list a starting worker still takes.
 pub(super) const RUNNING_FRESH_MS: i64 = 5 * 60_000;
+/// How long before it kept its list the last worker may have read the history.
+pub(super) const LAST_READ_MS: i64 = 5_000;
 /// The most running processes kept, within the state file's bound.
 const RUNNING_KEPT: usize = 32;
 
@@ -32,6 +34,23 @@ pub(super) struct Running {
     pub(super) saved_ms: i64,
     /// Each with the conversation it runs, as [`held_by`] names it.
     pub(super) processes: BTreeMap<String, String>,
+}
+
+impl Running {
+    /// Whether a worker starting at `now_ms` goes on from it.
+    pub(super) fn fresh(&self, now_ms: i64) -> bool {
+        (0..RUNNING_FRESH_MS).contains(&now_ms.saturating_sub(self.saved_ms))
+    }
+}
+
+/// The process key of the process that journaled `entry`.
+pub(super) fn process_of(entry: &Entry) -> String {
+    vendetta_protocol::process_key(
+        &entry.boot,
+        &entry.provider,
+        entry.pid,
+        &entry.process_start,
+    )
 }
 
 /// An agent as a listing showed it.
@@ -195,13 +214,31 @@ impl Transitions {
             )
         };
         let states = kept
-            .filter(|kept| (0..RUNNING_FRESH_MS).contains(&now_ms.saturating_sub(kept.saved_ms)))
+            .filter(|kept| kept.fresh(now_ms))
             .map(|kept| kept.processes.into_iter().map(running).collect());
         Self {
             baseline_ms: if states.is_some() { now_ms } else { 0 },
             states,
             ..Self::default()
         }
+    }
+
+    /// The agent last listed with the conversation `key`: `process` where that
+    /// shows it, else one that does, else `process` with another.
+    pub(super) fn showing(&self, process: &str, key: &str) -> Option<&Observed> {
+        let chat = held_by(key);
+        let own = self.listed.get(process);
+        let shows = |agent: &&Observed| held_by(&agent.key) == chat;
+        own.filter(shows)
+            .or_else(|| self.listed.values().find(shows))
+            .or(own)
+    }
+
+    /// Whether `entry`'s own process was last listed with its conversation.
+    pub(super) fn shows(&self, entry: &Entry) -> bool {
+        self.listed
+            .get(&process_of(entry))
+            .is_some_and(|agent| held_by(&agent.key) == held_by(&entry.conversation()))
     }
 
     /// The processes whose turn runs now, to keep across a restart.

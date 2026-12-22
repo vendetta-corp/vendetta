@@ -111,6 +111,10 @@ pub struct Background {
     /// ([`crate::serving`]). Judged by whoever can see its processes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub serving: bool,
+    /// The process of a background shell its harness does not judge itself:
+    /// the worker reads whether it serves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,6 +254,7 @@ mod tests {
             id: "b".into(),
             kind,
             serving: false,
+            pid: None,
         }
     }
 
