@@ -12,7 +12,7 @@ owner of their own groups, and may add the admin. A person's Chats sandbox is ne
 | | Owner | Person |
 |---|---|---|
 | Read, write, attach pictures, Listen, mute for oneself, Resend or cancel one's own | yes | yes |
-| Stop | yes | yes, as in a shared chat; the timeline says who |
+| Stop all, or one agent's turn | yes | yes, as in a shared chat; the timeline says who |
 | Leave | deletes it instead | yes |
 | Add, name or remove agents and people, rename, delete | yes | no |
 | Let it answer; answer an agent's question here; approvals | yes | no |
@@ -23,7 +23,7 @@ what others may answer in their reply. Where the project itself is shared with a
 chats as today, in the group or not, and the group's line says so.
 
 A person's link gets six calls for this and no others: `person_groups` (the list, with the owner's name and each member's one word),
-`person_group_read`, `person_group_file`, `person_group_send` (also to send one's own again), `person_group_stop` (all, or one's own message
+`person_group_read`, `person_group_file`, `person_group_send` (also to send one's own again), `person_group_stop` (all, one agent's turn, or one's own message
 that waits), `person_group_leave`. Each names the person, which the worker that holds the link fills in from the socket;
 without one it is refused, never taken for the owner's. They are taken from a person's link, or from another of the owner's workers through the
 coordinator, which adds which worker it is; from anyone else, the owner's own clients and agents included, they are refused. The keeper knows a person as that worker, their name and when they were made
@@ -34,8 +34,8 @@ cannot be added until updated.
 ## Rules
 
 - **What a person sees.** What is said in the group: messages, final replies, who wrote each, who came and went, and of a member only that
-  it waits, works, or waits for the owner. Entries have random IDs and no numbers, and an error or reason is one of a short list with no name, path
-  or host in it. An answer given in an agent's own chat shows as that, without its text. A reply to something they may not see shows
+  it waits, works, or waits for the owner. Entries have random IDs and no numbers, and an error or reason is one of a short list with no name, path,
+  sandbox or host in it: "the owner's computer is out of reach". An answer given in an agent's own chat shows as that, without its text. A reply to something they may not see shows
   as a reply to an earlier message.
 - **Pictures and files.** Pictures in a message, and those a reply itself puts in its text, are part of what is said: the keeper copies each once,
   as it is said, and gives it by entry and position, never by path. Files, videos, pages and pictures a tool made show by name as the
@@ -75,7 +75,7 @@ agents in a sandbox the second part is:
 > Ana can make these agents read and change everything in the sandbox, push to the repositories your git login reaches, and use the tools and
 > passwords you shared with it.
 
-It names only what that sandbox has: no git login or no push, nothing shared, and the words go. Adding an agent to a group with people says the same of it. Every member's next prompt lists who reads along.
+It names only what that sandbox has, which its host tells the app: no git login or no push, nothing shared, and the words go. Adding an agent to a group with people says the same of it. Every member's next prompt lists who reads along.
 
 ## Failures
 

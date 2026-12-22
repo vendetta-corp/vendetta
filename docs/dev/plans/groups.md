@@ -26,7 +26,7 @@ Each says what it is, why, and what was turned down.
    past it; nobody else's message starts the count again. Asks beyond that are **held**, with one line and one button
    for the owner, **Let it answer**, which starts those, checked again like any other, and no more. Held too: an
    agent's ask of an exited agent, which it would start. The owner's next message drops the held asks of agents.
-   **Stop** drops what waits and ends what runs; a reply that comes after it asks nobody. One message that waits can be cancelled alone. A message nobody took before that stays as an
+   **Stop** drops what waits and ends what runs; a reply that comes after it asks nobody. One message that waits can be cancelled alone, and one member's turn stopped alone. A message nobody took before that stays as an
    entry, marked stopped or cancelled, with its text while an app or device has it, and is given to no agent, also not as context.
 4. **Storage.** Ids, order, states and references, never text. A reply is kept as its `FinalReference`, a message as the
    same reference to the prompt record of a turn that carried it: conversation, record and digest, so
@@ -110,16 +110,17 @@ The keeper's `groups/ID.json` (0600, whole, atomic, synced before a turn is sent
 - group: random `id`, `place`, `title`, `created_ms`, `round {start, agent_asks, person_asks {no: n}, stopped}`;
 - members: `{no, address, name, conversation, cursor, read_to, left?}`; `no` never reused, by people neither; `cursor`, up to where its transcript is
   read, from when it joined; `read_to`, the entry up to which its current conversation has read, starts anew after a clear;
-- entries, newest 500 and every older one with an open ask: `{id, at_ms, from, kind, to, send?, re?, ref?, files?}`, in order, `id` random,
+- entries, newest 500 and every older one with an open ask: `{id, at_ms, from, kind, to, send?, re?, ref?, files?, cut?: [no]}`, in order, `id` random,
   `at_ms` always rising; `send` the sender's ID for it; `re` the entry it replies to, never a copy of its text; `kind` `message`,
   `note`, `reply`, `elsewhere` (answered in its own chat), `joined`, `left`, `renamed`, `cleared`, `stopped`;
-- asks: `{entry, member, state, turn?, why?}`, `state` `waiting`, `held`, `in_turn`, `dropped`. An ask is in one turn at a time.
+- asks: `{entry, member, state, turn?, why?, released_ms?}`, `state` `waiting`, `held`, `in_turn`, `dropped`. An ask is in one turn at a time.
   **Resend** makes a new ask of the same entry;
 - turns: random 16-hex `id`, `member`, `state`, `prompt_ref?`, `stopping`, `why?`.
 
 An **address** is a worker and the agent's own key there; the keeper's own are kept as "here" and named as the reader needs them on the way
 out. Addresses and references travel in fields the coordinator's key wrapping leaves alone, and references go only to the worker
-they name; clients get text. `why` is one of a fixed list of reasons, with the host where one is meant; the clients have the words.
+they name; clients get text. `why` is one of a fixed list of reasons, with the host or sandbox where one is meant; a dropped ask keeps its own: stopped,
+cancelled, left, removed. The clients have the words.
 
 ```
 ask:  waiting ─▶ in_turn     waiting, held ─Stop, cancelled, removed─▶ dropped     held ─button─▶ waiting
@@ -198,19 +199,20 @@ Fix the server side first.
 - A reply to an entry names it by its number, or gives its first line if this member may see it and it is not here.
 - An ask of an agent's says so: "Agent "iOS app" asks you; the owner has not." A new conversation is named from the message, never from
   this header.
-- A message is at most 24 KiB as quoted, counted when sent. An agent's reply that asks someone is cut there, saying so. Asked messages are whole; the
+- A message is at most 24 KiB as quoted, counted when sent; a refusal says by how much it is too long. An agent's reply that asks someone is cut there for that agent, saying so; the entry says for whom it was cut. Asked messages are whole; the
   owner's go first, then the oldest, and what does not fit waits for the next turn.
 
 ### Names
 
-A member's name in the group is its title when it joined, shown and editable in the sheets that add and list it. It does not follow the
+A member's name in the group is its title when it joined, shown and editable in the sheets that add and list it; creating and adding take a name
+for each member, those already in too. Where names start alike or equal a person's, the sheet suggests shorter ones. It does not follow the
 agent's title, which its harness changes as it works: that tells others of private work and moves names under the reader. `@` and a
 name, ignoring case, longest first, outside code, never the writer itself. Equal names take a number, everywhere. A name as it was when
 the turn started still counts.
 
 ## The apps
 
-- The app plugin lists each group as a `Topic` with `group_chat {members, people, turns, held?, can, readers?, place, …}`, a `fleet_key`, and
+- The app plugin lists each group as a `Topic` with `group_chat {members, people, turns, held?, can, readers?, place {kind, name}, …}`, a `fleet_key`, and
   messages of its own with `author` and `to`. A reply is copied from the member's chat by its `anchor`, so images, files, pages and links are as there; when that
   chat no longer holds it, and for a person always, it is the text the keeper reads. Message IDs are the entries': nothing shows twice, also after a restart.
 - Live work and open cards are not copied. A card made in a member's chat during a group turn is tagged with the group; the kit shows it in
@@ -219,8 +221,8 @@ the turn started still counts.
   `queued` in the app's ledger until a member took it. Its marks are per member: waiting (for what), read, not confirmed, not
   delivered, ended without an answer, with Resend where one makes sense.
 - Row state from the members' group turns: approval, question, limit, working, also when they only wait for busy members, else idle; "2 of 3 working". An ask that waits
-  for a limit or for a host out of reach shows as that, not as working. A member's question is listed and counted once, at the group, by every
-  client that shows groups.
+  for a limit or for a host out of reach shows as that, not as working. Held (an agent's, a person's) and unanswered ones are counted in the row, and a person's held one waits for the owner. A member's question is listed and counted once, at the group, by every
+  client that shows groups. While something waits for the reader, the row's time and place come from the longest wait, else from the last message.
 - Snooze, settle, pin, mute, read, search, links and reorder work as for a chat, by the group's key.
 - "New group" shows while the server's `features` has `groups`, which the last change turns on.
 
