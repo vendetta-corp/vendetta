@@ -186,7 +186,7 @@ fn send_once(
                     ..Sent::refused(&args.id)
                 })?)
             }
-            // A slash command whose dialog waits in the terminal.
+            // Never run: a panel or dialog someone opened holds the terminal.
             Err(error) if error.downcast_ref() == Some(&InputBlockReason::TerminalPrompt) => {
                 let reason = InputBlockReason::TerminalPrompt;
                 Ok(serde_json::to_value(Sent {
@@ -614,20 +614,10 @@ pub(super) fn set_agent_choice(
                             InputBlockReason::Unavailable
                         });
                     }
-                    // Claude asks in its terminal to confirm the change, which
-                    // waits for that answer.
+                    // Never run: a dialog opened there since the checks above.
                     Err(error)
                         if error.downcast_ref() == Some(&InputBlockReason::TerminalPrompt) =>
                     {
-                        if let Some(command) =
-                            vendetta_agents::agents::interactive::inspect(&current, &start)
-                                .ok()
-                                .flatten()
-                                .as_ref()
-                                .and_then(running_switch)
-                        {
-                            follow_switch(control, &id, &current, &choice, first, command);
-                        }
                         return reject(InputBlockReason::TerminalPrompt);
                     }
                     Err(error) => return Err(error),

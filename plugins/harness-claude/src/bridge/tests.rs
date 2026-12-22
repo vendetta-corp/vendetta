@@ -928,7 +928,7 @@ fn a_send_now_the_turn_does_not_stop_for_is_refused_with_why() {
     }
 }
 #[test]
-fn a_command_waiting_on_a_terminal_dialog_is_told_and_inspected_as_one() {
+fn a_prompt_a_terminal_dialog_holds_back_is_refused_and_the_dialog_told() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
@@ -949,7 +949,7 @@ fn a_command_waiting_on_a_terminal_dialog_is_told_and_inspected_as_one() {
     std::io::BufRead::read_line(&mut std::io::BufReader::new(client), &mut reply).unwrap();
     let reply: Value = serde_json::from_str(&reply).unwrap();
     assert_eq!(reply["ok"], false);
-    assert_eq!(reply["rejected"], false);
+    assert_eq!(reply["rejected"], true);
     assert_eq!(reply["error"], "terminal_prompt");
     let inspect = |host: &Host| {
         let mut response = host.response();

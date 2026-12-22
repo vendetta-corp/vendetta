@@ -324,6 +324,7 @@ fn told(error: &anyhow::Error) -> bool {
         || error.is::<Taken>()
         || error.is::<AfterTurn>()
         || error.is::<TerminalOnly>()
+        || error.is::<InputBlockReason>()
 }
 
 /// Why a [`rejected`] error sent nothing.
@@ -941,8 +942,10 @@ impl Client {
                     why,
                 ));
             }
-            // Run, and a dialog it opened waits in the terminal.
-            if response.error.as_deref() == Some("terminal_prompt") {
+            // Not run: a panel or dialog in the terminal holds its input.
+            if response.rejected == Some(true)
+                && response.error.as_deref() == Some("terminal_prompt")
+            {
                 return Err(InputBlockReason::TerminalPrompt.into());
             }
             bail!("Native interaction outcome is unknown");

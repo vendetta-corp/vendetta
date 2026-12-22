@@ -1464,7 +1464,8 @@ for (const behind of [false, true]) {
       assert.equal(told.unseen, undefined);
       assert.deepEqual(shown, { asks: true, header: text.split(' ')[0], options: [] });
       if (!behind) await c.sent;
-      assert.deepEqual(c.settled(), [behind ? 'accepted' : 'terminal']);
+      // It ran: never told as refused, which would run it again.
+      assert.deepEqual(c.settled(), ['accepted']);
       await c.send('under it');
       assert.equal(c.settled().at(-1), 'rejected');
       await c.beat(20);

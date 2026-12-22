@@ -1481,8 +1481,8 @@ export class NativeBridge {
         });
         const came = await Promise.race([started.ran, started.told, running]);
         timer?.cancel();
-        status = came === 'read' || (came === 'running' && this.command === started) ? 'accepted'
-          : came === 'terminal' ? came : 'uncertain';
+        // One that asks ran: its dialog is told by the state.
+        status = came === 'read' || came === 'asks' || (came === 'running' && this.command === started) ? 'accepted' : 'uncertain';
       }
     } catch { /* A failed run is never retried. */ }
     if (this.pending === command) this.pending = null;
@@ -1507,7 +1507,7 @@ export class NativeBridge {
     this.approvalsLeftOver();
     const command = { id, name, model: name === 'model' ? args.trim().toLowerCase() : null, asks: false, looks: 0, dialog: dialogId() };
     this.command = command;
-    command.told = new Promise(resolve => { command.tell = () => resolve('terminal'); });
+    command.told = new Promise(resolve => { command.tell = () => resolve('asks'); });
     const model = async () => { try { return await api.session.model(); } catch { return null; } };
     const before = command.model === null ? null : model();
     // What took before is told on only once Claude is seen still to run on it.

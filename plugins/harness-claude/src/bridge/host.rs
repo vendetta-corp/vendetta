@@ -100,6 +100,7 @@ impl Host {
                 response["rejected"] = json!(matches!(
                     status,
                     Settlement::Rejected
+                        | Settlement::Terminal
                         | Settlement::Invalid
                         | Settlement::Taken
                         | Settlement::AfterTurn

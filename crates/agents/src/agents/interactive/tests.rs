@@ -436,6 +436,7 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         "malformed",
         "missing",
         "terminal",
+        "older_terminal",
     ] {
         let fixture = Fixture::new();
         let inspection = fixture.response(Some(question()), None);
@@ -469,6 +470,10 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         }
         if receipt == "terminal" {
             response["error"] = json!("terminal_prompt");
+        }
+        // Run or not, as an older helper leaves open.
+        if receipt == "older_terminal" {
+            response["error"] = json!("terminal_prompt");
             response["rejected"] = json!(false);
         }
         let mut first = serde_json::to_vec(&inspection).unwrap();
@@ -488,8 +493,9 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
             .err()
             .unwrap();
         assert_eq!(rejected(&error), receipt == "rejected");
-        assert_eq!(uncertain(&error), receipt != "rejected", "{receipt}");
-        // Dispatched, and waiting on a dialog in the terminal: told as such.
+        let refused = matches!(receipt, "rejected" | "terminal");
+        assert_eq!(uncertain(&error), !refused, "{receipt}");
+        // Never run: a dialog holds the terminal.
         assert_eq!(
             error.downcast_ref::<InputBlockReason>() == Some(&InputBlockReason::TerminalPrompt),
             receipt == "terminal"

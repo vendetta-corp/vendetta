@@ -256,7 +256,7 @@ pub(super) enum Settlement {
     Accepted,
     Rejected,
     Uncertain,
-    /// Run, and a dialog it opened waits for an answer in Claude's terminal.
+    /// Not run: a panel or dialog someone opened holds Claude's terminal.
     Terminal,
     /// Unsent: Claude's question cannot take this answer; another can answer it.
     Invalid,

@@ -309,6 +309,8 @@ From the owner (their terminal, the app, Telegram, Discord), a Claude Code sessi
 whose terminal a view that only shows holds (`/mcp`, the settings tabs, `/memory`,
 `/hooks`, `/skills`, `/permissions`, `/tasks`, `/help`) has it closed with Esc in its
 pane first; the receipt names it, `closed_panel` (`/mcp`, or `Settings`).
+A slash command that ran and now asks in its terminal is `submitted`; the agent reads
+`input`, its dialog in `read_agent_dialog`.
 A prompt that has to be typed (Codex's, agy's, and any other harness's slash command
 without a Mod) goes in only after the agent's screen was read, in whichever terminal shows
 it: a dialog there refuses it `terminal_prompt`, a screen that could not be read
