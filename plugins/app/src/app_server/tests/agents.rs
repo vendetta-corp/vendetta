@@ -703,8 +703,11 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
                 .iter()
                 .all(|(connection, ..)| *connection == calls[0].0)
         );
+        let mut asked = calls[2].2.clone();
+        let id = asked.as_object_mut().unwrap().remove("request_id");
+        assert!(id.is_some_and(|id| !id.as_str().unwrap().is_empty()));
         assert_eq!(
-            calls[2].2,
+            asked,
             json!({"id": format!("agent-{}-ok", calls[0].0), "guard_state": true})
         );
     }
@@ -752,11 +755,20 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
     assert_eq!(busy["ok"], true, "{busy}");
     assert_eq!(closes(&calls.lock().unwrap()), before + 1);
 
-    // A lost reply is uncertain and never resent.
+    // A lost reply is asked for once more, under the same request ID, and is
+    // uncertain when that settles nothing.
     let lost = stop("10", &chats["lost"]);
     assert_eq!(lost["ok"], false);
     assert_eq!(lost["uncertain"], true, "{lost}");
-    assert_eq!(closes(&calls.lock().unwrap()), before + 2);
+    {
+        let calls = calls.lock().unwrap();
+        assert_eq!(closes(&calls), before + 3);
+        let [.., first, again] = calls.as_slice() else {
+            unreachable!()
+        };
+        assert_eq!(first.2, again.2);
+        assert_ne!(first.0, again.0);
+    }
     // The next request opens a fresh connection and lists agents there.
     let again = stop("11", &chats["ok"]);
     assert_eq!(again["ok"], true, "{again}");
@@ -1128,6 +1140,47 @@ fn restart_reaches_the_worker_and_a_busy_refusal_reads_in_words() {
     assert_eq!(calls.len(), 3);
     assert_eq!(calls[0]["force"], false);
     assert_eq!(calls[2]["force"], true);
+}
+
+/// What the worker refuses of a chat's agent ran nothing: its words and code
+/// reach the app, never an unknown outcome.
+#[test]
+fn a_refused_stop_restart_or_interrupt_says_why_and_is_not_uncertain() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    serve_control(socket_path.clone(), move |connection, method, _| {
+        Some(match method {
+            "list_agents" => Ok(json!({"agents": [{
+                "id": format!("agent-{connection}"), "conversation_key": "conv-away",
+                "process_key": "process-away", "state": "running"}]})),
+            "list_history" => Ok(json!({"entries": []})),
+            _ => Err("worker_unreachable: mac is not linked now".into()),
+        })
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let topic = app
+        .create("▶ project / Away", None)
+        .unwrap()
+        .thread
+        .unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[{"conversation_key":"conv-away","destination":{"channel":"app","thread":topic}}]}).to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    for action in ["stop", "force_stop", "restart", "interrupt"] {
+        write(
+            &mut socket,
+            json!({"type":"agents","request":action,"action":action,"args":{"topic":topic}}),
+        );
+        let refused = next_of(&mut socket, "agents_result");
+        assert_eq!(refused["ok"], false, "{refused}");
+        assert_eq!(refused["uncertain"], false, "{refused}");
+        assert_eq!(refused["reason"], "worker_unreachable", "{refused}");
+        assert_eq!(refused["message"], "mac is not linked now", "{refused}");
+    }
 }
 
 #[test]

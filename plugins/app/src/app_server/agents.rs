@@ -686,11 +686,44 @@ pub(super) fn forget_client(shared: &Shared) {
     *shared.client.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
+/// Asks for `method`, one of the retried commands, on agent `params["id"]`: run
+/// at most once, asked once more under its request ID when its outcome is not
+/// known. A refusal keeps the worker's words; an outcome still unknown, or an
+/// answer about another agent, reads as `what`'s.
+fn command(
+    client: &vendetta_protocol_rt::Client,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+    what: &str,
+) -> Result<Value> {
+    let id = params["id"].clone();
+    let receipt = client
+        .call_once_within(method, params, timeout)
+        .map_err(|error| {
+            if vendetta_protocol_rt::uncertain(&error) {
+                outcome_unknown(what)
+            } else {
+                error
+            }
+        })?;
+    if receipt["id"] != id {
+        return Err(outcome_unknown(what));
+    }
+    Ok(receipt)
+}
+
+fn outcome_unknown(what: &str) -> anyhow::Error {
+    anyhow::Error::new(vendetta_protocol_rt::Uncertain(format!(
+        "The {what}'s outcome is unknown; check the agent before trying again."
+    )))
+}
+
 /// Stops the live agent behind a chat with the core's guarded shutdown, the
 /// one `/stop` and the chooser use: exact identity, no open question or
 /// approval, one SIGTERM, and confirmed exit. All calls share one control
 /// connection, since agent handles belong to it. Nothing is typed into the
-/// agent's terminal or added to the chat, and nothing is retried; the router
+/// agent's terminal or added to the chat, and nothing runs twice; the router
 /// sees the exit as any other and marks the chat exited.
 pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
     // Another person's agent: only they stop it, and nothing is sent.
@@ -703,21 +736,13 @@ pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
     // Record restorable metadata before the process exits, so a later prompt
     // in the chat resumes the conversation.
     look(shared, &client, "list_history", "Nothing was stopped.")?;
-    let uncertain = || {
-        anyhow::Error::new(vendetta_protocol_rt::Uncertain(
-            "The stop's outcome is unknown; check the agent before trying again.".into(),
-        ))
-    };
-    let receipt = client
-        .call_timeout(
-            "close_agent",
-            json!({"id": id, "guard_state": true}),
-            CALL_TIMEOUT,
-        )
-        .map_err(|_| uncertain())?;
-    if receipt["id"] != id {
-        return Err(uncertain());
-    }
+    let receipt = command(
+        &client,
+        "close_agent",
+        json!({"id": id, "guard_state": true}),
+        CALL_TIMEOUT,
+        "stop",
+    )?;
     let mut stopped = json!({});
     // Why what it was doing goes on without it.
     if receipt["continues"].is_string() {
@@ -732,7 +757,7 @@ pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
         return Ok(stopped);
     }
     if receipt["rejected"] != true {
-        return Err(uncertain());
+        return Err(outcome_unknown("stop"));
     }
     bail!(
         "Nothing was stopped: the agent has a question or approval open, or it changed. Resolve it in the agent's terminal first."
@@ -750,22 +775,18 @@ pub(super) fn force_stop_agent(shared: &Shared, conversation: &str) -> Result<Va
     );
     let client = client(shared)?;
     let id = live_agent(shared, &client, conversation, UNDONE)?;
-    let uncertain = || {
-        anyhow::Error::new(vendetta_protocol_rt::Uncertain(
-            "The force stop's outcome is unknown; check the agent before trying again.".into(),
-        ))
-    };
-    let receipt = client
-        .call_timeout("kill_agent", json!({"id": id}), CALL_TIMEOUT)
-        .map_err(|_| uncertain())?;
-    if receipt["id"] != id {
-        return Err(uncertain());
-    }
+    let receipt = command(
+        &client,
+        "kill_agent",
+        json!({"id": id}),
+        CALL_TIMEOUT,
+        "force stop",
+    )?;
     if receipt["killed"] == true {
         return Ok(json!({}));
     }
     if receipt["rejected"] != true {
-        return Err(uncertain());
+        return Err(outcome_unknown("force stop"));
     }
     let reason = receipt["reason"].as_str().unwrap_or_default();
     bail!(
@@ -788,21 +809,13 @@ pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) ->
     );
     let client = client(shared)?;
     let id = live_agent(shared, &client, conversation, UNDONE)?;
-    let uncertain = || {
-        anyhow::Error::new(vendetta_protocol_rt::Uncertain(
-            "The restart's outcome is unknown; check the agent before trying again.".into(),
-        ))
-    };
-    let receipt = client
-        .call_timeout(
-            "restart_agent",
-            json!({"id": id, "force": force}),
-            RESTART_TIMEOUT,
-        )
-        .map_err(|_| uncertain())?;
-    if receipt["id"] != id {
-        return Err(uncertain());
-    }
+    let receipt = command(
+        &client,
+        "restart_agent",
+        json!({"id": id, "force": force}),
+        RESTART_TIMEOUT,
+        "restart",
+    )?;
     if receipt["restarted"] == true {
         let mut restarted = json!({"resending": receipt["resending"]});
         if receipt["continues"].is_string() {
@@ -811,7 +824,7 @@ pub(super) fn restart_agent(shared: &Shared, conversation: &str, force: bool) ->
         return Ok(restarted);
     }
     if receipt["rejected"] != true {
-        return Err(uncertain());
+        return Err(outcome_unknown("restart"));
     }
     let reason = receipt["reason"].as_str().unwrap_or_default();
     // `busy:` asks the device to offer Force restart.
@@ -914,27 +927,23 @@ fn listed_agent(
 /// Ends the running turn of the live agent behind a chat through the core's
 /// `interrupt_agent`, as Escape does: natively for Claude, omp, and OpenCode,
 /// Ctrl+C in the terminal for others. The agent keeps running; nothing is
-/// added to the chat (its caller marks the newest message), and nothing is retried.
+/// added to the chat (its caller marks the newest message), and nothing runs twice.
 pub(super) fn interrupt_turn(shared: &Shared, conversation: &str) -> Result<Value> {
     const UNDONE: &str = "Nothing was interrupted.";
     let client = vendetta_protocol_rt::Client::connect(&shared.control, "messaging")?;
     let id = chat_agent(shared, &client, conversation, UNDONE)?;
-    let uncertain = || {
-        anyhow::Error::new(vendetta_protocol_rt::Uncertain(
-            "The interrupt's outcome is unknown; check the agent before trying again.".into(),
-        ))
-    };
-    let receipt = client
-        .call_timeout("interrupt_agent", json!({"id": id}), CALL_TIMEOUT)
-        .map_err(|_| uncertain())?;
-    if receipt["id"] != id.as_str() {
-        return Err(uncertain());
-    }
+    let receipt = command(
+        &client,
+        "interrupt_agent",
+        json!({"id": id}),
+        CALL_TIMEOUT,
+        "interrupt",
+    )?;
     if receipt["interrupt_sent"] == true {
         return Ok(json!({}));
     }
     if receipt["rejected"] != true {
-        return Err(uncertain());
+        return Err(outcome_unknown("interrupt"));
     }
     let why =
         serde_json::from_value::<vendetta_protocol::InputBlockReason>(receipt["reason"].clone())

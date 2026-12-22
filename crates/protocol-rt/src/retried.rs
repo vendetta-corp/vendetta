@@ -86,9 +86,26 @@ impl Client {
     /// at most once and answers with its first result. Still uncertain when
     /// the worker cannot be reached again or the re-ask is lost too.
     pub fn call_once(&self, method: &str, params: Value) -> Result<Value> {
+        self.once(method, params, None)
+    }
+
+    /// [`Self::call_once`], its first ask waiting at most `timeout`.
+    pub fn call_once_within(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value> {
+        self.once(method, params, Some(timeout))
+    }
+
+    fn once(&self, method: &str, params: Value, timeout: Option<Duration>) -> Result<Value> {
         ask_once(params, |params, again| {
             if !again {
-                return self.call(method, params);
+                return match timeout {
+                    Some(timeout) => self.call_timeout(method, params, timeout),
+                    None => self.call(method, params),
+                };
             }
             let Some(client) = self.reconnect() else {
                 return Err(Uncertain(format!(
