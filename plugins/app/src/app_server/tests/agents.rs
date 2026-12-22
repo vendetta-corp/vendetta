@@ -525,7 +525,7 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
         let methods: Vec<&str> = calls.iter().map(|(_, method, _)| method.as_str()).collect();
         assert_eq!(methods, ["list_agents", "interrupt_agent"]);
         assert_eq!(
-            calls[1].2,
+            asked_once(&calls[1].2),
             json!({"id": format!("agent-{}-ok", calls[0].0)})
         );
         let state = fixture.hub.lock();
@@ -589,6 +589,14 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
         "{lost}"
     );
     assert_eq!(sent(&calls.lock().unwrap()), before + 1, "never resent");
+}
+
+/// A retried command's `params` without the request ID it went under.
+fn asked_once(params: &Value) -> Value {
+    let mut params = params.clone();
+    let id = params.as_object_mut().unwrap().remove("request_id");
+    assert!(id.is_some_and(|id| !id.as_str().unwrap().is_empty()));
+    params
 }
 
 #[test]
@@ -703,11 +711,8 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
                 .iter()
                 .all(|(connection, ..)| *connection == calls[0].0)
         );
-        let mut asked = calls[2].2.clone();
-        let id = asked.as_object_mut().unwrap().remove("request_id");
-        assert!(id.is_some_and(|id| !id.as_str().unwrap().is_empty()));
         assert_eq!(
-            asked,
+            asked_once(&calls[2].2),
             json!({"id": format!("agent-{}-ok", calls[0].0), "guard_state": true})
         );
     }
@@ -874,7 +879,7 @@ fn a_stop_the_agent_outlives_reads_stopping_and_force_stop_ends_that_run_alone()
     assert!(
         kills
             .iter()
-            .all(|params| params.as_object().unwrap().len() == 1)
+            .all(|params| asked_once(params).as_object().unwrap().len() == 1)
     );
 }
 

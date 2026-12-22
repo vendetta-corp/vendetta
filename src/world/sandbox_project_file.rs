@@ -353,8 +353,12 @@ fn a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside() {
         asked.join().unwrap()
     });
     assert!(cut_off.is_err(), "{cut_off:?}");
-    assert_eq!(shop.state("helper"), "paused", "{cut_off:?}");
-    wait("the link back", || shop.declared("helper").is_some());
+    let mut still = Value::Null;
+    wait("the link back", || {
+        still = shop.declared("helper").unwrap_or(Value::Null);
+        !still.is_null()
+    });
+    assert_eq!(still["declared"]["paused"], true, "{still}");
 
     // The owner's stop pauses it.
     let closed = shop.owner("close_agent", json!({"id": again["conversation_key"]}));
