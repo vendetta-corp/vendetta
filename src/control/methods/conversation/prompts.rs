@@ -378,7 +378,7 @@ pub(in crate::control::methods) fn submit_seen(
     let seen = within(entered, there) && shows() && there();
     if !seen || std::time::Instant::now() >= by {
         return unknown(Uncertain(
-            "Not sent: something opened in the terminal as this was typed, or it was too slow to tell or could not be read; it may stand unsent in the terminal's prompt".into()).into());
+            "This may stand unsent in the terminal's prompt: something opened there as it was typed, or it was too slow to tell or could not be read".into()).into());
     }
     if let Err(error) = target.key(KeyPress::plain("enter")) {
         return unknown(error);
@@ -1064,13 +1064,14 @@ pub(super) fn cancel_prompt(control: &mut Control, name: &str, arguments: Value)
         Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
             refused("delivered")
         }
-        Err(error) => {
+        Err(error) if vendetta_protocol::uncertain(&error) => {
             eprintln!(
                 "vendetta: withdrawing prompt {} is uncertain: {error:#}",
                 args.prompt
             );
             Err(error.context("Whether the prompt was withdrawn is unknown; it is not tried again"))
         }
+        Err(error) => Err(error.context("The prompt was not withdrawn")),
     }
 }
 
