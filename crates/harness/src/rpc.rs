@@ -8,6 +8,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
+    cell::RefCell,
     fmt, fs,
     io::{BufRead, BufReader, Read, Write},
     os::unix::{
@@ -150,7 +151,8 @@ impl Request {
             Self::PrepareInput(_) => limits(64 * KIB, 64 * KIB, 2),
             Self::ToolDetail(_) => limits(8 * KIB, 64 * KIB, 5),
             Self::History(_) => limits(64 * KIB, MIB, 5),
-            Self::FinalText { .. } => limits(16 * KIB, MIB + 128 * KIB, 2),
+            // Past the search for a record that moved.
+            Self::FinalText { .. } => limits(16 * KIB, MIB + 128 * KIB, 10),
             Self::UserInputSince(_) => limits(8 * KIB, 64, 2),
             Self::Usage(_) => limits(8 * KIB, 256 * KIB, 5),
             Self::Titles { .. } => limits(MIB, MIB, 2),
@@ -301,7 +303,23 @@ pub fn serve_at(path: &Path, harness: Arc<dyn Harness>, client: u32) -> Result<(
     Ok(())
 }
 
+thread_local! {
+    /// The connection whose call this thread answers.
+    static CALLER: RefCell<Option<UnixStream>> = const { RefCell::new(None) };
+}
+
+/// Whether whoever made the call this thread answers has left: it closed the
+/// connection, as at its deadline, or ended. A long search asks it.
+pub(crate) fn caller_left() -> bool {
+    CALLER.with_borrow(|caller| {
+        caller
+            .as_ref()
+            .is_some_and(vendetta_protocol_rt::idle::closed)
+    })
+}
+
 fn connection(stream: UnixStream, harness: &dyn Harness) -> Result<()> {
+    CALLER.set(Some(stream.try_clone()?));
     stream.set_read_timeout(Some(IDLE))?;
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream.take(0));

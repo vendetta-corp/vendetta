@@ -16,7 +16,7 @@ use std::{
 
 use super::super::Kit;
 use super::scan::run_boundary;
-use super::{MAX_LINE_BYTES, NOFOLLOW, NONBLOCK, anchor, in_place, recover_offset};
+use super::{MAX_LINE_BYTES, NOFOLLOW, NONBLOCK, anchor, in_place, place_after, recover_offset};
 use crate::wire::ToolCall;
 use crate::{MAX_SCAN_BYTES, ProgressItem, TurnEvent, hash_bytes};
 use vendetta_protocol::relayed::{EditStatus, LiveEdit};
@@ -49,6 +49,9 @@ struct ProgressCursor {
     inode: u64,
     offset: u64,
     anchor: u64,
+    /// As a messages cursor's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    place: Option<u64>,
     // A partially written record present at baseline must not replay its text.
     baseline_end: u64,
     turn_id: Option<String>,
@@ -66,6 +69,14 @@ struct ProgressCursor {
     /// later poll settles them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     edit_keys: Vec<String>,
+}
+
+impl ProgressCursor {
+    /// Keeps the place it has once past the record `value`, written as `line`.
+    fn pass(&mut self, provider: &Kit, value: &Value, line: &[u8]) {
+        let hash = hash_bytes(line);
+        self.place = place_after(provider, &self.session_id, self.place, value, hash);
+    }
 }
 
 /// A tool call of the open turn awaiting its result.
@@ -129,22 +140,15 @@ pub(crate) fn read_progress(
                 && cursor.baseline_end <= len
                 && len - cursor.offset <= MAX_SCAN_BYTES
                 && in_place(
-                    provider,
-                    &mut file,
-                    session_id,
+                    &file,
                     (cursor.offset, cursor.anchor, cursor.inode),
+                    cursor.place,
                 )?
             {
                 Some(cursor)
             } else if cursor.offset >= cursor.baseline_end
-                && let Some(offset) = recover_offset(
-                    provider,
-                    &mut file,
-                    len,
-                    MAX_SCAN_BYTES,
-                    session_id,
-                    cursor.anchor,
-                )?
+                && let Some(place) = cursor.place
+                && let Some(offset) = recover_offset(&file, len, MAX_SCAN_BYTES, place)?
             {
                 cursor.offset = offset;
                 cursor.baseline_end = offset;
@@ -168,6 +172,7 @@ pub(crate) fn read_progress(
                 inode: metadata.ino(),
                 offset: 0,
                 anchor: 0,
+                place: None,
                 baseline_end: len,
                 turn_id: None,
                 closed: true,
@@ -182,6 +187,7 @@ pub(crate) fn read_progress(
                 && let Some(start) = turn_start
             {
                 cursor.offset = start;
+                cursor.place = None;
                 cursor.baseline_end = start;
                 cursor.turn_id = None;
                 cursor.schedule_run = None;
@@ -207,7 +213,7 @@ pub(crate) fn read_progress(
     );
     cursor.inode = metadata.ino();
     cursor.anchor =
-        anchor(&mut file, cursor.offset)?.context("Transcript changed while reading progress")?;
+        anchor(&file, cursor.offset)?.context("Transcript changed while reading progress")?;
     let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&cursor)?);
     ensure!(
         encoded.len() <= MAX_CURSOR_BYTES,
@@ -292,7 +298,9 @@ fn baseline_progress(
             if progress_turn(provider, &value, offset, cursor) {
                 turn_start = Some(offset);
             }
+            cursor.pass(provider, &value, line);
         } else {
+            cursor.place = None;
             cursor.turn_id = None;
             cursor.schedule_run = None;
             cursor.closed = true;
@@ -366,9 +374,11 @@ fn scan_progress(
                 cursor.calls.clear();
                 cursor.last = None;
             }
+            cursor.pass(provider, &value, &line);
         } else {
             // A malformed record might hide a boundary: never associate later
             // commentary with the preceding prompt.
+            cursor.place = None;
             cursor.turn_id = None;
             cursor.schedule_run = None;
             cursor.closed = true;

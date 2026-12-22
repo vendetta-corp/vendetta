@@ -1283,6 +1283,27 @@ both! {
         )
         .unwrap();
         let reference = reply.messages[0].final_reference.as_ref().unwrap();
+        // Idle, Claude writes records with no id of their own.
+        for idle in ["last-prompt", "mode", "queue-operation"] {
+            writeln!(file, "{}", json!({"type":idle,"sessionId":CLAUDE_SESSION})).unwrap();
+        }
+        let idle = read(
+            "claude",
+            CLAUDE_SESSION,
+            "c",
+            Some(&path),
+            Some(&kept_cursor(&reply.cursor)),
+        )
+        .unwrap();
+        assert!(!idle.reset && idle.messages.is_empty());
+        let idle = read(
+            "claude",
+            CLAUDE_SESSION,
+            "c",
+            Some(&path),
+            Some(&reply.cursor),
+        )
+        .unwrap();
         // A copy put in its place is the same transcript.
         let replacement = dir.path().join("replacement");
         fs::copy(&path, &replacement).unwrap();
@@ -1292,7 +1313,7 @@ both! {
             CLAUDE_SESSION,
             "c",
             Some(&path),
-            Some(&kept_cursor(&reply.cursor)),
+            Some(&idle.cursor),
         )
         .unwrap();
         assert!(!same.reset && same.messages.is_empty());

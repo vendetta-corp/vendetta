@@ -8,10 +8,10 @@ use std::{
     path::Path,
 };
 
-use super::super::Kit;
+use super::super::{Kit, back::complete_end};
 use super::progress::agent_text;
 use super::scan::{continued, links_continued, sent_back_maybe};
-use super::{complete_end, stamp};
+use super::stamp;
 use crate::wire::{HistoryContent, HistoryEntry};
 use crate::{ParseContext, ProgressItem, hash_bytes};
 
@@ -67,7 +67,7 @@ fn history_within(
         "Transcript header does not match this conversation"
     );
     let len = file.metadata()?.len();
-    let end = complete_end(&mut file, len)?;
+    let end = complete_end(&file, len)?;
     let mut entries = Vec::new();
     for &window in windows {
         let start = end.saturating_sub(window);

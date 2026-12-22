@@ -15,7 +15,7 @@ use std::{
 };
 use vendetta_harness::{MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SCAN_BYTES};
 use vendetta_protocol::{
-    FinalReference, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MessageImage, ProgressContent,
+    FinalReference, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MessageImage, NoFinal, ProgressContent,
 };
 
 use vendetta_harness::testing::{
@@ -115,6 +115,11 @@ fn managed_image_session() -> (tempfile::TempDir, PathBuf, PathBuf) {
     fs::create_dir(&blobs).unwrap();
     fs::write(&session, omp_header("images", dir.path())).unwrap();
     (dir, session, blobs)
+}
+
+/// Why `reference`'s reply is not read.
+fn no_final(reference: &FinalReference) -> NoFinal {
+    NoFinal::of(&format!("{:#}", read_final(reference).unwrap_err()))
 }
 
 /// A conversation read up to its prompt, which a comment and a reply follow.
@@ -682,13 +687,62 @@ vendetta_harness::both_ways! {
         // The record gone, or another in its place, is refused.
         let whole = fs::read_to_string(&long.path).unwrap();
         fs::write(&long.path, whole.replace("First", "Other")).unwrap();
-        assert!(read_final(reference).is_err());
+        assert_eq!(no_final(reference), NoFinal::Gone);
         let without: String = whole
             .split_inclusive('\n')
             .filter(|line| !line.contains("First"))
             .collect();
         fs::write(&long.path, without).unwrap();
-        assert!(read_final(reference).is_err());
+        assert_eq!(no_final(reference), NoFinal::Gone);
+    }
+
+
+    fn why_a_final_is_not_read_says_whether_asking_again_may_help() {
+        let kept = Kept::new();
+        let next = kept.read(&kept.messages).unwrap();
+        let reference = next.messages[0].final_reference.as_ref().unwrap();
+        let whole = fs::read(&kept.path).unwrap();
+        fs::remove_file(&kept.path).unwrap();
+        assert_eq!(no_final(reference), NoFinal::Gone);
+        fs::write(&kept.path, omp_header("another", kept._dir.path())).unwrap();
+        assert_eq!(no_final(reference), NoFinal::Gone);
+        fs::write(&kept.path, whole).unwrap();
+        assert_eq!(read_final(reference).unwrap(), "Done");
+        let mut malformed = reference.clone();
+        malformed.digest.pop();
+        assert_eq!(no_final(&malformed), NoFinal::Refused);
+    }
+
+
+    fn a_reply_delivered_in_part_never_goes_on_in_another_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let header = omp_header("parts", dir.path());
+        let asked = format!("{header}{}", progress_user());
+        fs::write(&path, &asked).unwrap();
+        let base = read("omp", "parts", "conversation", Some(&path), None).unwrap();
+        let long = "a".repeat(MAX_TEXT_BYTES + 10);
+        let reply = omp_message(Some("reply"), "stop", json!([{"type":"text","text":long}]));
+        let whole = format!("{asked}{reply}");
+        fs::write(&path, &whole).unwrap();
+        let first =
+            read("omp", "parts", "conversation", Some(&path), Some(&base.cursor)).unwrap();
+        assert!(first.has_more && !first.messages.is_empty());
+        let rest =
+            read("omp", "parts", "conversation", Some(&path), Some(&first.cursor)).unwrap();
+        assert!(!rest.reset && !rest.has_more && !rest.messages.is_empty());
+        // The same bytes at the same places, in the file omp put in its place.
+        let held = File::open(&path).unwrap();
+        let replacement = dir.path().join("replacement");
+        fs::write(&replacement, &whole).unwrap();
+        fs::rename(&replacement, &path).unwrap();
+        drop(held);
+        let reset =
+            read("omp", "parts", "conversation", Some(&path), Some(&first.cursor)).unwrap();
+        assert!(reset.reset && reset.messages.is_empty());
+        // Delivered whole, it is gone on after.
+        let next = read("omp", "parts", "conversation", Some(&path), Some(&rest.cursor)).unwrap();
+        assert!(!next.reset && next.messages.is_empty());
     }
 
 
@@ -723,7 +777,7 @@ vendetta_harness::both_ways! {
         let elsewhere = dir.path().join("elsewhere.jsonl");
         fs::rename(&path, &elsewhere).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
-        assert!(read_final(reference).is_err());
+        assert_eq!(no_final(reference), NoFinal::Gone);
     }
 
 

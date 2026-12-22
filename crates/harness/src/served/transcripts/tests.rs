@@ -69,6 +69,7 @@ fn cursor_at(scan: Option<&Scan>) -> Cursor {
         inode: 0,
         offset: scan.map_or(0, |scan| scan.offset),
         anchor: 0,
+        place: scan.and_then(|scan| scan.place),
         text_offset: scan.map_or(0, |scan| scan.text_offset),
         line_hash: scan.and_then(|scan| scan.line_hash),
         awaiting_user_since_ms: None,
@@ -317,46 +318,125 @@ fn progress_quote_tail_stays_bounded_with_unicode_and_many_lines() {
 }
 
 #[test]
-fn a_record_is_found_across_windows_the_newest_first_and_never_an_over_long_one() {
-    let line = |name: &str, size: usize| format!("{name}{}\n", "x".repeat(size));
-    let window = crate::MAX_SCAN_BYTES as usize;
-    // `b` spans two windows, `huge` more than two and the record's bound.
-    let parts = [
-        line("a", 10),
-        line("twice", 0),
-        line("huge", MAX_LINE_BYTES + window),
-        line("b", window + 5),
-        line("twice", 0),
-        line("twice", 0),
-        line("c", 10),
-        "unfinished".to_owned(),
-    ];
-    let mut file = tempfile::tempfile().unwrap();
-    std::io::Write::write_all(&mut file, parts.concat().as_bytes()).unwrap();
-    let len = file.metadata().unwrap().len();
-    let mut find = |name: &str, within: u64| {
-        find::newest(&mut file, len, within, |line| {
-            line.starts_with(name.as_bytes())
-        })
-        .unwrap()
-        .map(|found| {
-            let at = parts
-                .iter()
-                .scan(0, |end, part| {
-                    let start = *end;
-                    *end += part.len();
-                    Some((start as u64, part))
-                })
-                .position(|(start, part)| start == found.start && part.as_bytes() == found.line);
-            (at.expect("a whole record, at its place"), found.alone)
-        })
+fn a_cursors_place_twice_within_the_bound_tells_none_however_far_apart() {
+    let place = "{\"id\":\"a\"}\n";
+    let gap = |mib: usize| format!("{}\n", "x".repeat(1024 * 1024 - 1)).repeat(mib);
+    let recover = |text: &str, within: u64| {
+        let mut file = tempfile::tempfile().unwrap();
+        std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
+        let hash = hash_bytes(place.as_bytes());
+        recover_offset(&file, text.len() as u64, within, hash).unwrap()
     };
-    assert_eq!(find("a", u64::MAX), Some((0, true)));
-    assert_eq!(find("b", u64::MAX), Some((3, true)));
-    assert_eq!(find("twice", u64::MAX), Some((5, false)));
-    assert_eq!(find("c", u64::MAX), Some((6, true)));
-    for none in ["huge", "xxx", "unfinished"] {
-        assert_eq!(find(none, u64::MAX), None, "{none}");
+    for apart in [0, 1, 9, 20] {
+        let twice = format!("{place}{}{place}{}", gap(apart), gap(1));
+        assert_eq!(recover(&twice, RECORD_BYTES), None, "{apart} MiB apart");
     }
-    assert_eq!(find("a", 100), None);
+    let once = format!("{}{place}{}", gap(1), gap(20));
+    let after = (1024 * 1024 + place.len()) as u64;
+    assert_eq!(recover(&once, RECORD_BYTES), Some(after));
+    // Past the bound it is not seen.
+    assert_eq!(recover(&once, 1024 * 1024), None);
+}
+
+#[test]
+fn a_cursor_keeps_the_last_record_with_an_id_past_those_that_say_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.jsonl");
+    let named = |value: Value| (format!("{value}\n"), true);
+    let other = |value: Value| (format!("{value}\n"), false);
+    // The place after each record: the last one with an id, until one without
+    // has said something, which reading on from there would say again.
+    let records = [
+        other(json!({"type": "mode"})),
+        named(json!({"id": "a", "final": "first"})),
+        other(json!({"type": "mode"})),
+        other(json!({"type": "last-prompt"})),
+        named(json!({"id": "b", "type": "note"})),
+        // Its header: every transcript of the session has it.
+        other(json!({"id": "s"})),
+    ];
+    let mut text = String::new();
+    let mut place = None;
+    let mut cursor = cursor_at(None);
+    for (line, tells) in &records {
+        text.push_str(line);
+        fs::write(&path, &text).unwrap();
+        cursor = cursor_at(Some(&scan_records(&path, &cursor)));
+        if *tells {
+            place = Some(hash_bytes(line.as_bytes()));
+        }
+        assert_eq!(cursor.place, place, "{line}");
+        // One that starts at the end keeps the same.
+        let mut file = File::open(&path).unwrap();
+        let start = baseline(&mut file, text.len() as u64, &kit(), "s").unwrap();
+        assert_eq!((start.offset, start.place), (cursor.offset, place));
+    }
+    for said in [
+        json!({"result": "call"}).to_string(),
+        json!({"broken": true}).to_string(),
+        json!({"final": "no id", "id": "s"}).to_string(),
+        "not json".to_owned(),
+    ] {
+        fs::write(&path, format!("{text}{said}\n")).unwrap();
+        assert_eq!(scan_records(&path, &cursor).place, None, "{said}");
+    }
+}
+
+#[test]
+fn a_digest_tells_its_record_alone_and_whose_it_is_apart() {
+    let reference = |record_id: &str, path: &str| FinalReference {
+        provider: "claude".into(),
+        session_id: "s".into(),
+        conversation: "c".into(),
+        path: path.into(),
+        record_id: record_id.into(),
+        digest: String::new(),
+        offset: 0,
+        sandbox: None,
+        peer: None,
+        worker: None,
+    };
+    let digest = record_digest(&reference("a", "/t"), b"line\n");
+    assert_eq!(digest.len(), 64);
+    // The line's half is the same whoever names it, so one hash of a line
+    // tells which of many references may name it.
+    let of_line = format!("{:x}", Sha256::digest(b"line\n"));
+    assert_eq!(digest[..32], of_line[..32]);
+    for other in [reference("b", "/t"), reference("a", "/u")] {
+        let other = record_digest(&other, b"line\n");
+        assert_eq!(digest[..32], other[..32]);
+        assert_ne!(digest[32..], other[32..]);
+    }
+    let other = record_digest(&reference("a", "/t"), b"lime\n");
+    assert_ne!(digest[..32], other[..32]);
+    assert_ne!(digest[32..], other[32..]);
+}
+
+#[test]
+fn a_search_ends_well_before_its_callers_deadline() {
+    use crate::rpc::Request;
+    let read = json!({"session": {"session_id": "s"}, "conversation": "c"});
+    let reference = json!({
+        "provider": "claude", "session_id": "s", "conversation": "c", "path": "/t",
+        "record_id": "r", "digest": "", "offset": 0
+    });
+    for (method, params, time) in [
+        ("final_text", json!({"reference": reference}), RECORD_TIME),
+        ("messages", read.clone(), RECORD_TIME),
+        (
+            "progress",
+            json!({"read": read, "from_turn_start": false, "content": {}}),
+            RECORD_TIME,
+        ),
+        (
+            "tool_detail",
+            json!({"session": {"session_id": "s"}, "conversation": "c", "key": "k"}),
+            crate::served::tool_detail::SCAN_TIME,
+        ),
+    ] {
+        let request: Request =
+            serde_json::from_value(json!({"method": method, "params": params})).unwrap();
+        // What is left goes to reading the record found and answering.
+        assert!(time * 3 / 2 <= request.limits().deadline, "{method}");
+    }
 }

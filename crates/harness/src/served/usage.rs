@@ -2,7 +2,11 @@
 //! exact transcript, read incrementally, and the harness's local files beside
 //! it. Only numbers and model names are kept; message text never is.
 
-use super::Kit;
+use super::{
+    Kit,
+    back::{complete_end, line_before},
+    transcripts::MAX_LINE_BYTES,
+};
 use crate::{UsageRecords, hash_bytes, usage::Info};
 use anyhow::{Context as _, Result, ensure};
 use serde_json::Value;
@@ -18,8 +22,6 @@ use std::{
 /// The most transcript one read covers. A longer one is read from this far
 /// before its end, and then has no session totals.
 const MAX_SCAN_BYTES: u64 = 512 * 1024 * 1024;
-/// Longer records are skipped unparsed.
-const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 /// How many transcripts keep their scan, the least recently read dropped first.
 const CACHED: usize = 64;
 
@@ -191,7 +193,7 @@ fn scan_within(
 }
 
 /// One line without its newline: `Some(false)` for one over the limit,
-/// skipped, and `None` at the end.
+/// skipped unparsed, and `None` at the end.
 fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Option<bool>> {
     line.clear();
     let read = reader
@@ -212,27 +214,6 @@ fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Option
     Ok(Some(false))
 }
 
-/// The end of the last complete line within the first `len` bytes.
-fn complete_end(file: &File, len: u64) -> Result<u64> {
-    let lower = len.saturating_sub(MAX_LINE_BYTES as u64);
-    let mut end = len;
-    let mut buffer = [0u8; 8192];
-    while end > lower {
-        let start = lower.max(end.saturating_sub(buffer.len() as u64));
-        let slice = &mut buffer[..(end - start) as usize];
-        std::os::unix::fs::FileExt::read_exact_at(file, slice, start)?;
-        if let Some(position) = slice.iter().rposition(|byte| *byte == b'\n') {
-            return Ok(start + position as u64 + 1);
-        }
-        end = start;
-    }
-    ensure!(
-        lower == 0,
-        "Transcript record exceeds the 16 MiB safety limit"
-    );
-    Ok(0)
-}
-
 /// The first line start at or after `from`, never past `end`.
 fn line_start(file: &File, from: u64, end: u64) -> Result<u64> {
     if from == 0 {
@@ -246,13 +227,7 @@ fn line_start(file: &File, from: u64, end: u64) -> Result<u64> {
 
 /// The hash of the complete line that ends at `offset`.
 fn anchor(file: &File, offset: u64) -> Result<u64> {
-    if offset == 0 {
-        return Ok(hash_bytes(&[]));
-    }
-    let start = complete_end(file, offset - 1)?;
-    let mut line = vec![0; (offset - start) as usize];
-    std::os::unix::fs::FileExt::read_exact_at(file, &mut line, start)?;
-    ensure!(line.ends_with(b"\n"), "Transcript changed while reading");
+    let line = line_before(file, offset)?.context("Transcript changed while reading")?;
     Ok(hash_bytes(&line))
 }
 

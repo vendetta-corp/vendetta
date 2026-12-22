@@ -267,16 +267,19 @@ pub fn decode_cursor(cursor: &str) -> Result<CursorFields> {
     Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(cursor)?)?)
 }
 
-/// `cursor` as a build before this one kept it: with the number of the file's
-/// device, which another mount has changed since.
+/// `cursor` as another build kept it: with the number of the file's device,
+/// which another mount has changed since, and without the record that tells
+/// its place.
 pub fn kept_cursor(cursor: &str) -> String {
     let mut fields: serde_json::Value =
         serde_json::from_slice(&URL_SAFE_NO_PAD.decode(cursor).unwrap()).unwrap();
     fields["device"] = serde_json::json!(u64::MAX);
+    fields.as_object_mut().unwrap().remove("place");
     URL_SAFE_NO_PAD.encode(fields.to_string())
 }
 
-/// `reference` kept so, with its file's inode too, and read back.
+/// `reference` with fields another build gave it, its file's device and inode,
+/// read back.
 pub fn kept_reference(reference: &FinalReference) -> FinalReference {
     let mut fields = serde_json::to_value(reference).unwrap();
     fields["device"] = serde_json::json!(u64::MAX);

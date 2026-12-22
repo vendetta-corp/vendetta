@@ -2,6 +2,7 @@
 //! [`Plugin`]: what a harness plugin serves on its socket, and what
 //! the worker calls in its own process for a harness it runs there.
 
+mod back;
 mod calls;
 mod central;
 mod fates;

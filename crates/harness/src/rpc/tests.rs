@@ -763,6 +763,61 @@ fn a_call_past_its_deadline_is_unavailable() {
     assert_eq!(remote.hello().unwrap().id, id());
 }
 
+/// A harness whose final reply is searched for until its caller has left,
+/// telling when it began and when it ended.
+struct Searching(std::sync::Mutex<std::sync::mpsc::Sender<&'static str>>);
+
+impl Harness for Searching {
+    fn hello(&self) -> Result<Hello> {
+        echo().hello()
+    }
+    fn final_text(&self, _reference: &FinalReference) -> Result<String> {
+        let told = self.0.lock().unwrap();
+        assert!(!caller_left());
+        told.send("searching")?;
+        while !caller_left() {
+            std::thread::yield_now();
+        }
+        told.send("ended")?;
+        bail!("nobody reads this")
+    }
+}
+
+#[test]
+fn a_search_learns_that_its_caller_has_left() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("harnesses/echo.sock");
+    let (told, hears) = std::sync::mpsc::channel();
+    let searching = Arc::new(Searching(std::sync::Mutex::new(told)));
+    serve_at(&path, searching, std::process::id()).unwrap();
+    let reference = FinalReference {
+        provider: "echo".into(),
+        session_id: "s".into(),
+        conversation: "c".into(),
+        path: "/t".into(),
+        record_id: "r".into(),
+        digest: "0".repeat(64),
+        offset: 0,
+        sandbox: None,
+        peer: None,
+        worker: None,
+    };
+    let mut call = serde_json::to_vec(&Request::FinalText { reference }).unwrap();
+    call.push(b'\n');
+    let mut caller = UnixStream::connect(&path).unwrap();
+    caller.write_all(&call).unwrap();
+    let wait = Duration::from_secs(20);
+    assert_eq!(hears.recv_timeout(wait).unwrap(), "searching");
+    assert!(
+        hears.try_recv().is_err(),
+        "it goes on while its caller waits"
+    );
+    drop(caller);
+    assert_eq!(hears.recv_timeout(wait).unwrap(), "ended");
+    // In a call of this process's own, nobody can leave.
+    assert!(!caller_left());
+}
+
 #[test]
 fn calls_one_after_another_share_one_kept_connection() {
     let (_directory, _path, remote) = served(echo());

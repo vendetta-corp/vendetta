@@ -45,7 +45,6 @@ pub struct Capabilities {
     pub defers_baseline: bool,
     /// Reads on from the first owner input after a time (`is_user_input`).
     pub reads_since_start: bool,
-    /// Atomically rewrites earlier transcript records during a live turn.
     /// Moves a running agent to another model or effort with its own commands.
     pub changes_model_live: bool,
     /// Its conversations' titles come from their own metadata; a pane's comes
