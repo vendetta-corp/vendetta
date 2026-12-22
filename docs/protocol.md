@@ -2029,7 +2029,7 @@ Until then config's part in force is, field by field, what both the confirmed an
 current config allow, so tightening applies at once and loosening (YOLO on, a vault, `*`, an
 allow entry for more projects or every field, a filler) waits in `config_pending` and alerts the
 owner, as does a new or changed reference or a changed `command` of a table holding one.
-Allow entries name items by name or by the provider's id, and never widen what agents see. The owner confirms in a terminal (`vendetta secret confirm`), Settings, or on the card an agent's `vendetta secret confirm` (`secret_confirm`) puts in its chat.
+Allow entries name items by name or by the provider's id, and never widen what agents see. The owner confirms in a terminal (`vendetta secret confirm`), or on the card an agent's `vendetta secret confirm` (`secret_confirm`) puts in its chat.
 
 YOLO grants every read and save an agent asks for in a vault `agent_vaults` names, and
 saves only into those the provider's session writes; it widens no visibility and confirms

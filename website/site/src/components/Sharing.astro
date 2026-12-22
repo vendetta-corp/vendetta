@@ -1,7 +1,7 @@
 ---
-// What goes with a shared project: what one person gets, as switches, beside a row per piece.
+// What goes with a shared project: the commands for one person, beside a row per piece.
 // The landing page and the pages about adding people say it the same way.
-import Media from "./Media.astro";
+import Code from "./Code.astro";
 import Arrow from "./Arrow.astro";
 import { docs } from "../lib/site";
 import Bot from "@lucide/astro/icons/bot";
@@ -10,6 +10,19 @@ import GitBranch from "@lucide/astro/icons/git-branch";
 import KeyRound from "@lucide/astro/icons/key-round";
 import Mic from "@lucide/astro/icons/mic";
 import Wrench from "@lucide/astro/icons/wrench";
+const commands = `# Tom gets a Vendetta of his own, and a pairing code
+vendetta people add tom --display-name "Tom"
+
+# One project, shared whole
+vendetta share trail-maps --with tom
+
+# What his agents may use
+vendetta share tom --claude --git --voice
+vendetta share tom --skill writing-plans
+vendetta share tom --vault pass://Trail
+
+# What Tom has, and where each piece comes from
+vendetta share tom`;
 const pieces: [name: string, text: string, icon: typeof Bot][] = [
   ["Claude", "Your login through a proxy that never hands them the token, or their own.", Bot],
   ["Git", "Your login for a host, or their own GitHub.", GitBranch],
@@ -34,7 +47,7 @@ const pieces: [name: string, text: string, icon: typeof Bot][] = [
         <p class="sec-more"><a class="more" href={docs("running/people")}>What a person you add gets<Arrow /></a></p>
       </div>
       <div class="stage">
-        <Media slug="person-sharing-focus" sizes="(max-width: 899px) 100vw, 640px" />
+        <Code lang="sh" code={commands} />
       </div>
     </div>
   </div>

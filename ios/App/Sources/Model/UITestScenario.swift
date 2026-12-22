@@ -53,6 +53,7 @@ struct UITestScenario {
         default: break
         }
         MockSocket.startMidTurn()
+        MockDemo.apply()
         // A voice call talks to the mock's ElevenLabs, with no microphone or speaker.
         model.voiceTransports = [ElevenLabsModule(make: { (MockElevenLabsLine(), MockCallAudio()) })]
         // `MUX_PINS=a,b` starts with those projects pinned.

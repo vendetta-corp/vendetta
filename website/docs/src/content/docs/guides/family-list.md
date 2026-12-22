@@ -19,9 +19,6 @@ first.
 ::::path
 ### Add Ani
 
-In the app, open **Settings**, then **People**, and choose **Add person**: **Name**
-`ani`, **Display name** `Ani`. Or from a shell:
-
 ```sh
 vendetta people add ani --display-name "Ani"
 ```
@@ -29,18 +26,14 @@ vendetta people add ani --display-name "Ani"
 Her phone needs to reach your host on your :term[tailnet]: invite her to it, or
 share the host with her Tailscale account.
 
-The last step shows **Pair Ani**: a QR code, a code, and a web address. On her
+The last step prints a QR code, a code, and a web address. On her
 iPhone, install the app from the TestFlight link on
 [vendetta.sh/install](https://vendetta.sh/install) and scan the code. On any other
 phone, open the web address and type the code.
 
-Her app starts in Simple: her chats by project, a **New agent** button, and nothing
-about models, managers, or schedules. She can leave it that way.
+Her app opens on her own chats, with a **New agent** button.
 
 ### Create the project
-
-Choose **New project**, start from **Empty**, name it `groceries`, and choose
-**Create**. Or:
 
 ```sh
 vendetta sandbox project add --new groceries
@@ -51,9 +44,6 @@ agents: a :term[sandbox project]. The first sandbox builds its image, which take
 a few minutes.
 
 ### Share it with Ani
-
-On the project's screen choose **Share** (on iPhone, **Share…** in the project's
-menu), pick Ani, and confirm. Or:
 
 ```sh
 vendetta share groceries --with ani
@@ -151,9 +141,8 @@ keep the host on.
 
 ## Stop sharing, or remove her
 
-Open **Share** on the project and remove her, or `vendetta share groceries --with ani --off`
-(`vendetta share --list` lists every share). The project's chats leave her devices at once.
+`vendetta share groceries --with ani --off` (`vendetta share --list` lists every share). The project's chats leave her devices at once.
 
-**Remove** on her row in People, or `vendetta people remove ani`, lists what goes
+`vendetta people remove ani` lists what goes
 and asks you to type her name: her Vendetta, her own projects, her chats, and her
 paired devices.

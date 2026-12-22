@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -1413,10 +1413,8 @@ while they run as one plain message.
 ### Providers
 
 What a person connects is plugin UI ([Plugin UI](#plugin-ui), slots (`docs/dev/plugin-ui-providers.md`)):
-Settings → **Connections** (Simple and Advanced) draws each `connections` contribution's
-page inline, own ones under "Yours" and the admin's under "From the admin" (by the
-origin of its `provider` node), "Nothing to connect here yet." without any; New project
-offers each `new_project` contribution as a source. No client names a provider.
+`vendetta providers` reads each `connections` contribution's page, and lists what each
+`new_project` contribution offers. The apps draw neither. No client names a provider.
 
 The `provider` node: `{name, description?, icon: {symbol?|image?}, origin: "own"|"admin",
 state: {status, account?, detail?, flow?}, actions: [{id, on}], items?}`.

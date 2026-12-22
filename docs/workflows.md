@@ -99,7 +99,7 @@ secret = { env = "PR_HOOK_SECRET" }
 body = true
 ```
 
-`vendetta workflow check`, `review`, and Settings → Workflows list what a workflow starts.
+`vendetta workflow check` and `review` list what a workflow starts.
 
 ## How agents get it
 
@@ -134,8 +134,8 @@ manager = "Merge only after I say go."
 claude = { model = "opus", effort = "medium" }
 ```
 
-`vendetta workflow add default manager FILE`, `vendetta workflow disable default`, and
-Settings → Workflows do the same. It takes no `source` or `path`, and can't be removed.
+`vendetta workflow add default manager FILE` and `vendetta workflow disable default` do
+the same. It takes no `source` or `path`, and can't be removed.
 
 ## Installing and trust
 
@@ -170,9 +170,7 @@ review_rounds = 5
 claude = { effort = "high" }
 ```
 
-`vendetta workflow scope`, `add`, `param`, `enable`, and `disable` write these for you, as
-does Settings → Workflows in the Vendetta app: review and install, your text for each
-role, where each applies, Update, and Remove.
+`vendetta workflow scope`, `add`, `param`, `enable`, and `disable` write these for you.
 
 ### From a project's file
 

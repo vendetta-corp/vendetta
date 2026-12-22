@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web client show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio…"
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -269,12 +269,6 @@ Agents link a page by the web link `vendetta page link FILE` prints. In a termin
 opens the page in the web client; in the apps, in the chat. `vendetta page check FILE`
 reports what would keep a page from working: a file outside the pages folder or over
 1 MiB, network loads, browser storage, or a missing viewport, title, or dark colours.
-
-**Add to Home Screen**, in a page's viewer or menu, pins a page or app. Pins are the same
-on every device and listed in **Settings → Home Screen**. On the iPhone, the Vendetta
-Pins widget shows them on the Home Screen or Lock Screen, with a line the app keeps (a
-page's `glance` state). In the browser, each pin opens at `/?pin=<name>` and installs as
-its own web app.
 
 ## Notifications
 

@@ -1,7 +1,7 @@
 ---
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -47,7 +47,7 @@ run first and leaves the plugin off. The table names each plugin's `config.toml`
 | `claude-proxy` | Your Claude login for sandbox projects, yours and people's, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]` | [Claude proxy](#claude-proxy), [sandboxes](/running/sandboxes/#your-claude-login) |
 | `tools` | Your library of skills and MCP servers, given to your agents on every host and shared with people and sandbox projects | On with no table, on a coordinator and on a worker; `[plugins.tools] enabled = false` turns it off | [Skills and MCP servers](#skills-and-mcp-servers) |
 | `git-proxy` | Your git login for the hosts you list, for sandbox projects, yours and people's, through a socket of their own, never a copy | `[plugins.git-proxy]` and its `hosts` | [Git proxy](#git-proxy), [sandboxes](/running/sandboxes/#your-git-login) |
-| `github` | Your own GitHub account, connected from Settings → Connections (or `vendetta providers connect github`): your repositories for new projects, and github.com git for you and your sandboxes from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](/building/plugin-reference/#providers) |
+| `github` | Your own GitHub account, connected with `vendetta providers connect github`: its repositories (`vendetta providers items`), and github.com git for you and your sandboxes from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](/building/plugin-reference/#providers) |
 | `personal-hub` | Your [Personal Hub](/using/tasks/) tasks for the chooser, apps, and HUD as the [`tasks` service](/building/protocol/#tasks), and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](/using/tasks/), [protocol](/building/protocol/#personal-hub) |
 | `dashboard` | The apps' Overview: lanes of agents by what they need, filters, notices, and what comes up, as a [plugin page](/building/plugin-reference/#pages-in-the-apps) | `[plugins.dashboard]` | [Overview](/using/overview/#in-the-apps) |
 | `pictures` | A picture for each conversation, live or in the history, which the apps show in its row and chat where you set none; drawn once per conversation and kept by the worker | `[plugins.pictures]`, in the example config | [Roles](#roles) |
@@ -227,8 +227,7 @@ the whole tailnet, so the default names carry this host's tailnet name (HOST in
 
 A new name answers only once a tailnet admin has defined its Service and approved this
 machine as its host. Until then the address in use stays the port's, and
-People in the apps and `vendetta people list` show "Address not live yet", and Fix
-says what to do:
+`vendetta people list` shows that it is not live yet. What to do:
 
 - Define each name, once: in the admin console's
   [Services](https://login.tailscale.com/admin/services), Advertise, then Define a
@@ -305,12 +304,11 @@ homepage; the callback is unused, such as `http://127.0.0.1/`), then tick **Enab
 Flow**. `people add` and `update` give people the same `client_id` while the plugin runs
 (it declares it as a setting people take); each person connects their own account.
 
-Connect from Settings → Connections, or `vendetta providers connect github`, which prints
-GitHub's code and address. The token, with scope `repo`, stays in your state folder
+Connect with `vendetta providers connect github`, which prints GitHub's code and address. The token, with scope `repo`, stays in your state folder
 (`github/account.json`, 0600) and the plugin's memory: never in a log, a sandbox, or anyone else's
 Vendetta. While connected, `https://github.com/`, `ssh://git@github.com/`, and
 `git@github.com:` remotes go through your token for your git and your sandboxes' (the
-worker includes the plugin's `gitconfig`), New project lists your repositories, the [forges](#forges)
+worker includes the plugin's `gitconfig`), `vendetta providers items` lists your repositories, the [forges](#forges)
 plugin lists your github.com issues and pull requests with it, and a new
 sandbox's clone of a github.com repo keeps it as `origin`. Disconnect forgets the token
 here; GitHub keeps the grant until you revoke it at github.com/settings/applications.

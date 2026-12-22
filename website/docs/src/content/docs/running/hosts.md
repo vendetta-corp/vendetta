@@ -1,7 +1,7 @@
 ---
 title: "Hosts"
 description: "A worker joined to a coordinator can make more hosts as VMs on its own machine."
-lastUpdated: 2026-12-14
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -59,8 +59,7 @@ of its own.
 | `vendetta vm prune` | Removes VM base images nothing uses, and says what the VM folder holds. |
 
 Each command but `shell` takes `--at WORKER` to make or manage the hosts another worker of
-the fleet makes, through the coordinator. The apps make and manage every worker's hosts in Settings → Fleet → Hosts, on the admin's
-devices. Every host counts against
+the fleet makes, through the coordinator. Every host counts against
 `[vms] budget` and `min_free`.
 
 A full VM host runs its sandboxes in its rootless Podman (`[sandboxes] runtime = "podman"`);

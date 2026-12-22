@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """Makes a short clip by stepped capture: the app is driven through an interaction with its
 animations off, one screenshot is taken at each state, and the states are joined at 30 fps, each held
-for the time the script gives it, with a 150 ms cross-fade between them. The simulator cannot be
-recorded in real time (fps.sh measures it), so a clip shows true states, not the app's own motion.
+for the time the script gives it, with a 150 ms cross-fade between them. The simulator saves about 13
+pictures a second at 3x, so a clip shows true states, not the app's own motion.
 
-  clip.py NAME [NAME...]        clip.py --list        clip.py --join NAME   (join frames already taken)
+  clip.py NAME [NAME...]        clip.py --all        clip.py --list        clip.py --join NAME   (join frames already taken)
 
 In a script, `state SECONDS` takes a frame and holds it that long; `mark NAME [+S]` names the time reached
-so far (plus S), for the manifest; `{id N MIN}` is a world message's ID; other lines are simulator commands.
+so far (plus S), for the manifest; `{id N MIN}` is a world message's ID; other lines are play.py's commands.
 Output: $S/clips/<slug>.mp4, <slug>.jpg (the poster) and <slug>.json (length and marks)."""
-import glob, json, os, re, subprocess, sys, time
+import glob, json, os, re, shutil, subprocess, sys, time
+
+from play import morning, perform
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 S = os.environ.get("S", os.path.expanduser("~/.cache/vendetta-site-ios"))
 ASSETS = os.path.join(HERE, "worlds", "assets")
 MEDIA = {"MUX_MEDIA": "file://" + ASSETS}
+DRAFT = os.environ.get("DRAFT")
+OUT = DRAFT or os.path.join(S, "clips")
 FADE = 0.15
 CLIPS = {}
 
@@ -39,7 +43,7 @@ def plan(name):
             marks[parts[1]] = round(sum(holds) + (float(parts[2]) if len(parts) > 2 else 0), 2)
         elif line and not line.startswith("#"):
             lines.append(line)
-    return base, "\n".join(lines + ["quit"]), holds, marks
+    return base, lines, holds, marks
 
 
 def record(name):
@@ -48,18 +52,18 @@ def record(name):
     for old in glob.glob(os.path.join(frames, "*.png")):
         os.remove(old)
     base, script, holds, marks = plan(name)
-    env = dict(os.environ, MUX_BASE=str(base), ISIM_TIMEOUT="230", **spec["env"])
-    if spec["world"]:
-        env["WORLD"] = spec["world"]
-    result = subprocess.run([os.path.join(HERE, "run.sh"), script] + (["--dark"] if spec["dark"] else []), env=env, capture_output=True, text=True)
-    out = result.stdout + result.stderr
+    env = dict(os.environ, TZ=morning(), MUX_BASE=str(base), WORLD=spec["world"], ISIM_SHOT_SCALE="1" if DRAFT else "3", **spec["env"])
+    out, bad = perform(script, env, "dark" if spec["dark"] else "light")
     missing = sorted(set(re.findall(r"SF Symbol '([^']+)' has no substitute", out)))
     with open(os.path.join(S, "placeholders.log"), "a") as f:
         f.write(f"clip {name}: {' '.join(missing)}\n")
-    for line in out.splitlines():
-        if "bad script" in line or "FATAL" in line:
-            print("  " + line)
-    join(name)
+    if bad:
+        print(f"FAILED {name}:", *bad, sep="\n  ", flush=True)
+        return
+    if shutil.which("ffmpeg") and shutil.which("magick"):
+        join(name)
+    else:
+        print(f"{name}: {len(holds)} states in {frames}; join them where ffmpeg and magick are", flush=True)
 
 
 def join(name):
@@ -75,12 +79,14 @@ def join(name):
         chain.append(f"[{last}][{index}:v]xfade=transition=fade:duration={FADE}:offset={sum(holds[:index]):.3f}[v{index}]")
         last = f"v{index}"
     chain.append(f"[{last}]format=yuv420p[out]")
-    out = os.path.join(S, "clips")
+    out = OUT
     os.makedirs(out, exist_ok=True)
     video = os.path.join(out, name + ".mp4")
     subprocess.run(["nice", "-n", "15", "ffmpeg", "-loglevel", "error", "-y", *args, "-filter_complex", ";".join(chain), "-map", "[out]",
                     "-r", "30", "-c:v", "libx264", "-crf", "20", "-preset", "medium", "-movflags", "+faststart", "-an", video], check=True)
     subprocess.run(["magick", shots[spec["poster"]], "-quality", "88", os.path.join(out, name + ".jpg")], check=True)
+    if DRAFT:
+        subprocess.run(["magick", "montage", *shots, "-tile", "6x", "-geometry", "402x+8+8", os.path.join(out, f"clip-{name}.png")], check=True)
     seconds = round(sum(holds), 2)
     with open(os.path.join(out, name + ".json"), "w") as f:
         json.dump({"seconds": seconds, "marks": marks, "states": len(shots)}, f)
@@ -95,5 +101,5 @@ if __name__ == "__main__":
         for name in sys.argv[2:]:
             join(name)
     else:
-        for name in sys.argv[1:]:
+        for name in CLIPS if "--all" in sys.argv else sys.argv[1:]:
             record(name)

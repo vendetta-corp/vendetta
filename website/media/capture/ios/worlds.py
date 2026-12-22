@@ -22,6 +22,11 @@ def topic(id, title, state, group, read=True, **extra):
     return value
 
 
+def checkout(project, branch="main", owner="mara"):
+    path = f"/home/{owner}/projects/{project}" + ("" if branch == "main" else f"-wt/{branch}")
+    return {"place": "host", "path": path, "name": branch if branch != "main" else project, "branch": branch, "cwd": path.replace(f"/home/{owner}", "~")}
+
+
 def question(n, topic, minute, token, header, prompt, options, recommended=0, **extra):
     """A one-question card that submits on a pick. Options are (label, detail)."""
     text = f"Question 1 of 1\n{header}\n{prompt}\n\nChoose one option.\n".replace("\n\n" + prompt, "\n" + prompt)
@@ -48,11 +53,13 @@ def answered(topic, header, prompt, choice):
             "answered": {"cancelled": False, "items": [item]}}
 
 
-def plan(done, items, title="Todo", phase="Plan"):
-    out = []
+def plan(id, done, items, phase="Plan", **statuses):
+    """A chat's Progress: the first DONE items done, the next one active; STATUSES are {_INDEX: status}."""
+    rows = []
     for index, text in enumerate(items):
-        out.append({"text": text, "status": "done" if index < done else "active" if index == done else "pending"})
-    return {"title": title, "done": done, "total": len(items), "phases": [{"name": phase, "items": out}]}
+        status = "done" if index < done else "active" if index == done else "pending"
+        rows.append({"id": str(index + 1), "text": text, "status": statuses.get(f"_{index}", status)})
+    return {"id": id, "phases": [{"name": phase, "items": rows}]}
 
 
 def voice(n, topic, minute, blob, seconds, transcript, **extra):
@@ -66,38 +73,52 @@ COMMON_RENAME = [
     ["desk.tail1234.ts.net", "workstation.example.ts.net"],
 ]
 
+
+def runs(provider, *models):
+    """A harness on its one login, with its models."""
+    login = {"provider": provider if provider in ("claude", "codex") else "native", "source": "own"}
+    return {"provider": provider, "team": {}, "logins": [dict(login, label=provider)], "default_login": login,
+            "models": [{"id": id, "name": name, "login": login["provider"]} for id, name in models]}
+
+
+LAUNCH = {"default_provider": "claude", "ephemeral_after_ms": 1_800_000, "placement": {}, "providers": [
+    runs("claude", ("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-5-5", "Haiku 5.5")),
+    runs("codex"), runs("omp"), runs("opencode")]}
+
 # ---------------------------------------------------------------------------------
 # Developer: Mara, backend developer; hub, atlas-api, atlas-web, infra.
 # ---------------------------------------------------------------------------------
 DROP = ("Cleanup", "Drop sessions_old? It has 0 rows.")
-dev_steps = plan(2, ["Reproduce the failure on CI", "Find the cause", "Fix the lease race", "Run the auth suite 200 times",
+dev_steps = plan("p-auth", 2, ["Reproduce the failure on CI", "Find the cause", "Fix the lease race", "Run the auth suite 200 times",
                      "Open the pull request"])
 dev = {
-    "groups": [{"id": "g-hub", "name": "hub"}, {"id": "g-api", "name": "atlas-api"},
+    "groups": [{"id": "g-hub", "name": "Chats"}, {"id": "g-api", "name": "atlas-api"},
                {"id": "g-web", "name": "atlas-web"}, {"id": "g-infra", "name": "infra"}],
     "topics": [
         topic("t-master", "Master", "idle", "g-hub", master=True),
-        topic("t-running", "Fix flaky auth tests", "running", "g-api"),
-        topic("t-question", "Clean up old tables", "question", "g-api", read=False),
-        topic("t-review", "Review open PRs", "idle", "g-api"),
-        topic("t-approval", "Sessions migration", "approval", "g-api", read=False, reload_pending=False),
-        topic("t-checkout", "Checkout redesign", "idle", "g-web"),
-        topic("t-react", "Upgrade to React 19", "running", "g-web"),
-        topic("t-postgres", "Postgres 17 upgrade", "running", "g-infra"),
-        topic("t-audit", "Nightly dependency audit", "idle", "g-infra"),
+        topic("t-running", "Fix flaky auth tests", "running", "g-api", checkout=checkout("atlas-api", "fix-flaky-auth")),
+        topic("t-question", "Clean up old tables", "question", "g-api", read=False, checkout=checkout("atlas-api", "drop-old-tables")),
+        topic("t-review", "Review open PRs", "idle", "g-api", provider="codex", checkout=checkout("atlas-api")),
+        topic("t-approval", "Sessions migration", "approval", "g-api", read=False, checkout=checkout("atlas-api", "sessions-v2")),
+        topic("t-checkout", "Checkout redesign", "idle", "g-web", checkout=checkout("atlas-web", "checkout-v2")),
+        topic("t-react", "Upgrade to React 19", "running", "g-web", provider="codex", checkout=checkout("atlas-web", "react-19")),
+        topic("t-postgres", "Postgres 17 upgrade", "running", "g-infra", checkout=checkout("infra")),
+        topic("t-audit", "Nightly dependency audit", "idle", "g-infra", checkout=checkout("infra")),
     ],
     "tools": {
         "t-running": [{"name": "Bash", "detail": "cargo test -p atlas-auth -- --test-threads=1"}],
         "t-react": [{"name": "Bash", "detail": "pnpm tsc --noEmit"}],
         "t-postgres": [{"name": "Bash", "detail": "pg_upgrade --check"}],
     },
-    "teams": {}, "muted": [], "kept": [],
+    "teams": {}, "muted": [], "plans": {"t-running": dev_steps},
+    # The Overview's words for each agent, and what comes up.
+    "details": {"t-running": "Bash(cargo test -p atlas-auth -- --test-threads=1)", "t-question": DROP[1], "t-react": "Bash(pnpm tsc --noEmit)",
+                "t-approval": "sqlx migrate run --source migrations", "t-postgres": "Bash(pg_upgrade --check)"},
     "queues": {"t-running": [{"id": "1", "text": "Then run the full suite on CI"}]},
     "pins": {},
     "sessions": [{"name": "atlas-api", "cwd": "/home/mara/projects/atlas-api"},
                  {"name": "atlas-web", "cwd": "/home/mara/projects/atlas-web"},
-                 {"name": "infra", "cwd": "/home/mara/projects/infra"}, {"name": "hub", "cwd": "/home/mara/projects/hub"}],
-    "server": "wss://workstation.example.ts.net/v1", "project_files": [], "tasks": [], "schedules": [],
+                 {"name": "infra", "cwd": "/home/mara/projects/infra"}],
     "approvals": [
         {"key": "check", "n": 91, "min": 6.4, "decision": "allowed", "approval": {
             "tool": "Bash", "title": "Check the migration against staging",
@@ -120,7 +141,7 @@ dev = {
             "I'll reproduce it first by running the auth tests in a loop.\n\n⏺ Bash(cargo test -p atlas-auth -- --test-threads=1)",
             "It fails about one run in five: the session expiry test races the lease timer. Arming the timer once the lease is stored closes the window.\n\n"
             "```rust\nlet lease = store.acquire(id).await?;\n// Arm once the lease is stored.\ntimer.arm(lease.expires_at());\n```\n\n⏺ Edit(crates/auth/src/session.rs)",
-        ], plan=dev_steps),
+        ]),
         # atlas-api: the question.
         msg(5, "t-question", "owner", 3, "The schema still has tables from the old login flow. Clean up whatever nothing reads any more."),
         progress(6, "t-question", 4, [
@@ -154,14 +175,14 @@ dev = {
     ],
     "on": {
         "press:a:deploy:allow": [
-            {"after": 0.4, "state": {"t-approval": "running"}, "tools": {"t-approval": [{"name": "Bash", "detail": "sqlx migrate run --source migrations"}]}, "lanes": True},
+            {"after": 0.4, "state": {"t-approval": "running"}, "tools": {"t-approval": [{"name": "Bash", "detail": "sqlx migrate run --source migrations"}]}},
             {"after": 8, "message": {"topic": "t-approval", "from": "agent", "format": "progress", "responses": [
                 "The migration ran on staging: 48,210 sessions copied into `sessions_v2` in three batches. Checking the counts match."]}},
         ],
         "press:q:demo:0:pick-0:0": [
-            {"cleared": [7, 4.5]},
+            {"cleared": {"n": 7, "min": 4.5}},
             {"message": answered("t-question", DROP[0], DROP[1], "Drop it")},
-            {"state": {"t-question": "running"}, "tools": {"t-question": [{"name": "Bash", "detail": "sqlx migrate add drop_sessions_old"}]}, "lanes": True},
+            {"state": {"t-question": "running"}, "tools": {"t-question": [{"name": "Bash", "detail": "sqlx migrate add drop_sessions_old"}]}},
             {"after": 3.0, "message": {"topic": "t-question", "from": "agent", "format": "progress", "responses": [
                 "Dropping `sessions_old` and its foreign key in one migration.\n\n⏺ Bash(sqlx migrate add drop_sessions_old)"]}},
         ],
@@ -176,31 +197,25 @@ def person(name, text_origin="app"):
     return {"kind": "person", "name": name, "via": {"kind": text_origin}}
 
 
-def instance(name, display, port, projects, link="linked"):
-    return {"name": name, "display_name": display, "port": port, "web_url": f"https://workstation.example.ts.net:{port}",
-            "state": "ready", "worker_running": True, "endpoint_up": True, "current": True, "link": link, "projects": projects}
+def sandbox(name):
+    return {"name": name, "state": "running"}
 
-
-def container(name, owner, shares=(), agents=1, state="running"):
-    return {"name": name, "state": state, "repo": f"/home/{owner}/projects/{name}", "origin": "new", "image_current": True,
-            "memory": "4g", "agents": agents, "shares": [{"id": id, "name": to} for id, to in shares]}
-
-
-MACHINE = lambda name: {"name": name, "state": "running"}
-SERVER = "wss://workstation.example.ts.net/v1"
 
 # ---------------------------------------------------------------------------------
 # Family: Peter hosts, Ani joins; the grocery list.
 # ---------------------------------------------------------------------------------
 family = {
-    "server": SERVER, "project_files": [], "tasks": [], "schedules": [],
-    "groups": [{"id": "g-hub", "name": "home"}, {"id": "g-groceries", "name": "groceries", "machine": MACHINE("groceries")}],
+    "groups": [{"id": "g-hub", "name": "Chats"}, {"id": "g-groceries", "name": "groceries", "sandbox": sandbox("groceries")},
+               {"id": "g-home", "name": "home"}],
     "topics": [
         topic("t-master", "Master", "idle", "g-hub", master=True),
-        topic("t-grocery", "Grocery list", "idle", "g-groceries", machine=MACHINE("groceries")),
-        topic("t-dinner", "Saturday dinner", "idle", "g-groceries", machine=MACHINE("groceries")),
+        topic("t-grocery", "Grocery list", "idle", "g-groceries", sandbox=sandbox("groceries"), shares=[{"id": "s-groceries", "name": "Ani"}]),
+        topic("t-dinner", "Saturday dinner", "idle", "g-groceries", sandbox=sandbox("groceries"), shares=[{"id": "s-groceries", "name": "Ani"}]),
+        topic("t-holiday", "Summer holiday", "question", "g-home", read=False),
+        topic("t-school", "School calendar", "idle", "g-home"),
+        topic("t-boiler", "Boiler service", "running", "g-home"),
     ],
-    "teams": {}, "muted": [], "kept": ["conv-t-grocery"], "tools": {}, "queues": {},
+    "teams": {}, "muted": [], "tools": {}, "queues": {},
     "sessions": [{"name": "groceries", "cwd": "/home/peter/projects/groceries"}],
     "pins": {"t-grocery": [{"page": "2026-11-17-groceries", "title": "Groceries", "blob": "page-list"}]},
     "pages": {"page-list": {"page": "2026-11-17-groceries", "title": "Groceries", "blob": "page-list"}},
@@ -210,17 +225,8 @@ family = {
         "b-voice-ani": {"file": "assets/voice-ani.m4a", "mime": "audio/mp4"},
         "b-recipe": {"file": "assets/recipe.jpg", "mime": "image/jpeg"},
     },
-    "people": [
-        {"name": "peter", "display_name": "Peter", "admin": True, "me": True, "state": "linked"},
-        {"name": "ani", "display_name": "Ani", "admin": False, "me": False, "state": "linked"},
-    ],
-    "given": [{"id": "s-groceries", "project": "groceries", "person": "ani", "name": "Ani", "ago_min": 50}],
-    "received": [], "received_groups": [], "received_topics": [],
-    "instances": [instance("ani", "Ani", 8801, [])],
-    "projects": {"peter": [container("groceries", "peter", [("s-groceries", "Ani")], agents=2)], "ani": []},
-    "shared_projects": {"g-groceries": "groceries"},
     "messages": [
-        msg(1, "t-master", "agent", 1, "Good evening. Nothing needs you."),
+        msg(1, "t-master", "agent", 1, "Good evening. **Summer holiday** asks which week suits you both."),
         voice(2, "t-grocery", -200, "b-voice-ani", 4, "We're out of olive oil, and I need lemons for Saturday.", origin=person("Ani")),
         msg(3, "t-grocery", "agent", -199, "Added **olive oil** and **lemons**. The list has 10 items; it's pinned at the top.",
             blobs=[{"id": "page-list", "mime": "text/html", "size": 3100, "file_name": "2026-11-17-groceries.html"}]),
@@ -236,6 +242,13 @@ family = {
         msg(12, "t-dinner", "agent", 2.2, "Baste the chicken", format="plain", timer={"id": "timer-baste", "ends_in": 1127, "state": "running"}),
         msg(13, "t-dinner", "agent", -58, "Preheat to 200 °C", format="plain", timer={"id": "timer-preheat", "ends_in": -3000, "state": "done"}, alert="chime"),
         msg(14, "t-dinner", "agent", -45, "The oven is hot: the chicken can go in.", format="plain", alert="alarm"),
+        msg(15, "t-holiday", "owner", -65, "Find a house by the sea for a week in July, four beds, under 900 euro."),
+        question(16, "t-holiday", -50, "week", "Holiday", "Which week suits you both?",
+                 [("5 to 12 July", "Two houses are free"), ("19 to 26 July", "One house, nearer the beach")]),
+        msg(17, "t-school", "owner", -95, "Put the school's days off in our calendar."),
+        msg(18, "t-school", "agent", -93, "All nine are in, each with a reminder the evening before."),
+        msg(19, "t-boiler", "owner", 4, "Find out when the boiler was last serviced and what a visit costs."),
+        progress(20, "t-boiler", 5, ["The last visit was in October 2025. I'm asking two companies for a price."]),
     ],
     "rename": COMMON_RENAME + [['"mock-device"', '"Peter’s iPhone"']],
 }
@@ -243,30 +256,19 @@ family = {
 # ---------------------------------------------------------------------------------
 # Friends: Dessi hosts; Tom and Rui join; trail-maps.
 # ---------------------------------------------------------------------------------
+TRAIL = [{"id": "s-trail-tom", "name": "Tom"}, {"id": "s-trail-rui", "name": "Rui"}]
 friends = {
-    "server": SERVER, "project_files": [], "tasks": [], "schedules": [],
-    "groups": [{"id": "g-hub", "name": "home"}, {"id": "g-trail", "name": "trail-maps", "machine": MACHINE("trail-maps")}],
+    "groups": [{"id": "g-hub", "name": "Chats"}, {"id": "g-trail", "name": "trail-maps", "sandbox": sandbox("trail-maps")}],
     "topics": [
         topic("t-master", "Master", "idle", "g-hub", master=True),
-        topic("t-routes", "Eagle Ridge loop", "running", "g-trail", machine=MACHINE("trail-maps")),
-        topic("t-offline", "Offline map tiles", "idle", "g-trail", machine=MACHINE("trail-maps")),
+        topic("t-routes", "Eagle Ridge loop", "running", "g-trail", sandbox=sandbox("trail-maps"), shares=TRAIL),
+        topic("t-offline", "Offline map tiles", "idle", "g-trail", sandbox=sandbox("trail-maps"), shares=TRAIL),
     ],
-    "teams": {}, "muted": [], "kept": [], "queues": {}, "pins": {},
+    "teams": {}, "muted": [], "queues": {}, "pins": {},
     "tools": {"t-routes": [{"name": "Edit", "detail": "data/waypoints.geojson"}]},
     "sessions": [{"name": "trail-maps", "cwd": "/home/dessi/projects/trail-maps"}],
     "blobs": {"b-sign": {"file": "assets/trail-sign.jpg", "mime": "image/jpeg"}},
     "media": {"b-sign": {"id": "b-sign", "mime": "image/jpeg", "size": 48000, "width": 1500, "height": 1000, "file_name": "trail-sign.jpg"}},
-    "people": [
-        {"name": "dessi", "display_name": "Dessi", "admin": True, "me": True, "state": "linked"},
-        {"name": "tom", "display_name": "Tom", "admin": False, "me": False, "state": "linked"},
-        {"name": "rui", "display_name": "Rui", "admin": False, "me": False, "state": "linked"},
-    ],
-    "given": [{"id": "s-trail-tom", "project": "trail-maps", "person": "tom", "name": "Tom", "ago_min": 2900},
-              {"id": "s-trail-rui", "project": "trail-maps", "person": "rui", "name": "Rui", "ago_min": 2890}],
-    "received": [], "received_groups": [], "received_topics": [],
-    "instances": [instance("tom", "Tom", 8801, []), instance("rui", "Rui", 8802, [])],
-    "projects": {"dessi": [container("trail-maps", "dessi", [("s-trail-tom", "Tom"), ("s-trail-rui", "Rui")], agents=2)], "tom": [], "rui": []},
-    "shared_projects": {"g-trail": "trail-maps"},
     "messages": [
         msg(1, "t-master", "agent", 1, "Good morning. Tom and Rui are both in trail-maps."),
         msg(2, "t-routes", "owner", -40, "Add the Eagle Ridge loop from Saturday's GPX track, with the hut as a waypoint."),
@@ -292,14 +294,15 @@ CUT = {"id": "m-vid-cut", "mime": "video/mp4", "size": 46897, "width": 1280, "he
            {"id": "m-sub-cut-onscreen", "file_name": "teaser-v1.onscreen.vtt", "role": "onscreen", "label": "On-screen text", "language": "en", "cues": 3}]}
 WHOOSH = {"id": "m-aud-whoosh", "mime": "audio/mp4", "size": 14169, "duration_ms": 1600, "file_name": "whoosh.m4a"}
 video = {
-    "server": SERVER, "project_files": [], "tasks": [], "schedules": [],
-    "groups": [{"id": "g-hub", "name": "home"}, {"id": "g-film", "name": "launch-film"}],
+    "groups": [{"id": "g-hub", "name": "Chats"}, {"id": "g-film", "name": "launch-film"}],
     "topics": [
         topic("t-master", "Master", "idle", "g-hub", master=True),
         topic("t-media", "Teaser cut", "running", "g-film"),
         topic("t-sound", "Sound effects", "idle", "g-film"),
     ],
-    "teams": {}, "muted": [], "kept": [], "queues": {}, "pins": {},
+    "teams": {}, "muted": [], "queues": {}, "pins": {},
+    "plans": {"t-media": plan("p-cut", 4, ["Fix the logo on the end card", "Halve the drag section", "Re-voice the first line", "Mix the whoosh down 6 dB",
+                                          "Render the second cut", "Check loudness"])},
     "tools": {"t-media": [{"name": "Bash", "detail": "ffmpeg -i timeline-v2.mov -c:v libx264 -crf 18 teaser-v2.mp4"}]},
     "sessions": [{"name": "launch-film", "cwd": "/home/lena/projects/launch-film"}],
     "videos": {"m-vid-cut": "launch-cut.mp4", "m-sub-cut-narration": "launch-cut.narration.vtt",
@@ -312,20 +315,19 @@ video = {
         voice(2, "t-media", -30, "b-voice-lena", 6, "Make a fifteen second teaser from Tuesday's screen recordings. Open on the week view."),
         msg(3, "t-media", "agent", -22, "Here is the first cut: 14 seconds, three scenes, with narration and on-screen text as tracks."),
         msg(4, "t-media", "agent", -21.9, "", kind="video", format="plain", blobs=[CUT]),
-        msg(5, "t-media", "owner", -12, "Two fixes.", reply_ref=[4, -21.9], marked=[CUT], marks=[
+        msg(5, "t-media", "owner", -12, "Two fixes.", reply_ref={"n": 4, "min": -21.9}, marked=[CUT], marks=[
             {"number": 1, "blob": "m-vid-cut", "note": "", "at_ms": 11000,
              "rect": {"x": 0.37, "y": 0.26, "w": 0.48, "h": 0.2}},
             {"number": 2, "blob": "m-vid-cut", "note": "Cut this in half", "start_ms": 4200, "end_ms": 8800},
         ], spoken=[{"mark": 1, "blob": {"id": "b-voice-lena-note", "mime": "audio/mp4", "size": 11000, "duration": 2}, "transcript": "Wrong logo here."}]),
-        msg(6, "t-media", "owner", -10, "And the script.", reply_ref=[4, -21.9], marked=[CUT], marks=[
+        msg(6, "t-media", "owner", -10, "And the script.", reply_ref={"n": 4, "min": -21.9}, marked=[CUT], marks=[
             {"number": 1, "blob": "m-vid-cut", "track": "m-sub-cut-narration", "cue": 1, "cue_edit": "change", "start_ms": 300, "end_ms": 3800,
              "suggest": "Your week lives in five tabs.", "note": ""},
         ]),
         progress(7, "t-media", -8, [
             "Fixing the logo on the end card and halving the drag section.\n\n⏺ Edit(timeline/teaser.otio)",
             "Re-voiced the first line with your wording. Rendering the second cut now.\n\n⏺ Bash(ffmpeg -i timeline-v2.mov -c:v libx264 -crf 18 teaser-v2.mp4)",
-        ], plan=plan(4, ["Fix the logo on the end card", "Halve the drag section", "Re-voice the first line", "Mix the whoosh down 6 dB",
-                         "Render the second cut", "Check loudness"])),
+        ]),
         msg(8, "t-sound", "owner", -90, "I need a whoosh for the cut at 0:04. Keep it soft."),
         msg(9, "t-sound", "agent", -88, "One soft whoosh, 1.6 seconds:"),
         msg(10, "t-sound", "agent", -87.9, "", kind="audio", format="plain", blobs=[WHOOSH]),
@@ -338,8 +340,7 @@ video = {
 # ---------------------------------------------------------------------------------
 PRICING = {"page": "2026-11-16-pricing-options", "title": "Pricing options", "blob": "page-pricing"}
 company = {
-    "server": SERVER, "project_files": [], "tasks": [], "schedules": [],
-    "groups": [{"id": "g-hub", "name": "home"}, {"id": "g-nw", "name": "northwind"}],
+    "groups": [{"id": "g-nw", "name": "northwind"}],
     "topics": [
         topic("t-master", "Master", "idle", "g-hub", master=True),
         topic("t-chief", "Chief of staff", "idle", "g-nw", read=False),
@@ -347,12 +348,12 @@ company = {
         topic("t-growth", "Growth lead", "idle", "g-nw", read=False),
         topic("t-support", "Support lead", "idle", "g-nw"),
         topic("t-sync", "Calendar sync bug", "running", "g-nw"),
-        topic("t-approval", "Booking API release", "approval", "g-nw", read=False, reload_pending=False),
+        topic("t-approval", "Booking API release", "approval", "g-nw", read=False),
         topic("t-pricing", "Pricing page test", "idle", "g-nw"),
         topic("t-inbox", "Inbox triage", "idle", "g-nw"),
     ],
     "teams": {"t-chief": ["t-eng", "t-growth", "t-support"], "t-eng": ["t-sync", "t-approval"], "t-growth": ["t-pricing"], "t-support": ["t-inbox"]},
-    "muted": ["t-eng", "t-growth", "t-support", "t-sync", "t-approval", "t-pricing", "t-inbox"], "kept": [], "queues": {},
+    "muted": ["t-eng", "t-growth", "t-support", "t-sync", "t-approval", "t-pricing", "t-inbox"], "queues": {},
     "tools": {"t-eng": [{"name": "Bash", "detail": "vendetta agent list"}], "t-sync": [{"name": "Bash", "detail": "pytest tests/sync -k recurring"}]},
     "sessions": [{"name": "northwind", "cwd": "/home/ilya/projects/northwind"}],
     "pins": {"t-growth": [PRICING]}, "pages": {"page-pricing": PRICING},
@@ -388,25 +389,25 @@ company = {
 }
 
 # The developer world a moment earlier, for clips: the cleanup agent is still working, and asks 14 seconds in.
-def asking(world, title, messages, card, token, header, prompt, choice, then, tool):
-    """`world` with t-question working on `messages`; its `card` arrives 14 s after the app connects."""
+def asking(world, title, branch, messages, card, token, header, prompt, choice, then, tool):
+    """`world` with t-question working on `messages`; its `card` arrives 45 s after the app connects."""
     out = dict(world)
-    out["topics"] = [dict(t, title=title, state="running", read=READ) if t["id"] == "t-question" else t for t in world["topics"]]
+    out["topics"] = [dict(t, title=title, state="running", read=READ, checkout=checkout("atlas-api", branch)) if t["id"] == "t-question" else t for t in world["topics"]]
     out["messages"] = [m for m in world["messages"] if m["topic"] != "t-question"] + messages + [dict(card, hidden=True)]
     out["tools"] = dict(world["tools"], **{"t-question": [tool]})
     out["on"] = dict(world["on"])
-    out["on"]["connect"] = [{"after": 14, "show": [card["n"], card["min"]], "state": {"t-question": "question"}, "lanes": True}]
+    out["on"]["connect"] = [{"after": 45, "show": {"n": card["n"], "min": card["min"]}, "state": {"t-question": "question"}}]
     out["on"][f"press:q:{token}:0:pick-0:0"] = [
-        {"cleared": [card["n"], card["min"]]},
+        {"cleared": {"n": card["n"], "min": card["min"]}},
         {"message": answered("t-question", header, prompt, choice)},
-        {"state": {"t-question": "running"}, "tools": {"t-question": [tool]}, "lanes": True},
+        {"state": {"t-question": "running"}, "tools": {"t-question": [tool]}},
         {"after": 16, "message": {"topic": "t-question", "from": "agent", "format": "progress", "responses": [then]}},
     ]
     return out
 
 
 dev_ask = asking(
-    dev, "Clean up old tables", [m for m in dev["messages"] if m["topic"] == "t-question" and m["n"] != 7],
+    dev, "Clean up old tables", "drop-old-tables", [m for m in dev["messages"] if m["topic"] == "t-question" and m["n"] != 7],
     question(7, "t-question", 9.9, "demo", DROP[0], DROP[1],
              [("Drop it", "Removes the table and the unused foreign key"), ("Keep it", "Leave it for the next cleanup")]),
     "demo", DROP[0], DROP[1], "Drop it",
@@ -415,7 +416,7 @@ dev_ask = asking(
 # The hero film's take, in the web take's words (media/worlds/dev-hero.ts).
 RATE = "Where should the limiter keep its counters?"
 dev_hero = asking(
-    dev, "Add rate limiting", [
+    dev, "Add rate limiting", "rate-limits", [
         msg(5, "t-question", "owner", 4, "Add rate limiting to the public API, per API key."),
         msg(6, "t-question", "agent", 5, "The API runs as three replicas, so a limit kept in memory would be three times the configured rate."),
     ],
@@ -436,43 +437,16 @@ video_review = dict(video, messages=[m for m in video["messages"] if not (m["top
                     topics=[topic("t-master", "Master", "idle", "g-hub", master=True), topic("t-media", "Teaser cut", "idle", "g-film"),
                             topic("t-sound", "Sound effects", "idle", "g-film")])
 
-def overview(me, display, project, shares, people):
-    """The People page's overview (the app's MockPeople): ME sharing PROJECT with SHARES
-    (name, display name) among PEOPLE (name, display name)."""
-    shared = {name for name, _ in shares}
-    return {
-        "me": {"name": me, "display_name": display, "admin": True,
-               "line": "1 project" + (f" · shared with {', '.join(d for _, d in shares)}" if shares else ""),
-               "projects": [{"name": project, "sandbox": True, "state": "running", "shared_with": [
-                   {"person": name, "display_name": d, "share": f"s-{project}-{name}"} for name, d in shares]}]},
-        "people": [{"name": name, "display_name": d, "status": "online", "setup": None, "fix": None, "account": None,
-                    "address": {"state": "live", "url": f"https://vendetta-{name}.example.ts.net/"},
-                    "line": "Claude · Git · Voice" + (" · 1 project" if name in shared else ""), "project_sharing": {},
-                    "projects": [{"name": project, "owner": "me", "share": f"s-{project}-{name}", "state": "running"}] if name in shared else []}
-                   for name, d in people],
-        "projects": {project: []},
-    }
+video_review["plans"] = {}
 
-
-family["people_overview"] = overview("peter", "Peter", "groceries", [("ani", "Ani")], [("ani", "Ani")])
-friends["people_overview"] = overview("dessi", "Dessi", "trail-maps", [("tom", "Tom"), ("rui", "Rui")], [("tom", "Tom"), ("rui", "Rui")])
-# Before Rui has the project, for the share sheet.
-friends_share = dict(friends, given=friends["given"][:1],
-                     projects={"dessi": [container("trail-maps", "dessi", [("s-trail-tom", "Tom")], agents=2)], "tom": [], "rui": []},
-                     people_overview=overview("dessi", "Dessi", "trail-maps", [("tom", "Tom")], [("tom", "Tom"), ("rui", "Rui")]))
-
-# Before Ani is added, for the Add Person sheet.
-family_new = dict(family, people=family["people"][:1], given=[], instances=[],
-                  projects={"peter": [container("groceries", "peter", agents=2)]}, shared_projects={},
-                  people_overview=overview("peter", "Peter", "groceries", [], []))
-
-WORLDS = {"family-new": family_new, "dev": dev, "dev-ask": dev_ask, "dev-voice": dev_voice, "dev-hero": dev_hero, "family": family, "friends": friends, "friends-share": friends_share, "video": video,
+WORLDS = {"dev": dev, "dev-ask": dev_ask, "dev-voice": dev_voice, "dev-hero": dev_hero, "family": family, "friends": friends,
           "video-review": video_review, "company": company}
 
 
 if __name__ == "__main__":
     os.makedirs(os.path.join(HERE, "worlds"), exist_ok=True)
     for name, world in WORLDS.items():
+        world = dict(world, launch=LAUNCH)
         with open(os.path.join(HERE, "worlds", name + ".json"), "w") as f:
             json.dump(world, f, indent=1, ensure_ascii=False)
             f.write("\n")

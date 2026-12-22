@@ -131,8 +131,7 @@ const tour: Shot[] = [
   clip("team-tree", 2.5, 3.5, "A manager agent leads a team", 0.1),
   clip("team-tree", 6.0, 3.5, "A manager agent leads a team", 0.1),
   clip("webhook-run", 4.0, 5, "A webhook starts a run", 0, 1.4),
-  ph("share-project", 2.2, 2.3, "Share a project with someone", [0, 0.08, 1, 0.25]),
-  ph("share-project", 4.6, 4.2, "Share a project with someone", [0, 0.16, 1, 0.26]),
+  still("shared-with-you-focus", 6.5, "Someone shares a project with you", 0),
   phStill("beat-friends", 4, "Every message says who sent it", [0, 0.33, 1, 0.26]),
   { dur: 4, caption: "On every screen you own", push: 0.015, items: [{ slug: "screen-browser" }, { slug: "screen-iphone", from: 2.4 }] },
   { dur: 4, caption: "On every screen you own", push: 0.015, items: [{ slug: "still-chooser" }, { slug: "screen-desktop" }] },
@@ -168,31 +167,6 @@ const founders: Shot[] = [
   still("company-overview", 4, "A refund waits for the owner's answer", 0, { crop: [0, 0, 0.56, 0.7] }),
 ];
 
-const friends: Shot[] = [
-  still("still-settings-people-focus", 4.4, "Dessi adds Tom and Rui as people", 0),
-  clip("sandbox-project", 1.5, 4, "The project runs in a container", 0.2, 1.4),
-  clip("sandbox-project", 7.1, 4, "The project runs in a container", 0.2, 1.4),
-  ph("share-project", 2.2, 2.4, "She shares it with each of them", [0, 0.08, 1, 0.25]),
-  ph("share-project", 4.6, 4.2, "She shares it with each of them", [0, 0.16, 1, 0.26]),
-  phStill("beat-friends", 4, "Every message says who sent it", [0, 0.33, 1, 0.26]),
-  phStill("beat-friends", 4, "The agent answers each of them by name", [0, 0.5, 1, 0.26]),
-  phStill("end-share", 3.5, "Only she can end a share", [0, 0.7, 1, 0.26]),
-];
-
-// Simple and Advanced stay on the web takes (the native ones are a developer's account, not this family's); the pinned list has no
-// native take; and the family chat stays web because the native still shows a schedule prompting a shared container chat, which plan/gaps.md says fails.
-const families: Shot[] = [
-  phStill("add-person", 3.5, "Peter adds Ani as a person", [0, 0.13, 1, 0.26]),
-  phStill("family-list", 3.5, "He shares the groceries project with her", [0, 0.33, 1, 0.26]),
-  ph("simple-advanced-web", 0, 3.5, "Simple mode shows only the chats", [0, 0.02, 1, 0.26], 0.5),
-  phStill("family-chat-web", 3.5, "Ani asks for olive oil in a voice note", [0, 0.38, 1, 0.24]),
-  phStill("family-chat-web", 3.5, "The agent adds it and answers with the list", [0, 0.56, 1, 0.22]),
-  ph("page-pinned-web", 0.5, 3, "The list is a page pinned in the chat", [0, 0.02, 1, 0.25], 0.6),
-  ph("page-pinned-web", 2.6, 6, "Tick items as you shop", [0, 0.05, 1, 0.25]),
-  ph("simple-advanced-web", 4.2, 3.5, "Advanced is one switch in Settings", [0, 0.05, 1, 0.25], 1.25),
-  ph("simple-advanced-web", 8.6, 3, "It adds the overview and schedules", [0, 0.02, 1, 0.26], 1.25),
-];
-
 const film = (id: string, shots: Shot[], alt: string, posterAt: number, maxBytes = 10 * MB): Film => ({ id, width: 1920, height: 1080, shots, alt, posterAt, maxBytes });
 const tall = (of: Film, shots = of.shots): Film => ({ ...of, id: `${of.id}-vertical`, width: 1080, height: 1920, shots });
 
@@ -212,8 +186,6 @@ export const films: Record<string, Film> = {
   tour: TOUR,
   "film-video": film("film-video", video, "Reviewing an agent's video from a phone: a voice note asks for the cut, the working line shows its step, a frame is boxed, a stretch is marked, a narration line is rewritten, and a sound is marked on its waveform", 17),
   "film-founders": film("film-founders", founders, "A small company's agents: the overview of a chief of staff, leads, and members, the team as a tree, a webhook starting a triage run, the weekly report read aloud, and a pricing choice on a page", 8),
-  "film-friends": film("film-friends", friends, "Friends sharing one project: two people added in Settings, the project's container, the share sheet, and a chat where each message is under its sender's name", 25),
-  "film-families": film("film-families", families, "A family's shopping list: a person added, Simple mode, a voice note asking for olive oil, and the list as a pinned page with items ticked", 22),
   "hero-vertical": tall(HERO, heroTall),
   "tour-vertical": tall(TOUR),
 };

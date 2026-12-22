@@ -77,7 +77,7 @@ The proxy must:
 A plugin of your own can take over the exposing job from the Tailscale plugin (the `exposes` role); see [Plugins](/running/plugins/#roles).
 
 :::caution
-`listen` must stay a loopback address; the plugin refuses anything else. Keep the public side on a network you control, such as a tailnet or a VPN. A paired device can do what you can in the apps, including adding and removing people.
+`listen` must stay a loopback address; the plugin refuses anything else. Keep the public side on a network you control, such as a tailnet or a VPN. A paired device can do what you can in the apps, such as sending work to any agent.
 :::
 
 ## What listens where

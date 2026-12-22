@@ -43,13 +43,8 @@ account. Nothing needs `sudo` after this:
 
 ### Add each friend
 
-In the app or the web client, open **Sharing**, and choose **Add
-person**. Fill in **Name** (lowercase, such as `tom`) and **Display name** (what the
-others see, such as `Tom`). The app shows each step as your worker runs it.
-
-::still{slug=still-settings-people-focus}
-
-From a shell, the same is:
+Give each a short lowercase name, and the name the others see. Each step prints as your
+worker runs it.
 
 ```sh
 vendetta people add tom --display-name "Tom"
@@ -77,9 +72,8 @@ Tailscale app before they can pair.
 
 ### Send the pairing code
 
-Adding a person ends on **Pair NAME**: a QR code, the pairing code, and the **Web
-address** of their web client. Send them the code and the address. The code works
-once and expires; **New pairing code** on their row makes another, as does:
+`people add` ends with a QR code, the pairing code, and the address of their web client.
+Send them the code and the address. The code works once and expires. To make another:
 
 ```sh
 vendetta people connect tom
@@ -91,9 +85,8 @@ code. Anyone else opens the web address in their phone's browser.
 
 ### Put the project in a sandbox
 
-Open **New project** and start from **Empty**, **Clone URL**, or **Existing
-folder**; or open an existing project and choose **Run in a sandbox**. The steps
-show as they run. The first one builds the image, which takes a few minutes.
+Start from a folder of yours, as here, from a repository's address (`--clone URL`), or
+from nothing (`--new NAME`). The first one builds the image, which takes a few minutes.
 
 ```sh
 vendetta sandbox project add --existing ~/projects/trail-maps
@@ -104,11 +97,6 @@ their branches into your repository with `vendetta sandbox fetch trail-maps`.
 Sandbox projects run Claude Code and omp only.
 
 ### Share it
-
-On the project's screen choose **Share** (on iPhone, **Share…** in the project's
-menu). Pick the person and confirm. Repeat for the second friend.
-
-::clip{slug=share-project-web}
 
 ```sh
 vendetta people list                    # who you can share with
@@ -146,9 +134,8 @@ choose Vendetta, then the chat.
 - **Teams and schedules** in the project.
 - **The Claude login.** The project's agents run in your sandbox on your login, so
   your friends' prompts count against your plan's limits. Their own projects can use
-  their own Claude account: turn off **Claude** under **Takes from you** on their row in
-  Sharing (`vendetta share tom --claude --off`), then log in to it from the project's
-  terminal in the app or with `vendetta sandbox login NAME`.
+  their own Claude account: `vendetta share tom --claude --off`, then log in to it with
+  `vendetta person tom sandbox login NAME`.
 
 Agents in a sandbox never ask for approval; the sandbox is the boundary. Share
 only a project whose agents you would let run unattended.
@@ -165,16 +152,13 @@ repeated.
 
 ## End a share
 
-Open **Share** on the project and remove the person, or:
-
 ```sh
 vendetta share --list                     # shares you gave and received
 vendetta share trail-maps --with tom --off
 ```
 
-The project's chats leave their devices at once. A turn they started runs on. A
-friend can also leave a share themselves, with **Leave** in the project's menu.
+The project's chats leave their devices at once. A turn they started runs on.
 
-To remove a person altogether, with their Vendetta and their own projects, use
-**Remove** in People or `vendetta people remove NAME`. See
+To remove a person altogether, with their Vendetta and their own projects, run
+`vendetta people remove NAME`. See
 [People](/running/people/).

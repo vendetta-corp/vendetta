@@ -95,61 +95,55 @@ Slugs (clips unless noted):
 `film-friends`, `film-families`, `film-video` (films),
 `one-conversation`, `plugin-page`, `chooser-jump`, `chooser-compact`, `chooser-preview`,
 `overview-answer`, `question-buttons`, `approval`, `voice-note`, `listen`, `voice-mode`,
-`working-line`, `usage`, `simple-advanced`, `marks-photo`, `marks-video`, `cue-sheet`,
+`working-line`, `usage`, `marks-photo`, `marks-video`, `cue-sheet`,
 `marks-audio`, `queue`, `page-pinned`, `change-diff`, `schedule-history`, `webhook-run`,
-`new-agent`, `new-manager`, `team-tree`, `restore`, `live-activity`, `alert-timer`,
-`share-sheet`, `tab-labels`, `hud`, `hud-section`, `dictation`, `telegram`, `add-person`,
-`share-project`, `end-share`, `sandbox-project`, `search`,
+`new-agent`, `new-manager`, `team-tree`, `restore`, `alert-timer`,
+`share-sheet`, `tab-labels`, `hud`, `hud-section`, `dictation`, `telegram`, `search`,
 stills: `screen-terminal`, `screen-browser`, `screen-iphone`, `screen-lock`,
 `screen-telegram`, `screen-desktop`, `still-chooser`, `still-overview`, `still-chat`,
-`still-question`, `still-approval`, `still-schedules`, `still-tasks`, `still-settings-people`, `still-agent-terminal`, `still-chooser-full`, `screen-terminal-full`.
+`still-question`, `still-approval`, `still-schedules`, `still-tasks`, `still-agent-terminal`, `still-chooser-full`, `screen-terminal-full`.
 
 Added by the web capture (`media/README.md`):
 
 - The web client at phone width, `"surface": "web-phone"`: `question-buttons-web`,
   `approval-web`, `voice-note-web`, `listen-web`, `working-line-web`, `marks-video-web`,
-  `cue-sheet-web`, `page-pinned-web`, `new-agent-web`, `share-project-web`,
-  `simple-advanced-web`.
+  `cue-sheet-web`, `page-pinned-web`, `new-agent-web`.
 - The full 1440×900 window of a desktop web clip or still whose slug is the focused view:
   `<slug>-full` for `overview-answer`, `usage`, `queue`, `schedule-history`, `search`,
-  `change-diff`, `marks-photo`, `marks-audio`, `webhook-run`, `sandbox-project`,
-  `team-tree`, `plugin-page`, `screen-browser`, `still-overview`.
+  `change-diff`, `marks-photo`, `marks-audio`, `webhook-run`, `team-tree`, `plugin-page`, `screen-browser`, `still-overview`.
 - The focused view of a still whose slug is the full window: `<slug>-focus` for
-  `still-chat`, `still-question`, `still-approval`, `still-schedules`, `still-tasks`,
-  `still-settings-people`.
+  `still-chat`, `still-question`, `still-approval`, `still-schedules`, `still-tasks`.
 
 Added for the films (`media/films`, `media/README.md`):
 
 - Four takes of one question, with `marks` in their manifests: `chooser-question`,
   `agent-question` (terminal), `question-arrives-web`, `question-elsewhere` and
   `question-elsewhere-full` (web).
-- Stills of the other worlds: `friends-chat-web`, `family-chat-web`, `family-people-web`,
-  `company-pricing-web`, `company-overview`.
+- Stills of the other worlds: `friends-chat-web`, `family-chat-web`, `company-pricing-web`, `company-overview`.
 - Vertical cuts, 1080×1920: `hero-vertical`, `tour-vertical`. A captioned film's manifest
   has `captions`, the path of its `.onscreen.srt`.
 
 Added by the iPhone capture (`media/capture/ios/README.md`), `"surface": "iphone"`:
 
-- Stills: `still-ios-chat`, `simple-mode` and `advanced-mode` (the two halves of
-  `simple-advanced`), `marks-photo-ios`, `family-list`, `company-report`, and one key beat
-  of each other world: `beat-family`, `beat-friends`, `beat-company`.
+- Stills: `still-ios-chat`, `marks-photo-ios`, `family-list`, `company-report`, and one key beat
+  of two other worlds: `beat-friends`, `beat-company`.
 - The hero film's take of the question on iPhone, with `marks`: `question-arrives`.
 - Where a plain slug is now an iPhone clip, its still is `<slug>-still`: for `screen-iphone`,
-  `question-buttons`, `approval`, `working-line`, `voice-note`, `listen`, `marks-video`,
-  `cue-sheet`, `new-agent`, `share-project`. The still's files keep the plain name
+  `question-buttons`, `approval`, `voice-note`, `listen`, `marks-video`,
+  `cue-sheet`, `new-agent`. The still's files keep the plain name
   (`<slug>-dark.png`, `<slug>-light.png`).
 
 Added for secrets, forges, and switching a model (`media/capture/web/latest.ts`), each a
 focused desktop still with its phone take `<slug>-web`: `secret-request`,
-`secrets-settings`, `forges-issues`, `forges-item`, `model-effort`.
+`forges-issues`, `forges-item`, `model-effort`.
 
 Added as phone takes (`media/capture/web/phone.ts`, `media/capture/terminal/run.py`):
 
 - Stills of the web client at 390 wide, `"surface": "web-phone"`: `still-overview-web`,
   `overview-answer-web`, `queue-web`, `schedule-history-web`, `search-web`, `change-diff-web`,
-  `marks-audio-web`, `webhook-run-web`, `sandbox-project-web`, `team-tree-web`,
+  `marks-audio-web`, `webhook-run-web`, `team-tree-web`,
   `plugin-page-web`, `usage-web`, `restore-web`, `still-tasks-web`,
-  `still-settings-people-web`, `screen-browser-web`, `still-chat-web`.
+  `screen-browser-web`, `still-chat-web`.
 - The terminal at a phone-sized grid: `still-agent-terminal-phone` (50×30), `tab-labels-phone`
   (54×20, two agents), `chooser-preview-phone` (48×24: the compact layout has no preview, so
   Shift+Enter shows the agent's terminal on the whole screen).

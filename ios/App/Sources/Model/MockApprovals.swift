@@ -20,7 +20,7 @@ extension MockSocket {
         let approval: [String: JSON]
     }
 
-    static let approvals: [MockApproval] = [
+    nonisolated(unsafe) static var approvals: [MockApproval] = [
         MockApproval(key: "survey", number: 91, minutes: 5, approval: [
             "tool": "Bash", "title": "List all call/request sites and topics",
             "code": """

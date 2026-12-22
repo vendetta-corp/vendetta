@@ -26,6 +26,8 @@ export const CAPS = {
   "chooser-jump": { file: "media/chooser-jump.mp4", w: 1920, h: 1308, seconds: 10.03 },
   "agent-question": { file: "media/agent-question.mp4", w: 1824, h: 1992, seconds: 11.9, marks: { asked: 2.74, answered: 7.41 } },
   restore: { file: "media/restore.mp4", w: 1920, h: 1308, seconds: 8.2 },
+  "people-add": { file: "media/people-add.png", w: 0, h: 0 },
+  "people-add-family": { file: "media/people-add-family.png", w: 0, h: 0 },
   // Native iPhone (sequences of states).
   "question-arrives": { file: "media/question-arrives.mp4", w: 1206, h: 2622, seconds: 11.9, marks: { asked: 2.3, tapped: 6.7, answered: 6.85 }, dissolves: [[69, 74], [201, 206], [249, 254]] },
   approval: { file: "media/approval.mp4", w: 1206, h: 2622, seconds: 9.3, marks: { allowed: 3.5, reported: 5.3 }, dissolves: [[105, 110], [159, 164]] },
@@ -35,12 +37,9 @@ export const CAPS = {
   "marks-photo": { file: "media/marks-photo.mp4", w: 1840, h: 1240, seconds: 14.23 },
   "schedule-history": { file: "media/schedule-history.mp4", w: 1838, h: 1280, seconds: 14.6 },
   // film-friends: Dessi's trail-maps project, shared with Tom and Rui.
-  "share-project-web": { file: "media/share-project-web.mp4", w: 1170, h: 2532, seconds: 12.27, marks: { sheet: 3.0, chosen: 6.2, shared: 8.4 } },
-  "share-project": { file: "media/share-project.mp4", w: 1206, h: 2622, seconds: 10, marks: { menu: 2.1, sheet: 3.5, picker: 5.3, chosen: 6.5 }, dissolves: [[60, 65], [102, 107], [157, 160], [192, 197]] },
-  "sandbox-project-web": { file: "media/sandbox-project-web-dark.png", w: 1170, h: 2532 },
-  "settings-people": { file: "media/still-settings-people-focus-dark.png", w: 1838, h: 1280 },
+  "friends-chat-web": { file: "media/friends-chat-web.png", w: 1170, h: 2532 },
+  "shared-with-you-focus": { file: "media/shared-with-you-focus-dark.png", w: 2000, h: 1400 },
   "beat-friends": { file: "media/beat-friends-dark.png", w: 1206, h: 2622 },
-  "end-share": { file: "media/end-share-dark.png", w: 1206, h: 2622 },
   // film-founders: Ilya's company, project northwind.
   "company-overview": { file: "media/company-overview.png", w: 1838, h: 1280 },
   "team-tree": { file: "media/team-tree.mp4", w: 2038, h: 1360, seconds: 11.3, marks: { tree: 3.33, question: 7.77 } },
@@ -56,9 +55,7 @@ export const CAPS = {
   "marks-audio": { file: "media/marks-audio.mp4", w: 1840, h: 1240, seconds: 14.93, marks: { waveform: 2.23, segment: 7.73, note: 8.87, sent: 10.83 } },
   // film-families: Peter and Ani, project groceries.
   "page-pinned-web": { file: "media/page-pinned-web.mp4", w: 1170, h: 2532, seconds: 9.7, marks: { oliveOil: 3.27, lemons: 4.73, eggs: 6.17 } },
-  "simple-advanced-web": { file: "media/simple-advanced-web.mp4", w: 1170, h: 2532, seconds: 13.2, marks: { settings: 3.63, switched: 6.4, list: 9.27 } },
   "family-chat-web": { file: "media/family-chat-web.png", w: 1170, h: 2532 },
-  "add-person": { file: "media/add-person-dark.png", w: 1206, h: 2622 },
   "family-list": { file: "media/family-list-dark.png", w: 1206, h: 2622 },
 } satisfies Record<string, Capture>;
 export type CapName = keyof typeof CAPS;

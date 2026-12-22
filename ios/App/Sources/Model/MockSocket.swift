@@ -290,7 +290,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             "t-checklist": ["added": 0, "removed": 0, "pr": ["number": 38, "state": "merged"]],
         ] : [:]
     /// The projects new agents start in, most recently used first.
-    static let sessions: [(name: String, cwd: String)] = [
+    nonisolated(unsafe) static var sessions: [(name: String, cwd: String)] = [
         ("vendetta", "/home/me/projects/vendetta"), ("shop", "/home/me/projects/shop"),
         ("peak-coach", "/home/me/projects/peak-coach"), ("dot", "/home/me/dot"),
         ("vendetta-wt", "/home/me/projects/vendetta-wt"), ("xdealer", "/home/me/work/xdealer"),
@@ -329,7 +329,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// What new agents can run with, as `agents options` lists it: each
     /// harness's logins, and placement rules: gpu-box keeps Codex off and
     /// omp off this worker's Claude login; the fleet's mac keeps Claude off.
-    static let launchOptions: JSON = [
+    nonisolated(unsafe) static var launchOptions: JSON = [
         "default_provider": "claude",
         "ephemeral_after_ms": 1_800_000,
         "providers": [
@@ -411,7 +411,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
 
     /// The mock's pages by blob: their name, title, and content.
     static func page(_ blob: String) -> JSON {
-        switch blob {
+        if let page = MockDemo.world?["pages"][blob], !page.isNull { return page }
+        return switch blob {
         case "page-training": ["page": "2026-10-31-training-log", "title": "Training log", "blob": .string(blob)]
         case "page-rest": ["page": "2026-10-31-rest-timer", "title": "Rest timer", "blob": .string(blob)]
         default:
@@ -563,15 +564,16 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         {
             Self.answered[request] = frame
         }
+        let text = MockDemo.renamed(frame.serialized())
         let waiting: CheckedContinuation<String, Error>? = lock.withLock {
             if let waiter {
                 self.waiter = nil
                 return waiter
             }
-            outbox.append(frame.serialized())
+            outbox.append(text)
             return nil
         }
-        waiting?.resume(returning: frame.serialized())
+        waiting?.resume(returning: text)
     }
 
     func receive() async throws -> String {

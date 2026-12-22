@@ -47,8 +47,8 @@ export default function company(m: Mock) {
   };
   m.custom.runningLine = (topic: string) => lines[topic];
 
-  said("master", 12 * 60, "owner", "What is engineering blocked on?");
-  said("master", 12 * 60 - 1, "agent", "Nothing right now. **Calendar sync** has one failing test for recurring events over a clock change, and the Engineering lead expects it today.");
+  said("master", 5 * 60, "owner", "What is engineering blocked on?");
+  said("master", 5 * 60 - 1, "agent", "Nothing right now. **Calendar sync** has one failing test for recurring events over a clock change, and the Engineering lead expects it today.");
 
   said("chief", 600, "owner", "Collect last week's work from each lead and report.", { origin: { kind: "schedule", name: "monday" } });
   said("chief", 596, "agent", "**Week 46**\n\n**Engineering.** Invoice exports shipped on Thursday. Calendar sync is one test from done.\n\n**Growth.** 412 trials, 38 paid (9.2%). The pricing page test is ready and needs your choice of plan.\n\n**Support.** 61 tickets, median first reply 14 minutes. One double charge needs your approval to refund.\n\n| Lead | Done | Open | Needs you |\n| --- | --- | --- | --- |\n| Engineering | 7 | 2 | 0 |\n| Growth | 4 | 3 | 1 |\n| Support | 61 | 5 | 1 |");
@@ -77,7 +77,7 @@ export default function company(m: Mock) {
   t.realTiming();
   w.setSchedules([
     { schedule: t.job("file-7c2d41aa90b3-monday", "northwind", "Collect last week's work from each lead and report.", { cron: "0 8 * * 1", source: { kind: "file", folder: FOLDER, id: "monday", agent: "chief" } }), recovery_needed: false, last_outcome: { status: "submitted", at_ms: now - 10 * hour, occurrence: "minute:4" } },
-    { schedule: t.job("support-inbox", "northwind", "A new ticket arrived in the support inbox. Triage it.", { new: undefined, reuse: true }), recovery_needed: false, last_outcome: { status: "submitted", at_ms: now - 21 * minute, occurrence: "webhook:support-inbox:tkt-2291" } },
+    { schedule: t.job("support-inbox", "northwind", "A new ticket arrived in the support inbox. Triage it.", { new: undefined, reuse: true }), conversation: { provider: "claude", session_id: "sess-inbox-triage", conversation_key: "k-s1", since_ms: now - 5 * 24 * hour }, recovery_needed: false, last_outcome: { status: "submitted", at_ms: now - 21 * minute, occurrence: "webhook:support-inbox:tkt-2291" } },
   ]);
   const runs: J[] = [
     { n: 2291, ago: 21 }, { n: 2290, ago: 95 }, { n: 2289, ago: 230 }, { n: 2288, ago: 19 * 60 }, { n: 2287, ago: 26 * 60 },

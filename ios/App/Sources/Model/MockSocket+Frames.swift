@@ -7,7 +7,7 @@ import UIKit
 
 extension MockSocket {
     func handle(_ frame: JSON) {
-        if handlePin(frame) { return }
+        if handlePin(frame) || MockDemo.handle(frame, self) { return }
         if MockSharing.shared.handle(frame, self) { return }
         if handleDiffUi(frame) { return }
         if handleForgesUi(frame) { return }
@@ -46,6 +46,7 @@ extension MockSocket {
                 ringLater()
                 alertLater()
                 MockSharing.shared.scheduleLaunchEvents(self)
+                MockDemo.run("connect", on: self)
             } else {
                 push(["type": "error", "code": "unauthorized", "message": "This device is not paired"])
             }

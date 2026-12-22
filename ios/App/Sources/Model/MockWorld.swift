@@ -86,7 +86,7 @@ extension MockSocket {
         """
 
     /// The media chat's videos, by blob, as files under MUX_MEDIA.
-    static let videoFiles = [
+    nonisolated(unsafe) static var videoFiles = [
         "m-vid-intro": "h264.mp4", "m-vid-portrait": "portrait.mov",
         "m-aud-soft": "tiny.wav", "m-aud-two": "tiny.mp3", "m-aud-long": "tiny.m4a",
         "m-sub-narration": "intro.narration.vtt", "m-sub-onscreen": "intro.onscreen.vtt",
@@ -105,7 +105,7 @@ extension MockSocket {
         }
         return ["b-spoken-1": data]
     }()
-    static let mediaRefs: [String: JSON] = [
+    nonisolated(unsafe) static var mediaRefs: [String: JSON] = [
         // The intro comes with its narration and on-screen text tracks.
         "m-vid-intro": [
             "id": "m-vid-intro", "mime": "video/mp4", "size": 2_455_647, "width": 1280, "height": 720, "duration_ms": 6000, "file_name": "intro.mp4",
@@ -164,6 +164,7 @@ extension MockSocket {
     }
 
     static func topic(_ id: String, _ title: String, _ state: String, group: String, master: Bool = false) -> JSON {
+        if let demo = MockDemo.topic(id) { return demo }
         var topic: [String: JSON] = [
             "id": .string(id), "title": .string(names[id] ?? title), "state": .string(stopped.contains(id) ? "exited" : state),
             "group": .string(group),
@@ -547,6 +548,7 @@ extension MockSocket {
         }
         messages += Self.progressMessages(message)
         messages += MockPerf.snapshotMessages()
+        if MockDemo.world != nil { (topics, messages) = (MockDemo.topics(), MockDemo.messages()) }
         var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device"]
         snapshot["progress"] = Self.progressSnapshot()
         snapshot["harnesses"] = Self.harnesses
@@ -582,7 +584,7 @@ extension MockSocket {
             snapshot["features"] = .object(features)
         }
         let sharing = MockSharing.shared
-        snapshot["groups"] = .array(groups.map { group in
+        snapshot["groups"] = .array((MockDemo.world?["groups"].array ?? groups).map { group in
             guard case .object(var object) = group else { return group }
             let id = group["id"].string ?? ""
             if let sandbox = sharing.groupSandbox(id) { object["sandbox"] = sandbox }

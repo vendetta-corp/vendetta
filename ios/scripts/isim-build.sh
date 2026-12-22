@@ -21,6 +21,8 @@ sed -i '/\.dynamicIsland(verticalPlacement:/d' "$out/isim-shim/Widgets/VendettaW
 # Its Foundation lacks this name.
 find "$out/isim-shim/App" -name '*.swift' -exec \
   sed -i 's/NSLocale\.currentLocaleDidChangeNotification/Notification.Name("kCFLocaleCurrentLocaleDidChangeNotification")/' {} + || exit 1
+# The website's captures change what isim draws wrong (website/media/capture/ios/scratch_patch.py).
+[ -z "${ISIM_PATCH:-}" ] || python3 "$ISIM_PATCH" "$out/isim-shim" >&2 || exit 1
 rsync -r --links --perms --checksum --delete --exclude /build --exclude /.build "$out/isim-shim/" "$out/isim-app/" || exit 1
 ISIM_COVERAGE=1 python3 "$ios/scripts/isim-tests.py" --build-only "$out/isim-app" >&2 || exit 1
 echo "$out/isim-app"

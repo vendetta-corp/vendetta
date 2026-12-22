@@ -4,7 +4,6 @@ summary: Your Claude login for sandboxes, never copied
 category: People, sandboxes and hosts
 platforms: linux, macos
 requires: Your Claude login
-media: logins-focus
 docs: running/plugins#claude-proxy
 turn-on: `[plugins.claude-proxy]`
 ---

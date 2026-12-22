@@ -28,14 +28,8 @@ ASSETS = {
     "cue-sheet": "The narration cue sheet on iPhone: the video frame, its filmstrip, and the three narration lines with their times, each with a menu to suggest a change",
     "new-agent": "The new agent composer on iPhone: a first message field, the project, an ephemeral switch, and chips for Agent, Claude, model, and effort",
     "new-manager": "The new chat composer on iPhone set to Manager: What should it get done?, the project, and chips for provider, model, and effort",
-    "add-person": "The Add person sheet on iPhone with a name typed, and what the person gets: their own Vendetta on this host, with Claude, Git, and Voice",
-    "share-project": "Sharing trail-maps on iPhone: the Share sheet offers Rui; Tom has the project already",
-    "simple-mode": "The chat list in Simple mode on iPhone: chats by project with their state, and no counts or history",
-    "advanced-mode": "The same account in Advanced on iPhone: counts per state, and Chats and History",
     "alert-timer": "A chat with an agent on iPhone: a chime alert saying the snapshot is restored, and a running 25-minute countdown to look at the upgrade check, with a cancel button",
     "marks-photo-ios": "The marks editor on a photo on iPhone: a box drawn on the trail sign with the note Is this the fork before the hut?, listed as mark 1",
-    "end-share": "The trail-maps project's sharing on iPhone: shared with Tom and Rui, each with Stop sharing, and what agents in the project get",
-    "beat-family": "The shared Grocery list chat on Peter's iPhone: a pinned Groceries page, Ani's message from her own phone, a scheduled question to both, and the agent's replies",
     "beat-friends": "The shared trail-maps chat on Dessi's iPhone: messages marked From Tom and From Rui, Rui's photo of a trail sign, and the agent answering each by name",
     "beat-company": "A founder's chat list on iPhone: the Chief of staff managing an Engineering lead and a Growth lead, with their members folded under each and one approval waiting",
     "company-report": "The Monday report on iPhone: a schedule's prompt to the Chief of staff and its reply with a paragraph each for engineering, growth, and support",
@@ -46,11 +40,8 @@ CLIPS = {
     "question-arrives": "On iPhone, an agent adding rate limiting is working; it asks where the limiter should keep its counters, Redis is chosen, and it works on. Shown as a sequence of states.",
     "question-buttons": "On iPhone, an agent cleaning up old tables asks whether to drop sessions_old; Drop it is chosen and the agent continues. Shown as a sequence of states.",
     "approval": "On iPhone, an approval card shows the migration command an agent wants to run on staging; after Allow once the card reads Allowed and the agent reports the result. Shown as a sequence of states.",
-    "working-line": "On iPhone, the working line above the composer opens to the command running now and the agent's plan. Shown as a sequence of states.",
     "listen": "On iPhone, a reply is held, Listen is chosen from its menu, and the player bar reads it aloud. Shown as a sequence of states.",
     "marks-video": "On iPhone, a video opens in the marks editor: a box is drawn around the misspelt logo with a note, then an In and Out segment is marked with a second note. Shown as a sequence of states.",
-    "share-project": "On iPhone, the trail-maps project's menu opens the Share sheet; Rui is chosen as the person to share with, above Tom who has it already. Shown as a sequence of states.",
-    "simple-advanced": "On iPhone, the chat list in Simple mode, then Settings where Advanced is switched on, then the same list with counts, history, and the full dock. Shown as a sequence of states.",
     "voice-note": "On iPhone, the microphone is held and a voice note is recorded; it appears in the chat with its waveform and length, then its transcript, and the agent replies. Shown as a sequence of states.",
     "cue-sheet": "On iPhone, the marks editor lists a video's three narration lines with their times; one line's menu opens with Change, Remove, Add after, Add at play head, and Note. Shown as a sequence of states.",
     "new-agent": "On iPhone, the new agent composer with a first message typed and chips for type, provider, model, and effort; the provider menu opens with Claude, Codex, OMP, and OpenCode. Shown as a sequence of states.",
@@ -64,7 +55,7 @@ def size(path):
 
 
 # Slugs published from another capture's files.
-SOURCES = {"beat-family": "family-chat", "beat-friends": "friends-chat", "beat-company": "company-list"}
+SOURCES = {"beat-friends": "friends-chat", "beat-company": "company-list"}
 
 
 # The iPhone 17 Pro's screen corner radius as a share of its width: 62 of 402 points.

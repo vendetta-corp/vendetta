@@ -8,8 +8,7 @@ This guide is for a day with agents in several projects at once. At the desk, th
 same questions reach your phone.
 
 The examples follow Mara, a backend developer with agents in `atlas-api`, `atlas-web`,
-`infra`, and `hub`. You need a [paired phone or browser](/start/connect/), with
-**Advanced** turned on in its Settings.
+`infra`, and `hub`. You need a [paired phone or browser](/start/connect/).
 
 ::still{slug=still-overview}
 
