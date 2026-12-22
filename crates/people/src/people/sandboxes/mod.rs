@@ -8,6 +8,7 @@ pub mod attach;
 pub mod attached;
 pub mod cli;
 pub mod container;
+mod copies;
 pub mod engine;
 pub mod host_calls;
 pub mod inside;

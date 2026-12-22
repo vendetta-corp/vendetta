@@ -10,9 +10,8 @@
 
 use super::{Sandbox, provisioner::Runtime};
 use anyhow::{Context, Result, bail, ensure};
-use sha2::Digest;
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs::File,
     io::Read,
     os::unix::process::CommandExt,
@@ -23,14 +22,10 @@ use std::{
 
 /// How long moving a bundle may take.
 const BUNDLE_TIME: Duration = Duration::from_secs(600);
-/// How long copying the folders in may take: the supervisor waits on it.
-const SYNC_TIME: Duration = Duration::from_secs(30);
-/// The most one copied folder holds.
-const MAX_SYNC: u64 = 16 << 20;
 
 /// Runs `command` with these ends, killing its process group past
 /// `deadline`; an error carries the last line it said.
-fn run(
+pub(super) fn run(
     mut command: Command,
     stdin: Stdio,
     stdout: Stdio,
@@ -305,154 +300,10 @@ fn owner_git(repo: &Path) -> Command {
     command
 }
 
-/// What a local sandbox mounts read-only, and where: each copied to a host's.
-///
-/// A folder's third part is a top-level entry left out of its copy: the
-/// Claude folder holds the tools folder, which is copied once, to its own mount.
-fn copied(sandbox: &Sandbox) -> Vec<(PathBuf, &'static str, Option<&'static str>)> {
-    let mut folders = vec![
-        (sandbox.instructions_dir(), super::INSTRUCTIONS_MOUNT, None),
-        (
-            sandbox.directory.join("providers"),
-            crate::people::connections::MOUNT,
-            None,
-        ),
-    ];
-    if let Some(dir) = &sandbox.git_dir {
-        folders.push((dir.clone(), crate::git_proxy::MOUNT, None));
-    }
-    if let Some(dir) = &sandbox.claude_dir {
-        folders.push((
-            dir.clone(),
-            crate::claude_proxy::MOUNT,
-            Some(crate::claude_proxy::TOOLS_TOP),
-        ));
-        folders.push((
-            dir.join(crate::claude_proxy::TOOLS_TOP),
-            crate::claude_proxy::TOOLS_MOUNT,
-            None,
-        ));
-    }
-    folders
-}
-
-/// Each regular file under `folder`, relative, sorted. A link is followed
-/// (a skill is a link into `store/`), so the copy holds the files it points
-/// at while they stay inside `folder`; sockets, links out of it and anything
-/// else stay behind.
-fn files(folder: &Path, skip: Option<&str>) -> Vec<PathBuf> {
-    /// Links deeper than this are not followed, so a loop ends.
-    const DEPTH: usize = 12;
-    fn walk(
-        root: &Path,
-        inside: &Path,
-        at: &Path,
-        skip: Option<&str>,
-        depth: usize,
-        found: &mut Vec<PathBuf>,
-    ) {
-        let Ok(entries) = std::fs::read_dir(at) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if depth == 0 && skip.is_some_and(|name| entry.file_name() == name) {
-                continue;
-            }
-            let Ok(kind) = std::fs::metadata(&path).map(|meta| meta.file_type()) else {
-                continue;
-            };
-            if !std::fs::canonicalize(&path).is_ok_and(|real| real.starts_with(inside)) {
-                continue;
-            }
-            if kind.is_dir() {
-                if depth < DEPTH {
-                    walk(root, inside, &path, skip, depth + 1, found);
-                }
-            } else if kind.is_file()
-                && let Ok(relative) = path.strip_prefix(root)
-            {
-                found.push(relative.to_path_buf());
-            }
-        }
-    }
-    let mut found = Vec::new();
-    let Ok(inside) = std::fs::canonicalize(folder) else {
-        return found;
-    };
-    walk(folder, &inside, folder, skip, 0, &mut found);
-    found.sort();
-    found
-}
-
-/// What the copied folders hold now, as one digest: copied again when it changes.
-pub fn fingerprint(sandbox: &Sandbox) -> String {
-    let mut digest = sha2::Sha256::new();
-    for (folder, mount, skip) in copied(sandbox) {
-        digest.update(mount.as_bytes());
-        for file in files(&folder, skip) {
-            digest.update(file.as_os_str().as_encoded_bytes());
-            digest.update(std::fs::read(folder.join(&file)).unwrap_or_default());
-        }
-    }
-    format!("{:x}", digest.finalize())
-}
-
-/// Copies the folders in, as root's, readable and unwritable by agents,
-/// replacing what was there.
+/// Copies in what a local sandbox mounts read-only, every folder of it, as a
+/// container just made has none (`copies.rs`).
 pub fn sync(runtime: &Runtime, sandbox: &Sandbox) -> Result<()> {
-    let stage = sandbox.directory.join(".copied");
-    let _ = std::fs::remove_dir_all(&stage);
-    let result = (|| {
-        let mut mounts = Vec::new();
-        for (folder, mount, skip) in copied(sandbox) {
-            let into = stage.join(mount.trim_start_matches('/'));
-            std::fs::create_dir_all(&into)?;
-            let mut total = 0;
-            for file in files(&folder, skip) {
-                let target = into.join(&file);
-                if let Some(parent) = target.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                total += std::fs::copy(folder.join(&file), &target)?;
-                ensure!(
-                    total <= MAX_SYNC,
-                    "{} holds too much to copy",
-                    folder.display()
-                );
-            }
-            mounts.push(mount);
-        }
-        // Only the copied folders: the folders above them, `/` itself, stay as they are.
-        let mut tar = vendetta_instance::command("tar");
-        tar.arg("-c").arg("-C").arg(&stage).arg("--");
-        tar.args(mounts.iter().map(|mount| mount.trim_start_matches('/')));
-        let mut tar = tar
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .context("Packing the sandbox's files")?;
-        let stream = tar.stdout.take().context("No tar stream")?;
-        let script = "for d in \"$@\"; do rm -rf \"$d\"; done && tar -x --no-same-owner \
-            --no-same-permissions -C / && for d in \"$@\"; do chown -R root:root \"$d\" \
-            && chmod -R u=rwX,go=rX \"$d\"; done";
-        let mut arguments = vec!["/bin/sh", "-c", script, "sh"];
-        arguments.extend(mounts.iter().copied());
-        let command = runtime.pipe_command(&sandbox.container, true, &arguments)?;
-        let copied = run(
-            command,
-            stream.into(),
-            Stdio::null(),
-            SYNC_TIME,
-            "Copying the sandbox's files",
-        );
-        let _ = tar.kill();
-        let _ = tar.wait();
-        copied
-    })();
-    let _ = std::fs::remove_dir_all(&stage);
-    result
+    super::copies::sync(runtime, sandbox, &BTreeMap::new()).map(drop)
 }
 
 /// The clone's branches as `ls-remote` prints them, read in a throwaway run
@@ -541,41 +392,5 @@ mod tests {
         assert!(same_image("abc", "abc\n"));
         assert!(!same_image("", ""));
         assert!(!same_image("sha256:abc", "sha256:abd"));
-    }
-
-    #[test]
-    fn the_claude_folder_leaves_the_tools_folder_to_its_own_mount() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("vendetta-tools/store/h")).unwrap();
-        std::fs::write(root.path().join("vendetta-tools/store/h/SKILL.md"), "z").unwrap();
-        std::fs::write(root.path().join("settings.json"), "{}").unwrap();
-        assert_eq!(
-            files(root.path(), Some("vendetta-tools")),
-            [PathBuf::from("settings.json")]
-        );
-        assert_eq!(files(root.path(), None).len(), 2);
-    }
-
-    #[test]
-    fn copied_folders_follow_links_inside_and_leave_sockets_and_links_out_behind() {
-        let root = tempfile::tempdir().unwrap();
-        let folder = root.path();
-        std::fs::create_dir_all(folder.join("shared/skills/a")).unwrap();
-        std::fs::write(folder.join("gitconfig"), "x").unwrap();
-        std::fs::write(folder.join("shared/skills/a/SKILL.md"), "y").unwrap();
-        std::os::unix::fs::symlink("/etc/passwd", folder.join("link")).unwrap();
-        std::fs::create_dir_all(folder.join("store/h")).unwrap();
-        std::fs::write(folder.join("store/h/SKILL.md"), "z").unwrap();
-        std::os::unix::fs::symlink("../../store/h", folder.join("shared/skills/b")).unwrap();
-        let _socket = std::os::unix::net::UnixListener::bind(folder.join("git.sock")).unwrap();
-        assert_eq!(
-            files(folder, None),
-            [
-                PathBuf::from("gitconfig"),
-                PathBuf::from("shared/skills/a/SKILL.md"),
-                PathBuf::from("shared/skills/b/SKILL.md"),
-                PathBuf::from("store/h/SKILL.md"),
-            ]
-        );
     }
 }

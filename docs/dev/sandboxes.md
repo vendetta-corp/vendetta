@@ -21,7 +21,7 @@ Notes for `people::sandboxes`, `crates/provision`, `plugins/provision-*`, `crate
 
 - Nothing of this host is mounted. Before each container is made, its volumes are chowned back to the image's user in a throwaway root run.
 - The image is copied by `save`/`load`; `layers.rs` empties layers the host already holds in the passing tar stream. A host refusing that stream gets the whole image.
-- Read-only folders are copied in when their fingerprint changes; branches move as bundles. Sockets never cross: the link carries them.
+- Read-only folders are copied in where the reporter's hello names another digest than ours, or none; a copy never replaces the folder, as it may be a mount. Branches move as bundles. Sockets never cross: the link carries them.
 - An SSH runtime is slow while making a sandbox: on a status timeout a sandbox whose link answers stays running, others keep their last state while one is recreated; only then is one `unavailable`.
 
 ## Attached sandboxes
@@ -44,7 +44,6 @@ A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sa
 
 - One link per sandbox: `vendetta sandbox-report` inside, through the runtime's Engine API socket (no CLI process per sandbox) or else `exec_command`; JSON lines on `crates/link`'s envelope, the host dialing.
 - Each proxied connection is a pipe joined on the host to the socket of that name only, never a path the sandbox names.
-- Each pipe direction holds its window unacked at most.
 - Any change to the lines or to channel/pipe numbering bumps `LINK_PROTOCOL`.
 - A relink's backoff resets only once its events are subscribed: a reporter that says hello and dies still backs off.
 - Nothing spins on a refused pipe: the reporter takes 256 connections/s per socket at most; `vendetta mcp-bridge` drops a silently refused connection's token and backs off 1 s, doubling to 30 s, when asking the worker for a caller token.

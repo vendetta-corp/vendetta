@@ -2,21 +2,79 @@
 //! for the reporter's pipe, the far end answering as a sandbox's worker would.
 
 use super::*;
-use std::{io::Write, os::unix::net::UnixStream};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    io::Write,
+    os::unix::net::UnixStream,
+};
 use vendetta_protocol::rpc::activity::{ActivityEntry, ActivityKind};
 
-type Answer = std::result::Result<Value, String>;
+pub(super) type Answer = std::result::Result<Value, String>;
 
-/// The far end of a link: says hello, answers each request from `answers`
-/// (else `{}`; an unknown method `hold` never), each op ok, and keeps what
-/// it was asked.
-struct Sandboxed {
+/// What the far end does with its next request of a method.
+#[derive(Clone, Debug)]
+pub(super) enum Next {
+    /// The link ends and the request is lost with it.
+    CutUnread,
+    /// The request runs, and the link ends before its answer.
+    CutRun,
+    Answer(Answer),
+}
+
+/// The far end of a link: says hello, answers each request from `next`, else
+/// from `answers` (else `{}`; an unknown method `hold` never), each op ok, and
+/// keeps what it was asked. A request ID runs once, as its worker's ledger has
+/// it: asked again it gives the same answer.
+pub(super) struct Sandboxed {
     up: Mutex<UnixStream>,
     asked: Mutex<Vec<(String, Value)>>,
     answers: Mutex<HashMap<String, Answer>>,
+    next: Mutex<HashMap<String, VecDeque<Next>>>,
+    /// Each request ID that ran, and its answer.
+    pub(super) ran: Mutex<Vec<(String, Answer)>>,
+    pub(super) copied: Mutex<BTreeMap<String, String>>,
 }
 
 impl Sandboxed {
+    /// Ends its link, as its reporter's death does.
+    pub(super) fn cut(&self) {
+        let up = self.up.lock().unwrap();
+        let _ = up.shutdown(std::net::Shutdown::Both);
+    }
+
+    /// What it does with the next requests of `method`, in order.
+    pub(super) fn next(&self, method: &str, next: &[Next]) {
+        let mut all = self.next.lock().unwrap();
+        all.entry(method.into()).or_default().extend(next.to_vec());
+    }
+
+    /// Its answer to one request; none when the link ends instead.
+    fn run(&self, method: &str, params: &Value) -> Option<Answer> {
+        let next = {
+            let mut next = self.next.lock().unwrap();
+            next.get_mut(method).and_then(VecDeque::pop_front)
+        };
+        if matches!(next, Some(Next::CutUnread)) {
+            return None;
+        }
+        let id = params["request_id"].as_str();
+        let mut ran = self.ran.lock().unwrap();
+        let known = id.and_then(|id| ran.iter().find(|(ran, _)| ran == id));
+        let answer = match (&next, known) {
+            (Some(Next::Answer(answer)), _) => return Some(answer.clone()),
+            (_, Some((_, answer))) => answer.clone(),
+            (_, None) => {
+                let answer = self.answers.lock().unwrap().get(method).cloned();
+                let answer = answer.unwrap_or_else(|| Ok(json!({})));
+                if let Some(id) = id {
+                    ran.push((id.to_owned(), answer.clone()));
+                }
+                answer
+            }
+        };
+        (!matches!(next, Some(Next::CutRun))).then_some(answer)
+    }
+
     fn line(&self, line: &Up) {
         let mut bytes = line.to_vec().unwrap();
         bytes.push(b'\n');
@@ -28,15 +86,15 @@ impl Sandboxed {
         self.line(&Up::Frame { c, frame });
     }
 
-    fn event(&self, event: Event) {
+    pub(super) fn event(&self, event: Event) {
         self.frame(EVENTS, &Frame::Event { seq: 1, event });
     }
 
-    fn answer(&self, method: &str, answer: Answer) {
+    pub(super) fn answer(&self, method: &str, answer: Answer) {
         self.answers.lock().unwrap().insert(method.into(), answer);
     }
 
-    fn asked(&self, method: &str) -> Vec<Value> {
+    pub(super) fn asked(&self, method: &str) -> Vec<Value> {
         let asked = self.asked.lock().unwrap();
         asked
             .iter()
@@ -55,12 +113,15 @@ impl Sandboxed {
                     else {
                         continue;
                     };
-                    self.asked.lock().unwrap().push((method.clone(), params));
+                    let asked = (method.clone(), params.clone());
+                    self.asked.lock().unwrap().push(asked);
                     if method == "hold" {
                         continue;
                     }
-                    let answer = self.answers.lock().unwrap().get(&method).cloned();
-                    let (result, error) = match answer.unwrap_or_else(|| Ok(json!({}))) {
+                    let Some(answer) = self.run(&method, &params) else {
+                        return self.cut();
+                    };
+                    let (result, error) = match answer {
                         Ok(result) => (Some(result), None),
                         Err(error) => (None, Some(error)),
                     };
@@ -79,9 +140,10 @@ impl Sandboxed {
     }
 }
 
-struct Linked {
-    sandbox: Arc<Sandboxed>,
-    link: Arc<Link>,
+pub(super) struct Linked {
+    pub(super) sandbox: Arc<Sandboxed>,
+    pub(super) link: Arc<Link>,
+    links: Arc<Links>,
     published: Arc<Mutex<Vec<Event>>>,
     reading: thread::JoinHandle<()>,
     _dir: tempfile::TempDir,
@@ -89,7 +151,7 @@ struct Linked {
 
 /// Sandbox `m` linked through a scripted far end, whose answers are set
 /// before its hello.
-fn linked(answers: &[(&str, Answer)]) -> Linked {
+pub(super) fn linked(answers: &[(&str, Answer)]) -> Linked {
     linked_as(answers, false)
 }
 
@@ -109,7 +171,6 @@ fn linked_as(answers: &[(&str, Answer)], attached: bool) -> Linked {
         config: None,
     });
     let link = Arc::new(Link::new(sandbox));
-    let (near, far) = UnixStream::pair().unwrap();
     let mut answers: HashMap<String, Answer> = answers
         .iter()
         .map(|(method, answer)| ((*method).to_owned(), answer.clone()))
@@ -119,10 +180,28 @@ fn linked_as(answers: &[(&str, Answer)], attached: bool) -> Linked {
         .entry("list_projects".into())
         .or_insert_with(|| Err("not here".into()));
     let scripted = Arc::new(Sandboxed {
-        up: Mutex::new(far.try_clone().unwrap()),
+        up: Mutex::new(UnixStream::pair().unwrap().0),
         asked: Mutex::default(),
         answers: Mutex::new(answers),
+        next: Mutex::default(),
+        ran: Mutex::default(),
+        copied: Mutex::default(),
     });
+    let reading = join(&link, &links, &scripted);
+    Linked {
+        sandbox: scripted,
+        link,
+        links,
+        published,
+        reading,
+        _dir: dir,
+    }
+}
+
+/// A new link to `scripted`: its hello said, and read by the host.
+fn join(link: &Arc<Link>, links: &Arc<Links>, scripted: &Arc<Sandboxed>) -> thread::JoinHandle<()> {
+    let (near, far) = UnixStream::pair().unwrap();
+    *scripted.up.lock().unwrap() = far.try_clone().unwrap();
     {
         let scripted = scripted.clone();
         vendetta_instance::spawn(move || scripted.serve(far));
@@ -132,6 +211,7 @@ fn linked_as(answers: &[(&str, Answer)], attached: bool) -> Linked {
         version: "1".into(),
         sandbox: "m".into(),
         providers: vec!["claude".into()],
+        copied: scripted.copied.lock().unwrap().clone(),
     })));
     let (conn, reading) = open(
         Carrier::Stream(near.try_clone().unwrap()),
@@ -139,20 +219,60 @@ fn linked_as(answers: &[(&str, Answer)], attached: bool) -> Linked {
         Box::new(near),
     );
     *link.conn.lock().unwrap() = Some(conn.clone());
-    let reading = {
-        let link = link.clone();
-        vendetta_instance::spawn(move || read(link, links, conn, reading))
-    };
-    Linked {
-        sandbox: scripted,
-        link,
-        published,
-        reading,
-        _dir: dir,
+    let (link, links) = (link.clone(), links.clone());
+    vendetta_instance::spawn(move || read(link, links, conn, reading))
+}
+
+impl Linked {
+    /// Links again each time its link ended, as the supervisor does, until
+    /// what it returns is dropped.
+    pub(super) fn relinking(&self) -> Relinking {
+        let go = Arc::new(AtomicBool::new(true));
+        let (link, links, sandbox) = (self.link.clone(), self.links.clone(), self.sandbox.clone());
+        let going = go.clone();
+        vendetta_instance::spawn(move || {
+            while going.load(Ordering::Acquire) {
+                let ended = link
+                    .conn
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_none_or(|conn| conn.closed.load(Ordering::Acquire));
+                if ended {
+                    join(&link, &links, &sandbox);
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
+        Relinking(go)
+    }
+
+    /// The host's state of it, as its supervisor reads it.
+    pub(super) fn state(&self, state: SandboxState) {
+        self.link.set(
+            &self.links,
+            Known {
+                state: Some(state),
+                error: None,
+                image: String::new(),
+            },
+        );
+    }
+
+    pub(super) fn serve_host_call(&self, call: u64) {
+        super::host_calls::serve_host_call(&self.link, &self.links, call);
     }
 }
 
-fn wait(what: &str, mut done: impl FnMut() -> bool) {
+pub(super) struct Relinking(Arc<AtomicBool>);
+
+impl Drop for Relinking {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+pub(super) fn wait(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !done() {
         assert!(Instant::now() < deadline, "{what}");
@@ -160,7 +280,7 @@ fn wait(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-fn running(linked: &Linked) {
+pub(super) fn running(linked: &Linked) {
     wait("the sandbox to run", || {
         linked.link.known().state == Some(SandboxState::Running)
     });
@@ -375,12 +495,7 @@ fn a_call_whose_link_ends_is_uncertain_never_resent_and_the_sandbox_unreachable(
     wait("the held call to reach the sandbox", || {
         !linked.sandbox.asked("hold").is_empty()
     });
-    let _ = linked
-        .sandbox
-        .up
-        .lock()
-        .unwrap()
-        .shutdown(std::net::Shutdown::Both);
+    linked.sandbox.cut();
     let error = held.join().unwrap().unwrap_err();
     assert!(vendetta_protocol_rt::uncertain(&error), "{error:#}");
     linked.reading.join().unwrap();

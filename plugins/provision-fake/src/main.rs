@@ -32,6 +32,10 @@ use vendetta_provision::{
 /// The variable naming the scratch folder; else `XDG_STATE_HOME`'s
 /// `vendetta-provision-fake`.
 const ROOT_ENV: &str = "VENDETTA_PROVISION_FAKE_ROOT";
+/// The folders, with `:` between, that are each a mount of its own in a
+/// container started with it, under a `/run` nothing inside may write to:
+/// what a pod has where a container has plain folders.
+const MOUNTS_ENV: &str = "VENDETTA_PROVISION_FAKE_MOUNTS";
 const BWRAP: &str = "bwrap";
 
 struct FakeRunOnce<'a> {
@@ -208,6 +212,12 @@ impl Fake {
                 .arg(&volume.path);
         }
         binds(&mut command, &made.spec.binds);
+        if let Ok(mounts) = std::env::var(MOUNTS_ENV) {
+            for folder in mounts.split(':') {
+                command.args(["--perms", "0700", "--tmpfs", folder]);
+            }
+            command.args(["--remount-ro", "/run"]);
+        }
         command.arg("--chdir").arg(&made.spec.workdir);
         environment(&mut command, &made.env);
         let (reader, writer) = pipe()?;

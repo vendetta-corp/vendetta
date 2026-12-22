@@ -143,8 +143,8 @@ fn a_sandboxes_plugin_command_names_only_its_own_agent_and_clone() {
     assert!(host_caller(&sandbox, &odd).unwrap()["branch"].is_null());
 }
 
-/// A stand-in for a reporter of the image before crates/link: it says
-/// hello with `protocol`, connects pipe 1 of its old numbering, and
+/// A stand-in for a reporter of an older image: it says hello with
+/// `protocol`, as that one's had it, connects pipe 1 of its old numbering, and
 /// connects the next each time the host shuts one, as a bridge inside
 /// reconnects at once, until a thousand, so a spin fails rather than
 /// hangs. It writes how many lines it read to `count`.
@@ -154,7 +154,12 @@ import json, sys
 protocol, count = int(sys.argv[1]), sys.argv[2]
 def up(line):
     sys.stdout.write(json.dumps(line) + "\n"); sys.stdout.flush()
-up({"hello": {"protocol": protocol, "version": "0.1.0", "sandbox": "m", "providers": []}})
+hello = {"protocol": protocol, "version": "0.1.0", "sandbox": "m", "providers": []}
+if protocol < 4:
+    del hello["sandbox"]
+if protocol > 4:
+    hello["copied"] = {}
+up({"hello": hello})
 s, read = 1, 0
 up({"connect": {"s": s, "socket": "git/git.sock"}})
 for line in sys.stdin:
@@ -182,7 +187,9 @@ fn an_old_reporter_is_refused_at_once_and_never_spins() {
         config: None,
     };
     let links = Arc::new(links);
-    for protocol in [2, LINK_PROTOCOL] {
+    // Older ones, whose hellos lack what this one's says, and one that speaks
+    // this protocol but numbers its pipes as they did.
+    for protocol in [2, 4, LINK_PROTOCOL] {
         let dir = tempfile::tempdir().unwrap();
         let count = dir.path().join("count");
         let link = Arc::new(Link::new(sandbox("m")));
@@ -229,7 +236,7 @@ fn a_reporter_that_ends_after_its_hello_backs_off_ever_longer() {
         command.args([
             "-c",
             &format!(
-                r#"echo '{{"hello":{{"protocol":{LINK_PROTOCOL},"version":"1","sandbox":"m","providers":[]}}}}'"#
+                r#"echo '{{"hello":{{"protocol":{LINK_PROTOCOL},"version":"1","sandbox":"m","providers":[],"copied":{{}}}}}}'"#
             ),
         ]);
         let (conn, stdout) = spawn_command(command).unwrap();
@@ -418,7 +425,7 @@ fn a_copied_in_sandbox_is_told_only_once_its_files_are_there() {
     copied.claude_dir = Some(claude.path().to_path_buf());
     let link = Link::new(copied);
     assert!(!link.files_current(), "nothing copied yet");
-    *link.copied.lock().unwrap() = Some(super::super::ssh_hosts::fingerprint(&link.sandbox));
+    *link.copied.lock().unwrap() = Some(super::super::copies::fingerprint(&link.sandbox));
     assert!(link.files_current());
     std::fs::write(claude.path().join("settings.json"), "{\"new\": 1}").unwrap();
     assert!(!link.files_current(), "the files changed since the copy");

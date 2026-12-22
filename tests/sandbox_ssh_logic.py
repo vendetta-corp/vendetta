@@ -7,9 +7,11 @@ The remote is this host's own user behind an owned sshd on 127.0.0.1 (tests/sand
 share: the image is already there, so none is copied. The `ssh` provisioner drives
 `vendetta-provision-fake` there (`runtime = "fake"`). Checks the sandbox made there with nothing of
 this host mounted, the clone made inside from a bundle, instructions copied in and again when they
-change, the link over SSH, an agent through the Claude proxy, an ssh -t attach pane, git through
-the git proxy, a launch by record on that host, a project file trusted by its clone's root,
-branches in and out as bundles, the shell over ssh -t, stop and start, remove --purge, the SSH
+change, each folder copied into a mount of its own in a parent nothing inside may write to, and
+only where what the container holds differs (never at a relink, always in a new container), the
+link over SSH, an agent through the Claude proxy, an ssh -t attach pane, git through the git
+proxy, a launch by record on that host, a project file trusted by its clone's root, branches in
+and out as bundles, the shell over ssh -t, stop and start, remove --purge, the SSH
 masters ended, and ~/.ssh untouched. tests/sandboxes_ssh.py keeps the image copy and the update
 onto a new image on real Podman.
 
@@ -32,6 +34,8 @@ from fixtures.boxes import FAKE, Boxes  # noqa: E402
 from sandboxes_ssh import Remote, ssh_tree  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
+# What is copied in or served under /run: in a pod, each a mount.
+MOUNTS = [f'/run/vendetta-{name}' for name in ('claude', 'tools', 'git', 'providers', 'link')]
 
 
 def main():
@@ -104,7 +108,8 @@ listen = "{relay_socket}"
 
     cli = [str(BINARY), '--config', str(config), 'sandbox']
     try:
-        remote = Remote(short / 'remote', {'VENDETTA_PROVISION_FAKE_ROOT': str(boxes.root)})
+        remote = Remote(short / 'remote', {'VENDETTA_PROVISION_FAKE_ROOT': str(boxes.root),
+                                              'VENDETTA_PROVISION_FAKE_MOUNTS': ':'.join(MOUNTS)})
         model, proxy_table = proxy_fixture(scratch)
         forge, git_table = git_fixture(scratch)
         write_config('First instructions.')
@@ -308,6 +313,32 @@ listen = "{relay_socket}"
             wait(lambda: 'Notes for remotes' in run([*inside, 'cat', skill], env=boxed, check=False).stdout,
                  'the picked skill to reach the remote\'s sandbox', timeout=60)
             print('PASS a skill picked for a remote project reaches the remote as files, its link followed')
+            assert run([*inside, 'sh', '-c', 'touch /run/x'], env=boxed, check=False).returncode != 0, '/run is writable'
+
+            # A relink copies nothing: its reporter says what is there. A change copies its folder alone.
+            def reporters():
+                return run([*inside, 'pgrep', '-f', 'vendetta sandbox-report'], env=boxed, check=False).stdout.split()
+
+            def file_id():
+                return run([*inside, 'stat', '-c', '%i %Z', skill], env=boxed, check=False).stdout.strip()
+            first, old = file_id(), reporters()
+            run([*inside, 'kill', *old], env=boxed)
+            wait(lambda: reporters() and not set(reporters()) & set(old) and listed().get('state') == 'running',
+                 lambda: f'a new link: {listed()}', timeout=60)
+            write_config('Third instructions.')
+            wait(lambda: 'Third instructions.' in run([*inside, 'cat', '/etc/claude-code/CLAUDE.md'],
+                                                    env=boxed, check=False).stdout,
+                 'instructions changed after the relink to reach the remote', timeout=30)
+            assert first and file_id() == first, (first, file_id())
+            # A container started anew under the worker has lost them, and gets them again.
+            for method in ('stop', 'start'):
+                answer = json.loads(run([str(FAKE), 'call', json.dumps({
+                    'method': method, 'params': {'name': container}, 'program': None, 'deadline_ms': 30000})],
+                    env={**env, **remote.env}).stdout)
+                assert 'ok' in answer, answer
+            wait(lambda: file_id() not in ('', first), 'the skill in the container started anew', timeout=60)
+            wait(lambda: listed().get('state') == 'running', lambda: f'its link: {listed()}', timeout=60)
+            print('PASS the copied folders are mounts written from inside, copied again only where they differ')
 
             # Its vendetta.toml, read from the repository here, is trusted by its clone's root,
             # a path on the remote that is no folder here.

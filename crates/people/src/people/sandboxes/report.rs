@@ -18,7 +18,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     io::{BufReader, Write},
     os::unix::net::UnixStream,
     sync::{Arc, Mutex},
@@ -28,8 +28,13 @@ use vendetta_link::{Channels, Line, Pipes, Side, read_line};
 
 /// The link's own protocol version; the host refuses a reporter that speaks
 /// another. 3: pipes numbered in each end's own range (`vendetta_link::Side`).
-/// 4: the hello names its `sandbox`.
-pub const LINK_PROTOCOL: u32 = 4;
+/// 4: the hello names its `sandbox`. 5: the hello says what was `copied` in,
+/// `host_take` carries a `request_id`, and a host pings (`SILENCE`).
+pub const LINK_PROTOCOL: u32 = 5;
+
+/// A reporter that heard nothing from its host for this long ends: the host
+/// pings every two seconds, so its link was cut without a word.
+const SILENCE: Duration = Duration::from_secs(90);
 
 /// A line host to reporter.
 pub type Down = Line<ToSandbox>;
@@ -73,6 +78,9 @@ pub struct Hello {
     pub version: String,
     pub sandbox: String,
     pub providers: Vec<String>,
+    /// The folders a host copied in, each with the digest of what it holds
+    /// (`copies::sync`): none in a container just made.
+    pub copied: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -246,6 +254,7 @@ fn serve(input: impl std::io::Read, output: Box<dyn Write + Send>, connect: Conn
             version: env!("CARGO_PKG_VERSION").into(),
             sandbox,
             providers: providers(),
+            copied: super::copies::marks(),
         })),
     );
     let up: Arc<dyn Fn(&Up) + Send + Sync> = {
@@ -544,8 +553,8 @@ mod tests {
             json_of(&Up::Closed { c: 1, error: None }),
             json!({"closed":{"c":1}})
         );
-        let hello =
-            json!({"hello":{"protocol":LINK_PROTOCOL,"version":"1","sandbox":"m","providers":[]}});
+        let hello = json!({"hello":{"protocol":LINK_PROTOCOL,"version":"1","sandbox":"m",
+            "providers":[],"copied":{"/etc/claude-code":"d1"}}});
         assert!(matches!(
             Up::parse(&serde_json::to_vec(&hello).unwrap()).unwrap(),
             Up::Other(FromSandbox::Hello(Hello {

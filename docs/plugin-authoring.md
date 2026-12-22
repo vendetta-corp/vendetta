@@ -672,10 +672,11 @@ Rust provisioners implement `Provisioner` in [crates/provision](../crates/provis
 and make `main` call `vendetta_provision::run`. [crates/provision/src/oci.rs](../crates/provision/src/oci.rs)
 is Docker and Podman both, here or over SSH ([ssh.rs](../crates/provision/src/ssh.rs));
 [plugins/provision-docker](../plugins/provision-docker/src/main.rs), `provision-podman` (its rootless
-mode) and `provision-ssh` (an SSH host's runtime) wrap it. A sandbox on an SSH host gets no `binds`: the core copies
-in what a local one mounts (`exec_command` as root, a tar on stdin) and moves the image
-with `save_command` into the host's `load_command`, each layer the host's `images` already
-list sent as an empty file of its name, which both runtimes' `load` take from their own.
+mode) and `provision-ssh` (an SSH host's runtime) wrap it. A sandbox on an SSH host gets no
+`binds`: the core copies in what a local one mounts (`exec_command` as root, a tar on stdin;
+run as another user it changes no owner) and moves the image with `save_command` into the
+host's `load_command`, each layer the host's `images` already list sent as an empty file of
+its name, which both runtimes' `load` take from their own.
 
 ## Writing a host provisioner
 

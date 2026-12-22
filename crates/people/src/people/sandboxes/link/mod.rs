@@ -43,7 +43,7 @@ use super::{Sandbox, provisioner::Runtime, report::Op};
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -121,9 +121,11 @@ pub struct Link {
     /// when a push of it last failed, while that has not taken: one lock, so a
     /// failure is stamped only if no change came meanwhile.
     team_updates_sync: Mutex<(u64, Option<Instant>)>,
-    /// A host's sandbox: the fingerprint of the folders last copied in on
-    /// this link, copied again when they change or it relinks.
-    copied: Mutex<Option<String>>,
+    /// What was copied into a host's sandbox (`copies::fingerprint`), as its
+    /// reporter said and copies since: copied again where that differs.
+    copied: Mutex<Option<BTreeMap<String, String>>>,
+    /// Held while copying: a launch's copy and the supervisor's are one.
+    copying: Mutex<()>,
     /// What its reports are read as (`places`), worked out once.
     own: std::sync::OnceLock<super::places::Own>,
     /// What its runtime says it runs (`describe`), and when it was last asked.
@@ -219,6 +221,7 @@ impl Link {
             activity_seq: Mutex::new(None),
             notes_seen: Mutex::new(None),
             copied: Mutex::new(None),
+            copying: Mutex::default(),
             platform: Mutex::new((None, None)),
             own: std::sync::OnceLock::new(),
         }
@@ -752,7 +755,6 @@ impl Link {
         if let Some(conn) = self.conn.lock().unwrap().take() {
             conn.close();
         }
-        *self.copied.lock().unwrap() = None;
     }
 
     /// Whether the files the sandbox reloads from are the ones on this host:
@@ -761,22 +763,26 @@ impl Link {
         if self.sandbox.mounts() || self.sandbox.attached {
             return true;
         }
-        self.copied.lock().unwrap().as_deref()
-            == Some(super::ssh_hosts::fingerprint(&self.sandbox).as_str())
+        *self.copied.lock().unwrap() == Some(super::copies::fingerprint(&self.sandbox))
     }
 
-    /// A host's sandbox's copied folders, again when they changed.
+    /// A host's sandbox's copied folders, each where it does not hold what
+    /// it should.
     fn copy_in(&self, runtime: &Runtime) {
         // An attached sandbox's host copies in its own.
         if self.sandbox.mounts() || self.sandbox.attached {
             return;
         }
-        let now = super::ssh_hosts::fingerprint(&self.sandbox);
-        if self.copied.lock().unwrap().as_deref() == Some(now.as_str()) {
+        let _copying = self.copying.lock().unwrap();
+        // Not known before a reporter's hello.
+        let Some(has) = self.copied.lock().unwrap().clone() else {
+            return;
+        };
+        if has == super::copies::fingerprint(&self.sandbox) {
             return;
         }
-        match super::ssh_hosts::sync(runtime, &self.sandbox) {
-            Ok(()) => *self.copied.lock().unwrap() = Some(now),
+        match super::copies::sync(runtime, &self.sandbox, &has) {
+            Ok(now) => *self.copied.lock().unwrap() = Some(now),
             Err(error) => eprintln!(
                 "Sandbox {}: copying its files in: {error:#}",
                 self.sandbox.name

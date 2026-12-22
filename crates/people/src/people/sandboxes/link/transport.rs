@@ -98,19 +98,19 @@ pub(super) fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: 
     let result = (|| -> Result<()> {
         let first = read_line(&mut reader)?.context("The reporter ended before saying hello")?;
         conn.writer.heard();
+        // Before the rest, which another protocol's hello may lack or add to.
+        if let Some(protocol) = spoken(&first).filter(|spoken| *spoken != u64::from(LINK_PROTOCOL))
+        {
+            mismatched.store(true, Ordering::Release);
+            bail!("{}", mismatch(&name, &format!("link protocol {protocol}")));
+        }
         let Up::Other(FromSandbox::Hello(hello)) =
             Up::parse(&first).context("Invalid reporter hello")?
         else {
             bail!("The reporter did not say hello first");
         };
-        if hello.protocol != LINK_PROTOCOL {
-            mismatched.store(true, Ordering::Release);
-            bail!(
-                "{}",
-                mismatch(&name, &format!("link protocol {}", hello.protocol))
-            );
-        }
         ensure!(hello.sandbox == name, "The reporter names another sandbox");
+        *link.copied.lock().unwrap() = Some(hello.copied.clone());
         *conn.hello.lock().unwrap() = Some(hello);
         // Its proxy sockets, before anything it is asked can need them, then
         // as they come and go. An attached sandbox has its host's: none here.
@@ -280,6 +280,11 @@ pub(super) fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: 
             image: link.known().image,
         },
     );
+}
+
+/// The link protocol a reporter's hello names, whatever else it holds.
+fn spoken(hello: &[u8]) -> Option<u64> {
+    serde_json::from_slice::<Value>(hello).ok()?["hello"]["protocol"].as_u64()
 }
 
 /// Why a reporter of another wire is refused, and what moves it onto this one.
