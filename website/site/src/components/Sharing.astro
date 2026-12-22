@@ -98,6 +98,10 @@ const pieces: [name: string, text: string, icon: typeof Bot][] = [
   dd {
     color: var(--ink-2);
   }
+  /* Its comments wrap rather than run under Copy. */
+  .stage :global(pre) {
+    white-space: pre-wrap;
+  }
   .share-note {
     margin-top: 16px;
     font-size: var(--s-small);

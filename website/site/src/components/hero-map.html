@@ -663,7 +663,7 @@ svg.wires g{transition:opacity .6s}
 </template>
 <script>
 (() => {
-const DARK = {"q-web": "/hero/q-web.webp", "q-tui2": "/hero/q-tui2.webp", "q-ios": "/hero/q-ios.webp", "web-full": "/hero/web-full.webp", "tty-full": "/hero/tty-full.webp", "claude-full": "/hero/claude-full.webp", "ios-full": "/hero/ios-full.webp", "z-web": "/hero/z-web.webp", "z-tty": "/hero/z-tty.webp", "secret-card": "/hero/secret-card.webp", "diff-full": "/hero/diff-full.webp", "diff-card": "/hero/diff-card.webp"}, LIGHT = {};
+const DARK = {"q-web": "/hero/q-web.webp", "q-tui2": "/hero/q-tui2.webp", "q-ios": "/hero/q-ios.webp", "web-full": "/hero/web-full.webp", "tty-full": "/hero/tty-full.webp", "claude-full": "/hero/claude-full.webp", "ios-full": "/hero/ios-full.webp", "z-web": "/hero/z-web.webp", "z-tty": "/hero/z-tty.webp", "secret-card": "/hero/secret-card.webp", "diff-full": "/hero/diff-full.webp", "diff-card": "/hero/diff-card.webp"}, LIGHT = {"q-web": "/hero/q-web-light.webp", "q-ios": "/hero/q-ios-light.webp", "web-full": "/hero/web-full-light.webp", "ios-full": "/hero/ios-full-light.webp", "z-web": "/hero/z-web-light.webp", "secret-card": "/hero/secret-card-light.webp", "diff-full": "/hero/diff-full-light.webp", "diff-card": "/hero/diff-card-light.webp"};
 const isLight = () => (document.documentElement.dataset.mode || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")) === "light";
 const pic = k => (isLight() && LIGHT[k]) || DARK[k];
 const host = document.getElementById("hero");
