@@ -4,10 +4,11 @@
 //! run, each only where the sandbox does not hold it as it is here.
 
 use super::{Sandbox, provisioner::Runtime, ssh_hosts::run};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use sha2::Digest;
 use std::{
     collections::BTreeMap,
+    fs::File,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -186,29 +187,24 @@ pub(super) fn sync(
         for (folder, mount, skip) in &changed {
             put(&stage, folder, mount, *skip, &now[*mount])?;
         }
-        let mut tar = pack(&stage, &mounts)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .context("Packing the sandbox's files")?;
-        let stream = tar.stdout.take().context("No tar stream")?;
-        let mut arguments = vec!["/bin/sh", "-c", PLACE, "sh"];
+        let packed = stage.join("tar");
+        run(
+            pack(&stage, &mounts),
+            Stdio::null(),
+            File::create(&packed)?.into(),
+            TIME,
+            "Packing the sandbox's files",
+        )?;
+        let length = std::fs::metadata(&packed)?.len().to_string();
+        let mut arguments = vec!["/bin/sh", "-c", PLACE, "sh", &length];
         arguments.extend(&mounts);
-        let copied = runtime
-            .pipe_command(&sandbox.container, true, &arguments)
-            .and_then(|command| {
-                run(
-                    command,
-                    stream.into(),
-                    Stdio::null(),
-                    TIME,
-                    "Copying the sandbox's files",
-                )
-            });
-        let _ = tar.kill();
-        let _ = tar.wait();
-        copied
+        run(
+            runtime.pipe_command(&sandbox.container, true, &arguments)?,
+            File::open(&packed)?.into(),
+            Stdio::null(),
+            TIME,
+            "Copying the sandbox's files",
+        )
     })();
     let _ = std::fs::remove_dir_all(&stage);
     result.map(|()| now)
@@ -236,27 +232,33 @@ fn put(stage: &Path, folder: &Path, mount: &str, skip: Option<&str>, mark: &str)
     Ok(())
 }
 
-/// The new files of `mounts` under `stage`, then their marks: these come last,
-/// so a stream that was cut lacks one.
+/// The new files of `mounts` under `stage`, and their marks: never the folders
+/// themselves, which unpacking would change.
 fn pack(stage: &Path, mounts: &[&str]) -> Command {
     let mut tar = vendetta_instance::command("tar");
     tar.arg("-c").arg("-C").arg(stage).arg("--");
-    for part in [NEXT, NEXT_MARK] {
-        tar.args(
-            mounts
-                .iter()
-                .map(|mount| format!("{}/{part}", mount.trim_start_matches('/'))),
-        );
+    for mount in mounts {
+        let mount = mount.trim_start_matches('/');
+        tar.args([NEXT, NEXT_MARK].map(|part| format!("{mount}/{part}")));
     }
     tar
 }
 
-/// Puts what [`pack`] packed in place in each folder named, while agents read
-/// it: what is no longer there goes, and each new file is renamed over the old
-/// one. The folder itself stays, as it may be a mount, and nothing beside it is
-/// written. Files are given to root only by root.
+/// Puts what [`pack`] packed, `$1` bytes, in place in each folder named after
+/// it, while agents read them: what is no longer there goes, and each new file
+/// is renamed over the old one. The folder itself stays, as it may be a mount,
+/// and nothing beside it is written. Files are given to root only by root.
+///
+/// A connection that was cut reads as the end, so fewer bytes than said change
+/// nothing; one that hangs may never end, so all is read before any lock.
 const PLACE: &str = r#"set -e
 umask 022
+length=$1
+shift
+packed=$(mktemp)
+trap 'rm -f "$packed"' EXIT
+head -c "$length" > "$packed"
+[ "$(wc -c < "$packed")" -eq "$length" ] || { echo "the copy was cut" >&2; exit 1; }
 lock=3
 for d in "$@"; do
   [ -d "$d" ] || mkdir -p "$d"
@@ -265,10 +267,7 @@ for d in "$@"; do
   lock=$((lock + 1))
   rm -rf "$d/.next" "$d/.next.mark"
 done
-tar -x --no-same-owner --no-same-permissions -C /
-for d in "$@"; do
-  [ -f "$d/.next.mark" ] || { echo "the copy was cut" >&2; exit 1; }
-done
+tar -x --no-same-owner --no-same-permissions -C / -f "$packed"
 for d in "$@"; do
   cd "$d"
   chmod -R u=rwX,go=rX .next .next.mark
@@ -379,23 +378,32 @@ mod tests {
             packed.stdout
         }
 
-        /// Puts what arrived of it in place.
-        fn place(&self, stream: &[u8]) -> std::process::Output {
+        /// Puts it in place, told of `length` bytes and sent `stream`; its
+        /// connection is the caller's to end.
+        fn placing(
+            &self,
+            length: usize,
+            stream: &[u8],
+        ) -> (std::process::Child, std::process::ChildStdin) {
             use std::io::Write;
             let mut place = Command::new("/bin/sh")
-                .args(["-c", PLACE, "sh", self.inside.to_str().unwrap()])
+                .args(["-c", PLACE, "sh", &length.to_string()])
+                .arg(&self.inside)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
                 .unwrap();
-            // One that stopped reading a cut stream ends the pipe early.
-            let _ = place.stdin.take().unwrap().write_all(stream);
-            place.wait_with_output().unwrap()
+            let mut connection = place.stdin.take().unwrap();
+            connection.write_all(stream).unwrap();
+            (place, connection)
         }
 
         fn placed(&self) {
-            let done = self.place(&self.packed());
+            let packed = self.packed();
+            let (place, connection) = self.placing(packed.len(), &packed);
+            drop(connection);
+            let done = place.wait_with_output().unwrap();
             assert!(done.status.success(), "{done:?}");
         }
 
@@ -516,15 +524,12 @@ mod tests {
         let before = copied.held();
         copied.write("CLAUDE.md", "two");
         copied.write("new", &"n".repeat(4000));
-        let stream = copied.packed();
-        let marked = stream
-            .windows(NEXT_MARK.len())
-            .position(|part| part == NEXT_MARK.as_bytes())
-            .unwrap();
-        // Before and in the first header, in a file, and between the files
-        // and their mark.
-        for cut in [0, 100, 1024, 3000, marked - marked % 512] {
-            let done = copied.place(&stream[..cut]);
+        let packed = copied.packed();
+        // Before and in the first header, in a file, and after the last one.
+        for cut in [0, 100, 1024, 3000, packed.len() - 1] {
+            let (place, connection) = copied.placing(packed.len(), &packed[..cut]);
+            drop(connection);
+            let done = place.wait_with_output().unwrap();
             assert!(!done.status.success(), "cut at {cut}");
             assert_eq!(copied.held().1, before.1, "cut at {cut}");
             let kept = std::fs::read_to_string(copied.inside.join("CLAUDE.md")).unwrap();
@@ -535,6 +540,27 @@ mod tests {
         assert_eq!(held.len(), 2);
         assert_eq!(mark, Some(digest(&copied.host, None)));
         assert_eq!(copied.names(), [MARK, "CLAUDE.md", "new"]);
+    }
+
+    /// One whose connection hangs, neither whole nor ended, holds up no other,
+    /// and changes nothing once it ends.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_copy_that_hangs_holds_up_no_other() {
+        let copied = Copied::new();
+        copied.write("CLAUDE.md", "one");
+        // More than a pipe holds: once it is sent, the other end reads.
+        copied.write("long", &"l".repeat(1 << 20));
+        let packed = copied.packed();
+        let (hung, connection) = copied.placing(packed.len(), &packed[..packed.len() - 1]);
+        copied.write("CLAUDE.md", "two");
+        copied.placed();
+        drop(connection);
+        let hung = hung.wait_with_output().unwrap();
+        assert!(!hung.status.success(), "{hung:?}");
+        let (held, mark) = copied.held();
+        assert_eq!(held[Path::new("CLAUDE.md")], "two");
+        assert_eq!(mark, Some(digest(&copied.host, None)));
     }
 
     #[test]
