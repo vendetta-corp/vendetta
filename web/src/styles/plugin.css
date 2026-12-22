@@ -155,7 +155,8 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--code);
-  font: 400 var(--text-xs) / 1.6 var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
   white-space: pre-wrap;
 }
 .ui-badge {
@@ -257,6 +258,18 @@ button.ui-section__toggle:hover {
 }
 .ui-list > .ui-section__title {
   margin-bottom: 6px;
+}
+/* A list beside the lanes is a line of its own, on their edge. */
+.dash > .ui-list {
+  flex: none;
+  padding-inline: 18px;
+}
+.dash.is-phone > .ui-list {
+  padding-inline: 16px;
+}
+.dash > .ui-list .ui-row__title {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
 }
 .ui-list__empty {
   margin: 0;
@@ -508,7 +521,8 @@ button.ui-row--card:hover .page-preview__frame {
 .page-preview {
   position: relative;
   width: 100%;
-  overflow: hidden;
+  /* Not hidden, which the page's own code could still scroll. */
+  overflow: clip;
   background: var(--rise);
   contain: strict;
 }

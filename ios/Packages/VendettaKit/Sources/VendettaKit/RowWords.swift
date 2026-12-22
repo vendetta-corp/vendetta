@@ -33,6 +33,8 @@ public struct PlacePart: Decodable, Hashable, Sendable {
         /// Why the sandbox is down: "stopped".
         public var sandboxDown: String?
         public var project: String?
+        /// Who shares the project with the owner.
+        public var sharedBy: String?
         public var branch: String?
         /// Its manager's name.
         public var manager: String?
@@ -50,7 +52,8 @@ public struct PlacePart: Decodable, Hashable, Sendable {
         var facts = Facts()
         facts.sandbox = sandbox?.name
         facts.sandboxDown = sandbox?.stateLabel
-        facts.project = ProjectGroup.title(project, sharedBy: shared?.by)
+        facts.project = project
+        facts.sharedBy = shared?.by
         if let worded = worded[facts] { return worded }
         let parts = line(facts)
         worded[facts] = parts

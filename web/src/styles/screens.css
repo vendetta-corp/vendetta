@@ -204,9 +204,10 @@
   align-self: center;
 }
 
-/* What comes up, a line each: when, in a column as wide as the widest, what, and where it belongs. */
+/* What comes up, a line each: when, in a column as wide as the widest, then what, and where it belongs, which
+   takes from its own line's title alone. */
 .when-lines {
-  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  grid-template-columns: max-content minmax(0, 1fr);
 }
 .when-line {
   grid-column: 1 / -1;
@@ -226,8 +227,8 @@
   line-height: var(--row-line);
 }
 /* A row without a time starts where the times do. */
-.when-line__what {
-  grid-column: 1 / 3;
+.when-line__whole {
+  grid-column: 1 / -1;
 }
 .when-line__at.tone-alarm-text {
   color: var(--tone-alarm-ink);

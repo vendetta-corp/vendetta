@@ -2599,7 +2599,7 @@
     {
       "text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word the needle is here tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail ",
       "query": "needle",
-      "snippet": "… word word word word word the needle is here tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail "
+      "snippet": "…word word word word word the needle is here tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail t"
     },
     {
       "text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word the needle is here tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail ",
@@ -2609,12 +2609,22 @@
     {
       "text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word the café is here",
       "query": "cafe",
-      "snippet": "… word word word word word the café is here"
+      "snippet": "…word word word word word the café is here"
     },
     {
       "text": "See [the release notes](https://example.com/notes) for **details**",
       "query": "notes",
       "snippet": "See the release notes for details"
+    },
+    {
+      "text": "See [the notes](https://example.com/lease) and `cargo build`",
+      "query": "lease",
+      "snippet": "See [the notes](https://example.com/lease) and `cargo build`"
+    },
+    {
+      "text": "crates/kit/src/very_long_folder_name_without_a_space/chat_queries.rs",
+      "query": "chat_queries",
+      "snippet": "…g_folder_name_without_a_space/chat_queries.rs"
     },
     {
       "text": "no match here",

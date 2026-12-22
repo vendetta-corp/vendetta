@@ -68,6 +68,8 @@ final class MockPlanner: @unchecked Sendable {
                       "source": ["kind": "file", "folder": "/home/me/projects/shop", "id": "restock"]],
          "recovery_needed": false],
     ]
+    /// How many times the app read a schedule's runs.
+    nonisolated(unsafe) static var runReads = 0
     private var history: [JSON] = [
         ["id": "flake-watch", "occurrence": "webhook:ci-failed:run-7", "status": "submitted",
          "started_ms": .number((Date().timeIntervalSince1970 - 7200) * 1000), "finished_ms": .number((Date().timeIntervalSince1970 - 7190) * 1000),
@@ -180,6 +182,7 @@ final class MockPlanner: @unchecked Sendable {
                     value = ["next_run": .string(HubTime.stamp(Date().addingTimeInterval(3600))), "description": Self.words(args["cron"].string ?? "").map(JSON.string) ?? .null]
                 }
             case "history":
+                Self.runReads += 1
                 value = ["history": .array(history.filter { $0["id"] == args["id"] })]
             case "create":
                 if index != nil {

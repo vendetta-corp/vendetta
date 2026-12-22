@@ -3,14 +3,14 @@
 import { ChevronDown, ChevronUp, File, Info } from "lucide-react";
 import { type CSSProperties, useState } from "react";
 import type { ApprovalCard as Card, DiffLine } from "../kit/approval";
-import { cx } from "./common";
+import { CodeLine, cx } from "./common";
 
 /** Its file, command, changed lines and other arguments, each a part of its own, then why the provider asks. `under`: the title over them, which a path doesn't repeat. */
 export function ApprovalCall({ call, under }: { call: Card; under?: string }) {
   return (
     <>
       {call.path && call.path !== under && (
-        <div className="approval-card__path" data-testid="approval-path">
+        <div className="approval-card__path mono" data-testid="approval-path">
           <File size={12} aria-hidden />
           <span>{call.path}</span>
         </div>
@@ -55,15 +55,10 @@ function Fold({ open, hidden, onToggle }: { open: boolean; hidden: number; onTog
 export function CodeLines({ text, of = lineCount(text), named, className, testid }: { text: string; of?: number; named?: boolean; className?: string; testid: string }) {
   const numbered = !named && of > 1;
   return (
-    <pre className={cx("code-lines", numbered && "is-numbered", className)} style={numbered ? ({ "--digits": String(of).length } as CSSProperties) : undefined} dir={className && "auto"} data-testid={testid}>
-      {named || numbered
-        ? text.split("\n").map((line, i, all) => (
-            <span key={i} className="code-lines__line">
-              {line}
-              {i < all.length - 1 && "\n"}
-            </span>
-          ))
-        : text}
+    <pre className={cx("code-lines", named && "is-named", numbered && "is-numbered", className)} style={numbered ? ({ "--digits": String(of).length } as CSSProperties) : undefined} dir={className && "auto"} data-testid={testid}>
+      {text.split("\n").map((line, i, all) => (
+        <CodeLine key={i} text={line} end={i < all.length - 1} />
+      ))}
     </pre>
   );
 }
@@ -86,13 +81,7 @@ function Diff({ lines, folded }: { lines: DiffLine[]; folded: number }) {
     <div className="approval-card__code approval-card__diff" data-testid="approval-diff">
       <pre>
         {shown.map((line, i) => (
-          <span key={i} className={cx("approval-card__diff-line", line.sign === "+" ? "is-added" : line.sign === "-" ? "is-removed" : "is-kept")}>
-            <span className="approval-card__sign" aria-label={line.sign === "+" ? "added" : line.sign === "-" ? "removed" : undefined}>
-              {line.sign}
-            </span>
-            {line.text || " "}
-            {"\n"}
-          </span>
+          <CodeLine key={i} className={cx("approval-card__diff-line", line.sign === "+" ? "is-added" : line.sign === "-" ? "is-removed" : "is-kept")} op={line.sign} text={line.text} end />
         ))}
       </pre>
       {lines.length > folded && <Fold open={open} hidden={lines.length - folded} onToggle={() => setOpen((o) => !o)} />}

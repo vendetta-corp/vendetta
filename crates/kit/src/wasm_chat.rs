@@ -694,6 +694,12 @@ impl WebChatEngine {
         self.chat.row_preview(topic.as_deref(), state)
     }
 
+    /// When a chat was last active (`Chat::activity`); none for one not held.
+    pub fn activity(&self, topic: &str) -> Option<f64> {
+        let topic = self.chat.state.topics.get(topic)?;
+        Some(self.chat.activity(topic) as f64)
+    }
+
     /// What a chat waits on the owner for while its agent is in `state`, as JSON
     /// (`chat::Asking`); none in a state that asks nothing.
     pub fn asking(&self, topic: Option<String>, state: &str) -> Option<String> {

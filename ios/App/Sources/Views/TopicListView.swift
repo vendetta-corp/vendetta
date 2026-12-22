@@ -83,16 +83,13 @@ struct TopicListView: View {
 
     var body: some View {
         framed
-        // Covered by a chat, as on a phone, it waits for when chats were last active.
+        .minuteTimes()
+        // Covered by a chat, as on a phone, it stays as it is.
         .onAppear {
             model.homeCovered = false
-            model.minute.tick = { [weak model] in model?.refreshRights() }
-            model.refreshRights()
-            model.minute.run(true)
         }
         .onDisappear {
             model.homeCovered = true
-            model.minute.run(false)
         }
         .task {
             try? await Task.sleep(for: .milliseconds(400))
@@ -170,19 +167,19 @@ struct TopicListView: View {
                 Button("Resume") { Task { await model.resume(entry) } }
             }
         }
-        .task(id: [model.isOnline, model.listing.personalHub]) {
+        .task(id: [model.isOnline, model.homeListing.personalHub]) {
             // Project headings show how many tasks and schedules a project has.
             // Each connection reloads them: changes made while away arrive
             // only this way; while connected, the server pushes task changes.
             guard model.isOnline else { return }
             model.refreshSchedules()
-            if model.listing.personalHub { model.refreshTasks() }
+            if model.homeListing.personalHub { model.refreshTasks() }
         }
     }
 
     /// The chosen chats still listed, in the order chosen.
     private var chosen: [Topic] {
-        selected.compactMap { model.listing.topics[$0] }.filter { !$0.master }
+        selected.compactMap { model.homeListing.topics[$0] }.filter { !$0.master }
     }
 
     /// The managers releasing dismisses: those in no team. One in a team
@@ -281,7 +278,7 @@ private struct ChatsTabView: View, Equatable {
     }
 
     private var chosen: [Topic] {
-        selected.compactMap { model.listing.topics[$0] }.filter { !$0.master }
+        selected.compactMap { model.homeListing.topics[$0] }.filter { !$0.master }
     }
 
     private var colorProjects: [String] {

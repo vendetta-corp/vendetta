@@ -112,6 +112,10 @@ pub struct Contribution {
     /// A count, shown at most 9999.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub badge: Option<u64>,
+    /// The conversation keys of the chats `badge` counts, at most 1000 and 128 KiB: messaging takes off
+    /// those the owner snoozed or settled, and the apps get the count alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_chats: Option<Vec<String>>,
     /// A nav contribution's short status.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<ContributionStatus>,

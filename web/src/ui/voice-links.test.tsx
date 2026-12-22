@@ -4,14 +4,7 @@ import { act } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { type Opened, go, openApp, openPhoto, screen, waitFor } from "../test/app";
 
-const page = globalThis as { VENDETTA_TEST?: Record<string, unknown> };
-/** How long what was asked for waits to start. */
-const waits = (ms: number) => (page.VENDETTA_TEST = { ...page.VENDETTA_TEST, VOICE_WAIT_MS: ms });
-
-afterEach(() => {
-  delete page.VENDETTA_TEST?.VOICE_WAIT_MS;
-  vi.restoreAllMocks();
-});
+afterEach(() => vi.restoreAllMocks());
 
 /** Runs `during` with the page hidden, as a tab opened behind others or a locked phone is; it is in sight again after. */
 async function behindOthers(during: () => Promise<void>) {
@@ -35,6 +28,9 @@ function outOfReach(store: Opened["store"]) {
     await waitFor(() => expect(store.isOnline).toBe(true));
   };
 }
+
+/** The time what was asked for has to start in is over. */
+const tooLate = (store: Opened["store"]) => (store.asked!.until = Date.now() - 1);
 
 const toast = () => document.querySelector(".toast");
 const line = () => screen.queryByRole("region", { name: "Command line" });
@@ -84,11 +80,11 @@ test("a voice link or command mode in a tab opened behind others listens once it
 test("a voice link or command mode says when Vendetta can't be reached, and listens no more once it can", async () => {
   const { store } = await openApp("#/tasks");
   for (const link of ["#/voice", "#/command"]) {
-    waits(150);
     const back = outOfReach(store);
     go(link);
     await waitFor(() => expect(store.asked).toBeDefined());
     if (link === "#/command") await waitFor(() => expect(line()).toHaveTextContent("Connecting"));
+    tooLate(store);
     await waitFor(() => expect(toast()).toHaveTextContent("Couldn't reach Vendetta to start listening"));
     await waitFor(() => expect(location.hash).toBe("#/tasks"));
     act(() => store.dismissToast());
@@ -103,8 +99,7 @@ test("a tab looked at only after the time is up listens to nothing", async () =>
     await behindOthers(async () => {
       go(link);
       await waitFor(() => expect(store.asked).toBeDefined());
-      // Suspended with its tab, its timer runs late.
-      store.asked!.until = Date.now() - 1;
+      tooLate(store);
     });
     await waitFor(() => expect(location.hash).toBe("#/tasks"));
     silent(store);
@@ -207,11 +202,13 @@ const covers: [string, () => Promise<() => void>][] = [
 test.each(covers)("a page beneath %s listens once it closes, or not at all when that takes too long", async (_, cover) => {
   const { store } = await openApp("#/tasks");
   for (const inTime of [true, false]) {
-    waits(inTime ? 30_000 : 250);
     const close = await cover();
     go("#/voice");
     await waitFor(() => expect(store.asked).toBeDefined());
-    if (!inTime) await waitFor(() => expect(store.asked).toBeUndefined());
+    if (!inTime) {
+      tooLate(store);
+      await waitFor(() => expect(store.asked).toBeUndefined());
+    }
     expect(store.voiceMode).toBeUndefined();
     expect(toast()).toBeNull();
     close();

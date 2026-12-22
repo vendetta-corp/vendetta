@@ -101,17 +101,16 @@ struct DashboardCardView: View {
         .onTapGesture { open(chat: chat) }
         .contextMenu { menu(chat: chat, canExpand: replyInfo.fromMessagesOrPeek || replyInfo.text.count > 80 || replyInfo.text.contains("\n"), deletion: deletion) }
         .modifier(CardChatActions(chat: chat, title: agent.title, stop: actions.stop, request: $request))
-        .alert("Reply to \(agent.title)", isPresented: $replying) {
+        .modifier(AsksWords(title: "Reply to \(agent.title)", form: "reply \(agent.cardKey)", start: "", text: $replyDraft, isPresented: $replying) {
             TextField("Message", text: $replyDraft)
             Button("Send") {
                 let text = replyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                replyDraft = ""
                 if !text.isEmpty, let topic = chat?.id {
                     model.send(text: text, topic: topic)
                 }
             }
-            Button("Cancel", role: .cancel) { replyDraft = "" }
-        }
+            Button("Cancel", role: .cancel) {}
+        } message: {})
         .confirmationDialog(
             deletion.map { AgentDeletion.question([$0]) } ?? "",
             isPresented: $confirmDelete,

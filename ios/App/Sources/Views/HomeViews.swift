@@ -240,7 +240,19 @@ struct NewAgentSheet: View {
     /// Opened from a project, the sheet offers it alone until asked for others.
     @State private var otherProjects: Bool
     private let here: Bool
+    /// The project and team it opened on.
+    private let opened: [String?]
     @State private var starting: String?
+
+    /// What the sheet held as a link closed it.
+    private struct Draft {
+        static let form = "new manager"
+        var request: String
+        var kind: Kind
+        var team: [String]
+        var form: NewAgentForm
+        var opened: [String?]
+    }
 
     /// The projects the list shows before "Show all".
     static let firstProjects = 5
@@ -254,6 +266,7 @@ struct NewAgentSheet: View {
         self.project = project
         self.started = started
         self.here = here && project != nil
+        opened = [project] + members
         _otherProjects = State(initialValue: !(here && project != nil))
         _kind = State(initialValue: manager ? .manager : .agent)
         _team = State(initialValue: members)
@@ -295,22 +308,16 @@ struct NewAgentSheet: View {
             }
             .onChange(of: model.newAgentKnown, initial: true) { _, known in form.know(known) }
             .onChange(of: kind, initial: true) { form.manager = kind == .manager }
-            .alert(typingTeam ? "Other team model" : "Other model", isPresented: $typingModel) {
-                TextField("Model", text: $typedModel.text)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                Button("Use") {
-                    guard let typed = typedModel.model else { return }
-                    if typingTeam { form.teamPick.model = typed } else { form.agentPick.model = typed }
-                }
-                .disabled(typedModel.model == nil)
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Any model \(model.harnessName(form.shown.runs)) takes: one word, as its --model flag names it.")
-            }
+            .modifier(TypesModel(
+                title: typingTeam ? "Other team model" : "Other model", harness: model.harnessName(form.shown.runs),
+                typed: $typedModel, isPresented: $typingModel
+            ) { typed in
+                if typingTeam { form.teamPick.model = typed } else { form.agentPick.model = typed }
+            })
             .task {
                 // A manager starts where the first of its team runs, unless a project was named.
-                if let from = project ?? team.first.flatMap({ model.listing.topics[$0] }).map(model.listing.projectName) {
+                if let kept = model.forms.take(Draft.form, as: Draft.self), restore(kept) {
+                } else if let from = project ?? team.first.flatMap({ model.listing.topics[$0] }).map(model.listing.projectName) {
                     form.open(from: from)
                 }
                 await model.refreshProjects()
@@ -318,7 +325,20 @@ struct NewAgentSheet: View {
             .sheet(isPresented: $pickingPlace) {
                 PlacePickerSheet(form: form) { form.pick(place: $0) }.presentationDetents([.medium, .large])
             }
+            .keepsDraft(Draft.form) {
+                request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? nil : Draft(request: request, kind: kind, team: team, form: form, opened: opened)
+            }
         }
+    }
+
+    /// The words come back whatever it opens on; the rest only where it opened as before.
+    private func restore(_ kept: Draft) -> Bool {
+        request = kept.request
+        guard kept.opened == opened else { return false }
+        (kind, team, form) = (kept.kind, kept.team, kept.form)
+        form.know(model.newAgentKnown)
+        return true
     }
 
     /// The sheet's sections: type, project, host, what it runs on, and a manager's request and team.
@@ -611,9 +631,11 @@ struct NewAgentSheet: View {
         guard starting == nil, form.shown.refused == nil else { return }
         starting = session.id
         let managing = kind == .manager
+        let (from, going) = (model.here(), model.forms.send(Draft.form))
         Task {
             let started = await model.startAgent(
-                form.create, manager: managing, members: managing ? team : [], task: managing ? request : "")
+                form.create, manager: managing, members: managing ? team : [], task: managing ? request : "", from: from)
+            model.forms.settle(going, taken: started)
             guard starting == session.id else { return }
             starting = nil
             if started {
@@ -700,6 +722,32 @@ struct LaunchChoice<Items: View>: View {
         .accessibilityLabel(title)
         .accessibilityValue(value)
         .accessibilityIdentifier(id)
+    }
+}
+
+/// Asks for a model the provider does not suggest, starting from what `typed` holds.
+struct TypesModel: ViewModifier {
+    let title: String
+    let harness: String
+    /// The agent it is for, when it is one's own model.
+    var topic = ""
+    @Binding var typed: TypedModel
+    @Binding var isPresented: Bool
+    let use: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content.modifier(AsksWords(
+            title: title, form: "\(title) \(harness) \(topic)", start: typed.text, text: $typed.text, isPresented: $isPresented
+        ) {
+            TextField("Model", text: $typed.text)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            Button("Use") { if let typed = typed.model { use(typed) } }
+                .disabled(typed.model == nil)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Any model \(harness) takes: one word, as its --model flag names it.")
+        })
     }
 }
 
@@ -804,20 +852,11 @@ struct TeamChoicesSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .alert("Other team model", isPresented: $typingModel) {
-                TextField("Model", text: $typedModel.text)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                Button("Use") {
-                    if let typed = typedModel.model {
-                        change(typingFor, LaunchPick(model: typed, effort: editor.shown(typingFor).effort))
-                    }
-                }
-                .disabled(typedModel.model == nil)
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Any model \(model.harnessName(typingFor)) takes: one word, as its --model flag names it.")
-            }
+            .modifier(TypesModel(
+                title: "Other team model", harness: model.harnessName(typingFor), topic: topic, typed: $typedModel, isPresented: $typingModel
+            ) { typed in
+                change(typingFor, LaunchPick(model: typed, effort: editor.shown(typingFor).effort))
+            })
             .task { await load() }
         }
     }

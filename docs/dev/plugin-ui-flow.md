@@ -10,8 +10,8 @@ here stay on the device, per page, and never reach the plugin. The kit holds fil
 - `only`: passes only while each named facet has one of its values picked; those facets
   are judged by `only` alone.
 - `search`: passes when the query is empty or found (folding search) in one of its texts.
-
-Per-person state needs nothing: each person's worker runs its own plugins.
+- `put_away {snoozed: [keys], settled: [keys]}` (a `row`, from messaging): the kit words it by those
+  that pass otherwise (`lines` in its layout), and hides it when none does.
 
 ## Data flow
 
@@ -31,7 +31,7 @@ protocol](../app-protocol.md#plugin-ui).
   its connection.
 - **Messaging**: holds each page some device has open once, with a hash per node as sent
   and its own `rev`. On a `ui` event it rebuilds changed nodes (its `agent` nodes made the
-  app's), and every 2 s those that follow a chat (todo, linked chat), sending only changed
+  app's), and every 2 s those that follow a chat (at once as one is put away or back), sending only changed
   hashes. A device opening a held page brings the others up to date first. Patches go to
   connections with the page open, outside the replayed event log. Checks
   `context.topic` is this person's chat and adds `conversation_key`.

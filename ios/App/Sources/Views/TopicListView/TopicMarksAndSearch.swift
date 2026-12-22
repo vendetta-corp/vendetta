@@ -235,7 +235,7 @@ struct GroupMark: View {
     var group: String
 
     var body: some View {
-        if let shared = model.listing.groups[group]?.shared {
+        if let shared = model.homeListing.groups[group]?.shared {
             SharedMark(shared: shared)
         }
     }

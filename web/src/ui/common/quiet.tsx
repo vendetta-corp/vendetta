@@ -127,7 +127,7 @@ export function RuledRow({ label, children, mono = false, className }: { label: 
   return (
     <div className={cx("q-ruled__row", className)}>
       <dt className="q-ruled__label">{label}</dt>
-      <dd className={cx("q-ruled__value", mono && "is-mono")}>{children}</dd>
+      <dd className={cx("q-ruled__value", mono && "mono")}>{children}</dd>
     </div>
   );
 }

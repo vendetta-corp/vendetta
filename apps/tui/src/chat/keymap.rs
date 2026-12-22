@@ -766,16 +766,10 @@ mod tests {
         let keys = ChatKeys::default();
         // Every kit action has its keys but voice's command and the screens
         // a terminal has none of.
-        for action in kit::ACTIONS.iter().filter(|a| {
-            ![
-                "command",
-                "listPages",
-                "sharing",
-                "settings",
-                "toggleListBy",
-            ]
-            .contains(&a.name)
-        }) {
+        for action in kit::ACTIONS
+            .iter()
+            .filter(|a| !["command", "listPages", "settings", "toggleListBy"].contains(&a.name))
+        {
             let (_, chat) = KIT.iter().find(|(id, _)| *id == action.id).unwrap();
             assert!(
                 keys.labels(*chat).len() >= action.keys.len(),

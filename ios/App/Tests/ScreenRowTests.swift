@@ -43,6 +43,13 @@ final class ScreenRowTests: XCTestCase {
         return CGSize(width: whole.width - edges.left - edges.right, height: whole.height - edges.top - edges.bottom)
     }
 
+    /// How tall a view draws itself 370 wide.
+    private func height(_ view: some View) -> CGFloat {
+        var height: CGFloat = 0
+        _ = show(view.fixedSize(horizontal: false, vertical: true).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 })
+        return height
+    }
+
     /// Draws what is shown until `done`, a second and a half at most.
     private func draw(until done: () -> Bool) {
         let end = Date().addingTimeInterval(1.5)
@@ -341,7 +348,7 @@ final class ScreenRowTests: XCTestCase {
     }
 
     /// `code` as drawn, 300 wide.
-    private func picture(_ code: ApprovalCode, _ size: DynamicTypeSize = .large) throws -> UIImage {
+    private func picture(_ code: some View, _ size: DynamicTypeSize = .large) throws -> UIImage {
         let width: CGFloat = 300
         let view = code.frame(width: width).background(Color.white).environment(\.colorScheme, .light).dynamicTypeSize(size)
             .frame(height: 400, alignment: .top).clipped()
@@ -402,6 +409,158 @@ final class ScreenRowTests: XCTestCase {
             message.isOwn = own
             let row = MessageRow(message: message, look: look, latest: false, running: false, reply: { _ in }, open: { _ in })
             XCTAssertEqual(size(row).width, 370, accuracy: 1, own ? "the owner's" : "the agent's")
+        }
+    }
+
+    /// Another person's photo or voice note is whole on its card: its words alone fold, once they are long.
+    func testOnlyTheWordsOfAnotherPersonsMessageFold() async throws {
+        let model = await synced()
+        func height(_ message: Message) -> CGFloat {
+            self.height(OriginCard(message: message, origin: message.origin!, toggle: {}).environment(model).environment(AudioPlayback()))
+        }
+        let long = String(repeating: "Six lemons, and olive oil for Saturday. ", count: 20)
+        var photo = Message(
+            id: "ana", topic: "t-running", from: .owner, ts: 0, kind: .image, text: "What the fridge still has.",
+            blobs: [Blob(id: "none", mime: "image/jpeg", size: 1, width: 3000, height: 2000)])
+        photo.origin = WireOrigin(kind: .person, name: "Ana", topic: nil, via: nil)
+        var note = Message(
+            id: "ana-note", topic: "t-running", from: .owner, ts: 0, kind: .voice, text: "",
+            blobs: [Blob(id: "none", mime: "audio/mp4", size: 1, duration: 4)])
+        note.origin = photo.origin
+        note.transcript = "We're out of olive oil, and I need six lemons for Saturday."
+        for (message, whole) in [(photo, 187 as CGFloat), (note, 40)] {
+            var message = message
+            let short = height(message)
+            XCTAssertGreaterThan(short, whole + 40, "whole, with who sent it and what they say")
+            model.toggleCollapsed(message.id)
+            let opened = height(message)
+            XCTAssertEqual(opened, short, accuracy: 1, "nothing to open")
+            if message.kind == .image { message.text = long } else { message.transcript = long }
+            let unfolded = height(message)
+            model.toggleCollapsed(message.id)
+            let folded = height(message)
+            XCTAssertGreaterThan(folded, whole + 92, "the words' first lines under it")
+            XCTAssertLessThan(folded, unfolded - 100)
+        }
+    }
+
+    /// A schedule left open shows the runs a newly opened one does, once the list says there was another.
+    func testAnOpenSchedulesHistoryFollowsItsRuns() async throws {
+        let model = await synced()
+        let id = "walk-\(UUID().uuidString.prefix(8).lowercased())"
+        let draft = Schedule(id: id, onDemand: true, provider: "claude", target: .new, cwd: "/w", tmuxSession: "w", prompt: "Go")
+        guard case .done = await model.changeSchedule("create", draft.config) else { return XCTFail("refused") }
+        for _ in 0..<200 where model.schedules?.schedules.contains(where: { $0.id == id }) != true { try await Task.sleep(nanoseconds: 25_000_000) }
+        /// A schedule's screen, as tall as all it shows.
+        func open() -> UIWindow {
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+            window.rootViewController = UIHostingController(
+                rootView: NavigationStack { ScheduleDetailView(id: id) }.environment(model).environment(AudioPlayback()))
+            window.makeKeyAndVisible()
+            return window
+        }
+        func tall(_ window: UIWindow) -> CGFloat {
+            func all(in view: UIView) -> [UIView] { [view] + view.subviews.flatMap(all) }
+            let views = all(in: window)
+            // What stands inside the stack draws its changes only when asked itself.
+            for view in views { view.setNeedsLayout() }
+            window.layoutIfNeeded()
+            return views.compactMap { ($0 as? UIScrollView)?.contentSize.height }.max() ?? 0
+        }
+        func settled(_ window: UIWindow, taller than: CGFloat) async throws -> CGFloat {
+            var (last, same) = (CGFloat(0), 0)
+            for _ in 0..<200 where same < 8 {
+                try await Task.sleep(nanoseconds: 25_000_000)
+                let now = tall(window)
+                same = now == last && now > than ? same + 1 : 0
+                last = now
+            }
+            return last
+        }
+        let left = open()
+        defer { left.isHidden = true }
+        let before = try await settled(left, taller: 0)
+        // As a webhook runs it: nothing asked for it here.
+        guard case .done = await model.request("schedule", "run", ["id": .string(id)]) else { return XCTFail("did not run") }
+        model.refreshSchedules()
+        let after = try await settled(left, taller: before)
+        let fresh = open()
+        defer { fresh.isHidden = true }
+        let anew = try await settled(fresh, taller: before)
+        XCTAssertEqual(after, anew, accuracy: 1)
+        /// How often runs were read, once there are more than `past` and no more come.
+        func reads(past: Int = 0) async throws -> Int {
+            var (last, same) = (0, 0)
+            for _ in 0..<400 where same < 8 {
+                try await Task.sleep(nanoseconds: 25_000_000)
+                _ = (tall(left), tall(fresh))
+                let now = MockPlanner.runReads
+                same = now == last && now > past ? same + 1 : 0
+                last = now
+            }
+            return last
+        }
+        // One that ends with its outcome still unknown changes in its runs alone: they are read with every list.
+        let read = try await reads()
+        model.refreshSchedules()
+        let again = try await reads(past: read)
+        XCTAssertEqual(again, read + 2, "once by each that is open")
+        // What ran while the link was down shows once it is back.
+        MockSocket.live?.close()
+        let back = try await reads(past: again)
+        XCTAssertGreaterThan(back, again)
+        _ = await model.changeSchedule("delete", ["id": .string(id)])
+    }
+
+    /// Files sent with photos, or several together, each show, as the one sent alone does.
+    func testAFileInAnAlbumShowsBesideItsPhotos() async throws {
+        let model = await synced()
+        let photo = Blob(id: "none", mime: "image/jpeg", size: 1, width: 3000, height: 2000)
+        let file = Blob(id: "m-lease", mime: "application/pdf", size: 1_200_000, fileName: "lease.pdf")
+        func height(_ blobs: [Blob], from origin: WireOrigin? = nil) -> CGFloat {
+            var message = Message(id: "files", topic: "t-running", from: .owner, ts: 0, kind: blobs.count == 1 ? .document : .album, text: "", blobs: blobs)
+            message.origin = origin
+            let content = origin.map { AnyView(OriginCard(message: message, origin: $0, toggle: {})) } ?? AnyView(MessageContent(message: message, active: false))
+            return self.height(content.environment(model).environment(AudioPlayback()))
+        }
+        let one = height([file])
+        XCTAssertGreaterThan(one, 30)
+        XCTAssertEqual(height([file, file]), 2 * one + ChatBubble.gap, accuracy: 1, "a row each, and no room for pictures")
+        XCTAssertEqual(height([photo, file]), 187 + ChatBubble.gap + one, accuracy: 1, "the photo as it is, the file under it")
+        let ana = WireOrigin(kind: .person, name: "Ana", topic: nil, via: nil)
+        XCTAssertGreaterThan(height([photo, file], from: ana), 187 + one, "from another person too")
+    }
+
+    /// A line of code starts beside its number or sign, however deep it is and however long its first word: the
+    /// indentation leaves the words half of the row, at the largest letters too.
+    func testALineOfCodeStartsBesideItsNumberWithRoomForItsWords() throws {
+        let word = "serveTheWholeConnectionUntilItIsClosedAgain(now)"
+        /// Where the first ink between two columns stands.
+        func top(_ image: UIImage, _ from: CGFloat, _ to: CGFloat) throws -> CGFloat {
+            let cg = try XCTUnwrap(image.cgImage)
+            let data = try XCTUnwrap(cg.dataProvider?.data), bytes = try XCTUnwrap(CFDataGetBytePtr(data))
+            let columns = Int(from * image.scale)..<Int(to * image.scale)
+            let first = (0..<cg.height).first { y in
+                columns.contains { x in
+                    let at = y * cg.bytesPerRow + x * cg.bitsPerPixel / 8
+                    return Int(bytes[at]) + Int(bytes[at + 1]) + Int(bytes[at + 2]) < 480
+                }
+            }
+            return try CGFloat(XCTUnwrap(first, "no ink from \(from) to \(to)")) / image.scale
+        }
+        let drawn: [(name: String, line: (String) -> AnyView)] = [
+            ("a command", { AnyView(ApprovalCode(code: $0 + "\nls", folded: nil)) }),
+            ("an edit", { AnyView(ApprovalDiff(lines: [DiffLine(sign: "+", text: $0)], folded: 1)) }),
+            ("a change", { AnyView(Code(line: HunkLine(index: 0, op: .added, text: $0))) }),
+        ]
+        for size in [DynamicTypeSize.large, .accessibility3] {
+            for (name, line) in drawn {
+                // The middle of the row, where a line not set in has its words too.
+                let plain = try top(picture(line(word), size), 176, 290)
+                for start in ["    ", "\t", String(repeating: " ", count: 20), String(repeating: "\t", count: 30)] {
+                    XCTAssertEqual(try top(picture(line(start + word), size), 176, 290), plain, accuracy: 5, "\(name) at \(size), \(start.count) blanks")
+                }
+            }
         }
     }
 
@@ -642,6 +801,132 @@ final class ScreenRowTests: XCTestCase {
         XCTAssertTrue(ScheduleAgenda.untimed([timed]).isEmpty)
     }
 
+    /// `view` at `size`, no wider than `width` leaves it: its size as it asks for it.
+    private func asked(_ view: some View, _ size: DynamicTypeSize, width: CGFloat) -> CGSize {
+        UIHostingController(rootView: view.environment(\.dynamicTypeSize, size)).sizeThatFits(in: CGSize(width: width, height: 4000))
+    }
+
+    private func skipInIsim() throws {
+        #if targetEnvironment(simulator) && arch(x86_64)
+            throw XCTSkip("isim measures the largest letters as the default ones, and its rows of tabs don't scroll")
+        #endif
+    }
+
+    /// A change's file count and "Wrap lines" share a line while both fit it, and stand one above the other in the
+    /// largest letters, inside the narrowest phone.
+    func testAChangesFileCountNeverRunsOverTheWrapSwitch() throws {
+        try skipInIsim()
+        for flat in [false, true] {
+            let heading = FilesHeading(files: 12, added: 1204, removed: 318, flat: flat)
+            let bare = FilesHeading(files: 12, added: 1204, removed: 318, wraps: false)
+            let line = asked(bare, .large, width: 370).height
+            XCTAssertEqual(asked(heading, .large, width: 370).height, flat ? line : asked(WrapSwitch(), .large, width: 370).height, accuracy: 1)
+            for width in [CGFloat(288), 370] {
+                let large = asked(heading, .accessibility5, width: width)
+                XCTAssertLessThanOrEqual(large.width, width + 0.5)
+                XCTAssertGreaterThanOrEqual(
+                    large.height,
+                    asked(bare, .accessibility5, width: width).height + asked(WrapSwitch(), .accessibility5, width: width).height - 1)
+            }
+        }
+    }
+
+    /// In the largest letters a changed file's name, folder, note and counts all stay inside its row, whole.
+    func testAChangedFilesRowKeepsItsWordsInTheLargestLetters() throws {
+        try skipInIsim()
+        func row(_ path: String, note: (String, Color)? = nil) -> CGSize {
+            asked(FileChange(path: path, added: 1204, removed: 1318, note: note), .accessibility5, width: 264)
+        }
+        let short = row("src/a.rs"), noted = row("src/a.rs", note: ("untracked", .red))
+        XCTAssertLessThanOrEqual(noted.width, 264.5)
+        XCTAssertGreaterThan(noted.height, short.height, "the note has a line of its own")
+        let folder = "crates/a-long-folder-name/with/another/one/under/it/"
+        XCTAssertGreaterThan(row(folder + "a.rs").height, short.height * 1.3, "the folder goes on")
+        XCTAssertGreaterThan(row("src/a_generated_adapter_name_without_any_break_in_it.rs").height, short.height * 1.2, "the name goes on")
+    }
+
+    /// Deep indentation leaves a wrapped line its words' room in the largest letters.
+    func testADeeplyIndentedLineKeepsRoomForItsWords() {
+        func height(_ indent: Int) -> CGFloat {
+            let line = HunkLine(index: 0, op: .added, text: String(repeating: " ", count: indent) + "self.serve(connection).await.unwrap_or_default();")
+            return asked(Code(line: line), .accessibility5, width: 270).height
+        }
+        XCTAssertLessThan(height(20), height(0) * 4)
+    }
+
+    /// In the largest letters a wrapped line's indentation is as wide as in the standard ones, in a change and on an
+    /// approval: the words wrap as they do in a row that much narrower. Of a line that runs on it grows with the words.
+    func testAnIndentationTakesNoMoreRoomInTheLargestLetters() {
+        let blanks = String(repeating: " ", count: 8), words = "self.serve(connection).await.unwrap_or_default();"
+        func room(_ size: CGFloat) -> CGFloat {
+            (blanks as NSString).size(withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: size, weight: .regular)]).width
+        }
+        func code(_ text: String, _ width: CGFloat) -> CGFloat {
+            asked(Code(line: HunkLine(index: 0, op: .added, text: text)), .accessibility5, width: width).height
+        }
+        func approval(_ text: String, _ width: CGFloat) -> CGFloat {
+            asked(ApprovalCode(code: text, folded: nil), .accessibility5, width: width).height
+        }
+        XCTAssertEqual(code(blanks + words, 300), code(words, 300 - room(12)), accuracy: 1)
+        XCTAssertEqual(approval(blanks + words, 320), approval(words, 320 - room(13)), accuracy: 1)
+        func long(_ text: String) -> CGFloat {
+            asked(Code(line: HunkLine(index: 0, op: .added, text: text)).environment(\.codeWraps, false).fixedSize(), .accessibility5, width: 4000).width
+        }
+        XCTAssertEqual(long(blanks + words), long("12345678" + words), accuracy: 1)
+    }
+
+    /// In the largest letters a setting's value stands under its name, not cut beside it.
+    func testASettingsValueStandsUnderItsNameInTheLargestLetters() {
+        let picker = SettingsPicker("Theme", symbol: "circle.lefthalf.filled", selection: .constant("System"), options: ["System", "Dark"]) { $0 }
+        let label = SettingsLabel("Theme", symbol: "circle.lefthalf.filled")
+        XCTAssertGreaterThan(asked(picker, .accessibility5, width: 320).height, asked(label, .accessibility5, width: 320).height * 1.5)
+    }
+
+    /// Of tabs wider than the screen the selected one is in sight, also once another comes before it.
+    func testTheSelectedTabStaysInSight() throws {
+        try skipInIsim()
+        struct Bar: View {
+            let tabs: ShownTabs
+            var body: some View { UnderlinedTabs(tabs: tabs.all) { _ in } }
+        }
+        let tabs = ShownTabs()
+        let last = UnderlinedTabs.Tab(id: "branch", label: "Branch", selected: true)
+        tabs.all = [last]
+        _ = show(Bar(tabs: tabs).environment(\.dynamicTypeSize, .accessibility5))
+        tabs.all = [.init(id: "turn", label: "This turn", selected: false), .init(id: "work", label: "Uncommitted", selected: false), last]
+        func scroll(_ view: UIView) -> UIScrollView? { view as? UIScrollView ?? view.subviews.lazy.compactMap(scroll).first }
+        let view = try XCTUnwrap(window?.rootViewController?.view.flatMap(scroll))
+        draw { view.contentOffset.x > 0 }
+        XCTAssertGreaterThan(view.contentOffset.x + view.bounds.width, view.contentSize.width - 60)
+    }
+
+    /// An approval that doesn't say what it is for names its tool once: waiting, answered, opened and to VoiceOver.
+    func testAnApprovalWithoutATitleNamesItsToolOnce() throws {
+        func card(_ title: String?) throws -> ApprovalCard {
+            var fields: [String: JSON] = ["tool": "Deploy", "decision": "allowed"]
+            if let title { fields["title"] = .string(title) }
+            let approval = try JSONDecoder().decode(WireApproval.self, from: JSONEncoder().encode(JSON.object(fields)))
+            return try XCTUnwrap(Approvals.card(approval))
+        }
+        let bare = try card(nil)
+        XCTAssertFalse(bare.titled)
+        XCTAssertEqual([bare.settled(opened: false), bare.settled(opened: true)], ["Deploy", ""])
+        XCTAssertEqual(bare.spoken.components(separatedBy: "Deploy").count, 2)
+        let titled = try card("Ship the shop")
+        XCTAssertEqual([titled.settled(opened: false), titled.settled(opened: true)], ["Deploy · Ship the shop", "Deploy"])
+        XCTAssertTrue(titled.spoken.hasSuffix("Deploy, Ship the shop"))
+    }
+
+    /// In the largest letters what an answered approval says is whole, however long the tool's name.
+    func testAnAnsweredApprovalKeepsALongToolNameWhole() {
+        func height(_ what: String) -> CGFloat {
+            show(QuietLine(symbol: "checkmark.circle", lead: "Allowed", what: what) {}.environment(\.dynamicTypeSize, .accessibility5)).height
+        }
+        let name = "mcp__storefront_reports__send_weekly_report_to_every_region"
+        XCTAssertGreaterThan(height(name + name), height(name) * 1.4)
+    }
+
+
     /// A day's hours: at the default size each 56 points, what starts at a time at its line. A taller item moves the
     /// hours after it down, and never reaches the line an hour on.
     func testADaysHoursGrowWhereWhatStartsInThemNeedsTheRoom() {
@@ -768,4 +1053,9 @@ final class ScreenRowTests: XCTestCase {
         XCTAssertEqual(year("Pacific/Kiritimati"), "2027")
         XCTAssertEqual(year("Pacific/Honolulu"), "2026")
     }
+}
+
+/// Tabs that change while they show.
+@Observable private final class ShownTabs {
+    var all: [UnderlinedTabs.Tab] = []
 }

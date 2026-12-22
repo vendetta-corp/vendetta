@@ -261,6 +261,7 @@ pub(crate) struct State {
     /// What the lifecycle sweep saw of each chat last; never persisted.
     life: HashMap<String, lifecycle::Seen>,
     life_swept: Option<Instant>,
+    put_away_changes: u64,
     /// `[plugins.app] settle_after`; none settles nothing on its own.
     settle_after_ms: Option<i64>,
     /// Whether a chat's checkout has nothing uncommitted, where known; never persisted.
@@ -558,6 +559,7 @@ impl Hub {
                 idle_since: HashMap::new(),
                 life: HashMap::new(),
                 life_swept: None,
+                put_away_changes: 0,
                 settle_after_ms: None,
                 clean: HashMap::new(),
                 clean_pending: HashSet::new(),

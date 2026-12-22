@@ -151,6 +151,8 @@ export interface PlaceFacts {
   /** Why the sandbox is down: "stopped". */
   sandboxDown?: string;
   project?: string;
+  /** Whose project it is, in one shared with this person. */
+  sharedBy?: string;
   branch?: string;
   manager?: string;
 }

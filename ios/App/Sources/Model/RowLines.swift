@@ -9,13 +9,13 @@ struct RowLines: Equatable {
     var said: String?
     /// What it is doing, else its latest words on one line, for the strip under a page.
     var subtitle = ""
-    /// When the newest message came.
+    /// When it was last active (`ChatState.activity`).
     var sinceMs: Int64?
 
     init() {}
 
-    init(latest message: Message?, state: AgentState, tool: CurrentTool?, preview: String? = nil) {
-        sinceMs = message?.ts
+    init(active: Int64?, state: AgentState, tool: CurrentTool?, preview: String? = nil) {
+        sinceMs = active
         said = preview
         subtitle = Self.line(state: state, tool: tool, preview: preview)
     }
@@ -48,26 +48,29 @@ struct RowLines: Equatable {
     }
 }
 
-/// One shared tick each minute for every row's time, running only while the home list shows.
+/// One shared tick each minute for every row's time, running only while a screen listing chats shows.
 @MainActor
-@Observable
 final class MinuteClock {
-    private(set) var now = Date()
     /// Runs on each tick: the rows word their wait again.
-    @ObservationIgnored var tick: (@MainActor () -> Void)?
-    @ObservationIgnored private var task: Task<Void, Never>?
+    var tick: (@MainActor () -> Void)?
+    private var task: Task<Void, Never>?
+    /// The screens showing rows now.
+    private var screens: Set<UUID> = []
+    var running: Bool { task != nil }
 
-    func run(_ on: Bool) {
+    /// Screen `id` shows its rows, or no longer does: words them now, then each minute while any shows them.
+    func show(_ id: UUID, _ on: Bool) {
+        if on { screens.insert(id) } else { screens.remove(id) }
+        if on { tick?() }
+        guard screens.isEmpty == running else { return }
         task?.cancel()
         task = nil
-        guard on else { return }
-        now = Date()
+        guard !screens.isEmpty else { return }
         task = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 let wait = 60 - Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 60)
                 try? await Task.sleep(for: .seconds(wait))
                 guard !Task.isCancelled else { return }
-                self?.now = Date()
                 self?.tick?()
             }
         }

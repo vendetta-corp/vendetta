@@ -740,7 +740,9 @@ extension MockSocket {
                 let topic = frame["args"]["topic"].string ?? ""
                 switch frame["action"].string ?? "" {
                 case "snooze":
-                    Self.snoozed[topic] = frame["args"]["until_ms"].number ?? 0
+                    let until = frame["args"]["until_ms"].number ?? 0
+                    Self.snoozed[topic] = until
+                    wakeMock(topic, at: until)
                     Self.settledChats.remove(topic)
                 case "unsnooze": Self.snoozed[topic] = nil
                 case "settle":

@@ -132,8 +132,8 @@ extension AppModel {
 
     /// What `canvas_color` names for a project as a list shows it: its own
     /// name, or nil for one another person shares.
-    func colorTarget(_ project: String, group: String?) -> (project: String, person: String?)? {
-        guard group.flatMap({ listing.groups[$0] })?.sharedBy == nil else { return nil }
+    func colorTarget(_ project: String, group: String?, in shown: Listing? = nil) -> (project: String, person: String?)? {
+        guard group.flatMap({ (shown ?? listing).groups[$0] })?.sharedBy == nil else { return nil }
         return (project, nil)
     }
 

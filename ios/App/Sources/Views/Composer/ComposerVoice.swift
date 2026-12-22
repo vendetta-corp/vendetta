@@ -372,6 +372,9 @@ struct QuickVoiceNote: View {
         .onChange(of: recorder.limitReached) { _, reached in
             if reached { send() }
         }
+        .asLinkCloses {
+            if let note = recorder.finish() { model.send(text: "", topic: topic, attachments: [note], held: true) }
+        }
         .onDisappear { _ = recorder.finish(cancel: true) }
     }
 

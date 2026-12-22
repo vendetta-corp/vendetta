@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { expect } from "@playwright/test";
 import { MOCK, chatAtRest, open, pageShown, sentFrames, settled, test } from "./helpers";
+import { postPage } from "./postPage";
 
 test("opens photos in the viewer and steps through them", async ({ page }) => {
   await open(page, "#/topic/t5");
@@ -30,12 +31,6 @@ test("renders an interactive page offline, and its older reply handler sends fro
   await expect(page.getByLabel("Message", { exact: true })).toHaveText("");
   await expect(frame.locator("body")).toHaveAttribute("data-net", "blocked");
 });
-
-/** A page the agent sends to a chat, as a reply carrying it. */
-async function postPage(html: string, topic = "t4", name = "2026-10-31-test-page.html") {
-  const response = await fetch(`${MOCK}/page?topic=${topic}&name=${name}`, { method: "POST", body: html });
-  expect(response.ok).toBe(true);
-}
 
 /** A page that tries to send at once, right after a click, and five seconds after one, and says what happened. */
 const SEND_TEST = `<!doctype html><html><head><title>Send test</title></head><body>
@@ -304,6 +299,21 @@ test("a link in a message opens the page the reply carries, or the one Vendetta'
   expect(page.context().pages()).toHaveLength(1);
 });
 
+test("a form in a page submits to the page's own code and goes nowhere", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await postPage(`<!doctype html><title>Form test</title><form id="add" action="https://example.com/"><input id="what"><button>Add</button></form><dialog id="ask" open><form method="dialog"><button value="yes">Yes</button></form></dialog><p id="out"></p>
+<script>document.addEventListener("submit", (e) => (document.getElementById("out").textContent = "Added " + document.getElementById("what").value))</script>`);
+  const frame = page.locator(".page-card", { hasText: "Form test" }).frameLocator("iframe");
+  await frame.locator("#what").fill("milk");
+  await frame.locator("#what").press("Enter");
+  await expect(frame.locator("#out")).toHaveText("Added milk");
+  // A dialog's own form closes it.
+  await frame.getByRole("button", { name: "Yes" }).click();
+  expect(await frame.locator("#ask").evaluate((dialog) => [(dialog as HTMLDialogElement).open, (dialog as HTMLDialogElement).returnValue])).toEqual([false, "yes"]);
+  await frame.locator("#add").evaluate((form) => (form as HTMLFormElement).submit());
+  await expect(frame.locator("#out")).toHaveText("Added milk");
+});
+
 test("a link tapped in a page, or window.open from a tap, opens in a new tab, and the page stays where it is", async ({ page, context }) => {
   await context.route("https://example.com/**", (route) => route.fulfill({ body: "<title>Example</title>", contentType: "text/html" }));
   await open(page, "#/topic/t4");
@@ -320,7 +330,7 @@ test("a link tapped in a page, or window.open from a tap, opens in a new tab, an
   });
   await postPage(`<!doctype html><html><head><title>Link test</title></head><body>
 <a id="blank" href="https://example.com/a" target="_blank" rel="noopener">New tab</a>
-<a id="self" href="https://example.com/b">Same tab</a> <button id="script" onclick="window.open('https://example.com/c')">Script</button> <a id="local" href="other.html">Local</a> <a id="hash" href="#x">Hash</a>
+<a id="self" href="https://example.com/b">Same tab</a> <button id="script" onclick="window.open('https://example.com/c')">Script</button> <a id="local" href="other.html">Local</a> <a id="hash" href="#x">Hash</a> <a id="percent" href="#100%">Percent</a>
 <p id="x">here</p></body></html>`, "t4", "2026-10-31-link-test.html");
   const card = page.locator(".page-card", { hasText: "Link test" });
   const frame = card.frameLocator("iframe");
@@ -341,7 +351,10 @@ test("a link tapped in a page, or window.open from a tap, opens in a new tab, an
   await expect(frame.locator("#x")).toHaveText("here");
   await frame.locator("#local").click();
   await expect(frame.locator("#x")).toHaveText("here");
-  await frame.locator("#hash").click();
+  const failed: string[] = [];
+  page.on("pageerror", (error) => failed.push(error.message));
+  for (const id of ["hash", "percent"]) await frame.locator(`#${id}`).click();
+  expect(failed).toEqual([]);
   await expect(frame.locator("#x")).toHaveText("here");
   expect(context.pages()).toHaveLength(1);
 });

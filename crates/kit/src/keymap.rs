@@ -16,7 +16,6 @@ pub enum ActionId {
     Tasks,
     Calendar,
     Schedules,
-    Sharing,
     Settings,
     Master,
     Chats,
@@ -94,7 +93,6 @@ pub const ACTIONS: &[Action] = {
         a(Tasks, "tasks", "Tasks", "Go to", &["T"]),
         a(Calendar, "calendar", "Calendar", "Go to", &["C"]),
         a(Schedules, "schedules", "Schedules", "Go to", &["R"]),
-        a(Sharing, "sharing", "Sharing", "Go to", &["E"]),
         a(Settings, "settings", "Settings", "Go to", &["S"]),
         a(Master, "master", "Master", "Go to", &["M"]),
         a(Chats, "chats", "Chats", "Go to", &["L"]),
@@ -782,7 +780,7 @@ mod tests {
 
     #[test]
     fn the_table_binds_every_action_without_conflicts() {
-        assert_eq!(ACTIONS.len(), 29);
+        assert_eq!(ACTIONS.len(), 28);
         for (i, a) in ACTIONS.iter().enumerate() {
             assert_eq!(ActionId::from_name(a.name), Some(a.id));
             assert_eq!(a.id.as_str(), a.name);
@@ -886,7 +884,7 @@ mod tests {
         let taken = bound_letters(&Overrides::new(), false);
         assert_eq!(
             taken.iter().map(String::as_str).collect::<String>(),
-            "abcehklmnoqrstvwxyz"
+            "abchklmnoqrstvwxyz"
         );
         let first = nav_letters(&[nav("nav:diff/changes", "Changes", None)], &taken, &none());
         assert_eq!(first["nav:diff/changes"], "g");
