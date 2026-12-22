@@ -265,9 +265,23 @@ impl Groups {
     /// `ran` gives the conversations a process ran, oldest first. Returns
     /// whether anything changed.
     pub fn follow(&mut self, listed: &[Listed], ran: impl Fn(&str) -> Vec<String>) -> bool {
-        let mut changed = false;
-        for at in 0..self.members.len() {
-            let member = &self.members[at];
+        let moves = self.moves(listed, ran);
+        let changed = !moves.is_empty();
+        for (at, member) in moves {
+            self.members[at] = member;
+        }
+        changed
+    }
+
+    /// The memberships [`Groups::follow`] would change, by their place in the
+    /// list, as they would be then.
+    pub fn moves(
+        &self,
+        listed: &[Listed],
+        ran: impl Fn(&str) -> Vec<String>,
+    ) -> Vec<(usize, Membership)> {
+        let mut moves: Vec<(usize, Membership)> = Vec::new();
+        for (at, member) in self.members.iter().enumerate() {
             // A sandbox's own worker follows its agents.
             if member.sandbox.is_some() {
                 continue;
@@ -277,8 +291,14 @@ impl Groups {
                 .find(|agent| agent.conversation == member.conversation)
             {
                 if member.process != now.process {
-                    self.members[at].process.clone_from(&now.process);
-                    changed = true;
+                    let process = now.process.clone();
+                    moves.push((
+                        at,
+                        Membership {
+                            process,
+                            ..member.clone()
+                        },
+                    ));
                 }
                 continue;
             }
@@ -294,6 +314,7 @@ impl Groups {
             if self
                 .members
                 .iter()
+                .chain(moves.iter().map(|(_, moved)| moved))
                 .any(|other| other.group == member.group && other.conversation == now.conversation)
             {
                 continue;
@@ -306,7 +327,7 @@ impl Groups {
                 continue;
             }
             let between = was.map_or(&[][..], |was| &ran[was + 1..is.unwrap_or(ran.len())]);
-            let member = &mut self.members[at];
+            let mut member = member.clone();
             let left = std::mem::replace(&mut member.conversation, now.conversation.clone());
             for conversation in std::iter::once(&left).chain(between) {
                 if *conversation != member.process {
@@ -316,9 +337,19 @@ impl Groups {
             }
             let over = member.before.len().saturating_sub(MAX_BEFORE);
             member.before.drain(..over);
-            changed = true;
+            moves.push((at, member));
         }
-        changed
+        moves
+    }
+
+    /// Whether [`Groups::rename`] would change anything.
+    pub fn renames(&self, named: &[(String, String)]) -> bool {
+        let members = self
+            .members
+            .iter()
+            .flat_map(|member| std::iter::once(&member.conversation).chain(&member.before));
+        let mut keys = members.chain(self.turns.iter().map(|turn| &turn.conversation));
+        !named.is_empty() && keys.any(|key| named.iter().any(|(process, _)| process == key))
     }
 
     /// Moves process keys to the conversations their harnesses named.
@@ -472,7 +503,10 @@ mod tests {
             ..turn("a", 1, State::Taken)
         };
         groups.claim(first).unwrap();
-        assert!(groups.rename(&[("p1".into(), "c1".into())]));
+        let named = [("p1".to_owned(), "c1".to_owned())];
+        assert!(groups.renames(&named));
+        assert!(groups.rename(&named));
+        assert!(!groups.renames(&named) && !groups.rename(&named));
         assert_eq!(groups.members[0].conversation, "c1");
         assert_eq!(groups.members[0].process, "p1");
         assert_eq!(groups.turns[0].conversation, "c1");

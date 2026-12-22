@@ -966,17 +966,14 @@ fn follow_group_members(agents: &[Value], named: &[(String, String)]) {
             })
         })
         .collect();
-    let follow = |groups: &mut group_members::Groups| {
-        let renamed = groups.rename(named);
-        groups.follow(&listed, history::ran) || renamed
-    };
-    // Written only when something moved: this runs at every listing.
-    if !follow(&mut (*groups).clone()) {
+    // At every listing: nothing is copied or written unless something moved.
+    if !groups.renames(named) && groups.moves(&listed, history::ran).is_empty() {
         return;
     }
     relay::renamed(named);
     let saved = group_members::update(|groups| {
-        follow(groups);
+        groups.rename(named);
+        groups.follow(&listed, history::ran);
         Ok(())
     });
     if let Err(error) = saved {
