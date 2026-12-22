@@ -354,14 +354,22 @@ fn a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside() {
     });
     assert!(cut_off.is_err(), "{cut_off:?}");
     let mut still = Value::Null;
-    wait("the link back", || {
+    wait("the helper listed", || {
         still = shop.declared("helper").unwrap_or(Value::Null);
         !still.is_null()
     });
     assert_eq!(still["declared"]["paused"], true, "{still}");
 
-    // The owner's stop pauses it.
-    let closed = shop.owner("close_agent", json!({"id": again["conversation_key"]}));
+    // The owner's stop, once the link is back, leaves it paused.
+    let mut closed = Value::Null;
+    wait("the link back for the stop", || {
+        let stop = json!({"id": again["conversation_key"]});
+        let answer = shop.host.worker.as_agent(&shop.owner, "close_agent", stop);
+        answer.is_ok_and(|answer| {
+            closed = answer;
+            true
+        })
+    });
     assert_eq!(closed["terminated"], true, "{closed}");
     wait("the helper paused and gone", || {
         shop.state("helper") == "paused" && shop.declared("helper").is_none()

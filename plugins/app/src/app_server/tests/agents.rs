@@ -456,7 +456,8 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
             ]}))),
             "interrupt_agent" => {
                 let id = params["id"].as_str().unwrap();
-                let name = id.strip_prefix(&format!("agent-{connection}-")).unwrap();
+                // Another connection's handle names nothing: lost again.
+                let name = id.strip_prefix(&format!("agent-{connection}-"))?;
                 let refusal = |reason: &str| {
                     Some(Ok(
                         json!({"id": id, "interrupt_sent": false, "rejected": true, "reason": reason}),
@@ -588,7 +589,14 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
         (json!(false), json!(true)),
         "{lost}"
     );
-    assert_eq!(sent(&calls.lock().unwrap()), before + 1, "never resent");
+    let calls = calls.lock().unwrap();
+    assert_eq!(sent(&calls), before + 2, "asked for its result once");
+    let ids: Vec<&Value> = calls
+        .iter()
+        .rev()
+        .map(|call| &call.2["request_id"])
+        .collect();
+    assert_eq!(ids[0], ids[1], "under the same request ID");
 }
 
 /// A retried command's `params` without the request ID it went under.
