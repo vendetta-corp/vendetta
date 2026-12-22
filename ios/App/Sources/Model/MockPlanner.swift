@@ -25,8 +25,20 @@ final class MockPlanner: @unchecked Sendable {
              "scheduled": ["instant": stamp(3600), "zone": "Europe/Athens"]],
             ["id": "task-invoice", "title": "Send the October invoice", "status": "open", "priority": "high", "project_ids": ["vendetta"],
              "deadline": ["instant": stamp(3 * 3600), "zone": "Europe/Athens"]],
-        ]
+        ] + (ProcessInfo.processInfo.environment["MUX_BUSY_DAY"] == nil ? [] : busyDay())
     }()
+    /// MUX_BUSY_DAY=1 fills today: two tasks within an hour, a long title, one near midnight.
+    private static func busyDay() -> [[String: JSON]] {
+        let start = Calendar.gregorian(TimeZone(identifier: "Europe/Athens") ?? .current).startOfDay(for: Date())
+        let titles: [(String, Double)] = [
+            ("Weekly sync", 9 * 60), ("Review the release notes", 9 * 60 + 20),
+            ("Read the new office contract and write down what is still open", 11 * 60 + 30), ("Check the backups", 23 * 60 + 30),
+        ]
+        return titles.map { title, minute in
+            let deadline: [String: JSON] = ["instant": .string(HubTime.stamp(start.addingTimeInterval(minute * 60))), "zone": "Europe/Athens"]
+            return ["id": .string("busy-\(Int(minute))"), "title": .string(title), "status": "open", "priority": "normal", "deadline": .object(deadline)]
+        }
+    }
     private var schedules: [[String: JSON]] = [
         ["schedule": ["id": "daily-health", "cron": "0 9 * * *", "timezone": "Europe/Athens", "enabled": true, "new": true,
                       "provider": "claude", "cwd": "/home/me/dot", "tmux_session": "dot", "prompt": "Daily cluster health check"],
