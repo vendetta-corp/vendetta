@@ -70,6 +70,7 @@ files = [
   "tests/fixtures/build.py",
   "tests/fixtures/sandbox_build.py",
   "tests/fixtures/reaper.py",
+  "tests/fixtures/cluster.py",
   "tests/fixtures/anthropic_model.py",
   "tests/fixtures/openai_model.py",
   "tests/tmux_chats.py",
@@ -760,11 +761,11 @@ before = ["web"]
 
 [[test]]
 run = "cd web && bun run check:gate"
-paths = ["web/src/**", "web/e2e/**", "web/tsconfig.json", "web/tsconfig.e2e.json", "web/package.json", "web/bun.lock", "web/scripts/kit.sh", "crates/kit/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
+paths = ["web/src/**", "web/e2e/**", "web/mock/**", "web/tsconfig.json", "web/tsconfig.e2e.json", "web/tsconfig.mock.json", "web/package.json", "web/bun.lock", "web/scripts/kit.sh", "crates/kit/**", "crates/list-order/**", "crates/app-wire/**", "crates/plugin-ui/**"]
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 within = "cd web && bun run check"
 before = ["web"]
-note = "tsc over src and the e2e specs, incremental, against a debug build of the kit."
+note = "tsc over src, the e2e specs and the mock, incremental, against a debug build of the kit."
 budget = 120  # it builds the kit (cargo) when crates/kit changed
 
 [[test]]
@@ -1490,6 +1491,20 @@ before = ["itest", "sandbox"]
 needs = "Podman (Docker with --runtime docker, by hand: its builds run outside the tests slice), and sshd for the owned box"
 exclusive = "container-runtime"  # the box's own Podman storage beside the runtime's
 dirs = "real"  # rootless Podman
+
+[[test]]
+run = "python3 tests/cluster_helpers.py"
+paths = ["tests/fixtures/cluster.py", "tests/fixtures/reaper.py", "tests/fixtures/procs.py", "tests/cluster_helpers.py"]
+note = "The throwaway cluster's fixture on a stand-in runtime: what a killed test's commands still make is removed, refusals are retried and told, commands stay on this computer, kubectl reaches no other cluster."
+
+[[test]]
+run = "python3 tests/cluster_fixture.py"
+tier = "nightly"
+paths = ["tests/cluster_fixture.py"]
+needs = "rootless Podman with cpuset, cpu, io, memory and pids delegated, or Docker on a GitHub runner, else by name; kubectl, openssl and mkfs.ext4"
+exclusive = "container-runtime"  # two clusters of its own for a while: some 3 GB
+dirs = "real"  # rootless Podman
+note = "A throwaway two-node Kubernetes cluster: removed whole, also when its test is killed; then the plan's pod, a volume whose modes were reset, exec, failures, permissions and network policy on it, IPv4 and IPv6 (docs/dev/plans/kubernetes-facts.md). ext4 on a loop device and a claim that grows on Docker only."
 
 [[test]]
 run = "python3 tests/sandbox_ssh_logic.py"

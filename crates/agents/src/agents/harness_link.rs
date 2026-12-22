@@ -291,9 +291,8 @@ mod loopback {
         }
         let harness = vendetta_base::harnesses::all()[index].plugin;
         let id = harness.declaration().id;
-        let directory =
-            std::env::temp_dir().join(format!("vendetta-loopback-{}", std::process::id()));
-        let path = directory.join(format!("{id}.sock"));
+        let path =
+            vendetta_protocol_rt::dirs::of_test_process("loopback").join(format!("{id}.sock"));
         vendetta_harness::rpc::serve_at(&path, Arc::new(Served::new(harness)), std::process::id())?;
         let pid = std::process::id();
         let remote = Arc::new(Remote::connect(

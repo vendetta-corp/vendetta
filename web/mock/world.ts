@@ -9,12 +9,12 @@ import { createMarks } from "./marks";
 import { keepIntroTracks, subtitledVideo } from "./subs";
 import { createSharing } from "./sharing";
 import { createProviders } from "./providers";
-import { type J, minute, newId, now, sockets } from "./base";
+import { type J, minute, newId, now } from "./base";
 import { emit, later, out } from "./engine";
 import { ask, type Draft } from "./questions";
 import { drawPictures, drawn } from "./pictures";
 
-export const groups = [
+export const groups: J[] = [
   // Chats: the Master's, and every chat started without a project.
   { id: "g-chats", name: "Chats" },
   { id: "g-mux", name: "vendetta" },
@@ -928,7 +928,7 @@ export const features: J = { ...INITIAL_FEATURES };
 /** Marked sends and replies to mark (mock/marks.ts). */
 export const marks = createMarks({ add, emit, out, later, blobs, messages, features, failures, svg, keep: keepMedia, tone });
 /** People, shares, sandbox projects, and jobs (mock/sharing.ts). */
-export const sharing = createSharing({ add, emit, out, later, blob, svg, voice, groups, topics, messages, features, sockets, sandboxes });
+export const sharing = createSharing({ add, emit, out, later, blob, svg, voice, groups, topics, features, sandboxes });
 /** Made-up providers' plugins for Settings → Connections, New project, and People (mock/providers.ts). */
 export const connections = createProviders();
 sharing.install();

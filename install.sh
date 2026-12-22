@@ -78,6 +78,16 @@ install_binaries() (
     done < <(grep -v '^[[:space:]]*#' -- "$list")
 )
 
+# Removes from BIN every `gone` line of LIST: what earlier installs placed and this one no longer has.
+remove_gone() (
+    set -euo pipefail
+    local list="$1" bin="$2" kind name rest
+    while read -r kind name rest; do
+        [[ "$kind" == gone ]] || continue
+        rm -f -- "$bin/$name"
+    done <"$list"
+)
+
 # Every `unit` line of LIST, a service from integrations/, placed but neither enabled
 # nor started (its own command turns it on): on Linux each `.service` into the systemd
 # user folder, with the installer's PATH for provider executables, on macOS each
@@ -266,8 +276,19 @@ web_missing() (
     if [[ -z "$have" ]]; then
         printf 'wasm-bindgen %s: cargo install wasm-bindgen-cli --version %s --locked\n' "${want:-}" "${want:-}"
     fi
-    if command -v rustup >/dev/null 2>&1 && ! rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknown; then
-        printf 'the wasm32 target: rustup target add wasm32-unknown-unknown\n'
+    # The compiler that builds says so, a rustup's or the system's: both may be here.
+    local rustc="${RUSTC:-rustc}" sysroot toolchains
+    sysroot="$("$rustc" --print sysroot 2>/dev/null)" || sysroot=""
+    if [[ ! -d "$sysroot/lib/rustlib/wasm32-unknown-unknown" ]]; then
+        # Both resolved, as rustc gives it: ~/.rustup may be a link. A toolchain linked into
+        # rustup resolves elsewhere, and takes no targets from it.
+        toolchains="$(cd -P "${RUSTUP_HOME:-$HOME/.rustup}/toolchains" 2>/dev/null && pwd)" || toolchains=""
+        if [[ -n "$toolchains" && "$sysroot" == "$toolchains"/* ]] && command -v rustup >/dev/null; then
+            printf 'the wasm32 target: rustup target add --toolchain %s wasm32-unknown-unknown\n' "${sysroot##*/}"
+        else
+            printf 'the wasm32-unknown-unknown target of %s: from where that Rust came, or use one from https://rustup.rs\n' \
+                "$(command -v "$rustc" || printf rustc)"
+        fi
     fi
 )
 
@@ -884,7 +905,8 @@ uninstall() (
         [[ "$kind" == bin && "$entry" != vendetta ]] || continue
         rm -f -- "$bin/$entry"
     done <integrations/binaries.txt
-    rm -f -- "$bin/vendetta-host-tmux" "$bin/vendetta-host-kitty" "$bin/vendetta"
+    remove_gone integrations/binaries.txt "$bin"
+    rm -f -- "$bin/vendetta"
     # The `vt` shortcut, when it is the one install made.
     if [[ -L "$bin/vt" && "$(readlink -- "$bin/vt")" == vendetta ]]; then
         rm -f -- "$bin/vt"
@@ -1016,8 +1038,7 @@ main() {
     install_binaries integrations/binaries.txt "$bin" "$release" "${names[*]}"
     install_units integrations/binaries.txt "$bin/vendetta"
     [[ -z "$tag" ]] || rm -rf -- "${release:?}"
-    # The terminal plugins' former names.
-    rm -f -- "$bin/vendetta-host-tmux" "$bin/vendetta-host-kitty"
+    remove_gone integrations/binaries.txt "$bin"
     remove_unchosen "$groups" "$bin" "$chosen"
     if [[ ${#skipped_groups[@]} -gt 0 ]]; then
         printf '%s needs macOS, or Linux with GTK 4.20 and gtk4-layer-shell 1.3 or newer%s.\n' \
