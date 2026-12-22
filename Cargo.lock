@@ -4987,6 +4987,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tempfile",
  "ureq",
  "vendetta-git-proxy",
  "vendetta-http",
