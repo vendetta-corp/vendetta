@@ -381,7 +381,7 @@ extension MarkEditor {
         }
     }
 
-    private func setVoice(_ clip: Blob?, on id: String) {
+    func setVoice(_ clip: Blob?, on id: String) {
         guard var mark = draft.mark(id) else { return }
         if let old = mark.voice { model.blobs.release(old.id) }
         mark.voice = clip

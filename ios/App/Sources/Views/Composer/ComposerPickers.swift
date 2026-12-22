@@ -351,7 +351,7 @@ private struct PhotoEditing: ViewModifier {
     func body(content: Content) -> some View {
         content.fullScreenCover(item: $editing) { editing in
             if attachments.indices.contains(editing.index), let image = UIImage(data: attachments[editing.index].data) {
-                PhotoEditor(image: image) { edited in replace(editing.index, with: edited) }
+                PhotoEditor(image: image, photo: DraftAttachments.fingerprint([attachments[editing.index]])[0]) { edited in replace(editing.index, with: edited) }
                     .environment(model)
             }
         }

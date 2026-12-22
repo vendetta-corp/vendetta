@@ -122,7 +122,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
 
     #if DEBUG
     /// `MUX_VOICE_NOTE=1`: every recording is a note of seven seconds, for a simulator with no microphone.
-    nonisolated private static let scripted = ProcessInfo.processInfo.environment["MUX_VOICE_NOTE"] == "1"
+    nonisolated(unsafe) static var scripted = ProcessInfo.processInfo.environment["MUX_VOICE_NOTE"] == "1"
     #endif
 
     enum Phase: Equatable { case idle, starting, recording }

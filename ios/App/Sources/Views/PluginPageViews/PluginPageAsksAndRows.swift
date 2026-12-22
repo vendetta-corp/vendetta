@@ -13,13 +13,15 @@ struct UiAsking: Identifiable {
 extension View {
     /// Shows an `ask`: its text and note, each choice, and Cancel. One with fields is a sheet, one without a
     /// confirmation dialog. `choose` runs a choice that has an `on`, with its fields as the call's `context`.
-    func uiAsk(_ asking: Binding<UiAsking?>, choose: @escaping (UiAsk.Choice, Int?, [String: JSON]?) -> Void) -> some View {
-        modifier(UiAskDialog(asking: asking, choose: choose))
+    /// `node` is the plugin, page and node that ask.
+    func uiAsk(_ asking: Binding<UiAsking?>, node: [String], choose: @escaping (UiAsk.Choice, Int?, [String: JSON]?) -> Void) -> some View {
+        modifier(UiAskDialog(asking: asking, node: node, choose: choose))
     }
 }
 
 struct UiAskDialog: ViewModifier {
     @Binding var asking: UiAsking?
+    var node: [String]
     var choose: (UiAsk.Choice, Int?, [String: JSON]?) -> Void
 
     func body(content: Content) -> some View {
@@ -46,7 +48,7 @@ struct UiAskDialog: ViewModifier {
             // An ask with fields is a sheet: its text fields and switches, then its choices.
             .sheet(isPresented: withFields ? presented : .constant(false)) {
                 if let shown {
-                    UiAskSheet(shown: shown, close: { asking = nil }, choose: choose)
+                    UiAskSheet(node: node, shown: shown, close: { asking = nil }, choose: choose)
                 }
             }
     }
@@ -55,11 +57,14 @@ struct UiAskDialog: ViewModifier {
 /// An ask with fields: its words, a text field or switch for each field, its choices, and
 /// Cancel; a choice sends what was typed and each switch's position as `context.fields`.
 struct UiAskSheet: View {
+    @Environment(AppModel.self) private var model
+    var node: [String]
     var shown: UiAsking
     var close: () -> Void
     var choose: (UiAsk.Choice, Int?, [String: JSON]?) -> Void
     @State private var typed: [String: String] = [:]
     @State private var switches: [String: Bool] = [:]
+    @State private var sent = false
     @FocusState private var focused: String?
 
     var body: some View {
@@ -124,6 +129,7 @@ struct UiAskSheet: View {
                             Button {
                                 guard choice.on != nil else { return close() }
                                 let context = ask.context(typed, switches: switches)
+                                sent = true
                                 close()
                                 choose(choice, shown.item, context)
                             } label: {
@@ -153,8 +159,20 @@ struct UiAskSheet: View {
         }
         // Full height: the keyboard takes the lower half, and the fields must stay above it.
         .presentationDetents([.large])
-        .onAppear { focused = ask.fields.first { !$0.toggle }?.id }
+        .onAppear {
+            focused = ask.fields.first { !$0.toggle }?.id
+            if let kept = model.forms.take(draftName, as: Draft.self) { (typed, switches) = (kept.typed, kept.switches) }
+        }
+        .keepsDraft(draftName) { sent || typed.isEmpty && switches.isEmpty ? nil : Draft(typed: typed, switches: switches) }
     }
+
+    /// What was typed and switched, kept as a link closes it.
+    private struct Draft {
+        var typed: [String: String]
+        var switches: [String: Bool]
+    }
+
+    private var draftName: String { (["ask"] + node + ["\(shown.item ?? -1)"]).joined(separator: "\n") }
 }
 
 extension AppModel {
@@ -262,7 +280,7 @@ struct UiToggleRowView: View {
         }
         .padding(.vertical, 10)
         .overlay(alignment: .bottom) { Hairline() }
-        .uiAsk($asking) { choice, item, _ in
+        .uiAsk($asking, node: [scope.plugin, scope.pageID, key]) { choice, item, _ in
             Task { await call(item: item, choice: choice, value: item == nil ? !row.value : nil) }
         }
         .confirmationDialog("Turn off \(row.title)?", isPresented: $confirmingOff, titleVisibility: .visible) {

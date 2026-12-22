@@ -10,6 +10,8 @@ import UniformTypeIdentifiers
 struct AttachButton: View {
     @Environment(AppModel.self) private var model
     @Binding var attachments: [OutgoingAttachment]
+    /// How many it is preparing, for a form that asks.
+    var preparing: Binding<Int>? = nil
     @State private var picked: [PhotosPickerItem] = []
     @State private var showPhotos = false
     @State private var showCamera = false
@@ -43,7 +45,7 @@ struct AttachButton: View {
             guard case .success(let urls) = result else { return }
             let room = max(0, 10 - attachments.count - model.preparing)
             if urls.count > room { model.toast = Self.tooMany }
-            Self.prepare(urls.prefix(room).map { url -> () async throws -> OutgoingAttachment in { try await FilePreparation.attachment(at: url) } }, into: $attachments, model: model)
+            Self.prepare(urls.prefix(room).map { url -> () async throws -> OutgoingAttachment in { try await FilePreparation.attachment(at: url) } }, into: $attachments, counting: preparing, model: model)
         }
     }
 
@@ -59,7 +61,7 @@ struct AttachButton: View {
         guard !items.isEmpty else { return }
         let room = max(0, 10 - attachments.count - model.preparing)
         if items.count > room { model.toast = Self.tooMany }
-        Self.prepare(items.prefix(room).map { item -> () async throws -> OutgoingAttachment in { try await Self.attachment(item) } }, into: $attachments, model: model)
+        Self.prepare(items.prefix(room).map { item -> () async throws -> OutgoingAttachment in { try await Self.attachment(item) } }, into: $attachments, counting: preparing, model: model)
         picked = []
     }
 
@@ -67,10 +69,12 @@ struct AttachButton: View {
     /// while the tray shows them preparing; each that can't says why.
     @MainActor
     static func prepare(
-        _ jobs: [() async throws -> OutgoingAttachment], into attachments: Binding<[OutgoingAttachment]>, model: AppModel
+        _ jobs: [() async throws -> OutgoingAttachment], into attachments: Binding<[OutgoingAttachment]>, counting: Binding<Int>? = nil,
+        model: AppModel
     ) {
         guard !jobs.isEmpty else { return }
         model.preparing += jobs.count
+        counting?.wrappedValue += jobs.count
         Task {
             for job in jobs {
                 do {
@@ -86,6 +90,7 @@ struct AttachButton: View {
                     model.toast = .init(text: error.localizedDescription, isError: true)
                 }
                 model.preparing -= 1
+                counting?.wrappedValue -= 1
             }
         }
     }
@@ -109,7 +114,9 @@ struct AttachButton: View {
     /// Pasted pictures, videos, and files join the attachments as picked ones
     /// do, within the same ten; what a paste could not take says so.
     @MainActor
-    static func attach(_ pasted: PastedItems, to attachments: Binding<[OutgoingAttachment]>, model: AppModel) {
+    static func attach(
+        _ pasted: PastedItems, to attachments: Binding<[OutgoingAttachment]>, counting: Binding<Int>? = nil, model: AppModel
+    ) {
         let room = max(0, 10 - attachments.wrappedValue.count - model.preparing)
         var taken = 0
         for image in pasted.images.prefix(room) {
@@ -131,7 +138,7 @@ struct AttachButton: View {
                 }
             }
         }
-        prepare(files, into: attachments, model: model)
+        prepare(files, into: attachments, counting: counting, model: model)
         if pasted.images.count + pasted.files.count > room {
             model.toast = tooMany
         } else if pasted.dropped > 0 {
@@ -185,6 +192,8 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
     @Environment(AppModel.self) private var model
     @Binding var text: String
     @Binding var attachments: [OutgoingAttachment]
+    /// How many it is preparing, for a form that asks.
+    var preparing: Binding<Int>? = nil
     var placeholder: String
     /// Takes attachments: the + and pasted images.
     var attaches = true
@@ -192,6 +201,8 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
     var voice: ((OutgoingAttachment) -> Void)?
     /// Why a voice note can't be sent now, whatever is written; nil when it can.
     var voiceWaits: String? = nil
+    /// Takes the voice note still being recorded as a link closes it; nil drops it.
+    var keptVoice: ((OutgoingAttachment) -> Void)? = nil
     /// Shown before voice or the actions whether or not there is anything to
     /// send, as a new agent's To Master.
     var beside: ((_ canSend: Bool) -> AnyView)? = nil
@@ -234,7 +245,7 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
                     model.toast = .init(text: "This message can't take attachments.", isError: true)
                     return
                 }
-                AttachButton.attach(pasted, to: $attachments, model: model)
+                AttachButton.attach(pasted, to: $attachments, counting: preparing, model: model)
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
@@ -270,7 +281,7 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
                     }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 } else {
-                    if attaches { AttachButton(attachments: $attachments) }
+                    if attaches { AttachButton(attachments: $attachments, preparing: preparing) }
                     Spacer(minLength: 0)
                     beside?(canSend)
                 }
@@ -306,6 +317,7 @@ struct FullEditor<Top: View, Middle: View, Actions: View>: View {
         .onChange(of: waits) { askedVoice = false }
         .animation(.quietMotion, value: recorder.active)
         .animation(.quietMotion, value: attachments.count)
+        .asLinkCloses { if let keptVoice, let note = recorder.finish() { keptVoice(note) } }
         .onDisappear { _ = recorder.finish(cancel: true) }
         .editsPhotos($attachments, editing: $editing)
     }
@@ -341,6 +353,7 @@ struct SendArrow: View {
 /// The chat composer's text in full screen: the same
 /// send, attachments, and voice, with the format bar; collapse returns.
 struct ExpandedComposer: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Binding var text: String
     @Binding var attachments: [OutgoingAttachment]
@@ -348,6 +361,8 @@ struct ExpandedComposer: View {
     var title: String
     var send: () -> Void
     var voice: ((OutgoingAttachment) -> Void)?
+    /// Takes the note a link cut off.
+    var keptVoice: (OutgoingAttachment) -> Void
 
     var body: some View {
         FullEditor(text: $text, attachments: $attachments, placeholder: placeholder, voice: voice.map { voice in
@@ -355,7 +370,7 @@ struct ExpandedComposer: View {
                 voice(note)
                 dismiss()
             }
-        }) {
+        }, keptVoice: keptVoice) {
             HStack(spacing: 8) {
                 Text(title).font(.headline).foregroundStyle(Quiet.ink).lineLimit(1)
                 Spacer(minLength: 8)

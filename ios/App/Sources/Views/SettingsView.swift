@@ -4,6 +4,7 @@ import UserNotifications
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var confirmUnpair = false
     /// The Manager updates setting, nil until the server has said.
     @State private var teamUpdates: Bool?
@@ -25,7 +26,7 @@ struct SettingsView: View {
                 Text(model.server?.host() ?? "Not paired")
                     .font(Quiet.Fonts.heading)
                     .foregroundStyle(Quiet.ink)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1).unhyphenated()
                 connection.labelStyle(InlineLabel()).secondFont()
             }
             .padding(.vertical, 10)
@@ -42,18 +43,10 @@ struct SettingsView: View {
             .quietSettingsRow()
 
             ListLabel("Look").padding(.top, Quiet.Metrics.labelAbove).quietSettingsRow(separator: false)
-            Picker(selection: $appearance) {
-                ForEach(Appearance.allCases) { Text($0.title).tag($0) }
-            } label: {
-                SettingsLabel("Appearance", symbol: "circle.lefthalf.filled")
-            }
+            SettingsPicker("Appearance", symbol: "circle.lefthalf.filled", selection: $appearance, options: Appearance.allCases, name: \.title)
             .accessibilityIdentifier("appearance")
             .quietSettingsRow()
-            Picker(selection: $rowSize) {
-                ForEach(RowSize.allCases) { Text($0.title).tag($0) }
-            } label: {
-                SettingsLabel("Row size", symbol: "list.bullet")
-            }
+            SettingsPicker("Row size", symbol: "list.bullet", selection: $rowSize, options: RowSize.allCases, name: \.title)
             .accessibilityIdentifier("row-size")
             .quietSettingsRow()
             AccentPicker().quietSettingsRow()
@@ -166,12 +159,8 @@ struct SettingsView: View {
     @ViewBuilder
     private var chatSettings: some View {
         ListLabel("Chats").padding(.top, Quiet.Metrics.labelAbove).quietSettingsRow(separator: false)
-        Picker(selection: $projectLimit) {
-            ForEach(TopicListView.projectLimits, id: \.self) { limit in
-                Text(limit == 0 ? "All" : "\(limit)").tag(limit)
-            }
-        } label: {
-            SettingsLabel("Agents per project", symbol: "rectangle.stack")
+        SettingsPicker("Agents per project", symbol: "rectangle.stack", selection: $projectLimit, options: TopicListView.projectLimits) {
+            $0 == 0 ? "All" : "\($0)"
         }
         .accessibilityIdentifier("project-limit")
         .quietSettingsRow()
@@ -274,10 +263,62 @@ private struct InlineLabel: LabelStyle {
     }
 }
 
+/// A setting picked from a menu, its value at the row's end; beneath the label at the accessibility sizes, on the
+/// margin the other rows' values have.
+struct SettingsPicker<Value: Hashable>: View {
+    var title: String
+    var symbol: String
+    @Binding var selection: Value
+    var options: [Value]
+    var name: (Value) -> String
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    init(_ title: String, symbol: String, selection: Binding<Value>, options: [Value], name: @escaping (Value) -> String) {
+        self.title = title
+        self.symbol = symbol
+        _selection = selection
+        self.options = options
+        self.name = name
+    }
+
+    var body: some View {
+        if typeSize.isAccessibilitySize {
+            Menu {
+                picker.pickerStyle(.inline).labelsHidden()
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    SettingsLabel(title, symbol: symbol)
+                    HStack(spacing: 6) {
+                        Text(name(selection)).secondFont()
+                        Image(systemName: "chevron.up.chevron.down").symbolSize(12).accessibilityHidden(true)
+                    }
+                    .foregroundStyle(Quiet.ink2)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(title)
+            .accessibilityValue(name(selection))
+        } else {
+            picker
+        }
+    }
+
+    private var picker: some View {
+        Picker(selection: $selection) {
+            ForEach(options, id: \.self) { Text(name($0)).tag($0) }
+        } label: {
+            SettingsLabel(title, symbol: symbol)
+        }
+    }
+}
+
 /// A settings row's label: its symbol in the lists' icon column, then the title.
 struct SettingsLabel: View {
     var title: String
     var symbol: String
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(_ title: String, symbol: String) {
         self.title = title
@@ -285,7 +326,8 @@ struct SettingsLabel: View {
     }
 
     var body: some View {
-        HStack(spacing: Quiet.Metrics.iconGap) {
+        // A wide symbol at twice its size reaches past its column.
+        HStack(spacing: Quiet.Metrics.iconGap + (typeSize.isAccessibilitySize ? 6 : 0)) {
             ColumnIcon(symbol)
             Text(title).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
         }

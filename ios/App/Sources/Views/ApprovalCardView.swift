@@ -82,9 +82,11 @@ struct ApprovalCardView: View {
 
     private var header: some View {
         AskHeader {
-            KindIcon(symbol: ToolIcon.symbol(card.kind), color: Color(uiColor: Quiet.kindUI(card.kind)))
-            Text(card.tool).font(.footnote).foregroundStyle(Quiet.ink2).unhyphenated()
-                .fixedSize(horizontal: false, vertical: true)
+            if card.titled {
+                KindIcon(symbol: ToolIcon.symbol(card.kind), color: Color(uiColor: Quiet.kindUI(card.kind)))
+                Text(card.tool).font(.footnote).foregroundStyle(Quiet.ink2).unhyphenated()
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -106,9 +108,9 @@ struct ApprovalCardView: View {
         VStack(alignment: .leading, spacing: 4) {
             QuietLine(
                 symbol: Self.symbol(card.outcome), tone: Self.tone(card.outcome), lead: card.outcome ?? "",
-                what: opened ? card.tool : "\(card.tool) · \(card.title)", open: opened
+                what: card.settled(opened: opened), open: opened
             ) { opened.toggle() }
-            .accessibilityLabel("\(card.outcome ?? ""): \(card.tool), \(card.title)")
+            .accessibilityLabel(card.spoken)
             .accessibilityHint(opened ? "Folds the approval" : "Shows the call")
             if let note = card.note { ApprovalNote(text: note) }
             if opened {
@@ -488,7 +490,7 @@ struct ApprovalDiff: View {
     }
 }
 
-private extension View {
+extension View {
     /// Breaks a long word without a hyphen, which would read as part of a command or a path: the words are in no language.
     func unhyphenated() -> some View { typesettingLanguage(Locale.Language(identifier: "zxx")) }
 }
@@ -511,4 +513,18 @@ private struct FoldToggle: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("approval-fold")
     }
+}
+
+/// Its words where the tool is named beside the title: a call that doesn't say what it is for has the tool's name for a
+/// title, said once.
+extension ApprovalCard {
+    var titled: Bool { title != tool }
+
+    /// What its line says once answered; `opened`, the title stands under it.
+    func settled(opened: Bool) -> String {
+        if opened { return titled ? tool : "" }
+        return titled ? "\(tool) · \(title)" : tool
+    }
+
+    var spoken: String { "\(outcome ?? ""): \(titled ? "\(tool), \(title)" : tool)" }
 }

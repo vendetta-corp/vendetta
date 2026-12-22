@@ -681,6 +681,46 @@ struct ScheduleEditor: View {
     /// The scheduler's reading of the draft's cron and zone.
     @State private var preview: Result<TimingPreview, AppModel.PreviewProblem>?
 
+    /// What the form holds, kept as a link closes it.
+    private struct Fields: Equatable {
+        var id: String
+        var when: Timing
+        var repeatKind: Repeat
+        var time: Date
+        var weekday: Int
+        var cron, timezone: String
+        var at: Date
+        var target: ScheduleTarget
+        var provider, sessionId, cwd, tmuxSession, prompt: String
+        var filled: Bool
+    }
+
+    private var fields: Fields {
+        get {
+            Fields(
+                id: id, when: when, repeatKind: repeatKind, time: time, weekday: weekday, cron: cron, timezone: timezone, at: at,
+                target: target, provider: provider, sessionId: sessionId, cwd: cwd, tmuxSession: tmuxSession, prompt: prompt, filled: filled)
+        }
+        nonmutating set {
+            (id, when, repeatKind, time, weekday) = (newValue.id, newValue.when, newValue.repeatKind, newValue.time, newValue.weekday)
+            (cron, timezone, at, target) = (newValue.cron, newValue.timezone, newValue.at, newValue.target)
+            (provider, sessionId, cwd) = (newValue.provider, newValue.sessionId, newValue.cwd)
+            (tmuxSession, prompt, filled) = (newValue.tmuxSession, newValue.prompt, newValue.filled)
+        }
+    }
+
+    /// What it opened with: anything else was typed or picked here.
+    @State private var opened: Fields?
+
+    /// Something was typed or picked, other than the folder the form fills in.
+    private var typed: Bool {
+        guard var opened else { return false }
+        if filled { opened.cwd = cwd }
+        return opened != fields
+    }
+
+    private var draftName: String { original.map { "schedule \($0.id)" } ?? "new schedule \(project ?? "")" }
+
     /// While recovery is needed, only timing and prompt may change.
     private var pinned: Bool { original?.recoveryNeeded == true }
 
@@ -725,7 +765,13 @@ struct ScheduleEditor: View {
                 }
             }
             .interactiveDismissDisabled(saving)
-            .onAppear(perform: load)
+            .onAppear {
+                guard opened == nil else { return }
+                load()
+                opened = fields
+                if let kept = model.forms.take(draftName, as: Fields.self) { fields = kept }
+            }
+            .keepsDraft(draftName) { typed ? fields : nil }
             .onChange(of: tmuxSession) { fillFolder() }
             .onChange(of: target) { _, target in
                 // Each choice offers its own providers; one it lacks falls back.
@@ -1011,11 +1057,14 @@ struct ScheduleEditor: View {
     private func save() {
         saving = true
         let config = draft.config
+        let going = model.forms.send(draftName)
         Task {
             let outcome = await model.changeSchedule(
                 original == nil ? "create" : "update", config, success: original == nil ? "Schedule added" : "Saved")
             saving = false
-            if case .done = outcome { dismiss() }
+            guard case .done = outcome else { return model.forms.settle(going, taken: false) }
+            model.forms.settle(going, taken: true)
+            dismiss()
         }
     }
 }

@@ -233,6 +233,8 @@ struct Composer: View {
         .animation(.quietMotion, value: note != nil)
         .onChange(of: recorder.active) { pickerSpace?.recording = recorder.active }
         .onDisappear {
+            // A link to this chat leaves the recording going; one that takes the chat away keeps it.
+            if model.forms.moving, recorder.active, let note = recorder.finish() { keepVoice(note) }
             _ = recorder.finish(cancel: true)
             pickerSpace?.recording = false
         }
@@ -244,7 +246,8 @@ struct Composer: View {
                     model.send(text: "", topic: topic, replyTo: replyTo?.id, progressItem: replyItem, attachments: [note])
                     replyTo = nil
                     replyItem = nil
-                } : nil
+                } : nil,
+                keptVoice: keepVoice
             )
             .environment(model)
             // A screen of its own, whatever room the chat behind it has.
@@ -416,6 +419,11 @@ struct Composer: View {
         guard !askedPeople, let topic, model.isSharedChat(topic) else { return }
         askedPeople = true
         Task { await model.refreshChatPeople(topic) }
+    }
+
+    /// A note a link cut off stays unsent in this chat.
+    private func keepVoice(_ note: OutgoingAttachment) {
+        model.send(text: "", topic: topic, replyTo: replyTo?.id, progressItem: replyItem, attachments: [note], held: true)
     }
 
     private func send() {
