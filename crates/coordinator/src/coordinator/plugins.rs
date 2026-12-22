@@ -438,13 +438,12 @@ pub fn worker_call(
         )?;
         match vendetta_protocol::read_frame(&mut from_worker)? {
             Some(Frame::Response {
-                error: None,
                 result,
+                error,
+                uncertain,
                 ..
-            }) => Ok(result.unwrap_or(Value::Null)),
-            Some(Frame::Response {
-                error: Some(error), ..
-            }) => bail!("{error}"),
+            }) => Frame::outcome(result, error, uncertain)
+                .map_err(|failed| failed.into_error(anyhow::Error::msg)),
             other => bail!("coordinator_unreachable: worker {worker} answered {other:?}"),
         }
     };

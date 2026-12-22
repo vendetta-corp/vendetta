@@ -1128,6 +1128,7 @@ fn an_oversized_reply_becomes_an_error_instead_of_closing_the_connection() {
             id: 7,
             result: None,
             error: Some("Control response exceeds the frame limit".into()),
+            uncertain: false,
         })
     );
     assert_eq!(
@@ -1136,6 +1137,7 @@ fn an_oversized_reply_becomes_an_error_instead_of_closing_the_connection() {
             id: 8,
             result: Some(json!({"small": true})),
             error: None,
+            uncertain: false,
         })
     );
 }
