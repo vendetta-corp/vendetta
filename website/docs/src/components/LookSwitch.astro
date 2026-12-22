@@ -16,6 +16,14 @@ const looks = [["a", "A"], ["b", "B"], ["c", "C"]] as const;
       paint();
     });
   }
+  // The other site keeps the look: they are two addresses.
+  document.addEventListener("click", (event) => {
+    const link = (event.target as HTMLElement).closest<HTMLAnchorElement>("a[href]");
+    if (!link || link.origin === location.origin || !link.hostname.endsWith(".pages.dev")) return;
+    const url = new URL(link.href);
+    url.searchParams.set("look", root.dataset.look ?? "a");
+    link.href = url.href;
+  }, true);
   paint();
 </script>
 <style>
