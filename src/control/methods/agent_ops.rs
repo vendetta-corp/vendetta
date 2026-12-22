@@ -1,8 +1,8 @@
 //! Agent input preflight, guarded close/kill, idle-stop eligibility, and image sending.
 
 use super::{
-    Agent, Arc, Context, Control, Duration, Identity, Input, InputBlockReason, Pane, Path, PathBuf,
-    Result, State, Terminal, ancestors, discovery, ensure, fs, history, io, process_key,
+    Agent, Arc, Context, Control, Duration, HashMap, Identity, Input, InputBlockReason, Pane, Path,
+    PathBuf, Result, State, Terminal, ancestors, discovery, ensure, fs, history, io, process_key,
     recent_read, serialized_key,
 };
 use serde_json::{Value, json};
@@ -111,11 +111,32 @@ impl Control {
                 .is_some_and(|(_, name)| !vendetta_agents::terminals::terminal::is_shell(name)),
             "Agent has exited into a shell"
         );
+        // A sandbox's host asks from outside it, from no agent's terminal; its
+        // reporter may be gone, its link cut, before what it brought runs.
+        if !self.sandbox_link {
+            self.outside_of(&agent, pane.as_ref(), &processes)?;
+        }
+        ensure!(
+            vendetta_protocol_rt::process::foreground(agent.pid)
+                .context("The agent's process is gone")?,
+            InputBlockReason::NotForeground
+        );
+        Ok((pane, agent, panes))
+    }
+
+    /// Refuses a caller that `agent`, or its pane, runs: an agent never types
+    /// into its own terminal.
+    fn outside_of(
+        &self,
+        agent: &Agent,
+        pane: Option<&Pane>,
+        processes: &HashMap<u32, (u32, String)>,
+    ) -> Result<()> {
         let mut parent = self.caller();
         let mut ancestry_complete = false;
         for _ in 0..128 {
             ensure!(
-                parent != agent.pid && pane.as_ref().is_none_or(|pane| parent != pane.pid),
+                parent != agent.pid && pane.is_none_or(|pane| parent != pane.pid),
                 InputBlockReason::OwnTerminal
             );
             if parent == 0 {
@@ -131,12 +152,7 @@ impl Control {
             ancestry_complete,
             "Cannot establish control process ancestry"
         );
-        ensure!(
-            vendetta_protocol_rt::process::foreground(agent.pid)
-                .context("The agent's process is gone")?,
-            InputBlockReason::NotForeground
-        );
-        Ok((pane, agent, panes))
+        Ok(())
     }
 
     pub(super) fn writable(

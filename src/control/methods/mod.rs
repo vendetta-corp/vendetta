@@ -263,8 +263,6 @@ impl Control {
         self.sandbox_link || self.coordinator_link
     }
 
-    /// This connection is a sandbox's link from its host, which decided
-    /// the origin of each prompt it sends.
     /// Whether this connection is the coordinator's link into this worker.
     pub(crate) fn is_coordinator_link(&self) -> bool {
         self.coordinator_link
@@ -287,7 +285,9 @@ impl Control {
         self
     }
 
-    pub(super) fn sandbox_link(mut self, link: bool) -> Self {
+    /// This connection is a sandbox's link from its host, which decided
+    /// the origin of each prompt it sends.
+    pub(crate) fn sandbox_link(mut self, link: bool) -> Self {
         self.sandbox_link = link;
         self
     }

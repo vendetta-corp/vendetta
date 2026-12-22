@@ -224,6 +224,37 @@ fn stop_sends_one_sigterm_a_guard_spares_dialogs_and_a_gone_handle_refuses_all()
     );
 }
 
+/// A cut link ends its sandbox's reporter while a command it brought is still to
+/// run: that the reporter is gone refuses nothing, as it would for a caller that
+/// may have been the agent's own.
+#[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS names a script's process after its shell, so no harness detects it"
+)]
+fn a_hosts_command_runs_though_its_reporter_is_gone() {
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "cut");
+    world.status(&agent, json!({"state": "idle"}));
+    id_of(&world, &agent);
+    let mut reporter = std::process::Command::new("true").spawn().unwrap();
+    reporter.wait().unwrap();
+    for link in [false, true] {
+        let mut control = Control::new(world.terminals.clone())
+            .owner(Owner::Always)
+            .peer(reporter.id())
+            .sandbox_link(link);
+        let listing = control.call("list_agents", json!({})).unwrap();
+        let listed = listing["agents"].as_array().unwrap();
+        let listed = listed.iter().find(|listed| listed["pid"] == agent.pid);
+        let closed = control
+            .call("close_agent", json!({"id": listed.unwrap()["id"]}))
+            .unwrap();
+        assert_eq!(closed["terminated"], link, "{closed}");
+        assert_eq!(agent.alive_as_started(), !link);
+    }
+}
+
 #[test]
 #[cfg_attr(
     target_os = "macos",

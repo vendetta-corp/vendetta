@@ -31,7 +31,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fixtures import cut_link  # noqa: E402
-from fixtures.boxes import FAKE, Boxes, host_binary  # noqa: E402
+from fixtures.boxes import FAKE, Boxes, host_binary, remove_scratch  # noqa: E402
 import owned_worker  # noqa: E402
 from sandboxes import RELAY, Owner, proxy_fixture, run, sandbox_agents, wait  # noqa: E402
 
@@ -140,7 +140,8 @@ listen = "{relay_socket}"
                 started = time.monotonic()
                 sent = owner.frame('send_message', {'id': handle, 'text': text}, 170)
                 took = time.monotonic() - started
-                assert sent.get('error') is None and cuts.left() == [], (text, sent, cuts.left())
+                assert (sent.get('result') or {}).get('submitted') is True and cuts.left() == [], (
+                    text, sent, cuts.left())
                 wait(lambda: heard(text) and idle([agent['process_key']]),
                      lambda: f'{text} to reach the agent and be answered: {heard("cut")}', timeout=60)
                 return took
@@ -225,7 +226,7 @@ listen = "{relay_socket}"
         if options.keep:
             print(f'kept {scratch}')
         else:
-            shutil.rmtree(scratch, ignore_errors=True)
+            remove_scratch(scratch)
         left = boxes.containers() if options.keep else []
         assert container not in left, f'{container} was left behind'
     print('sandbox_link_cut: ok')
