@@ -28,13 +28,13 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     time::Duration,
 };
 use vendetta_link::{Channels, EVENTS, Pipe, Pipes, Side, pipes::SuspendedPipe};
-use vendetta_protocol::{Event, Failed, Frame};
+use vendetta_protocol::{Event, Failed, Frame, rpc::coordinator::LINK_PROTOCOL};
 use vendetta_protocol_rt::Uncertain;
 use wire::{Line, Own};
 
@@ -94,7 +94,8 @@ pub struct Link {
     next_id: AtomicU64,
     closed: AtomicBool,
     suspending: AtomicBool,
-    resumable_pipes: AtomicBool,
+    /// The link protocol both ends speak.
+    protocol: AtomicU32,
     /// The peer's channels into this end: the local stream serving each.
     served: Mutex<HashMap<u32, UnixStream>>,
     /// Channels this end opened as streams ([`Link::open_stream`]): the far
@@ -141,7 +142,7 @@ impl Link {
                 next_id: AtomicU64::new(1),
                 closed: AtomicBool::new(false),
                 suspending: AtomicBool::new(false),
-                resumable_pipes: AtomicBool::new(true),
+                protocol: AtomicU32::new(LINK_PROTOCOL),
                 served: Mutex::default(),
                 streams: Mutex::default(),
                 generation: AtomicU64::new(0),
@@ -166,12 +167,19 @@ impl Link {
         )
     }
 
-    pub fn set_resumable_pipes(&self, resumable: bool) {
-        self.resumable_pipes.store(resumable, Ordering::Release);
+    /// The link protocol both ends speak, as their hello settled.
+    pub fn set_protocol(&self, protocol: u32) {
+        self.protocol.store(protocol, Ordering::Release);
     }
 
     pub fn resumable_pipes(&self) -> bool {
-        self.resumable_pipes.load(Ordering::Acquire)
+        self.protocol.load(Ordering::Acquire) >= 7
+    }
+
+    /// Whether the peer reads an answer's `uncertain`, and takes the request
+    /// IDs passed on to it.
+    pub fn tells_outcomes(&self) -> bool {
+        self.protocol.load(Ordering::Acquire) >= 8
     }
 
     /// Readable whenever a line is queued, until the next [`Driver::pass`].

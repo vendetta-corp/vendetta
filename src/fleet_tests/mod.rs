@@ -538,6 +538,16 @@ impl StandIn {
 
     /// Links it, answering the coordinator's channels with `answer`.
     pub(crate) fn link(&self, coordinator: &Coordinator, answer: Answer) -> Linked {
+        self.link_as(coordinator, LINK_PROTOCOL, answer)
+    }
+
+    /// [`Self::link`], as a worker that speaks link protocol `protocol`.
+    pub(crate) fn link_as(
+        &self,
+        coordinator: &Coordinator,
+        protocol: u32,
+        answer: Answer,
+    ) -> Linked {
         let _entered = self.instance.enter();
         let mut socket = client::dial(&coordinator.direct, WAIT).unwrap();
         serve::send(
@@ -545,7 +555,7 @@ impl StandIn {
             &Line::Other(Own::Hello(LinkHello {
                 worker_id: self.id.clone(),
                 token: self.token.clone(),
-                protocol: LINK_PROTOCOL,
+                protocol,
                 version: "0".into(),
                 revision: None,
                 build: "stand-in".into(),
@@ -588,6 +598,7 @@ impl StandIn {
             }
         });
         let (link, lines) = Link::new(vendetta_link::Side::Dialer, accept, Box::new(|_| {}));
+        link.set_protocol(protocol);
         let heard = Arc::new((Mutex::new(Vec::<Own>::new()), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
         {

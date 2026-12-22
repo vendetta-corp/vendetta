@@ -14,17 +14,20 @@ struct Behind {
     answer: Answer,
     lost: Arc<AtomicBool>,
     ran: Arc<AtomicBool>,
+    /// A retried command came with a request ID.
+    under_id: Arc<AtomicBool>,
 }
 
 impl Behind {
     fn new(coordinator: &Coordinator, b: &Arc<Worker>, name: &str) -> Self {
-        let (lost, ran) = (
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-        );
+        let flag = || Arc::new(AtomicBool::new(false));
+        let (lost, ran, under_id) = (flag(), flag(), flag());
         let answer: Answer = {
-            let (b, lost, ran) = (b.clone(), lost.clone(), ran.clone());
+            let (b, lost, ran, under_id) = (b.clone(), lost.clone(), ran.clone(), under_id.clone());
             Arc::new(move |method, mut params| {
+                if params.get("request_id").is_some() {
+                    under_id.store(true, Ordering::Release);
+                }
                 // Decided by A, and taken on a coordinator's connection only.
                 if let Some(params) = params.as_object_mut() {
                     params.remove("origin");
@@ -44,11 +47,13 @@ impl Behind {
             answer,
             lost,
             ran,
+            under_id,
         }
     }
 
     /// `ask` of `a`, whose answer B's link ends before.
     fn cut_off(&self, linked: Linked, a: &Worker, method: &str, ask: &Value) -> anyhow::Error {
+        self.ran.store(false, Ordering::Release);
         self.lost.store(true, Ordering::Release);
         let error = thread::scope(|scope| {
             let asked = scope.spawn(|| a.try_call(method, ask.clone()).unwrap_err());
@@ -66,6 +71,18 @@ impl Behind {
     fn link(&self, coordinator: &Coordinator) -> Linked {
         self.stand_in.link(coordinator, self.answer.clone())
     }
+
+    /// Links B as a worker of link protocol 7.
+    fn link_older(&self, coordinator: &Coordinator) -> Linked {
+        self.stand_in.link_as(coordinator, 7, self.answer.clone())
+    }
+}
+
+/// `worker`'s coordinator speaks `protocol` from now on, on the link it has.
+fn coordinator_speaks(worker: &Worker, protocol: u32) {
+    worker
+        .0
+        .run(|| vendetta_base::link::link().unwrap().set_protocol(protocol));
 }
 
 /// `agent` as `worker` lists it from another worker.
@@ -126,6 +143,58 @@ fn a_call_cut_off_after_it_was_written_is_uncertain_and_asked_again_gives_its_fi
     let refused = a.0.run(|| fresh.call("send_message", anew)).unwrap();
     assert_eq!(refused["rejected"], true, "{refused}");
     assert_eq!(times(&agent, "anew"), 0);
+}
+
+/// An older worker, or coordinator, keeps no results for others: a command cut
+/// off there stays uncertain, whatever they speak later, and never runs again.
+#[test]
+fn a_command_cut_off_with_an_older_end_stays_uncertain_and_never_runs_again() {
+    timers(&[("COORDINATOR_POLL", "200"), ("AGENT_SCAN", "250")]);
+    let coordinator = Coordinator::start("");
+    let (a, b) = (Worker::start("a", ""), Arc::new(Worker::start("b", "")));
+    a.join(&coordinator, "a");
+    let agent = b.0.start_agent(&b.0.dir, "older");
+    let behind = Behind::new(&coordinator, &b, "b");
+    let again = |ask: &Value, text: &str| {
+        let error = a.try_call("send_message", ask.clone()).unwrap_err();
+        assert!(uncertain(&error), "read as a refusal: {error:#}");
+        assert_eq!(times(&agent, text), 1);
+    };
+
+    // B speaks 7: it is asked without the ID.
+    let linked = behind.link_older(&coordinator);
+    let id = seen(&a, &agent)["id"].clone();
+    let ask = json!({"id": id, "text": "older worker", "request_id": "turn-1"});
+    let error = behind.cut_off(linked, &a, "send_message", &ask);
+    assert!(uncertain(&error), "read as a refusal: {error:#}");
+    let linked = behind.link(&coordinator);
+    seen(&a, &agent);
+    again(&ask, "older worker");
+
+    // The coordinator speaks 7.
+    coordinator_speaks(&a, 7);
+    let ask = json!({"id": id, "text": "older coordinator", "request_id": "turn-2"});
+    let error = behind.cut_off(linked, &a, "send_message", &ask);
+    assert!(uncertain(&error), "read as a refusal: {error:#}");
+    let linked = behind.link(&coordinator);
+    seen(&a, &agent);
+    again(&ask, "older coordinator");
+    assert!(!behind.under_id.load(Ordering::Acquire), "an ID passed on");
+
+    // First passed on, then the coordinator was rolled back.
+    coordinator_speaks(&a, LINK_PROTOCOL);
+    let ask = json!({"id": id, "text": "rolled back", "request_id": "turn-3"});
+    let error = behind.cut_off(linked, &a, "send_message", &ask);
+    assert!(uncertain(&error), "read as a refusal: {error:#}");
+    let _linked = behind.link(&coordinator);
+    seen(&a, &agent);
+    coordinator_speaks(&a, 7);
+    again(&ask, "rolled back");
+    // And back: its first result.
+    coordinator_speaks(&a, LINK_PROTOCOL);
+    let sent = a.call("send_message", ask);
+    assert_eq!(sent["submitted"], true, "{sent}");
+    assert_eq!(times(&agent, "rolled back"), 1);
 }
 
 /// Its agent gone with the first ask, the second still learns that it ended it.

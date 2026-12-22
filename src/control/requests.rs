@@ -360,6 +360,16 @@ impl Ticket {
         Ok(())
     }
 
+    /// That worker keeps no results: this ask goes there without the ID, so
+    /// only this ledger answers for it.
+    pub(crate) fn keep_here(&mut self) {
+        self.passed = false;
+        self.ledger.update(&self.key, |request| {
+            request.passed_on = None;
+            true
+        });
+    }
+
     /// Records how the command ended, and gives what to answer: a result is
     /// kept, as is an uncertain error; a refusal (`rejected`) or any other
     /// error ran nothing, and is forgotten so the same command may run

@@ -482,7 +482,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             );
         }
         let mut was_linked = false;
-        let mut downgrade_to_6 = false;
+        let mut speaks_less = false;
         let result = linked(
             LinkContext {
                 path,
@@ -493,7 +493,7 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
                 publish,
                 hooks: &hooks,
             },
-            &mut downgrade_to_6,
+            &mut speaks_less,
             || {
                 was_linked = true;
                 backoff.reset();
@@ -506,8 +506,9 @@ fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks)
             },
         );
         super::leases::unlinked();
-        if downgrade_to_6 && hello_protocol > LINK_PROTOCOL_MIN {
-            hello_protocol = LINK_PROTOCOL_MIN;
+        if speaks_less && hello_protocol > LINK_PROTOCOL_MIN {
+            // An older coordinator: the newest protocol it speaks too.
+            hello_protocol -= 1;
             fast_retry = true;
             continue;
         }
@@ -558,7 +559,8 @@ struct LinkContext<'a> {
 /// One link: hello, then the link both ways until it ends, goes silent, or
 /// this worker leaves or changes coordinator. `up` runs once it is welcome.
 /// While it is up, this worker's listings hold the fleet's (`fleet.rs`).
-fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) -> Result<()> {
+/// `speaks_less`: the coordinator refused this protocol for an older one.
+fn linked(ctx: LinkContext<'_>, speaks_less: &mut bool, up: impl FnOnce()) -> Result<()> {
     let LinkContext {
         path,
         url,
@@ -605,7 +607,7 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
         }
         Own::Refused { error } => {
             if hello_protocol > LINK_PROTOCOL_MIN && error.contains("link protocol 6") {
-                *downgrade_to_6 = true;
+                *speaks_less = true;
             }
             bail!("The coordinator refused this worker: {error}");
         }
@@ -622,8 +624,8 @@ fn linked(ctx: LinkContext<'_>, downgrade_to_6: &mut bool, up: impl FnOnce()) ->
     };
     let (link, lines) =
         vendetta_base::link::Link::new(vendetta_link::Side::Dialer, accept, on_event);
-    let resumable = negotiated >= 7;
-    link.set_resumable_pipes(resumable);
+    link.set_protocol(negotiated);
+    let resumable = link.resumable_pipes();
     *CURRENT_LINK.lock().unwrap() = Some(link.clone());
     // What happened while unlinked is the fleet's to reread, not to pass on.
     while hooks.events.lock().unwrap().try_recv().is_ok() {}

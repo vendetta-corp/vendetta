@@ -67,6 +67,13 @@ impl Control {
         Ok(())
     }
 
+    /// Takes back [`Self::pass_on`]: where the command goes keeps no IDs.
+    pub(crate) fn keep_here(&mut self, method: &str) {
+        if let Some(asked) = self.asked.as_mut().filter(|a| a.ticket.method() == method) {
+            asked.ticket.keep_here();
+        }
+    }
+
     /// See [`vendetta_people::people::handle::Handle::passed_on`].
     pub(crate) fn passed_on(&self, method: &str) -> Option<PassedOn> {
         self.asked
@@ -78,7 +85,7 @@ impl Control {
     /// Refuses to run here what its first ask passed on to another worker,
     /// where it may have run: a launch whose place changed since, or whose
     /// worker is out of reach.
-    pub(super) fn runs_here(&self, method: &str) -> Result<()> {
+    pub(crate) fn runs_here(&self, method: &str) -> Result<()> {
         if let Some(before) = self.passed_on(method) {
             bail!("{} cannot be asked now, where it first went", before.to);
         }

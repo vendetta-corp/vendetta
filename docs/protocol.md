@@ -136,7 +136,8 @@ goes there once more under the same ID, so once that worker is reachable its fir
 result comes back and nothing runs twice; until then every answer is uncertain. One that
 never left (`worker_unreachable`, `sandbox_unreachable`, `peer_unreachable`) is a
 refusal. IDs of different callers never meet: each link passes an ID on as one of its
-own caller's.
+own caller's. A worker or coordinator below link protocol 8 keeps no results for others:
+the command goes there without its ID, and cut off it stays uncertain, never run again.
 
 So asking again under the same ID after an uncertain outcome is safe, on any connection.
 `Client::call_once` makes the ID and, when the call is uncertain, connects once
@@ -2384,8 +2385,10 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-Every link speaks link protocol 6 or 7 (`LINK_PROTOCOL_MIN` = 6, `LINK_PROTOCOL` = 7);
-anything outside that range is refused.
+Every link speaks link protocol 6 to 8 (`LINK_PROTOCOL_MIN` = 6, `LINK_PROTOCOL` = 8);
+anything outside that range is refused, and the worker says hello again one lower. 7 adds
+resumable pipes, 8 a request ID passed on and `uncertain` on an answer. An end below 8 gets
+the channel ended in place of an uncertain answer, which it reads as uncertain.
 
 Each WebSocket text message is one line of `crates/link`'s envelope. A connection's
 first line is the worker's:
