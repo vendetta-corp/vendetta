@@ -1,7 +1,8 @@
 //! A person's prompt to an agent shared with them, cut off on its way from
 //! the sharer's worker to the sandbox: uncertain on a connection that stays,
 //! and asked again under its request ID, on any of their connections, it
-//! runs once. The sharer's own request of the same ID is another.
+//! runs once, its result theirs alone also after the agent ended. The
+//! sharer's own request of the same ID is another.
 
 use super::people::{Linked, registry};
 use super::sandbox::{Host, PREFIX};
@@ -10,11 +11,11 @@ use vendetta_people::people::peers::shares;
 
 const NAME: &str = "demo";
 
-/// The shared agent's handle on `ana`'s connection.
-fn listed(ana: &mut Linked) -> Value {
+/// The shared agent's handle on a person's connection.
+fn listed(person: &mut Linked) -> Value {
     let mut id = Value::Null;
     wait("the shared agent listed", || {
-        let agents = ana.call("list_agents", json!({})).unwrap();
+        let agents = person.call("list_agents", json!({})).unwrap();
         id = agents["agents"][0]["id"].clone();
         id.is_string()
     });
@@ -34,21 +35,23 @@ fn a_persons_prompt_cut_off_on_its_way_is_uncertain_and_asked_again_runs_once() 
     );
     registry(
         &host.worker.run(vendetta_protocol_rt::state_directory),
-        &[("ana", "Ana")],
+        &[("ana", "Ana"), ("eve", "Eve")],
     );
     host.create(NAME);
-    host.worker
-        .run(|| {
-            shares::update(|shares| {
-                shares.add(shares::Share {
-                    id: shares::new_id()?,
-                    project: NAME.into(),
-                    person: "ana".into(),
-                    created_ms: 1,
+    for person in ["ana", "eve"] {
+        host.worker
+            .run(|| {
+                shares::update(|shares| {
+                    shares.add(shares::Share {
+                        id: shares::new_id()?,
+                        project: NAME.into(),
+                        person: person.into(),
+                        created_ms: 1,
+                    })
                 })
             })
-        })
-        .unwrap();
+            .unwrap();
+    }
     host.worker
         .call(
             "create_agent",
@@ -102,4 +105,36 @@ fn a_persons_prompt_cut_off_on_its_way_is_uncertain_and_asked_again_runs_once() 
     assert_eq!(submitted["submitted"], true, "{submitted}");
     wait("the agent to take both", || took("from the owner") > 0);
     assert_eq!((took("from ana"), took("from the owner")), (1, 1));
+
+    // Cut off once more; it arrives, and the agent ends before they ask again.
+    let mut eve = Linked::to_admin(&host.worker, "eve", "eve");
+    let ask = |id: Value| json!({"id": id, "text": "the last one", "request_id": "turn-2"});
+    let (anas, others, eves) = (listed(&mut ana), listed(&mut other), listed(&mut eve));
+    host.boxes.freeze_at(&container, "send_message");
+    let cut_off = ana.answer("send_message", ask(anas.clone()));
+    assert_eq!(cut_off["uncertain"], true, "{cut_off}");
+    let inside = host.inside(NAME);
+    let here = inside.call("list_agents", json!({})).unwrap()["agents"][0]["id"].clone();
+    let mut arrives = ask(here.clone());
+    arrives["request_id"] = json!(vendetta_protocol_rt::scoped_request_id(
+        "person:ana",
+        "turn-2"
+    ));
+    let arrived = inside.call("send_message", arrives).unwrap();
+    assert_eq!(arrived["submitted"], true, "{arrived}");
+    wait("the agent to take it", || took("the last one") > 0);
+    inside.call("close_agent", json!({"id": here})).unwrap();
+    wait("the agent gone", || host.agents(NAME).is_empty());
+    let mut sent = Value::Null;
+    wait("its result though the agent ended", || {
+        sent = ana.answer("send_message", ask(anas.clone()));
+        sent["result"]["submitted"] == true
+    });
+    let answered = other.answer("send_message", ask(others));
+    assert_eq!(answered["result"]["submitted"], true, "{answered}");
+    let refused = eve.answer("send_message", ask(eves));
+    let why = refused["error"].as_str().unwrap_or_default();
+    assert!(why.starts_with("share_none"), "{refused}");
+    assert_ne!(refused["uncertain"], true, "{refused}");
+    assert_eq!(took("the last one"), 1);
 }

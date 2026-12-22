@@ -140,7 +140,8 @@ and 1024 for all other callers.
 A command about an agent of another worker, a sandbox, or a person carries its ID to the
 worker that runs it, which keeps it as above. Asked again after an uncertain outcome, it
 goes there once more under the same ID, so once that worker is reachable its first
-result comes back and nothing runs twice; until then every answer is uncertain. One that
+result comes back and nothing runs twice, also after the agent ended; until then every
+answer is uncertain. A person gets theirs while the agent is shared with them. One that
 never left (`worker_unreachable`, `sandbox_unreachable`, `peer_unreachable`) is a
 refusal. Each link passes an ID on as its own caller's, so those of different people,
 sandboxes and workers never meet; all callers on one worker share its IDs. A worker or coordinator below link protocol 8 keeps no results for others:
