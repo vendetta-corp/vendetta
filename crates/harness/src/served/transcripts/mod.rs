@@ -49,7 +49,7 @@ pub(super) struct Cursor {
     pub(super) provider: String,
     pub(super) session_id: String,
     pub(super) path_hash: u64,
-    /// Only for a cursor after the header alone ([`in_place`]).
+    /// Told apart from a rewrite or a copy by it ([`in_place`]).
     pub(super) inode: u64,
     pub(super) offset: u64,
     pub(super) anchor: u64,
@@ -171,16 +171,21 @@ pub(crate) fn read_final(provider: &Kit, reference: &FinalReference) -> Result<S
     Ok(message.text)
 }
 
-/// Whether `line` is the conversation's own header, which every file of it has.
-fn is_header(provider: &Kit, line: &[u8], session_id: &str) -> bool {
-    serde_json::from_slice::<Value>(line)
-        .is_ok_and(|value| provider.record_id(&value) == Some(session_id))
+/// Whether `line`, found in another file, tells a place in the conversation: a
+/// record with an id of its own does; its header, or a line that may be
+/// written again and again, does not.
+fn tells_place(provider: &Kit, line: &[u8], session_id: &str) -> bool {
+    serde_json::from_slice::<Value>(line).is_ok_and(|value| {
+        provider.record_id(&value).is_some_and(|id| {
+            !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES && id != session_id
+        })
+    })
 }
 
 /// Whether the record a cursor was left after, `expected` its hash, still ends
-/// at `offset`. What it proves holds whatever file is at the path now: a
-/// rewrite, a copy, or the same one on a device mounted under another number.
-/// A header proves no continuity: after it alone, the file must be the same.
+/// at `offset`. The same file is told by its inode, whatever number its device
+/// is mounted under; in another, a rewrite or a copy, the record has to tell
+/// its place.
 fn in_place(
     provider: &Kit,
     file: &mut File,
@@ -193,13 +198,12 @@ fn in_place(
     }
     Ok(record_before(file, offset)?.is_some_and(|line| {
         hash_bytes(&line) == expected
-            && (metadata.ino() == inode || !is_header(provider, &line, session_id))
+            && (metadata.ino() == inode || tells_place(provider, &line, session_id))
     }))
 }
 
 /// Where a cursor whose place moved goes on, within the last `within` bytes:
-/// after the one record its anchor is of. That record carries an id of its
-/// own, as a header, or a line written again and again, tells no place.
+/// after the one record its anchor is of.
 fn recover_offset(
     provider: &Kit,
     file: &mut File,
@@ -209,13 +213,7 @@ fn recover_offset(
     expected: u64,
 ) -> Result<Option<u64>> {
     let found = find::newest(file, len, within, |line| {
-        hash_bytes(line) == expected
-            && serde_json::from_slice::<Value>(line).is_ok_and(|value| {
-                provider
-                    .record_id(&value)
-                    .is_some_and(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
-            })
-            && !is_header(provider, line, session_id)
+        hash_bytes(line) == expected && tells_place(provider, line, session_id)
     })?;
     Ok(found
         .filter(|found| found.alone)
