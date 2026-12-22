@@ -97,7 +97,7 @@ args = ["--approval-mode=yolo"]
 [harnesses.claude]
 args = ["--dangerously-skip-permissions"]
 [harnesses.opencode]
-env = { OPENCODE_PERMISSION = '"allow"' }
+env = { OPENCODE_PERMISSION = '"allow"' }   # OpenCode 2: args = ["--auto"]
 ```
 
 - A change applies to launches after it. Each launch saves its arguments, profile,

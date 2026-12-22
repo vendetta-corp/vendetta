@@ -48,8 +48,7 @@ Then follow [Install](/start/install/).
 | Worker, scheduler, chooser, app endpoint | Yes | Yes |
 | tmux as the terminal | Yes | Yes, with tmux from Homebrew |
 | Worker and scheduler from login | Scheduler by `install.sh`; the worker with a unit you enable | Both by `install.sh`, through launchd |
-| Claude Code, Codex, Antigravity CLI state | Yes | Yes |
-| omp and OpenCode state | Yes | No. Their integrations read `/proc`, so those agents report no state. |
+| Agents' state | Yes | Yes. omp and OpenCode need `vendetta` on their `PATH`. |
 | Desktop HUD | Hyprland | Drawn by the Vendetta app |
 | Kitty HUD | Hyprland | No |
 | Dictation | Hyprland: sends to the focused agent, or pastes | The Vendetta app: always pastes, never sends to an agent |
@@ -63,16 +62,15 @@ Then follow [Install](/start/install/).
 | Claude Code | 2.1.333 or newer | Its native Mod | From its transcript | Yes | Yes |
 | Codex | | Hooks, or its rollout files | From its transcript | No | Yes |
 | omp | 18.1.14 or newer for questions | Extension | From its transcript | Yes | Yes |
-| OpenCode | v2 SDK APIs for questions | Plugin | Terminal snapshot | Yes | Yes |
+| OpenCode | 1 (v2 SDK APIs for questions) or 2 | Plugin | Terminal snapshot | Yes | Yes |
 | Antigravity CLI | | Hooks and its transcript | From its transcript | Yes, in tmux | Yes |
 
 Notes by platform and setup:
 
-- **macOS:** omp and OpenCode agents are found but report no state.
 - **Without tmux or Kitty:** Claude Code, omp, and OpenCode still take prompts, questions, and interrupts through their own integrations. Prompts to Codex and Antigravity CLI are typed into a terminal, so they need a terminal.
 - **Approvals from the apps:** Claude Code's and omp's permission dialogs show as a card with Allow once and Deny; Antigravity CLI's permission prompt shows as a card with its own options, in tmux. Other providers' approvals, a Claude subagent's, and omp's while it has more than one open, are answered at the terminal.
 - **:term[Sandboxes]{id=sandbox}** run Claude Code and omp only, and have no Master.
-- **OpenCode with `opencode attach`:** the plugin runs in the server, so that pane shows as a process only.
+- **OpenCode 1 with `opencode attach`, and OpenCode 2's `opencode mini` and `opencode run`:** the plugin does not run in that terminal, so the pane shows as a process only.
 
 ## Clients
 

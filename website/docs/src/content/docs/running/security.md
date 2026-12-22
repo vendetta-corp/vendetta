@@ -91,7 +91,7 @@ What an agent is started with is `[harnesses.PROVIDER]` in the config, its :term
 | Claude Code | `args = ["--dangerously-skip-permissions"]` |
 | Codex | `args = ["--dangerously-bypass-approvals-and-sandbox"]`, which also turns off Codex's sandbox |
 | omp | `args = ["--approval-mode=yolo"]` |
-| OpenCode | `env = { OPENCODE_PERMISSION = '"allow"' }` |
+| OpenCode | `env = { OPENCODE_PERMISSION = '"allow"' }`; OpenCode 2: `args = ["--auto"]` |
 
 Each launch saves its arguments, and restoring that conversation reuses them. See [Managed agents](/using/agents/#launch-arguments).
 

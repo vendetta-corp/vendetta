@@ -154,7 +154,7 @@ unknown and it takes no remote input. Codex falls back to its rollout files.
 | Codex | `vendetta install codex` | Trust the hooks under `/hooks` in Codex. |
 | omp | `vendetta install omp` | Restart omp and resume; `/reload` does not reload extensions. After an update the worker restarts idle omp sessions itself. |
 | Claude Code 2.1.333+ | `vendetta install claude` | Restart Claude and resume; an idle session also reloads it by itself. |
-| OpenCode | `vendetta install opencode` | Restart OpenCode. |
+| OpenCode | `vendetta install opencode` | Restart OpenCode 1. OpenCode 2 loads it by itself. |
 | Antigravity CLI | `vendetta install agy` | Restart agy. |
 
 When Vendetta changes a file of yours (`settings.json`, `config.toml`, `config.yml`, `mcp.json`, …), it
@@ -168,8 +168,22 @@ Vendetta writes, such as the Claude Mod and the extensions, get no backup.
 - **omp** questions need omp 18.1.14+, and permission dialogs a release with
   `tool_approval_requested`. Its async jobs keep a finished turn running until they end,
   servers included.
-- **OpenCode** questions need its v2 SDK APIs. With `opencode attach` the plugin runs in
-  the server, so that pane is process-only.
+- **OpenCode 1** takes messages once its first prompt is typed in its terminal. Its questions
+  need its v2 SDK APIs, and its `opencode attach` panes are process-only, as the plugin runs
+  in the server.
+- **OpenCode 2**'s terminals share a background server: each is an agent, and the server is none.
+  - Stopping the last terminal that shows a session ends its turn and its background commands;
+    the server stays. A turn left running with `/new` goes on, as when you close OpenCode
+    yourself.
+  - `opencode mini` and `opencode run` load no terminal plugins, so they are process-only and
+    don't count as showing a session: stopping the last full terminal on it ends the turn
+    they follow.
+  - A first message from an app starts its session with OpenCode's default agent, whichever the
+    terminal's prompt has chosen. It is refused while that prompt holds text you have not
+    sent; what you start typing just as it arrives goes into the new session's prompt.
+  - A background command, a server too, keeps its agent working until it ends, and you are
+    told the agent finished only then. One that OpenCode marks `persistent` (its
+    `experimental.subagent_join`) does neither.
 - **Antigravity CLI** gets a Vendetta plugin in `~/.gemini/config/plugins/vendetta/`: its
   `hooks.json`, and two links, `skills` and `mcp_config.json`, to the `skills/` and `.mcp.json`
   of the folder of skills and tools you share with this worker's own agents. Its transcripts are
@@ -189,7 +203,7 @@ Rerun the install command, or from source `install.sh` after a `git pull`. It re
 scheduler, and on macOS the worker. Then:
 
 - on Linux, restart the worker;
-- restart OpenCode agents to load their new integrations; Claude Code reloads its Mod by
+- restart OpenCode 1 agents to load their new integrations (OpenCode 2 loads them by itself); Claude Code reloads its Mod by
   itself, an idle session at once and a working one when its turn ends; the worker
   restarts each omp agent idle for a minute with nothing typed, resuming its
   conversation, and never one mid-turn or with a question or approval open;
