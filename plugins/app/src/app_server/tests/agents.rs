@@ -449,6 +449,7 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
             "list_agents" => Some(Ok(json!({"agents": [
                 agent("ok", "running"),
                 agent("idle", "idle"),
+                agent("background", "running"),
                 agent("refused", "running"),
                 agent("lost", "running"),
                 agent("approval", "approval"),
@@ -465,6 +466,7 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
                 match name {
                     "ok" => Some(Ok(json!({"id": id, "interrupt_sent": true}))),
                     "idle" => refusal("not_running"),
+                    "background" => refusal("background_only"),
                     "refused" => refusal("screen_unread"),
                     _ => None,
                 }
@@ -478,7 +480,14 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
     let mut chats = std::collections::HashMap::new();
     let mut bound = Vec::new();
     for name in [
-        "ok", "idle", "refused", "lost", "approval", "asking", "gone",
+        "ok",
+        "idle",
+        "background",
+        "refused",
+        "lost",
+        "approval",
+        "asking",
+        "gone",
     ] {
         let thread = app
             .create(&format!("▶ vendetta / {name}"), Some(&group))
@@ -548,6 +557,7 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
     assert_eq!(sent(&calls.lock().unwrap()), 1, "interrupted once");
     for (request, chat, says) in [
         ("2", "idle", "isn't working on a turn"),
+        ("2b", "background", "stopping the agent ends it"),
         ("3", "refused", "or stop it in the terminal."),
     ] {
         let reply = interrupt(request, &chats[chat]);

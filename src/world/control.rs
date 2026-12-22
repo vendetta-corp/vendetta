@@ -347,3 +347,92 @@ fn shared_listing_caches_reflect_writes_immediately() {
         "{projects_after}"
     );
 }
+
+#[test]
+fn an_unknown_agent_says_why_it_takes_no_message_and_never_its_bridges_marker() {
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "unknown");
+    let id = id_of(&world, &agent);
+    let told = |detail: &str| {
+        world.status(&agent, json!({"state": "unknown", "detail": detail}));
+        wait("the agent reads unknown", || {
+            world
+                .listed(&agent)
+                .is_some_and(|listed| listed["detail"] == detail)
+        });
+        let sent = world
+            .call("send_message", json!({"id": id, "text": "hello"}))
+            .unwrap();
+        assert_eq!(sent["reason"], "unknown_state", "{sent}");
+        let key = world.listed(&agent).unwrap()["process_key"].clone();
+        let held = world
+            .call(
+                "deliver_first",
+                json!({"agent": key, "prompt": "hello", "wait_ms": 1}),
+            )
+            .unwrap();
+        assert_eq!(held["outcome"], "waiting", "{held}");
+        (sent["message"].clone(), held["reason"].clone())
+    };
+    let why = "Takes messages once its first prompt is typed";
+    assert_eq!(told(why), (json!(format!("{why}.")), json!(why)));
+    let (message, reason) = told("fixture-native-unknown");
+    assert_eq!(message, Value::Null);
+    assert_eq!(reason, "The agent is not taking input yet (unknown_state)");
+}
+
+#[test]
+fn with_only_background_work_delete_and_interrupt_both_say_that_stopping_ends_it() {
+    let world = World::new();
+    let agent = world.spawn(&world.project("work"), "background");
+    let id = id_of(&world, &agent);
+    world.status(
+        &agent,
+        json!({"state": "idle", "background": [{"id": "b1", "kind": "shell"}]}),
+    );
+    wait("its background work shows", || {
+        world
+            .listed(&agent)
+            .is_some_and(|listed| listed["background"]["jobs"] == 1)
+    });
+    let interrupted = world.call("interrupt_agent", json!({"id": id})).unwrap();
+    assert_eq!(interrupted["interrupt_sent"], false, "{interrupted}");
+    assert_eq!(interrupted["reason"], "background_only", "{interrupted}");
+    let key = world.listed(&agent).unwrap()["conversation_key"].clone();
+    let deleted = world.call("delete_agent", json!({"agent": key})).unwrap();
+    assert_eq!(deleted["rejected"], true, "{deleted}");
+    let reason = deleted["reason"].as_str().unwrap();
+    assert!(reason.contains("stop it first"), "{deleted}");
+    assert!(!reason.contains("interrupt"), "{deleted}");
+    // omp's record says running past its turn's end, naming the work.
+    world.status(
+        &agent,
+        json!({"state": "running", "detail": "Working", "background": [{"id": "bg_1", "kind": "shell"}]}),
+    );
+    wait("it reads as in a turn", || {
+        world
+            .listed(&agent)
+            .is_some_and(|listed| listed["background"].is_null() && listed["state"] == "running")
+    });
+    let interrupted = world.call("interrupt_agent", json!({"id": id})).unwrap();
+    assert_eq!(interrupted["reason"], "background_only", "{interrupted}");
+    let deleted = world.call("delete_agent", json!({"agent": key})).unwrap();
+    let reason = deleted["reason"].as_str().unwrap();
+    assert!(reason.contains("stop it first"), "{deleted}");
+    assert!(!reason.contains("interrupt"), "{deleted}");
+    // A turn of its own is waited for or interrupted.
+    world.status(
+        &agent,
+        json!({"state": "running", "detail": "On its own", "background": []}),
+    );
+    wait("its turn shows", || {
+        world
+            .listed(&agent)
+            .is_some_and(|listed| listed["detail"] == "On its own")
+    });
+    let interrupted = world.call("interrupt_agent", json!({"id": id})).unwrap();
+    assert_eq!(interrupted["reason"], "unavailable", "{interrupted}");
+    let deleted = world.call("delete_agent", json!({"agent": key})).unwrap();
+    let reason = deleted["reason"].as_str().unwrap();
+    assert!(reason.contains("interrupt it first"), "{deleted}");
+}

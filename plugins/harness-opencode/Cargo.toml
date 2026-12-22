@@ -16,9 +16,7 @@ anyhow.workspace = true
 rusqlite.workspace = true
 schemars.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-protocol-rt = { path = "../../crates/protocol-rt" }
 vendetta-harness = { path = "../../crates/harness" }
-
-[dev-dependencies]
-tempfile.workspace = true

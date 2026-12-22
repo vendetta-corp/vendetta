@@ -99,6 +99,18 @@ impl State {
     }
 }
 
+/// The states a native bridge's record names in its detail, as `{id}-native-{state}`.
+pub const NATIVE_STATES: [&str; 6] = ["running", "idle", "input", "approval", "limited", "unknown"];
+
+/// What an agent's `detail` says to its owner: empty where it only marks a
+/// native bridge's own record ([`NATIVE_STATES`]).
+pub fn detail_words(detail: &str) -> &str {
+    let native = detail
+        .split_once("-native-")
+        .is_some_and(|(id, state)| !id.is_empty() && NATIVE_STATES.contains(&state));
+    if native { "" } else { detail.trim() }
+}
+
 /// An agent the worker found in a pane, as panes carry it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Agent {
@@ -185,6 +197,10 @@ pub struct AgentInfo {
     pub title: String,
     #[serde(default)]
     pub state: State,
+    /// What it is doing or asks, as its provider says ([`detail_words`]);
+    /// read, never written on.
+    #[serde(default, skip_serializing)]
+    pub detail: String,
     /// 0 for a sandbox's or another person's agent.
     #[serde(default)]
     pub pid: u32,

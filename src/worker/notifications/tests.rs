@@ -26,6 +26,7 @@ fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
         project: "PRIVATE_PROJECT".into(),
         tab: "PRIVATE_TAB".into(),
         background: Vec::new(),
+        events: Vec::new(),
     }
 }
 

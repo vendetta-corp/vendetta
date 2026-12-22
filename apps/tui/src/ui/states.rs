@@ -209,8 +209,7 @@ impl App {
                 title: title.split_whitespace().collect::<Vec<_>>().join(" "),
                 project,
                 shown: self.teams.shown(agent),
-                detail: agent
-                    .detail
+                detail: vendetta_protocol::detail_words(&agent.detail)
                     .split_whitespace()
                     .collect::<Vec<_>>()
                     .join(" "),

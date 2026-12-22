@@ -225,15 +225,7 @@ pub(super) fn agent(entry: &Value) -> OverviewAgent {
         _ if entry["starting"] == true => "starting",
         _ => "unknown",
     };
-    // A native bridge's detail marks its own records; it says nothing about the work.
-    let native = entry["provider"]
-        .as_str()
-        .map(|id| vendetta_harness::native::detail(id, ""))
-        .unwrap_or_default();
-    let detail = entry["detail"]
-        .as_str()
-        .filter(|detail| native.is_empty() || !detail.starts_with(&native))
-        .unwrap_or_default();
+    let detail = vendetta_protocol::detail_words(entry["detail"].as_str().unwrap_or_default());
     // A member long idle with nothing to do, which its manager may have forgotten.
     let detail = match entry["idle_member_ms"].as_i64() {
         Some(_) if detail.is_empty() => IDLE_MEMBER.to_owned(),

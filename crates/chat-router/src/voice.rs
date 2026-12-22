@@ -400,6 +400,7 @@ impl Router {
             }
             // A Retry stays bound to this exact agent, so it is offered only
             // while that agent may still take the note.
+            let mut unknown = "The agent's state could not be read. The voice prompt was not submitted; Retry once it is ready.".to_owned();
             let (reason, why, retry) = match &fresh {
                 Err(_) => (
                     Refusal::Preflight,
@@ -416,11 +417,16 @@ impl Router {
                     "The agent is waiting on an approval. The voice prompt was not submitted; Retry once it is answered.",
                     true,
                 ),
-                Ok(fresh) if fresh.state == AgentState::Unknown => (
-                    Refusal::UnknownState,
-                    "The agent's state could not be read. The voice prompt was not submitted; Retry once it is ready.",
-                    true,
-                ),
+                Ok(fresh) if fresh.state == AgentState::Unknown => {
+                    let words = vendetta_protocol::detail_words(&fresh.detail);
+                    if !words.is_empty() {
+                        unknown = format!(
+                            "{} The voice prompt was not submitted; Retry once it is ready.",
+                            vendetta_protocol::InputBlockReason::UnknownState.explained(words)
+                        );
+                    }
+                    (Refusal::UnknownState, unknown.as_str(), true)
+                }
                 Ok(_) => (
                     Refusal::QuestionOpen,
                     "The agent started a question while your voice note was transcribed. The voice prompt was not submitted; answer the question first.",

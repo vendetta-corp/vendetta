@@ -321,8 +321,9 @@ pub trait Plugin: Send + Sync {
         None
     }
 
-    /// How a launch runs without approval prompts, as a sandbox's agents do.
-    fn unattended(&self) -> Unattended {
+    /// How a launch of `program` (resolved, then its leading arguments; empty,
+    /// not known) runs without approval prompts, as a sandbox's agents do.
+    fn unattended(&self, _program: &[String]) -> Unattended {
         Unattended::default()
     }
 

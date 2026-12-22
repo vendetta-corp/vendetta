@@ -153,6 +153,7 @@ impl Plugin for Codex {
                 }),
                 shared_server: Some(SharedServer {
                     session_variable: THREAD_VARIABLE.into(),
+                    recorded: false,
                 }),
                 ..Detect::default()
             },
@@ -266,7 +267,7 @@ impl Plugin for Codex {
     }
 
     /// A sandbox's Codex runs Vendetta's hooks, which no one is there to trust.
-    fn unattended(&self) -> Unattended {
+    fn unattended(&self, _program: &[String]) -> Unattended {
         Unattended {
             arguments: &[
                 "--dangerously-bypass-approvals-and-sandbox",

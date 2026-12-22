@@ -420,6 +420,7 @@ pub fn exited_entry(conversation: &str, process: &str) -> Option<Entry> {
         project: String::new(),
         tab: String::new(),
         background: Vec::new(),
+        events: Vec::new(),
     };
     (entry.conversation() == conversation && entry.process_exited()).then_some(entry)
 }
@@ -598,6 +599,7 @@ mod tests {
             project: "test".into(),
             tab: "0: test".into(),
             background: Vec::new(),
+            events: Vec::new(),
         }
     }
 

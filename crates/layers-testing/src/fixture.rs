@@ -106,6 +106,7 @@ impl Plugin for Fixture {
                         "--yolo",
                     ]),
                     optional_values: owned(&["-r"]),
+                    flags: Vec::new(),
                 }),
                 ..Detect::default()
             },
@@ -181,7 +182,7 @@ impl Plugin for Fixture {
     fn model_command(&self, model: &str) -> String {
         format!("/switch {model}")
     }
-    fn unattended(&self) -> Unattended {
+    fn unattended(&self, _program: &[String]) -> Unattended {
         Unattended {
             arguments: &["--approval-mode=yolo"],
             environment: &[],

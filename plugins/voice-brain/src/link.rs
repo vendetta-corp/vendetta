@@ -6,9 +6,12 @@ use crate::context::{self, Asked, Message, View};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
-use vendetta_protocol::rpc::{
-    agents::ListAgents,
-    conversation::{ReadAgentHistory, ReadAgentProgress, ReadAgentQuestion, ReadAgentTodos},
+use vendetta_protocol::{
+    InputBlockReason,
+    rpc::{
+        agents::ListAgents,
+        conversation::{ReadAgentHistory, ReadAgentProgress, ReadAgentQuestion, ReadAgentTodos},
+    },
 };
 use vendetta_protocol_rt::Client;
 
@@ -98,9 +101,9 @@ impl Worker {
 /// `send_message`-like receipts: an error when nothing went.
 fn refused(answer: &Value) -> Result<()> {
     if answer["rejected"] == true || answer["submitted"] == false {
-        let why = answer["reason"]
+        let why = answer["message"]
             .as_str()
-            .or(answer["message"].as_str())
+            .or(answer["reason"].as_str())
             .unwrap_or("refused");
         bail!("{}", context::one_line(why));
     }
@@ -223,12 +226,10 @@ impl Link for Worker {
         let params = vendetta_protocol_rt::with_request_id(json!({"id": id}))?;
         let answer = self.reads.call("interrupt_agent", params)?;
         if answer["rejected"] == true || answer["interrupt_sent"] == false {
-            bail!(
-                "{}",
-                answer["reason"]
-                    .as_str()
-                    .unwrap_or("it was not interrupted")
-            );
+            match serde_json::from_value::<InputBlockReason>(answer["reason"].clone()) {
+                Ok(reason) => bail!("{reason}"),
+                Err(_) => bail!("it was not interrupted"),
+            }
         }
         Ok(())
     }

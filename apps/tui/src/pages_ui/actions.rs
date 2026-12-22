@@ -618,7 +618,8 @@ pub(super) fn send_text(worker: &Worker, id: &str, text: &str) -> Result<(), (St
                 reply["reason"].clone(),
             )
             .unwrap_or(vendetta_protocol::InputBlockReason::Unavailable);
-            Err((format!("Not sent: {}", reason.message()), true))
+            let why = reply["message"].as_str().unwrap_or(reason.message());
+            Err((format!("Not sent: {why}"), true))
         }
         Err(error) => Err((
             format!(

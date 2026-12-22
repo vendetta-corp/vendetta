@@ -111,6 +111,7 @@ pub mod tests {
             project: String::new(),
             tab: String::new(),
             background: Vec::new(),
+            events: Vec::new(),
         }
     }
 

@@ -123,6 +123,7 @@ impl Reader {
             turn: status.turn.clone(),
             unseen: None,
             model_moved: None,
+            events: Vec::new(),
         };
         if record.outdated(directory) || record.write(directory).is_ok() {
             self.written = Some(status);

@@ -102,6 +102,8 @@ pub(super) struct Signal {
     pub(super) permission_mode: Option<String>,
     /// The harness's id of the turn its record belongs to.
     pub(super) turn: Option<String>,
+    /// The harness's ids of how its turn ended, or of what waits.
+    pub(super) events: Vec<String>,
 }
 
 /// The detail of an agent whose usage limit resets at `resets_ms`, in this
@@ -456,7 +458,9 @@ impl Monitor {
             // A conversation Vendetta resumed is known before its provider
             // reports it, from the launch that resumed it in this pane.
             for agent in &mut pane.agents {
+                // One that reports it shows none has left the one resumed.
                 if agent.session_id.is_empty()
+                    && agent.source == "process"
                     && agent.pid == pane.pid
                     && !shared::conversation_unknown(agent.provider.as_str(), agent.pid)
                     && let Some(id) = crate::agents::launch::resumed_session(
@@ -642,8 +646,11 @@ impl Monitor {
                 pid,
                 start: start.clone(),
             };
-            let shares =
-                |harness: &registry::Harness| harness.declaration.detect.shared_server.is_some();
+            // Its harness says which conversation each of its terminals shows.
+            let shares = |harness: &registry::Harness| {
+                let shared = &harness.declaration.detect.shared_server;
+                shared.as_ref().is_some_and(|server| !server.recorded)
+            };
             let tie = match detected {
                 Some(harness) if shares(harness) => shared::tie(harness.id().as_str(), &process),
                 _ => shared::Tie::Own,
@@ -757,6 +764,12 @@ impl Monitor {
                 signal.limit_resets_ms = hook.limit_resets_ms;
                 signal.permission_mode = hook.permission_mode.clone();
                 signal.turn = hook.turn.clone().filter(|id| turns::token(id));
+                signal.events = hook
+                    .events
+                    .iter()
+                    .filter(|id| turns::token(id))
+                    .cloned()
+                    .collect();
                 signal.auth_failed = hook.auth_failed;
                 signal.background = hook.background_since_ms.map(|since_ms| {
                     vendetta_protocol::agent::BackgroundWork {
@@ -797,6 +810,7 @@ impl Monitor {
             let turn_started_ms =
                 turns::started((pid, start.clone(), session_id.clone()), &signal, now);
             turns::note_failed(pid, &start, &signal);
+            turns::note_events(pid, &start, &session_id, &signal);
             // Its Mod's records went stale: shown, and its last known state
             // may let an idle stop through (`idle_target`).
             let bridge_stale_ms = hook
@@ -943,7 +957,7 @@ pub use shared::{
     Ended, Looks, Runs, above_server, conversation_unknown, end_turn, look_through, prompt,
     still_shows, switching,
 };
-pub use turns::failed as failed_turn;
+pub use turns::{events, failed as failed_turn};
 
 /// Whether open file `path` is a live transcript named by `prefix`: the
 /// start of its name, or with a `/`, of its folder's name and its own

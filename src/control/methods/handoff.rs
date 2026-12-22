@@ -860,8 +860,9 @@ impl Control {
             if sent["submitted"] == true {
                 Ok(())
             } else {
-                Err(sent["reason"]
+                Err(sent["message"]
                     .as_str()
+                    .or(sent["reason"].as_str())
                     .unwrap_or("The agent did not take the first message")
                     .to_owned())
             }
@@ -989,10 +990,18 @@ impl Control {
                                 );
                             }
                             other => {
-                                reason = format!(
-                                    "The agent is not taking input yet ({})",
-                                    other.unwrap_or("starting")
+                                // What the harness says it waits for, as the list shows it.
+                                let detail = vendetta_protocol::detail_words(
+                                    agent["detail"].as_str().unwrap_or_default(),
                                 );
+                                reason = if other == Some("unknown_state") && !detail.is_empty() {
+                                    detail.to_owned()
+                                } else {
+                                    format!(
+                                        "The agent is not taking input yet ({})",
+                                        other.unwrap_or("starting")
+                                    )
+                                };
                             }
                         }
                     }

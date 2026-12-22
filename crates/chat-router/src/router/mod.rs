@@ -1185,7 +1185,13 @@ fn is_observation(method: &str) -> bool {
         )
 }
 
-/// What the owner reads of a Stop the worker refused: nothing was sent.
+/// What the owner reads of a Stop the worker refused: nothing was sent. A
+/// chat's Stop ends no work left in the background, so it says what does.
 pub(crate) fn not_interrupted(why: vendetta_protocol::InputBlockReason) -> String {
-    format!("Not interrupted: {}", why.stop_message())
+    let why = if why == vendetta_protocol::InputBlockReason::BackgroundOnly {
+        "No turn is running, only work left in the background. Stop here only interrupts a turn; to end that work, stop the agent from the app or the chooser."
+    } else {
+        why.stop_message()
+    };
+    format!("Not interrupted: {why}")
 }

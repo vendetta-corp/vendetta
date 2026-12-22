@@ -329,6 +329,7 @@ impl Host {
             turn: turn.clone(),
             unseen: fresh.and_then(|s| s.unseen.clone()),
             model_moved: None,
+            events: Vec::new(),
         };
         // As shown: a stale record's last state never lets an idle stop through
         // while background work runs.

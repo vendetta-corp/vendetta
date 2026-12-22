@@ -204,6 +204,9 @@ pub enum InputBlockReason {
     NativeInspection,
     NoTerminal,
     NotRunning,
+    /// No turn runs, only work the last one left in the background: an
+    /// interrupt ends none of it, stopping the agent does.
+    BackgroundOnly,
     Stopped,
     /// The agent is working, and what was asked waits for it to be idle.
     Working,
@@ -218,6 +221,9 @@ pub enum InputBlockReason {
     StatusOnly,
     /// The command opens a panel only the agent's terminal shows; never run.
     TerminalOnly,
+    /// The agent's terminal holds text its owner has not sent, which this
+    /// message would take off the screen.
+    UnsentText,
     /// Send now found the message already taken into the running turn, which
     /// goes on with it; nothing was interrupted.
     Taken,
@@ -254,6 +260,9 @@ impl InputBlockReason {
             Self::NativeInspection => "The native question state could not be safely inspected.",
             Self::NoTerminal => "This agent has no terminal that Vendetta can type into.",
             Self::NotRunning => "The agent isn't working on a turn.",
+            Self::BackgroundOnly => {
+                "No turn is running, only work left in the background; stopping the agent ends it."
+            }
             Self::Working => "The agent is working on a turn; try again once it is idle.",
             Self::TerminalPrompt => {
                 "A dialog in the agent's terminal holds its input; answer it from its card here, or in the terminal."
@@ -275,6 +284,9 @@ impl InputBlockReason {
             }
             Self::TerminalOnly => {
                 "This command opens a panel in the agent's terminal; run it there."
+            }
+            Self::UnsentText => {
+                "The agent's terminal holds unsent text; send or clear it there, then try again."
             }
             Self::Stopped => {
                 "Escape was pressed in this agent's terminal. It takes prompts from Vendetta again once something is typed there."
@@ -305,6 +317,21 @@ impl InputBlockReason {
         }
     }
 
+    /// [`Self::message`] for an agent with this `detail`: one whose state is
+    /// unknown may say there why, or what makes it take input.
+    pub fn explained(self, detail: &str) -> String {
+        let words = crate::detail_words(detail);
+        if self != Self::UnknownState || words.is_empty() {
+            return self.message().into();
+        }
+        let end = if words.ends_with(['.', '!', '?', '…']) {
+            ""
+        } else {
+            "."
+        };
+        format!("{words}{end}")
+    }
+
     pub fn from_error(error: anyhow::Error) -> Self {
         error
             .downcast_ref::<Self>()
@@ -324,6 +351,23 @@ impl std::error::Error for InputBlockReason {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unknown_agents_refusal_says_what_its_detail_does_and_never_a_marker() {
+        let unknown = InputBlockReason::UnknownState;
+        assert_eq!(unknown.explained("Type there first"), "Type there first.");
+        assert_eq!(unknown.explained("Type there first."), "Type there first.");
+        for silent in ["", " ", "claude-native-unknown", "opencode-native-running"] {
+            assert_eq!(unknown.explained(silent), unknown.message(), "{silent}");
+        }
+        // Words that only look like one stay.
+        assert_eq!(
+            crate::detail_words("Use the-native-way"),
+            "Use the-native-way"
+        );
+        let approval = InputBlockReason::Approval;
+        assert_eq!(approval.explained("Type there first"), approval.message());
+    }
 
     fn reference() -> FinalReference {
         FinalReference {

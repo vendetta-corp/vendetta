@@ -353,7 +353,19 @@ fn hook_journaled_in(dir: &Path, signal: &HookRecord) -> bool {
                 .rev()
                 .find(|entry| entry.boot == boot_id() && entry.session_id == signal.session_id)
         })
-        .is_some_and(|last| last.activity() == activity)
+        .is_some_and(|last| last.activity() == activity && last.events == signal.events)
+}
+
+/// What the journals hold until `until_ms` that names its events by the
+/// harness's own ids.
+pub fn naming_events(until_ms: i64) -> Vec<Entry> {
+    journal_files(&directory())
+        .into_iter()
+        .flatten()
+        .filter_map(|(path, _)| read_journal(&path))
+        .flatten()
+        .filter(|entry| !entry.events.is_empty() && entry.updated_ms <= until_ms)
+        .collect()
 }
 
 /// How long a process's placement is taken as known: a running agent's
@@ -450,6 +462,7 @@ fn record_hook_in(dir: &Path, signal: &HookRecord) -> Result<()> {
         title: String::new(),
         tab: String::new(),
         background: Vec::new(),
+        events: signal.events.clone(),
     };
     // A delayed hook may belong to a previous process or conversation in its
     // pane. Take the pane's project, tab, and ownership, never its OSC title.
@@ -686,7 +699,10 @@ fn append_entry(dir: &Path, source: &str, entry: &Entry) -> Result<Appended> {
         if last.same_process(&entry) {
             entry.fill_metadata(last);
         }
-        if last.same_agent(&entry) && last.activity() == entry.activity() {
+        if last.same_agent(&entry)
+            && last.activity() == entry.activity()
+            && last.events == entry.events
+        {
             if last.title == entry.title
                 && last.project == entry.project
                 && last.tab == entry.tab
@@ -1421,6 +1437,7 @@ pub fn live_entry(
             .map(|pane| format!("{}: {}", pane.window_index, pane.window_name))
             .unwrap_or_default(),
         background: Vec::new(),
+        events: Vec::new(),
     })
 }
 

@@ -95,6 +95,7 @@ fn send_once(
         Err(reason) => {
             return Ok(serde_json::to_value(Sent {
                 reason: Some(SendRefusal::Blocked(reason)),
+                message: control.unknown_words(&args.id, reason),
                 ..Sent::refused(&args.id)
             })?);
         }
@@ -167,6 +168,16 @@ fn send_once(
                 }
                 Ok(serde_json::to_value(receipt)?)
             }
+            // A slash command whose dialog waits in the terminal, or text there
+            // that the message would take off the screen.
+            Err(error) if error.is::<InputBlockReason>() => {
+                let reason = InputBlockReason::from_error(error);
+                Ok(serde_json::to_value(Sent {
+                    reason: Some(SendRefusal::Blocked(reason)),
+                    message: Some(reason.message().into()),
+                    ..Sent::refused(&args.id)
+                })?)
+            }
             Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
                 // Escape in its terminal: the harness itself dropped the prompt.
                 let stopped = vendetta_agents::agents::interactive::inspect(&agent, start)
@@ -183,15 +194,6 @@ fn send_once(
                 Ok(serde_json::to_value(Sent {
                     reason: Some(SendRefusal::Blocked(InputBlockReason::TerminalOnly)),
                     message: Some(error.to_string()),
-                    ..Sent::refused(&args.id)
-                })?)
-            }
-            // A slash command whose dialog waits in the terminal.
-            Err(error) if error.downcast_ref() == Some(&InputBlockReason::TerminalPrompt) => {
-                let reason = InputBlockReason::TerminalPrompt;
-                Ok(serde_json::to_value(Sent {
-                    reason: Some(SendRefusal::Blocked(reason)),
-                    message: Some(reason.message().into()),
                     ..Sent::refused(&args.id)
                 })?)
             }
@@ -826,7 +828,15 @@ pub(super) fn interrupt_agent(
                 return reject(InputBlockReason::AfterTurn);
             }
             Err(error) if interactive::rejected(&error) => {
-                return reject(InputBlockReason::Unavailable);
+                // The bridge says no turn runs, and its record what still does.
+                let ended = interactive::refusal_of(&error) == Some(interactive::Refusal::Closed);
+                let left = agent.background.is_some()
+                    || ended && vendetta_agents::agents::hooks::names_background(agent.pid, start);
+                return reject(if left {
+                    InputBlockReason::BackgroundOnly
+                } else {
+                    InputBlockReason::Unavailable
+                });
             }
             Err(error) => {
                 eprintln!(

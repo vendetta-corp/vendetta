@@ -159,6 +159,19 @@ impl Control {
         Ok((pane, agent))
     }
 
+    /// Why `id`, refused for its unknown state, takes no input, where its
+    /// detail says so.
+    pub(super) fn unknown_words(&mut self, id: &str, reason: InputBlockReason) -> Option<String> {
+        if reason != InputBlockReason::UnknownState {
+            return None;
+        }
+        let (_, agent) = self.resolve(id).ok()?;
+        // A working one is refused so too, when only an idle one was asked for.
+        (agent.state == State::Unknown
+            && !vendetta_protocol::detail_words(&agent.detail).is_empty())
+        .then(|| reason.explained(&agent.detail))
+    }
+
     /// Where a prompt goes: `None` through the native bridge, else the pinned
     /// terminal. Slash commands belong to the provider's own input box.
     pub(super) fn prompt_preflight(
@@ -242,10 +255,9 @@ impl Control {
         // Pin the terminal, then repeat identity, foreground and state guards.
         // Native bridges queue text themselves; other agents need a terminal.
         let native = has_mod
-            || (!command
-                && inspection
-                    .as_ref()
-                    .is_some_and(|inspection| inspection.text_supported));
+            || inspection.as_ref().is_some_and(|inspection| {
+                inspection.text_supported && (!command || inspection.runs_commands)
+            });
         // A caller about to type holds the pane's typing lock before touching
         // or reading past any dismissible prompt blocker (agy's survey);
         // read-only callers ignore blockers that `clear_key` can dismiss
@@ -273,7 +285,8 @@ impl Control {
                 pane.as_ref(),
                 &*self.terminals,
             )
-        } else if !native {
+        } else if !native || (command && !has_mod) {
+            // A command its bridge runs would open over what the terminal shows.
             vendetta_agents::agents::dialogs::settled_undismissible_blocker(
                 &agent,
                 pane.as_ref(),
@@ -286,7 +299,7 @@ impl Control {
         // Enter picking (Codex's model picker, omp's /tree), and so may input
         // typed while what is open there is not known; native input goes.
         let blocker = blocker.map_err(|error| unread(id, agent.pid, &start, error))?;
-        if has_mod || !native {
+        if has_mod || !native || command {
             newly_unread(agent.pid, &start, None);
         }
         if blocker.is_some() {
@@ -377,9 +390,9 @@ impl Control {
         };
         // The pidfd pins a process, not its session or terminal. Refresh all
         // identity, ambiguity, ancestor and foreground checks after opening it.
-        if self.shutdown_target(id, guard_state).is_err() {
+        let Ok((_, agent)) = self.shutdown_target(id, guard_state) else {
             return Ok(rejected());
-        }
+        };
         let idle = matches!(agent.state, State::Idle | State::Input | State::Limited)
             && agent.background.is_none();
         let terminals = self.terminals.clone();
@@ -485,6 +498,19 @@ impl Control {
         })
     }
 
+    /// Whether another live process of the scan shows `agent`'s conversation.
+    fn shown_elsewhere(&self, panes: &[Pane], agent: &Agent) -> bool {
+        panes
+            .iter()
+            .flat_map(|pane| &pane.agents)
+            .chain(self.unplaced.iter().map(|found| &found.agent))
+            .any(|other| {
+                other.pid != agent.pid
+                    && other.provider == agent.provider
+                    && other.session_id == agent.session_id
+            })
+    }
+
     /// Whether the agent may be stopped for inactivity, and its activity key.
     /// `recent` reuses the newest recent scan, for the status only:
     /// a stop checks again freshly, twice.
@@ -526,13 +552,7 @@ impl Control {
         // The scan that found the agent also shows any other live process
         // of its conversation.
         ensure!(
-            !panes
-                .iter()
-                .flat_map(|other| &other.agents)
-                .chain(self.unplaced.iter().map(|found| &found.agent))
-                .any(|other| other.pid != agent.pid
-                    && other.provider == agent.provider
-                    && other.session_id == agent.session_id),
+            !self.shown_elsewhere(&panes, &agent),
             "conversation has multiple live processes"
         );
         let inspection =
@@ -814,7 +834,15 @@ impl Control {
         };
         let (_, agent) = match self.writable(id, true) {
             Ok(target) => target,
-            Err(_) => return Ok(receipt(false)?),
+            Err(error) => {
+                let reason = InputBlockReason::from_error(error);
+                let mut refused = receipt(false)?;
+                refused["reason"] = json!(reason);
+                if let Some(words) = self.unknown_words(id, reason) {
+                    refused["message"] = json!(words);
+                }
+                return Ok(refused);
+            }
         };
         if agent.question_pending || text.len() > 64 * 1024 {
             return Ok(receipt(false)?);
@@ -838,7 +866,12 @@ impl Control {
                 Ok(receipt(true)?)
             }
             Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {
-                Ok(receipt(false)?)
+                let mut refused = receipt(false)?;
+                if let Some(reason) = error.downcast_ref::<InputBlockReason>() {
+                    refused["reason"] = json!(reason);
+                    refused["message"] = json!(reason.message());
+                }
+                Ok(refused)
             }
             Err(error) => Err(error),
         }

@@ -244,8 +244,8 @@ impl Worker {
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
                 .and_then(|kept| {
                     kept["processes"]
-                        .as_array()
-                        .map(|kept| kept.iter().any(|key| *key == process.as_str()))
+                        .as_object()
+                        .map(|kept| kept.contains_key(&process))
                 })
                 .is_some_and(|listed| listed == running)
         });

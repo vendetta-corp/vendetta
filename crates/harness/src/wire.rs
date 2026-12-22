@@ -357,6 +357,10 @@ pub struct LaunchRequest {
     pub profile: Option<vendetta_protocol::Profile>,
     /// Start without approval prompts, as a sandbox's agents do.
     pub unattended: bool,
+    /// The program it runs, resolved, then its leading arguments, for how an
+    /// installed version starts without prompts; empty, not known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub program: Vec<String>,
     /// The conversation's display name, for a harness that takes it at launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,

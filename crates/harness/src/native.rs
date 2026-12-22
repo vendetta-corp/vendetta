@@ -15,8 +15,7 @@ use std::{
 };
 use vendetta_protocol::State;
 
-/// The states a native record's detail names, as `{id}-native-{state}`.
-pub const STATES: [&str; 6] = ["running", "idle", "input", "approval", "limited", "unknown"];
+pub use vendetta_protocol::agent::NATIVE_STATES as STATES;
 
 /// Whether `key` names a process of this worker's own host: a sandbox's,
 /// another person's or another worker's key (what the worker wraps around a

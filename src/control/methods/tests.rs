@@ -2416,3 +2416,18 @@ fn previous_agent_moves_a_client_so_it_scans_afresh() {
         "previous_agent chose from a scan from before it, which may name a pane since closed"
     );
 }
+
+#[test]
+fn a_new_agent_takes_its_first_prompt_once_named_or_once_it_says_it_shows_none() {
+    vendetta_layers_testing::serve();
+    let takes = |session: &str, source: &str| {
+        let agent = json!({"provider": "fixture", "session_id": session, "source": source});
+        may_take_input(&agent)
+    };
+    assert!(takes("ses_1", "process"));
+    assert!(takes("", "plugin"));
+    assert!(
+        !takes("", "process"),
+        "its integration has not reported yet"
+    );
+}

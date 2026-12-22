@@ -10,7 +10,7 @@ use std::{
     sync::{Mutex, mpsc},
 };
 use vendetta_base::harnesses as registry;
-use vendetta_harness::status::HookRecord;
+use vendetta_harness::{status::HookRecord, wire::Process};
 
 pub fn directory() -> PathBuf {
     vendetta_protocol_rt::state_directory()
@@ -188,6 +188,31 @@ pub(super) fn of_conversation(session_id: &str) -> Vec<HookRecord> {
 /// The record at `path`, parsed again only once the file is rewritten: by
 /// its inode, size, and modification time. Most JSON files in the state
 /// directory are not records, and each listing reads every one.
+/// What running agent `client` last recorded, one for each conversation.
+pub(super) fn of_agent(client: &Process) -> impl Iterator<Item = HookRecord> {
+    let pid = client.pid.to_string();
+    let named = |path: &std::path::Path| {
+        path.file_name().is_some_and(|name| {
+            let name = name.to_string_lossy();
+            name.ends_with(".json") && name.contains(&pid)
+        })
+    };
+    vendetta_base::listing::list(&directory(), named)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(path, _)| parsed(&path))
+        .filter(|hook| hook.pid == client.pid && hook.process_start == client.start)
+}
+
+/// Whether the hook records of process `pid`, started at `start`, name work left in the background,
+/// whatever state they say. omp's reads running past its turn's end, as the
+/// work's end wakes it for another (`agent_end {willContinue}`), so no
+/// [`HookRecord::background_since_ms`] shows it.
+pub fn names_background(pid: u32, start: &str) -> bool {
+    let start = start.to_owned();
+    of_agent(&Process { pid, start }).any(|hook| hook.background_jobs() > 0)
+}
+
 fn parsed(path: &std::path::Path) -> Option<HookRecord> {
     use std::os::unix::fs::MetadataExt;
     type Stamp = (u64, u64, i64, i64);

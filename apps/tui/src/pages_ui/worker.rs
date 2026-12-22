@@ -65,6 +65,7 @@ impl Worker {
                     "ui_page" => agents["page"].clone(),
                     "services" => agents["services"].clone(),
                     "service_call" => agents["bound"][text(&params["args"]["process_key"])].clone(),
+                    "send_message" if !agents["sent"].is_null() => agents["sent"].clone(),
                     "send_message" => json!({"submitted": true}),
                     "interrupt_agent" => json!({"id": params["id"], "interrupt_sent": true}),
                     "answer_agent_question" => json!({"id": params["id"], "submitted": true}),

@@ -21,7 +21,7 @@ pub(super) fn launch(kit: &Kit, launch: &LaunchRequest) -> Result<Arguments> {
     let mut arguments = Vec::new();
     let mut environment = Vec::new();
     if launch.unattended {
-        let unattended = kit.unattended();
+        let unattended = kit.unattended(&launch.program);
         arguments.extend(unattended.arguments.iter().map(|value| (*value).to_owned()));
         environment.extend(
             unattended
@@ -236,7 +236,7 @@ mod tests {
             }))
             .unwrap()
         }
-        fn unattended(&self) -> Unattended {
+        fn unattended(&self, _program: &[String]) -> Unattended {
             Unattended {
                 arguments: &["--yes"],
                 environment: &["LAUNCHED_ASK=never"],
@@ -405,6 +405,7 @@ mod tests {
                     },
                     profile: Some(profile),
                     unattended: true,
+                    program: vec!["/bin/fixture".into()],
                     name: Some("Gym refund".into()),
                     instructions: None,
                 })

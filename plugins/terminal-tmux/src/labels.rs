@@ -170,6 +170,7 @@ mod tests {
         AgentInfo {
             provider: serde_json::from_value(serde_json::json!("codex")).unwrap(),
             title: title.into(),
+            detail: String::new(),
             state: State::Running,
             pid,
             process_key: String::new(),

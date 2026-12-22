@@ -98,6 +98,31 @@ mod tests {
                                                      tab agents  ctrl+p commands    • OpenCode 1.17.7
 ";
 
+    /// OpenCode 2.6.6's, over a session with its sidebar.
+    const MODELS_2: &str = "   First session                   Second session                • Third session                 +
+  ┃
+  ┃  Find it                                                                                        Third session
+  ┃
+                                                                                                    MCP
+     + 1 tool                                                                                       • vendetta                  Connected
+
+     ↳ General finished · child work        Search models                                    esc
+
+     Done with <background-result kind=\"    Fake
+                                        ┃ ▪ M
+     Build · M · 182ms
+                                            Free
+  ┃                                         DeepSeek V4.1 Flash 1214 Free
+  ┃  hello                                  Big Pickle
+  ┃
+
+     Build · M · 20ms                       connect integration ctrl+a           favorite ctrl+f
+
+  ┃  Build · M Fake
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /tmp/project                                                 shift+tab agents  ctrl+p commands    /tmp/project
+";
+
     #[test]
     fn a_dialog_is_its_header_and_rows() {
         let Some(Blocker::Unknown { text }) = blocker(MODELS) else {
@@ -107,12 +132,21 @@ mod tests {
             text,
             "Select model\nSearch\nGemini 3.8 Flash\nGemini 4 Carbon\nGemini 4 Neon\n● Nano Banana Pro\nConnect provider ctrl+a Favorite ctrl+f"
         );
+        let Some(Blocker::Unknown { text }) = blocker(MODELS_2) else {
+            panic!("not a dialog");
+        };
+        assert_eq!(
+            text,
+            "Search models\nFake\n▪ M\nFree\nDeepSeek V4.1 Flash 1214 Free\nBig Pickle\nconnect integration ctrl+a favorite ctrl+f"
+        );
     }
 
     #[test]
     fn anything_else_holds_nothing() {
         let session = "  ┃  hello\n  ┃  Build · Nano Banana Pro Google\n  ╹▀▀▀▀▀▀▀▀\n          tab agents  ctrl+p commands    • OpenCode 1.17.7\n";
         assert_eq!(blocker(session), None);
+        let session = MODELS_2.replace("esc", "   ");
+        assert_eq!(blocker(&session), None);
         assert_eq!(blocker("RAW FIXTURE READY\n$ \n"), None);
         // A reply that ends in "esc" is no header.
         assert_eq!(blocker("  ┃  press esc\n"), None);
@@ -156,5 +190,6 @@ mod tests {
     #[test]
     fn the_model_picker_is_dismissed_from_a_chat_with_esc() {
         answered_from_a_chat(MODELS, "Select model");
+        answered_from_a_chat(MODELS_2, "Search models");
     }
 }

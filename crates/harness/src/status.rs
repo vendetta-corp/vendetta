@@ -67,6 +67,11 @@ pub struct HookRecord {
     /// one: a new id while running is a new turn, even with no idle between.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<String>,
+    /// The harness's own ids of what this record tells of: how the turn ended,
+    /// or each question or approval that waits. Short tokens, the same in every
+    /// terminal that shows the conversation: the worker tells of each once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<String>,
     /// A dialog the command it runs may open, which its Mod cannot tell from
     /// that command's progress: open once its screen asks this `question`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -330,6 +335,7 @@ mod tests {
             turn: None,
             unseen: None,
             model_moved: None,
+            events: Vec::new(),
         };
         let shown = record("Turn complete · ready for you").background_shown();
         assert_eq!(
@@ -373,6 +379,7 @@ mod tests {
             turn: None,
             unseen: None,
             model_moved: None,
+            events: Vec::new(),
         };
         let read = || -> HookRecord {
             serde_json::from_slice(&fs::read(dir.path().join("7-s.json")).unwrap()).unwrap()

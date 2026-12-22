@@ -576,6 +576,22 @@ fn a_page_opened_from_another_goes_back_to_it_as_it_was_left_on_esc() {
 }
 
 #[test]
+fn a_refused_message_says_what_the_agent_waits_for() {
+    let refused = |receipt: Value| {
+        let worker = Worker::Log(Arc::default(), json!({ "sent": receipt }));
+        super::actions::send_text(&worker, "a", "hello").unwrap_err()
+    };
+    assert_eq!(
+        refused(json!({"id": "a", "submitted": false, "rejected": true,
+            "reason": "unknown_state", "message": "Type its first prompt there."})),
+        ("Not sent: Type its first prompt there.".to_owned(), true)
+    );
+    let (plain, _) = refused(json!({"id": "a", "submitted": false, "rejected": true,
+        "reason": "unknown_state"}));
+    assert!(plain.contains("inspect its terminal"), "{plain}");
+}
+
+#[test]
 fn a_chat_route_opens_the_agent_bound_to_that_chat() {
     let mut agents = agents();
     agents["agents"][1]["conversation_key"] = json!("c:one");

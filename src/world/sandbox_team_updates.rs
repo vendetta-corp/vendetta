@@ -355,6 +355,7 @@ fn journal_turn(pair: &Pair, agent: &super::Agent, title: &str) {
         activity: Some(vendetta_protocol::history::Activity::Completed),
         detail: "Turn complete".into(),
         background: Vec::new(),
+        events: Vec::new(),
         updated_ms: chrono::Utc::now().timestamp_millis(),
         title: title.into(),
         project: NAME.into(),

@@ -1080,6 +1080,12 @@ pub(crate) fn agent_main() {
                 }
                 response["submitted"] = json!(true);
             }
+            // As every harness's bridge does while no turn runs.
+            Some("interrupt") => {
+                response["ok"] = json!(false);
+                response["rejected"] = json!(true);
+                response["error"] = json!("idle");
+            }
             _ => {
                 response["ok"] = json!(false);
                 response["error"] = json!("unsupported");

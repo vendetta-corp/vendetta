@@ -229,6 +229,7 @@ impl Launch for Settings {
         if harness.unattended {
             let unattended = harness_link::held(provider)?.get().launch(&LaunchRequest {
                 unattended: true,
+                program: self.program(provider, Path::new("/")).unwrap_or_default(),
                 ..LaunchRequest::default()
             })?;
             policy.arguments.splice(0..0, unattended.arguments);

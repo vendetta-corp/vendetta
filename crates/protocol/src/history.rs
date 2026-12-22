@@ -102,6 +102,10 @@ pub struct Entry {
     /// finished with it still running.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub background: Vec<serde_json::Value>,
+    /// The harness's own ids of how the turn ended, or of each question or
+    /// approval that waits: the worker tells of each once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<String>,
     pub updated_ms: i64,
     pub title: String,
     pub project: String,
@@ -134,6 +138,16 @@ impl Entry {
     pub fn activity(&self) -> Activity {
         self.activity
             .unwrap_or_else(|| Activity::of(self.state, &self.detail))
+    }
+    /// A finished turn that left background work running, servers aside.
+    pub fn early(&self) -> bool {
+        self.activity() == Activity::Completed && self.background_jobs() > 0
+    }
+    pub fn background_jobs(&self) -> usize {
+        self.background
+            .iter()
+            .filter(|work| work["serving"] != true)
+            .count()
     }
     pub fn same_process(&self, other: &Self) -> bool {
         self.boot == other.boot
