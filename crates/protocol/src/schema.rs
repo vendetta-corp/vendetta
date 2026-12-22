@@ -228,7 +228,10 @@ pub fn control() -> Value {
     let mut methods: Vec<Value> = typed_methods()
         .into_iter()
         .map(|(name, describe)| {
-            let (arguments, result) = describe(&mut generator);
+            let (mut arguments, result) = describe(&mut generator);
+            if crate::RETRIED.contains(&name) {
+                arguments["properties"]["request_id"] = request_id();
+            }
             typed_method(name, arguments, result)
         })
         .collect();
@@ -336,6 +339,18 @@ fn shape(schemas: &Value, schema: &Value, depth: usize) -> String {
         };
     }
     String::new()
+}
+
+/// The `request_id` a retried command ([`crate::RETRIED`]) also takes: the
+/// worker reads and removes it before the command's own arguments.
+fn request_id() -> Value {
+    json!({
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "New for each command: asked again under the same ID, it runs at most once \
+            and answers its first result.",
+    })
 }
 
 /// A method whose arguments are a type: each property one by-name parameter,
@@ -476,6 +491,22 @@ mod tests {
     }
 
     #[test]
+    fn every_retried_command_is_a_method_and_the_docs_list_it() {
+        let docs = include_str!("../../../docs/protocol.md");
+        let listed = docs
+            .split_once("### Retried commands")
+            .and_then(|(_, rest)| rest.split_once("optional `request_id`"))
+            .map(|(list, _)| list)
+            .unwrap();
+        let methods = methods();
+        for command in crate::RETRIED {
+            assert!(methods.contains(command), "no method {command}");
+            assert!(listed.contains(&format!("`{command}`")), "{command}");
+        }
+        assert_eq!(listed.matches('`').count(), 2 * crate::RETRIED.len());
+    }
+
+    #[test]
     fn each_method_is_listed_once() {
         let names = methods();
         let unique: BTreeSet<_> = names.iter().collect();
@@ -494,6 +525,10 @@ mod tests {
         let id = params.iter().find(|p| p["name"] == "id").unwrap();
         assert_eq!(id["required"], true);
         assert_eq!(send["x-arguments"]["additionalProperties"], false);
+        assert_eq!(
+            send["x-arguments"]["properties"]["request_id"]["maxLength"],
+            64
+        );
         let list = methods.iter().find(|m| m["name"] == "list_agents").unwrap();
         assert_eq!(
             list["result"]["schema"]["$ref"],

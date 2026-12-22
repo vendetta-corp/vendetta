@@ -3,8 +3,11 @@
 //! `request_id` their caller made, so the same command asked again (after a
 //! lost connection) is answered with its first result and runs nothing.
 //! Each is saved, `Running`, before it runs; a refusal is forgotten, as it
-//! ran nothing; a `Running` left by a restart answers uncertain. IDs and
-//! results only: never a prompt's text. Kept a day, at most 1024.
+//! ran nothing; a `Running` left by a restart answers uncertain. A sandbox's
+//! host asks each under an ID it uses once, and over a new link when one was
+//! cut, while the first ask may still sit in the old one: for it a refusal is
+//! kept too, so a first ask that arrives after the second runs nothing. IDs
+//! and results only: never a prompt's text. Kept a day, at most 1024.
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -46,6 +49,10 @@ enum Outcome {
     Uncertain {
         error: String,
     },
+    /// Refused, having run nothing: kept only for a sandbox's host.
+    Refused {
+        error: String,
+    },
 }
 
 /// The worker's retried commands, saved in `path` (none in tests).
@@ -72,6 +79,8 @@ pub(crate) struct Ticket {
     ledger: Arc<Ledger>,
     method: String,
     id: String,
+    /// Asked by a sandbox's host: a refusal stays its ID's answer.
+    host: bool,
     finished: bool,
 }
 
@@ -96,8 +105,8 @@ pub(crate) fn open_worker() -> Arc<Ledger> {
 
 /// Takes `request_id` out of a retried method's `params`, checked: what the
 /// call does under it. `None` for other methods, a call without one, or
-/// outside the worker, where it just runs.
-pub(crate) fn begin(method: &str, params: &mut Value) -> Result<Option<Begin>> {
+/// outside the worker, where it just runs. `host`: in a sandbox, its host asks.
+pub(crate) fn begin(method: &str, params: &mut Value, host: bool) -> Result<Option<Begin>> {
     if !vendetta_protocol_rt::RETRIED.contains(&method) {
         return Ok(None);
     }
@@ -116,7 +125,7 @@ pub(crate) fn begin(method: &str, params: &mut Value) -> Result<Option<Begin>> {
     let Some(ledger) = INSTALLED.get() else {
         return Ok(None);
     };
-    ledger.begin(method, id).map(Some)
+    ledger.begin(method, id, host).map(Some)
 }
 
 use vendetta_protocol::now_ms_i64 as now_ms;
@@ -192,7 +201,7 @@ impl Ledger {
         .with_context(|| format!("Write {}", path.display()))
     }
 
-    pub(crate) fn begin(self: &Arc<Self>, method: &str, id: &str) -> Result<Begin> {
+    pub(crate) fn begin(self: &Arc<Self>, method: &str, id: &str, host: bool) -> Result<Begin> {
         let deadline = Instant::now() + WAIT;
         let mut requests = self.lock();
         loop {
@@ -203,14 +212,15 @@ impl Ledger {
             match found {
                 None => break,
                 Some(Outcome::Done { result }) => return Ok(Begin::Answer(Ok(result))),
-                Some(Outcome::Uncertain { error }) => {
+                Some(Outcome::Uncertain { error } | Outcome::Refused { error }) => {
                     return Ok(Begin::Answer(Err(anyhow!("{error}"))));
                 }
                 Some(Outcome::Running) => {
                     let left = deadline.saturating_duration_since(Instant::now());
                     if left.is_zero() {
                         return Ok(Begin::Answer(Err(anyhow!(
-                            "{method} under request_id {id} is still running; ask again under the same ID for its result"
+                            "{method} under request_id {id} {}",
+                            vendetta_protocol::STILL_RUNNING
                         ))));
                     }
                     #[cfg(test)]
@@ -244,6 +254,7 @@ impl Ledger {
             ledger: self.clone(),
             method: method.to_owned(),
             id: id.to_owned(),
+            host,
             finished: false,
         }))
     }
@@ -273,11 +284,11 @@ impl Ledger {
 impl Ticket {
     /// Records how the command ended: a result is kept, as is an uncertain
     /// error; a refusal (`rejected`) or any other error ran nothing, and is
-    /// forgotten so the same command may run again.
+    /// forgotten so the same command may run again, but for a sandbox's host.
     pub(crate) fn finish(mut self, result: &Result<Value>) {
         self.finished = true;
         let outcome = match result {
-            Ok(value) if value["rejected"] == true => None,
+            Ok(value) if value["rejected"] == true && !self.host => None,
             Ok(value) => Some(Outcome::Done {
                 result: value.clone(),
             }),
@@ -286,6 +297,9 @@ impl Ticket {
                     "{} is uncertain: {error:#}; it ran at most once, check before trying again",
                     self.method
                 )),
+            }),
+            Err(error) if self.host => Some(Outcome::Refused {
+                error: bounded(format!("{error:#}")),
             }),
             Err(_) => None,
         };
@@ -320,14 +334,14 @@ mod tests {
     }
 
     fn run(ledger: &Arc<Ledger>, id: &str) -> Ticket {
-        match ledger.begin("send_message", id).unwrap() {
+        match ledger.begin("send_message", id, false).unwrap() {
             Begin::Run(ticket) => ticket,
             Begin::Answer(answer) => panic!("asked before: {answer:?}"),
         }
     }
 
     fn answer(ledger: &Arc<Ledger>, id: &str) -> Result<Value> {
-        match ledger.begin("send_message", id).unwrap() {
+        match ledger.begin("send_message", id, false).unwrap() {
             Begin::Run(_) => panic!("ran again"),
             Begin::Answer(answer) => answer,
         }
@@ -344,7 +358,7 @@ mod tests {
         );
         // Keyed by method too, and another ID runs.
         assert!(matches!(
-            ledger.begin("interrupt_agent", "a").unwrap(),
+            ledger.begin("interrupt_agent", "a", false).unwrap(),
             Begin::Run(_)
         ));
         drop(run(&ledger, "b"));
@@ -410,15 +424,32 @@ mod tests {
     }
 
     #[test]
+    fn a_sandboxs_hosts_refused_command_stays_refused_when_its_first_ask_arrives_late() {
+        let directory = tempfile::tempdir().unwrap();
+        let ledger = ledger(&directory);
+        let host = |id: &str| match ledger.begin("send_message", id, true).unwrap() {
+            Begin::Run(ticket) => ticket,
+            Begin::Answer(answer) => panic!("asked before: {answer:?}"),
+        };
+        host("a").finish(&Err(anyhow!("Unknown agent")));
+        host("b").finish(&Ok(json!({"submitted":false,"rejected":true})));
+        for ledger in [ledger.clone(), self::ledger(&directory)] {
+            let error = answer(&ledger, "a").unwrap_err();
+            assert_eq!(format!("{error:#}"), "Unknown agent");
+            assert_eq!(answer(&ledger, "b").unwrap()["rejected"], true);
+        }
+    }
+
+    #[test]
     fn request_ids_are_checked_and_taken_out() {
         let mut params = json!({"id":"x","request_id":"a\nb"});
-        assert!(begin("send_message", &mut params).is_err());
+        assert!(begin("send_message", &mut params, false).is_err());
         let mut params = json!({"id":"x","request_id":"r"});
         // Outside the worker it just runs, without the field.
-        assert!(begin("send_message", &mut params).unwrap().is_none());
+        assert!(begin("send_message", &mut params, false).unwrap().is_none());
         assert_eq!(params, json!({"id":"x"}));
         let mut params = json!({"request_id":"r"});
-        assert!(begin("list_agents", &mut params).unwrap().is_none());
+        assert!(begin("list_agents", &mut params, false).unwrap().is_none());
         assert_eq!(params, json!({"request_id":"r"}));
     }
 }

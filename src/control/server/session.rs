@@ -188,7 +188,7 @@ impl Session {
         // A state-changing command under a request ID asked before is
         // answered with its first result, and runs nothing.
         let mut params = params;
-        let ticket = match crate::control::requests::begin(&method, &mut params) {
+        let ticket = match crate::control::requests::begin(&method, &mut params, reporter) {
             Ok(None) => None,
             Ok(Some(crate::control::requests::Begin::Run(ticket))) => Some(ticket),
             Ok(Some(crate::control::requests::Begin::Answer(answer))) => {

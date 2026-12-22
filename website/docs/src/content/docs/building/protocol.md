@@ -120,17 +120,21 @@ mutation, except under its request ID (below).
 
 ### Retried commands
 
-`send_message`, `send_image`, `create_agent`, `interrupt_agent`, `close_agent`,
-`kill_agent`, `answer_agent_question`, `answer_agent_approval`, and
+`send_message`, `send_image`, `deliver_first`, `cancel_prompt`, `create_agent`,
+`resume_agent`, `interrupt_agent`, `close_agent`, `close_idle_agent`, `kill_agent`,
+`restart_agent`, `delete_agent`, `delete_history`, `rename_agent`, `keep_agents`,
+`mute_agents`, `assign_agents`, `release_agents`, `set_managers`, `set_team_updates`,
+`quiet_schedule`, `answer_agent_question`, `answer_agent_approval`, and
 `answer_agent_dialog` take an optional `request_id`: 1 to 64 bytes, no control
-characters, new for each command (`vendetta_protocol_rt::RETRIED` lists them). The
+characters, new for each command (`vendetta_protocol::RETRIED` lists them). The
 worker saves it, keyed by method and ID, before the command runs, and runs it at
 most once: the same method and ID again answers the first result, or waits up to
 30 s for one still running and then says so. A command running when the worker
 restarted answers an error saying its outcome is uncertain, as does one whose own
 error said so. A refusal (`rejected`) or any other error ran nothing and is
-forgotten, so the same ID may run again. IDs and results only, never a prompt's
-text, private in the state directory, kept a day, at most 1024.
+forgotten, so the same ID may run again; only a sandbox's worker keeps its host's, as
+a first ask held up in a cut link may arrive after the second. IDs and results only,
+never a prompt's text, private in the state directory, kept a day, at most 1024.
 
 So asking again under the same ID after an uncertain outcome is safe.
 `Client::call_once` makes the ID and, when the call is uncertain, connects once
