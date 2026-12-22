@@ -3521,7 +3521,7 @@ extension AppModelTests {
         let model = try await sharedModel()
         func gone(_ id: String) throws -> OutOfReach? { model.outOfReach(try XCTUnwrap(model.state.topics[id])) }
         let stopped = try XCTUnwrap(gone("t-approval"))
-        XCTAssertEqual(stopped, .sandbox(name: "home"))
+        XCTAssertEqual(stopped, .sandbox(name: "home", reason: nil))
         XCTAssertEqual(model.note(stopped), "This chat is read-only until home runs again.")
         // Read-only in its row's menu too: nothing its agent would have to do.
         func offers(_ id: String) -> Set<ChatAction> { Set(model.feed(id).menu.sections(under: nil).joined().map(\.action)) }
