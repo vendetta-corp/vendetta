@@ -33,10 +33,9 @@ fn hashed(key: &str, activity: Activity, early: bool, id: &str) -> String {
 }
 
 impl Told {
-    /// What the workers before this one told, until `until_ms` where only the
-    /// history says. Read while it holds the worker's lock, after the last
-    /// write of the one before.
-    pub(super) fn open(paths: &Paths, until_ms: i64) -> Self {
+    /// What the workers before this one, started at `started_ms`, told. Read
+    /// while it holds the worker's lock, after the last write of the one before.
+    pub(super) fn open(paths: &Paths, started_ms: i64) -> Self {
         let read = || -> Result<Option<HashMap<String, i64>>> {
             vendetta_protocol_rt::read_state(&paths.dir, FILE, MAX_BYTES, "It is too large")?
                 .map(|raw| serde_json::from_slice(&raw).context("It is damaged"))
@@ -52,13 +51,13 @@ impl Told {
             events: kept.unwrap_or_default(),
         };
         if missing {
-            for entry in history::naming_events(until_ms) {
+            for entry in history::naming_events(started_ms) {
                 for id in &entry.events {
                     let event = hashed(&entry.conversation(), entry.activity(), entry.early(), id);
                     told.events.insert(event, entry.updated_ms);
                 }
             }
-            told.save(until_ms);
+            told.save(started_ms);
         }
         told
     }

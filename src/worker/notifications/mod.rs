@@ -293,7 +293,7 @@ pub(crate) fn run(
     // last worker's list stays until then, should this one be replaced too.
     let first_scan = Instant::now() + vendetta_protocol::timer("ALERT_HOLD", HOLD);
     let mut awaiting = Awaiting {
-        told: Told::open(paths, last_ms.unwrap_or(state.started_ms)),
+        told: Told::open(paths, state.started_ms),
         ..Awaiting::default()
     };
     let listings = control.as_ref().map(Server::watch_agents);
