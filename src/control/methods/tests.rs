@@ -556,6 +556,39 @@ fn a_relayed_prompt_to_a_sandbox_keeps_the_origin_its_relay_decided() {
 }
 
 #[test]
+fn no_caller_says_a_group_sent_its_prompt() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let control = || {
+        let socket = dir.path().join("no-tmux");
+        Control::new(vendetta_agents::terminals::terminal::open(Some(socket)).unwrap())
+    };
+    // Not even one that decides the origin of what it relays: another worker,
+    // or a sandbox's host.
+    let callers = [
+        ("this worker", control()),
+        ("a plugin", control().supervised(|| true)),
+        ("another worker", control().coordinator_link(true)),
+        ("a sandbox's host", control().sandbox_link(true)),
+    ];
+    let claim = json!({"kind": "group", "name": "Release plan"});
+    for (who, mut control) in callers {
+        let sent = control.call(
+            "send_message",
+            json!({"id": "agent-1", "text": "hi", "origin": claim}),
+        );
+        assert!(
+            sent.unwrap_err().to_string().contains("its turns alone"),
+            "{who}"
+        );
+        assert!(
+            control.origin_for_sandbox(Some(claim.clone())).is_err(),
+            "{who}"
+        );
+    }
+}
+
+#[test]
 fn only_a_schedule_or_dictation_says_it_sent_a_prompt_for_the_owner() {
     vendetta_layers_testing::serve();
     use vendetta_agents::agents::prompts::{Origin, OriginKind};
@@ -566,6 +599,7 @@ fn only_a_schedule_or_dictation_says_it_sent_a_prompt_for_the_owner() {
         OriginKind::Agent,
         OriginKind::Worker,
         OriginKind::Plugin,
+        OriginKind::Group,
     ] {
         assert!(claimed_origin(&Origin::of(kind, None)).is_err(), "{kind:?}");
     }
@@ -1490,7 +1524,7 @@ fn nobody_but_the_scheduler_and_the_owner_keeps_a_turn_quiet() {
         origin: Some(Origin::of(OriginKind::Schedule, Some("nightly".into()))),
     };
     assert_eq!(
-        background.schedule_sent(&sent),
+        background.quiet_by(sent.origin.as_ref(), &sent.text),
         None,
         "a background process's"
     );
@@ -1498,20 +1532,35 @@ fn nobody_but_the_scheduler_and_the_owner_keeps_a_turn_quiet() {
         .peer(std::process::id())
         .owner(Owner::Always)
         .coordinator_link(true);
-    assert_eq!(linked.schedule_sent(&sent), None, "another worker's");
+    assert_eq!(
+        linked.quiet_by(sent.origin.as_ref(), &sent.text),
+        None,
+        "another worker's"
+    );
     let _ = &mut linked;
     let worker = Control::new(host.clone()).owner(Owner::Always);
-    assert_eq!(worker.schedule_sent(&sent).as_deref(), Some("nightly"));
+    assert_eq!(
+        worker.quiet_by(sent.origin.as_ref(), &sent.text),
+        Some(vendetta_agents::agents::relay::By::Schedule(
+            "nightly".into()
+        ))
+    );
     let unnamed = SendMessage {
         origin: Some(Origin::of(OriginKind::Schedule, None)),
         ..sent.clone()
     };
-    assert_eq!(worker.schedule_sent(&unnamed), None);
+    assert_eq!(
+        worker.quiet_by(unnamed.origin.as_ref(), &unnamed.text),
+        None
+    );
     let dictated = SendMessage {
         origin: Some(Origin::of(OriginKind::Dictation, Some("x".into()))),
         ..sent
     };
-    assert_eq!(worker.schedule_sent(&dictated), None);
+    assert_eq!(
+        worker.quiet_by(dictated.origin.as_ref(), &dictated.text),
+        None
+    );
     drop(child);
 }
 

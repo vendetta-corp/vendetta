@@ -254,6 +254,8 @@ pub(crate) fn run(
         config.tmux_socket(),
         control.as_ref().map(Server::scans),
     )?;
+    // Stops of group chats' turns the last worker had not carried out.
+    crate::control::methods::resume_stops(config.tmux_socket())?;
     // First messages and briefs the last worker held and never sent.
     vendetta_agents::agents::held::recover();
     // Private folders `vendetta secret exec` left when killed.
@@ -402,6 +404,7 @@ pub(crate) fn run(
                         // A host agent: the host's mutes say.
                         muted: false,
                         quiet: false,
+                        group: false,
                     };
                     // A turn told its managers while background work runs holds back
                     // nothing: the owner hears of it once that work ends.
@@ -441,6 +444,7 @@ pub(crate) fn run(
                 background: 0,
                 muted,
                 quiet: entry.route.quiet,
+                group: entry.route.group,
             };
             if router.route(happened, &mut awaiting) {
                 transitions.alerted(
@@ -493,6 +497,7 @@ pub(crate) fn run(
                     background: alert.background,
                     muted: alert.muted,
                     quiet: false,
+                    group: alert.group,
                 },
                 &mut awaiting,
             );

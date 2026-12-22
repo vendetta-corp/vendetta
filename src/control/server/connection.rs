@@ -251,6 +251,14 @@ impl Connection {
             .and_then(|fields| fields.remove("owner_caller"))
             .and_then(|value| value.as_bool())
             .unwrap_or(false);
+        // Which worker's group call this channel is for, as the coordinator says.
+        let group = params
+            .as_object_mut()
+            .filter(|_| coordinator)
+            .and_then(|fields| fields.remove("group"))
+            .map(serde_json::from_value::<vendetta_protocol::rpc::groups::Stamp>)
+            .transpose()
+            .context("group is who asks whom")?;
         // A coordinator's channel for its plugin's secret calls alone, beside
         // that plugin's live relayed connection, which it leaves alone.
         let secrets_only = params
@@ -312,7 +320,7 @@ impl Connection {
         self.stage = Stage::Serving(Box::new(Session::new(
             peer,
             coordinator,
-            linked_owner,
+            (linked_owner, group),
             forget,
             &context,
         )?));

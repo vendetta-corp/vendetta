@@ -196,12 +196,31 @@ fn ask_workers(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker:
                     )
                 })
                 .and_then(|answer| Ok(serde_json::from_value::<ListWorkersReply>(answer)?));
+            if let Ok(workers) = &told {
+                end_lost_keepers(workers);
+            }
             match told.and_then(|workers| remember_workers(&directory(), &workers)) {
                 Ok(true) => (hooks.deliver)(&Event::Workers),
                 Ok(false) => {}
                 Err(error) => eprintln!("Coordinator link: its workers: {error:#}"),
             }
         });
+}
+
+/// The groups of a worker the coordinator no longer counts among the owner's
+/// own have no members here: its word alone, never a dropped link.
+fn end_lost_keepers(told: &ListWorkersReply) {
+    let lost = |keeper: &str| {
+        !told
+            .workers
+            .iter()
+            .any(|worker| worker.id == keeper && !worker.made)
+    };
+    if !told.workers.is_empty()
+        && let Err(error) = crate::control::methods::end_keepers(lost)
+    {
+        eprintln!("Group members: {error:#}");
+    }
 }
 
 /// `list_workers` on a worker: the coordinator's list as it last said it,
@@ -1234,6 +1253,10 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
             .with_context(|| format!("Write {}", path.display()))?;
     }
     forget_coordinator(&directory());
+    // No other worker keeps a group with an agent here any more.
+    if let Err(error) = crate::control::methods::end_keepers(|_| true) {
+        println!("Its groups' members stay recorded: {error:#}");
+    }
     // The coordinator's shared settings go with it.
     if let Err(error) = super::shared_settings::forget(&path) {
         println!("Its shared settings stay in place ({error:#}): remove that file by hand.");

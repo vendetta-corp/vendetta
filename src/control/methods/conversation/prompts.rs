@@ -56,10 +56,11 @@ fn send_once(
     typing_lock: &mut Option<vendetta_agents::agents::screen_input::TypingLock>,
 ) -> Result<Value> {
     let args: SendMessage = serde_json::from_value(arguments)?;
-    if let Some(origin) = &args.origin
-        && !control.relays_decided_origins()
-    {
-        claimed_origin(origin)?;
+    if let Some(origin) = &args.origin {
+        not_a_groups(origin)?;
+        if !control.relays_decided_origins() {
+            claimed_origin(origin)?;
+        }
     }
     // An agent quitting a declared agent would only have it resumed,
     // and five quits read as a crash loop: only the owner stops one.
@@ -133,7 +134,10 @@ fn send_once(
             named.as_ref().map(|named| &named.naming),
         ) {
             Ok(submitted) => {
-                control.prompted(&args.id, control.schedule_sent(&args).as_deref());
+                control.prompted(
+                    &args.id,
+                    control.quiet_by(args.origin.as_ref(), &args.text).as_ref(),
+                );
                 control.named(named, &agent.provider);
                 let mut receipt = Sent::submitted(&args.id);
                 // A command its bridge answered itself: its reply is this.
@@ -245,7 +249,10 @@ fn send_once(
             Ok(result) => result?,
         }
     }
-    control.prompted(&args.id, control.schedule_sent(&args).as_deref());
+    control.prompted(
+        &args.id,
+        control.quiet_by(args.origin.as_ref(), &args.text).as_ref(),
+    );
     control.named(named, &agent.provider);
     let mut receipt = Sent::submitted(&args.id);
     if !slash {

@@ -38,8 +38,8 @@ mod team_ops;
 #[cfg(test)]
 pub(in crate::control::methods) use agent_ops::idle_activity_key;
 pub(in crate::control::methods) use agent_ops::{AgentProcess, CLOSE_EXIT, idle_state};
-pub(in crate::control::methods) use auth::claimed_origin;
 pub(crate) use auth::{CalledBy, ancestors, decode_image};
+pub(in crate::control::methods) use auth::{claimed_origin, not_a_groups};
 pub(in crate::control::methods) use deletion_ops::{
     ArchiveKey, process_gone, replaced_process_exited,
 };
@@ -143,6 +143,8 @@ pub(crate) struct Control {
     coordinator_link: bool,
     /// Whether the linked caller is an owner worker.
     linked_owner: bool,
+    /// Which worker's group call the coordinator's link carries, as it says.
+    group_stamp: Option<vendetta_protocol::rpc::groups::Stamp>,
     /// Lists only sandboxes' agents and conversations, never this host's:
     /// a person's link, whose shares are sandbox projects alone, so no
     /// listing it makes needs a scan of `/proc` or the terminals.
@@ -201,6 +203,7 @@ impl Control {
             without_peers: false,
             coordinator_link: false,
             linked_owner: false,
+            group_stamp: None,
             sandboxes_only: false,
         }
     }
@@ -242,6 +245,7 @@ impl Control {
             Some(claim) => {
                 let origin: vendetta_agents::agents::prompts::Origin =
                     serde_json::from_value(claim)?;
+                not_a_groups(&origin)?;
                 if !self.relays_decided_origins() {
                     claimed_origin(&origin)?;
                 }
@@ -284,6 +288,14 @@ impl Control {
 
     pub(super) fn linked_owner(mut self, owner: bool) -> Self {
         self.linked_owner = owner;
+        self
+    }
+
+    pub(super) fn group_stamp(
+        mut self,
+        stamp: Option<vendetta_protocol::rpc::groups::Stamp>,
+    ) -> Self {
+        self.group_stamp = stamp;
         self
     }
 
@@ -439,6 +451,8 @@ mod restart;
 mod schedules;
 mod teams;
 pub(crate) use teams::{ListPart, ListReading, list_order_of};
+mod groups;
+pub(crate) use groups::{end_keepers, resume_stops};
 mod library;
 mod uploads;
 mod workflows;
@@ -465,6 +479,7 @@ const METHODS: &[&[Method]] = &[
     credentials::METHODS,
     deletions::METHODS,
     desktop::METHODS,
+    groups::METHODS,
     hosts::METHODS,
     launch::METHODS,
     library::METHODS,

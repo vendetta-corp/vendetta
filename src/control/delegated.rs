@@ -60,9 +60,9 @@ pub(crate) const NEVER_ASKED: &[&str] = &[
     "tools_harness_import",
 ];
 
-/// Secrets, credentials, and what is shared with people (logins, passwords,
-/// vault items, MCP, Git, and Voice): never asked for.
-pub(crate) const NEVER_ASKED_PREFIXES: &[&str] = &["secret_", "credential_", "sharing_"];
+/// Secrets, credentials, what is shared with people (logins, passwords,
+/// vault items, MCP, Git, and Voice), and group chats: never asked for.
+pub(crate) const NEVER_ASKED_PREFIXES: &[&str] = &["secret_", "credential_", "sharing_", "group_"];
 
 /// Whether `method` is one an agent's ask never runs.
 pub(crate) fn never_asked(method: &str) -> bool {

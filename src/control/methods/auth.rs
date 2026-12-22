@@ -31,6 +31,16 @@ pub(super) fn claimed_origin(origin: &vendetta_agents::agents::prompts::Origin) 
     Ok(())
 }
 
+/// No caller, not even one that decides origins, claims a group's: only
+/// `group_turn_start` and this worker's own resend send a group's prompt.
+pub(super) fn not_a_groups(origin: &vendetta_agents::agents::prompts::Origin) -> Result<()> {
+    ensure!(
+        origin.kind != vendetta_agents::agents::prompts::OriginKind::Group,
+        "A group's prompts come with its turns alone"
+    );
+    Ok(())
+}
+
 /// `pid` and its ancestors up to init, as a process table holds them, read
 /// now: the few reads a walk up from a caller needs, not the whole table
 /// (~2,300 opens on the owner's host). Above a server that agents' terminals
@@ -191,30 +201,42 @@ impl Control {
         self
     }
 
-    /// The schedule that sent a prompt, when the caller is one that decides
-    /// origins truly: the schedule worker, this worker running a schedule, or
-    /// a sandbox's host. An agent's or another worker's claim is no one's.
-    pub(super) fn schedule_sent(
+    /// What of Vendetta's own sent a prompt, which leaves the quiet turn it
+    /// started quiet: a group's turn, or the schedule, when the caller is one
+    /// that decides origins truly: the schedule worker, this worker running a
+    /// schedule, or a sandbox's host. An agent's or another worker's claim is
+    /// no one's.
+    pub(super) fn quiet_by(
         &self,
-        args: &vendetta_protocol::rpc::conversation::SendMessage,
-    ) -> Option<String> {
-        let origin = args.origin.as_ref()?;
+        claimed: Option<&vendetta_agents::agents::prompts::Origin>,
+        text: &str,
+    ) -> Option<vendetta_agents::agents::relay::By> {
+        use vendetta_agents::agents::{prompts::OriginKind, relay::By};
+        if self
+            .sending_as
+            .as_ref()
+            .is_some_and(|origin| origin.kind == OriginKind::Group)
+        {
+            return vendetta_protocol::group_prompt::turn_of(text.lines().next()?)
+                .map(|turn| By::Group(turn.to_owned()));
+        }
+        let origin = claimed?;
         let trusted = self.scheduler_caller()
             || self.sandbox_link
             || self.peer.is_none()
             || self.peer == Some(std::process::id()) && !self.coordinator_link;
-        (trusted && origin.kind == vendetta_agents::agents::prompts::OriginKind::Schedule)
-            .then(|| origin.name.clone())
+        (trusted && origin.kind == OriginKind::Schedule)
+            .then(|| origin.name.clone().map(By::Schedule))
             .flatten()
     }
 
     /// Someone other than the relay prompted this agent: its turn is not
-    /// quiet, unless the prompt is its quiet schedule's own (`by_schedule`).
-    pub(super) fn prompted(&self, id: &str, by_schedule: Option<&str>) {
+    /// quiet, unless the prompt is `by` what started it.
+    pub(super) fn prompted(&self, id: &str, by: Option<&vendetta_agents::agents::relay::By>) {
         if !self.relay
             && let Ok((_, _, conversation, _)) = self.message_target(id)
         {
-            vendetta_agents::agents::relay::prompted(&conversation, by_schedule);
+            vendetta_agents::agents::relay::prompted(&conversation, by);
         }
     }
 

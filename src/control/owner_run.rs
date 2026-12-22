@@ -590,6 +590,15 @@ mod tests {
         ] {
             assert!(!askable(never), "{never}");
         }
+        let of_groups: Vec<&str> = vendetta_protocol::schema::methods()
+            .into_iter()
+            .filter(|method| method.starts_with("group_"))
+            .collect();
+        assert!(of_groups.len() >= 5, "{of_groups:?}");
+        for method in of_groups {
+            assert!(!askable(method), "{method}");
+            assert!(!vendetta_base::settings::owner::DELEGABLE.contains(&method));
+        }
         for not_owner in [
             "coordinator_invite",
             "coordinator_remove",

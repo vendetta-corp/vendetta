@@ -1388,6 +1388,7 @@ fn a_quiet_reply_a_sandbox_recorded_alerts_the_owner_of_no_one() {
                 background: 0,
                 muted: false,
                 quiet,
+                group: false,
             },
             &mut awaiting,
         );
@@ -1431,6 +1432,7 @@ fn a_failed_turn_is_noted_in_its_chat_muted_or_not_but_a_sandboxs_is_not() {
             background: 1,
             muted,
             quiet: false,
+            group: false,
         };
         // Work it left running holds back a finished turn's end, never a failure's.
         assert_eq!(happened.early(), activity == Activity::Completed);
@@ -1496,6 +1498,7 @@ fn a_quiet_turns_end_is_no_alert_and_the_next_question_or_approval_still_is() {
                 background: 0,
                 muted: false,
                 quiet,
+                group: false,
             },
             awaiting,
         )
@@ -1546,6 +1549,7 @@ fn a_listing_of_a_quiet_turns_end_an_event_told_is_no_alert_and_the_next_questio
         background: 0,
         muted: false,
         quiet: true,
+        group: false,
     };
     let at = |state: &str, question: bool, at_ms: i64| {
         let mut agents = listing(&[("a", state, question, "")]);
@@ -1605,6 +1609,7 @@ fn a_turn_after_a_quiet_ones_told_end_alerts_though_it_ends_within_the_repeat_wi
         background,
         muted: false,
         quiet: true,
+        group: false,
     };
     let at = |state: &str, started: i64, at_ms: i64| {
         let mut agents = listing(&[("a", state, false, "")]);

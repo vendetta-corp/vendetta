@@ -412,6 +412,8 @@ pub(super) struct Happened<'a> {
     /// Its reply is a quiet one where it runs (a sandbox's manager answering
     /// a team update that sandbox sent): the host alerts nobody for it.
     pub(super) quiet: bool,
+    /// Its turn is a group chat's: no manager hears of it.
+    pub(super) group: bool,
 }
 
 impl Happened<'_> {
@@ -525,9 +527,9 @@ impl Router<'_> {
             );
         }
         let mutes = vendetta_agents::agents::mutes::current();
-        let muted = happened.muted
+        let mut muted = happened.muted
             || vendetta_agents::agents::mutes::muted(&mutes, &happened.key, &happened.process);
-        let managers: Vec<String> = if muted {
+        let mut managers: Vec<String> = if muted {
             let teams = vendetta_agents::agents::teams::current();
             let mut managers = teams.managers_of(&happened.key);
             if managers.is_empty() {
@@ -537,6 +539,15 @@ impl Router<'_> {
         } else {
             Vec::new()
         };
+        // A group's turn is the owner's own talk with it: what it would have told
+        // its managers, they hear of it instead.
+        let group = !exited
+            && (happened.group
+                || relay::group_turn(&happened.key, chrono::Utc::now().timestamp_millis()));
+        if group && !managers.is_empty() {
+            managers.clear();
+            muted = false;
+        }
         let manager = (!managers.is_empty()).then_some(());
         // A turn that ended with background work still running: its managers hear
         // it finished now; everyone else once that work ends.
@@ -617,7 +628,7 @@ impl Router<'_> {
         let recorded = activity.zip(scope).map(|(control, scope)| {
             (
                 control,
-                activity_entry(&happened, kind, &text, &anchor, scope, quiet),
+                activity_entry(&happened, kind, &text, &anchor, scope, (quiet, group)),
             )
         });
         if silent {
@@ -799,7 +810,7 @@ fn activity_entry(
     text: &str,
     anchor: &str,
     scope: vendetta_agents::agents::command_feed::Scope,
-    quiet: bool,
+    (quiet, group): (bool, bool),
 ) -> vendetta_protocol::rpc::activity::ActivityEntry {
     use vendetta_protocol::rpc::activity::{ActivityEntry, ActivityKind, ActivityRoute};
     ActivityEntry {
@@ -828,6 +839,7 @@ fn activity_entry(
             manager: scope.manager,
             master: scope.master,
             quiet,
+            group,
         },
     }
 }

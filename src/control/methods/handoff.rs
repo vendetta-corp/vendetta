@@ -435,9 +435,10 @@ impl Control {
             && let vendetta_harness::native::Naming::From(text) = &named.naming
         {
             let text = vendetta_protocol::sharing::without_sender(text);
+            let text = vendetta_protocol::group_prompt::without_header(text);
             let _ = vendetta_agents::agents::names::request(
                 &named.conversation,
-                &vendetta_agents::agents::names::from_request(text),
+                &vendetta_agents::agents::names::from_request(&text),
             );
         }
     }

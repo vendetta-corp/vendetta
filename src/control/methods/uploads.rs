@@ -32,9 +32,9 @@ const MAX_BYTES: u64 = 1152 * 1024 * 1024;
 const MAX_FILES: usize = 256;
 
 struct Upload {
-    /// The agent process it is for (pid and start): each piece may come
-    /// with another handle, on another connection.
-    agent: String,
+    /// What it is for, an agent's process (pid and start) or a group's member:
+    /// each piece may come with another handle, on another connection.
+    to: String,
     path: PathBuf,
     file: File,
     size: u64,
@@ -46,6 +46,54 @@ vendetta_instance::instance_local! {
     /// Uploads under way, by their token: pieces may come on different
     /// connections, as the coordinator opens a channel per call.
     static UPLOADS: Mutex<HashMap<String, Upload>> = Mutex::new(HashMap::new());
+}
+
+vendetta_instance::instance_local! {
+    /// The whole files staged for groups' members, by their token: what each
+    /// is for, and its path.
+    static WHOLE: Mutex<HashMap<String, (String, PathBuf)>> = Mutex::new(HashMap::new());
+}
+
+/// One piece of a file, checked as [`stage`] writes it.
+struct Piece<'a> {
+    upload: Option<&'a str>,
+    offset: u64,
+    size: u64,
+    extension: &'a str,
+    video: bool,
+}
+
+/// Writes one piece of a file a group sends the member `to`, which may have
+/// no agent running yet. Whole, its path is kept here for [`group_file`].
+pub(super) fn stage_for_group(
+    args: &vendetta_protocol::rpc::groups::GroupFile,
+    to: &str,
+) -> Result<vendetta_protocol::rpc::groups::GroupFileStaged> {
+    let data = STANDARD
+        .decode(&args.data)
+        .context("A piece that is not base64")?;
+    let piece = Piece {
+        upload: args.upload.as_deref(),
+        offset: args.offset,
+        size: args.size,
+        extension: &args.extension,
+        video: matches!(args.extension.as_str(), "mp4" | "mov"),
+    };
+    let (upload, path) = stage(&folder(), &piece, to, &data, SystemTime::now())?;
+    let whole = path.is_some();
+    if let Some(path) = path {
+        let mut kept = WHOLE.lock().unwrap();
+        kept.retain(|_, (_, path)| path.exists());
+        kept.insert(upload.clone(), (to.to_owned(), path));
+    }
+    Ok(vendetta_protocol::rpc::groups::GroupFileStaged { upload, whole })
+}
+
+/// The file `upload` brought the member `to`, while it is here.
+pub(super) fn group_file(to: &str, upload: &str) -> Option<PathBuf> {
+    let kept = WHOLE.lock().unwrap();
+    let (owner, path) = kept.get(upload)?;
+    (owner == to && path.is_file()).then(|| path.clone())
 }
 
 /// The folder files are written in.
@@ -73,18 +121,35 @@ fn stage_agent_file(control: &mut Control, _name: &str, arguments: Value) -> Res
     let piece = STANDARD
         .decode(&args.data)
         .context("A piece that is not base64")?;
-    let staged = stage(&folder(), &args, &process, &piece, SystemTime::now())?;
-    Ok(serde_json::to_value(staged)?)
+    let (upload, path) = stage(
+        &folder(),
+        &Piece {
+            upload: args.upload.as_deref(),
+            offset: args.offset,
+            size: args.size,
+            extension: &args.extension,
+            video: args.video,
+        },
+        &process,
+        &piece,
+        SystemTime::now(),
+    )?;
+    Ok(serde_json::to_value(StagedAgentFile {
+        id: args.id,
+        upload,
+        path,
+    })?)
 }
 
-/// Writes one piece of `args`' file in `folder`.
+/// Writes one piece of a file for `to` in `folder`: its upload's token, and
+/// its path once it is whole.
 fn stage(
     folder: &Path,
-    args: &StageAgentFile,
-    process: &str,
+    args: &Piece,
+    to: &str,
     piece: &[u8],
     now: SystemTime,
-) -> Result<StagedAgentFile> {
+) -> Result<(String, Option<PathBuf>)> {
     ensure!(
         !piece.is_empty() && piece.len() <= MAX_STAGED_PIECE,
         "A piece holds 1 byte to 4 MiB"
@@ -101,11 +166,11 @@ fn stage(
         }
         live
     });
-    let token = match &args.upload {
-        Some(token) => token.clone(),
+    let token = match args.upload {
+        Some(token) => token.to_owned(),
         None => {
             ensure!(args.offset == 0, "A new upload starts at 0");
-            let (token, upload) = begin(folder, args, process, &uploads, now)?;
+            let (token, upload) = begin(folder, args, to, &uploads, now)?;
             uploads.insert(token.clone(), upload);
             token
         }
@@ -115,7 +180,7 @@ fn stage(
         .context("No such upload: it ended or stalled")?;
     let ok = (|| -> Result<()> {
         ensure!(
-            upload.agent == process && upload.size == args.size,
+            upload.to == to && upload.size == args.size,
             "The upload is for another file"
         );
         ensure!(
@@ -143,40 +208,32 @@ fn stage(
         return Err(error);
     }
     if upload.written < upload.size {
-        return Ok(StagedAgentFile {
-            id: args.id.clone(),
-            upload: token,
-            path: None,
-        });
+        return Ok((token, None));
     }
     let upload = uploads.remove(&token).expect("held above");
     if let Err(error) = upload.file.sync_all() {
         let _ = fs::remove_file(&upload.path);
         return Err(error).context("Cannot sync the file");
     }
-    Ok(StagedAgentFile {
-        id: args.id.clone(),
-        upload: token,
-        path: Some(upload.path),
-    })
+    Ok((token, Some(upload.path)))
 }
 
 /// A new upload's file, once the folder's old files are gone and it has room.
 fn begin(
     folder: &Path,
-    args: &StageAgentFile,
-    process: &str,
+    args: &Piece,
+    to: &str,
     uploads: &HashMap<String, Upload>,
     now: SystemTime,
 ) -> Result<(String, Upload)> {
-    let extension = &args.extension;
+    let extension = args.extension;
     ensure!(
         (1..=16).contains(&extension.len())
             && extension.bytes().all(|byte| byte.is_ascii_alphanumeric()),
         "A file extension is 1 to 16 letters and digits"
     );
     ensure!(
-        !args.video || matches!(extension.as_str(), "mp4" | "mov"),
+        !args.video || matches!(extension, "mp4" | "mov"),
         "A video is mp4 or mov"
     );
     match fs::DirBuilder::new()
@@ -235,7 +292,7 @@ fn begin(
     Ok((
         token,
         Upload {
-            agent: process.to_owned(),
+            to: to.to_owned(),
             path,
             file,
             size: args.size,
@@ -249,22 +306,20 @@ fn begin(
 mod tests {
     use super::*;
 
-    fn piece(
-        upload: Option<&str>,
+    fn piece<'a>(
+        upload: Option<&'a str>,
         offset: u64,
         size: u64,
         bytes: &[u8],
-        extension: &str,
-    ) -> (StageAgentFile, Vec<u8>) {
+        extension: &'a str,
+    ) -> (Piece<'a>, Vec<u8>) {
         (
-            StageAgentFile {
-                id: "agent".into(),
-                upload: upload.map(str::to_owned),
+            Piece {
+                upload,
                 offset,
                 size,
-                data: String::new(),
+                extension,
                 video: false,
-                extension: extension.into(),
             },
             bytes.to_vec(),
         )
@@ -276,19 +331,19 @@ mod tests {
         let folder = directory.path().join("worker-files.media");
         let now = SystemTime::now();
         let (first, bytes) = piece(None, 0, 6, b"abc", "pdf");
-        let staged = stage(&folder, &first, "agent", &bytes, now).unwrap();
-        assert!(staged.path.is_none());
+        let (upload, path) = stage(&folder, &first, "agent", &bytes, now).unwrap();
+        assert!(path.is_none());
         // Out of order: the upload ends, its file gone.
-        let (wrong, bytes) = piece(Some(&staged.upload), 1, 6, b"def", "pdf");
+        let (wrong, bytes) = piece(Some(&upload), 1, 6, b"def", "pdf");
         assert!(stage(&folder, &wrong, "agent", &bytes, now).is_err());
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
 
         let (first, bytes) = piece(None, 0, 6, b"abc", "pdf");
-        let staged = stage(&folder, &first, "agent", &bytes, now).unwrap();
-        let (last, bytes) = piece(Some(&staged.upload), 3, 6, b"def", "pdf");
+        let (upload, _) = stage(&folder, &first, "agent", &bytes, now).unwrap();
+        let (last, bytes) = piece(Some(&upload), 3, 6, b"def", "pdf");
         let path = stage(&folder, &last, "agent", &bytes, now)
             .unwrap()
-            .path
+            .1
             .unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"abcdef");
         assert!(path.starts_with(&folder));
@@ -302,7 +357,7 @@ mod tests {
         assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
         assert_eq!(fs::metadata(&folder).unwrap().mode() & 0o777, 0o700);
         // Ended: no more pieces.
-        let (more, bytes) = piece(Some(&staged.upload), 6, 6, b"g", "pdf");
+        let (more, bytes) = piece(Some(&upload), 6, 6, b"g", "pdf");
         assert!(stage(&folder, &more, "agent", &bytes, now).is_err());
     }
 
@@ -329,7 +384,7 @@ mod tests {
         let (one, bytes) = piece(None, 0, 1, b"a", "txt");
         let kept = stage(&folder, &one, "agent", &bytes, now)
             .unwrap()
-            .path
+            .1
             .unwrap();
         let (two, bytes) = piece(None, 0, 2, b"a", "txt");
         stage(
@@ -341,5 +396,40 @@ mod tests {
         )
         .unwrap();
         assert!(!kept.exists());
+    }
+    #[test]
+    fn a_groups_file_is_only_its_members() {
+        use vendetta_protocol::rpc::groups::{GroupFile, Member, Place};
+        let directory = vendetta_layers_testing::tempdir().unwrap();
+        let instance = vendetta_instance::Instance::new("group files");
+        instance.set_var("XDG_STATE_HOME", directory.path());
+        let _entered = instance.enter();
+        let mut file = GroupFile {
+            agent: "agent".into(),
+            member: Member {
+                group: "g".into(),
+                no: 1,
+                place: Place::Own {},
+            },
+            upload: None,
+            offset: 0,
+            size: 6,
+            extension: "pdf".into(),
+            data: STANDARD.encode("abc"),
+        };
+        let first = stage_for_group(&file, "g/1").unwrap();
+        assert!(!first.whole && group_file("g/1", &first.upload).is_none());
+        file.upload = Some(first.upload.clone());
+        file.offset = 3;
+        file.data = STANDARD.encode("def");
+        let last = stage_for_group(&file, "g/1").unwrap();
+        assert!(last.whole && last.upload == first.upload);
+        let path = group_file("g/1", &last.upload).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"abcdef");
+        // Another member's turn never carries it, nor one it does not have.
+        assert_eq!(group_file("g/2", &last.upload), None);
+        assert_eq!(group_file("g/1", "other"), None);
+        fs::remove_file(&path).unwrap();
+        assert_eq!(group_file("g/1", &last.upload), None);
     }
 }

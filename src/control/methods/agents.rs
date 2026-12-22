@@ -898,6 +898,7 @@ fn place_in_teams(agents: &mut [Value]) {
             Ok(())
         });
     }
+    follow_group_members(agents, &named);
     if named
         .iter()
         .any(|(process, _)| vendetta_agents::agents::created::current().contains_key(process))
@@ -945,6 +946,41 @@ fn place_in_teams(agents: &mut [Value]) {
     vendetta_people::secrets::worker().renamed(&named);
     for agent in agents {
         place(&teams, &mutes, &kept, agent);
+    }
+}
+
+/// Each group member follows its process to the conversation it runs now, and
+/// its conversation to the process that runs it.
+fn follow_group_members(agents: &[Value], named: &[(String, String)]) {
+    use vendetta_agents::agents::{group_members, relay};
+    let groups = group_members::current();
+    if groups.members.is_empty() && groups.turns.is_empty() {
+        return;
+    }
+    let listed: Vec<group_members::Listed> = agents
+        .iter()
+        .filter_map(|agent| {
+            Some(group_members::Listed {
+                conversation: agent["conversation_key"].as_str()?.to_owned(),
+                process: agent["process_key"].as_str()?.to_owned(),
+            })
+        })
+        .collect();
+    let follow = |groups: &mut group_members::Groups| {
+        let renamed = groups.rename(named);
+        groups.follow(&listed, history::ran) || renamed
+    };
+    // Written only when something moved: this runs at every listing.
+    if !follow(&mut (*groups).clone()) {
+        return;
+    }
+    relay::renamed(named);
+    let saved = group_members::update(|groups| {
+        follow(groups);
+        Ok(())
+    });
+    if let Err(error) = saved {
+        eprintln!("Group members: {error:#}");
     }
 }
 

@@ -815,6 +815,7 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     };
     // Claim before dispatch, including errors whose launch outcome is unknown.
     control.resumed.insert(args.id);
+    vendetta_agents::agents::restarts::starts(&conversation, false);
     let receipt = control.terminals.restore(&current);
     if let Some(claim) = &declared {
         let failed = receipt

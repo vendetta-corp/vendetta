@@ -834,7 +834,7 @@ impl Control {
             .start;
         match vendetta_agents::agents::interactive::send_image(&agent, start, images, text) {
             Ok(()) => {
-                self.prompted(id, None);
+                self.prompted(id, self.quiet_by(None, text).as_ref());
                 Ok(receipt(true)?)
             }
             Err(error) if vendetta_agents::agents::interactive::rejected(&error) => {

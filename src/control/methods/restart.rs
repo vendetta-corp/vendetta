@@ -157,7 +157,9 @@ impl Control {
             && agent.background.is_none();
         let ended = stopping::begin(keys[1], agent.provider.as_str(), &stopped, &*self.terminals);
         let continues = ended.and_then(|ended| ended.continues(idle));
+        vendetta_agents::agents::restarts::starts(keys[0], !resend.is_empty());
         if let Err(error) = process.terminate() {
+            vendetta_agents::agents::restarts::came(keys[0]);
             stopping::forget(keys[1]);
             let _ = vendetta_agents::agents::bindings::unpause(
                 &paused,
@@ -206,6 +208,7 @@ impl Control {
             let _ = vendetta_agents::agents::bindings::settle_owner_resume(claim, failed);
         }
         let receipt = receipt.map_err(|error| {
+            vendetta_agents::agents::restarts::came(&conversation);
             error.context(
                 "It stopped, but its conversation did not resume: resume it from its chat or history",
             )
@@ -300,6 +303,9 @@ impl Control {
         text: &str,
         origin: vendetta_agents::agents::prompts::Origin,
     ) -> Result<Value> {
+        if origin.kind == vendetta_agents::agents::prompts::OriginKind::Group {
+            super::groups::sent_again(text)?;
+        }
         self.sending_as = Some(origin);
         let sent = self.call(
             "send_message",

@@ -70,7 +70,7 @@ impl Session {
     pub(super) fn new(
         peer: Peer,
         coordinator: bool,
-        linked_owner: bool,
+        (linked_owner, group): (bool, Option<vendetta_protocol::rpc::groups::Stamp>),
         forget: Option<String>,
         context: &Shared,
     ) -> Result<Self> {
@@ -116,6 +116,7 @@ impl Session {
         .sandbox_link(reporter)
         .coordinator_link(coordinator)
         .linked_owner(linked_owner)
+        .group_stamp(group)
         .prompts(prompts)
         .sharing_scans(scans);
         let caller = crate::control::load::name(&peer.plugin().unwrap_or_else(|| {

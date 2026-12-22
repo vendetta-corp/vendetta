@@ -85,6 +85,8 @@ pub(super) struct Observed {
     pub(super) turn_started_ms: Option<i64>,
     /// A manager's turn a team update started, which alerts nobody.
     pub(super) quiet: bool,
+    /// Its turn is a group chat's.
+    pub(super) group: bool,
     /// A finished turn's background work still running.
     pub(super) background: usize,
     /// A sandbox's agent its sandbox mutes, as the listing says (#262).
@@ -329,6 +331,7 @@ impl Transitions {
                             updated_ms: agent["updated_ms"].as_i64().unwrap_or(0),
                             turn_started_ms,
                             quiet: agent["quiet"] == true,
+                            group: agent["group_turn"].is_object(),
                             background: if state == BACKGROUND {
                                 jobs.unwrap_or(1).max(1) as usize
                             } else {
@@ -361,6 +364,7 @@ impl Transitions {
                     updated_ms: 0,
                     turn_started_ms: None,
                     quiet: false,
+                    group: false,
                     background: 0,
                     muted: muted_there(agent),
                 },
