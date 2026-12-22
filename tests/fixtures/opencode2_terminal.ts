@@ -16,7 +16,7 @@ export type State = {
   draft?: boolean; typed?: boolean;
   /** Without `jobs`, a version whose client has no such call. */
   jobs?: { id: string; sessionID: string; kind?: string; persistent?: boolean; childSessionID?: string; shellID?: string }[];
-  shells?: { id: string; status: string; pid?: number; metadata: { sessionID?: string } }[];
+  shells?: { id: string; status: string; pid?: number; file?: string; metadata: { sessionID?: string } }[];
 };
 /** `created`: a subagent's session; `connected`: to a server, which lists what the last one ran until it is
  * `settled`: it runs `jobs` alone, as it tells `sessionID` in a note, and the terminal once that asks. */

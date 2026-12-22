@@ -76,7 +76,8 @@ pub(super) struct Scanner {
     /// journaled, when the last one stopped a short while ago.
     missed_since: Option<i64>,
     /// The conversations whose last entry is an end that left work in the
-    /// background, of the harnesses that name their events.
+    /// background, of the harnesses that name their events: none from before
+    /// this worker, or what it missed, as nothing is told long after.
     early: HashMap<TurnKey, Entry>,
     pub(super) files: HashMap<PathBuf, (Fingerprint, u64)>,
     generation: u64,
@@ -328,7 +329,8 @@ impl Scanner {
             }
             for (key, at) in &lasts {
                 let last: &Entry = &entries[*at];
-                if last.early() && !last.events.is_empty() {
+                let since = self.missed_since.unwrap_or(self.baseline);
+                if last.early() && !last.events.is_empty() && last.updated_ms > since {
                     if self.early.len() < MAX_SEEN {
                         self.early.insert(key.clone(), last.clone());
                     }

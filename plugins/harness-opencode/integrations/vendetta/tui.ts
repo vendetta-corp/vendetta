@@ -10,8 +10,8 @@ import type { Identity, Question, Request, Subagent } from "../.vendetta/interac
 import { COMPLETE, INTERRUPTED, READY, UNKNOWN, answersFor, bounded, createReporter, failure, normalize, turnId } from "../.vendetta/opencode.ts";
 import type { Status } from "../.vendetta/opencode.ts";
 
-/** How long after its last background work ended a session no longer shown may be woken by that end: as
- * long as the worker waits for one that is. */
+/** How long a session no longer shown may still be woken, by its last background work's end or a prompt
+ * just sent: as long as the worker waits for one that is. */
 const WOKEN_MS = 3000;
 
 function setup(context: Plugin.Context) {
@@ -23,9 +23,9 @@ function setup(context: Plugin.Context) {
    * one, it lists that in no family. */
   const children = new Map<string, string>();
   const [born, bear] = createSignal(0);
-  /** The sessions the terminal left while they worked, until they are done: their ends are told all the
-   * same. Each with when its background work was over, which may wake it. */
-  const followed = new Map<string, { over?: number }>();
+  /** The sessions the terminal left, until they are done: their ends are told all the same. Each with
+   * whether something may still wake it, as the end of its background work does, or a prompt just sent. */
+  const followed = new Map<string, { wakes: boolean; timer?: NodeJS.Timeout }>();
   const retired = new Set<string>();
   let disposed = false;
   let mutating = false;
@@ -73,7 +73,9 @@ function setup(context: Plugin.Context) {
       && !jobs.some(job => job.kind === "subagent" && job.childSessionID === id));
     return [...jobs.map(job => {
       if (job.kind !== "shell") return { id: job.id, kind: job.kind === "subagent" ? job.kind : "task" as const };
-      const pid = data.shell.get(job.shellID)?.pid;
+      const shell = data.shell.get(job.shellID);
+      // One on a paired machine, whose file is `machine:path`, has its process there.
+      const pid = shell?.file.startsWith("/") ? shell.pid : undefined;
       return { id: job.id, kind: job.kind, ...(job.persistent ? { serving: true as const } : {}), ...(pid ? { pid } : {}) };
     }), ...woken.map(id => ({ id, kind: "subagent" as const }))].slice(0, 64);
   }
@@ -147,7 +149,7 @@ function setup(context: Plugin.Context) {
     const now = status(session);
     if (session !== left) {
       pending = undefined; retired.clear();
-      if (left && works(status(left))) followed.set(left, {});
+      if (left) followed.set(left, { wakes: true });
       if (session) followed.delete(session);
     }
     left = session;
@@ -158,19 +160,17 @@ function setup(context: Plugin.Context) {
 
   const works = (status: Status) => status.active || status.approvals + status.questions > 0 || !!status.background?.some(work => !work.serving);
 
-  /** Tells of a session the terminal left while it worked: no other may show it. */
-  function follow(session: string) {
+  /** Tells of a session the terminal left: no other may show it. */
+  function follow(session: string, exits = false) {
     const now = status(session), of = followed.get(session)!;
-    if (now.active || now.approvals + now.questions > 0) of.over = undefined;
-    else if (works(now)) of.over = 0;
-    else {
-      if (of.over !== undefined) {
-        of.over ||= Date.now() + WOKEN_MS;
-        const wait = of.over - Date.now();
-        if (wait > 0) { setTimeout(update, wait).unref?.(); return; }
-      }
-      followed.delete(session);
-    }
+    if (works(now)) {
+      clearTimeout(of.timer);
+      of.timer = undefined;
+      of.wakes = !now.active && now.approvals + now.questions === 0;
+    } else if (of.wakes && !exits) {
+      of.timer ??= setTimeout(() => { of.wakes = false; update(); }, WOKEN_MS).unref();
+      return;
+    } else followed.delete(session);
     reporter.tell(session, now, data.session.get(session)?.title ?? "");
   }
 
@@ -431,6 +431,7 @@ function setup(context: Plugin.Context) {
   return () => {
     stop();
     for (const end of unlisten) end();
+    try { for (const session of [...followed.keys()]) follow(session, true); } catch { /* As in `update`. */ }
     if (left) reporter.publish(left, status(left), true);
     disposed = true;
     reporter.remove();

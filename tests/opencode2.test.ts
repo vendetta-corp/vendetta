@@ -412,7 +412,7 @@ test("what a server that is gone ran in the background is dropped once the next 
 
 test("a session left while it works is told of until it is done, and its terminal's record is of the one shown", async () => {
   const dir = folder("followed");
-  const job = { id: "job_1", sessionID: "ses_a", kind: "shell", shellID: "sh_1" }, shells = [{ id: "sh_1", status: "running", pid: 71, metadata: {} }];
+  const job = { id: "job_1", sessionID: "ses_a", kind: "shell", shellID: "sh_1" }, shells = [{ id: "sh_1", status: "running", pid: 71, file: "/tmp/sh_1.out", metadata: {} }];
   const turn = [user("msg_1"), reply()];
   const at = await terminal(dir, { ...showing("ses_a", { ses_a: { running: true, messages: turn } }), jobs: [] });
   const left = async (session: Session, jobs: State["jobs"] = []) => {
@@ -456,6 +456,62 @@ test("a session left with work in the background is done once nothing has woken 
   while (ends().length < 2) await Bun.sleep(20);
   expect(ends()).toEqual([1, 0]);
 }, 15_000);
+
+test("a session is told of though its terminal leaves, or exits, right around its end", async () => {
+  const jobs = [{ id: "job_1", sessionID: "ses_a", kind: "shell" }], turn = [user("msg_1"), reply()];
+  const ended = { messages: [...turn, idle("succeeded")] }, again = { messages: [...ended.messages, reply(), idle("succeeded", 2)] };
+  const view = (id: string, ses_a: Session, jobs: State["jobs"] = []) => ({ ...showing(id, { ses_a, ses_b: {} }), jobs });
+  const start = async (name: string, session: Session) => {
+    const dir = folder(name), at = await terminal(dir, view("ses_a", session));
+    const told = () => journal(dir, at.pid).filter(entry => entry.session_id === "ses_a")
+      .map(entry => [entry.activity, entry.background?.length ?? 0]);
+    return { at, told, until: async (...entries: [string, number][]) => {
+      while (told().length < entries.length) await Bun.sleep(20);
+      expect(told()).toEqual(entries);
+    } };
+  };
+  await Promise.all([
+    (async () => {
+      const { at, until } = await start("left-before-woken", { running: true, messages: turn });
+      await at.show(view("ses_a", ended, jobs));
+      await at.show(view("ses_a", ended));
+      await at.show(view("ses_b", ended));
+      await at.show(view("ses_b", { ...ended, running: true }));
+      await at.show(view("ses_b", again));
+      await until(["working", 0], ["completed", 1], ["working", 0], ["completed", 0]);
+    })(),
+    (async () => {
+      const { at, until } = await start("left-as-its-command-ended", { running: true, messages: turn });
+      await at.show(view("ses_a", ended, jobs));
+      await at.show(view("ses_b", ended));
+      await until(["working", 0], ["completed", 1], ["completed", 0]);
+    })(),
+    (async () => {
+      const { at, until } = await start("left-before-its-turn", { messages: [] });
+      await at.show(view("ses_a", { messages: turn.slice(0, 1) }));
+      await at.show(view("ses_b", { messages: turn.slice(0, 1) }));
+      await at.send({ started: "ses_a" });
+      await at.show(view("ses_b", { running: true, messages: turn }));
+      await at.show(view("ses_b", ended));
+      await until(["started", 0], ["working", 0], ["completed", 0]);
+    })(),
+    (async () => {
+      const { at, told } = await start("exited-before-woken", { running: true, messages: turn });
+      await at.show(view("ses_a", ended, jobs));
+      await at.show(view("ses_b", ended, jobs));
+      await at.show(view("ses_b", ended));
+      await at.stop();
+      expect(told()).toEqual([["working", 0], ["completed", 1], ["completed", 0]]);
+    })(),
+  ]);
+}, 15_000);
+
+test("a command on a paired machine is told of without its process, which is none here", async () => {
+  const at = await terminal(folder("paired"), { ...showing("ses_a", { ses_a: { messages: [user("msg_1"), reply(), idle("succeeded")] } }),
+    jobs: [{ id: "job_1", sessionID: "ses_a", kind: "shell", shellID: "sh_1" }],
+    shells: [{ id: "sh_1", status: "running", pid: 71, file: "builder:/tmp/sh_1.out", metadata: {} }] });
+  expect(at.signal().background).toEqual([{ id: "job_1", kind: "shell" }]);
+});
 
 test("a permission, a subagent's too, is shown and never answered or typed past", async () => {
   const dir = folder("permission");

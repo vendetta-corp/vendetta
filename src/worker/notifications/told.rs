@@ -2,10 +2,14 @@
 //! a turn's end, a question, or an approval that several terminals show, or
 //! one shows again, is told once, by this worker or one after it.
 
-use super::router::Happened;
+use super::REPEAT;
+use super::router::{Happened, held_by};
 use anyhow::{Context, Result};
 use std::{collections::HashMap, path::PathBuf};
-use vendetta_agents::agents::history::{self, Activity};
+use vendetta_agents::agents::{
+    harness::terminals_record,
+    history::{self, Activity},
+};
 use vendetta_base::worker_state::Paths;
 
 pub(super) const FILE: &str = "told.json";
@@ -21,6 +25,9 @@ pub(super) struct Told {
     dir: Option<PathBuf>,
     /// Each event told, hashed, and when it was last asked about.
     events: HashMap<String, i64>,
+    /// The process that last told of each conversation and activity its
+    /// harness named no event of, and when that was.
+    unnamed: HashMap<(String, u8), (String, i64)>,
 }
 
 /// An event of the conversation `key`, hashed: nothing in it can be read back.
@@ -49,6 +56,7 @@ impl Told {
         let mut told = Self {
             dir: Some(paths.dir.clone()),
             events: kept.unwrap_or_default(),
+            unnamed: HashMap::new(),
         };
         if missing {
             for entry in history::naming_events(started_ms) {
@@ -63,14 +71,14 @@ impl Told {
     }
 
     /// Whether `happened` is news, which it then is no more. What names no
-    /// event always is.
+    /// event is, but for another terminal's word of the same moment.
     pub(super) fn news(&mut self, happened: &Happened) -> bool {
         self.news_at(happened, chrono::Utc::now().timestamp_millis())
     }
 
     fn news_at(&mut self, happened: &Happened, now_ms: i64) -> bool {
         if happened.events.is_empty() {
-            return true;
+            return !terminals_record(happened.provider) || self.unnamed_news(happened);
         }
         let mut news = false;
         for id in happened.events {
@@ -79,6 +87,22 @@ impl Told {
         }
         if news {
             self.save(now_ms);
+        }
+        news
+    }
+
+    fn unnamed_news(&mut self, happened: &Happened) -> bool {
+        let at_ms = happened.updated_ms;
+        let near = |at: i64| at.abs_diff(at_ms) < REPEAT.as_millis() as u64;
+        self.unnamed.retain(|_, (_, at)| near(*at));
+        let what = (held_by(&happened.key), happened.activity as u8);
+        let teller = self
+            .unnamed
+            .entry(what)
+            .or_insert_with(|| (happened.process.clone(), at_ms));
+        let news = teller.0 == happened.process;
+        if news {
+            teller.1 = at_ms;
         }
         news
     }
@@ -275,5 +299,35 @@ mod tests {
         let mut told = Told::open(&paths, 50);
         assert!(ends(&mut told, "one", "since", 60));
         assert!(!ends(&mut told, "one", "since", 60));
+    }
+
+    #[test]
+    fn what_a_shared_harness_leaves_unnamed_is_told_by_one_terminal_a_moment() {
+        use vendetta_layers_testing::{SELF_SHOWN, fixture};
+        vendetta_layers_testing::serve();
+        let mut told = Told::default();
+        let repeat = REPEAT.as_millis() as i64;
+        let mut news = |provider, process: &str, session, activity, updated_ms| {
+            told.news(&Happened {
+                provider,
+                process: process.into(),
+                updated_ms,
+                ..happened(session, activity, &[], 0)
+            })
+        };
+        let mut asks =
+            |process, updated_ms| news(SELF_SHOWN, process, "one", Activity::Input, updated_ms);
+        assert!(asks("a", 1000));
+        assert!(!asks("b", 1010));
+        // Another question, a moment later.
+        assert!(asks("a", 1500));
+        assert!(!asks("b", 1500));
+        // The first terminal is gone.
+        assert!(asks("b", 1500 + repeat));
+        assert!(news(SELF_SHOWN, "a", "two", Activity::Input, 1010));
+        assert!(news(SELF_SHOWN, "b", "two", Activity::Approval, 1010));
+        for process in ["a", "b"] {
+            assert!(news(fixture::ID, process, "one", Activity::Input, 1000));
+        }
     }
 }

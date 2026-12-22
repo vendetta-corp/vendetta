@@ -190,9 +190,6 @@ pub(super) fn of_conversation(session_id: &str) -> Vec<HookRecord> {
         .collect()
 }
 
-/// The record at `path`, parsed again only once the file is rewritten: by
-/// its inode, size, and modification time. Most JSON files in the state
-/// directory are not records, and each listing reads every one.
 /// What running agent `client` last recorded, one for each conversation.
 pub(super) fn of_agent(client: &Process) -> impl Iterator<Item = HookRecord> {
     let pid = client.pid.to_string();
@@ -218,6 +215,9 @@ pub fn names_background(pid: u32, start: &str) -> bool {
     of_agent(&Process { pid, start }).any(|hook| hook.background_jobs() > 0)
 }
 
+/// The record at `path`, parsed again only once the file is rewritten: by
+/// its inode, size, and modification time. Most JSON files in the state
+/// directory are not records, and each listing reads every one.
 fn parsed(path: &std::path::Path) -> Option<HookRecord> {
     use std::os::unix::fs::MetadataExt;
     type Stamp = (u64, u64, i64, i64);

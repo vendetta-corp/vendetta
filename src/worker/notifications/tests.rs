@@ -296,9 +296,15 @@ fn an_end_whose_background_work_only_serves_is_over_though_its_terminal_left() {
         ],
     );
     write(pid, "1", &[gone]);
-    let mut scanner = Scanner::new(1000, None);
-    let scan = |scanner: &mut Scanner| scanner.scan(dir.path(), 1001, |_, _| {}).unwrap();
+    let mut scanner = Scanner::new(50, None);
+    let scan = |scanner: &mut Scanner| scanner.scan(dir.path(), 101, |_, _| {}).unwrap();
     scan(&mut scanner);
+    // From before this worker, none is told so late but what it just missed.
+    for (missed_since, told) in [(None, 0), (Some(100), 0), (Some(99), 4)] {
+        let mut late = Scanner::new(1000, missed_since);
+        scan(&mut late);
+        assert_eq!(late.over(|_| false, |_| 0).len(), told, "{missed_since:?}");
+    }
     // Its next turn runs: that one's end is told.
     let mut entries = vec![
         end("woken", 1),
@@ -517,7 +523,10 @@ fn a_restarted_worker_tells_of_turns_that_ended_while_it_was_down() {
     let kept = || Running {
         saved_ms: now_ms - 2_000,
         processes: ["a", &alive]
-            .map(|process| (process.into(), held_by(&format!("conversation-{process}"))))
+            .map(|process| {
+                let chat = held_by(&format!("conversation-{process}"));
+                (process.into(), ("running".into(), chat))
+            })
             .into(),
     };
     let mut transitions = Transitions::resumed(Some(kept()), now_ms);
@@ -688,6 +697,31 @@ fn a_terminal_that_goes_to_another_conversation_ends_no_turn_where_it_records_it
             assert_eq!(ends(SELF_SHOWN, "one", detail, restarted), told);
             assert_eq!(ends(fixture::ID, "two", detail, restarted), told);
         }
+    }
+}
+
+#[test]
+fn background_work_that_ends_while_no_worker_runs_is_told_by_the_next() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let mut works = listing(&[("a", "running", false, "")]);
+    works[0]["background"] = serde_json::json!({"jobs": 1});
+    let mut transitions = Transitions::default();
+    transitions.observe(&works, start);
+    let kept = Running {
+        saved_ms: now_ms,
+        processes: transitions.running(),
+    };
+    let kept = serde_json::to_value(&kept).unwrap();
+    for (then, told) in [
+        (listing(&[("a", "input", false, "Turn complete")]), 1),
+        (works, 0),
+    ] {
+        let kept = serde_json::from_value(kept.clone()).unwrap();
+        let mut transitions = Transitions::resumed(kept, now_ms);
+        transitions.observe(&then, start);
+        assert_eq!(transitions.due(start + HOLD).len(), told);
     }
 }
 
@@ -1425,7 +1459,7 @@ fn a_hook_record_without_a_title_is_named_as_the_agent_is_listed() {
     assert_eq!(shown_title("Hooked", "conversation-a", None), "Hooked");
     // Listed with another conversation by now: the record's own title.
     assert_eq!(shown_title("Hooked", "conversation-b", listed), "Hooked");
-    assert_eq!(shown_title("", "conversation-b", listed), "Refactor");
+    assert_eq!(shown_title("", "conversation-b", listed), "");
     // The owner's name over both.
     vendetta_agents::agents::names::set("conversation-a", "Implement #506").unwrap();
     assert_eq!(

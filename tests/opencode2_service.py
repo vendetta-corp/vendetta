@@ -737,14 +737,21 @@ def main():
                 told('its end woke the session, whose turn that is', 'finished')
             print('PASS a server left in the background does not keep its agent working')
 
-            send('a', f'BACK sleep {seconds}')
-            wait_for(lambda: agent('a').get('background') and commands(), lambda: f'Its background command does not show: {agent("a")}')
-            told('a turn that left a command')
-            subprocess.run(['opencode', 'service', 'restart'], env=env, check=True, capture_output=True, timeout=60)
-            at('a', 'input', "It works on what the last server ran")
-            assert not commands() and servers() != [server], (commands(), servers())
-            told('the command went with its server', 'finished')
-            print('PASS a command that went with its OpenCode server keeps no agent working')
+            for down in (False, True):
+                send('a', f'BACK sleep {seconds}')
+                wait_for(lambda: agent('a').get('background') and commands(), lambda: f'Its background command does not show: {agent("a")}')
+                told('a turn that left a command')
+                before = servers()
+                if down:
+                    leave_worker()
+                subprocess.run(['opencode', 'service', 'restart'], env=env, check=True, capture_output=True, timeout=60)
+                wait_for(lambda: not record('a').get('background'), 'It works on what the last server ran')
+                if down:
+                    join_worker()
+                at('a', 'input', 'It works on what the last server ran')
+                assert not commands() and servers() != before, (commands(), servers())
+                told(f'the command went with its server, {"no" if down else "a"} worker running', 'finished')
+            print('PASS a command that went with its OpenCode server keeps no agent working, and its end is told')
         finally:
             (directory / 'release').touch()
             for control in (rpc, second):

@@ -33,8 +33,12 @@ const RUNNING_KEPT: usize = 32;
 pub(super) struct Running {
     pub(super) saved_ms: i64,
     /// Each with the conversation it runs, as [`held_by`] names it.
-    pub(super) processes: BTreeMap<String, String>,
+    pub(super) processes: Turns,
 }
+
+/// The processes whose turn, or what it left in the background, runs: each
+/// one's state and conversation, as [`Shown`] has them.
+pub(super) type Turns = BTreeMap<String, (String, String)>;
 
 impl Running {
     /// Whether a worker starting at `now_ms` goes on from it.
@@ -201,8 +205,7 @@ impl Transitions {
     /// them recently, are its first listing's previous state; otherwise that
     /// listing is a baseline.
     pub(super) fn resumed(kept: Option<Running>, now_ms: i64) -> Self {
-        let running = |(process, chat)| {
-            let state = "running".to_owned();
+        let running = |(process, (state, chat))| {
             let question = false;
             (
                 process,
@@ -241,14 +244,17 @@ impl Transitions {
             .is_some_and(|agent| held_by(&agent.key) == held_by(&entry.conversation()))
     }
 
-    /// The processes whose turn runs now, to keep across a restart.
-    pub(super) fn running(&self) -> BTreeMap<String, String> {
+    /// The processes at work now, to keep across a restart.
+    pub(super) fn running(&self) -> Turns {
         let running: BTreeMap<_, _> = self
             .states
             .iter()
             .flatten()
-            .filter(|(_, shown)| shown.state == "running")
-            .map(|(process, shown)| (process.clone(), shown.chat.clone()))
+            .filter(|(_, shown)| matches!(shown.state.as_str(), "running" | BACKGROUND))
+            .map(|(process, shown)| {
+                let Shown { state, chat, .. } = shown.clone();
+                (process.clone(), (state, chat))
+            })
             .collect();
         running.into_iter().take(RUNNING_KEPT).collect()
     }

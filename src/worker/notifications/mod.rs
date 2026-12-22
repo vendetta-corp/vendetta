@@ -41,7 +41,7 @@ use std::{
 };
 use told::Told;
 use transitions::{
-    Awaiting, LAST_READ_MS, RUNNING_FILE, RUNNING_REFRESH, Running, Transitions, process_of,
+    Awaiting, LAST_READ_MS, RUNNING_FILE, RUNNING_REFRESH, Running, Transitions, Turns, process_of,
 };
 use vendetta_agents::agents::history::{self, Entry};
 use vendetta_agents::agents::hooks::background_left;
@@ -288,7 +288,7 @@ pub(crate) fn run(
     let last_ms = last_ms.map(|kept| kept.saved_ms);
     let mut scanner = Scanner::new(state.started_ms, last_ms.map(|at| at - LAST_READ_MS));
     let mut transitions = Transitions::resumed(kept, state.started_ms);
-    let mut kept_running: Option<(BTreeMap<String, String>, Instant)> = None;
+    let mut kept_running: Option<(Turns, Instant)> = None;
     // Plugins and apps connect first: an alert nobody listens for is lost. The
     // last worker's list stays until then, should this one be replaced too.
     let first_scan = Instant::now() + vendetta_protocol::timer("ALERT_HOLD", HOLD);
