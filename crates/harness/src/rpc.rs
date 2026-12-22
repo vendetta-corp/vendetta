@@ -18,7 +18,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use vendetta_protocol::{Failed, FinalReference, Profile, ProviderId, unknown};
+use vendetta_protocol::{Failed, FinalReference, Profile, ProviderId, certain, unknown};
 use vendetta_protocol_rt::bounded::Within;
 
 const KIB: usize = 1024;
@@ -567,7 +567,13 @@ impl Remote {
                 serde_json::from_slice(&answer).context("Invalid harness answer")?;
             if answer.get("error").is_some() {
                 let failed: Failed = serde_json::from_value(answer)?;
-                return Ok(Err(failed.into_error(anyhow::Error::msg)));
+                let error = failed.into_error(anyhow::Error::msg);
+                // A read did nothing, whatever its plugin says of it.
+                return Ok(Err(if request.acts() {
+                    error
+                } else {
+                    certain(error)
+                }));
             }
             Ok(Ok(serde_json::from_value(answer["ok"].take())?))
         };

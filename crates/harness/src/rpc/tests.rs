@@ -860,6 +860,9 @@ fn only_a_call_that_acts_is_uncertain_once_the_harness_had_it() {
     assert!(uncertain(&garbled.prompt(&prompt).unwrap_err()));
     let (_directory, unknown) = reads("{\"error\":\"Lost\",\"uncertain\":true}\n");
     assert!(uncertain(&unknown.prompt(&prompt).unwrap_err()));
+    let error = unknown.user_input_since(&watch()).unwrap_err();
+    assert!(!uncertain(&error), "{error:#}");
+    assert_eq!(format!("{error:#}"), "Lost");
     let (_directory, refuses) = reads("{\"error\":\"invalid: uncertain\"}\n");
     assert!(!uncertain(&refuses.prompt(&prompt).unwrap_err()));
 }
