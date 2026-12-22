@@ -42,13 +42,6 @@ const shots: Record<string, Partial<Record<string, string>>> = {
   "Desktop HUD": { desktop: "hud" },
   "Agent titles in tmux tabs": { desktop: "tab-labels" },
   "Approve a secret request": { web: "secret-request", tui: "tui-secret-request" },
-  "Set up vaults": { web: "secrets-settings", tui: "tui-secrets" },
-  "Add a person": { ios: "add-person", web: "add-person-focus" },
-  "Share a project": { ios: "share-project-still", web: "share-project-focus" },
-  "Manage a person": { web: "person-focus", tui: "tui-people" },
-  "Sandbox projects": { web: "sandbox-project" },
-  "Simple and Advanced": { ios: "simple-mode", web: "settings-focus" },
-  "Settings": { ios: "advanced-mode", web: "settings-focus" },
   "Keyboard navigation": { web: "shortcuts-focus", tui: "chooser-jump" },
   "Profiles and compact mode": { tui: "chooser-compact" },
   "Pick where it runs": { web: "pick-place-focus", tui: "tui-new-agent" },
@@ -97,14 +90,10 @@ const shots: Record<string, Partial<Record<string, string>>> = {
   "Jump to a chat by name": { web: "jump-focus", tui: "tui-switcher" },
   "Shortcut help": { web: "shortcuts-focus", tui: "chooser-help" },
   "Rebind shortcuts": { web: "rebind-focus" },
-  "Connections (GitHub)": { web: "settings-focus" },
   "Appearance": { web: "appearance-focus" },
   "Push notifications": { web: "notifications-focus" },
   "Pair devices": { web: "pair-focus" },
-  "Sharing list": { web: "person-sharing-focus", tui: "tui-people" },
-  "Connect a person's device": { web: "connect-device-focus" },
   "Notes between people in a shared chat": { web: "shared-chat-focus" },
-  "VM hosts": { web: "hosts-focus" },
   "Captions and text tracks": { web: "captions-focus" },
   "Send videos": { web: "video-chat-focus" },
   "Background work": { web: "background-focus" },
@@ -128,7 +117,6 @@ const shots: Record<string, Partial<Record<string, string>>> = {
   "Edit a photo before sending": { web: "photo-editor-focus" },
   "Choose transcription and narration": { web: "listening-focus" },
   "Pin pages": { web: "pin-page-focus" },
-  "Home Screen pins": { web: "home-pins-focus" },
   "Give an app to an agent": { web: "give-app-focus" },
   "Comments follow the code": { web: "comments-follow-focus" },
   "Project file": { web: "project-file-focus" },
@@ -138,15 +126,8 @@ const shots: Record<string, Partial<Record<string, string>>> = {
   "Resources page": { web: "resources-focus" },
   "Agent scopes": { web: "scopes-focus" },
   "MCP gateway": { web: "mcp-gateway-focus" },
-  "Install plugins": { web: "plugins-focus" },
   "Your own plugins": { web: "plugin-page" },
-  "Grants and audit": { web: "grants-focus", tui: "tui-secrets" },
-  "Publish on your tailnet": { web: "tailnet-focus" },
-  "Claude and git logins without copies": { web: "logins-focus" },
-  "Fleet of workers": { web: "fleet-focus" },
   "Work in a project shared with you": { web: "shared-with-you-focus" },
-  "Sandboxes on SSH hosts": { web: "ssh-sandbox-focus" },
-  "VM sandboxes": { web: "vm-sandbox-focus" },
   "Projects by repository and checkout": { tui: "tui-checkouts" },
 };
 
@@ -160,7 +141,7 @@ export const priority: [string, string[]][] = [
   ["Voice, photos, and video", ["Voice notes", "Voice mode", "Voice calls", "Listen to a reply", "Send photos and files", "Mark up an agent's photo", "Dictation", "Mark frames and segments of a video", "Media from agents", "Edit a photo before sending"]],
   ["Schedules and alerts", ["Alerts", "Push notifications", "Create and edit schedules", "Personal tasks", "Run, pause, and check schedules", "Webhooks", "Timers", "Desktop HUD", "Status Live Activity", "Agent Live Activities", "Follow-ups agents schedule for themselves"]],
   ["Passwords and sharing", ["Approve a secret request", "Share a project", "MCP gateway", "Claude and git logins without copies", "Add a person", "Use secrets in commands", "Fill a browser page", "Grants and audit", "Set up vaults", "Sharing list"]],
-  ["Machines, plugins, and keys", ["Sandbox projects", "Fleet of workers", "VM sandboxes", "VM hosts", "Sandboxes on SSH hosts", "Install plugins", "Your own plugins", "Plugin pages and menu items", "Keyboard navigation", "Pair devices", "Settings", "Simple and Advanced", "Resources page"]],
+  ["Machines, plugins, and keys", ["Sandbox projects", "Fleet of workers", "VM sandboxes", "VM hosts", "Sandboxes on SSH hosts", "Install plugins", "Your own plugins", "Plugin pages and menu items", "Keyboard navigation", "Pair devices", "Settings", "Resources page"]],
 ];
 
 /**
@@ -188,13 +169,11 @@ export const main: [string, string, [string, string, string?][]][] = [
     ["Mark up an agent's photo", "ios"], ["Mark frames and segments of a video", "ios"],
   ]],
   ["Pages, apps, and plugins", "Pages agents make for you, apps from a marketplace, and plugins that add their own pages.", [
-    ["Interactive pages in a chat", "web"], ["Browse the marketplace", "web"], ["Install plugins", "web"], ["Your own plugins", "web"],
+    ["Interactive pages in a chat", "web"], ["Browse the marketplace", "web"], ["Your own plugins", "web"],
   ]],
-  ["Secrets, people, machines", "Approve each use of a password, share projects, run agents in sandboxes.", [
+  ["Secrets and machines", "Approve each use of a password, and pick the host or sandbox an agent runs in.", [
     ["Approve a secret request", "web", "Proton Pass, or another password manager through a plugin"],
-    ["Share a project", "ios"],
-    ["Sandbox projects", "web", "Docker, Podman, or a VM"],
-    ["Fleet of workers", "web"],
+    ["Pick where it runs", "web", "Sandboxes in Docker, Podman, or a VM"],
   ]],
 ];
 
