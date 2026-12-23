@@ -232,7 +232,7 @@ pub(crate) mod tests {
     }
 
     /// The default options with `wire`'s providers' fields (logins,
-    /// `default_login`, models) and `placement`, as `launch_options` gives them.
+    /// `default_login`, models) and any `placement`, as `launch_options` gives them.
     pub(crate) fn placed(wire: serde_json::Value) {
         let mut options = default_wire();
         for listed in wire["providers"].as_array().into_iter().flatten() {
@@ -246,7 +246,9 @@ pub(crate) mod tests {
                 provider[key] = value.clone();
             }
         }
-        options["placement"] = wire["placement"].clone();
+        if let Some(placement) = wire.get("placement") {
+            options["placement"] = placement.clone();
+        }
         set(options);
     }
 
