@@ -36,13 +36,13 @@ export const founders: FilmDef = {
         { slab: { cap: "company-overview", frame: "browser" }, w: 1100, tallW: 1500, tallAim: -0.14, tallPan: 0.05, caption: { text: "One project, ten agents with roles", beats: [5.4, 9.4] } },
         {
           // Team is clicked as the camera comes in; the tree is open just after it lands.
-          slab: { ...tree, crop: { top: 0, h: 1250 }, at: pin(TREE.tree, "land1", { after: 8, max: TREE.question - 0.2 }) },
+          slab: { ...tree, crop: { top: 0, h: 1360 }, at: pin(TREE.tree, "land1", { after: 8, max: TREE.question - 0.2 }) },
           w: 1200, tallW: 1900, tallAim: 0.24, tallPan: 0.03, lift: 90,
           caption: { text: "The chief of staff's team opens as a tree", beats: [10.2, 17.4] },
         },
         {
-          // The schedule scrolls to its history of runs after the landing.
-          slab: { ...hook, crop: { top: 0, h: 1130 }, at: pin(HOOK.history, "land2", { after: 10, max: HOOK.overview - 0.3 }) },
+          // The schedule scrolls to its history of runs after the landing, and the ticket's run appears on top.
+          slab: { ...hook, crop: { top: 0, h: 1130 }, at: pin(HOOK.history, "land2", { after: 10, rate: 1.7, max: HOOK.overview - 0.3 }) },
           w: 1240, tallW: 1640, tallAim: 0.16, tallPan: 0.03, lift: 50,
           caption: { text: "A support ticket starts a triage run", beats: [18.2, 25.5] },
         },

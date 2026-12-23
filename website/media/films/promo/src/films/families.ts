@@ -29,7 +29,7 @@ export const families: FilmDef = {
       land: [12],
       stations: [
         { slab: { ...list, at: hold(1) }, w: 660, tallW: 900, lift: 40, caption: { text: "One list for the Saturday shop", beats: [4.9, 9.4] } },
-        { slab: { cap: "people-add-family", frame: "terminal", label: "home" }, w: 900, tallW: 1000, lift: 40, caption: { text: "One command adds Ani", beats: [10.2, 15.6] } },
+        { slab: { cap: "people-add-family", frame: "terminal", label: "home", crop: { top: 0, h: 1640 } }, w: 900, tallW: 1000, lift: 40, caption: { text: "One command adds Ani", beats: [10.2, 15.6] } },
       ],
     },
     // What follows: the home's chats on his phone, her voice note and the agent's answer.

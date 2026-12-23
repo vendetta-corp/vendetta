@@ -23,22 +23,6 @@ clips["question-buttons-web"] = {
   },
 };
 
-clips["approval-web"] = {
-  world: "dev",
-  async run(browser, slug, v) {
-    const c = await Clip.start(browser, slug, { ...v, route: "#/topic/t3" });
-    await c.run(0.3);
-    c.hold(2.8);
-    await c.click(c.page.getByRole("button", { name: "Allow once" }), 1);
-    await c.untilVisible(c.page.getByRole("main").getByText("Allowed").first(), 6);
-    await c.pointer(false);
-    await c.until(async () => (await c.page.getByText("Ready").count()) > 0, 8);
-    await c.run(0.8);
-    c.hold(3.2);
-    await c.finish({ ...phone, alt: "In the web client on a phone, an approval card shows the migration command an agent wants to run; Allow once is tapped and the agent continues" }, { poster: 1 });
-  },
-};
-
 clips["overview-answer"] = {
   world: "dev",
   focus: LANES,
@@ -454,30 +438,6 @@ clips["page-pinned-web"] = {
     await c.run(0.4);
     c.hold(2.6);
     await c.finish({ ...phone, alt: "A shopping list an agent made as a page sits pinned at the top of the chat; three items are ticked and the count of what is left goes down" }, { poster: 6 });
-  },
-};
-
-clips["new-agent-web"] = {
-  world: "dev",
-  async run(browser, slug, v) {
-    const c = await Clip.start(browser, slug, { ...v, route: "#/" });
-    await c.run(0.3);
-    c.hold(1);
-    await c.click(c.page.locator(".list-head").getByRole("button", { name: "New agent" }), 0.9);
-    const screen = c.page.getByRole("dialog", { name: "New agent" });
-    await c.untilVisible(screen);
-    await c.run(0.5);
-    await c.click(screen.getByRole("textbox", { name: "First message" }), 0.6);
-    await c.type("Why is the import job slow on staging since Monday?", 1);
-    await c.run(0.4);
-    c.hold(0.5);
-    await c.click(screen.getByRole("button", { name: /^Start the (agent|manager) in / }), 0.8);
-    await c.pointer(false);
-    await c.until(async () => (await c.page.getByRole("main").getByText("On it.").count()) > 0, 12);
-    await c.untilGone(".toast");
-    await c.run(0.5);
-    c.hold(1.6);
-    await c.finish({ ...phone, alt: "A new agent is started from the phone: a first message is typed, the project and model are shown below it, and the agent's chat opens with the message sent" }, { poster: 5 });
   },
 };
 

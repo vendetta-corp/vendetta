@@ -60,7 +60,7 @@ export const developers: FilmDef = {
       land: [32, 38, 44],
       heroes: [
         { slab: { cap: "approval", frame: "phone" }, w: 500, tallW: 641, from: 2.6, label: "Read the command, allow it once" },
-        { slab: { cap: "change-diff", frame: "browser" }, w: 1120, tallW: 1040, from: 3.5, rate: 1.5, label: "Read the diff and mark a line" },
+        { slab: { cap: "change-diff", frame: "browser" }, w: 1120, tallW: 1040, from: 4.3, rate: 1.5, label: "Read the diff and mark a line" },
         { slab: { cap: "new-agent", frame: "phone" }, w: 500, tallW: 641, from: 3.1, label: "Start a new agent from the phone" },
       ],
     },

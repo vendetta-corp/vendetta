@@ -1360,6 +1360,9 @@ table.pairs tr:first-child td {
   background: var(--lit);
   overflow: hidden;
 }
+.tile .shot picture {
+  display: contents;
+}
 .tile .shot img {
   width: 100%;
   height: 100%;
@@ -1383,15 +1386,18 @@ table.pairs tr:first-child td {
 .tile .shot.iphone img {
   border-radius: 15.42% 15.42% 0 0 / 7.09% 7.09% 0 0;
 }
+/* With no picture, its command lies on the ground as one line. */
+.tile .shot:has(.mark) {
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
 .tile .mark {
-  display: block;
-  align-content: center;
-  height: 100%;
-  padding: 0 18px 8px;
-  border: 1px solid var(--line-2);
-  border-bottom: 0;
-  border-radius: 9px 9px 0 0;
+  max-width: 100%;
+  padding: 11px 16px;
+  border-radius: 14px;
   background: light-dark(var(--card), var(--terminal));
+  box-shadow: 0 0 0 1px var(--line), 0 14px 30px -14px color-mix(in oklab, var(--tone) 60%, transparent);
   color: light-dark(var(--ink), var(--terminal-ink));
   font: 400 0.8125rem / 1.6 var(--font-mono);
   overflow-wrap: anywhere;

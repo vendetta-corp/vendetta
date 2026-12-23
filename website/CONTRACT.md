@@ -106,8 +106,8 @@ stills: `screen-terminal`, `screen-browser`, `screen-iphone`, `screen-lock`,
 Added by the web capture (`media/README.md`):
 
 - The web client at phone width, `"surface": "web-phone"`: `question-buttons-web`,
-  `approval-web`, `voice-note-web`, `listen-web`, `working-line-web`, `marks-video-web`,
-  `cue-sheet-web`, `page-pinned-web`, `new-agent-web`.
+  `voice-note-web`, `listen-web`, `working-line-web`, `marks-video-web`,
+  `cue-sheet-web`, `page-pinned-web`.
 - The full 1440×900 window of a desktop web clip or still whose slug is the focused view:
   `<slug>-full` for `overview-answer`, `usage`, `queue`, `schedule-history`, `search`,
   `change-diff`, `marks-photo`, `marks-audio`, `webhook-run`, `team-tree`, `plugin-page`, `screen-browser`, `still-overview`.
@@ -120,6 +120,7 @@ Added for the films (`media/films`, `media/README.md`):
   `agent-question` (terminal), `question-arrives-web`, `question-elsewhere` and
   `question-elsewhere-full` (web).
 - Stills of the other worlds: `friends-chat-web`, `family-chat-web`, `company-pricing-web`, `company-overview`.
+- Terminal stills of adding a person: `people-add` (Tom), `people-add-family` (Ani).
 - Vertical cuts, 1080×1920: `hero-vertical`, `tour-vertical`. A captioned film's manifest
   has `captions`, the path of its `.onscreen.srt`.
 

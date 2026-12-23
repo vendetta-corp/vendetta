@@ -27,7 +27,7 @@ export const friends: FilmDef = {
       land: [11],
       stations: [
         { slab: { ...project, at: hold(1) }, w: 400, tallW: 600, lift: 40, caption: { text: "Dessi hosts the trail-maps project", beats: [4.9, 8.5] } },
-        { slab: { cap: "people-add", frame: "terminal", label: "desk" }, w: 900, tallW: 1000, lift: 40, caption: { text: "One command adds Tom", beats: [9.2, 15.7] } },
+        { slab: { cap: "people-add", frame: "terminal", label: "desk", crop: { top: 0, h: 1640 } }, w: 900, tallW: 1000, lift: 40, caption: { text: "One command adds Tom", beats: [9.2, 15.7] } },
       ],
     },
     // What Tom shares with her, in her inbox.
