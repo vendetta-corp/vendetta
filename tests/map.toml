@@ -799,6 +799,14 @@ note = "The Node unit tests importing a changed web/src file (vitest related), o
 budget = 120  # grows with the changed files; ~12 s an app-rendering test
 
 [[test]]
+run = "cd web && bun run test:related src/ui/person-sidebar.test.tsx"
+paths = ["web/src/App.tsx", "web/src/ui/Sidebar.tsx", "web/src/ui/ProjectHeader.tsx", "web/src/ui/TopicRow.tsx", "web/src/ui/Sharing.tsx", "web/src/ui/NewAgentDialog.tsx", "web/src/ui/NewChat.tsx", "web/src/ui/RichField.tsx", "web/src/model/store.ts", "web/src/model/store/preferences.ts", "web/src/model/store/navigation.ts", "web/src/test/personSidebar.ts", "web/src/ui/person-sidebar.test.tsx"]
+within = "cd web && bun run test"
+before = ["web"]
+note = "What tests/person_sidebar.py finds on the page (web/src/test/personSidebar.ts) is there, against the mock: that one runs nightly only."
+budget = 120  # as test:related: it builds the kit when crates/kit changed
+
+[[test]]
 run = "cd web && bun run e2e"
 tier = "nightly"
 rerun = "cd web && bun run e2e --failed"
@@ -1449,7 +1457,7 @@ note = "Nightly: the in-process `world::people_overview` covers every field and 
 [[test]]
 run = "python3 tests/person_sidebar.py"
 tier = "nightly"
-paths = ["plugins/app/src/app.rs", "plugins/app/src/app/list.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/transport/chats.rs", "plugins/app/src/app_server/starting.rs", "crates/list-order/**", "crates/chat-router/src/regroup.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/chats.rs", "crates/people/src/people/sandboxes/**", "crates/people/src/people/peers/**", "crates/people/src/people/person.rs", "crates/agents/src/agents/harnesses.rs", "crates/people/src/proxies.rs", "web/src/ui/Sidebar.tsx", "web/src/ui/TopicRow.tsx", "tests/person_sidebar.py", "tests/person_sidebar_browser.mjs"]
+paths = ["plugins/app/src/app.rs", "plugins/app/src/app/list.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/transport/chats.rs", "plugins/app/src/app_server/starting.rs", "crates/list-order/**", "crates/chat-router/src/regroup.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/chats.rs", "crates/people/src/people/sandboxes/**", "crates/people/src/people/peers/**", "crates/people/src/people/person.rs", "crates/agents/src/agents/harnesses.rs", "crates/people/src/proxies.rs", "web/src/ui/Sidebar.tsx", "web/src/ui/TopicRow.tsx", "web/src/test/personSidebar.ts", "tests/person_sidebar.py", "tests/person_sidebar_browser.mjs"]
 before = ["itest", "sandbox", "web"]
 needs = "Podman, Chrome, and Node"
 dirs = "real"  # rootless Podman
