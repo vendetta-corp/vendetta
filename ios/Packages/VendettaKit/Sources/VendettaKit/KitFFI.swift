@@ -4924,12 +4924,22 @@ public func FfiConverterTypeAgentLine_lower(_ value: AgentLine) -> RustBuffer {
 public struct AgentToast {
     public var text: String
     public var tone: String
+    /**
+     * It says something to read, not only how it went: a warning, or a
+     * refusal that also says whose work goes on. It stays longer.
+     */
+    public var stays: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(text: String, tone: String) {
+    public init(text: String, tone: String, 
+        /**
+         * It says something to read, not only how it went: a warning, or a
+         * refusal that also says whose work goes on. It stays longer.
+         */stays: Bool) {
         self.text = text
         self.tone = tone
+        self.stays = stays
     }
 }
 
@@ -4946,12 +4956,16 @@ extension AgentToast: Equatable, Hashable {
         if lhs.tone != rhs.tone {
             return false
         }
+        if lhs.stays != rhs.stays {
+            return false
+        }
         return true
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(text)
         hasher.combine(tone)
+        hasher.combine(stays)
     }
 }
 
@@ -4965,13 +4979,15 @@ public struct FfiConverterTypeAgentToast: FfiConverterRustBuffer {
         return
             try AgentToast(
                 text: FfiConverterString.read(from: &buf), 
-                tone: FfiConverterString.read(from: &buf)
+                tone: FfiConverterString.read(from: &buf), 
+                stays: FfiConverterBool.read(from: &buf)
         )
     }
 
     public static func write(_ value: AgentToast, into buf: inout [UInt8]) {
         FfiConverterString.write(value.text, into: &buf)
         FfiConverterString.write(value.tone, into: &buf)
+        FfiConverterBool.write(value.stays, into: &buf)
     }
 }
 
@@ -5840,6 +5856,85 @@ public func FfiConverterTypeCodeToken_lift(_ buf: RustBuffer) throws -> CodeToke
 #endif
 public func FfiConverterTypeCodeToken_lower(_ value: CodeToken) -> RustBuffer {
     return FfiConverterTypeCodeToken.lower(value)
+}
+
+
+/**
+ * A chat the owner deleted, as the toast names it.
+ */
+public struct DeletedChat {
+    public var title: String
+    /**
+     * Why what its agent was doing goes on without it (the answer's `continues`).
+     */
+    public var continues: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, 
+        /**
+         * Why what its agent was doing goes on without it (the answer's `continues`).
+         */continues: String?) {
+        self.title = title
+        self.continues = continues
+    }
+}
+
+#if compiler(>=6)
+extension DeletedChat: Sendable {}
+#endif
+
+
+extension DeletedChat: Equatable, Hashable {
+    public static func ==(lhs: DeletedChat, rhs: DeletedChat) -> Bool {
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.continues != rhs.continues {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(title)
+        hasher.combine(continues)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDeletedChat: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DeletedChat {
+        return
+            try DeletedChat(
+                title: FfiConverterString.read(from: &buf), 
+                continues: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DeletedChat, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.continues, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeletedChat_lift(_ buf: RustBuffer) throws -> DeletedChat {
+    return try FfiConverterTypeDeletedChat.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeletedChat_lower(_ value: DeletedChat) -> RustBuffer {
+    return FfiConverterTypeDeletedChat.lower(value)
 }
 
 
@@ -25777,6 +25872,31 @@ fileprivate struct FfiConverterSequenceTypeCodeToken: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeDeletedChat: FfiConverterRustBuffer {
+    typealias SwiftType = [DeletedChat]
+
+    public static func write(_ value: [DeletedChat], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeDeletedChat.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [DeletedChat] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [DeletedChat]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeDeletedChat.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeDiffLine: FfiConverterRustBuffer {
     typealias SwiftType = [DiffLine]
 
@@ -28253,10 +28373,10 @@ public func launchDefaultLabel(fallback: String?) -> String  {
     )
 })
 }
-public func launchDeletionOutcome(deleted: [String], total: UInt32, error: String?) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
+public func launchDeletionOutcome(deleted: [DeletedChat], total: UInt32, error: String?) -> AgentToast  {
+    return try!  FfiConverterTypeAgentToast_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_launch_deletion_outcome(
-        FfiConverterSequenceString.lower(deleted),
+        FfiConverterSequenceTypeDeletedChat.lower(deleted),
         FfiConverterUInt32.lower(total),
         FfiConverterOptionString.lower(error),$0
     )
@@ -30860,7 +30980,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_launch_default_label() != 17944) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_launch_deletion_outcome() != 23468) {
+    if (uniffi_vendetta_kit_checksum_func_launch_deletion_outcome() != 27625) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_launch_deletion_words() != 62620) {

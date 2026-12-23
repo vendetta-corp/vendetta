@@ -182,7 +182,10 @@ fn process_replacement_never_retires_shutdown_delivery_or_interrupt_uncertainty(
     let current = vendetta_protocol::process_key(&server, "omp", pid, "2");
     for pending in [
         Pending::Interrupt { sequence: 1 },
-        Pending::Terminate { sequence: 1 },
+        Pending::Terminate {
+            sequence: 1,
+            delete: false,
+        },
         Pending::DeleteTopic { sequence: 1 },
         Pending::Reply {
             message_id: "uncertain-final".into(),

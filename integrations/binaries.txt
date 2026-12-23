@@ -7,6 +7,8 @@
 #              a `.service` in the systemd user folder on Linux, a `.plist` in
 #              ~/Library/LaunchAgents on macOS, disabled; an existing one stays. A
 #              release carries none; the command that turns one on places it when missing.
+# `gone NAME`: an executable earlier installs placed, which an install and an uninstall remove.
+#              A `bin` line taken out becomes one.
 # Flags after the name:
 #   `install`        runs `NAME install` once it is placed, before `vendetta` is replaced
 #                    (a harness's hooks and Mod name its binary).
@@ -66,3 +68,9 @@ unit vendetta-notify.service
 unit vendetta-coordinator.service
 unit dev.vendetta.coordinator.plist
 unit dev.vendetta.auth-broker.plist
+gone vendetta-aider
+gone vendetta-harness-aider
+gone vendetta-harness-gemini
+gone vendetta-host-kitty
+gone vendetta-host-tmux
+gone vendetta-messaging

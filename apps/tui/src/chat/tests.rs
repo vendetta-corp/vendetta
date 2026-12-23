@@ -248,6 +248,38 @@ fn rename_and_delete_go_through_agents_requests_after_asking() {
 }
 
 #[test]
+fn stop_restart_and_delete_say_when_the_agents_turn_goes_on() {
+    const WHY: &str = "Its turn may go on.";
+    for (action, said) in [
+        ("stop", WHY.to_owned()),
+        ("restart", format!("Restarted Audit. {WHY}")),
+        ("delete", format!("Deleted. {WHY}")),
+    ] {
+        let mut view = view(&fixture("sync.json")[..1]);
+        view.model.outbox.clear();
+        match action {
+            "stop" => view.model.stop("t2"),
+            "delete" => view.model.delete("t2"),
+            _ => view.model.agent_action(
+                "t2",
+                action,
+                json!({"topic": "t2"}),
+                vendetta_kit::agent_toasts::ToastSubject {
+                    name: "Audit".into(),
+                    ..Default::default()
+                },
+            ),
+        }
+        let request = view.model.outbox[0]["request"].clone();
+        view.model.apply(Incoming::Frame(
+            json!({"type": "agents_result", "request": request, "action": action, "ok": true,
+                   "value": {"continues": WHY}}),
+        ));
+        assert_eq!(view.model.toast, Some((said, true)), "{action}");
+    }
+}
+
+#[test]
 fn once_the_open_chat_is_deleted_a_digit_opens_a_listed_one() {
     for drawn_since in [false, true] {
         let mut view = view(&fixture("sync.json")[..1]);

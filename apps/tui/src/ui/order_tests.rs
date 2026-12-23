@@ -333,3 +333,48 @@ fn star_on_the_master_or_chats_says_they_are_always_first() {
     assert!(app.pinning.is_none());
     assert!(flow.worker.calls_of("set_pin").is_empty());
 }
+
+#[test]
+fn a_pin_answered_while_hints_show_moves_no_row_until_they_are_gone() {
+    let flow = Flow::new();
+    let mut app = team_fixture();
+    app.teams.order.list = list(&[("other", &["k-202"])]);
+    app.rebuild();
+    let shown = |app: &App| -> Vec<String> { app.rows.iter().map(|r| r.key.clone()).collect() };
+    let project = |app: &App, name: &str| {
+        let mut rows = app.rows.iter();
+        rows.position(|row| row.kind == Kind::Session && row.label == name)
+            .unwrap()
+    };
+    let headers = |app: &App| -> Vec<String> {
+        let rows = app.rows.iter().filter(|row| row.kind == Kind::Session);
+        rows.map(|row| row.label.clone()).collect()
+    };
+    let last = headers(&app).pop().unwrap();
+    // The worker refuses the pin, which puts back what showed before it.
+    for refused in [false, true] {
+        app.teams.order.projects.clear();
+        app.rebuild();
+        let unpinned = headers(&app);
+        if refused {
+            flow.worker
+                .answer("set_pin", |_| Err("too many pins".into()));
+        } else {
+            let pinned = unpinned.clone();
+            // Another chooser pinned the rest meanwhile.
+            flow.worker
+                .reply("set_pin", json!({"agents": [], "projects": pinned}));
+        }
+        app.selected = project(&app, &last);
+        flow.key(&mut app, KeyCode::Char('*'));
+        app.begin_jump(String::new());
+        let before = shown(&app);
+        settle_pin(&mut app);
+        assert_eq!(shown(&app), before, "refused: {refused}");
+        flow.key(&mut app, KeyCode::Esc);
+        app.settle_rows();
+        assert_eq!(headers(&app), unpinned, "refused: {refused}");
+        assert_ne!(shown(&app), before, "refused: {refused}");
+        app.error.clear();
+    }
+}

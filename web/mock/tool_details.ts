@@ -1,7 +1,7 @@
 // Tool-call detail fixtures for `tool_detail` requests and `/tool-parts` test scenarios.
 import toolPartsFixture from "../../fixtures/kit/tool_parts.json";
 import toolDetailsFixture from "./fixtures/tool_details.json";
-import type { J, Socket } from "./base";
+import type { J } from "./base";
 import { emit, out, setState } from "./engine";
 import { add, topics } from "./world";
 
@@ -10,7 +10,7 @@ const overrides: Record<string, J | null> = {};
 let delayMs = 0;
 
 /** Answers `tool_detail {request, topic?, key}` with `tool_detail_result`. */
-export function handleToolDetail(ws: Socket, frame: J) {
+export function handleToolDetail(ws: any, frame: J) {
   const key = String(frame.key ?? "");
   const detail = Object.hasOwn(overrides, key) ? overrides[key] : (details[key] ?? null);
   const reply: J = {

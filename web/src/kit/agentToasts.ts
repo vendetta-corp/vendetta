@@ -13,6 +13,8 @@ export interface ToastSubject {
 export interface AgentToast {
   text: string;
   tone: "done" | "warning" | "error";
+  /** A warning, or a refusal that also says whose work goes on: it stays longer. */
+  stays: boolean;
 }
 
 /** The toast after `action` went as `outcome`; none when nothing is shown. */

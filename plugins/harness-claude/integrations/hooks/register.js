@@ -34,6 +34,7 @@ function nativeApi($) {
     command: { run: input => $.command.run(input), list: () => $.command.list() },
     // The plugin folders Claude loads, among them the admin's shared one.
     pluginDirs: () => $.env.get('CLAUDE_CODE_PLUGIN_DIRS'),
+    skipsRemovalPrompts: () => $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'),
     fs: { read: path => $.fs.read(path), list: path => $.fs.list(path) },
     model: { complete: request => $.model.complete(request) },
     agent: { list: () => $.agent.list() },
@@ -89,8 +90,28 @@ export const register = on => {
     bridge.start(api);
   };
 
+  // Observed: the dialog is the owner's, in the terminal or, for the main
+  // loop's call, from Vendetta (bridge.approve). A Mod that handles this event
+  // turns Claude's own variable off, which runs its dangerous removals with no
+  // prompt: set, the session's dialogs are read from its state instead.
+  let dialogsHeard = false;
+  const hearDialogs = async api => {
+    if (dialogsHeard) return;
+    dialogsHeard = true;
+    try {
+      bridge.dialogsByState = (await api.skipsRemovalPrompts()) === '1';
+    } catch { /* Unread, they are heard as in any session. */ }
+    if (bridge.dialogsByState) return;
+    on('classic.PermissionRequest', async ($, e, next) => {
+      const result = await next(e);
+      if (bridge.permissionShown(e, result)) bridge.dialogShown(nativeApi($), typeof e.agent_id === 'string' ? [e.agent_id] : []);
+      return result;
+    });
+  };
+
   on('session.start', async ($, e, next) => {
     const api = nativeApi($);
+    await hearDialogs(api);
     const result = await next(e);
     readiness.start(e.isInteractive);
     await bridge.markTitled(api);
@@ -427,7 +448,7 @@ export const register = on => {
   on('tool.check', async ($, e, next) => {
     if (e.agentId !== undefined || !bridge.tools.has(e.tool_use_id)) {
       const result = await next(e);
-      bridge.checked(e, result);
+      if (bridge.checked(e, result)) bridge.dialogShown(nativeApi($), typeof e.agentId === 'string' ? [e.agentId] : []);
       return result;
     }
     const api = nativeApi($);
@@ -457,22 +478,12 @@ export const register = on => {
     }
     catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
   });
-  // The main loop's call runs: its check, and the dialog or auto mode's
-  // review of an ask, are behind it, and its turn runs (#225).
+  // A call runs: its check, and the dialog or auto mode's review of an ask,
+  // are behind it, and the main loop's turn runs (#225).
   on('tool.run', async ($, e, next) => {
-    if (e.agentId === undefined && bridge.toolRuns(e.tool_use_id)) void bridge.publish(nativeApi($));
+    const closed = bridge.askRuns(e.tool_use_id);
+    const runs = e.agentId === undefined && bridge.toolRuns(e.tool_use_id);
+    if (closed || runs) void bridge.publish(nativeApi($));
     return next(e);
-  });
-  // Observed: the dialog is the owner's, in the terminal or, for the main
-  // loop's call, from Vendetta (bridge.approve).
-  on('classic.PermissionRequest', async ($, e, next) => {
-    const result = await next(e);
-    if (bridge.permissionShown(e, result)) {
-      const api = nativeApi($);
-      // A subagent not listed yet has no task to name.
-      const named = typeof e.agent_id !== 'string' || bridge.agents.has(e.agent_id);
-      void (named ? Promise.resolve() : bridge.refreshAgents(api)).then(() => bridge.publish(api));
-    }
-    return result;
   });
 };

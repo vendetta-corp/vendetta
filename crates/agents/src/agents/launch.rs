@@ -5,6 +5,7 @@
 use crate::agents::harness::{resume_arguments, safe_session_id};
 use crate::terminals::terminal::{LaunchDestination, LaunchReceipt, Pane, Terminal};
 use anyhow::{Context, Result, ensure};
+use flags::ChoiceFlags;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -13,11 +14,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod flags;
+
 #[derive(Deserialize, Serialize)]
 struct SavedLaunch {
     provider: String,
     cwd: String,
+    /// What it started with.
     command: Vec<String>,
+    /// This launch's own arguments, which a resume repeats after what the
+    /// host's configuration gives every launch: its model and effort, as last
+    /// changed, and its session profile's. Unknown for one saved before they
+    /// were kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    own: Option<Vec<String>>,
     #[serde(default)]
     session: Option<String>,
     /// The conversation this launch resumed, which names the process until
@@ -53,53 +63,94 @@ impl SavedLaunch {
             &self.cwd,
             &self.command.iter().map(String::as_str).collect::<Vec<_>>(),
         )?;
-        let executable = if self.command.first().is_some_and(|value| value == "env") {
-            ensure!(
-                self.command.get(1).is_some_and(|value| value == "--"),
-                "Invalid saved env argv"
-            );
-            self.command
-                .iter()
-                .skip(2)
-                .find(|value| !value.contains('='))
-        } else {
-            self.command.first()
-        }
-        .context("Missing original executable")?;
-        ensure!(
-            Path::new(executable).is_absolute()
-                && fs::metadata(executable)
-                    .is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0),
-            "Original executable is unavailable"
-        );
         Ok(())
     }
 
+    /// The session profile's marker its launch carried.
+    fn profile_marker(&self) -> Option<&str> {
+        let marker = format!("{}=", crate::agents::session_profiles::MARKER);
+        self.command
+            .iter()
+            .map(String::as_str)
+            .find(|argument| argument.starts_with(&marker))
+    }
+
+    /// This launch's own arguments. One saved before they were kept has them
+    /// among those it was configured with then: only what can be its own is
+    /// taken, a model, an effort, and `profile`, what its session profile gives.
+    fn own(&self, configured: &[String], flags: &ChoiceFlags, profile: &[String]) -> Vec<String> {
+        if let Some(own) = &self.own {
+            return own.clone();
+        }
+        let assigned = self.command.first().is_some_and(|value| value == "env");
+        let mut arguments = self.command.as_slice();
+        if assigned {
+            arguments = arguments.get(2..).unwrap_or_default();
+            while arguments.first().is_some_and(|value| value.contains('=')) {
+                arguments = &arguments[1..];
+            }
+        }
+        arguments = arguments.get(1..).unwrap_or_default();
+        arguments = arguments.strip_suffix(profile).unwrap_or(arguments);
+        // A model still configured is no pick: it goes once it is configured no more.
+        let (still, _) = flags.split(configured);
+        let (mut own, _) = flags.split(arguments);
+        if let Some(rest) = own.strip_prefix(&still[..]) {
+            own = rest.to_vec();
+        }
+        own.extend_from_slice(profile);
+        own
+    }
+
+    /// What a resume runs: the program, arguments, and environment this host
+    /// configures for the harness now, then the launch's own, `profile`
+    /// among them; and where those begin.
+    fn repeated(&self, profile: &[String]) -> Result<(Vec<String>, usize)> {
+        let provider = vendetta_base::harnesses::id_of(&self.provider)
+            .with_context(|| format!("Cannot resume unknown provider: {}", self.provider))?;
+        let policy = crate::agents::harnesses::policy(provider)?;
+        let program = crate::agents::harnesses::program(provider, Path::new(&self.cwd))?;
+        let own = self.own(&policy.arguments, &ChoiceFlags::of(provider)?, profile);
+        Ok(self.repeated_with(&policy.beside(provider, &own)?, &program, own))
+    }
+
+    fn repeated_with(
+        &self,
+        policy: &crate::agents::harnesses::LaunchPolicy,
+        program: &[String],
+        own: Vec<String>,
+    ) -> (Vec<String>, usize) {
+        let mut command = Vec::new();
+        policy.append_command(&mut command, program, self.profile_marker());
+        let mut command: Vec<String> = command.into_iter().map(str::to_owned).collect();
+        let configured = command.len();
+        command.extend(own);
+        (command, configured)
+    }
+
+    /// The arguments its session profile gives, checked to be the one it
+    /// started under.
     fn validate_profile(
         &self,
         profile: Option<(String, crate::agents::session_profiles::Profile)>,
-    ) -> Result<()> {
-        let marker = format!("{}=", crate::agents::session_profiles::MARKER);
+    ) -> Result<Vec<String>> {
         let recorded = self
-            .command
-            .iter()
-            .find_map(|arg| arg.strip_prefix(&marker));
-        match profile {
-            Some((token, profile)) => {
-                ensure!(
-                    recorded == Some(token.as_str())
-                        && self
-                            .command
-                            .ends_with(&crate::agents::session_profiles::arguments(&profile)?),
-                    "Original session capability profile changed"
-                );
-            }
-            None => ensure!(
+            .profile_marker()
+            .and_then(|marker| marker.split_once('='))
+            .map(|(_, token)| token);
+        let Some((token, profile)) = profile else {
+            ensure!(
                 recorded.is_none(),
                 "Original session capability profile is unavailable"
-            ),
-        }
-        Ok(())
+            );
+            return Ok(Vec::new());
+        };
+        let arguments = crate::agents::session_profiles::arguments(&profile)?;
+        ensure!(
+            recorded == Some(token.as_str()) && self.command.ends_with(&arguments),
+            "Original session capability profile changed"
+        );
+        Ok(arguments)
     }
 }
 
@@ -333,69 +384,31 @@ pub fn rechoose(
         if saved.provider != provider || saved.session.as_deref().is_some_and(|id| id != session) {
             continue;
         }
-        let leading = crate::agents::harnesses::leading_arguments(provider);
-        let Some(command) = rechosen(&saved.command, &chosen, &leading) else {
+        // A session profile keeps its own.
+        if saved.profile_marker().is_some() {
             continue;
-        };
-        validate_launch(
-            &saved.cwd,
-            &command.iter().map(String::as_str).collect::<Vec<_>>(),
-        )?;
-        saved.command = command;
+        }
+        let configured = crate::agents::harnesses::policy(provider)?.arguments;
+        let flags = ChoiceFlags::of(provider)?;
+        let own = saved.own(&configured, &flags, &[]);
+        saved.own = Some(rechosen(&own, &chosen, flags));
         save_launch_value(&path, &saved)?;
         changed = true;
     }
     Ok(changed)
 }
 
-/// `command` with `chosen`'s `--name=value` flags in place of the same
-/// flags, `=` or two-argument, where the first of those stood or right
-/// after the executable and the `leading` arguments its configured command
-/// gives it; `None` under a session profile.
-fn rechosen(command: &[String], chosen: &[String], leading: &[String]) -> Option<Vec<String>> {
-    let marker = format!("{}=", crate::agents::session_profiles::MARKER);
-    if command.iter().any(|arg| arg.starts_with(&marker)) {
-        return None;
-    }
-    let names: Vec<&str> = chosen
-        .iter()
-        .filter_map(|argument| argument.split_once('=').map(|(name, _)| name))
-        .collect();
-    let executable = if command.first().is_some_and(|value| value == "env") {
-        command
-            .iter()
-            .enumerate()
-            .skip(2)
-            .find(|(_, value)| !value.contains('='))?
-            .0
-    } else {
-        0
-    };
-    let executable = match command.get(executable + 1..) {
-        Some(rest) if !leading.is_empty() && rest.starts_with(leading) => {
-            executable + leading.len()
-        }
-        _ => executable,
-    };
-    let mut kept = Vec::with_capacity(command.len() + chosen.len());
-    let mut at = None;
-    let mut arguments = command.iter().enumerate();
-    while let Some((index, argument)) = arguments.next() {
-        let name = argument
-            .split_once('=')
-            .map_or(argument.as_str(), |(name, _)| name);
-        if index > executable && names.contains(&name) {
-            at.get_or_insert(kept.len());
-            if !argument.contains('=') {
-                arguments.next();
-            }
-            continue;
-        }
-        kept.push(argument.clone());
-    }
-    let at = at.unwrap_or(executable + 1);
+/// A launch's `own` arguments with `chosen`, some of its harness's `flags`, in
+/// place of the same flags in any form, where the first of those stood, else
+/// first.
+fn rechosen(own: &[String], chosen: &[String], flags: ChoiceFlags) -> Vec<String> {
+    let flags = flags.given_by(chosen);
+    let at = (0..own.len())
+        .find(|&at| flags.leads(&own[at..]).is_some())
+        .unwrap_or(0);
+    let (_, mut kept) = flags.split(own);
     kept.splice(at..at, chosen.iter().cloned());
-    Some(kept)
+    kept
 }
 
 /// Records what launched what `receipt` started.
@@ -516,7 +529,9 @@ struct RememberLaunch<'a> {
     cwd: &'a str,
     destination: LaunchDestination<'a>,
     command: &'a [&'a str],
-    base_len: usize,
+    /// Where in `command` the launch's own arguments are, which a resume
+    /// repeats: after the configured ones, before what is this start's alone.
+    own: std::ops::Range<usize>,
     resume: Option<&'a ResumeGuard>,
     saved: Option<(
         &'a [vendetta_protocol::rpc::ui::AgentLogin],
@@ -533,7 +548,7 @@ fn remember_launch<H: Terminal + ?Sized>(
         cwd,
         destination,
         command,
-        base_len,
+        own,
         resume,
         saved,
     } = launch;
@@ -555,7 +570,13 @@ fn remember_launch<H: Terminal + ?Sized>(
     let saved = SavedLaunch {
         provider: provider.into(),
         cwd: cwd.into(),
-        command: command[..base_len]
+        own: Some(
+            command[own.clone()]
+                .iter()
+                .map(|value| (*value).into())
+                .collect(),
+        ),
+        command: command[..own.end]
             .iter()
             .map(|value| (*value).into())
             .collect(),
@@ -595,7 +616,9 @@ pub fn validate_idle_restore(
     let mut saved = read_private_json::<SavedLaunch>(&original)?
         .context("missing durable launch arguments/environment")?;
     saved.validate(entry)?;
-    saved.validate_profile(crate::agents::session_profiles::restore(entry)?)?;
+    let profile = saved.validate_profile(crate::agents::session_profiles::restore(entry)?)?;
+    // What the resume runs must start here now, before anything is stopped.
+    saved.repeated(&profile)?;
     if persist {
         saved.session = Some(entry.session_id.clone());
         // Bind only at shutdown, before the signal, not on status polling.
@@ -656,11 +679,12 @@ pub fn restore<H: Terminal + ?Sized>(
         entry.pid,
         &entry.process_start,
     )?)? {
-        saved.validate_profile(crate::agents::session_profiles::restore(&entry)?)?;
+        let profile = saved.validate_profile(crate::agents::session_profiles::restore(&entry)?)?;
         saved.validate(&entry)?;
         let resume = resume_arguments(&entry)?;
-        let mut command: Vec<_> = saved.command.iter().map(String::as_str).collect();
-        let base_len = command.len();
+        let (repeated, configured) = saved.repeated(&profile)?;
+        let mut command: Vec<_> = repeated.iter().map(String::as_str).collect();
+        let own = configured..command.len();
         command.extend_from_slice(&instructions);
         command.extend(resume.iter().map(String::as_str));
         validate_launch(&saved.cwd, &command)?;
@@ -673,7 +697,7 @@ pub fn restore<H: Terminal + ?Sized>(
                     name: &entry.project,
                 },
                 command: &command,
-                base_len,
+                own,
                 resume: Some(&guard),
                 saved: Some((&saved.logins, saved.login)),
             },
@@ -695,7 +719,6 @@ pub fn restore<H: Terminal + ?Sized>(
     let resume = resume_arguments(&entry)?;
     let provider = vendetta_base::harnesses::id_of(&entry.provider)
         .with_context(|| format!("Cannot restore unknown provider: {}", entry.provider))?;
-    let policy = crate::agents::harnesses::policy(provider)?;
     let program = crate::agents::harnesses::program(provider, Path::new(&entry.cwd))?;
     let profile = crate::agents::session_profiles::restore(&entry)?;
     let profile_arguments = profile
@@ -703,13 +726,16 @@ pub fn restore<H: Terminal + ?Sized>(
         .map(|(_, profile)| crate::agents::session_profiles::arguments(profile))
         .transpose()?
         .unwrap_or_default();
+    let policy =
+        crate::agents::harnesses::policy(provider)?.beside(provider, &profile_arguments)?;
     let profile_environment = profile
         .as_ref()
         .map(|(token, _)| format!("{}={token}", crate::agents::session_profiles::MARKER));
     let mut command = Vec::new();
     policy.append_command(&mut command, &program, profile_environment.as_deref());
+    let configured = command.len();
     command.extend(profile_arguments.iter().map(String::as_str));
-    let base_len = command.len();
+    let own = configured..command.len();
     command.extend_from_slice(&instructions);
     command.extend(resume.iter().map(String::as_str));
     let receipt = remember_launch(
@@ -721,7 +747,7 @@ pub fn restore<H: Terminal + ?Sized>(
                 name: &entry.project,
             },
             command: &command,
-            base_len,
+            own,
             resume: Some(&guard),
             saved: None,
         },
@@ -755,9 +781,11 @@ pub fn scheduled<H: Terminal + ?Sized>(
             provider == saved.provider && saved.session.as_deref() == Some(id) && saved.cwd == cwd,
             "Scheduled resume differs from original launch"
         );
-        saved.validate_profile(crate::agents::session_profiles::lookup(provider, id, None)?)?;
-        let mut command: Vec<_> = saved.command.iter().map(String::as_str).collect();
-        let base_len = command.len();
+        let profile =
+            saved.validate_profile(crate::agents::session_profiles::lookup(provider, id, None)?)?;
+        let (repeated, configured) = saved.repeated(&profile)?;
+        let mut command: Vec<_> = repeated.iter().map(String::as_str).collect();
+        let own = configured..command.len();
         command.extend_from_slice(arguments);
         validate_launch(cwd, &command)?;
         let guard = guard.as_ref().context("Missing resume guard")?;
@@ -768,7 +796,7 @@ pub fn scheduled<H: Terminal + ?Sized>(
                 cwd,
                 destination,
                 command: &command,
-                base_len,
+                own,
                 resume: Some(guard),
                 saved: Some((&saved.logins, saved.login)),
             },
@@ -780,7 +808,6 @@ pub fn scheduled<H: Terminal + ?Sized>(
         .map(|id| crate::agents::session_profiles::lookup(provider, id, None))
         .transpose()?
         .flatten();
-    let policy = crate::agents::harnesses::policy(provider)?;
     let program = crate::agents::harnesses::program(provider, Path::new(cwd))?;
     let environment = profile
         .as_ref()
@@ -790,6 +817,8 @@ pub fn scheduled<H: Terminal + ?Sized>(
         .map(|(_, profile)| crate::agents::session_profiles::arguments(profile))
         .transpose()?
         .unwrap_or_default();
+    let policy =
+        crate::agents::harnesses::policy(provider)?.beside(provider, &profile_arguments)?;
     let mut command = Vec::with_capacity(
         4 + policy.environment.len()
             + policy.arguments.len()
@@ -797,8 +826,9 @@ pub fn scheduled<H: Terminal + ?Sized>(
             + arguments.len(),
     );
     policy.append_command(&mut command, &program, environment.as_deref());
+    let configured = command.len();
     command.extend(profile_arguments.iter().map(String::as_str));
-    let base_len = command.len();
+    let own = configured..command.len();
     command.extend_from_slice(arguments);
     validate_launch(cwd, &command)?;
     let receipt = remember_launch(
@@ -808,7 +838,7 @@ pub fn scheduled<H: Terminal + ?Sized>(
             cwd,
             destination,
             command: &command,
-            base_len,
+            own,
             resume: guard.as_ref(),
             saved: None,
         },
@@ -836,13 +866,14 @@ pub fn declared<H: Terminal + ?Sized>(
         .context("Its conversation's transcript is gone")?;
     let file = located.path.to_str().context("Non-UTF8 session file")?;
     let resume = crate::agents::harnesses::resume(provider, session_id, file, &located.cwd)?;
-    let policy = crate::agents::harnesses::policy(provider)?;
     let program = crate::agents::harnesses::program(provider, Path::new(cwd))?;
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
+    let policy = crate::agents::harnesses::policy(provider)?.beside(provider, &chosen)?;
     let mut command = Vec::new();
     policy.append_command(&mut command, &program, None);
+    let configured = command.len();
     command.extend(chosen.iter().map(String::as_str));
-    let base_len = command.len();
+    let own = configured..command.len();
     command.extend(resume.iter().map(String::as_str));
     validate_launch(cwd, &command)?;
     // From here the host was asked to launch: an error is no proof nothing ran.
@@ -854,7 +885,7 @@ pub fn declared<H: Terminal + ?Sized>(
             cwd,
             destination: LaunchDestination::New { name: project },
             command: &command,
-            base_len,
+            own,
             resume: Some(&guard),
             saved: None,
         },
@@ -876,15 +907,16 @@ pub fn agent<H: Terminal + ?Sized>(
     choice: &crate::agents::harnesses::Choice,
     arguments: &[&str],
 ) -> Result<LaunchReceipt> {
-    let policy = crate::agents::harnesses::policy(provider)?;
     let program = crate::agents::harnesses::program(provider, Path::new(cwd))?;
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
+    let policy = crate::agents::harnesses::policy(provider)?.beside(provider, &chosen)?;
     let mut command = Vec::with_capacity(
         3 + policy.environment.len() + policy.arguments.len() + chosen.len() + arguments.len(),
     );
     policy.append_command(&mut command, &program, None);
+    let configured = command.len();
     command.extend(chosen.iter().map(String::as_str));
-    let base_len = command.len();
+    let own = configured..command.len();
     command.extend_from_slice(arguments);
     remember_launch(
         host,
@@ -893,7 +925,7 @@ pub fn agent<H: Terminal + ?Sized>(
             cwd,
             destination,
             command: &command,
-            base_len,
+            own,
             resume: None,
             saved: None,
         },
@@ -919,24 +951,21 @@ pub fn profile<H: Terminal + ?Sized>(
     );
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
     let arguments = crate::agents::session_profiles::arguments(profile)?;
-    let policy = crate::agents::harnesses::policy(provider)?;
+    let own = [&chosen[..], &arguments[..]].concat();
+    let policy = crate::agents::harnesses::policy(provider)?.beside(provider, &own)?;
     let program = crate::agents::harnesses::program(provider, Path::new(cwd))?;
     // Persist before any launch side effect. A lost receipt must never erase
     // the launch contract; the inherited marker is recorded by lifecycle discovery.
     let token = crate::agents::session_profiles::prepare(profile)?;
     let environment = format!("{}={token}", crate::agents::session_profiles::MARKER);
     let mut command = Vec::with_capacity(
-        4 + policy.environment.len()
-            + policy.arguments.len()
-            + chosen.len()
-            + arguments.len()
-            + extra.len(),
+        4 + policy.environment.len() + policy.arguments.len() + own.len() + extra.len(),
     );
     policy.append_command(&mut command, &program, Some(&environment));
+    let configured = command.len();
     // The profile's arguments end the restored command, which checks them.
-    command.extend(chosen.iter().map(String::as_str));
-    command.extend(arguments.iter().map(String::as_str));
-    let base_len = command.len();
+    command.extend(own.iter().map(String::as_str));
+    let own = configured..command.len();
     command.extend_from_slice(extra);
     let mut receipt = remember_launch(
         host,
@@ -945,7 +974,7 @@ pub fn profile<H: Terminal + ?Sized>(
             cwd,
             destination,
             command: &command,
-            base_len,
+            own,
             resume: None,
             saved: None,
         },

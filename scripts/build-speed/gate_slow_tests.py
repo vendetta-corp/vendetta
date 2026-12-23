@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Writes .config/nextest.toml: the `gate` profile, every test less the slow list, which Deploy
-runs (tests/rust-tests --gate runs the profile; Deploy and `cargo nextest run` every test).
+"""Writes .config/nextest.toml: the `gate` profile, every test less the slow list, which
+nightly runs (tests/rust-tests --gate runs the profile; without --gate, every test).
 
     python3 scripts/build-speed/gate_slow_tests.py --add BINARY TEST   mark one test slow
     python3 scripts/build-speed/gate_slow_tests.py [--seconds 2] LOG...
@@ -25,8 +25,8 @@ PROFILES = '''
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 5 }
 
-# tests/fixtures/gate_budget.py reads the gate's times, and reruns those over budget alone under
-# the `budget` profile.
+# tests/fixtures/gate_budget.py reads the gate's times, and reruns those over budget, and
+# those that failed, under the `budget` profile.
 [profile.gate.junit]
 path = "junit.xml"
 
