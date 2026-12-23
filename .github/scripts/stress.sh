@@ -40,5 +40,5 @@ case $1 in
   world) cargo nextest run --locked -p vendetta -E "$world + test(world::sandbox_team_updates)" --stress-count 10 --no-fail-fast; a=$?
     NEXTEST_TEST_THREADS=12 cargo nextest run --locked -p vendetta -E "$world + test(world::sandbox_team_updates)" --stress-count 15 --no-fail-fast; exit $((a + $?)) ;;
   ssh) build && fake; python3 tests/fixtures/sandbox_build.py && repeat 5 sandboxes_ssh; for i in 1 2 3; do tests/slot --integration python3 tests/sandboxes.py --runtime podman --people; echo "RESULT people $i exit $?"; done ;;
-  again) side 12 tmux_chats voice_brain tmux_control ;;
+  again) side 12 tmux_chats voice_brain claude_deploy ;;
 esac
