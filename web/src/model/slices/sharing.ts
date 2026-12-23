@@ -16,9 +16,9 @@ export class SharingSlice {
     return launchPlace(this.state.admin, this.sandboxGroup(project) || (!!record && placeOf(record)?.kind === "sandbox"));
   }
 
-  /** Whether a project's chats run in a sandbox, as its group says. */
+  /** Whether the chats of one's own project of this name run in a sandbox, as its group says. */
   sandboxGroup(this: AppStore, project: string): boolean {
-    return Object.values(this.state.groups).some((g) => g.name === project && !!g.sandbox);
+    return Object.values(this.state.groups).some((g) => g.name === project && !g.sharedBy && !!g.sandbox);
   }
 
   // MARK: Notes between people

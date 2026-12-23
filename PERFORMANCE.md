@@ -137,6 +137,15 @@ change) or `model.feed(topic)` (one chat's latest message, queue, and progress).
   2,000 messages (`MockPerf`): following a chat while 20 agents stream at the server's pace,
   27 → 58 fps, hitches 539 → 37 ms/s, main thread 24.7 → 4.9 ms a frame; opening a chat while
   5 agents stream, 1.4–3.4 s blank and a rebuilt list → none.
+- The project's screen, search, the sheets that pick an agent and the forms went through every
+  chat each time they were drawn, a letter typed or a count that changed included. A
+  `WorkedOut` keeps what a screen lists until the listing (told apart by identity, not chat by
+  chat) or the words change; counts over all chats are `Listing.roll`, worked out once per
+  listing. At 600 chats (`ManyChatsTests.testWhatRedrawsCostEachScreen`, debug), a redraw with
+  the same chats: the @ list 5.8 → 1.1 and 1.5 ms (two runs after), a manager's sheet 12.3 → 4.9
+  and 4.3 ms; a chat's change on a project's screen 43.8 → 27.2 and 28.3 ms. The other screens
+  show no gain: on a busier computer they measured the same or slower. Working lists out in
+  `onChange` and setting state instead draws the screen twice for each change of a chat.
 - An alert's sound set up `AVAudioSession` and `AVAudioPlayer` on the main thread; a simulator
   without audio held it ~25 s per call (a 30 s freeze in the UI tests). They run on their own queue.
 

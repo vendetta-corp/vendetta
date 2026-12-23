@@ -47,6 +47,15 @@ public struct Listing: Equatable, Sendable {
             && a.transcription == b.transcription && a.admin == b.admin && a.list == b.list && a.pins == b.pins
     }
 
+    /// A listing told from the next one shown at once, where `==` compares every chat: equal only to itself.
+    public struct Shown: Equatable, Sendable {
+        public let listing: Listing
+
+        public static func == (a: Shown, b: Shown) -> Bool { a.listing.words === b.listing.words }
+    }
+
+    public var shown: Shown { Shown(listing: self) }
+
     /// Whether this listing differs from `other` only in when chats were last active,
     /// as with every new message: the lists' order of history moves, nothing else.
     public func differsOnlyInActivity(from other: Listing) -> Bool {
@@ -69,11 +78,15 @@ public struct Listing: Equatable, Sendable {
         pins = state.pins
     }
 
-    /// Asks the kit for what rows read of this listing, its tags' and sharing's
-    /// words, before they draw: the model calls it once a listing is shown.
+    /// What views ask of all its chats at once.
+    public var roll: Roll { words.roll(topics, groups) }
+
+    /// Works out what rows and screens read of this listing, its tags' and sharing's
+    /// words and its roll, before they draw: the model calls it once a listing is shown.
     public func warm() {
         _ = tags
         _ = sharing
+        _ = roll
     }
 
     static func tagWords(_ topics: [String: Topic]) -> [TeamTag: TeamTag.Words] {
@@ -163,6 +176,51 @@ public struct Listing: Equatable, Sendable {
     }
 }
 
+/// What views ask of all of a listing's chats at once, from one pass over them.
+public struct Roll: Equatable, Sendable {
+    /// Who works directly for each manager.
+    public private(set) var members: [String: [String]] = [:]
+    /// How many agents run in each project, by its title.
+    public private(set) var live: [String: Int] = [:]
+    /// The projects with an agent, by title.
+    public private(set) var projects: [String] = []
+    /// The owner's own projects, by name.
+    public private(set) var own: [String] = []
+    /// Each group by its project's title.
+    public private(set) var groups: [String: ProjectGroup] = [:]
+    /// Whom chats of each project are shared with, each once, by its title.
+    public private(set) var shares: [String: [WireShareTo]] = [:]
+
+    init() {}
+
+    init(_ topics: [String: Topic], _ groups: [String: ProjectGroup]) {
+        var used: Set<String> = []
+        var shared: [String: [String: WireShareTo]] = [:]
+        for topic in topics.values {
+            for id in topic.managers { members[id, default: []].append(topic.id) }
+            let project = Tree.projectName(topic, groups: groups)
+            for share in topic.shares { shared[project, default: [:]][share.id] = share }
+            guard !topic.master else { continue }
+            used.insert(project)
+            if topic.state != .exited { live[project, default: 0] += 1 }
+        }
+        projects = used.sorted()
+        shares = shared.mapValues { $0.values.sorted { ($0.name, $0.id) < ($1.name, $1.id) } }
+        own = groups.values.filter { $0.sharedBy == nil }.map(\.name).sorted()
+        for group in groups.values { self.groups[group.title] = group }
+    }
+
+    /// Everyone in the teams of `managers`, at any depth.
+    public func beneath(_ managers: some Sequence<String>) -> Set<String> {
+        var found: Set<String> = []
+        var next = managers.flatMap { members[$0] ?? [] }
+        while let id = next.popLast() {
+            if found.insert(id).inserted { next += members[id] ?? [] }
+        }
+        return found
+    }
+}
+
 /// A listing's trees by what each was asked with; a few at most, as a search
 /// asks for a new one with each keystroke.
 private final class Trees: @unchecked Sendable {
@@ -210,12 +268,22 @@ private final class MentionOrders: @unchecked Sendable {
     }
 }
 
-/// A listing's tag and sharing words, worked out on first asking: a listing is
+/// A listing's tag and sharing words and its roll, worked out on first asking: a listing is
 /// made and compared for every change, and kept only when it differs.
 private final class Worded: @unchecked Sendable {
     private let lock = NSLock()
     private var tagWords: [TeamTag: TeamTag.Words]?
     private var sharingWords: [String: SharingWords]?
+    private var rolled: Roll?
+
+    func roll(_ topics: [String: Topic], _ groups: [String: ProjectGroup]) -> Roll {
+        lock.withLock {
+            if let rolled { return rolled }
+            let roll = Roll(topics, groups)
+            rolled = roll
+            return roll
+        }
+    }
 
     func tags(_ topics: [String: Topic]) -> [TeamTag: TeamTag.Words] {
         lock.withLock {
@@ -278,6 +346,15 @@ public struct FoldedTeams: Equatable, Sendable {
     public var raw: String { managers.sorted().joined(separator: "\n") }
 
     public func contains(_ manager: String) -> Bool { managers.contains(manager) }
+
+    /// The folds a list draws with: a search opens every team, as it shows every match, and a `dragged`
+    /// manager's folds until the drop.
+    public func shown(searching query: String = "", dragged: String? = nil) -> FoldedTeams {
+        guard query.trimmingCharacters(in: .whitespaces).isEmpty else { return FoldedTeams() }
+        var folds = self
+        if let dragged { folds.managers.insert(dragged) }
+        return folds
+    }
 
     public mutating func toggle(_ manager: String) {
         if managers.remove(manager) == nil { managers.insert(manager) }

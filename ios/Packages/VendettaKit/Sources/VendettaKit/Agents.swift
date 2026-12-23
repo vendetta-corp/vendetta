@@ -94,7 +94,7 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
 
     public func matches(_ query: String) -> Bool {
         query.isEmpty || title.localizedCaseInsensitiveContains(query)
-            || project.localizedCaseInsensitiveContains(query)
+            || projectTitle.localizedCaseInsensitiveContains(query)
     }
 }
 
@@ -191,6 +191,8 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     public var builtIn: Bool { didSet { look() } }
     /// A shared project may have an own one's name.
     public var id: String { group ?? name }
+    /// As lists title it: a shared one with its sharer.
+    public var title: String { ProjectGroup.title(name, sharedBy: sharedBy) }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(id)
@@ -225,11 +227,12 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
         picksPlace = view.picksPlace
     }
 
-    /// The project as the kit's launch reads it; `sandbox`: its chats run in one, and `gone`: picked, no longer listed.
-    func launch(sandbox: Bool = false, gone: Bool = false) -> LaunchProjectJSON {
+    /// The project as the kit's launch reads it; `sandbox`: its chats run in one, `gone`: picked, no longer listed,
+    /// and `unshared`: its sharer shares it no more.
+    func launch(sandbox: Bool = false, gone: Bool = false, unshared: Bool = false) -> LaunchProjectJSON {
         LaunchProjectJSON(
             name: name, cwd: cwd, record: record, group: group, by: sharedBy, default_place: defaultPlace, places: places, chats: isChats,
-            sandbox: sandbox, gone: gone)
+            sandbox: sandbox, gone: gone, unshared: unshared)
     }
 
     private var kitJSON: String {
@@ -285,17 +288,20 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     }
 
     /// The projects a new agent can start in: Chats first, then the server's,
-    /// as a fresh Vendetta has none of the first until an agent starts in one.
-    public static func launchable(_ projects: [ProjectSession]) -> [ProjectSession] {
-        [projects.first(where: \.isChats) ?? chats] + projects.filter { !$0.isChats }
+    /// as a fresh Vendetta has none of the first until an agent starts in one,
+    /// then those of `groups` other people share while their Vendetta answers, by title.
+    public static func launchable(_ projects: [ProjectSession], groups: some Sequence<ProjectGroup> = []) -> [ProjectSession] {
+        let shared = groups.filter { $0.sharedBy != nil && $0.startsAgents }.sorted { ($0.title, $0.id) < ($1.title, $1.id) }
+        return [projects.first(where: \.isChats) ?? chats] + projects.filter { !$0.isChats }
+            + shared.map { ProjectSession(name: $0.name, cwd: "", group: $0.id, sharedBy: $0.sharedBy) }
     }
 
-    /// The projects matching `query` in their name or folder, ignoring case
+    /// The projects matching `query` in their title or folder, ignoring case
     /// and accents: names that start with it, then names that contain it,
     /// then folders that do, each in the server's order. Without a query,
     /// all of them in that order: most recently used first.
     public static func search(_ projects: [ProjectSession], _ query: String) -> [ProjectSession] {
-        launchSearch(names: projects.map(\.name), cwds: projects.map(\.cwd), query: query).map { projects[Int($0)] }
+        launchSearch(names: projects.map(\.title), cwds: projects.map(\.cwd), query: query).map { projects[Int($0)] }
     }
 }
 
@@ -305,7 +311,7 @@ struct LaunchProjectJSON: Encodable {
     var record, group, by: String?
     var default_place: String
     var places: [WireProjectPlace]
-    var chats, sandbox, gone: Bool
+    var chats, sandbox, gone, unshared: Bool
 }
 
 /// A project search: the kit finds the projects as the query or the

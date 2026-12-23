@@ -204,13 +204,13 @@ impl Screen {
             && !agent.project.is_empty()
         {
             items.push((
-                Item::OpenProject(agent.project.clone()),
+                Item::OpenProject(agent.project_title()),
                 "Open project".to_owned(),
                 true,
             ));
             items.push((
-                Item::NewAgent(agent.project.clone()),
-                format!("New agent in {}", agent.project),
+                Item::NewAgent(agent.project_title()),
+                format!("New agent in {}", agent.project_title()),
                 true,
             ));
         }

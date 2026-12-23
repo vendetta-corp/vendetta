@@ -221,7 +221,16 @@ struct Chosen {
     state: String,
     pane: String,
     project: String,
+    /// The person who shares its project, and their display name.
     person: Option<String>,
+    by: Option<String>,
+}
+
+impl Chosen {
+    /// What the lists call its project.
+    fn project_title(&self) -> String {
+        vendetta_app_wire::project_title(&self.project, self.by.as_deref())
+    }
 }
 
 /// What a card's answer keys send: one question's options, or an approval.
@@ -1026,6 +1035,7 @@ impl Screen {
             state: text(&agent["state"]).to_owned(),
             pane: text(&agent["pane"]).to_owned(),
             project: text(&agent["project"]).to_owned(),
+            by: agent["shared"]["by"].as_str().map(str::to_owned),
             person: agent["shared"]["person"].as_str().map(str::to_owned),
         })
     }

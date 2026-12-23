@@ -90,6 +90,9 @@ pub struct OverviewAgent {
     /// The project file that declares it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared: Option<DeclaredMark>,
+    /// The person who shares its project with this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<crate::Shared>,
     /// A live agent's newest messages, oldest first, when it has a transcript.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peek: Option<Vec<PeekMessage>>,

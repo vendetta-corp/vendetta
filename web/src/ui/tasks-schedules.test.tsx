@@ -109,6 +109,8 @@ test("files tasks under projects and opens a project's tasks", async () => {
   await waitFor(() => expect(location.hash).toMatch(/#\/tasks\/acme-art\.shop$/));
   await user.pointer({ keys: "[MouseRight]", target: find(".project", "acme-art.shop") });
   await screen.findByRole("menuitem", { name: "Project tasks" });
+  await user.click(screen.getByRole("menuitem", { name: "Project schedules" }));
+  await waitFor(() => expect(location.hash).toMatch(/#\/schedules\/acme-art\.shop$/));
 });
 
 test("opens tasks from the toolbar", async () => {

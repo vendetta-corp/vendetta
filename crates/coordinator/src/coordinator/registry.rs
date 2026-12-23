@@ -59,6 +59,8 @@ pub struct Record {
     pub revision: Option<String>,
     #[serde(default)]
     pub build: String,
+    /// Its app's endpoint, as its last link said; none for a host another
+    /// worker made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_url: Option<String>,
     /// The owner's pick of its icon; none, its OS's default.
@@ -74,6 +76,13 @@ pub struct Record {
     /// is never sealed a synced credential nor granted a lease.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provisioned_by: Option<String>,
+}
+
+impl Record {
+    /// Whether it runs on a host another worker made.
+    pub(super) fn made(&self) -> bool {
+        self.provisioned_by.is_some()
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -123,7 +132,10 @@ pub struct Registry {
 
 impl Registry {
     pub fn open(path: PathBuf, build: BuildInfo, publish: Publish) -> Result<Self> {
-        let file = vendetta_protocol_rt::load_json::<File>(&path, super::MAX_STATE)?;
+        let mut file = vendetta_protocol_rt::load_json::<File>(&path, super::MAX_STATE)?;
+        for made in file.workers.iter_mut().filter(|record| record.made()) {
+            made.app_url = None;
+        }
         Ok(Self {
             path,
             records: Mutex::new(file.workers),
@@ -177,6 +189,18 @@ impl Registry {
                     record.seal_pub.clone(),
                 )
             })
+            .collect()
+    }
+
+    /// The keys the coordinator's own release may be signed with: the owner's
+    /// own workers', never a host's that another worker made.
+    pub(super) fn release_keys(&self) -> Vec<String> {
+        self.records
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|record| !record.made())
+            .map(|record| record.identity_pub.clone())
             .collect()
     }
 
@@ -381,7 +405,7 @@ impl Registry {
         record.version = hello.version.clone();
         record.revision = hello.revision.clone();
         record.build = hello.build.clone();
-        record.app_url = hello.app_url.clone();
+        record.app_url = hello.app_url.clone().filter(|_| !record.made());
         record.master_harness = hello.master_harness.clone();
         record.master_logins = hello.master_logins.clone();
         record.last_seen_ms = now_ms();
@@ -629,6 +653,58 @@ mod tests {
         assert_eq!(registry.list()[0].icon.as_deref(), Some("🦀"));
         registry.set_icon(a, None).unwrap();
         assert_eq!(registry.list()[0].icon, None);
+    }
+
+    #[test]
+    fn a_made_host_has_no_app_address_nor_release_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = registry(dir.path());
+        let (owner, host) = ("00112233aabbccdd", "ffeeddccbbaa9988");
+        registry.enroll(record(owner, "owner"), "token-a").unwrap();
+        let made = Record {
+            provisioned_by: Some(owner.into()),
+            ..record(host, "host")
+        };
+        registry.enroll(made, "token-b").unwrap();
+        for (id, token) in [(owner, "token-a"), (host, "token-b")] {
+            let mut hello = hello(id, token, "b1");
+            hello.app_url = Some(format!("wss://{id}.example/v1"));
+            registry.link(&hello).unwrap();
+        }
+        let addresses = |registry: &Registry| -> Vec<(String, Option<String>)> {
+            registry
+                .list()
+                .into_iter()
+                .map(|worker| (worker.name, worker.app_url))
+                .collect()
+        };
+        let only_the_owners = [
+            ("host".to_owned(), None),
+            (
+                "owner".to_owned(),
+                Some(format!("wss://{owner}.example/v1")),
+            ),
+        ];
+        assert_eq!(addresses(&registry), only_the_owners);
+        // Nor does its key sign what the coordinator installs.
+        assert_eq!(registry.release_keys(), ["id-owner"]);
+        // An address a file still holds is neither listed nor kept.
+        let path = dir.path().join("workers.json");
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for worker in file["workers"].as_array_mut().unwrap() {
+            worker["app_url"] =
+                format!("wss://{}.example/v1", worker["id"].as_str().unwrap()).into();
+        }
+        write_private(&path, &serde_json::to_vec(&file).unwrap()).unwrap();
+        let (registry, _) = self::registry(dir.path());
+        assert_eq!(addresses(&registry), only_the_owners);
+        registry.set_icon(owner, Some("cloud".into())).unwrap();
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains(&format!("wss://{host}"))
+        );
     }
 
     #[test]

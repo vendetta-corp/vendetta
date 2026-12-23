@@ -189,6 +189,28 @@ final class ChatFeed {
         return items
     }
 
+    @ObservationIgnored private var replied: String??
+    /// Its agent's newest reply in full, without its thinking, again only once its messages change.
+    var lastReply: String? {
+        // Read first, so a view redraws with them.
+        let messages = messages
+        if let replied { return replied }
+        let reply = messages.lazy.reversed().compactMap(Self.reply).first
+        replied = .some(reply)
+        return reply
+    }
+
+    private static func reply(_ message: Message) -> String? {
+        guard message.from == .agent, message.kind == .text else { return nil }
+        var text = message.text
+        if let responses = message.responses {
+            let thinking = Set(message.thinking ?? [])
+            text = responses.enumerated().compactMap { thinking.contains($0.offset) ? nil : $0.element }.joined(separator: "\n\n")
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
     /// Messages wait in the chat's queue, or a server restart dropped some.
     var queued: Bool { queue != nil || dropped != nil }
     /// The chat's name, as its header shows it.
@@ -240,6 +262,7 @@ final class ChatFeed {
             messages = state.messages[ChatState.key(id)] ?? []
             drawn = [:]
             mediaItems = nil
+            replied = nil
             prerendered = []
             requote(state)
         }

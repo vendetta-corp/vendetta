@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -120,7 +120,8 @@ while a worker is linked, the coordinator's app pushes for it.
 
 It starts once a first worker links. Devices already paired with a worker carry over:
 the coordinator takes each linked worker's, with their push tokens, and pushes to them;
-they need no new pairing and keep connecting to their worker. On a first start the
+they need no new pairing and keep connecting to their worker. A [host](/running/hosts/) one of your
+workers made is left out: pair a device with the coordinator to get pushes for its agents. On a first start the
 coordinator's app also takes the Master's worker's web push key, so browsers subscribed
 there still get pushes from it. A browser subscribed on another worker, with that
 worker's own key, gets its pushes from that worker, which alone can sign them. Pair a
@@ -133,7 +134,7 @@ vendetta coordinator revoke ID         # here and on every worker
 ```
 
 The device sees every worker's agents, and gets each push once, from the coordinator.
-Every worker gets the coordinator's devices beside its own, so the same device also
+Every worker but such a host gets the coordinator's devices beside its own, so the same device also
 connects to a worker directly while the coordinator is down: give each worker's
 `[plugins.app]` its `public_url`, which the snapshot names. A worker never loses a
 device of its own this way; only `vendetta coordinator revoke` removes one everywhere.
