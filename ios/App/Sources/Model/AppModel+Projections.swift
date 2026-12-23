@@ -158,11 +158,10 @@ extension AppModel {
             facts.muting = muting.contains(id)
             facts.keeping = keeping.contains(id)
             facts.teamUpdating = teamUpdating.contains(id)
-            // The chat's header: what is on its way alone.
+            // The chat's header: what is on its way and a failed start alone.
             var header = facts
             header.header = true
             header.starting = false
-            header.failed = nil
             header.unread = 0
             if headerFacts[id] != header {
                 headerFacts[id] = header
@@ -178,7 +177,7 @@ extension AppModel {
         let looks = RowLook.looks(changed.map(\.1) + headers.map(\.1))
         for ((feed, _), look) in zip(changed, looks) { feed.show(look) }
         for ((feed, _), look) in zip(headers, looks.dropFirst(changed.count)) {
-            if case .busy(let label)? = look.mark { feed.showBusy(label) } else { feed.showBusy(nil) }
+            feed.showHead(look.mark)
         }
         refreshMenus(chats)
     }

@@ -122,10 +122,7 @@ private struct ChatTitleWords: View {
                 Text(title).font(.system(size: name, weight: .semibold)).foregroundStyle(Quiet.ink)
                     .lineLimit(1).truncationMode(.tail)
                 if let info = feed.topic { ChatMarks(topic: info) }
-                if let busy = feed.busy {
-                    Spinner(color: Quiet.muted, lineWidth: 1.5).frame(width: 11, height: 11)
-                        .accessibilityLabel(busy)
-                }
+                LookMark(mark: feed.headMark)
                 if topic != nil {
                     Image(systemName: "chevron.down").symbolSize(9, .bold).foregroundStyle(Quiet.muted)
                         .accessibilityHidden(true)

@@ -320,6 +320,23 @@ final class ScreenRowTests: XCTestCase {
         XCTAssertEqual(label(false, false, "crash_loop"), "Declared in vendetta.toml")
     }
 
+    /// A declared agent's failed start is a warning on its row and in its chat's header.
+    func testAFailedStartWarnsOnItsRowAndInItsHeader() async throws {
+        func header(_ model: AppModel) -> CGFloat {
+            UIHostingController(rootView: ChatTitle(topic: "t-store", title: "Storefront lead", width: nil) {}.environment(model).fixedSize())
+                .sizeThatFits(in: CGSize(width: 3000, height: 200)).width
+        }
+        let started = await synced()
+        XCTAssertNil(started.feed("t-store").headMark)
+        let seeded = MockSocket.startFailed
+        defer { MockSocket.startFailed = seeded }
+        MockSocket.startFailed = ["t-store"]
+        let failed = await synced()
+        XCTAssertEqual(failed.feed("t-store").look.mark, .failed("Failed to start: crash_loop"))
+        XCTAssertEqual(failed.feed("t-store").headMark, .failed("Failed to start: crash_loop"))
+        XCTAssertGreaterThan(header(failed), header(started) + 10)
+    }
+
     /// At the accessibility sizes a row's time and marks take a line of their own, and the name keeps the row's width.
     func testRowsStackAtTheAccessibilitySizes() async throws {
         let model = await synced()

@@ -91,7 +91,9 @@ struct TopicRow: View, Equatable {
                     .truncationMode(.tail)
                 if topic.master, look.state != .idle, look.state != .exited { StateGlyph(state: look.state, size: 14) }
                 if shrunk || !typeSize.isAccessibilitySize { ChatMarks(topic: topic, row: true) }
-                if !shrunk { busy(look.mark) }
+                if !shrunk {
+                    if look.mark == .start { RowStartMark(topic: topic) } else { LookMark(mark: look.mark) }
+                }
                 Spacer(minLength: 4)
                 if !shrunk {
                     if look.unread {
@@ -168,14 +170,15 @@ struct TopicRow: View, Equatable {
     private var provider: String {
         topic.provider ?? model.historyProvider(for: topic.id) ?? ""
     }
+}
 
-    /// After the title: a small spinner while its agent starts or the owner's change is on its way,
-    /// a red warning once its start failed.
-    @ViewBuilder
-    private func busy(_ mark: RowLook.Mark?) -> some View {
+/// After a chat's name on its row and in its header: a small spinner while the owner's change is on its
+/// way, a red warning once its start failed. A row draws a start itself (`RowStartMark`).
+struct LookMark: View {
+    var mark: RowLook.Mark?
+
+    var body: some View {
         switch mark {
-        case .start:
-            RowStartMark(topic: topic)
         case .failed(let label):
             Image(systemName: "exclamationmark.triangle.fill")
                 .symbolSize(11, .semibold)
@@ -184,7 +187,7 @@ struct TopicRow: View, Equatable {
         case .busy(let label):
             Spinner(color: Quiet.muted, lineWidth: 1.5).symbolFrame(11)
                 .accessibilityLabel(label)
-        case nil:
+        case .start, nil:
             EmptyView()
         }
     }
