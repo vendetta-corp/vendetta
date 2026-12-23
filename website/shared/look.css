@@ -48,6 +48,8 @@
   /* What scrolls under a bar is blurred away and leaves its colour. */
   --glass: color-mix(in oklab, var(--page) 74%, transparent);
   --glass-blur: blur(20px) saturate(1.3);
+  /* Safari paints the strip over a page in its plain colour: on a phone the page's light starts under it. */
+  --top-fade: linear-gradient(var(--page), transparent 110px);
   --r-card: 28px;
   --r-in: 16px;
   --r-btn: 999px;

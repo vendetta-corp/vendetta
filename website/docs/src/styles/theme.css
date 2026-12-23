@@ -162,8 +162,9 @@ body {
   :root:has(.vt-index) .main-frame::before {
     height: 520px;
     background:
-      radial-gradient(110% 66% at 0% 0%, color-mix(in oklab, var(--tone) 30%, transparent), transparent 76%),
-      radial-gradient(90% 60% at 100% 8%, color-mix(in oklab, var(--tone) 16%, transparent), transparent 76%);
+      var(--top-fade),
+      radial-gradient(110% 66% at 0% 10%, color-mix(in oklab, var(--tone) 34%, transparent), transparent 76%),
+      radial-gradient(90% 60% at 100% 18%, color-mix(in oklab, var(--tone) 20%, transparent), transparent 76%);
   }
 }
 
