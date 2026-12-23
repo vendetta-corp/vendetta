@@ -228,6 +228,7 @@ fn terminals_reach_ctrl_p_and_pipes_have_none() {
                 terminal: Some(Terminal {
                     env: vec![("LANG".into(), "C.UTF-8".into())],
                 }),
+                long_lived: false,
             },
             Duration::from_secs(1),
         )

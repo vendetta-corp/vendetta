@@ -639,6 +639,124 @@ mod tests {
         assert_eq!(why("\n"), "Cloning failed: no error output");
     }
 
+    /// Runs `script` as [`send`] does, `sent` bytes of `input` reaching it.
+    fn inside(script: &str, args: &[&str], input: &[u8], sent: usize) -> (bool, String) {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", script, "sh"])
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // One that reads nothing ends the write.
+        let _ = child.stdin.take().unwrap().write_all(&input[..sent]);
+        let ran = child.wait_with_output().unwrap();
+        (
+            ran.status.success(),
+            String::from_utf8(ran.stdout).unwrap().trim().to_owned(),
+        )
+    }
+
+    /// What `folder` holds, as `PATH=TEXT`, sorted.
+    fn holds(folder: &Path) -> Vec<String> {
+        fn walk(root: &Path, at: &Path, into: &mut Vec<String>) {
+            for entry in std::fs::read_dir(at).unwrap().flatten() {
+                let path = entry.path();
+                let name = path.strip_prefix(root).unwrap().display().to_string();
+                if path.is_dir() {
+                    walk(root, &path, into);
+                } else {
+                    into.push(format!(
+                        "{name}={}",
+                        std::fs::read_to_string(&path).unwrap()
+                    ));
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(folder, folder, &mut found);
+        found.sort();
+        found
+    }
+
+    /// A copy replaces what each folder holds and marks it last; one cut off
+    /// on its way changes nothing, and one that ended in between is made over.
+    #[test]
+    fn a_copy_replaces_what_is_in_a_folder_and_never_the_folder() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let world = tempfile::tempdir().unwrap();
+        let (stage, one, two) = (
+            world.path().join("stage"),
+            world.path().join("one"),
+            world.path().join("deep/two"),
+        );
+        let put = |file: &str, text: &str| {
+            let path = stage.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let pack = || {
+            let mut tar = Command::new("tar");
+            tar.args(["-c", "-C"]).arg(&stage).args(["--", "0", "1"]);
+            tar.output().unwrap().stdout
+        };
+        let folders = [&one, &two].map(|folder| folder.display().to_string());
+        let copy = |mark: &str, tar: &[u8], sent: usize| {
+            let script = format!("{TAKE}{COPY_IN}");
+            let length = tar.len().to_string();
+            inside(
+                &script,
+                &[&length, mark, &folders[0], &folders[1]],
+                tar,
+                sent,
+            )
+            .0
+        };
+        let there = |mark: &str| inside(COPY_THERE, &[mark, &folders[0], &folders[1]], b"", 0).1;
+        std::fs::create_dir(&one).unwrap();
+        let folder = std::fs::metadata(&one).unwrap().ino();
+        assert_eq!(there("m1"), "");
+        put("0/file", "a");
+        put("0/dir/in", "b");
+        put("0/.hidden", "c");
+        put("0/-a b", "d");
+        put("1/run.sh", "e");
+        let run = stage.join("1/run.sh");
+        std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let first = pack();
+        assert!(copy("m1", &first, first.len()));
+        let whole = [
+            "-a b=d",
+            ".hidden=c",
+            ".vendetta-copied=m1\n",
+            "dir/in=b",
+            "file=a",
+        ];
+        assert_eq!(holds(&one), whole);
+        assert_eq!(holds(&two), [".vendetta-copied=m1\n", "run.sh=e"]);
+        let mode = std::fs::metadata(two.join("run.sh")).unwrap().mode();
+        assert_eq!(mode & 0o777, 0o755);
+        assert_eq!((there("m1"), there("m2")), ("same".into(), String::new()));
+        // A file for a folder, a folder for a file, and files that go.
+        std::fs::remove_dir_all(&stage).unwrap();
+        put("0/file/in", "f");
+        put("0/dir", "g");
+        std::fs::create_dir(stage.join("1")).unwrap();
+        let second = pack();
+        assert!(!copy("m2", &second, second.len() / 2));
+        assert_eq!(holds(&one), whole, "one cut short changed something");
+        // What an earlier one left when it ended while it moved.
+        std::fs::create_dir_all(one.join(".vendetta-copied.new/half")).unwrap();
+        std::fs::create_dir_all(one.join(".vendetta-copied.old/dir")).unwrap();
+        std::fs::remove_file(one.join(".vendetta-copied")).unwrap();
+        assert_eq!(there("m1"), "");
+        assert!(copy("m2", &second, second.len()));
+        assert_eq!(holds(&one), [".vendetta-copied=m2\n", "dir=g", "file/in=f"]);
+        assert_eq!(holds(&two), [".vendetta-copied=m2\n"]);
+        assert_eq!(std::fs::metadata(&one).unwrap().ino(), folder);
+        assert!(!one.join(".vendetta-copied.new").exists());
+    }
+
     #[test]
     fn the_claude_folder_leaves_the_tools_folder_to_its_own_mount() {
         let root = tempfile::tempdir().unwrap();

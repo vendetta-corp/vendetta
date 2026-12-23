@@ -400,7 +400,8 @@ impl Sandboxes {
     /// Pushes this install's image where `sandbox`'s host pulls it from, and
     /// says as what: the name to make a container from. Nothing for a runtime
     /// that has the image or gets a copy. It can take minutes and be refused,
-    /// so it comes while the sandbox is still in use.
+    /// and the sandbox is in use meanwhile: it comes before the sandbox is
+    /// held, and before anyone looks whether it runs and what its agents do.
     pub(crate) fn pushed(&self, sandbox: &Sandbox) -> Result<Option<String>> {
         let runtime = self.on(sandbox)?;
         let Some(repository) = runtime.pulls()? else {
@@ -408,8 +409,8 @@ impl Sandboxes {
         };
         ensure!(
             sandbox.remote(),
-            "sandbox_unsupported: the runtime {} says it pulls its images from {repository}, which \
-             only the runtime of a host in [hosts] may: this computer's own has the image itself",
+            "sandbox_unsupported: the runtime {} says it pulls its images, which only the runtime \
+             of a host in [hosts] may: this computer's own has the image itself",
             runtime.driver.name
         );
         let images = self.images_for(sandbox)?;
@@ -428,6 +429,19 @@ impl Sandboxes {
     /// container it has to find a place for.
     pub(crate) fn pulls(&self, sandbox: &Sandbox) -> Result<bool> {
         Ok(sandbox.remote() && self.on(sandbox)?.pulls()?.is_some())
+    }
+
+    /// [`Self::pushed`], and the container `sandbox` has after it: `found` as
+    /// it was, read again only where something was pushed.
+    pub(crate) fn pushed_since(
+        &self,
+        sandbox: &Sandbox,
+        found: super::provisioner::Container,
+    ) -> Result<Option<super::provisioner::Container>> {
+        match self.pushed(sandbox)? {
+            Some(_) => self.owned(sandbox),
+            None => Ok(Some(found)),
+        }
     }
 
     /// What `sandbox`'s container is made of, in place and checked before
@@ -610,6 +624,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Recreate { name, stop, .. } => {
             let sandbox = context.sandbox(&name)?;
             refuse_attached(&sandbox, "updated")?;
+            context.pushed(&sandbox)?;
             let running = context
                 .owned(&sandbox)?
                 .is_some_and(|container| container.status == Status::Running);

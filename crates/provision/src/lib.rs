@@ -1007,7 +1007,8 @@ impl Queries {
         let mut kept = 0;
         for at in 0..text.len() {
             let byte = text[at];
-            let ends = byte.is_ascii_whitespace() || b"\"'`<>\\".contains(&byte);
+            // Not a backslash: JSON may write the `&` between two parts with one.
+            let ends = byte.is_ascii_whitespace() || b"\"'`<>".contains(&byte);
             let cut = self.seen == QUERY && !ends;
             self.seen = match self.seen {
                 _ if ends => 0,
@@ -1117,6 +1118,19 @@ mod tests {
             "Put \"https://a.example/up?sig=s3cret&x=1\": EOF\nwhat? http://b.example/v2/ why?\n";
         let cut = "Put \"https://a.example/up?\": EOF\nwhat? http://b.example/v2/ why?\n";
         assert_eq!(without_queries(said), cut);
+        // In JSON: an `&` by its number, and a string within a string.
+        for (said, cut) in [
+            (
+                r#"{"to":"https://h/a?a=1\u0026sig=s3cret","n":1}"#,
+                r#"{"to":"https://h/a?","n":1}"#,
+            ),
+            (
+                r#""Put \"https://h/a?sig=s3cret\": EOF""#,
+                r#""Put \"https://h/a?": EOF""#,
+            ),
+        ] {
+            assert_eq!(without_queries(said), cut);
+        }
         for size in 1..12 {
             let mut queries = Queries::default();
             let mut kept = Vec::new();

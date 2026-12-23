@@ -1517,7 +1517,7 @@ note = "The clone of a sandbox that mounts nothing, while calls to its host fail
 [[test]]
 run = "python3 tests/sandbox_push.py"
 tier = "nightly"
-paths = ["crates/people/src/people/sandboxes/images.rs", "crates/people/src/people/sandboxes/ssh_hosts.rs", "crates/people/src/people/sandboxes/cli/**", "crates/people/src/people/sandboxes/provisioner.rs", "crates/provision/**", "plugins/provision-ssh/**", "plugins/provision-fake/**", "tests/sandbox_push.py", "tests/sandbox_clone_safety.py"]
+paths = ["crates/people/src/people/sandboxes/images.rs", "crates/people/src/people/sandboxes/ssh_hosts.rs", "crates/people/src/people/sandboxes/updates.rs", "crates/people/src/people/sandboxes/cli/**", "crates/people/src/people/sandboxes/provisioner.rs", "crates/provision/**", "plugins/provision-ssh/**", "plugins/provision-fake/**", "tests/sandbox_push.py", "tests/sandbox_clone_safety.py"]
 before = ["itest"]
 needs = "bwrap and sshd"
 note = "A host whose runtime pulls its images, on the fake provisioner: pushed to a folder that stands for the registry, named by reference, a refused push or a failed pull changing nothing, a push holding no sandbox, a clone read with what the host pulled last, no image call or copy crossing; then a worker's create job, its listing and update-all."
@@ -1529,6 +1529,14 @@ paths = ["crates/people/src/people/sandboxes/ssh_hosts.rs", "crates/people/src/p
 before = ["itest"]
 needs = "bwrap and sshd"
 note = "A host whose runtime has no root, on the fake provisioner: what it is told, copied files its agents cannot change, copied again only when they changed or are gone, one disk that grows and goes with its sandbox, an image of another user refused before anything goes, nothing started to look at a stopped sandbox, and root asked for the copy alone."
+
+[[test]]
+run = "python3 tests/sandbox_calls.py"
+tier = "nightly"
+paths = ["crates/people/src/people/sandboxes/images.rs", "crates/people/src/people/sandboxes/clone.rs", "crates/people/src/people/sandboxes/ssh_hosts.rs", "crates/people/src/people/sandboxes/updates.rs", "crates/people/src/people/sandboxes/cli/**", "crates/people/src/people/sandboxes/provisioner.rs", "plugins/provision-fake/**", "tests/sandbox_calls.py", "tests/sandbox_clone_safety.py"]
+before = ["itest"]
+needs = "bwrap and sshd"
+note = "How many runtime calls each sandbox command makes with Podman, here and on a host, and that none needs an answer to `describe`: stand-ins count them and the fake provisioner answers. The CLI alone, no worker."
 
 [[test]]
 run = "python3 tests/sandbox_registry.py"

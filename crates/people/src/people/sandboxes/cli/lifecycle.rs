@@ -196,10 +196,7 @@ pub(crate) fn untouched(context: &Sandboxes, sandbox: &Sandbox) -> Result<bool> 
 /// Makes a listed project's sandbox, or what a create or recreate that failed
 /// left out of it.
 pub(in crate::people::sandboxes) fn create(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
-    // Before it is held, as a push can take long.
-    if context.owned(sandbox)?.is_none() {
-        context.pushed(sandbox)?;
-    }
+    context.pushed(sandbox)?;
     let _held = Held::take(&context.state, &sandbox.name)?;
     if let Some(container) = context.owned(sandbox)? {
         ensure!(
@@ -665,22 +662,14 @@ pub(in crate::people::sandboxes) fn recreate(
     sandbox: &Sandbox,
     stop: bool,
 ) -> Result<()> {
-    let may_go = || {
-        let container = there(context, sandbox)?;
-        ensure!(
-            container.status != Status::Running || stop,
-            "{} runs: stop it first, or pass --stop",
-            sandbox.name
-        );
-        Ok(container)
-    };
-    may_go()?;
-    // Before it is held or reads updating: its agents work on through a push,
-    // which can take long, it can be stopped and started meanwhile, and one
-    // that is refused changes nothing.
     context.pushed(sandbox)?;
     let _held = Held::take(&context.state, &sandbox.name)?;
-    let container = may_go()?;
+    let container = there(context, sandbox)?;
+    ensure!(
+        container.status != Status::Running || stop,
+        "{} runs: stop it first, or pass --stop",
+        sandbox.name
+    );
     let _updating = Updating::begin(sandbox)?;
     // Before anything goes: what a create could fail for want of would leave
     // no container at all.

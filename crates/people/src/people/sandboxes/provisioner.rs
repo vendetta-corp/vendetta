@@ -140,11 +140,22 @@ vendetta_instance::instance_local! {
 }
 const ENGINE_SOCKET_FOR: Duration = Duration::from_secs(60);
 
-vendetta_instance::instance_local! {
-    /// Whether each provisioner's sandboxes mount nothing of this host's, as
-    /// its `describe` said, asked once per process.
-    static NO_BINDS: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
+/// What a provisioner here said of itself (`describe`), as far as the core
+/// goes by it.
+#[derive(Clone, Debug, Default)]
+struct Said {
+    no_binds: bool,
+    pulls: Option<String>,
 }
+
+vendetta_instance::instance_local! {
+    /// What each provisioner here said, asked once per process ([`no_binds`]).
+    static SAID: Mutex<Option<HashMap<String, Said>>> = Mutex::new(None);
+}
+
+/// The runtimes whose images are always this host's own or copied from it:
+/// not asked, as their `describe` (`podman info`) can take minutes.
+const NEVER_PULL: [&str; 2] = ["docker", "podman"];
 
 vendetta_instance::instance_local! {
     /// What each host's runtime pulls its images from ([`Runtime::pulls`]).
@@ -155,38 +166,56 @@ vendetta_instance::instance_local! {
 /// (`describe`'s `no_binds`); false for one that cannot say, whose sandboxes
 /// then fail to be made rather than mount what they must not.
 pub fn no_binds(settings: &super::Settings, runtime: &str) -> bool {
-    if let Some(known) = NO_BINDS
-        .lock()
-        .unwrap()
-        .as_ref()
-        .and_then(|known| known.get(runtime))
-    {
-        return *known;
+    if let Some(known) = said(runtime) {
+        return known.no_binds;
     }
-    let said = Runtime::named(settings, runtime)
-        .and_then(|runtime| runtime.describe())
-        .map(|description| description.no_binds);
-    let no_binds = match said {
-        Ok(no_binds) => no_binds,
-        // Asked again next time: it may be installed by then.
-        Err(_) => return false,
+    let described = Runtime::named(settings, runtime).and_then(|runtime| runtime.describe());
+    // One that cannot say is asked again next time: it may be installed by then.
+    let Ok(described) = described else {
+        return false;
     };
-    NO_BINDS
-        .lock()
+    let no_binds = described.no_binds;
+    say(
+        runtime,
+        Said {
+            no_binds,
+            pulls: described.pulls,
+        },
+    );
+    no_binds
+}
+
+/// What provisioner `runtime` here said, if [`no_binds`] got an answer.
+fn said(runtime: &str) -> Option<Said> {
+    let said = SAID.lock().unwrap();
+    said.as_ref()?.get(runtime).cloned()
+}
+
+fn say(runtime: &str, said: Said) {
+    SAID.lock()
         .unwrap()
         .get_or_insert_default()
-        .insert(runtime.to_owned(), no_binds);
-    no_binds
+        .insert(runtime.to_owned(), said);
 }
 
 /// What a test says `runtime`'s `describe` answers about binds.
 #[cfg(test)]
 pub(crate) fn set_no_binds(runtime: &str, no_binds: bool) {
-    NO_BINDS
-        .lock()
-        .unwrap()
-        .get_or_insert_default()
-        .insert(runtime.to_owned(), no_binds);
+    let pulls = None;
+    say(runtime, Said { no_binds, pulls });
+}
+
+/// What a test says `runtime`'s `describe` answers about pulls.
+#[cfg(test)]
+pub(crate) fn set_pulls(runtime: &str, repository: &str) {
+    let pulls = Some(repository.to_owned());
+    say(
+        runtime,
+        Said {
+            no_binds: false,
+            pulls,
+        },
+    );
 }
 
 impl Runtime {
@@ -350,10 +379,24 @@ impl Runtime {
         Ok(described)
     }
 
-    /// The registry repository a host's runtime pulls its images from
-    /// (`describe`'s `pulls`), asked once per process; none for one whose
-    /// images are copied to it.
+    /// The registry repository its images are pulled from (`describe`'s
+    /// `pulls`), for one that has them no other way. Docker and Podman are
+    /// never asked; another of this host's says what it said when its sandbox
+    /// was looked up, and one that did not answer then pulls nothing; a host's
+    /// is asked once per process, and no answer is an error.
     pub(crate) fn pulls(&self) -> Result<Option<String>> {
+        let host = self.driver.settings.as_ref();
+        let host = host.filter(|_| self.driver.name == SSH_HOSTS);
+        let runtime = match host {
+            Some(host) => host["runtime"].as_str().unwrap_or_default(),
+            None => &self.driver.name,
+        };
+        if NEVER_PULL.contains(&runtime) {
+            return Ok(None);
+        }
+        if host.is_none() {
+            return Ok(said(runtime).and_then(|said| said.pulls));
+        }
         let key = self.engine_key();
         if let Some(known) = PULLS
             .lock()
@@ -1034,6 +1077,34 @@ mod tests {
             },
         );
         Sandbox::new(&settings, "groceries", Path::new("/state")).unwrap()
+    }
+
+    /// Only the link's command runs as long as the sandbox does.
+    #[test]
+    fn the_links_command_alone_is_marked_long_lived() {
+        let Request::ExecCommand {
+            long_lived,
+            terminal,
+            ..
+        } = Runtime::reporter_request("vendetta-groceries")
+        else {
+            panic!("the link is an exec_command");
+        };
+        assert!(long_lived && terminal.is_none());
+    }
+
+    /// One that mounts nothing says what is copied in; one that mounts, nothing.
+    #[test]
+    fn a_spec_says_what_is_copied_and_whose_the_image_is() {
+        let mut sandbox = sandbox();
+        let mounted = spec(&sandbox, &image(), "abc");
+        assert!(mounted.copied.is_empty());
+        sandbox.no_binds = true;
+        let copied = spec(&sandbox, &image(), "abc");
+        assert!(copied.binds.is_empty());
+        assert_eq!(copied.copied, super::super::ssh_hosts::COPIED);
+        assert_eq!(copied.user, image().user);
+        assert!(!copied.arch.is_empty());
     }
 
     fn image() -> Image {

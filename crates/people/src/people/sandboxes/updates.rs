@@ -327,18 +327,21 @@ pub fn run(
                 continue;
             }
         }
-        if container.status == Status::Stopped {
-            if let Err(error) = super::cli::recreate(&context, &sandbox, false) {
-                println!("{name}: {error:#}");
-                failed.push(name.clone());
+        let moved = match context.pushed_since(&sandbox, container) {
+            // Removed meanwhile.
+            Ok(None) => continue,
+            Ok(Some(container)) if container.status == Status::Stopped => {
+                super::cli::recreate(&context, &sandbox, false)
             }
-        } else if let Err(error) = context.pushed(&sandbox) {
+            Ok(Some(_)) => {
+                running.push(sandbox);
+                continue;
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = moved {
             println!("{name}: {error:#}");
             failed.push(name.clone());
-        } else {
-            // Its image is where it pulls it from before its agents are looked
-            // at: idle now, they may be at work again after a push.
-            running.push(sandbox);
         }
     }
     // Running ones, one at a time, as each is idle.
