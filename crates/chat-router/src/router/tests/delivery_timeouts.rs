@@ -30,7 +30,7 @@ fn uncertain_delivery_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
     (directory, harness, router)
 }
 
-fn age_pending_delivery(router: &mut Router) {
+pub(super) fn age_pending_delivery(router: &mut Router) {
     let Some(Pending::Reply { started_ms, .. }) = &mut router.state.topics[0].pending else {
         panic!("missing pending reply");
     };
@@ -340,4 +340,70 @@ fn an_unconfirmed_reply_holds_back_only_its_chat() {
     router.state.topics[0].pending = Some(Pending::Blocked);
     router.persist().unwrap();
     router.tick().unwrap();
+}
+
+/// The agent exits, and its history entry names it.
+fn exit_agent(harness: &Arc<Mutex<Harness>>) {
+    let mut harness = harness.lock();
+    let mut entry = harness.agents.remove(0);
+    entry["id"] = json!("archive-a");
+    entry["exited"] = json!(true);
+    harness.history = vec![entry];
+}
+
+/// The router stops after telling an exited agent's answer and before saving
+/// the cursor past it: the saved receipt keeps the answer from a second telling.
+#[test]
+fn an_exited_agents_answer_told_before_its_cursor_was_saved_is_told_once() {
+    let (directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    // The first answer fills the tick, so it is told while the cursor waits.
+    let chunks: Vec<_> = (0..CHUNKS_PER_DRAIN).map(|n| format!("a{n}")).collect();
+    exit_agent(&harness);
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch(
+            "finished",
+            &[("told", &chunks.join("|")), ("last", "LAST")],
+            false,
+        ),
+    );
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), chunks);
+    assert_eq!(router.state.topics[0].cursor.as_deref(), Some("baseline"));
+    let mut told = chunks;
+    told.push("LAST".into());
+    // The second restart is one after the cursor was saved.
+    for _ in 0..2 {
+        drop(router);
+        router = reopen(&directory, &harness);
+        router.tick().unwrap();
+        assert_eq!(replies(&harness), told);
+        assert_eq!(router.state.topics[0].cursor.as_deref(), Some("finished"));
+        assert!(router.state.topics[0].closed);
+    }
+}
+
+/// The router stops while an exited agent's answer is being told: the cursor
+/// stays before it and the chat open until the delivery is given up. The rest
+/// of that answer is dropped then, and the answers after it are told.
+#[test]
+fn an_exited_agents_answer_cut_off_by_a_restart_keeps_its_cursor_and_chat() {
+    let (directory, harness, mut router) = uncertain_delivery_fixture();
+    exit_agent(&harness);
+    drop(router);
+    router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["first"]);
+    assert_eq!(router.state.topics[0].cursor.as_deref(), Some("baseline"));
+    assert!(!router.state.topics[0].closed);
+    age_pending_delivery(&mut router);
+    for _ in 0..2 {
+        drop(router);
+        router = reopen(&directory, &harness);
+        router.tick().unwrap();
+        assert_eq!(replies(&harness), ["first", "NEXT REPLY"]);
+        assert_eq!(router.state.topics[0].cursor.as_deref(), Some("finished"));
+        assert!(router.state.topics[0].closed);
+    }
 }

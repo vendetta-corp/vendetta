@@ -33,26 +33,6 @@ pub(super) enum Handoff {
     NotSent(String),
 }
 
-/// Why a send was refused, for the owner, with no full stop: a guard names its
-/// reason by a code.
-fn in_words(why: String) -> String {
-    match serde_json::from_value::<InputBlockReason>(json!(why)) {
-        Ok(reason) => reason.message().trim_end_matches('.').into(),
-        Err(_) => why,
-    }
-}
-
-/// Why a new agent has not had its first message yet, `blocked` its guard's code.
-fn not_yet(blocked: Option<&str>) -> String {
-    match blocked {
-        Some(code) => format!(
-            "The agent is not taking input yet: {}",
-            in_words(code.to_owned())
-        ),
-        None => "The agent is still starting".into(),
-    }
-}
-
 /// Ends a hold in `held.json` when its thread ends, however it ends.
 struct Ended(u64);
 
@@ -60,6 +40,17 @@ impl Drop for Ended {
     fn drop(&mut self) {
         vendetta_agents::agents::held::end(self.0);
     }
+}
+
+/// `reason` without its full stop, to go on after it.
+pub(super) fn unended(reason: &str) -> &str {
+    reason.trim_end_matches('.')
+}
+
+/// That an agent takes no input yet, and why `blocked`, its reason's code, says so.
+fn not_ready(blocked: Option<&str>) -> String {
+    let why = blocked.map_or("It is starting.", InputBlockReason::words);
+    format!("The agent is not taking input yet. {why}")
 }
 
 /// A launch's server key and pane, where its agent is listed.
@@ -249,6 +240,25 @@ impl Control {
         sent
     }
 
+    /// Looks for pictures of conversations that are gone when that is due, on
+    /// a thread of its own: another worker or a sandbox may be slow to answer.
+    pub(crate) fn sweep_pictures(&self) {
+        let Some(sweep) = vendetta_agents::agents::pictures::due_sweep() else {
+            return;
+        };
+        let terminals = self.terminals.clone();
+        let spawned = vendetta_instance::Builder::new()
+            .name("picture-sweep".into())
+            .spawn(move || {
+                crate::worker::fleet::sweep_pictures(&mut Control::new(terminals), sweep);
+            });
+        if let Err(error) = spawned {
+            eprintln!(
+                "Pictures: those of conversations that are gone were not looked for: {error}"
+            );
+        }
+    }
+
     /// Sends the running Master `text` as the worker, under `name`, through
     /// `send_message`'s guards: the reason it was not taken, or `None`.
     pub(crate) fn tell_master(&mut self, text: &str, name: &str) -> Option<String> {
@@ -273,15 +283,12 @@ impl Control {
             };
             let sent = self.send_as_worker(&id, text, name)?;
             Ok((sent["submitted"] != true).then(|| {
-                sent["reason"]
-                    .as_str()
+                InputBlockReason::told(&sent)
                     .unwrap_or("The Master did not take the prompt")
                     .to_owned()
             }))
         })();
-        result
-            .unwrap_or_else(|error| Some(format!("{error:#}")))
-            .map(in_words)
+        result.unwrap_or_else(|error| Some(format!("{error:#}")))
     }
 
     /// [`tell_manager`] with a team update: a turn it starts, the manager
@@ -382,15 +389,16 @@ impl Control {
                     }
                     return Ok(None);
                 }
-                let reason = sent["reason"]
-                    .as_str()
-                    .unwrap_or("The manager did not take the prompt")
-                    .to_owned();
+                let reason = sent["reason"].as_str().unwrap_or_default();
                 let moved = (json!(reason) == json!(InputBlockReason::Unavailable)
                     || reason == vendetta_agents::agents::listed::Stale.to_string())
                     && self.resolve(&id).is_err();
                 if !moved {
-                    return Ok(Some(reason));
+                    return Ok(Some(
+                        InputBlockReason::told(&sent)
+                            .unwrap_or("The manager did not take the prompt")
+                            .to_owned(),
+                    ));
                 }
             }
             Ok(Some(
@@ -399,9 +407,7 @@ impl Control {
         })();
         self.sending_as = None;
         self.naming = None;
-        let refused = result
-            .unwrap_or_else(|error| Some(format!("{error:#}")))
-            .map(in_words);
+        let refused = result.unwrap_or_else(|error| Some(format!("{error:#}")));
         if quiet && refused.is_some() {
             vendetta_agents::agents::relay::end_quiet(&keyed);
         }
@@ -581,7 +587,10 @@ impl Control {
                     let ready = self.taking_input((&at.0, &at.1), &process, &mut key);
                     held::rekey(hold, &key);
                     match ready {
-                        Some(id) => break send(&mut self, &key, &id).err().map(in_words),
+                        Some(id) => {
+                            let refused = send(&mut self, &key, &id).err();
+                            break refused.map(|why| unended(&why).to_owned());
+                        }
                         None if Instant::now() < deadline => {
                             thread::sleep(vendetta_protocol::scaled(NEW_CHECK));
                         }
@@ -722,20 +731,21 @@ impl Control {
         for _ in 0..3 {
             match self.send_first_once(&id, &prompt, provider, images) {
                 // Refused before anything was typed: unavailable, or its handle stale.
-                Err(reason)
+                Err((reason, why))
                     if (json!(reason) == json!(InputBlockReason::Unavailable)
                         || reason == vendetta_agents::agents::listed::Stale.to_string())
                         && self.resolve(&id).is_err() =>
                 {
                     match self.rehandled(&id) {
                         Some(next) => id = next,
-                        None => return Err(reason),
+                        None => return Err(why),
                     }
                 }
-                sent => return sent,
+                sent => return sent.map_err(|(_, why)| why),
             }
         }
         self.send_first_once(&id, &prompt, provider, images)
+            .map_err(|(_, why)| why)
     }
 
     /// The listed handle of the process `id` named, once its handle went
@@ -752,13 +762,14 @@ impl Control {
             .map(str::to_owned)
     }
 
+    /// One try; refused, the reason's code and what to say of it.
     pub(super) fn send_first_once(
         &mut self,
         id: &str,
         prompt: &str,
         provider: &str,
         images: &[vendetta_media::Image],
-    ) -> std::result::Result<(), String> {
+    ) -> std::result::Result<(), (String, String)> {
         let sent = if images.is_empty()
             || vendetta_agents::agents::harness::capabilities(provider).native_images
         {
@@ -780,16 +791,19 @@ impl Control {
                 },
             )
         };
-        sent.map_err(|error| format!("{error:#}")).and_then(|sent| {
-            if sent["submitted"] == true {
-                Ok(())
-            } else {
-                Err(sent["reason"]
-                    .as_str()
+        match sent {
+            Ok(sent) if sent["submitted"] == true => Ok(()),
+            Ok(sent) => Err((
+                sent["reason"].as_str().unwrap_or_default().to_owned(),
+                InputBlockReason::told(&sent)
                     .unwrap_or("The agent did not take the first message")
-                    .to_owned())
+                    .to_owned(),
+            )),
+            Err(error) => {
+                let why = format!("{error:#}");
+                Err((why.clone(), why))
             }
-        })
+        }
     }
 
     /// One bounded wait for an agent `create_agent {defer_prompt}` started
@@ -889,9 +903,7 @@ impl Control {
                             }
                             return match self.send_first(&id, text, provider, images) {
                                 Ok(()) => done(FirstOutcome::Sent, None, conversation),
-                                Err(why) => {
-                                    done(FirstOutcome::Refused, Some(in_words(why)), conversation)
-                                }
+                                Err(why) => done(FirstOutcome::Refused, Some(why), conversation),
                             };
                         }
                         match status["input_blocked_reason"].as_str() {
@@ -915,7 +927,7 @@ impl Control {
                                 );
                             }
                             other => {
-                                reason = not_yet(other);
+                                reason = not_ready(other);
                             }
                         }
                     }
@@ -935,20 +947,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_first_message_not_sent_says_why_in_words() {
-        let words = in_words("terminal_prompt".into());
+    fn an_agent_not_ready_says_why_in_words() {
         assert_eq!(
-            format!("{words}."),
-            InputBlockReason::TerminalPrompt.message()
+            not_ready(Some("terminal_prompt")),
+            format!(
+                "The agent is not taking input yet. {}",
+                InputBlockReason::TerminalPrompt.message()
+            )
         );
         assert_eq!(
-            not_yet(Some("terminal_prompt")),
-            format!("The agent is not taking input yet: {words}")
+            not_ready(None),
+            "The agent is not taking input yet. It is starting."
         );
-        assert_eq!(not_yet(None), "The agent is still starting");
-        // Words already, or a refusal that carries its own.
-        for why in ["The agent exited before it took input", "declared: stopped"] {
-            assert_eq!(in_words(why.into()), why);
-        }
     }
 }

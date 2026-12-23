@@ -96,6 +96,12 @@ struct Nav {
     on: Value,
 }
 
+impl Nav {
+    fn opens_home(&self) -> bool {
+        self.home && self.on["page"].is_string()
+    }
+}
+
 /// A `nav` entry's `status`: its text, at most 12 characters, and its tone.
 fn status(entry: &Value) -> Option<(String, Option<String>)> {
     let words: String = dialog::one_line(text(&entry["status"]["text"]))
@@ -353,6 +359,9 @@ pub(crate) struct Screen {
     shown: Option<Shown>,
     view: Option<View>,
     gone: bool,
+    /// The page shown stands in for a home page no plugin offers yet, and
+    /// nothing was pressed on it since: the home page opens once it comes.
+    stands_in: bool,
     colors: HashMap<(String, Option<String>), u8>,
     teams: team::Roster,
     /// The focused card's answers, read from its agent, by its node.
@@ -470,6 +479,7 @@ impl Screen {
             shown: None,
             view: None,
             gone: false,
+            stands_in: false,
             colors: HashMap::new(),
             teams: team::Roster::default(),
             answers: None,
@@ -526,7 +536,8 @@ impl Screen {
                 self.contributions = list(&listed["contributions"]).to_vec();
                 self.renav();
                 self.chat_items = chat_items(&listed);
-                if self.shown.is_none() || self.gone {
+                let came = self.stands_in && self.navs.iter().any(Nav::opens_home);
+                if self.shown.is_none() || self.gone || came {
                     self.open_home();
                 }
             }
@@ -751,7 +762,7 @@ impl Screen {
         let home = self
             .navs
             .iter()
-            .find(|nav| nav.home && nav.on["page"].is_string())
+            .find(|nav| nav.opens_home())
             .or_else(|| {
                 self.navs
                     .iter()
@@ -759,7 +770,10 @@ impl Screen {
             })
             .cloned();
         match home {
-            Some(nav) => self.show(&nav.plugin, text(&nav.on["page"])),
+            Some(nav) => {
+                self.show(&nav.plugin, text(&nav.on["page"]));
+                self.stands_in = !nav.opens_home();
+            }
             None => {
                 self.shown = None;
                 self.view = None;
@@ -770,6 +784,7 @@ impl Screen {
     }
 
     fn show(&mut self, plugin: &str, page: &str) {
+        self.stands_in = false;
         let shown = Shown {
             plugin: plugin.to_owned(),
             page: page.to_owned(),

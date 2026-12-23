@@ -435,6 +435,10 @@ pub struct AgentMessages {
     pub untrusted: bool,
     /// Where `image_refs` are read against.
     pub local_root: Option<std::path::PathBuf>,
+    /// The next reply is held back, as the agent may yet go on past it: a read
+    /// from then on (Unix ms), or once its process ended, gives it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_until_ms: Option<i64>,
 }
 
 /// One completed reply.

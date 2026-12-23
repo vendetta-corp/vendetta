@@ -190,10 +190,12 @@ export function useChatScroll({
     // A chat that fits needs no scrolling to show more.
     return el.scrollHeight <= el.clientHeight + 1 || (!bottom.current && el.scrollTop < el.clientHeight / 2);
   }, []);
-  // A short page that leaves the reader at the top, or a chat that still fits, asks for the next.
+  // A short page that leaves the reader at the top, or a chat that still fits, asks for the next;
+  // one without a row asks whatever its loading state measures.
+  const bare = !rows.length;
   useEffect(() => {
-    if (older && !loadingOlder && start === 0 && nearTop()) loadOlder();
-  }, [older, loadingOlder, start, nearTop, loadOlder]);
+    if (older && !loadingOlder && start === 0 && (bare || nearTop())) loadOlder();
+  }, [older, loadingOlder, start, bare, nearTop, loadOlder]);
 
   // Only this browser's own send takes a scrolled-up reader to the end: owner messages
   // from elsewhere (another device, a relay, an agent's send to the Master) leave them there.
