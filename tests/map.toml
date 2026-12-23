@@ -296,6 +296,12 @@ paths = []
 note = "What a coordinator costs a fleet: latency of reads through it and of fan-outs, CPU under calls and idle, threads, RssAnon and PSS, on an owned coordinator and workers, after cargo build --profile itest --locked; --coordinator BINARY compares builds, run before and after a change to the fleet route."
 
 [[test]]
+run = "python3 tests/fleet_reads_bench.py"
+tier = "nightly"
+paths = []
+note = "What a worker with 65 agents spends while others read them: user and system CPU, builds and scans under relayed reads, subscribed clients and secret_caller, on an owned coordinator and two workers, after cargo build --profile itest --locked; a build's directory as its argument compares builds, run before and after a change to the listings."
+
+[[test]]
 run = "python3 tests/list_order_burst.py"
 tier = "nightly"
 before = ["itest"]
