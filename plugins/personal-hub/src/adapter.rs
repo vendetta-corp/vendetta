@@ -5,15 +5,16 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::{
     io::{Read, Write},
-    os::fd::AsRawFd,
     path::PathBuf,
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol_rt::child::{LastingChild, nonblocking};
 
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(15);
+const UNBOUNDED: &str = "Could not bound personal hub pipe";
 
 /// The executable and the vault it reads.
 #[derive(Clone)]
@@ -22,22 +23,6 @@ pub struct Adapter {
     pub vault: PathBuf,
 }
 
-struct Process(Child);
-impl Drop for Process {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-fn nonblocking(pipe: &impl AsRawFd) -> Result<()> {
-    let fd = pipe.as_raw_fd();
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    ensure!(
-        flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0,
-        "Could not bound personal hub pipe"
-    );
-    Ok(())
-}
 fn drain(pipe: &mut impl Read, output: &mut Vec<u8>) -> Result<bool> {
     let mut bytes = [0; 8192];
     // A bounded batch prevents a continuously writing child starving the deadline.
@@ -84,23 +69,22 @@ impl Adapter {
             input.len() <= MAX_BYTES,
             "Personal hub request exceeds 8 MiB"
         );
-        let mut child = Process(
-            Command::new(&self.executable)
-                .arg("--vault")
-                .arg(&self.vault)
-                .arg(operation)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .context("Start personal hub adapter")?,
-        );
-        let stdin = child.0.stdin.take().context("Missing hub stdin")?;
-        let mut stdout = child.0.stdout.take().context("Missing hub stdout")?;
-        let mut stderr = child.0.stderr.take().context("Missing hub stderr")?;
-        nonblocking(&stdin)?;
-        nonblocking(&stdout)?;
-        nonblocking(&stderr)?;
+        let mut command = Command::new(&self.executable);
+        command
+            .arg("--vault")
+            .arg(&self.vault)
+            .arg(operation)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // It may be writing to the vault.
+        let mut child = LastingChild::spawn(&mut command).context("Start personal hub adapter")?;
+        let stdin = child.stdin.take().context("Missing hub stdin")?;
+        let mut stdout = child.stdout.take().context("Missing hub stdout")?;
+        let mut stderr = child.stderr.take().context("Missing hub stderr")?;
+        nonblocking(&stdin, UNBOUNDED)?;
+        nonblocking(&stdout, UNBOUNDED)?;
+        nonblocking(&stderr, UNBOUNDED)?;
         let mut stdin = Some(stdin);
         let mut written = 0;
         let mut output = Vec::new();
@@ -129,7 +113,7 @@ impl Adapter {
             let err_done = drain(&mut stderr, &mut errors)?;
             if out_done
                 && err_done
-                && let Some(status) = child.0.try_wait()?
+                && let Some(status) = child.try_wait()?
             {
                 if !status.success() {
                     bail!(

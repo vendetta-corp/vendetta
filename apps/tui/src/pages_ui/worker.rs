@@ -72,11 +72,27 @@ impl Worker {
                     "read_agent_question" => json!({"id": params["id"], "question": {
                         "id": "q1", "questions": [{"id": "i1", "question": "Ship it?",
                             "options": [{"label": "Yes"}, {"label": "No"}]}]}}),
-                    "read_agent_approval" => json!({"id": params["id"], "approval":
-                        agents["approval"].as_object().map_or_else(|| json!({"id": "a1",
-                            "tool": "Bash", "input": {"command": "cargo test"},
-                            "full": {"command": "cargo test"}, "whole": true, "reason": null}),
-                            |approval| json!(approval))}),
+                    "read_agent_approval" => {
+                        let open = match &agents["approvals"] {
+                            Value::Null => json!([{"id": "a1", "tool": "Bash",
+                                "input": {"command": "cargo test"},
+                                "full": {"command": "cargo test"}, "whole": true, "reason": null}]),
+                            open => open.clone(),
+                        };
+                        // Those answered are closed.
+                        let log = log.lock().unwrap();
+                        let closed = |id: &Value| {
+                            log.iter().any(|(method, params)| {
+                                method == "answer_agent_approval" && params["approval_id"] == *id
+                            })
+                        };
+                        let open: Vec<Value> = list(&open)
+                            .iter()
+                            .filter(|open| !closed(&open["id"]))
+                            .cloned()
+                            .collect();
+                        json!({"id": params["id"], "approvals": open})
+                    }
                     "ui_call" => json!({"notice": "Done"}),
                     "app_address" => agents["app_address"].clone(),
                     "secret_decide" => json!({"grant": "g1"}),

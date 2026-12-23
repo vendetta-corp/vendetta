@@ -213,7 +213,7 @@ def main():
                       lambda: f'The dialog does not reach the owner: {claude("ruled")}\n{screen("ruled")}', timeout=60)
         assert launched('ruled')[1] and DIALOG in screen('ruled'), screen('ruled')
         assert ran('ruled') == [] and not (projects['ruled'] / 'denied-by-rule.txt').exists()
-        approval = call('read_agent_approval', {'id': asking['id']})['approval']
+        [approval] = call('read_agent_approval', {'id': asking['id']})['approvals']
         assert 'ruled-main' in json.dumps(approval) and not approval.get('terminal'), approval
         call('answer_agent_approval', {'id': asking['id'], 'approval_id': approval['id'], 'allow': True})
         wait(lambda: ran('ruled') == ['ruled-main'], lambda: f'The approved call did not run: {ran("ruled")}\n{screen("ruled")}', timeout=60)
@@ -223,7 +223,7 @@ def main():
         send('SYNTHETIC HELD', 'ruled')
         asking = wait(lambda: state('approval', 'ruled'),
                       lambda: f"The subagent's dialog does not reach the owner: {claude('ruled')}\n{screen('ruled')}", timeout=60)
-        approval = call('read_agent_approval', {'id': asking['id']})['approval']
+        [approval] = call('read_agent_approval', {'id': asking['id']})['approvals']
         assert 'held-child' in json.dumps(approval) and approval['agent'] == 'Owned sheets', approval
         claude_keys.taken(lambda: screen('ruled'), lambda key: tmux('send-keys', '-t', targets['ruled'], key),
                           lambda: f'The dialog took no key:\n{screen("ruled")}')

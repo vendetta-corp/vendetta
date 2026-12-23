@@ -345,7 +345,7 @@ extension MockSocket {
         messages.append(message(
             90, "t-approval", "owner", 5.5, "Push the release tag too",
             ["outcome": "rejected", "reason": "The agent is waiting on an approval. Nothing was sent; send it again once it is answered."]))
-        messages += (Self.dialogsInTerminal ? [] : Self.approvals).map { Self.approvalMessage($0, base: base) }
+        messages += (Self.dialogsInTerminal ? [] : Self.shownApprovals).map { Self.approvalMessage($0, base: base) }
         messages += Self.secretMessages(base: base)
         messages.append(message(7, "t-running", "agent", 3.5, "", ["kind": "image", "blobs": [chart]]))
         // Videos and photos an agent sent, an album mixing both, and the owner's marks on it.

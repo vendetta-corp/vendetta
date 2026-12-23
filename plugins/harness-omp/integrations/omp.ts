@@ -1224,7 +1224,7 @@ export default function vendetta(pi: ExtensionAPI): Promise<void> | undefined {
       subagents: readSubagents,
       commands: readCommands,
       inspect: () => ({ question: approvals.size ? null : pending?.question ?? review?.question ?? null, images_supported: typeof pi.sendUserMessage === "function",
-        approval: approvals.size === 1 && answerable && approvals.has(answerable.call) ? answerable.approval : null,
+        approvals: approvals.size === 1 && answerable && approvals.has(answerable.call) ? [answerable.approval] : [],
         replaced: replaced() }),
       approve,
       choice: choose,

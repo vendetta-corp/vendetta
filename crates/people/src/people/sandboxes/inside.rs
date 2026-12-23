@@ -163,44 +163,32 @@ pub fn with_place(mut caller: serde_json::Value) -> serde_json::Value {
     let Some(cwd) = caller["cwd"].as_str().map(str::to_owned) else {
         return caller;
     };
-    let Ok(mut child) = vendetta_instance::command("git")
-        .args([
-            "-C",
-            &cwd,
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-        ])
-        .args([
-            "rev-parse",
-            "--path-format=absolute",
-            "--show-toplevel",
-            "--abbrev-ref",
-            "HEAD",
-        ])
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    else {
+    let mut git = vendetta_instance::command("git");
+    git.args([
+        "-C",
+        &cwd,
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+    ])
+    .args([
+        "rev-parse",
+        "--path-format=absolute",
+        "--show-toplevel",
+        "--abbrev-ref",
+        "HEAD",
+    ])
+    .env("GIT_OPTIONAL_LOCKS", "0")
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::null());
+    let Ok(mut child) = vendetta_protocol_rt::child::OwnedChild::spawn(&mut git) else {
         return caller;
     };
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() < Duration::from_secs(5) => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return caller;
-            }
-        }
-    }
+    let Ok(Some(_)) = child.wait_until(Instant::now() + Duration::from_secs(5)) else {
+        return caller;
+    };
     let mut out = String::new();
     if let Some(mut stdout) = child.stdout.take() {
         use std::io::Read;

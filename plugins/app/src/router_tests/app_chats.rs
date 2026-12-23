@@ -62,8 +62,8 @@ fn app_chats_show_muted_and_stay_quiet_but_for_alerts() {
         {
             let mut h = harness.lock();
             h.agents[0]["state"] = json!("approval");
-            h.approval = Some(json!({"id": format!("{buttons:<32}").replace(' ', "a"),
-                "tool": "Bash", "input": {"command": "rm -f build.log"}, "reason": null}));
+            h.approvals = vec![json!({"id": format!("{buttons:<32}").replace(' ', "a"),
+                "tool": "Bash", "input": {"command": "rm -f build.log"}, "reason": null})];
         }
         router.tick().unwrap();
         let pushed: Vec<_> = receiver
@@ -74,7 +74,7 @@ fn app_chats_show_muted_and_stay_quiet_but_for_alerts() {
         {
             let mut h = harness.lock();
             h.agents[0]["state"] = json!("idle");
-            h.approval = None;
+            h.approvals.clear();
         }
         router.tick().unwrap();
         let after: Vec<_> = receiver

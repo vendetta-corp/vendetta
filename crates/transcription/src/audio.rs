@@ -499,7 +499,7 @@ fn decode(
     deadline: Instant,
 ) -> Result<Decoded> {
     use std::{ops::ControlFlow, os::unix::process::CommandExt, process::Stdio};
-    use vendetta_credentials::child::{self, Failures, OwnedChild, Pace};
+    use vendetta_protocol_rt::child::{self, Failures, OwnedChild, Pace};
     const STOP_INTERVAL: Duration = Duration::from_millis(10);
     crate::check_running(stop, deadline)?;
     let demuxer = match format {
@@ -609,15 +609,13 @@ fn decode(
             Ok(())
         });
     }
-    child::exit_with_parent(&mut command);
-    let mut child = OwnedChild(command.spawn().map_err(|error| match error.kind() {
+    let mut child = OwnedChild::spawn(&mut command).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => {
             FfmpegUnusable(vendetta_protocol_rt::programs::Problem::Missing).into()
         }
         _ => anyhow!("Could not start bounded ffmpeg audio decoder"),
-    })?);
+    })?;
     let mut stdout = child
-        .0
         .stdout
         .take()
         .ok_or_else(|| anyhow!("Audio decoder output unavailable"))?;
@@ -626,7 +624,7 @@ fn decode(
     let mut samples = Vec::new();
     let mut decoded = 0usize;
     let cut = child::pump(
-        &mut child.0,
+        &mut child,
         Some(&mut stdout),
         Pace {
             chunk: 32 * 1024,

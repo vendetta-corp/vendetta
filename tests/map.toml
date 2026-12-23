@@ -171,6 +171,11 @@ paths = ["integrations/sandbox/Dockerfile", "integrations/sandbox/sources.sh", "
 note = "Every local path dependency of an image binary in integrations/sandbox/Dockerfile is covered by integrations/sandbox/sources.sh and .github/workflows/sandbox-image.yml, and the two lists match; builds nothing."
 
 [[test]]
+run = "cargo nextest run -p vendetta-child"
+paths = ["crates/child/**"]
+note = "A program that is dropped, fails, runs past its time, or whose owner is killed leaves none of what it started; its output read within bounds."
+
+[[test]]
 run = "cargo nextest run -p vendetta-instance"
 paths = ["crates/instance/**"]
 note = "Instance locals, threads that carry their instance, and its environment."

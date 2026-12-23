@@ -62,7 +62,8 @@ Claude Mod approval, launch-argument, and launch-environment changes also run
 `python3 tests/claude_safety_prompts.py`: removals ask in bypass mode, a restarted agent takes the
 variable that ends it, and a project's deny rule keeps both the rule and the owner's dialog.
 Claude Mod approval changes also run `python3 tests/claude_approval.py`, which has a
-supervised stand-in for the app decline and approve a real Claude permission dialog.
+supervised stand-in for the app decline and approve a real Claude's permission dialogs, the main
+loop's and two subagents' open at once.
 Claude Mod permission or state changes also run `python3 tests/claude_permission.py`,
 which checks an open permission dialog, the session's or a background subagent's,
 reads as an approval that names its call and refuses Vendetta input, and idle once declined in the terminal, and

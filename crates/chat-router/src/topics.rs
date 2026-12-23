@@ -610,7 +610,8 @@ impl Router {
             question_id: None,
             question_pending: false,
             question_menus: Vec::new(),
-            approval: None,
+            approvals: Vec::new(),
+            _approval: serde::de::IgnoredAny,
             dialog: None,
             running: None,
             card: None,
@@ -1241,9 +1242,9 @@ impl Router {
             self.state.topics[index].question_pending
         };
         let approval_shown = if due {
-            self.sync_approval(index, agent)?
+            self.sync_approvals(index, agent)?
         } else {
-            self.state.topics[index].approval.is_some()
+            !self.state.topics[index].approvals.is_empty()
         };
         if due {
             self.sync_dialog(index, agent)?;

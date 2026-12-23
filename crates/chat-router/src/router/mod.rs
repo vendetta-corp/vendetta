@@ -454,13 +454,13 @@ impl Router {
                 topic.question_id = None;
                 topic.question_menus.clear();
             }
-            topic.approval.take_if(|menu| lost(&menu.message));
+            topic.approvals.retain(|menu| !lost(&menu.message));
             topic
                 .dialog
                 .take_if(|told| told.message.as_ref().is_some_and(lost));
             // An approval no card shows is told as the state it is.
             if topic.state == Some(AgentState::Approval)
-                && topic.approval.is_none()
+                && topic.approvals.is_empty()
                 && transport.shows_any(destination) == Some(false)
             {
                 topic.state = None;

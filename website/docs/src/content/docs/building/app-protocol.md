@@ -918,8 +918,8 @@ holds its prompt.` Sends are refused meanwhile, `terminal_prompt`. Once it close
 message is edited to say so; once a newer card or notice tells what the terminal shows, to
 `See the newer message below for what Claude's terminal shows.`
 
-A Claude Code session's permission dialog comes as a message naming the
-call in its text, `Approval needed`, with `Allow once` and `Deny` buttons bound to that
+Each permission dialog of a Claude Code session, its subagents' too, comes as a message
+naming the call in its text, `Approval needed`, with `Allow once` and `Deny` buttons bound to that
 dialog of that process, and `approval`: `tool`, and when known `title` (what the call is
 for), `code` (the command or other text it acts on), `path`, `old` and `new` (an edit's
 text and its replacement, or a write's content as `new`), `args` (its other arguments,
@@ -929,8 +929,8 @@ beyond what its harness can say: a client shows that and asks before it allows o
 A press answers it once (`answer_agent_approval`): its buttons go and its
 `approval` gains `decision`, `allowed` or `denied`. Allowed, the call ends unrun and the
 agent makes it again, which runs once; denied, it is refused. One only the agent's
-terminal can answer has `terminal: true` and no buttons, and a subagent's has `agent`,
-its task. When the dialog closes in
+terminal can answer has `terminal: true` and no buttons. A subagent's has `agent`, its
+task. Several may be open in one chat. When the dialog closes in
 the terminal or changes, the buttons go with `decision: closed`; a `buttons_cleared`
 event for an approval a client holds means the same. Other dialogs appear only as
 topic state and a notice.
