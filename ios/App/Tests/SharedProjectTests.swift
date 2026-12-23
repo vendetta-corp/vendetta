@@ -44,6 +44,35 @@ extension AppModelTests {
         XCTAssertEqual(model.offeredProjects.map(\.title).filter { $0.hasPrefix("recipes") }, ["recipes", "recipes · Ana"])
     }
 
+    /// An ended conversation of hers is hers to keep and delete, in History and on its card; one's own stays as it was.
+    func testASharedEndedConversationIsTheSharersToKeepAndDelete() async throws {
+        let model = try await bothRecipes()
+        await model.refreshHistory()
+        let hers = try XCTUnwrap(model.history.first { $0.title == "Freezer soups" })
+        let own = try XCTUnwrap(model.history.first { $0.title == "Personal coach" })
+        XCTAssertEqual(hers.projectTitle, "recipes · Ana")
+        XCTAssertFalse(model.canKeep(hers))
+        XCTAssertNil(model.deletion(hers))
+        XCTAssertTrue(model.access(hers).allows("resume"))
+        XCTAssertTrue(model.canKeep(own))
+        XCTAssertEqual(model.deletion(own), AgentDeletion(entry: own))
+        // A live chat's entry too, as its chat says, whatever the entry holds.
+        func live(_ topic: String) -> HistoryEntry {
+            HistoryEntry(wire: WireHistoryEntry(
+                id: "h-\(topic)", title: topic, provider: "claude", project: "", state: .idle, updated_ms: 0, topic: topic,
+                conversation_key: "conv-\(topic)", muted: false, kept: false, ephemeral: false, deletes_ms: nil,
+                sandbox: nil, declared: nil, shared: nil, avatar: nil))
+        }
+        XCTAssertFalse(model.canKeep(live("ts1")))
+        XCTAssertTrue(model.canKeep(live("t-coach")))
+        // It resumes in hers, and makes no project of one's own by the plain name.
+        XCTAssertEqual(model.resumeWording(hers.projectTitle), "Resumes the conversation in recipes · Ana.")
+        let titles = MockList.value(
+            topics: [], groups: MockSharing.shared.groups, pins: Pins(agents: [], projects: []), history: MockSharing.shared.ended(now: 0), files: []
+        )["sections"].array?.compactMap { $0["title"].string }
+        XCTAssertEqual(titles?.filter { $0.hasPrefix("recipes") }, ["recipes · Ana"])
+    }
+
     /// Its screen is its own: its chats and record, and no New agent while Ana's Vendetta is out of reach.
     func testASharedProjectsScreenIsItsOwn() async throws {
         let model = try await bothRecipes(ana: "unreachable")

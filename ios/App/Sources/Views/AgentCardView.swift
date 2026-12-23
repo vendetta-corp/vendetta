@@ -63,7 +63,7 @@ struct DashboardCardView: View {
         let away = feed?.look.state == .unknown
         let replyInfo = away || ![WireTopicState.question, .approval, .limited, .running, .starting].contains(agent.state)
             ? latestFullReply(agent.topic.map { model.feed($0) }, agent: agent) : (text: "", fromMessagesOrPeek: false)
-        let deletion = chat.map { AgentDeletion.chat($0.id, title: agent.title) } ?? model.endedEntry(agent).map(AgentDeletion.init)
+        let deletion = chat.map { AgentDeletion.chat($0.id, title: agent.title) } ?? model.endedEntry(agent).flatMap(model.deletion)
         CardBody(
             agent: agent, ended: ended, now: now,
             active: chat.map { model.listing.lastActive($0) } ?? agent.updated_ms,
@@ -175,7 +175,7 @@ struct DashboardCardView: View {
                 ProjectColorMenu(project: target.project, person: target.person)
             }
         }
-        // A chat's own menu deletes it; an ended conversation without one here asks here.
+        // A chat's own menu deletes it; one's own ended conversation without one here asks here.
         if chat == nil, let deletion {
             Divider()
             Button(role: .destructive) { confirmDelete = true } label: { Label("Delete…", systemImage: "trash") }

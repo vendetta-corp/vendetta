@@ -740,6 +740,25 @@ extension AppModel {
         await keep(key: topic, args: ["topic": .string(topic), "kept": .bool(kept)], name: state.displayName(topic), kept, where: "the chat")
     }
 
+    /// What this person may do with a history entry's conversation: one another
+    /// person shares is theirs to keep and delete, with a chat here or without.
+    func access(_ entry: HistoryEntry) -> ChatAccess {
+        ChatAccess(entry.topic.flatMap { listing.topics[$0] }?.shared ?? entry.shared)
+    }
+
+    /// Whether Keep is offered for a history entry: one with a key, or a chat
+    /// here, that is this person's own; never the Master's.
+    func canKeep(_ entry: HistoryEntry) -> Bool {
+        let chat = entry.topic.flatMap { listing.topics[$0] }
+        if chat?.master == true { return false }
+        return (chat != nil || !entry.conversationKey.isEmpty) && access(entry).allows("keep")
+    }
+
+    /// Deleting a history entry's conversation; nil for one that isn't this person's.
+    func deletion(_ entry: HistoryEntry) -> AgentDeletion? {
+        access(entry).allows("delete") ? AgentDeletion(entry: entry) : nil
+    }
+
     /// Keeps a history entry's conversation from auto-delete, or no longer: by
     /// its chat when it has one here, otherwise by its conversation key.
     func setKept(_ entry: HistoryEntry, _ kept: Bool) async {

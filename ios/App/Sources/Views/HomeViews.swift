@@ -89,17 +89,6 @@ struct HistoryList: View {
         }
     }
 
-    /// A conversation to keep: one with a key, or a chat here; never the Master's.
-    private func canKeep(_ entry: HistoryEntry) -> Bool {
-        let chat = entry.topic.flatMap { model.listing.topics[$0] }
-        if chat?.master == true { return false }
-        return chat != nil || !entry.conversationKey.isEmpty
-    }
-
-    private func askToDelete(_ entry: HistoryEntry) {
-        deleting = AgentDeletion(entry: entry)
-    }
-
     /// A quiet section label, like the chat list's project headers.
     private func header(_ title: String, count: Int) -> some View {
         ListLabel(title, count: count).padding(.top, Quiet.Metrics.labelAbove).quietHeaderSurface()
@@ -108,6 +97,8 @@ struct HistoryList: View {
     private func row(_ entry: HistoryEntry) -> some View {
         // One this device is resuming opens its chat, if any, rather than resuming again.
         let exited = model.shownState(entry) == .exited
+        let deletion = exited ? model.deletion(entry) : nil
+        let canKeep = model.canKeep(entry)
         return Button {
             if let topic = entry.topic, model.listing.topics[topic] != nil, !exited {
                 model.show(.topic(topic))
@@ -124,9 +115,11 @@ struct HistoryList: View {
         .swipeActions(edge: .trailing) {
             if exited {
                 Button { resuming = entry } label: { Label("Resume", systemImage: "play.fill") }.tint(Quiet.live)
-                Button { askToDelete(entry) } label: { Label("Delete", systemImage: "trash") }.tint(Quiet.alarm)
             }
-            if canKeep(entry) {
+            if let deletion {
+                Button { deleting = deletion } label: { Label("Delete", systemImage: "trash") }.tint(Quiet.alarm)
+            }
+            if canKeep {
                 let kept = model.shown(entry).kept
                 Button { Task { await model.setKept(entry, !kept) } } label: {
                     kept ? Label("Don't keep", systemImage: "bookmark.slash") : Label("Keep", systemImage: "bookmark")
@@ -142,7 +135,7 @@ struct HistoryList: View {
                 Button { model.show(.topic(topic)) } label: { Label("Open chat", systemImage: "bubble.left") }
             }
             ManagerMenuItems(topic: entry.topic.flatMap { model.listing.topics[$0] })
-            if canKeep(entry) {
+            if canKeep {
                 let kept = model.shown(entry).kept
                 Button { Task { await model.setKept(entry, !kept) } } label: {
                     kept ? Label("Don't keep", systemImage: "bookmark.slash") : Label("Keep", systemImage: "bookmark")
@@ -150,8 +143,8 @@ struct HistoryList: View {
                 .disabled(model.keeping.contains(model.keepKey(entry)) || model.deletingAgents.contains(entry.id))
                 .accessibilityIdentifier("history-keep")
             }
-            if exited {
-                Button(role: .destructive) { askToDelete(entry) } label: { Label("Delete…", systemImage: "trash") }
+            if let deletion {
+                Button(role: .destructive) { deleting = deletion } label: { Label("Delete…", systemImage: "trash") }
             }
         }
     }
