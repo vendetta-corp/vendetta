@@ -16,6 +16,10 @@ use std::{
 pub const MAX_QUEUED: usize = 64 * 1024 * 1024;
 /// Lines queued at most: room for every pipe's window of lines and their acks besides calls.
 const QUEUE_LINES: usize = 4096;
+/// A longer line is written this much at a time, each part the peer takes a
+/// sign of life: a slow link may need minutes for the longest, and what the
+/// peer is asked meanwhile waits behind it.
+const PART: usize = 64 * 1024;
 
 /// The queue is full, or the writer gone: the peer stopped reading, and
 /// the link's user closes it.
@@ -26,10 +30,10 @@ pub struct Full;
 pub struct Writer {
     queue: SyncSender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
-    /// When the writer started the write still under way.
+    /// When the writer started the part still under way.
     writing_since: Arc<Mutex<Option<Instant>>>,
-    /// When the peer last said anything.
-    last_read: Mutex<Instant>,
+    /// When the peer last said anything, or took a part of a long line.
+    alive: Arc<Mutex<Instant>>,
 }
 
 impl Writer {
@@ -41,12 +45,23 @@ impl Writer {
         let (queue, lines) = mpsc::sync_channel::<Vec<u8>>(QUEUE_LINES);
         let queued = Arc::new(AtomicUsize::new(0));
         let writing_since = Arc::new(Mutex::new(None));
+        let alive = Arc::new(Mutex::new(Instant::now()));
         {
             let (queued, writing_since) = (queued.clone(), writing_since.clone());
+            let alive = alive.clone();
             vendetta_instance::spawn(move || {
                 for line in lines {
-                    *writing_since.lock().unwrap() = Some(Instant::now());
-                    let written = out.write_all(&line).and_then(|()| out.flush());
+                    let written = line
+                        .chunks(PART)
+                        .try_for_each(|part| {
+                            *writing_since.lock().unwrap() = Some(Instant::now());
+                            out.write_all(part)?;
+                            if line.len() > PART {
+                                *alive.lock().unwrap() = Instant::now();
+                            }
+                            Ok(())
+                        })
+                        .and_then(|()| out.flush());
                     *writing_since.lock().unwrap() = None;
                     queued.fetch_sub(line.len(), Ordering::AcqRel);
                     if written.is_err() {
@@ -60,7 +75,7 @@ impl Writer {
             queue,
             queued,
             writing_since,
-            last_read: Mutex::new(Instant::now()),
+            alive,
         }
     }
 
@@ -81,18 +96,18 @@ impl Writer {
 
     /// The peer said something.
     pub fn heard(&self) {
-        *self.last_read.lock().unwrap() = Instant::now();
+        *self.alive.lock().unwrap() = Instant::now();
     }
 
-    /// Whether a write has taken longer than `write`, or the peer has said
-    /// nothing for `silence`.
+    /// Whether the peer has taken nothing of a line under way for `write`, or
+    /// given no sign of life for `silence`.
     pub fn stalled(&self, write: Duration, silence: Duration) -> bool {
         let writing = self
             .writing_since
             .lock()
             .unwrap()
             .is_some_and(|since| since.elapsed() > write);
-        writing || self.last_read.lock().unwrap().elapsed() > silence
+        writing || self.alive.lock().unwrap().elapsed() > silence
     }
 }
 
@@ -201,6 +216,26 @@ mod tests {
             assert!(Instant::now() < deadline, "the writer never failed");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// The longest line takes a slow link longer than one part, or a ping's
+    /// answer, may.
+    #[test]
+    fn a_long_line_a_slow_peer_keeps_taking_is_no_stall() {
+        let (near, far) = UnixStream::pair().unwrap();
+        let writer = Writer::spawn(near, || {});
+        let line = vec![b'x'; 40 * PART];
+        writer.send(line.clone()).unwrap();
+        let (limit, started) = (Duration::from_millis(1500), Instant::now());
+        let mut far = far;
+        let mut part = vec![0; PART];
+        for _ in 0..40 {
+            far.read_exact(&mut part).unwrap();
+            assert!(!writer.stalled(limit, limit), "{:?}", started.elapsed());
+            // sleep-ok: the peer's pace, no wait for anything.
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        assert!(started.elapsed() > 2 * limit);
     }
 
     #[test]

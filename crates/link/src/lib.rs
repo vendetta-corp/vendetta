@@ -25,7 +25,7 @@ use std::time::Duration;
 pub const MAX_CHANNELS: u32 = 64;
 /// The event channel, the dialer's first.
 pub const EVENTS: u32 = 0;
-/// A write to the peer that takes longer closes the link.
+/// A write to the peer of which it takes nothing this long closes the link.
 pub const WRITE_DEADLINE: Duration = Duration::from_secs(15);
 /// A link that reads nothing this long, pings included, is closed.
 pub const SILENCE: Duration = Duration::from_secs(30);

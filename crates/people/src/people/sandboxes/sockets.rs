@@ -162,6 +162,13 @@ struct Listening {
     stop: Arc<AtomicBool>,
 }
 
+impl Listening {
+    /// Whether the socket at its path is still its own.
+    fn there(&self) -> bool {
+        self.file.is_some() && file_at(&self.path) == self.file
+    }
+}
+
 /// Which file is at `path`: its device and inode.
 fn file_at(path: &std::path::Path) -> Option<(u64, u64)> {
     let metadata = std::fs::symlink_metadata(path).ok()?;
@@ -200,6 +207,18 @@ impl Served {
         Ok(true)
     }
 
+    /// Serves again what it served, where another reporter took a socket away:
+    /// one frozen after it asked whether the sockets are its own acts on that
+    /// once thawed. No lock is held over both, as one frozen with it would
+    /// keep every later reporter out.
+    pub fn keep(&mut self) {
+        if self.listening.values().all(Listening::there) {
+            return;
+        }
+        let names: Vec<String> = self.listening.keys().cloned().collect();
+        self.serve(&names);
+    }
+
     /// Serves exactly `names`: new ones bound, gone ones removed. A name
     /// that is no socket's, or fails to bind, is said on stderr and skipped.
     pub fn serve(&mut self, names: &[String]) {
@@ -217,7 +236,7 @@ impl Served {
         for name in gone {
             if let Some(listening) = self.listening.remove(&name) {
                 listening.stop.store(true, Ordering::Release);
-                if listening.file.is_some() && file_at(&listening.path) == listening.file {
+                if listening.there() {
                     // Wakes its accept, which then sees the stop.
                     let _ = UnixStream::connect(&listening.path);
                     let _ = std::fs::remove_file(&listening.path);
@@ -225,7 +244,7 @@ impl Served {
             }
         }
         for name in names.iter().take(MAX_SOCKETS) {
-            if self.listening.contains_key(name) {
+            if self.listening.get(name).is_some_and(Listening::there) {
                 continue;
             }
             match self.bind(name) {
@@ -478,6 +497,24 @@ mod tests {
             thread::sleep(std::time::Duration::from_millis(10));
         }
         assert_eq!(*heard_old.lock().unwrap(), 0);
+        // The old one, thawed between its look at the claim and what it did
+        // on it: the socket is gone, or its own. It is served again.
+        std::fs::remove_file(&socket).unwrap();
+        new.keep();
+        UnixStream::connect(&socket).unwrap();
+        std::fs::remove_file(&socket).unwrap();
+        let theirs = UnixListener::bind(&socket).unwrap();
+        theirs.set_nonblocking(true).unwrap();
+        std::fs::write(root.join(CLAIM), format!("{} 1\n", later.pid)).unwrap();
+        new.keep();
+        UnixStream::connect(&socket).unwrap();
+        assert!(theirs.accept().is_err());
+        assert_eq!(Claimant::read(&root.join(CLAIM)), Some(later.clone()));
+        let served = file_at(&socket);
+        new.keep();
+        assert_eq!(file_at(&socket), served, "bound once");
+        old.keep();
+        assert_eq!(file_at(&socket), served);
         // One that ended claims nothing any more, whenever it started.
         let ended = Claimant {
             pid: later.pid,

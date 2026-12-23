@@ -247,6 +247,17 @@ impl Heard {
     }
 }
 
+/// The host's bytes, heard as they come: a long line takes a slow link a
+/// while. What a thawed process reads is the end, as a whole line's is below.
+struct Hearing<R>(R, Arc<Heard>);
+
+impl<R: std::io::Read> std::io::Read for Hearing<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.0.read(buffer)?;
+        Ok(if self.1.again() { 0 } else { read })
+    }
+}
+
 fn silence() -> Duration {
     vendetta_protocol::deadline("LINK_REPORTER_SILENCE", SILENCE)
 }
@@ -323,7 +334,7 @@ fn serve(
         streams: Mutex::default(),
         numbers: Channels::new(Side::Listener),
     });
-    let mut input = BufReader::new(input);
+    let mut input = BufReader::new(Hearing(input, heard.clone()));
     loop {
         // A line left on a link its host gave up, read once this process was
         // thawed, is as good as its end.
@@ -411,6 +422,9 @@ fn serve(
             Down::Pipe(pipe) => pipes.receive(pipe),
             Down::Other(ToSandbox::Serve { sockets }) => served.serve(&sockets),
             Down::Other(ToSandbox::Op { id, op }) => {
+                if matches!(op, Op::Ping) {
+                    served.keep();
+                }
                 let out = out.clone();
                 vendetta_instance::spawn(move || {
                     let up = match operate(op) {
@@ -443,7 +457,14 @@ fn forward(c: u32, stream: UnixStream, out: &Out, channels: &Open) {
     let mut reader = BufReader::new(stream);
     let error = loop {
         match read_line(&mut reader) {
-            Ok(Some(frame)) => send(out, &vendetta_link::frame_line(c, &frame)),
+            Ok(Some(frame)) => {
+                let line = vendetta_link::frame_line(c, &frame);
+                // Its newline fits too, or the host ends the link.
+                if line.len() >= vendetta_link::MAX_LINE {
+                    break Some("An answer longer than the link carries".into());
+                }
+                send(out, &line);
+            }
             Ok(None) => break None,
             Err(error) => break Some(format!("{error:#}")),
         }
