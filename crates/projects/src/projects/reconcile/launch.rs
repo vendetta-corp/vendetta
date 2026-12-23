@@ -20,6 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_agents::agents::bindings::{self, Declared};
+use vendetta_protocol::InputBlockReason;
 
 impl Reconciler {
     /// Starts one declared agent: fresh, or its conversation resumed.
@@ -656,7 +657,7 @@ pub(super) fn brief_note(sent: Result<Value>) -> Option<String> {
         Ok(sent) if sent["submitted"] == true || sent["prompt"].is_string() => None,
         Ok(sent) => Some(format!(
             "its brief was not taken: {}",
-            sent["reason"].as_str().unwrap_or("refused")
+            InputBlockReason::told(&sent).unwrap_or("refused")
         )),
         Err(error) => Some(format!("its brief may not have been sent: {error:#}")),
     }

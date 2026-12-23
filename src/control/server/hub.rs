@@ -593,20 +593,15 @@ pub(super) fn alert(
 }
 
 /// The conversation of the agent among the peer and its ancestors.
-pub(super) fn agent_key(control: &mut Control, peer: u32, params: Value) -> Result<Value> {
+pub(crate) fn agent_key(control: &mut Control, params: Value) -> Result<Value> {
     let _: vendetta_protocol::rpc::alerts::AgentKey = serde_json::from_value(params)?;
-    let listing = control.call("list_agents", json!({}))?;
-    let agents = listing["agents"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let conversation_key = crate::worker::alerts::caller(
-        peer,
-        &crate::control::methods::ancestors(peer),
-        agents,
-        vendetta_agents::agents::discovery::process_start,
-    )
-    .context("No agent runs this command; `vendetta agent key` works only inside an agent")?;
+    // A listing that fails is no sign that no agent calls.
+    control.call("list_agents", json!({}))?;
+    let conversation_key = control
+        .calling_agent()
+        .and_then(|agent| agent["conversation_key"].as_str().map(str::to_owned))
+        .filter(|key| !key.is_empty())
+        .context("No agent runs this command; `vendetta agent key` works only inside an agent")?;
     Ok(serde_json::to_value(
         vendetta_protocol::rpc::alerts::AgentKeyReply { conversation_key },
     )?)

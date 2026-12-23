@@ -198,6 +198,61 @@ def listed_binaries():
     print("PASS: install_binaries places a list in order, runs harness installs first, skips optional ones")
 
 
+def gone_binaries():
+    """An install removes what the list says is gone, and nothing else; no name ever installed is forgotten."""
+    with tempfile.TemporaryDirectory(prefix="vendetta-install-gone-") as temporary:
+        root = Path(temporary)
+        for name in ("vendetta", "vendetta-old", "vendetta-mine"):
+            (root / name).write_text("#!/bin/sh\n")
+        (root / "list").write_text("# gone vendetta-mine\nbin vendetta\ngone vendetta-old\ngone vendetta-older\n")
+        subprocess.run(["bash", "-c", 'source "$1"; remove_gone "$2" "$3"', "remove-gone",
+                        str(ROOT / "install.sh"), str(root / "list"), str(root)], check=True)
+        assert sorted(path.name for path in root.iterdir()) == ["list", "vendetta", "vendetta-mine"]
+    lines = [line.split() for line in (ROOT / "integrations/binaries.txt").read_text().splitlines()]
+    listed = {kind: {words[1] for words in lines if words[:1] == [kind]} for kind in ("bin", "gone")}
+    assert not listed["bin"] & listed["gone"], listed["bin"] & listed["gone"]
+    # A shallow checkout has less history to look through.
+    log = subprocess.run(["git", "log", "--format=", "-p", "--", "integrations/binaries.txt"],
+                         cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    ever = {line.split()[1] for line in log.splitlines() if line.startswith("-bin ")}
+    missing = ever - listed["bin"] - listed["gone"]
+    assert not missing, f"no longer installed, and not `gone` in integrations/binaries.txt: {sorted(missing)}"
+    print("PASS: an install removes the binaries it no longer has, and every such one is listed")
+
+
+def web_target():
+    """The wasm32 target is looked for in the compiler that builds, whichever rustup is around."""
+    with tempfile.TemporaryDirectory(prefix="vendetta-install-wasm-") as temporary:
+        root = Path(temporary).resolve()
+        toolchain = "disk/rustup/toolchains/stable"
+        for name in ("system", "linked", toolchain, "bin", "crates/kit", "web"):
+            (root / name).mkdir(parents=True)
+        # Its folder is on another disk, and one toolchain is only linked into it.
+        (root / ".rustup").symlink_to(root / "disk/rustup")
+        (root / "disk/rustup/toolchains/own").symlink_to(root / "linked")
+
+        def stand_in(name, body):
+            (root / "bin" / name).write_text(f"#!/bin/sh\n{body}\n")
+            (root / "bin" / name).chmod(0o755)
+
+        def missing(sysroot):
+            stand_in("rustc", f'[ "$1 $2" = "--print sysroot" ] && echo {root / sysroot}')
+            result = subprocess.run(["bash", "-c", 'source "$1"; web_missing "$2"', "web-missing",
+                                     str(ROOT / "install.sh"), str(root / "web")], capture_output=True, text=True,
+                                    check=True, env={"PATH": f"{root / 'bin'}:/usr/bin:/bin", "HOME": str(root)})
+            return [line for line in result.stdout.splitlines() if "wasm32" in line]
+
+        stand_in("rustup", "exit 1")
+        assert missing(toolchain) == ["the wasm32 target: rustup target add --toolchain stable wasm32-unknown-unknown"]
+        for name in ("system", "linked"):
+            lines = missing(name)
+            assert len(lines) == 1 and str(root / "bin/rustc") in lines[0] and "target add" not in lines[0], lines
+        for name in ("system", toolchain):
+            (root / name / "lib/rustlib/wasm32-unknown-unknown").mkdir(parents=True)
+            assert missing(name) == [], name
+    print("PASS: the web client's wasm32 target is the building compiler's")
+
+
 def release_folder():
     """install.sh installs from the folder cargo builds in, which CARGO_TARGET_DIR moves."""
     def release(**env):
@@ -296,6 +351,8 @@ if __name__ == "__main__":
     old_skills()
     purge()
     listed_binaries()
+    gone_binaries()
+    web_target()
     release_folder()
     listed_units()
     integration_commands(parser.parse_args().binary)

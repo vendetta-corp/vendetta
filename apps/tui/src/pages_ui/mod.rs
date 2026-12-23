@@ -46,7 +46,7 @@ pub(in crate::pages_ui) use actions::chat_agent;
 #[cfg(test)]
 pub(crate) use actions::menu_items;
 #[cfg(test)]
-pub(in crate::pages_ui) use secrets::HOLD;
+pub(in crate::pages_ui) use secrets::{HOLD, RETRY};
 pub(in crate::pages_ui) use secrets::{RESTORE, requests_nav};
 #[cfg(test)]
 pub(in crate::pages_ui) use worker::page_from;
@@ -94,6 +94,12 @@ struct Nav {
     status: Option<(String, Option<String>)>,
     home: bool,
     on: Value,
+}
+
+impl Nav {
+    fn opens_home(&self) -> bool {
+        self.home && self.on["page"].is_string()
+    }
 }
 
 /// A `nav` entry's `status`: its text, at most 12 characters, and its tone.
@@ -231,6 +237,15 @@ enum Answers {
     Elsewhere,
 }
 
+/// How an answer sent from a card went.
+struct Answered {
+    key: String,
+    conversation: String,
+    result: Result<String, String>,
+    /// What its card takes next while the agent waits on another approval.
+    next: Option<Answers>,
+}
+
 impl Answers {
     fn labels(&self) -> Vec<String> {
         match self {
@@ -353,12 +368,20 @@ pub(crate) struct Screen {
     shown: Option<Shown>,
     view: Option<View>,
     gone: bool,
+    /// The page shown stands in for a home page no plugin offers yet, and
+    /// nothing was pressed on it since: the home page opens once it comes.
+    stands_in: bool,
     colors: HashMap<(String, Option<String>), u8>,
     teams: team::Roster,
     /// The focused card's answers, read from its agent, by its node.
     answers: Option<(String, Result<Answers, String>)>,
+    /// Its agent's state and when it last changed, as they were read; none
+    /// where what was read was not taken.
+    read_as: Option<(Value, Value)>,
+    /// When its request last couldn't be read again.
+    read_failed: Option<Instant>,
     reading: Option<(String, mpsc::Receiver<Result<Answers, String>>)>,
-    answering: Option<mpsc::Receiver<(String, Result<String, String>)>>,
+    answering: Option<mpsc::Receiver<Answered>>,
     allowing: Option<Allowing>,
     answered: HashMap<String, Instant>,
     /// The plugin calls waiting: whose, the switch they flip, and their
@@ -473,9 +496,12 @@ impl Screen {
             shown: None,
             view: None,
             gone: false,
+            stands_in: false,
             colors: HashMap::new(),
             teams: team::Roster::default(),
             answers: None,
+            read_as: None,
+            read_failed: None,
             reading: None,
             answering: None,
             allowing: None,
@@ -530,7 +556,8 @@ impl Screen {
                 self.contributions = list(&listed["contributions"]).to_vec();
                 self.renav();
                 self.chat_items = chat_items(&listed);
-                if self.shown.is_none() || self.gone {
+                let came = self.stands_in && self.navs.iter().any(Nav::opens_home);
+                if self.shown.is_none() || self.gone || came {
                     self.open_home();
                 }
             }
@@ -649,8 +676,9 @@ impl Screen {
         if let Some((key, receiver)) = &self.reading
             && let Ok(answers) = receiver.try_recv()
         {
-            self.answers = Some((key.clone(), answers));
+            let key = key.clone();
             self.reading = None;
+            self.take_answers(key, answers);
         }
         if let Some(Ok((request, result))) = self.deciding.as_ref().map(mpsc::Receiver::try_recv) {
             self.deciding = None;
@@ -663,15 +691,24 @@ impl Screen {
             }
             self.ask_again();
         }
-        if let Some(Ok((key, result))) = self.answering.as_ref().map(mpsc::Receiver::try_recv) {
+        if let Some(Ok(answered)) = self.answering.as_ref().map(mpsc::Receiver::try_recv) {
             self.answering = None;
-            match result {
-                Ok(notice) => {
-                    self.answered.insert(key, Instant::now());
-                    self.answers = None;
-                    self.status = Some((notice, false));
+            let failed = answered.result.is_err();
+            self.status = Some(match answered.result {
+                Ok(notice) => (notice, false),
+                Err(error) => (error, true),
+            });
+            match answered.next {
+                // Its card takes the next at once, and no key until it can be read.
+                Some(next) => {
+                    self.hold(answered.conversation);
+                    self.answers = Some((answered.key, Ok(next)));
                 }
-                Err(error) => self.status = Some((error, true)),
+                None if failed => {}
+                None => {
+                    self.answered.insert(answered.key, Instant::now());
+                    self.answers = None;
+                }
             }
         }
         if let Some(forward) = &mut self.forward {
@@ -743,9 +780,47 @@ impl Screen {
                 return Some(self.follow(&plugin, on, "", None));
             }
         }
-        // Reads the focused card's answers once.
         self.read_answers();
         None
+    }
+
+    /// Takes what the focused card's agent was read to wait for. Where that is another request
+    /// than the card showed, no key answers it until it can be read.
+    fn take_answers(&mut self, key: String, answers: Result<Answers, String>) {
+        // One being read in full, or answered, stays what it is, and so does one that couldn't be
+        // read again: an answer to what closed meanwhile is refused. Each is read once more, then
+        // or in a while, and so is a first read that failed.
+        let shown = self.answers.as_ref().filter(|(at, _)| *at == key);
+        let busy = shown.is_some() && (self.allowing.is_some() || self.answering.is_some());
+        let good = shown.is_some_and(|(_, was)| was.is_ok());
+        let failed = answers.is_err();
+        if failed || busy {
+            self.read_as = None;
+            self.read_failed = failed.then(Instant::now);
+        }
+        if busy || (failed && good) {
+            return;
+        }
+        let id = |answers: &Result<Answers, String>| match answers {
+            Ok(Answers::Approval(request)) => Some(request.id.clone()),
+            Ok(Answers::Question { question, .. }) => Some(question.clone()),
+            _ => None,
+        };
+        let another = shown.is_some_and(|(_, was)| id(was) != id(&answers));
+        if another
+            && let Some(agent) = self.chosen()
+            && agent.key == key
+        {
+            self.hold(agent.conversation_key);
+        }
+        self.answers = Some((key, answers));
+    }
+
+    /// The conversation's card changed now: it takes no key for a moment.
+    fn hold(&mut self, conversation: String) {
+        let asks = self.changed.remove(&conversation);
+        let asks = asks.and_then(|(request, _)| request);
+        self.changed.insert(conversation, (asks, Instant::now()));
     }
 
     /// The home page: the first `nav` entry a plugin made home, else the
@@ -755,7 +830,7 @@ impl Screen {
         let home = self
             .navs
             .iter()
-            .find(|nav| nav.home && nav.on["page"].is_string())
+            .find(|nav| nav.opens_home())
             .or_else(|| {
                 self.navs
                     .iter()
@@ -763,7 +838,10 @@ impl Screen {
             })
             .cloned();
         match home {
-            Some(nav) => self.show(&nav.plugin, text(&nav.on["page"])),
+            Some(nav) => {
+                self.show(&nav.plugin, text(&nav.on["page"]));
+                self.stands_in = !nav.opens_home();
+            }
             None => {
                 self.shown = None;
                 self.view = None;
@@ -774,6 +852,7 @@ impl Screen {
     }
 
     fn show(&mut self, plugin: &str, page: &str) {
+        self.stands_in = false;
         let shown = Shown {
             plugin: plugin.to_owned(),
             page: page.to_owned(),
@@ -883,7 +962,7 @@ impl Screen {
             _ => None,
         };
         let request = match answers {
-            Some(Answers::Approval(request)) => request.line.as_deref(),
+            Some(Answers::Approval(request)) => Some(&**request),
             _ => None,
         };
         Look {

@@ -9,6 +9,14 @@ const RUNNING_RETRIES: u32 = 5;
 const RUNNING_RETRY_DELAY: Duration = Duration::from_millis(200);
 
 impl Router {
+    /// Asks which worker this endpoint is in its fleet now; a status not read
+    /// keeps the one known.
+    pub(crate) fn learn_fleet(&mut self) {
+        if let Ok(status) = self.call("coordinator_status", json!({})) {
+            self.fleet_id = status["worker_id"].as_str().map(str::to_owned);
+        }
+    }
+
     pub(crate) fn discover(&mut self) -> Result<Vec<Agent>> {
         // Persisted older topics may not have project metadata. Resolve the
         // unique configured master from current discovery, never its topic name.
@@ -39,8 +47,8 @@ impl Router {
             .topics
             .iter()
             .any(|topic| wrapped(&topic.conversation_key));
-        if fleet && let Ok(status) = self.call("coordinator_status", json!({})) {
-            self.fleet_id = status["worker_id"].as_str().map(str::to_owned);
+        if fleet {
+            self.learn_fleet();
         }
         let values = result["agents"]
             .as_array()
@@ -326,6 +334,19 @@ impl Router {
         self.live_text.remove(&agent.conversation_key);
     }
 
+    /// Binds the topic to `agent`, which runs its conversation now. A racing
+    /// discovery must not checkpoint new input against the dead process and
+    /// later retire it as though that input had exited.
+    pub(super) fn follow(&mut self, index: usize, agent: &Agent) -> Result<()> {
+        if self.state.topics[index].process_key == agent.process_key {
+            return Ok(());
+        }
+        self.bind_process(index, agent);
+        self.state.topics[index].closed = false;
+        self.state.topics[index].closing = false;
+        self.save()
+    }
+
     /// Whether history lists the conversation as running.
     fn history_running(&mut self, key: &str) -> Result<bool> {
         let history = self.call("list_history", json!({"conversation_key": key}))?;
@@ -409,14 +430,7 @@ impl Router {
                 self.state.topics[index].pending.is_none(),
                 "An earlier operation is unresolved"
             );
-            if self.state.topics[index].process_key != agent.process_key {
-                // A racing discovery must not checkpoint new input against the
-                // dead process and later retire it as though that input had exited.
-                self.bind_process(index, &agent);
-                self.state.topics[index].closed = false;
-                self.state.topics[index].closing = false;
-                self.save()?;
-            }
+            self.follow(index, &agent)?;
             return Ok(agent);
         }
         ensure!(

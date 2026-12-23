@@ -1625,7 +1625,7 @@ test("omp approvals: the owner answers the root's one open dialog from the apps"
   try {
     // Allowed from the apps: omp's dialog closes as approved once.
     const first = ask("c1", "rm -rf build\nls", "outside the workspace");
-    const open = (await f.request({ op: "inspect" })).approval!;
+    const open = (await f.request({ op: "inspect" })).approvals![0]!;
     const wrapped = (ctx.ui as { approve: Function }).approve;
     expect(open).toMatchObject({ tool: "bash", input: { command: "rm -rf build" },
       full: { command: "rm -rf build\nls" }, whole: true, reason: "outside the workspace" });
@@ -1640,7 +1640,7 @@ test("omp approvals: the owner answers the root's one open dialog from the apps"
 
     // Denied from the apps.
     const second = ask("c2", "git push --force");
-    const denied = (await f.request({ op: "inspect" })).approval!;
+    const denied = (await f.request({ op: "inspect" })).approvals![0]!;
     expect(denied.id).not.toBe(open.id);
     expect((await f.request({ op: "approve", approval_id: denied.id, allow: false })).ok).toBe(true);
     expect(await second).toBe("deny");
@@ -1648,11 +1648,11 @@ test("omp approvals: the owner answers the root's one open dialog from the apps"
 
     // Answered in the terminal: the apps' approval goes with it.
     const third = ask("c3", "make deploy");
-    expect((await f.request({ op: "inspect" })).approval).toBeTruthy();
+    expect((await f.request({ op: "inspect" })).approvals).toHaveLength(1);
     dialog.open.at(-1)!.answer("session");
     expect(await third).toBe("session");
     await resolved("c3");
-    expect((await f.request({ op: "inspect" })).approval).toBeUndefined();
+    expect((await f.request({ op: "inspect" })).approvals).toBeUndefined();
 
     // Two open at once, or a prompt another session raised: the terminal's alone.
     await f.emit("tool_call", { type: "tool_call", toolCallId: "c4", toolName: "bash", input: { command: "one" } });
@@ -1660,13 +1660,13 @@ test("omp approvals: the owner answers the root's one open dialog from the apps"
     await f.emit("tool_approval_requested", { toolCallId: "c4", toolName: "bash" });
     await f.emit("tool_approval_requested", { toolCallId: "c5", toolName: "bash" });
     const both = dialog.ui.approve({ full: "Allow tool: bash\none", compact: "" });
-    expect((await f.request({ op: "inspect" })).approval).toBeUndefined();
+    expect((await f.request({ op: "inspect" })).approvals).toBeUndefined();
     dialog.open.at(-1)!.answer("deny");
     expect(await both).toBe("deny");
     await resolved("c4"); await resolved("c5");
     await f.emit("tool_approval_requested", { toolCallId: "c6", toolName: "bash" });
     const other = (ctx.ui as typeof dialog.ui).approve({ full: "Allow tool: write\n/tmp/x", compact: "" });
-    expect((await f.request({ op: "inspect" })).approval).toBeUndefined();
+    expect((await f.request({ op: "inspect" })).approvals).toBeUndefined();
     dialog.open.at(-1)!.answer("once");
     expect(await other).toBe("once");
     await resolved("c6");
@@ -1674,7 +1674,7 @@ test("omp approvals: the owner answers the root's one open dialog from the apps"
     await f.emit("tool_call", { type: "tool_call", toolCallId: "c7", toolName: "computer", input: { action: "click" } });
     await f.emit("tool_approval_requested", { toolCallId: "c7", toolName: "computer" });
     const warned = (ctx.ui as typeof dialog.ui).approve({ full: "Allow tool: computer\nProvider safety checks:\nmalicious", compact: "" });
-    expect((await f.request({ op: "inspect" })).approval).toMatchObject({ full: { action: "click" }, whole: false });
+    expect((await f.request({ op: "inspect" })).approvals![0]).toMatchObject({ full: { action: "click" }, whole: false });
     dialog.open.at(-1)!.answer("deny");
     expect(await warned).toBe("deny");
     await resolved("c7");

@@ -487,6 +487,7 @@ impl Model {
                 self.wanted = None;
             }
         }
+        self.ask_newest();
         self.keep_resume(false);
         changed
     }
@@ -710,15 +711,21 @@ impl Model {
             }
             // A read: no commands, no toast; the next open asks again.
             (Pending::Commands(_), Err(_)) => {}
-            (Pending::Delete(topic), Ok(_)) => {
-                self.toast = Some(("Deleted".into(), false));
+            (Pending::Delete(topic), Ok(value)) => {
+                // Why what it was doing goes on without it.
+                self.toast = Some(match value["continues"].as_str() {
+                    Some(why) => (format!("Deleted. {why}"), true),
+                    None => ("Deleted".into(), false),
+                });
                 if self.open.as_deref() == Some(topic) {
                     self.open = None;
                 }
                 changed.list = true;
             }
             (Pending::Stop(_) | Pending::ForceStop(_), Ok(value)) => {
-                if value["stopping"] == true {
+                if let Some(why) = value["continues"].as_str() {
+                    self.toast = Some((why.to_owned(), true));
+                } else if value["stopping"] == true {
                     self.toast = Some(("Stopping".into(), false));
                 }
             }
@@ -1018,6 +1025,11 @@ impl Model {
                 {
                     subject.detail = "dismissed".into();
                 }
+                if action == "restart"
+                    && let Some(why) = value["continues"].as_str()
+                {
+                    subject.detail = why.to_owned();
+                }
                 (Outcome::Done, "")
             }
             Err((message, _))
@@ -1193,6 +1205,7 @@ impl Model {
         self.ask_commands(topic);
         // Who shares it may have changed since: asked again once named.
         self.people.remove(topic);
+        self.ask_newest();
     }
 
     /// Drops in-memory fetched tool details for `topic` and collapses its
@@ -1377,6 +1390,16 @@ impl Model {
         let request = self.next_id("older");
         self.outbox.push(json!({"type": "older", "request": request, "topic": topic, "before": before, "limit": 50}));
         true
+    }
+
+    /// The open chat holds none of its messages and Vendetta has them: asked
+    /// for at once, not first when the owner scrolls.
+    fn ask_newest(&mut self) {
+        if let Some(topic) = self.open.clone()
+            && self.chat.list(&topic).is_empty()
+        {
+            self.load_older(&topic);
+        }
     }
 
     /// Retry on a chat whose history read failed: the server reads it again,

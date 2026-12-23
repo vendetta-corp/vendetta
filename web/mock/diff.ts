@@ -1228,7 +1228,7 @@ function turnPage(c: Change): J {
 }
 
 /** A page of the plugin by id: `changes`, `agent-TOPIC`, `team-TOPIC`, `change-ID[-rN]`, `commits-ID[-rN]`, `commit-ID-SHA12`, `work-ID`; nothing for any other. */
-export function diffPage(page: string): { title: string; root: string; nodes: Record<string, J> } | undefined {
+export function diffPage(page: string): J | undefined {
   if (page === "changes") return listPage();
   const agent = /^agent-(.+)$/.exec(page);
   if (agent) return agentPage(agent[1]);

@@ -250,19 +250,8 @@ pub fn run(
             app.worker_outdated = bg
                 .worker_outdated
                 .load(std::sync::atomic::Ordering::Relaxed);
-            if !matches!(
-                app.mode,
-                Mode::Jump { .. }
-                    | Mode::Kill { .. }
-                    | Mode::Stop(_)
-                    | Mode::Restart { .. }
-                    | Mode::Rename(_)
-                    | Mode::Name { .. }
-                    | Mode::Absorb { .. }
-                    | Mode::Release(_)
-                    | Mode::DeleteElsewhere(_)
-                    | Mode::ProjectFile(_)
-            ) {
+            app.settle_rows();
+            if !app.rows_held() {
                 while let Ok(schedules) = bg.schedules.try_recv() {
                     match schedules {
                         Ok((observed_at, snapshot)) => {

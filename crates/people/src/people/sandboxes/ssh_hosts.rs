@@ -19,12 +19,13 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+use vendetta_protocol_rt::child::LastingChild;
 
 /// How long moving a bundle may take.
 const BUNDLE_TIME: Duration = Duration::from_secs(600);
 
-/// Runs `command` with these ends, killing its process group past
-/// `deadline`; an error carries the last line it said.
+/// Runs `command` with these ends, ending it with all it started
+/// past `deadline`; an error carries the last line it said.
 pub(super) fn run(
     mut command: Command,
     stdin: Stdio,
@@ -32,32 +33,21 @@ pub(super) fn run(
     deadline: Duration,
     what: &str,
 ) -> Result<()> {
-    let mut child = command
+    command
         .stdin(stdin)
         .stdout(stdout)
         .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .with_context(|| format!("{what}: starting"))?;
-    let group = child.id() as libc::pid_t;
+        .process_group(0);
+    let mut child =
+        LastingChild::spawn(&mut command).with_context(|| format!("{what}: starting"))?;
     let mut stderr = child.stderr.take().context("No stderr")?;
     let said = vendetta_instance::spawn(move || {
         let mut text = Vec::new();
         let _ = (&mut stderr).take(64 << 10).read_to_end(&mut text);
         String::from_utf8_lossy(&text).into_owned()
     });
-    let end = Instant::now() + deadline;
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if Instant::now() > end {
-            // SAFETY: kill reads no memory; the group is the child's own.
-            unsafe { libc::kill(-group, libc::SIGKILL) };
-            let _ = child.wait();
-            bail!("{what} timed out");
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    let Some(status) = child.wait_until(Instant::now() + deadline)? else {
+        bail!("{what} timed out");
     };
     let said = said.join().unwrap_or_default();
     ensure!(

@@ -217,7 +217,7 @@ pub(super) fn assign_team(
                 let warning = value
                     .notice_error
                     .filter(|_| !value.notified)
-                    .map(|reason| format!("It was not told: {reason}."));
+                    .map(|reason| format!("It was not told: {}.", reason.trim_end_matches('.')));
                 (notice, warning)
             })
             .map_err(|error| {
@@ -254,7 +254,7 @@ pub(super) fn mark_agents(
 }
 
 /// Another worker's agents deleted there (`delete_agent`), one call each;
-/// the first refusal ends it and says why.
+/// the first refusal ends it and says why, with those deleted before it.
 pub(super) fn delete_elsewhere(
     socket: &std::path::Path,
     agents: Vec<TeamAgent>,
@@ -263,19 +263,30 @@ pub(super) fn delete_elsewhere(
     crate::background(move || {
         let server = crate::server::shared(&socket).map_err(|error| format!("{error:#}"))?;
         let mut continues = String::new();
+        let mut deleted: Vec<&str> = Vec::new();
+        let before = |deleted: &[&str], continues: &str| match deleted {
+            [] => String::new(),
+            _ => format!(" Already deleted: {}.{continues}", deleted.join(", ")),
+        };
         for agent in &agents {
             let reply = server
                 .call("delete_agent", serde_json::json!({"agent": agent.key}))
                 .map_err(|error| {
                     format!(
-                        "Deleting {} failed: {error:#}. Check the tree before trying again.",
-                        agent.name
+                        "Deleting {} failed: {error:#}. Check the tree before trying again.{}",
+                        agent.name,
+                        before(&deleted, &continues)
                     )
                 })?;
             if reply["deleted"] != true {
                 let reason = reply["reason"].as_str().unwrap_or("it was refused");
-                return Err(format!("{} was not deleted: {reason}.", agent.name));
+                return Err(format!(
+                    "{} was not deleted: {reason}.{}",
+                    agent.name,
+                    before(&deleted, &continues)
+                ));
             }
+            deleted.push(&agent.name);
             if let Some(why) = reply["continues"].as_str() {
                 continues.push_str(&format!(" {}: {why}", agent.name));
             }
@@ -322,7 +333,9 @@ pub(super) fn release_team(
                 let warning = value
                     .notice_error
                     .filter(|_| !value.notified)
-                    .map(|reason| format!("A manager was not told: {reason}."));
+                    .map(|reason| {
+                        format!("A manager was not told: {}.", reason.trim_end_matches('.'))
+                    });
                 (notice, warning)
             })
             .map_err(|error| {

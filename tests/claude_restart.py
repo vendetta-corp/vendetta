@@ -9,7 +9,7 @@ session renewing it does), the worker restarts the agent once, in the same conve
 sends the prompt that failed again, exactly once, with a note in its chat. Refused again soon
 after, it is only noted. The owner's restart is refused mid-turn; forced, a prompt the Mod
 held is withdrawn and sent again once the new run takes input, exactly once. The CLI
-restarts an idle one.
+restarts an idle one. Where the configured program is not there, the agent is left running.
 
 Uses an owned tmux server and worker, an isolated CLAUDE_CONFIG_DIR with the Mod installed,
 and an owned state folder; never the owner's login.
@@ -248,6 +248,20 @@ def main():
         wait(lambda: idle(other_than=after['pid']), lambda: f'Not back after the CLI restart: {claude()}',
              timeout=90)
         print('PASS vendetta agent restart restarts an idle agent')
+
+        # A program that does not start here stops nothing.
+        agent = idle(other_than=after['pid'])
+        # The owned worker runs its own copy of the config.
+        served = Path(tmux_control.TMUX_TERMINALS[tmux_control.state_of(env)][1]) / 'worker.toml'
+        text = served.read_text()
+        assert '[harnesses.claude]' not in text, text
+        served.write_text(f'{text}\n[harnesses.claude]\ncommand = ["owned-missing-claude"]\n')
+        call('config_reload', {})
+        refused = call('restart_agent', {'id': agent['id']})
+        assert refused['restarted'] is False and refused['reason'].startswith('unsupported:') \
+            and 'owned-missing-claude' in refused['reason'], refused
+        assert claude()['pid'] == agent['pid'], claude()
+        print('PASS a restart onto a program that is not there leaves the agent running')
     except AssertionError:
         # The owned worker's log says why, before its folder goes.
         for _, directory, *_ in tmux_control.TMUX_TERMINALS.values():

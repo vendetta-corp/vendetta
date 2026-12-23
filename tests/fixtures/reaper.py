@@ -8,6 +8,9 @@ exception, Ctrl-C, or SIGKILL, the pipe closes, and the reaper stops every proce
 carries the token. A process started with a scrubbed environment carries no token, so the
 test still stops what it started in `finally`; the reaper is for what that misses.
 
+`at_end(COMMAND)` has a second such process run COMMAND once the test is gone, for what outlives
+its processes: containers, their volumes and network (tests/fixtures/cluster.py).
+
 `kill_marked(name, token)` stops every process whose environment has `name=token`; the test
 runner marks each check with `VENDETTA_TEST_RUN`, which tests leave alone, and stops what
 remains when it ends.
@@ -55,17 +58,32 @@ def start():
     if _pipe is not None:
         return
     token = uuid.uuid4().hex
+    _pipe = _watch('reap', OWNER, token)
+    os.environ[OWNER] = token
+
+
+def _watch(*words):
+    """Starts a detached `reaper.py WORDS` that acts once the pipe whose write end this returns
+    closes: once this process and its forks are gone."""
     read, write = os.pipe()
-    env = {key: value for key, value in os.environ.items() if key not in (OWNER, RUN)}
-    subprocess.Popen([sys.executable, '-I', __file__, 'reap', OWNER, token], pass_fds=(read,),
-                     env={**env, 'VENDETTA_REAPER_FD': str(read)}, start_new_session=True,
+    subprocess.Popen([sys.executable, '-I', __file__, *words], pass_fds=(read,),
+                     env={**unmarked(), 'VENDETTA_REAPER_FD': str(read)}, start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      close_fds=True).wait()
     os.close(read)
     # Not inherited across exec, so only this process and its forks hold the pipe open.
     os.set_inheritable(write, False)
-    _pipe = write
-    os.environ[OWNER] = token
+    return write
+
+
+def unmarked():
+    """The environment without the marks a test's processes are stopped by."""
+    return {key: value for key, value in os.environ.items() if key not in (OWNER, RUN)}
+
+
+def at_end(command):
+    """Runs `command` once this process and its forks are gone, however they end."""
+    _watch('then', *command)
 
 
 def _marked(name, token):
@@ -248,25 +266,29 @@ def sweep(verbose=False):
     return [(pid, socket) for pid, socket, _ in found]
 
 
-def _reap(name, token):
-    read = int(os.environ['VENDETTA_REAPER_FD'])
+def _until_gone():
+    """Returns once every holder of the pipe's other end is gone."""
+    read = int(os.environ.pop('VENDETTA_REAPER_FD'))
     while True:
         try:
             if not os.read(read, 1):
                 break
         except InterruptedError:
             continue
-    kill_marked(name, token)
 
 
 if __name__ == '__main__':
-    if sys.argv[1:2] == ['reap']:
+    if sys.argv[1:2] in (['reap'], ['then']):
         # Detached, so the test has no child of its own to account for.
         if os.fork():
             os._exit(0)
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
-        _reap(*sys.argv[2:4])
+        _until_gone()
+        if sys.argv[1] == 'reap':
+            kill_marked(*sys.argv[2:4])
+        else:
+            os.execvp(sys.argv[2], sys.argv[2:])
     elif sys.argv[1:] == ['sweep']:
         if not sweep(verbose=True):
             print('no orphaned fixture tmux servers or SSH masters')

@@ -219,6 +219,7 @@ final class AppModel {
         }
     }
 
+    /// The first full state has arrived from Vendetta, now or on an earlier launch.
     var synced = false
     /// Each chat's part of the state, by chat key.
     @ObservationIgnored var feeds: [String: ChatFeed] = [:]
@@ -687,8 +688,12 @@ final class AppModel {
         let id = UUID()
         var text: String
         var isError = false
-        /// It worked, with something the owner should know; shown longer.
+        /// It worked, with something the owner should know.
         var isWarning = false
+        /// It says more than how it went, as an error that also says whose work goes on.
+        var stays = false
+        /// Seconds it shows: a warning, or one with a reason to read, longer.
+        var shownFor: Double { isWarning || stays ? 6 : 2.6 }
     }
 
     init(

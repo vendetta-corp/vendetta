@@ -400,7 +400,8 @@ fn the_masters_command_is_the_owners_or_comes_from_a_harness_that_runs_the_maste
     assert!(error.contains("runs no Master"), "{error}");
 }
 
-/// A harness plugin that answers `master_command` with what it is given.
+/// A harness plugin that answers `master_command` with what it is given,
+/// then the request's arguments.
 struct Answers(vendetta_harness::wire::MasterCommand);
 
 impl vendetta_harness::Harness for Answers {
@@ -409,9 +410,11 @@ impl vendetta_harness::Harness for Answers {
     }
     fn master_command(
         &self,
-        _request: &vendetta_harness::wire::MasterRequest,
+        request: &vendetta_harness::wire::MasterRequest,
     ) -> anyhow::Result<vendetta_harness::wire::MasterCommand> {
-        Ok(self.0.clone())
+        let mut answer = self.0.clone();
+        answer.argv.extend(request.arguments.iter().cloned());
+        Ok(answer)
     }
 }
 
@@ -420,12 +423,16 @@ fn a_harness_answering_a_command_no_host_can_launch_is_refused() {
     crate::agents::above::stand_in();
     let dir = std::env::temp_dir();
     let settings = start(Vec::new());
+    let policy = crate::agents::harnesses::LaunchPolicy {
+        arguments: Vec::new(),
+        environment: Vec::new(),
+    };
     let answer = |argv: &[&str], env: &[&str]| {
         let harness = Answers(vendetta_harness::wire::MasterCommand {
             argv: argv.iter().map(|part| (*part).to_owned()).collect(),
             env: env.iter().map(|part| (*part).to_owned()).collect(),
         });
-        super::from(&settings, &dir, None, Some(("answers", &harness)))
+        super::from(&settings, &dir, None, Some(("answers", &harness, &policy)))
     };
     assert_eq!(
         answer(&["/state/launchers/m", "--x"], &["A=1"]).unwrap()[1..],
@@ -450,6 +457,39 @@ fn a_harness_answering_a_command_no_host_can_launch_is_refused() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn the_master_takes_its_harness_arguments_and_environment() {
+    crate::agents::above::stand_in();
+    let harness = Answers(vendetta_harness::wire::MasterCommand {
+        argv: vec!["/state/launchers/m".into()],
+        env: vec!["A=1".into()],
+    });
+    let policy = crate::agents::harnesses::LaunchPolicy {
+        arguments: vec!["--skip".into(), "--model=opus".into()],
+        environment: vec!["KEY=value".into(), "VENDETTA_MASTER_CWD=/else".into()],
+    };
+    let mut settings = start(Vec::new());
+    settings.arguments = vec!["--model=sonnet".into()];
+    let dir = std::env::temp_dir();
+    let command = super::from(&settings, &dir, None, Some(("answers", &harness, &policy))).unwrap();
+    // Its own come last: `env` and the harness take the last of two.
+    assert_eq!(
+        command,
+        [
+            "KEY=value",
+            "VENDETTA_MASTER_CWD=/else",
+            &format!("VENDETTA_MASTER_CWD={}", dir.display()),
+            "VENDETTA_LOGINS=",
+            "VENDETTA_LOGIN=",
+            "A=1",
+            "/state/launchers/m",
+            "--skip",
+            "--model=opus",
+            "--model=sonnet",
+        ]
+    );
 }
 
 #[test]

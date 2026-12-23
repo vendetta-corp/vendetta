@@ -51,14 +51,14 @@ fn launched(
 ) -> anyhow::Result<Launched> {
     let warning = (value["briefed"] == false)
         .then(|| {
-            let reason = value["brief_error"].as_str().unwrap_or("no reason given");
+            let reason = value["brief_error"].as_str().unwrap_or("no reason given").trim_end_matches('.');
             format!(
                 "The manager started, but it did not take its brief: {reason}. Tell it what to do from its terminal or chat; nothing was retried."
             )
         })
         .or_else(|| {
             (value["prompted"] == false).then(|| {
-                let reason = value["prompt_error"].as_str().unwrap_or("no reason given");
+                let reason = value["prompt_error"].as_str().unwrap_or("no reason given").trim_end_matches('.');
                 format!(
                     "The agent started, but your first message was not sent: {reason}. Send it from its terminal or chat; nothing was retried."
                 )

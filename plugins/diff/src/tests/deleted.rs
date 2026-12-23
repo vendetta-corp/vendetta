@@ -282,7 +282,7 @@ fn a_verdict_of_a_live_chat_says_nothing_of_a_deleted_one() {
 
 #[test]
 fn a_repo_that_does_not_answer_closes_nothing_and_says_so_in_time() {
-    use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+    use std::os::unix::ffi::OsStrExt;
     let temp = tempfile::tempdir().unwrap();
     let repo = repo(temp.path(), &["gone"]);
     let mut rig = rig(temp);
@@ -294,17 +294,49 @@ fn a_repo_that_does_not_answer_closes_nothing_and_says_so_in_time() {
     let path = std::ffi::CString::new(packed.as_os_str().as_bytes()).unwrap();
     // SAFETY: a live NUL-terminated path, which mkfifo does not keep.
     assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
-    rig.plugin.look = Duration::from_millis(300);
-    let started = Instant::now();
-    let refused = rig.tap(0, true);
-    let took = started.elapsed();
-    // Lets the git left waiting on it end.
-    let mut writer = std::fs::OpenOptions::new();
-    let _ = writer
-        .write(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(&packed);
+    // What reads the repo for the fetch, found by the path it was given.
+    let reads = format!("upload-pack {}", repo.join(".git").display());
+    let running = || {
+        let mut ps = std::process::Command::new("ps");
+        let listed = ps.args(["-axww", "-o", "args="]).output().unwrap();
+        String::from_utf8_lossy(&listed.stdout).contains(&reads)
+    };
+    // On a busy computer a look may end before that starts: then it gets longer.
+    let mut look = Duration::from_millis(300);
+    let (refused, took) = loop {
+        rig.plugin.look = look;
+        let ended = std::sync::atomic::AtomicBool::new(false);
+        let (read, refused, took) = std::thread::scope(|scope| {
+            let seen = scope.spawn(|| {
+                let mut seen = false;
+                while !seen && !ended.load(std::sync::atomic::Ordering::Acquire) {
+                    seen = running();
+                }
+                seen
+            });
+            let started = Instant::now();
+            let refused = rig.tap(0, true);
+            let took = started.elapsed();
+            ended.store(true, std::sync::atomic::Ordering::Release);
+            (seen.join().unwrap(), refused, took)
+        });
+        if read {
+            break (refused, took);
+        }
+        look *= 2;
+        assert!(look < crate::git::LIMIT / 4, "nothing ever read the repo");
+    };
+    let asked = Instant::now();
+    let mut left = running();
+    while left && asked.elapsed() < Duration::from_secs(5) {
+        left = running();
+    }
+    // One left there finds the pipe open, then gone, and ends: no failure leaves it.
+    let mut both = std::fs::OpenOptions::new();
+    let opened = both.read(true).write(true).open(&packed).unwrap();
     std::fs::remove_file(&packed).unwrap();
+    drop(opened);
+    assert!(!left, "the git that read the repo outlived its fetch");
     let error = refused["error"].as_str().unwrap_or_default();
     assert!(error.contains("nothing was closed"), "{refused}");
     assert!(took < crate::git::LIMIT / 2, "{took:?}");

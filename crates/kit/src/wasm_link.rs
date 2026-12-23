@@ -128,13 +128,16 @@ pub fn launch_deletion_words(titles: &str) -> String {
     serde_json::to_string(&launch::deletion_words(&titles)).unwrap_or_default()
 }
 
+/// The toast once deletions are done, as JSON `{text, tone, stays}`; `deleted` is a
+/// JSON list of `{title, continues?}`.
 #[wasm_bindgen(js_name = launchDeletionOutcome)]
 pub fn launch_deletion_outcome(deleted: &str, total: u32, error: Option<String>) -> String {
-    let deleted: Vec<String> = serde_json::from_str(deleted).unwrap_or_default();
-    launch::deletion_outcome(&deleted, total, error.as_deref())
+    let deleted: Vec<launch::DeletedChat> = serde_json::from_str(deleted).unwrap_or_default();
+    serde_json::to_string(&launch::deletion_outcome(&deleted, total, error.as_deref()))
+        .unwrap_or_default()
 }
 
-/// The toast after an `agents` action, as JSON `{text, tone}`; `subject` is JSON.
+/// The toast after an `agents` action, as JSON `{text, tone, stays}`; `subject` is JSON.
 #[wasm_bindgen(js_name = agentActionToast)]
 pub fn agent_action_toast(
     action: &str,

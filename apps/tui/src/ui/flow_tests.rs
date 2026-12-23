@@ -225,6 +225,136 @@ fn x_on_an_exited_conversation_confirms_then_deletes_only_it_and_esc_sends_nothi
     assert!(app.history.iter().all(|entry| !entry.exited));
 }
 
+/// Three exited conversations in the history, which the worker resumes and
+/// deletes, and their sessions as the list shows them.
+fn exited_three(flow: &Flow) -> (App, Vec<vendetta_protocol::history::Entry>) {
+    let mut app = history_app();
+    let mut entries = Vec::new();
+    for (pid, session) in [(4241, "first"), (4242, "second"), (4243, "third")] {
+        let mut entry = archived(&app.panes[1]);
+        entry.session_id = session.into();
+        entry.detail = session.into();
+        entry.pid = pid;
+        entries.push(entry);
+    }
+    app.update_history(entries.clone());
+    flow.list_history(&entries);
+    flow.worker.reply(
+        "resume_agent",
+        json!({"target": "$7:@8.%9", "server_key": "/tmp/vendetta-test,100,1000",
+               "launch_token": null, "next": ""}),
+    );
+    flow.worker.reply(
+        "delete_selection",
+        json!({"continues": "Its turn may go on."}),
+    );
+    app.focus = Focus::History;
+    rendered(&mut app, 120, 40);
+    (app, entries)
+}
+
+fn shown(app: &App) -> Vec<String> {
+    let rows = app.history_rows.iter();
+    rows.map(|&index| app.history[index].session_id.clone())
+        .collect()
+}
+
+/// What the worker is asked to resume `session` by.
+fn resumes(entries: &[vendetta_protocol::history::Entry], session: &str) -> Vec<Value> {
+    let index = entries.iter().position(|entry| entry.session_id == session);
+    vec![json!({"id": format!("h{}", index.unwrap())})]
+}
+
+#[test]
+fn a_hint_keeps_its_row_once_a_deletion_done_meanwhile_leaves_the_list() {
+    let flow = Flow::new();
+    let (mut app, entries) = exited_three(&flow);
+    assert!(app.config.confirm_jumps, "the default");
+    let before = shown(&app);
+    app.select_position(0);
+    flow.key(&mut app, KeyCode::Char('x'));
+    flow.key(&mut app, KeyCode::Enter);
+    app.begin_jump(String::new());
+    flow.deleted(&mut app);
+    let hint = app.jump_hints().labels[1].clone();
+    for c in hint.chars() {
+        flow.key(&mut app, KeyCode::Char(c));
+    }
+    assert!(matches!(app.mode, Mode::Normal));
+    assert!(flow.worker.calls_of("resume_agent").is_empty());
+    app.settle_rows();
+    assert_eq!(shown(&app), before[1..]);
+    flow.key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        flow.worker.calls_of("resume_agent"),
+        resumes(&entries, &before[1]),
+        "{}",
+        app.error
+    );
+}
+
+#[test]
+fn a_row_selected_below_a_deleted_one_stays_selected() {
+    let flow = Flow::new();
+    let (mut app, entries) = exited_three(&flow);
+    let before = shown(&app);
+    app.select_position(0);
+    flow.key(&mut app, KeyCode::Char('x'));
+    flow.key(&mut app, KeyCode::Enter);
+    app.select_position(1);
+    flow.deleted(&mut app);
+    assert_eq!(shown(&app), before[1..]);
+    assert_eq!(app.selected_history().unwrap().session_id, before[1]);
+    // A filter that hides a row above it, and its end, keep it too.
+    app.select_position(1);
+    app.query = before[2].clone();
+    app.rebuild();
+    assert_eq!(shown(&app), before[2..]);
+    app.query.clear();
+    app.rebuild();
+    assert_eq!(app.selected_history().unwrap().session_id, before[2]);
+    flow.key(&mut app, KeyCode::Enter);
+    assert_eq!(
+        flow.worker.calls_of("resume_agent"),
+        resumes(&entries, &before[2]),
+        "{}",
+        app.error
+    );
+}
+
+#[test]
+fn a_deletion_done_while_hints_show_leaves_their_rows_until_they_are_gone() {
+    let flow = Flow::new();
+    let (mut app, entries) = exited_three(&flow);
+    app.config.confirm_jumps = false;
+    let before = shown(&app);
+    app.select_position(0);
+    flow.key(&mut app, KeyCode::Char('x'));
+    flow.key(&mut app, KeyCode::Enter);
+    app.begin_jump(String::new());
+    flow.deleted(&mut app);
+    // Said at once; the row goes once the hints do.
+    assert!(
+        app.notice.ends_with(". Its turn may go on."),
+        "{}",
+        app.notice
+    );
+    assert_eq!(shown(&app), before);
+    let hint = app.jump_hints().labels[1].clone();
+    for c in hint.chars() {
+        flow.key(&mut app, KeyCode::Char(c));
+    }
+    assert_eq!(
+        flow.worker.calls_of("resume_agent"),
+        resumes(&entries, &before[1]),
+        "{}",
+        app.error
+    );
+    app.settle_rows();
+    assert_eq!(shown(&app), before[1..]);
+    assert_eq!(app.selected_history().unwrap().session_id, before[1]);
+}
+
 #[test]
 fn x_on_a_live_history_entry_is_refused_and_the_tree_keeps_its_close_confirmation() {
     let flow = Flow::new();
@@ -386,6 +516,48 @@ fn shift_m_releases_a_member_or_dissolves_a_team_and_a_failure_is_never_retried(
 }
 
 #[test]
+fn agents_deleted_on_another_worker_before_one_that_is_not_are_named_with_their_reasons() {
+    for refused in [true, false] {
+        let flow = Flow::new();
+        let mut app = history_app();
+        let agent = |key: &str, name: &str| TeamAgent {
+            key: key.into(),
+            name: name.into(),
+            project: String::new(),
+            cwd: String::new(),
+            provider: "codex".into(),
+            master: false,
+            manager: false,
+            managers: vec![],
+        };
+        flow.worker.answer("delete_agent", move |args| {
+            match args["agent"].as_str().unwrap() {
+                "k-a" => Ok(json!({"deleted": true, "continues": "Its turn may go on."})),
+                "k-b" => Ok(json!({"deleted": true})),
+                _ if refused => Ok(json!({"deleted": false, "reason": "It is kept"})),
+                _ => Err("the link closed".into()),
+            }
+        });
+        let agents = [("k-a", "Alpha"), ("k-b", "Beta"), ("k-c", "Gamma")];
+        app.mode = Mode::DeleteElsewhere(agents.map(|(key, name)| agent(key, name)).into());
+        flow.key(&mut app, KeyCode::Enter);
+        settle_team(&mut app);
+        let failed = if refused {
+            "Gamma was not deleted: It is kept."
+        } else {
+            "Deleting Gamma failed: "
+        };
+        assert!(app.error.starts_with(failed), "{}", app.error);
+        assert!(
+            app.error
+                .ends_with(" Already deleted: Alpha, Beta. Alpha: Its turn may go on."),
+            "{}",
+            app.error
+        );
+    }
+}
+
+#[test]
 fn d_mutes_the_selected_agent_through_the_worker() {
     use super::tests::{row_of, team_fixture};
     let flow = Flow::new();
@@ -542,9 +714,9 @@ fn waiting_app(flow: &Flow) -> App {
     );
     flow.worker.reply(
         "read_agent_approval",
-        json!({"id": "h0", "approval": {"id": "a1", "tool": "Bash",
+        json!({"id": "h0", "approvals": [{"id": "a1", "tool": "Bash",
             "input": {"command": "cargo test"}, "full": {"command": "cargo test --all"},
-            "whole": true, "reason": null}}),
+            "whole": true, "reason": null}]}),
     );
     flow.worker.reply(
         "answer_agent_question",
@@ -785,8 +957,8 @@ fn k_peeks_at_the_selected_approval_in_the_tree_and_escape_sends_nothing() {
 fn asks(flow: &Flow, tool: &str, full: Value, whole: bool) {
     flow.worker.reply(
         "read_agent_approval",
-        json!({"id": "h0", "approval": {"id": "a1", "tool": tool, "input": {}, "full": full,
-            "whole": whole, "reason": null}}),
+        json!({"id": "h0", "approvals": [{"id": "a1", "tool": tool, "input": {}, "full": full,
+            "whole": whole, "reason": null}]}),
     );
 }
 
@@ -845,6 +1017,88 @@ fn a_peek_answers_an_approval_only_once_all_of_it_was_on_screen() {
         let calls = flow.worker.calls_of("answer_agent_approval");
         assert_eq!(calls.len(), usize::from(allowed));
     }
+}
+
+/// Agent 0 waits on its own approval, which only its terminal answers, and on two subagents'.
+fn subagents_ask(flow: &Flow) {
+    let one = |id: &str, command: &str| {
+        json!({"id": id, "tool": "Bash", "input": {"command": command},
+            "full": {"command": command}, "whole": true, "reason": null})
+    };
+    let mut open = vec![one("a1", "make"), one("a2", "rm -rf out"), one("a3", "ls")];
+    open[0]["terminal"] = json!(true);
+    open[1]["agent"] = json!("Clean up");
+    open[2]["agent"] = json!("Review");
+    flow.worker.reply(
+        "read_agent_approval",
+        json!({"id": "h0", "approvals": open}),
+    );
+}
+
+#[test]
+fn a_peek_shows_one_subagents_approval_at_a_time_and_says_how_many_wait() {
+    let flow = Flow::new();
+    let mut app = waiting_app(&flow);
+    subagents_ask(&flow);
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| row.pane == Some(0) && row.kind != Kind::Session)
+        .unwrap();
+    flow.key_with(&mut app, KeyCode::Char('K'), KeyModifiers::SHIFT);
+    let screen = rendered(&mut app, 100, 24);
+    for part in [
+        "Approve Bash?",
+        "Subagent: Clean up",
+        "rm -rf out",
+        "2 more approvals wait, 1 of them in its terminal.",
+    ] {
+        assert!(screen.contains(part), "{part}: {screen}");
+    }
+    flow.key(&mut app, KeyCode::Char('2'));
+    assert_eq!(
+        flow.worker.calls_of("answer_agent_approval"),
+        vec![json!({"id": "h0", "approval_id": "a2", "allow": false})]
+    );
+    // Closed: a second press answers nothing unread.
+    assert!(matches!(app.mode, Mode::Normal));
+    assert!(
+        app.notice
+            .ends_with("2 more approvals wait, 1 of them in its terminal."),
+        "{}",
+        app.notice
+    );
+}
+
+#[test]
+fn b_lists_each_subagents_approval_and_leaves_the_terminals() {
+    let flow = Flow::new();
+    let mut app = waiting_app(&flow);
+    subagents_ask(&flow);
+    app.tags = app
+        .rows
+        .iter()
+        .filter(|row| row.kind != Kind::Session && row.pane == Some(0))
+        .map(|row| row.key.clone())
+        .collect();
+    flow.key_with(&mut app, KeyCode::Char('B'), KeyModifiers::SHIFT);
+    let screen = rendered(&mut app, 100, 24);
+    for part in [
+        "Allow 2 approvals once",
+        "Subagent “Clean up” wants to run rm -rf out",
+        "Subagent “Review” wants to run ls",
+        "Answer Agent 0's in its terminal.",
+    ] {
+        assert!(screen.contains(part), "{part}: {screen}");
+    }
+    flow.key(&mut app, KeyCode::Enter);
+    let ids: Vec<Value> = flow
+        .worker
+        .calls_of("answer_agent_approval")
+        .iter()
+        .map(|call| call["approval_id"].clone())
+        .collect();
+    assert_eq!(ids, ["a2", "a3"]);
 }
 
 #[test]

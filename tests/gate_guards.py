@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The gate's guards against slow tests: a Rust test the gate runs fails it at 2 s or more, and 3 s
-alone (tests/fixtures/gate_budget.py); a light check fails it over its budget, alone too (run.py);
+of its own time (tests/fixtures/gate_budget.py), which a busy machine does not stretch (own_time.py); a light
+check fails it over its budget, alone too (run.py);
 tests/sleeps.py refuses a fixed sleep added to test code; run.py stops a check past its time limit
 and holds one back while another of its checks holds its resource; and Deploy's trend names the checks and
 tests 20% slower than the median of recent rounds (tests/fixtures/trend.py), and leaves `deploy = "after"`
@@ -10,11 +11,16 @@ checks run in temporary repositories, with stand-in tests and timings.
 Run: python3 tests/gate_guards.py
 """
 
+import contextlib
+import io
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -23,6 +29,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 sys.path.insert(0, str(ROOT / 'tests/fixtures'))
 
 import gate_budget  # noqa: E402
+import own_time  # noqa: E402
 import sleeps  # noqa: E402
 import trend  # noqa: E402
 
@@ -48,7 +55,7 @@ def temporary_folder_cases():
         cargo.write_text('#!/bin/sh\necho stand-in cargo\n')
         cargo.chmod(0o755)
         env = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
-        env |= {'TMPDIR': str(root / 'tmp'), 'PATH': f'{root / "bin"}:{env["PATH"]}'}
+        env |= {'TMPDIR': str(root / 'tmp'), 'PATH': f'{root / "bin"}:{env["PATH"]}', 'CARGO_TARGET_DIR': str(root / 'target')}
         run = lambda: subprocess.run([ROOT / 'tests/rust-tests', '-p', 'x'], env=env, capture_output=True,
                                      text=True, timeout=30)
         clean = run()
@@ -132,13 +139,12 @@ def budget_cases():
         return {a: 3.6, b: 0.9} if len(reruns) == 1 else {a: 3.4}
 
     over = gate_budget.confirm(first, 2.0, rerun)
-    check('a test over the margin alone twice fails; one only loaded passes', over == {a: 3.4}, over)
+    check('a test over the margin of its own time twice fails; one only loaded passes', over == {a: 3.4}, over)
     check('only the tests over budget run again, the second time only those still over', reruns == [{a, b}, {a}], reruns)
     near = gate_budget.confirm({a: 2.3}, 2.0, lambda tests: {a: 2.9})
-    check('a test near the budget alone (under 1.5x) passes', near == {}, near)
+    check('a test near the budget (under 1.5x) passes', near == {}, near)
     check('a test under budget runs once', gate_budget.confirm({c: 1.9}, 2.0, lambda tests: reruns.append(tests) or {}) == {}
           and len(reruns) == 2)
-    check('the package of a bin target', gate_budget.package('vendetta::bin/vendetta') == 'vendetta')
     message = gate_budget.message({a: 2.4})
     check('the failure names the line that marks it slow',
           '(binary_id(=bin-a) & test(=slow)) |' in message and 'gate_slow_tests.py --add' in message and 'TIME_SCALE' in message, message)
@@ -166,11 +172,18 @@ def budget_cases():
         budget_report.parent.mkdir()
         fresh = ('<testsuites><testsuite name="bin-a"><testcase name="slow" classname="bin-a" time="{}"/>'
                  '</testsuite></testsuites>')
-        saved = gate_budget.junit, gate_budget.subprocess.run
+        saved = gate_budget.junit, gate_budget.subprocess.run, gate_budget.runner, gate_budget.own_time.available
+        gate_budget.runner, gate_budget.own_time.available = lambda folder: {'STAND_IN_RUNNER': folder}, lambda: True
         gate_budget.junit = lambda profile: Path(folder) / profile / 'junit.xml'
 
-        def nextest(code, writes=None, stderr=''):
+        asked = []
+
+        def nextest(code, writes=None, stderr='', own=None):
             def run(argv, **kwargs):
+                asked.append(argv)
+                if own is not None:
+                    (Path(kwargs['env']['STAND_IN_RUNNER']) / 'x.json').write_text(json.dumps(
+                        {'binary': a[0], 'test': a[1], 'seconds': own, 'wall': writes or 5}))
                 if writes is not None:
                     budget_report.write_text(fresh.format(writes))
                 return subprocess.CompletedProcess(argv, code, None, stderr)
@@ -178,7 +191,7 @@ def budget_cases():
 
         def rerun_error():
             try:
-                return gate_budget.rerun_alone({a})
+                return gate_budget.rerun({a})
             except gate_budget.RerunFailed as error:
                 return error
         try:
@@ -194,22 +207,43 @@ def budget_cases():
                   isinstance(error, gate_budget.RerunFailed), error)
             nextest(100, writes=3.5)
             check('a rerun whose tests failed still gives its times', rerun_error() == {a: 3.5})
+            nextest(0, writes=9, own=1.2)
+            with contextlib.redirect_stderr(io.StringIO()) as printed:
+                times = rerun_error()
+            check('its own time counts, not the wall time of a loaded machine, and the difference is said',
+                  times == {a: 1.2} and 'bin-a slow took 9.0 s' in printed.getvalue() and '1.2 s' in printed.getvalue()
+                  and 'not judged' in printed.getvalue(), (times, printed.getvalue()))
+            nextest(100, own=0.1)
+            broke = fresh.format(0.1).replace('"0.1"/>', '"0.1"><failure/></testcase>')
+            stand_in = gate_budget.subprocess.run
+
+            def fails(argv, **kwargs):
+                done = stand_in(argv, **kwargs)
+                budget_report.write_text(broke)
+                return done
+            gate_budget.subprocess.run = fails
+            with contextlib.redirect_stderr(io.StringIO()):
+                over = gate_budget.confirm({a: 5.0}, 2.0)
+            check('a slow test that fails at once when it is measured is still the slow one', over == {a: 5.0}, over)
+            gate_budget.rerun({a}, ['x', 'y'])
+            check('the rerun builds the packages the gate built', '-p x -p y -E' in ' '.join(asked[-1]), asked[-1])
             report = Path(folder) / 'gate' / 'junit.xml'
             report.parent.mkdir()
             report.write_text(fresh.format(4.0))
             nextest(101, stderr='error: no matching package')
-            import contextlib
-            import io
             argv = sys.argv
-            sys.argv = ['gate_budget.py', '--code', '0']
+            sys.argv = ['gate_budget.py', '--code', '0', '-p', 'x', '--package=y', '-E', 'test(z)']
             with contextlib.redirect_stderr(io.StringIO()) as printed:
                 code = gate_budget.main()
             sys.argv = argv
             check('the gate says the budget rerun did not run, and why',
                   code == 1 and 'the budget rerun did not run' in printed.getvalue()
                   and 'no matching package' in printed.getvalue(), printed.getvalue())
+            check('and leaves no report, so that its rerun is the whole gate', not report.exists())
+            check('and takes the packages from the gate\'s arguments', '-p x -p y -E' in ' '.join(asked[-1])
+                  and 'test(z)' not in asked[-1], asked[-1])
         finally:
-            gate_budget.junit, gate_budget.subprocess.run = saved
+            (gate_budget.junit, gate_budget.subprocess.run, gate_budget.runner, gate_budget.own_time.available) = saved
 
     # A light check over its budget runs again alone; it fails only if over there too.
     import run
@@ -219,6 +253,105 @@ def budget_cases():
     check('budgets are on gate checks only', all(isinstance(e['budget'], (int, float)) for e in entries) and run.check(config) == 0)
     text = run.over_budget_message([('python3 tests/x.py', 31.0, 20.0)])
     check('the check budget failure says how to move it to nightly', 'tier = "nightly"' in text and '31.0 s of 20 s' in text, text)
+
+
+def own_time_cases():
+    """A command's own time stays as other work takes the CPU from it, and a slow one's stays slow."""
+    if not own_time.available():
+        print('skipped: no cgroup can be made here, so no own time')
+        return
+    burn = lambda seconds: [sys.executable, '-c', f'import time\nwhile time.process_time() < {seconds}: pass']
+    core = min(os.sched_getaffinity(0))
+    everywhere = os.sched_getaffinity(0)
+    # Three busy processes on the one CPU the measured command may use.
+    others = [subprocess.Popen([sys.executable, '-c', f'import os\nos.sched_setaffinity(0, {{{core}}})\nwhile True: pass'])
+              for _ in range(3)]
+    try:
+        pinned = lambda command: ['taskset', '-c', str(core), *command]
+        code, own, wall = own_time.measure(pinned(['sh', '-c', shlex.join(burn(0.3)) + '; sleep 0.5']), own_time.new_cgroup())
+        check('0.3 s of work that others starve and a 0.5 s sleep take long and still count as about 0.8 s',
+              code == 0 and 0.75 < own < 1.15 and wall > own + 0.3, (code, own, wall))
+    finally:
+        for other in others:
+            other.kill()
+            other.wait()
+    # A phase that others starve does not make an unstarved one count less.
+    both = f'{shlex.join(burn(0.6))}; for i in 1 2 3 4; do taskset -c {core} {shlex.join(burn(0.2))} & done; wait'
+    code, own, wall = own_time.measure(['bash', '-c', both], own_time.new_cgroup())
+    check('work before a crowded phase counts whole', code == 0 and own > 0.65, (code, own, wall))
+    # On a disk, which /tmp may not be.
+    (ROOT / 'target').mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=ROOT / 'target') as folder:
+        write = f'import os, time\nfile = open({folder + "/x"!r}, "w")\nend = time.time() + 0.8\n' \
+                'while time.time() < end:\n    file.write("x" * 4096); file.flush(); os.fsync(file.fileno())\n'
+        code, own, wall = own_time.measure([sys.executable, '-c', write], own_time.new_cgroup())
+        check('waits for the disk, which others may hold up, do not count', code == 0 and own < wall - 0.2, (code, own, wall))
+    check('the measuring leaves this process its CPUs', os.sched_getaffinity(0) == everywhere)
+    with tempfile.TemporaryDirectory() as folder:
+        script = [sys.executable, own_time.__file__, folder]
+        env = {**os.environ, 'NEXTEST_BINARY_ID': 'bin-a'}
+        done = subprocess.run([*script, 'sh', '-c', 'exit 3', 'x', '--exact', 'mod::t', '--nocapture'], env=env)
+        check('the runner exits as the test does and names it', done.returncode == 3
+              and list(gate_budget.own_times(folder)) == [('bin-a', 'mod::t')], gate_budget.own_times(folder))
+        done = subprocess.run([*script, 'sh', '-c', 'kill -ABRT $$'], env=env)
+        check('a test ended by a signal ends the runner by it', done.returncode == -6, done.returncode)
+        left = len(list(Path(folder).iterdir()))
+        done = subprocess.run([*script, 'echo', '--list'], env=env, capture_output=True, text=True)
+        check('listing tests is not measured', done.stdout == '--list\n' and len(list(Path(folder).iterdir())) == left)
+
+
+def rust_rerun_cases():
+    """A failed gate runs only its failed tests again; one over its time budget, none; and a build that
+    fails leaves no earlier run's report to take them from."""
+    import run
+    gate = {'run': 'tests/rust-tests --gate -p a -p b', 'rerun': 'tests/rust-tests --failed'}
+    check('a failed gate runs its failed tests again, of the same packages',
+          run.rerun(gate) == 'tests/rust-tests --gate --failed -p a -p b', run.rerun(gate))
+    check('a failed whole run its failed tests, another check all of it',
+          run.rerun({**gate, 'run': 'tests/rust-tests'}) == 'tests/rust-tests --failed' and run.rerun({'run': 'x'}) == 'x')
+    check('a run stopped at its time limit is run again whole: its report names only the tests it reached',
+          run.rerun(gate, run.TIMED_OUT) == gate['run'] and run.rerun(gate, 100) != gate['run'])
+    with tempfile.TemporaryDirectory() as folder:
+        # A root of its own: the reports are in the root's target/nextest, whatever CARGO_TARGET_DIR says.
+        root = Path(folder).resolve()
+        (root / 'bin').mkdir()
+        (root / 'tests/fixtures').mkdir(parents=True)
+        for name in ('rust-tests', 'fixtures/gate_budget.py', 'fixtures/own_time.py'):
+            shutil.copy(ROOT / 'tests' / name, root / 'tests' / name)
+        report = lambda profile: root / 'target/nextest' / profile / 'junit.xml'
+        for profile in ('gate', 'budget'):
+            report(profile).parent.mkdir(parents=True)
+        cargo = root / 'bin/cargo'
+        cargo.write_text('#!/bin/sh\n[ "$2" = --version ] && exit\necho "cargo $NEXTEST_PROFILE $*"\n'
+                         f'cd {root}\n'
+                         'case "$*" in *"--profile budget"*) exit "${RERUN:-0}" ;; esac\n'
+                         '[ -z "$WRITES" ] || printf %s "$WRITES" > "target/nextest/$NEXTEST_PROFILE/junit.xml"\n'
+                         '[ -z "$STOP" ] || kill -TERM $PPID\nexit "$CODE"\n')
+        cargo.chmod(0o755)
+        env = {name: value for name, value in os.environ.items() if not name.startswith(('GIT_', 'NEXTEST'))}
+        env |= {'PATH': f'{root / "bin"}:{env["PATH"]}', 'CARGO_TARGET_DIR': str(root / 'elsewhere'), 'TMPDIR': folder}
+        case = '<testsuites><testsuite name="a"><testcase name="t" classname="a" time="{}">{}</testcase></testsuite></testsuites>'
+        broke, slow = case.format(1, '<failure/>'), case.format(5, '')
+
+        def tests(*args, code, writes='', **more):
+            return subprocess.run([root / 'tests/rust-tests', *args], env={**env, 'CODE': str(code), 'WRITES': writes, **more},
+                                  capture_output=True, text=True, timeout=30)
+        first = tests('--gate', '-p', 'a', code=100, writes=broke)
+        again = tests('--gate', '--failed', '-p', 'a', code=0, writes=case.format(1, ''))
+        check('the rerun names the failed test and the packages', first.returncode == 100 and again.returncode == 0
+              and '(binary_id(=a) & test(=t))' in again.stdout and '-p a' in again.stdout and '--workspace' not in again.stdout,
+              (first, again))
+        # Its measuring does not run here (exit 101), which only a test over the budget asks for.
+        again = tests('--gate', '--failed', '-p', 'a', code=0, writes=slow, RERUN='101')
+        check('a failed test that passes when run again is held to the budget', again.returncode == 1
+              and 'the budget rerun did not run' in again.stderr, again)
+        built = tests('--gate', '-p', 'a', code=101)
+        check('a build that fails leaves no report', built.returncode == 101 and not report('gate').exists(), built)
+        again = tests('--gate', '--failed', '-p', 'a', code=101)
+        check('so its rerun is the whole of it', '-E' not in again.stdout and 'cargo gate nextest run' in again.stdout, again)
+        stopped = tests('--gate', '-p', 'a', code=100, writes=broke, STOP='1')
+        check('a run that is stopped leaves no report of the part it ran', stopped.returncode == 143
+              and not report('gate').exists(), stopped)
 
 
 def trend_cases():
@@ -277,8 +410,6 @@ def trend_cases():
               (codes, len(raced), left))
 
         # run.py keeps each run, and after a whole Deploy round prints the trend.
-        import contextlib
-        import io
         import run
         os.environ['VENDETTA_RUNS'] = str(path)
         path.write_text(''.join(json.dumps(r) + '\n' for r in runs))
@@ -336,9 +467,6 @@ def run_cases():
         saved = os.environ.get('VENDETTA_SLOT'), os.environ.get('VENDETTA_TIMINGS')
         os.environ['VENDETTA_SLOT'], os.environ['VENDETTA_TIMINGS'] = str(slot), str(Path(folder) / 'timings.tsv')
         try:
-            import contextlib
-            import io
-            import time
             began = time.monotonic()
             printed = io.TextIOWrapper(io.BytesIO())
             with contextlib.redirect_stdout(printed):
@@ -425,7 +553,6 @@ def creds_cases():
               lines[:1] == [str(folder / 'systemd-creds')] and found.returncode != 0, found.stdout)
         check('the guard records what asked it', (folder / 'calls').read_text() == '--user has-tpm2\n')
     finally:
-        import shutil
         shutil.rmtree(folder, ignore_errors=True)
     named = [str(path.relative_to(ROOT)) for path in (ROOT / 'tests').rglob('*.py')
              if path.name != 'gate_guards.py' and 'bin/systemd-creds' in path.read_text()]
@@ -452,6 +579,8 @@ def main():
     after_cases()
     plan_cases()
     budget_cases()
+    own_time_cases()
+    rust_rerun_cases()
     trend_cases()
     run_cases()
     print(f'\n{len(FAILED)} failed' if FAILED else '\ngate_guards: all passed')

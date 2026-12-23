@@ -61,6 +61,73 @@ fn followers_hear_state_changes_from_file_times() {
     limited(|| followers_hear(true));
 }
 
+/// A page's state may change after its follower read it and before the folder
+/// is watched: the follower hears of that change too.
+#[test]
+fn a_change_made_before_the_folder_is_watched_is_heard() {
+    limited(|| {
+        let fixture = fixture();
+        let pages = fixture.directory.join("pages");
+        std::fs::create_dir_all(&pages).unwrap();
+        fixture.hub.lock().pages = pages.clone();
+        std::fs::write(pages.join("log.html"), "<title>Log</title>").unwrap();
+        let folder = pages.clone();
+        crate::app_server::page_state::BEFORE_WATCH
+            .lock()
+            .unwrap()
+            .push((
+                pages.clone(),
+                Box::new(move || agent_writes(&folder, "log", "{\"n\": 1}")),
+            ));
+        let (mut a, _, _) = pair(&fixture);
+        let watched = page(&mut a, "w1", "watch", json!({"blob": blob("log")}));
+        assert_eq!(watched["data"]["state"], Value::Null, "{watched}");
+        assert_eq!(next_of(&mut a, "page_state")["data"], json!({"n": 1}));
+    });
+}
+
+/// A second follower that has read the state, not followed the page yet,
+/// hears of a save the first one makes at that moment.
+#[test]
+fn a_save_while_another_follows_reaches_it() {
+    limited(|| {
+        let fixture = fixture();
+        let pages = fixture.directory.join("pages");
+        std::fs::create_dir_all(&pages).unwrap();
+        fixture.hub.lock().pages = pages.clone();
+        std::fs::write(pages.join("log.html"), "<title>Log</title>").unwrap();
+        let (mut a, _, _) = pair(&fixture);
+        let (mut b, _, _) = pair(&fixture);
+        assert!(page(&mut b, "w1", "watch", json!({"blob": blob("log")}))["ok"] == true);
+        let (saved, heard) = std::sync::mpsc::channel();
+        let hook = Box::new(move || {
+            std::thread::spawn(move || {
+                let reply = page(
+                    &mut b,
+                    "s1",
+                    "save",
+                    json!({"blob": blob("log"), "data": {"n": 1}}),
+                );
+                let _ = saved.send(reply["ok"] == true);
+                b
+            });
+            // The save waits until the page is followed; one that did not
+            // would answer well within this.
+            assert!(
+                heard.recv_timeout(Duration::from_millis(500)).is_err(),
+                "saved between a follower's read and its follow"
+            );
+        });
+        crate::app_server::page_state::BEFORE_FOLLOW
+            .lock()
+            .unwrap()
+            .push((pages.clone(), hook));
+        let watched = page(&mut a, "w2", "watch", json!({"blob": blob("log")}));
+        assert_eq!(watched["data"]["state"], Value::Null, "{watched}");
+        assert_eq!(next_of(&mut a, "page_state")["data"], json!({"n": 1}));
+    });
+}
+
 fn followers_hear(polled: bool) {
     let fixture = fixture();
     let pages = fixture.directory.join("pages");

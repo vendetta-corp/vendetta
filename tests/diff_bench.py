@@ -98,7 +98,8 @@ DEPTH = 200
 
 def self_clone(path):
     """This repo, its branch `bench` DEPTH merges past its base, with edits not committed."""
-    git(Path('/'), 'clone', '-q', '--no-hardlinks', str(ROOT), str(path))
+    # Packed, as a clone from a server is: a checkout in daily use keeps many loose objects.
+    git(Path('/'), 'clone', '-q', '--no-local', str(ROOT), str(path))
     git(path, 'branch', '-q', 'bench-base', f'HEAD~{DEPTH}')
     git(path, 'checkout', '-q', '-b', 'bench')
     for name in ('README.md', 'src/main.rs', 'web/src/ui/Composer.tsx'):

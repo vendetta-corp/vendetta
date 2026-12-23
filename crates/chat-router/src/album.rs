@@ -426,8 +426,8 @@ impl Router {
         if let Err(error) = self.handle(update) {
             delivery_event(DeliveryEvent::HandlerFailed, update, Some(&error));
             self.active()?;
-            if self.release_unconfirmed(update, &error)? {
-                // Marked on its message; the chat takes the next one.
+            if self.release_known(update, &error)? {
+                // Told; the chat takes the next one.
             } else if !self.notice_pending(&update.destination) {
                 let _ = self.notice(&update.destination, "The collected input could not be completed and will not be replayed. Any attempted submission may have an uncertain outcome; inspect the agent terminal before retrying.");
             }

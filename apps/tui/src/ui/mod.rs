@@ -218,6 +218,8 @@ struct App {
     keeping: Option<mpsc::Receiver<MarkOutcome>>,
     /// A pin's outcome arrives here.
     pinning: Option<mpsc::Receiver<order::PinOutcome>>,
+    /// A finished deletion or pin changed the list, which does not show it yet.
+    rows_stale: bool,
     /// When the chooser last took a change it asked the worker for (a mark,
     /// a pin, a team change, a launch): a listing asked for before it may
     /// predate the change, and is dropped rather than undo it.
@@ -269,6 +271,9 @@ struct App {
     history: Vec<vendetta_protocol::history::Entry>,
     deleted_history: HashSet<(String, String, u32, String)>,
     history_rows: Vec<usize>,
+    /// The agent of each row in `history_rows`, by which a rebuild finds the
+    /// selected one again.
+    history_keys: Vec<(String, String, u32, String)>,
     /// Whether the worker has listed the history yet; until then it is a
     /// snapshot's.
     history_listed: bool,
@@ -374,6 +379,7 @@ impl App {
             muting: None,
             keeping: None,
             pinning: None,
+            rows_stale: false,
             changed_at: None,
             reread: std::sync::Arc::default(),
             notice: String::new(),
@@ -405,6 +411,7 @@ impl App {
             deleted_history: HashSet::new(),
             history_rows: vec![],
             history_listed: false,
+            history_keys: Vec::new(),
             history_selected: 0,
             history_offset: 0,
             history_height: 20,
@@ -499,10 +506,34 @@ impl App {
         }
     }
 
-    fn remove_history(&mut self, entry: &vendetta_protocol::history::Entry) {
-        let key = entry.agent_key();
-        self.deleted_history.insert(key.clone());
-        self.history.retain(|entry| entry.agent_key() != key);
+    /// Whether what is open names rows by where they are, as jump hints do,
+    /// or acts on the selected one: the list then waits to change.
+    pub(in crate::ui) fn rows_held(&self) -> bool {
+        matches!(
+            self.mode,
+            Mode::Jump { .. }
+                | Mode::Kill { .. }
+                | Mode::Stop(_)
+                | Mode::Restart { .. }
+                | Mode::Rename(_)
+                | Mode::Name { .. }
+                | Mode::Absorb { .. }
+                | Mode::Release(_)
+                | Mode::DeleteElsewhere(_)
+                | Mode::ProjectFile(_)
+        )
+    }
+
+    /// Shows what a finished deletion or pin changed in the list, once
+    /// nothing holds its rows.
+    pub(in crate::ui) fn settle_rows(&mut self) {
+        if !self.rows_stale || self.rows_held() {
+            return;
+        }
+        self.rows_stale = false;
+        let deleted = &self.deleted_history;
+        self.history
+            .retain(|entry| !deleted.contains(&entry.agent_key()));
         self.rebuild();
     }
 

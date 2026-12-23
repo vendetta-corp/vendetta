@@ -115,7 +115,7 @@ export function receipt(owner: J, value: "waiting" | "read" | "dropped" | "cance
   emit({ type: "edit", message: owner });
 }
 
-function command(ws: any, topic: string | null, text: string) {
+function command(topic: string | null, text: string) {
   if (text === "/status") return reply(topic, `Working on the web client.\nState: ${topic ? topics[topic].state : "idle"}\nLast activity: 2 minutes ago`, 400, { format: "plain" });
   if (text === "/read") return reply(topic, "Terminal snapshot (untrusted; read-only, not a completed assistant reply):\n$ bun test\n bun test v1.4.2\n\n src/kit/kit.test.ts:\n ✓ chat state (16)\n ✓ parsing (11)\n\n 33 pass\n 0 fail\n❯ ", 500, { format: "plain" });
   if (text === "/stop" && topic) {
@@ -282,7 +282,7 @@ export function handleSend(ws: any, frame: J) {
   }
   // `/fail?request=prompt` refuses a text prompt as the worker does, with `message` as why.
   if (failures.prompt && kind === "text" && !frame.text?.startsWith("/")) return refuse(topic, owner, failures.prompt.message, 400);
-  if (typeof frame.text === "string" && frame.text.startsWith("/")) return command(ws, topic, frame.text.trim());
+  if (typeof frame.text === "string" && frame.text.startsWith("/")) return command(topic, frame.text.trim());
   const draft = topic ? drafts[topic] : undefined;
   const answers = draft && kind === "text" && frame.text?.trim() ? replyKind(draft, frame.reply_to) : undefined;
   if (draft && answers) {
@@ -387,6 +387,8 @@ export function handlePress(ws: any, frame: J) {
       message.buttons = [];
       emit({ type: "buttons_cleared", topic: message.topic, id: message.id });
     }
+    // Another still open keeps the agent waiting on one.
+    if (messages.some((m) => m.topic === message.topic && m.approval && !m.approval.decision && (m.buttons?.length || m.approval.terminal))) return;
     setState(message.topic, "running");
     later(() => setState(message.topic, "idle"), 1500);
     return;
@@ -395,7 +397,7 @@ export function handlePress(ws: any, frame: J) {
 }
 
 /** One chat's marker, or `reads`: many at once, each its own `read` event, as the server does. */
-export function handleRead(ws: any, frame: J) {
+export function handleRead(frame: J) {
   const reads: J[] = Array.isArray(frame.reads) ? frame.reads : [frame];
   for (const read of reads) {
     if (read.topic && topics[read.topic]) topics[read.topic].read = read.upto;

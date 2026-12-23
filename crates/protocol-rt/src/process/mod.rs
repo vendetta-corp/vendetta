@@ -387,6 +387,15 @@ impl Pinned {
     /// what each program on a terminal gets when that closes.
     pub fn hang_up(&self) -> std::io::Result<()> {
         self.0.signal(libc::SIGHUP)?;
+        self.resume()
+    }
+
+    /// Stop the pinned process where it is, until [`Pinned::resume`].
+    pub(crate) fn stop(&self) -> std::io::Result<()> {
+        self.0.signal(libc::SIGSTOP)
+    }
+
+    pub(crate) fn resume(&self) -> std::io::Result<()> {
         self.0.signal(libc::SIGCONT)
     }
 

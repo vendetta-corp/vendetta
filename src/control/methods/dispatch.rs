@@ -95,7 +95,18 @@ impl Control {
         self.call_reply(name, arguments)?.into_value()
     }
 
-    pub(crate) fn call_reply(&mut self, name: &str, arguments: Value) -> Result<Reply> {
+    pub(crate) fn call_reply(&mut self, name: &str, mut arguments: Value) -> Result<Reply> {
+        if self.depth == 0
+            && self.named_caller.is_none()
+            && NAMES_CALLER.contains(&name)
+            && let Some(caller) = arguments
+                .as_object_mut()
+                .and_then(|arguments| arguments.remove("caller"))
+            && !caller.is_null()
+        {
+            let caller: String = serde_json::from_value(caller).context("caller")?;
+            return self.called_for(&caller, |control| control.call_reply(name, arguments));
+        }
         if self.depth == 0 && self.coordinator_link {
             use crate::control::load;
             load::count(load::Count::Answered(load::method(name)));
@@ -321,6 +332,9 @@ impl Control {
         }
     }
 }
+
+/// The calls that may name the agent they are made for (`caller`).
+const NAMES_CALLER: &[&str] = &["create_agent", "delete_agent"];
 
 /// What a manager does to a member that settles a reminder of its last
 /// event: a prompt, an answer, an interrupt, closing, renaming, releasing,

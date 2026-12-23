@@ -4,7 +4,7 @@ import type { ApprovalCard as Card } from "../kit/approval";
 import type { Choice, Message } from "../kit/models";
 import { store } from "../model/store";
 import { useAnswerGuard } from "./answerGuard";
-import { ApprovalCall, PartialNote } from "./ApprovalCall";
+import { ApprovalCall, CallMaker, PartialNote } from "./ApprovalCall";
 import { Button, ConfirmDialog, QuietLine, StateGlyph, cx } from "./common";
 import { ToolIcon } from "./Markdown";
 
@@ -43,7 +43,7 @@ export function ApprovalCard({ card, message, buttons: shown }: { card: Card; me
     store.press(button, message);
   };
   return (
-    <section className={cx("approval-card", card.open ? "chat-card" : "is-settled", full && "is-full", answerable && buttons.length > 0 && "is-asking tone-alarm")} data-testid={card.open ? "approval-card" : "approval-settled"} aria-label={card.open ? `Approval needed: ${card.tool}` : `${card.outcome}: ${card.tool}`}>
+    <section className={cx("approval-card", card.open ? "chat-card" : "is-settled", full && "is-full", answerable && buttons.length > 0 && "is-asking tone-alarm")} data-testid={card.open ? "approval-card" : "approval-settled"} aria-label={`${card.open ? "Approval needed" : card.outcome}: ${[card.agent && `subagent ${card.agent}`, card.tool, card.title !== card.tool && card.title].filter(Boolean).join(", ")}`}>
       {card.open ? (
         <ApprovalHead>
           <ToolIcon name={card.tool} />
@@ -51,12 +51,12 @@ export function ApprovalCard({ card, message, buttons: shown }: { card: Card; me
         </ApprovalHead>
       ) : (
         <QuietLine className="approval-card__line" mark={<Outcome outcome={card.outcome} />} lead={card.outcome} open={opened} onToggle={() => setOpened((o) => !o)}>
-          <span className="quiet-line__what">{opened ? card.tool : `${card.tool} · ${card.title}`}</span>
+          <span className="quiet-line__what">{(opened ? [card.tool] : [card.tool, card.title !== card.tool && card.title, card.agent]).filter(Boolean).join(" · ")}</span>
         </QuietLine>
       )}
       {full && (
         <div className={cx("approval-card__body", !card.open && "chat-card")}>
-          {card.agent && <p className="approval-card__agent" data-testid="approval-agent">Subagent: {card.agent}</p>}
+          <CallMaker call={card} />
           <h3 className="approval-card__title">{card.title}</h3>
           <ApprovalCall call={card} under={card.title} />
           {card.open && <PartialNote call={card} />}

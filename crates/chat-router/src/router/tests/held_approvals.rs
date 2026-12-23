@@ -79,6 +79,104 @@ fn stop_drops_what_waits_for_an_approval() {
     }
 }
 
+/// The approval closes as the owner stops the agent: what waited is dropped
+/// and said so, whether it exits at once or takes its time, with why its turn
+/// goes on.
+#[test]
+fn a_stop_just_after_an_approval_drops_what_waited_and_says_why_the_turn_goes_on() {
+    for slow in [false, true] {
+        let (_directory, harness, mut router) = platform_fixture("approval", true);
+        router.tick().unwrap();
+        update(&mut router, &harness, 1, "dropped sentinel", false);
+        router.tick().unwrap();
+        set_state(&harness, "running");
+        harness.lock().close_stopping = slow;
+        harness.lock().close_continues = Some("Its turn may go on.".into());
+        update(&mut router, &harness, 2, "/stop", false);
+        router.tick().unwrap();
+        let said = sent_texts(&harness);
+        assert!(
+            said.iter()
+                .any(|text| text == "The message that waited for the agent was dropped."),
+            "slow={slow} {said:?}"
+        );
+        assert!(
+            said.last().unwrap().ends_with(" Its turn may go on."),
+            "slow={slow} {said:?}"
+        );
+        assert!(router.held_prompts.is_empty());
+        ticks(&mut router, 3);
+        assert!(sent_prompts(&harness).is_empty(), "slow={slow}");
+    }
+}
+
+/// An ended agent's topic is archived before the chat is told what was
+/// dropped: that notice lost on its way holds nothing back.
+#[test]
+fn a_stop_archives_its_topic_though_what_it_dropped_cannot_be_said() {
+    let (_directory, harness, mut router) = platform_fixture("approval", true);
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "dropped sentinel", false);
+    router.tick().unwrap();
+    set_state(&harness, "running");
+    {
+        let mut h = harness.lock();
+        h.fail_send_at = Some(h.send_attempts + 1);
+    }
+    update(&mut router, &harness, 2, "/stop", false);
+    let _ = router.tick();
+    assert_eq!(harness.lock().lifecycle, ["terminated"]);
+    assert!(router.held_prompts.is_empty());
+    assert_eq!(router.state.notices.len(), 1, "the notice is uncertain");
+    assert!(router.state.topics[0].closed);
+}
+
+/// The last answer of an ended agent left uncertain on its way: the chat still
+/// hears that the agent ended and what was dropped, and its topic stays open.
+#[test]
+fn a_stop_says_what_it_did_though_the_last_answer_is_uncertain() {
+    let (_directory, harness, mut router) = platform_fixture("approval", true);
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "dropped sentinel", false);
+    router.tick().unwrap();
+    set_state(&harness, "running");
+    {
+        let mut h = harness.lock();
+        // The answer lies past the pages one tick reads, so /stop comes first.
+        let mut cursor = "baseline".to_owned();
+        for page in 0..PAGES_PER_TICK {
+            let next = format!("page-{page}");
+            h.batches.insert(Some(cursor), batch(&next, &[], true));
+            cursor = next;
+        }
+        h.batches.insert(
+            Some(cursor),
+            batch("finished", &[("last", "LAST ANSWER")], false),
+        );
+        h.fail_send_at = Some(h.send_attempts + 1);
+        h.sent.clear();
+    }
+    update(&mut router, &harness, 2, "/stop", false);
+    let _ = router.tick();
+    assert_eq!(harness.lock().lifecycle, ["terminated"]);
+    assert!(matches!(
+        router.state.topics[0].pending,
+        Some(Pending::Reply { .. })
+    ));
+    assert!(!router.state.topics[0].closed);
+    let said: Vec<_> = harness
+        .lock()
+        .sent
+        .iter()
+        .filter_map(|message| message["text"].as_str().map(str::to_owned))
+        .collect();
+    let times = |text: &str| said.iter().filter(|said| said.contains(text)).count();
+    assert_eq!(times("dropped"), 1, "{said:?}");
+    assert_eq!(times("Agent exit confirmed"), 1, "{said:?}");
+    assert_eq!(times("once that is settled"), 1, "{said:?}");
+    assert_eq!(times("send a new prompt here"), 0, "{said:?}");
+}
+
 /// An answer to a question that is gone stays one: refused, never held to go
 /// as an ordinary prompt.
 #[test]

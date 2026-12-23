@@ -956,40 +956,115 @@
  "deletions": [
   {
    "deleted": [
-    "Release"
+    {
+     "title": "Release"
+    }
    ],
    "total": 1,
    "error": null,
-   "toast": "Deleted Release"
+   "toast": [
+    "Deleted Release",
+    "done"
+   ]
   },
   {
    "deleted": [
-    "a",
-    "b"
+    {
+     "title": "a"
+    },
+    {
+     "title": "b"
+    }
    ],
    "total": 2,
    "error": null,
-   "toast": "Deleted 2 chats"
+   "toast": [
+    "Deleted 2 chats",
+    "done"
+   ]
   },
   {
    "deleted": [],
    "total": 1,
    "error": "Not yours",
-   "toast": "Not yours"
+   "toast": [
+    "Not yours",
+    "error"
+   ]
   },
   {
    "deleted": [],
    "total": 3,
    "error": "Not yours",
-   "toast": "Not yours"
+   "toast": [
+    "Not yours",
+    "error"
+   ]
   },
   {
    "deleted": [
-    "a"
+    {
+     "title": "a"
+    }
    ],
    "total": 3,
    "error": "Not yours",
-   "toast": "Deleted 1 of 3; Not yours"
+   "toast": [
+    "Deleted 1 of 3; Not yours",
+    "error"
+   ]
+  },
+  {
+   "deleted": [
+    {
+     "title": "Release",
+     "continues": "Its turn may go on."
+    }
+   ],
+   "total": 1,
+   "error": null,
+   "toast": [
+    "Deleted Release. Its turn may go on.",
+    "warning"
+   ],
+   "stays": true
+  },
+  {
+   "deleted": [
+    {
+     "title": "a"
+    },
+    {
+     "title": "b",
+     "continues": "Its turn may go on."
+    },
+    {
+     "title": "c",
+     "continues": "Another terminal has it open."
+    }
+   ],
+   "total": 3,
+   "error": null,
+   "toast": [
+    "Deleted 3 chats. b: Its turn may go on. c: Another terminal has it open.",
+    "warning"
+   ],
+   "stays": true
+  },
+  {
+   "deleted": [
+    {
+     "title": "a",
+     "continues": "Its turn may go on."
+    }
+   ],
+   "total": 2,
+   "error": "It is kept; stop keeping it first. Nothing was deleted.",
+   "toast": [
+    "Deleted 1 of 2; It is kept; stop keeping it first. Nothing was deleted. a: Its turn may go on.",
+    "error"
+   ],
+   "stays": true
   }
  ]
 }

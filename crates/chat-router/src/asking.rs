@@ -68,7 +68,7 @@ impl Router {
         }
     }
 
-    /// The topic's open question menus and approval lose their buttons, each
+    /// The topic's open question menus and approvals lose their buttons, each
     /// saying how it can still be answered: the agent exited or restarted. A
     /// terminal dialog the chat was told of went with it.
     pub(super) fn retire_asks(&mut self, index: usize, answerable: Answerable) -> Result<()> {
@@ -77,8 +77,8 @@ impl Router {
             return Ok(());
         };
         let menus = std::mem::take(&mut self.state.topics[index].question_menus);
-        let approval = self.state.topics[index].approval.take();
-        if menus.is_empty() && approval.is_none() {
+        let approvals = std::mem::take(&mut self.state.topics[index].approvals);
+        if menus.is_empty() && approvals.is_empty() {
             return Ok(());
         }
         // Forgotten before the cleanup, which is never retried.
@@ -88,12 +88,12 @@ impl Router {
                 .effect()?
                 .clear_unanswerable(&destination, &id, answerable.clone());
         }
-        if let Some(menu) = approval {
+        for menu in approvals {
             let _ = self.effect()?.settle_approval(
                 &destination,
                 &menu.message,
                 crate::app_wire::ApprovalDecision::Closed,
-                (!menu.terminal).then_some(answerable),
+                (!menu.terminal).then(|| answerable.clone()),
             );
         }
         Ok(())
@@ -451,26 +451,10 @@ impl Router {
 
     fn hold_behind(&mut self, update: &Incoming, agent: &Agent, until: &str) -> Result<()> {
         let key = agent.conversation_key.clone();
-        let before = self.held_prompts.get(&key).map_or(0, |held| held.len());
-        self.hold_question_input(update, &key, &agent.process_key)?;
-        if self.held_prompts.get(&key).map_or(0, |held| held.len()) == before {
-            return Ok(()); // Refused: the queue is full.
+        if !self.hold_input(update, &key, &agent.process_key, "16 messages already wait for what the agent asks. This one was not sent or held; answer the agent first.")? {
+            return Ok(());
         }
-        let mut marked = false;
-        if let Some(message) = update.message_id.as_deref() {
-            marked = self
-                .effect()?
-                .input_delivery(
-                    &update.destination,
-                    message,
-                    Some(crate::app_wire::Receipt::Waiting),
-                )
-                .unwrap_or(false);
-            let _ = self
-                .effect()?
-                .input_cancellable(&update.destination, message);
-        }
-        if !marked {
+        if !self.show_waiting(update)? {
             self.notice(
                 &update.destination,
                 &if is_command(update) {
@@ -645,44 +629,43 @@ impl Router {
         Ok(id)
     }
 
-    /// Shows the agent's open permission dialog, with Allow/Deny where the
-    /// owner can answer it from here, and settles it once it closes. True
-    /// while shown.
-    pub(super) fn sync_approval(&mut self, index: usize, agent: &Agent) -> Result<bool> {
+    /// Shows each permission dialog the agent has open, its subagents' too,
+    /// on a card of its own, with Allow/Deny where the owner can answer it
+    /// from here, and settles each once it closes. True while any is shown.
+    pub(super) fn sync_approvals(&mut self, index: usize, agent: &Agent) -> Result<bool> {
         if !self.transport.capabilities().approval_buttons {
             return Ok(false);
         }
-        let open = if agent.state == AgentState::Approval {
+        let open: Vec<vendetta_protocol::relayed::Approval> = if agent.state == AgentState::Approval
+        {
             let read = self.call("read_agent_approval", json!({"id": agent.id}))?;
             ensure!(read["id"] == agent.id, "Approval target changed");
-            serde_json::from_value::<Option<vendetta_protocol::relayed::Approval>>(
-                read["approval"].clone(),
-            )
-            .ok()
-            .flatten()
+            let told = read["approvals"].as_array().into_iter().flatten();
+            told.filter_map(|open| serde_json::from_value(open.clone()).ok())
+                .collect()
         } else {
-            None
+            Vec::new()
         };
-        let current = self.state.topics[index].approval.clone();
-        if let (Some(menu), Some(open)) = (&current, &open)
-            && menu.id == open.id
-            && menu.process_key == agent.process_key
-        {
-            // Another dialog opened beside it, or closed: the same card loses
-            // or gains its buttons.
-            if menu.terminal != open.terminal {
-                self.turn_approval(index, menu, open)?;
-            }
-            return Ok(true);
+        if open.is_empty() && self.state.topics[index].approvals.is_empty() {
+            return Ok(false);
         }
         let destination = self.state.topics[index]
             .destination
             .clone()
             .context("Unbound approval topic")?;
-        if let Some(menu) = current {
+        let (kept, closed): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.state.topics[index].approvals)
+                .into_iter()
+                .partition(|menu| {
+                    menu.process_key == agent.process_key
+                        && open.iter().any(|open| open.id == menu.id)
+                });
+        self.state.topics[index].approvals = kept;
+        if !closed.is_empty() {
             // Forgotten before the cleanup, which is never retried.
-            self.state.topics[index].approval = None;
             self.save()?;
+        }
+        for menu in closed {
             let why = if menu.process_key == agent.process_key {
                 Why::Closed
             } else {
@@ -696,14 +679,32 @@ impl Router {
                 (!menu.terminal).then(|| Answerable::no_longer(why)),
             );
         }
-        let Some(open) = open else {
-            return Ok(false);
-        };
+        for open in &open {
+            let shown = self.state.topics[index]
+                .approvals
+                .iter()
+                .position(|menu| menu.id == open.id);
+            match shown {
+                Some(at) => self.turn_approval(index, at, open)?,
+                None => self.show_approval(index, agent, &destination, open)?,
+            }
+        }
+        Ok(!self.state.topics[index].approvals.is_empty())
+    }
+
+    /// Sends the card of `open`, and remembers its buttons.
+    fn show_approval(
+        &mut self,
+        index: usize,
+        agent: &Agent,
+        destination: &Destination,
+        open: &vendetta_protocol::relayed::Approval,
+    ) -> Result<()> {
         ensure!(
-            !self.notice_pending(&destination),
+            !self.notice_pending(destination),
             "An earlier notice for this destination has an uncertain outcome; it will not be replayed"
         );
-        let (token, parts) = self.approval_parts(&open)?;
+        let (token, parts) = self.approval_parts(open)?;
         let count = parts.len();
         for (chunk, part) in parts.iter().enumerate() {
             self.active()?;
@@ -716,11 +717,11 @@ impl Router {
             if chunk + 1 == count {
                 let message = self
                     .approval_send(agent, |router| {
-                        router.delivery()?.send_tracked(&destination, part)
+                        router.delivery()?.send_tracked(destination, part)
                     })
                     .map_err(|_| anyhow::anyhow!("Approval send outcome is uncertain"))?;
                 ensure!(bounded(&message, 256), "Invalid approval receipt");
-                self.state.topics[index].approval = Some(ApprovalMenu {
+                self.state.topics[index].approvals.push(ApprovalMenu {
                     id: open.id.clone(),
                     process_key: agent.process_key.clone(),
                     message,
@@ -728,7 +729,7 @@ impl Router {
                     terminal: open.terminal,
                 });
             } else {
-                self.approval_send(agent, |router| router.delivery()?.send(&destination, part))
+                self.approval_send(agent, |router| router.delivery()?.send(destination, part))
                     .map_err(|_| {
                         anyhow::anyhow!(
                             "Messaging notice outcome is uncertain; it will not be replayed"
@@ -738,7 +739,7 @@ impl Router {
             self.state.notices.pop();
             self.save()?;
         }
-        Ok(true)
+        Ok(())
     }
 
     /// The card of `open` as its messages, the last holding it, its buttons
@@ -763,26 +764,29 @@ impl Router {
         Ok((token, parts))
     }
 
-    /// Shows `open` on the card it already has, now answerable here or not.
+    /// Shows `open` on the card it already has, once it is answerable here or
+    /// no longer is: that card loses or gains its buttons.
     fn turn_approval(
         &mut self,
         index: usize,
-        menu: &ApprovalMenu,
+        at: usize,
         open: &vendetta_protocol::relayed::Approval,
     ) -> Result<()> {
+        if self.state.topics[index].approvals[at].terminal == open.terminal {
+            return Ok(());
+        }
         let destination = self.state.topics[index]
             .destination
             .clone()
             .context("Unbound approval topic")?;
         let (token, parts) = self.approval_parts(open)?;
-        self.state.topics[index].approval = Some(ApprovalMenu {
-            token,
-            terminal: open.terminal,
-            ..menu.clone()
-        });
+        let menu = &mut self.state.topics[index].approvals[at];
+        menu.token = token;
+        menu.terminal = open.terminal;
+        let message = menu.message.clone();
         self.save()?;
         let last = parts.last().context("Approval has no visible text")?;
-        let _ = self.effect()?.edit(&destination, &menu.message, last);
+        let _ = self.effect()?.edit(&destination, &message, last);
         Ok(())
     }
 
@@ -952,27 +956,27 @@ impl Router {
             }
         };
         let token = fields[1];
-        let Some(index) = self.state.topics.iter().position(|topic| {
-            topic.destination.as_ref() == Some(&update.destination)
-                && topic
-                    .approval
-                    .as_ref()
-                    .is_some_and(|menu| menu.token == token)
-        }) else {
+        let pressed = self
+            .state
+            .topics
+            .iter()
+            .enumerate()
+            .filter(|(_, topic)| topic.destination.as_ref() == Some(&update.destination))
+            .find_map(|(index, topic)| {
+                let mut menus = topic.approvals.iter();
+                Some((index, menus.position(|menu| menu.token == token)?))
+            });
+        let Some((index, at)) = pressed else {
             // Settled already, perhaps by an edit whose outcome is unknown,
             // which is never replayed.
             self.callback_refusal(update, "This approval is no longer open. Nothing was sent.");
             return Ok(());
         };
-        let menu = self.state.topics[index]
-            .approval
-            .clone()
-            .context("Approval menu vanished")?;
+        let menu = self.state.topics[index].approvals.remove(at);
         let key = self.state.topics[index].conversation_key.clone();
         let current = self.target(&key, false).ok().filter(|agent| {
             agent.process_key == menu.process_key && agent.state == AgentState::Approval
         });
-        self.state.topics[index].approval = None;
         self.save()?;
         use crate::app_wire::ApprovalDecision;
         let Some(agent) = current else {
@@ -1014,7 +1018,10 @@ impl Router {
         );
         match answer {
             Ok(receipt) if receipt["answered"] == true => {
-                self.answered_approvals.insert(agent.process_key.clone());
+                // Another still open keeps the agent waiting.
+                if self.state.topics[index].approvals.is_empty() {
+                    self.answered_approvals.insert(agent.process_key.clone());
+                }
                 self.callback_notice(update, if allow { "Allowed" } else { "Denied" });
             }
             Ok(_) => {

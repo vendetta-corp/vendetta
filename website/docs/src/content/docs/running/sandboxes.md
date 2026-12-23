@@ -17,7 +17,9 @@ apps. Projects stay local unless you list them. A sandbox is a container or a [V
 project's [places](/using/projects/#where-agents-run).
 
 Inside, Claude Code, omp, Codex, and agy run without asking for approval, whatever your
-`[harnesses]` say for agents on this host: the container is the boundary. Claude and omp use
+`[harnesses]` say for agents on this host: the container is the boundary. Claude still asks
+before a [removal it finds dangerous](/using/agents/#launch-arguments), such as `rm -rf "$DIR"/*`;
+your setting for that stays on this host too. Claude and omp use
 your Claude login through the [Claude proxy](#your-claude-login); Codex and agy use your Codex
 and Google logins the same way once the project is granted them, else their own. git to your
 git hosts uses your [git login](#your-git-login): no token is ever inside the sandbox.

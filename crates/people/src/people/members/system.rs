@@ -61,7 +61,8 @@ impl System {
                 command
             }
             Program::Vendetta => vendetta_instance::command(
-                std::env::current_exe().unwrap_or_else(|_| PathBuf::from("vendetta")),
+                crate::people::sandboxes::cli::installed_exe()
+                    .unwrap_or_else(|_| PathBuf::from("vendetta")),
             ),
             Program::Podman(ref path) => vendetta_instance::command(path),
         }

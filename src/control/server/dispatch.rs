@@ -239,7 +239,7 @@ pub(super) fn try_handle(
             let (call, plugin, answer) =
                 vendetta_plugins::ui::begin_command(&serde_json::to_value(&args)?, caller)?;
             hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
-            vendetta_plugins::ui::wait(call, &answer, vendetta_plugins::ui::COMMAND_TIME)
+            vendetta_plugins::ui::wait(call, &answer, rpc_plugins::COMMAND_TIME)
         })(),
         // In a sandbox, its host's link calls the services that take it.
         vendetta_people::people::remote_services::METHOD => (|| -> Result<Value> {
@@ -710,6 +710,7 @@ pub(super) fn try_handle(
                 control.call("list_agents", json!({}))?;
                 control.call("list_history", json!({}))?;
             }
+            control.sweep_pictures();
             let generation = pictures::generation();
             if args.since == Some(generation) {
                 return Ok(serde_json::to_value(

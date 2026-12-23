@@ -15,10 +15,8 @@ use std::{
     },
     time::Duration,
 };
+use vendetta_protocol::rpc::plugins::HOST_COMMAND_TIME;
 
-/// How long a command waits for the host: the host's own plugin call's
-/// time, with room for the link.
-pub const WAIT: Duration = Duration::from_secs(40);
 /// Calls waiting at once, at most.
 pub(super) const MAX: usize = 32;
 
@@ -153,9 +151,9 @@ pub fn reply(call: u64, result: Result<Value, String>) {
     }
 }
 
-/// Waits for the host's answer; past `WAIT` the call is dropped.
+/// Waits for the host's answer to a plugin command; past its time the call is dropped.
 pub fn wait(call: u64, answer: &Receiver<Result<Value, String>>) -> Result<Value> {
-    wait_for(call, answer, WAIT)
+    wait_for(call, answer, HOST_COMMAND_TIME)
 }
 
 /// Waits `time` for the host's answer, for a call that waits on the owner

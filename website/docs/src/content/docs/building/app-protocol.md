@@ -95,7 +95,7 @@ past those 20, by topic, `""` for the root chat. `older {request, topic?, before
 limit?}` reads them: up to `limit` (at most 100, else 50) of the chat's messages
 ordered before message ID `before`, whether the server still holds that one or
 not, or its newest when `before` is empty, as `older_result {request, topic?, before, messages, more}`, oldest first, to
-that connection alone; `more` says it holds older ones still. A client asks when the
+that connection alone, after the events of what it holds; `more` says it holds older ones still. A client asks when the
 owner scrolls up past the oldest message it holds, or opens an `older` chat
 holding none of its messages, and when a snapshot's oldest
 message in an `older` chat is newer than the newest it held before: it asks
@@ -561,7 +561,8 @@ another worker's are. `create` and `project_set` take those names back.
 the worker's (`linux`, `macos`, …). `icon` is the owner's pick: one of `linux`, `apple`,
 `desktop`, `laptop`, `server`, `raspberry-pi`, `cloud`, or one emoji; absent, clients draw
 `apple` for `macos` and `linux` for any other. `url` is its endpoint's `wss://…/v1`, only
-on the coordinator's app, absent for a worker with no app endpoint; `state` is `linked` or
+on the coordinator's app, absent for a worker with no app endpoint and for a
+[host](/running/hosts/) a worker made; `state` is `linked` or
 `unreachable`, as the coordinator's registry has it. A worker's app serves the list it last
 heard from the coordinator: while its link is down, every other worker reads `unreachable`.
 A `workers` event carries the whole list again whenever it changes, as a worker links or
@@ -574,8 +575,9 @@ A device paired with the coordinator is paired with each worker too: while the c
 does not answer, a client connects to a worker's `url` (never to one without) with the same
 token, takes a snapshot there, and returns to the coordinator once it answers again. Time
 the client spent suspended or hidden is no silence: back, it tries the coordinator first. It
-keeps the coordinator's `workers` for that: a direct worker's list, which has no `url`,
-never replaces them.
+keeps the coordinator's last `workers` for that, across its own restarts too: a worker that
+list gives no `url` is not tried any more, and a direct worker's list, which has none,
+neither takes a `url` away nor adds one.
 
 Each endpoint numbers its chats itself, so one conversation's topic has another `id`
 on the coordinator than on a worker. A topic's `fleet_key` names its conversation alike
@@ -586,7 +588,7 @@ Once a switched-to endpoint's snapshot is in, a client moves its open
 chat and its drafts to the topics with the same `fleet_key` through the kit's
 `carry` (`crates/kit/src/carry.rs`, cases in `fixtures/kit/carry.json`). A just-started
 endpoint may name a conversation only after its snapshot, in a later `topic`: the open chat
-and its draft wait for that up to 30 s, then a chat with no counterpart closes, never
+and its draft wait for that up to 60 s, then a chat with no counterpart closes, never
 swapped for another. The kit holds such a chat's messages by `fleet_key` until a `topic` or
 snapshot names that key, since the hello's `known` kept them out of the snapshot. The coordinator's app keeps one
 topic per conversation as the worker it is relayed through changes.
@@ -918,8 +920,8 @@ holds its prompt.` Sends are refused meanwhile, `terminal_prompt`. Once it close
 message is edited to say so; once a newer card or notice tells what the terminal shows, to
 `See the newer message below for what Claude's terminal shows.`
 
-A Claude Code session's permission dialog comes as a message naming the
-call in its text, `Approval needed`, with `Allow once` and `Deny` buttons bound to that
+Each permission dialog of a Claude Code session, its subagents' too, comes as a message
+naming the call in its text, `Approval needed`, with `Allow once` and `Deny` buttons bound to that
 dialog of that process, and `approval`: `tool`, and when known `title` (what the call is
 for), `code` (the command or other text it acts on), `path`, `old` and `new` (an edit's
 text and its replacement, or a write's content as `new`), `args` (its other arguments,
@@ -929,8 +931,8 @@ beyond what its harness can say: a client shows that and asks before it allows o
 A press answers it once (`answer_agent_approval`): its buttons go and its
 `approval` gains `decision`, `allowed` or `denied`. Allowed, the call ends unrun and the
 agent makes it again, which runs once; denied, it is refused. One only the agent's
-terminal can answer has `terminal: true` and no buttons, and a subagent's has `agent`,
-its task. When the dialog closes in
+terminal can answer has `terminal: true` and no buttons. A subagent's has `agent`, its
+task. Several may be open in one chat. When the dialog closes in
 the terminal or changes, the buttons go with `decision: closed`; a `buttons_cleared`
 event for an approval a client holds means the same. Other dialogs appear only as
 topic state and a notice.
@@ -1839,29 +1841,31 @@ fetch it again after reconnecting. A `/read` and its answer, which starts `Termi
 (untrusted; read-only`, arrive as `message` events only: no snapshot or history holds them, and
 clients show the screen apart from the chat.
 
-`stop {topic}` ends the live agent behind a chat with the core's guarded
-shutdown (`close_agent`): one SIGTERM to its exact process, refused while a
-question or approval is open, then a confirmed exit. Nothing is typed into its
-terminal or added to the chat. It replies `{}` once the agent exited; the
-chat's `topic` event then shows `exited`, and a later prompt there resumes the
-conversation. `ok: false` means nothing was stopped (no live agent, several,
-or a question or approval to resolve in the agent's terminal first), unless it
-is `uncertain`. Typing `/stop` keeps working as before.
+`stop {topic}` ends the live agent behind a chat with the core's guarded shutdown
+(`close_agent`): one SIGTERM to its exact process, refused while a question or
+approval is open, then a confirmed exit. Nothing is typed into its terminal or added
+to the chat. It replies `{continues?}` once the agent exited; the chat's `topic`
+event then shows `exited`, and a later prompt there resumes the conversation.
+`continues` is a sentence to show: why what the agent was doing goes on, or may,
+without it, such as in another terminal that has its conversation open. `ok: false`
+means nothing was stopped (no live agent, several, or a question or approval to
+resolve in the agent's terminal first), unless it is `uncertain`. Typing `/stop`
+keeps working as before.
 
-An agent the SIGTERM does not end within 5 s is stopping: `stop` replies `{stopping:
-true}`, and the chat's `topic` carries `stopping_ms` until the process exits. Clients
-show the control as "Stopping 0:07", counting from `stopping_ms`, and once
+An agent the SIGTERM does not end within 5 s is stopping: `stop` replies `{stopping: true,
+continues?}`, and the chat's `topic` carries `stopping_ms` until the process exits.
+Clients show the control as "Stopping 0:07", counting from `stopping_ms`, and once
 `FORCE_STOP_AFTER_MS` (10 s) passed as Force stop (the kit's `stop_control`), which sends
-`force_stop {topic}`: SIGKILL to that same process (`kill_agent`), even with a question
-or approval open. It replies `{}` once the process exited; `ok: false` when the chat's
-agent is not the process the Stop reached, such as a new run of its conversation.
+`force_stop {topic}`: SIGKILL to that same process (`kill_agent`), even with a question or
+approval open. It replies `{}` once the process exited; `ok: false` when the chat's agent
+is not the process the Stop reached, such as a new run of its conversation.
 
 `restart {topic, force?}` stops the chat's agent and resumes its conversation in the same
-chat on the harness build a launch starts now (`restart_agent`); messages it still held are
-sent again once it takes input. It replies `{resending, continues?}`: how many, and
-why what it was doing goes on, or may, without it. Refused, `ok: false` with a message
-starting `busy:`, while it works or a question or approval is open: clients ask (the kit's
-`force_restart_prompt`) and send `restart {topic, force: true}`.
+chat on the harness build a launch starts now (`restart_agent`); messages it still held
+are sent again once it takes input. It replies `{resending, continues?}`: how many, and
+`continues` as `stop`'s. Refused, `ok: false` with a message starting `busy:`, while it
+works or a question or approval is open: clients ask (the kit's `force_restart_prompt`)
+and send `restart {topic, force: true}`.
 
 `interrupt {topic}` ends the agent's current turn, as Escape does in its
 terminal (`interrupt_agent`); the agent keeps running and waits for the next
@@ -1888,13 +1892,13 @@ chat, or a `history` entry without one, once the owner confirmed it where they c
 Delete: it stops a live agent with one SIGTERM once it is idle, waits for its confirmed
 exit, then deletes the conversation with its app chat, Telegram topics, and Discord
 channels, with all their messages; its files stay. Nothing is sent into the chat. It
-replies `{conversation_key}`; the entry leaves `history`, the app chat goes with a
-`topic_deleted` event, and Telegram and Discord follow once their routers run. It is
-refused, changing nothing, for the Master, a kept conversation, a manager whose team
-still has members, an agent working, asking, or awaiting an approval, and another
-person's agent; show the `message` where Delete was chosen. Typing `/delete` in a chat
-still asks there; apps never send it. Auto-delete removes a conversation the same way,
-with the same `topic_deleted` event.
+replies `{conversation_key, continues?}`, `continues` as `stop`'s; the entry leaves
+`history`, the app chat goes with a `topic_deleted` event, and Telegram and Discord
+follow once their routers run. It is refused, changing nothing, for the Master, a kept
+conversation, a manager whose team still has members, an agent working, asking, or
+awaiting an approval, and another person's agent; show the `message` where Delete was
+chosen. Typing `/delete` in a chat still asks there; apps never send it. Auto-delete
+removes a conversation the same way, with the same `topic_deleted` event.
 
 `project_colors` (the core's `project_colors`) replies `{colors: [{project,person?,color}]}`,
 every project colour kept, each live project's among them (a live project gets one the first

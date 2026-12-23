@@ -4,7 +4,7 @@ import * as chat from "../kit/chatState";
 import type { ApprovalCard } from "../kit/approval";
 import type { AgentState } from "../kit/models";
 import { useApp } from "../model/store";
-import { ApprovalCall, PartialNote } from "./ApprovalCall";
+import { ApprovalCall, CallMaker, PartialNote } from "./ApprovalCall";
 import { ChatPicture, PlaceLine, StateGlyph, usePlace } from "./common";
 
 /** The list's row opened up: its state, its title, what it asks and where it runs, then the call it wants to make and the answers. */
@@ -42,6 +42,7 @@ export function AskCard({ ref, topic, state, says, call, href, end, children, ..
         </header>
         {says && <p className="ask-card__says">{says}</p>}
         <PlaceLine parts={place} provider={info?.provider} className="ask-card__place" />
+        {call && <CallMaker call={call} />}
         {call && <ApprovalCall call={call} />}
         {call && <PartialNote call={call} />}
         {children}
