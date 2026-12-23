@@ -232,7 +232,8 @@ pub fn run_reading(
         .name("job".into())
         .spawn(move || {
             let tail = Arc::new(Mutex::new(String::new()));
-            let (mut child, readers) = match follow(&id, &mut command, input, &tail) {
+            let left = Arc::new(Mutex::new(Vec::new()));
+            let (mut child, readers) = match follow(&id, &mut command, input, &tail, &left) {
                 Ok(started) => started,
                 Err(error) => return fail(&id, format!("{error:#}")),
             };
@@ -244,6 +245,11 @@ pub fn run_reading(
             let ok = status.is_some_and(|status| status.success());
             let result = done(ok);
             let output = tail.lock().unwrap().trim().to_owned();
+            if ok {
+                for line in left.lock().unwrap().iter() {
+                    println!("Job {id}: {line}");
+                }
+            }
             update(&id, |job| {
                 if ok {
                     job.state = State::Done;
@@ -261,12 +267,27 @@ pub fn run_reading(
     Ok(())
 }
 
+/// The most lines kept of what a job left undone.
+const LEFT_MAX: usize = 256;
+
+/// Keeps a line naming what a job left undone, however much it prints after:
+/// one that ends well has no other place for it, a failed one's output is its
+/// error. A URL in it is kept without its login.
+fn keep_left(left: &Mutex<Vec<String>>, line: &str) {
+    let mut left = left.lock().unwrap();
+    if line.starts_with(crate::people::sandboxes::updates::LEFT) && left.len() < LEFT_MAX {
+        let line = vendetta_base::project_identity::without_login(line);
+        left.push(line.chars().take(1024).collect());
+    }
+}
+
 /// Starts the command, with a reader of each of its outputs.
 fn follow(
     id: &str,
     command: &mut Command,
     input: Option<String>,
     tail: &Arc<Mutex<String>>,
+    left: &Arc<Mutex<Vec<String>>>,
 ) -> Result<(LastingChild, [thread::JoinHandle<()>; 2])> {
     let mut child = LastingChild::spawn(command).context("Start the job's command")?;
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
@@ -275,7 +296,7 @@ fn follow(
     }
     let stdout = child.stdout.take().context("No stdout")?;
     let stderr = child.stderr.take().context("No stderr")?;
-    let (out_id, out_tail) = (id.to_owned(), tail.clone());
+    let (out_id, out_tail, out_left) = (id.to_owned(), tail.clone(), left.clone());
     let out = vendetta_instance::Builder::new()
         .name("job-out".into())
         .spawn(move || {
@@ -285,6 +306,7 @@ fn follow(
                     let step = step.to_owned();
                     update(&out_id, |job| job.step = Some(step));
                 }
+                keep_left(&out_left, &line);
                 keep_tail(&out_tail, &line);
             }
         })?;
@@ -330,6 +352,27 @@ mod tests {
         assert_eq!(step_of("== groceries: image"), Some("image"));
         assert_eq!(step_of("$ sudo true"), None);
         assert_eq!(step_of("== ana: two words"), None);
+    }
+
+    #[test]
+    fn a_job_that_ended_well_still_names_the_agents_it_did_not_resume() {
+        // More follows than the tail its record keeps.
+        let script = "echo 'Not resumed Notes (codex:1): it had no turn yet'; \
+                      i=0; while [ $i -lt 400 ]; do echo \"Pulled layer $i of the image\"; i=$((i+1)); done";
+        let mut command = command(&["sh".into(), "-c".into(), script.into()]).unwrap();
+        let (tail, left) = (Arc::default(), Arc::default());
+        let (mut child, readers) = follow("none", &mut command, None, &tail, &left).unwrap();
+        child
+            .wait_until(Instant::now() + Duration::from_secs(20))
+            .unwrap();
+        for reader in readers {
+            reader.join().unwrap();
+        }
+        assert!(!tail.lock().unwrap().contains("Notes"));
+        assert_eq!(
+            *left.lock().unwrap(),
+            ["Not resumed Notes (codex:1): it had no turn yet"]
+        );
     }
 
     #[test]

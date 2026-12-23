@@ -147,12 +147,16 @@ fn transcribed(client: &vendetta_protocol_rt::Client, live: &[Value]) -> Result<
     Ok(transcribed)
 }
 
+/// How a line naming an agent a recreate did not bring back starts. The
+/// worker keeps these in its log when the job ends well (`admin::jobs`).
+pub(crate) const LEFT: &str = "Not resumed ";
+
 /// What a recreate brings back of a sandbox's running agents.
 #[derive(Default)]
 pub(super) struct Restore {
     /// Conversations resumed on the same conversation after.
     keys: Vec<String>,
-    /// Agents that had no turn yet, named as not restored.
+    /// Agents that had no turn yet, named as not resumed.
     lost: Vec<String>,
     /// A Master ran: its worker's `start_master` starts it again, turn or
     /// not, as nothing else does on a person's worker.
@@ -191,9 +195,7 @@ pub(super) fn running_conversations(sandbox: &str) -> Restore {
     match listed {
         Ok((live, transcribed)) => Restore::of(&live, &transcribed),
         Err(error) => {
-            println!(
-                "{sandbox}: its agents are not resumed, the worker did not list them: {error:#}"
-            );
+            println!("{LEFT}{sandbox}'s agents: the worker did not list them: {error:#}");
             Restore::default()
         }
     }
@@ -206,7 +208,7 @@ pub(super) fn running_conversations(sandbox: &str) -> Restore {
 /// project file's reconciler got there first) is back.
 pub(super) fn resume(context: &Sandboxes, sandbox: &super::Sandbox, restore: &Restore) {
     for agent in &restore.lost {
-        println!("Not restored {agent}: it had no turn yet, so no conversation to resume");
+        println!("{LEFT}{agent}: it had no turn yet, so no conversation to resume");
     }
     if restore.master {
         start_master(&sandbox.name);
@@ -215,7 +217,7 @@ pub(super) fn resume(context: &Sandboxes, sandbox: &super::Sandbox, restore: &Re
     let runtime = match context.on(sandbox) {
         Ok(runtime) => runtime,
         Err(error) => {
-            println!("{}: its agents are not resumed: {error:#}", sandbox.name);
+            println!("{LEFT}{}'s agents: {error:#}", sandbox.name);
             return;
         }
     };
@@ -224,7 +226,7 @@ pub(super) fn resume(context: &Sandboxes, sandbox: &super::Sandbox, restore: &Re
         let inner = match vendetta_protocol::sandbox_identity(key) {
             Some((name, inner)) if name == sandbox.name => inner,
             _ => {
-                println!("Not resumed {key}: not a key of {}", sandbox.name);
+                println!("{LEFT}{key}: not a key of {}", sandbox.name);
                 continue;
             }
         };
@@ -241,11 +243,11 @@ pub(super) fn resume(context: &Sandboxes, sandbox: &super::Sandbox, restore: &Re
                     std::thread::sleep(vendetta_protocol::timer("RESUME_AGAIN", RESUME_AGAIN));
                 }
                 Ok(output) => {
-                    println!("Not resumed {key}: {}", output.stderr.trim());
+                    println!("{LEFT}{key}: {}", output.stderr.trim());
                     break;
                 }
                 Err(error) => {
-                    println!("Not resumed {key}: {error:#}");
+                    println!("{LEFT}{key}: {error:#}");
                     break;
                 }
             }
@@ -265,7 +267,7 @@ fn start_master(sandbox: &str) {
                 std::thread::sleep(vendetta_protocol::timer("RESUME_AGAIN", RESUME_AGAIN));
             }
             Err(error) => {
-                println!("{sandbox}: its Master did not start again: {error:#}");
+                println!("{LEFT}{sandbox}'s Master: {error:#}");
                 return;
             }
         }
