@@ -500,19 +500,22 @@ impl Monitor {
         self.reuse_within = within;
     }
 
-    /// The process table a discovery works from: `/proc` read whole, or
-    /// the last one, completed with `wanted` and their ancestors (see
-    /// [`Self::reuse_table`]). Whether it is the last one.
     /// Whether the next discovery may reuse the last table.
     fn reusable(&self) -> bool {
         matches!((self.reuse_within, self.read_at),
             (Some(within), Some(at)) if at.elapsed() < within && !self.processes.is_empty())
     }
 
+    /// The process table a discovery works from: `/proc` read whole, or
+    /// the last one, with `wanted` read again and their ancestors (see
+    /// [`Self::reuse_table`]). Whether it is the last one.
     fn table(&mut self, wanted: impl Iterator<Item = u32>) -> (HashMap<u32, (u32, String)>, bool) {
         if self.reusable() {
             let mut table = (*self.processes).clone();
             for pid in wanted {
+                // Read again though known: a pane's shell the last read found
+                // is the agent it since ran in its place.
+                table.remove(&pid);
                 let mut current = pid;
                 for _ in 0..128 {
                     if current == 0 || table.contains_key(&current) {
