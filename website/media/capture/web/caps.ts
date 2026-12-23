@@ -221,8 +221,6 @@ const takes: Take[] = [
 
   // Pages, apps, changes, and schedules, more of them.
   { slug: "pin-page-focus", world: "showcase", route: "#/topic/growth", view: MAIN, alt: "A page pinned above the chat's messages: Pricing options stays in reach while the chat goes on" },
-  { slug: "home-pins-focus", world: "showcase", route: "#/settings", view: MAIN, alt: "Settings, Home Screen: the pages and apps pinned to open full screen as their own web apps",
-    arrange: async (page) => { await settingsTo(page, "Home Screen"); } },
   { slug: "give-app-focus", world: "showcase", route: "#/p/apps/apps", view: MAIN, alt: "An app's page: Send to an agent, New agent with it, its preview, and what it does",
     arrange: async (page) => { await page.getByText("Board", { exact: true }).nth(1).click(); await sleep(1500); } },
   { slug: "comments-follow-focus", world: "showcase", route: "#/p/diff/changes", view: MAIN, alt: "Review threads on revision 2 of a change: one followed its line to where the code moved, one made on r1 is marked outdated",
