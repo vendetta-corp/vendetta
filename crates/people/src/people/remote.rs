@@ -239,6 +239,28 @@ pub fn extend(listing: &mut Value, list: &str, added: Vec<Value>) {
     }
 }
 
+/// Adds `recorded`, conversations a remote still records, to a history
+/// listing's, which has the list only when it holds one.
+pub fn add_recorded(listing: &mut Value, recorded: Value) {
+    let Value::Array(recorded) = recorded else {
+        return;
+    };
+    if recorded.is_empty() {
+        return;
+    }
+    match listing["recorded"].as_array_mut() {
+        Some(all) => all.extend(recorded),
+        None => listing["recorded"] = json!(recorded),
+    }
+}
+
+/// Adds the conversations `answer` still records to `recorded`, a list.
+pub fn take_recorded(recorded: &mut Value, answer: &Value) {
+    if let (Some(all), Some(more)) = (recorded.as_array_mut(), answer["recorded"].as_array()) {
+        all.extend(more.iter().cloned());
+    }
+}
+
 /// Sorts a history listing's `entries` newest first by `updated_ms`, the
 /// last activity each row shows, whatever their state or where they run;
 /// ties keep their order.

@@ -1260,6 +1260,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         }
         return Ok(listing);
     }
+    let unread = history::unread();
     let listed = {
         let mut listed = history::refresh_conversations(&panes, &control.unplaced, &keys);
         listed.truncate(limit);
@@ -1368,6 +1369,32 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     vendetta_agents::agents::bindings::mark(&mut entries);
     vendetta_agents::agents::annotations::mark(&mut entries);
     let mut listing = json!({ "entries": entries });
+    // This worker's own, not among the entries.
+    let left_out: Vec<&str> = keys
+        .iter()
+        .copied()
+        .filter(|key| {
+            vendetta_protocol::conversation_identity(key).is_some()
+                || vendetta_protocol::process_identity(key).is_some()
+        })
+        .filter(|key| {
+            listing["entries"]
+                .as_array()
+                .is_none_or(|entries| entries.iter().all(|e| e["conversation_key"] != *key))
+        })
+        .collect();
+    if !left_out.is_empty() {
+        let recorded = history::recorded_of(&left_out);
+        if !recorded.is_empty() {
+            listing["recorded"] = recorded
+                .into_iter()
+                .map(|key| json!({"conversation_key": key}))
+                .collect();
+        }
+    }
+    if history::unread() != unread {
+        listing["incomplete"] = json!(true);
+    }
     vendetta_people::people::remote::sort_history(&mut listing);
     Ok(listing)
 }

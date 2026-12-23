@@ -159,9 +159,23 @@ vendetta_instance::instance_local! {
         std::sync::Mutex::new(None);
 }
 
+vendetta_instance::instance_local! {
+    static UNREAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+}
+
+/// How many times a journal, or all of them, could not be read: a caller that
+/// must know a conversation is gone compares it before and after its read.
+pub fn unread() -> u64 {
+    UNREAD.load(std::sync::atomic::Ordering::Acquire)
+}
+
+fn count_unread() {
+    UNREAD.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
 impl Journals {
     /// Each journal's entries, parsed again only when its file changed. A
-    /// journal that cannot be read or parsed is left out, as before.
+    /// journal that cannot be read or parsed is left out, and [`unread`] counts it.
     fn read(files: impl Iterator<Item = (PathBuf, Stamp)>) -> Vec<Journal> {
         let wanted: Vec<(PathBuf, Stamp)> = files.collect();
         let mut hits: Vec<Option<Journal>> = Vec::with_capacity(wanted.len());
@@ -183,6 +197,8 @@ impl Journals {
         for (idx, path, stamp) in misses {
             if let Some(entries) = read_journal(&path) {
                 loaded.push((idx, path, stamp, std::sync::Arc::new(entries)));
+            } else {
+                count_unread();
             }
         }
         let mut cache = JOURNALS.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -915,6 +931,22 @@ pub fn recorded(key: &str) -> Vec<Entry> {
     recorded_in(&directory(), key, chrono::Utc::now().timestamp_millis())
 }
 
+/// Those of `keys` that a journal records, at any age, though a listing may
+/// give another conversation of its process, as after `/clear`.
+pub fn recorded_of(keys: &[&str]) -> Vec<String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut found: Vec<String> =
+        load_newest_where(&directory(), now, usize::MAX, Window::Any, |entry| {
+            keys.iter().any(|key| entry.is_conversation(key))
+        })
+        .iter()
+        .map(Entry::conversation)
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
 fn recorded_in(dir: &Path, key: &str, now: i64) -> Vec<Entry> {
     load_newest_where(dir, now, usize::MAX, Window::Any, |entry| {
         entry.is_conversation(key)
@@ -949,6 +981,10 @@ fn load_newest_where(
     mut keep: impl FnMut(&Entry) -> bool,
 ) -> Vec<Entry> {
     let Some(files) = journal_files(dir) else {
+        // No folder yet: nothing was ever recorded.
+        if !matches!(dir.try_exists(), Ok(false)) {
+            count_unread();
+        }
         return vec![];
     };
     let cleanup_lock = fs::File::open(dir)
@@ -958,6 +994,7 @@ fn load_newest_where(
     // Read tombstones independently of the bounded journal list, and compact
     // them under the cleanup lock so seven-day retention also bounds metadata.
     let Ok(mut removed) = deleted(dir) else {
+        count_unread();
         return vec![];
     };
     let before = removed.len();
