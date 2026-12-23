@@ -3545,8 +3545,8 @@ Arguments:
 
 ```text
 Options:
-      --purge            Also delete its volumes (login, transcripts, history) and its clone
-      --force            With --purge, even when work would be lost: branches not fetched, what is not committed or on no branch, or what could not be read
+      --purge            Also delete its volumes (login, transcripts, history, ~/projects) and its clone
+      --force            With --purge, even when work would be lost: branches not fetched, what is not committed, not pushed or on no branch, or what could not be read
 ```
 
 ### `vendetta sandbox runtimes`

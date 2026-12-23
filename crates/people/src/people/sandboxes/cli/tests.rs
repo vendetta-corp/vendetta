@@ -466,6 +466,14 @@ fn a_purge_names_what_is_beside_the_clone() {
         ),
         "{refused}"
     );
+    // No fetch brings those.
+    assert!(
+        refused.ends_with(
+            " vendetta sandbox fetch demo brings its clone's branches, and only those; push the \
+             rest from inside it. --force deletes it all, ignored files too"
+        ),
+        "{refused}"
+    );
     // Its worktree elsewhere is as it was while the sandbox ran.
     let unseen = Loose {
         unseen: vec!["/p/shop".into()],

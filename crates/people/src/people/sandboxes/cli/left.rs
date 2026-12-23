@@ -294,10 +294,15 @@ impl Left {
         let losses = self.losses(name);
         let none = losses.iter().all(|loss| loss.agreed.is_none());
         let losses: Vec<String> = losses.into_iter().map(|loss| loss.said).collect();
+        let brings = if self.beside.is_empty() {
+            "its branches, and only those;"
+        } else {
+            "its clone's branches, and only those; push the rest from inside it."
+        };
         ensure!(
             none,
-            "{}. vendetta sandbox fetch {name} brings its branches, and only those; --force \
-             deletes it all, ignored files too",
+            "{}. vendetta sandbox fetch {name} brings {brings} --force deletes it all, ignored \
+             files too",
             losses.join(". ")
         );
         Ok(())
