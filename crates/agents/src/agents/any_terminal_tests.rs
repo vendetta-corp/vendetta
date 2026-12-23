@@ -387,7 +387,6 @@ impl Input for Killing<'_> {
 fn a_paste_is_taken_back_past_a_look_or_a_key_that_fails() {
     use screen_input::{TakenBack, Unsent, take_back};
     let instance = vendetta_instance::Instance::new("take-back");
-    instance.set_var("VENDETTA_TEST_TAKE_BACK_MS", "400");
     let _entered = instance.enter();
     let text: Vec<&str> = "a b c d e f g h i j k l m n o p q r s t"
         .split(' ')
@@ -405,7 +404,10 @@ fn a_paste_is_taken_back_past_a_look_or_a_key_that_fails() {
     }
     let mut its = Lines::new(&text);
     its.lost = 5..usize::MAX;
+    // Only this one lasts until the limit, so the others keep the real one.
+    instance.set_var("VENDETTA_TEST_TAKE_BACK_MS", "100");
     assert_eq!(back(&its, false), TakenBack::Part);
+    instance.set_var("VENDETTA_TEST_TAKE_BACK_MS", "5000");
     assert_eq!(its.lines.lock().unwrap().len(), text.len() - 4);
     its.lost = 0..0;
     assert_eq!(back(&its, false), TakenBack::No);
