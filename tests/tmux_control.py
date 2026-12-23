@@ -650,7 +650,18 @@ while True:
             assert logs['omp'].read_bytes() == b'', 'ordinary input reached a native question'
             records['omp']['question_pending'] = False
             set_state('omp', 'idle')
-            print('PASS native inspection failures reject before any terminal input')
+            # A bridge that cannot answer this moment is asked again before the prompt is refused.
+            native_socket.write_text('owned invalid socket fixture')
+            native_socket.chmod(0o600)
+            threading.Timer(.3, native_socket.unlink).start()
+            sent = time.monotonic()
+            receipt = call('send_message', {'id': by_provider['omp']['id'], 'text': 'once it answers'})
+            assert receipt['submitted'] is True, receipt
+            assert not native_socket.exists() and time.monotonic() - sent >= .3, 'the prompt went past the failed inspection'
+            wait_for(lambda: logs['omp'].read_bytes() == b'\x1b[200~once it answers\x1b[201~\r',
+                     'the prompt that waited was not delivered exactly once')
+            logs['omp'].write_bytes(b'')
+            print('PASS native inspection failures reject before any terminal input, and one that passes is waited out')
 
             set_state('codex', 'idle')
             before = time.monotonic()
