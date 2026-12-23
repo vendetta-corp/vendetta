@@ -95,7 +95,9 @@ def draw():
     said = None
     while True:
         try:
-            view = ask(view=drawn)
+            # One conversation a frame: a switch may come meanwhile.
+            now = drawn
+            view = ask(view=now)
         except OSError:
             return
         asks = asked(view)
@@ -109,7 +111,7 @@ def draw():
             below = ["  Update Model Permissions", "", "› 1. Ask for approval (current)", "  2. Full Access", "",
                      "  enter select · esc back", *(f"stray {key!r}" for key in strays)]
         else:
-            below = [*terminal.composer(composers.get(drawn)),
+            below = [*terminal.composer(composers.get(now)),
                      " · ".join(filter(None, ["  gpt-6", "~/project", view["name"]])), "  ← for agents"]
         screen = [">_ OpenAI Codex (v0.179.0)", "", *ran, "", *below]
         if (title, screen) != said:
