@@ -27,7 +27,8 @@ const link = async (...what: string[]): Promise<{ heard: string[]; unread: strin
  * tap has brought it back, so only the tap can.
  */
 async function clearAndTapRetry(page: Page) {
-  await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 1));
+  // The page's clock runs on while it is read; an instant it has passed by then is refused.
+  await expect(async () => page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 50))).toPass();
   // Waiting, with the timers held: nothing changes it now but the tap.
   const banner = page.locator(".banner--button:visible").first();
   await expect(banner).toBeVisible();
