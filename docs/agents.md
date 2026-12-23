@@ -136,6 +136,9 @@ Claude's startup message says whether it is on.
   model may show only the second time. Codex's list waits while its login is within an hour
   of its expiry, until Codex refreshes it. Offline, the last lists stay. Any model may be
   typed.
+- OpenCode's model is `provider/model`, or `provider/model#variant` in OpenCode 2, whose
+  terminal takes none when it starts: Vendetta's plugin starts its first conversation on it,
+  `/new` starts one on OpenCode's own pick, and a resumed one keeps the model it had.
 - `command` is the program this host runs for the harness, then any arguments that lead
   every launch. A name is found on `PATH`. Launches, schedules, project agents, team
   members, and the Master use it. A harness whose program is missing is not offered.

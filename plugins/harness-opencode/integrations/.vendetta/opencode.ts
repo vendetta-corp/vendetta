@@ -161,11 +161,11 @@ export function gatewayOf(dir: string): string[] | undefined {
 }
 
 /** A provider call bounded by 1.5 s. */
-export async function bounded<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+export async function bounded<T>(run: (signal: AbortSignal) => Promise<T>, ms = 1500): Promise<T> {
   const controller = new AbortController();
   let timer: NodeJS.Timeout;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => { controller.abort(); reject(new Error("internal")); }, 1500);
+    timer = setTimeout(() => { controller.abort(); reject(new Error("internal")); }, ms);
     timer.unref?.();
   });
   try { return await Promise.race([run(controller.signal), timeout]); }

@@ -14,6 +14,23 @@ import type { Status } from "../.vendetta/opencode.ts";
  * just sent: as long as the worker waits for one that is. */
 const WOKEN_MS = 3000;
 
+/** How long the terminal's first session may take to start: nothing waits on a reply for it, and all
+ * else starts then too. */
+const START_MS = 10_000;
+
+type Model = { providerID: string; id: string; variant?: string };
+
+/** The model its launch picked, as `provider/model` or `provider/model#variant`: this terminal has no
+ * flag for one. Taken out, so neither this plugin loaded again nor what the terminal runs reads it. */
+function picked(): Model | undefined {
+  const [, providerID, id, variant] = /^([^/#]+)\/([^#]+)(?:#(.+))?$/.exec(process.env.VENDETTA_OPENCODE_MODEL ?? "") ?? [];
+  delete process.env.VENDETTA_OPENCODE_MODEL;
+  return id ? { providerID, id, variant } : undefined;
+}
+
+/** Whether the terminal was started for a session it does not show at once. */
+const resumes = () => process.argv.some(argument => /^(--continue|-c|--session|-s)(=|$)/.test(argument));
+
 function setup(context: Plugin.Context) {
   const { client, data, ui } = context;
   /** The sessions that ran since this terminal started, each with the newest prompt it ran with: a turn
@@ -31,6 +48,12 @@ function setup(context: Plugin.Context) {
   let mutating = false;
   let left: string | undefined;
   let observed = false;
+  /** The launch's model, until the terminal's first session has it. */
+  let wanted = picked();
+  let starting = false;
+  /** It, when no session could be given it, and what the start screen showed then: a first message still
+   * runs it, unless another was picked since. */
+  let missed: { model: Model; over: string } | undefined;
   /** Told of each session that comes on screen. */
   let arrived: ((session: string | undefined) => void) | undefined;
   let pending: { form: FormInfo; fingerprint: string; question: Question } | undefined;
@@ -143,6 +166,9 @@ function setup(context: Plugin.Context) {
 
   function observe() {
     const session = shown();
+    // Its first session is told of once it has the launch's model.
+    if (starting) return arrived?.(session);
+    if (wanted && session !== undefined && (session || !resumes())) return void start(session, wanted);
     // Started to show a session that is still loading: nothing is known yet.
     if (session === undefined && !observed) return;
     observed = true;
@@ -153,9 +179,31 @@ function setup(context: Plugin.Context) {
       if (session) followed.delete(session);
     }
     left = session;
+    if (session) missed = undefined;
     reporter.publish(session ?? "", now);
     for (const id of followed.keys()) follow(id);
     arrived?.(session);
+  }
+
+  /** Gives the terminal's first session the launch's model: the one it was started for, else a new one,
+   * for whatever is typed there runs what the session has. */
+  async function start(session: string, model: Model) {
+    starting = true;
+    wanted = undefined;
+    try {
+      if (session) await bounded(signal => client.session.switchModel({ sessionID: session, model }, { signal }), START_MS);
+      else await begin(model, START_MS);
+    } catch {
+      missed = { model, over: JSON.stringify(selected()) };
+      try {
+        ui.toast.show({ variant: "warning", title: "Vendetta",
+          message: `This conversation is not on ${model.providerID}/${model.id}, which it was started with: pick it with /models` });
+      } catch { /* It shows none. */ }
+    } finally {
+      starting = false;
+      // As a change `update` runs for: it follows only what it read last.
+      bear(count => count + 1);
+    }
   }
 
   const works = (status: Status) => status.active || status.approvals + status.questions > 0 || !!status.background?.some(work => !work.serving);
@@ -297,12 +345,18 @@ function setup(context: Plugin.Context) {
     if (context.keymap.commands().some(({ id }) => id === "prompt.stash")) throw rejection("unsent_text");
   }
 
-  /** Creates the session a first message starts and shows it, as the terminal's own prompt does. */
-  async function begin(): Promise<string> {
-    unsent();
+  /** The model the start screen shows. */
+  function selected(): Model | undefined {
     const model = ui.model.current();
-    const { id } = await bounded(signal => client.session.create({ location: here(),
-      ...(model ? { model: { providerID: model.providerID, id: model.modelID, variant: model.variant } } : {}) }, { signal }));
+    return model && { providerID: model.providerID, id: model.modelID, variant: model.variant };
+  }
+
+  /** Creates the session a first message starts and shows it, as the terminal's own prompt does. */
+  async function begin(picked?: Model, ms?: number): Promise<string> {
+    unsent();
+    const now = selected();
+    const model = picked ?? (missed?.over === JSON.stringify(now) ? missed?.model : now);
+    const { id } = await bounded(signal => client.session.create({ location: here(), ...(model ? { model } : {}) }, { signal }), ms);
     try {
       // Another session may have come on screen meanwhile: the message was for this one.
       if (disposed || shown() !== "") throw rejection("stale_identity");
@@ -316,7 +370,7 @@ function setup(context: Plugin.Context) {
     const visible = new Promise<void>(resolve => { arrived = session => { if (session === id) setImmediate(resolve); }; });
     try {
       ui.router.navigate({ type: "session", sessionID: id });
-      await bounded(() => visible);
+      await bounded(() => visible, ms);
     } finally { arrived = undefined; }
     if (shown() !== id) throw rejection("stale_identity");
     return id;

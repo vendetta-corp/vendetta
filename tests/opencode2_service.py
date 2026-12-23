@@ -7,6 +7,7 @@ server port owned too, with a synthetic model on loopback:
 - `vendetta-harness-opencode install` over OpenCode 1's plugin loads into an open terminal.
 - Each terminal is listed once, with its own session, title, and state; the server never is.
 - One that shows no session takes a message, a slash command, or `create_agent`'s first prompt.
+- An agent created on a model runs it, whoever prompts it first, and goes on with it when resumed.
 - A message never takes the start screen away from text being typed there: it is refused.
 - A message, a question's answer, and an interrupt reach only their own terminal's session.
 - A failed turn is noted in its chat with why; the turn after it, and an interrupted one, are not.
@@ -64,7 +65,7 @@ class Model:
     in the background; CHILD gives the rest to a subagent. NAMED with a word titles its session by it."""
 
     def __init__(self, release):
-        self.release, self.requests = release, []
+        self.release, self.requests, self.ran = release, [], {}
         self.server = openai_model.serve(self.answer)
 
     def answer(self, request):
@@ -78,6 +79,7 @@ class Model:
         if not request.get('tools'):
             named = re.search(r'NAMED (\w+)', json.dumps(messages))
             return openai_model.text(f'{named[1]} Fixture title' if named else 'Fixture title')
+        self.ran[prompt] = request['model']
         self.requests.append((prompt, json.dumps(messages)))
         call = f'call_{len(self.requests)}'
         ask = openai_model.tool_call(call, 'question', {'questions': [{
@@ -120,8 +122,9 @@ def main():
             'command': {'note': {'template': 'NOTED $ARGUMENTS', 'description': 'Notes it'}},
             'provider': {'fixture': {'npm': '@ai-sdk/openai-compatible', 'name': 'Fixture',
                                      'options': {'baseURL': model.server.base_url, 'apiKey': 'none'},
-                                     'models': {'m': {'name': 'M', 'tool_call': True,
-                                                      'limit': {'context': 100000, 'output': 4000}}}}}}))
+                                     'models': {name: {'name': name.upper(), 'tool_call': True,
+                                                       'limit': {'context': 100000, 'output': 4000}}
+                                                for name in ('m', 'picked')}}}}))
         # The process is `opencode` by its executable's name; the agents' commands run this build's.
         os.symlink(program, directory / 'bin/opencode')
         os.symlink(tmux_control.BINARY, directory / 'bin/vendetta')
@@ -304,6 +307,46 @@ def main():
             call('close_agent', {'id': made()['id']})
             wait_for(lambda: len(agents()) == 2, lambda: f'It is still listed: {agents()}')
             print('PASS an agent created with a prompt runs it')
+
+            # Its terminal takes no `--model`: it prints its usage and ends for one.
+            def types(text):
+                pane, = (line.split()[1] for line in subprocess.check_output(
+                    [*tmux, 'list-panes', '-a', '-F', '#{pane_pid} #{pane_id}'], env=env, text=True).splitlines()
+                    if line.split()[0] == str(made()['pid']))
+                wait_for(lambda: 'PICKED' in screen(pane), lambda: f'It does not show its model:\n{screen(pane)}')
+                subprocess.run([*tmux, 'send-keys', '-t', pane, '-l', text], env=env, check=True)
+                wait_for(lambda: text in screen(pane), lambda: f'It took no typing:\n{screen(pane)}')
+                subprocess.run([*tmux, 'send-keys', '-t', pane, 'Enter'], env=env, check=True)
+                wait_for(lambda: text in model.ran, lambda: f'What was typed never reached a model:\n{screen(pane)}')
+                wait_for(lambda: made()['state'] == 'input', lambda: f'Its turn did not end: {made()}')
+            call('create_agent', {'provider': 'opencode', 'cwd': str(project), 'model': 'fixture/picked', 'prompt': 'PICKED for a message'})
+            wait_for(lambda: 'PICKED for a message' in model.ran, lambda: f'It never reached a model: {agents()}')
+            wait_for(lambda: made()['state'] == 'input', lambda: f'Its turn did not end: {made()}')
+            types('PICKED for typing')
+            call('close_agent', {'id': made()['id']})
+            wait_for(lambda: len(agents()) == 2, lambda: f'It is still listed: {agents()}')
+            call('create_agent', {'provider': 'opencode', 'cwd': str(project), 'model': 'fixture/picked'})
+            quiet = wait_for(lambda: len(agents()) == 3 and made()['state'] == 'idle' and made(), lambda: f'It is not ready: {agents()}')
+            assert quiet['session_id'], quiet
+            types('PICKED for a first prompt')
+            # A resume goes on with what the session has, and is given no flag either.
+            call('close_agent', {'id': made()['id']})
+            wait_for(lambda: len(agents()) == 2, lambda: f'It is still listed: {agents()}')
+            def gone():
+                return next((entry for entry in call('list_history')['entries']
+                             if entry['exited'] and entry['conversation_key'] == quiet['conversation_key']), None)
+            call('resume_agent', {'id': wait_for(gone, 'It is not in the history')['id']})
+            wait_for(lambda: len(agents()) == 3 and made()['session_id'] == quiet['session_id'], lambda: f'It was not resumed: {agents()}')
+            types('PICKED before the resume')
+            assert {prompt: ran for prompt, ran in model.ran.items() if 'PICKED' in prompt} == dict.fromkeys(
+                ('PICKED for a message', 'PICKED for typing', 'PICKED for a first prompt', 'PICKED before the resume'), 'picked'), model.ran
+            assert model.ran['CREATED with this'] == 'm', model.ran
+            call('close_agent', {'id': made()['id']})
+            wait_for(lambda: len(agents()) == 2, lambda: f'It is still listed: {agents()}')
+            refused = call('create_agent', {'provider': 'opencode', 'cwd': str(project), 'model': 'picked'}, error=True)
+            assert 'provider/model' in str(refused), refused
+            assert len(agents()) == 2, agents()
+            print('PASS an agent created on a model runs it, for what is typed in its terminal and once resumed too')
 
             conversation = agent('one')['conversation_key']
             call('close_agent', {'id': agent('one')['id']})

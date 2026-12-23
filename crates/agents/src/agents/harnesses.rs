@@ -240,17 +240,36 @@ impl Launch for Settings {
 }
 
 impl LaunchPolicy {
-    /// This policy for a launch of `provider` whose own arguments are `own`:
-    /// a model or an effort picked for it stands in for the configured one.
-    pub(super) fn beside(mut self, provider: &str, own: &[String]) -> Result<Self> {
+    /// This policy for a launch of `provider` as `program` whose own arguments
+    /// are `own`, which its arguments end with: a model or an effort picked for
+    /// it stands in for the configured one, and all are as `program` takes
+    /// them. `repeats` as [`LaunchRequest`]'s.
+    pub(super) fn with(
+        mut self,
+        provider: &str,
+        program: &[String],
+        own: &[String],
+        repeats: bool,
+    ) -> Result<Self> {
         if !own.is_empty() && !self.arguments.is_empty() {
             let flags = crate::agents::launch::flags::ChoiceFlags::of(provider)?;
             self.arguments = flags.beside(&self.arguments, own);
         }
+        self.arguments.extend_from_slice(own);
+        if !self.arguments.is_empty() {
+            let given = harness_link::held(provider)?.get().launch(&LaunchRequest {
+                program: program.to_vec(),
+                given: self.arguments,
+                repeats,
+                ..LaunchRequest::default()
+            })?;
+            self.arguments = given.arguments;
+            self.environment.extend(given.environment);
+        }
         Ok(self)
     }
 
-    /// Native flags precede managed profile/resume arguments, without interpretation.
+    /// Its arguments precede a resume's and one launch's alone.
     /// The generated profile marker goes last so configuration cannot override it.
     /// `program` is the resolved program and its configured leading arguments.
     pub(super) fn append_command<'command>(

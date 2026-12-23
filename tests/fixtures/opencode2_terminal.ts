@@ -14,11 +14,13 @@ export type State = {
   route: { type: string; sessionID?: string }; sessions: Record<string, Session>; mode?: string;
   /** Whether the prompt holds text, and what it holds once a session was created. */
   draft?: boolean; typed?: boolean;
+  /** The model the terminal has picked. */
+  model?: string;
   /** Without `jobs`, a version whose client has no such call. */
   jobs?: { id: string; sessionID: string; kind?: string; persistent?: boolean; childSessionID?: string; shellID?: string }[];
   shells?: { id: string; status: string; pid?: number; file?: string; metadata: { sessionID?: string } }[];
 };
-/** `created`: a subagent's session; `connected`: to a server, which lists what the last one ran until it is
+/** Empty: once what it asked is answered. `created`: a subagent's session; `connected`: to a server, which lists what the last one ran until it is
  * `settled`: it runs `jobs` alone, as it tells `sessionID` in a note, and the terminal once that asks. */
 export type Message = { state?: State; started?: string; created?: { sessionID: string; parentID?: string };
   connected?: true; settled?: { sessionID: string; jobs: NonNullable<State["jobs"]>; type?: string }; fail?: string; stop?: true };
@@ -64,7 +66,8 @@ const context = {
   ui: {
     router: { current: () => state.route,
       navigate: (route: State["route"]) => { process.send!({ call: "navigate", input: route }); state = { ...state, route }; changed(); } },
-    model: { current: () => ({ providerID: "p", modelID: "m", variant: "high" }) },
+    toast: { show: (input: object) => { process.send!({ call: "toast", input }); } },
+    model: { current: () => ({ providerID: "p", modelID: state.model ?? "m", variant: "high" }) },
   },
   data: {
     job: state.jobs && {
@@ -109,7 +112,7 @@ const context = {
       setImmediate(() => { state.sessions.ses_new = {}; changed(); });
       return { id: "ses_new" };
     },
-    remove: call("remove"), prompt: call("prompt"), interrupt: call("interrupt"), command: call("command"),
+    switchModel: call("switchModel"), remove: call("remove"), prompt: call("prompt"), interrupt: call("interrupt"), command: call("command"),
     form: { reply: call("form.reply"), cancel: call("form.cancel") },
   } },
 };
@@ -125,9 +128,9 @@ process.on("message", async (message: Message) => {
     served = jobs;
     tell("session.inbox.enqueued", { sessionID, item: { type } });
   }
-  if (message.connected || message.settled) {
+  if (message.connected || message.settled || !Object.keys(message).length) {
     // Until what it then asks is answered.
-    for (let turn = 0; turn < 3; turn++) await new Promise(setImmediate);
+    for (let turn = 0; turn < 5; turn++) await new Promise(setImmediate);
   }
   if (message.fail !== undefined) fail = message.fail;
   if (message.stop) { dispose(); process.disconnect!(); }

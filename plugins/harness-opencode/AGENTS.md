@@ -18,6 +18,8 @@ The owner's rules: change them only when asked; add new ones here.
 - A dialog in the terminal never holds a message (it goes natively); a slash command
   (typed; run natively in 2) is refused while one shows.
 - A root session's system prompt gets the owner's workflows; a subagent's gets none.
+- A launch's model is OpenCode 1's `--model`; 2's terminal exits on the flag, so the plugin
+  gives it to the first session (`src/flags.rs`).
 - `opencode.ts` exports only its default: OpenCode 1 calls each export as a plugin.
 - OpenCode 1's first start after a plugin appears waits about a minute on npm.
 

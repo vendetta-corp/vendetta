@@ -6,12 +6,14 @@
 
 use anyhow::Result;
 use std::path::{Path, PathBuf};
-use vendetta_harness::{Extension, ExtensionFile, Plugin, ResumeTarget, Unattended};
+use vendetta_harness::{
+    Extension, ExtensionFile, Plugin, ResumeTarget, Unattended, wire::Arguments,
+};
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, ProviderId, Services, SharedServer,
 };
 
-mod auto;
+mod flags;
 mod titles;
 mod tools;
 
@@ -91,13 +93,21 @@ impl Plugin for OpenCode {
         // OpenCode 2 reads only `--auto`, and an older OpenCode 1 (1.17) only
         // the variable, which is JSON, including the string's quotes.
         Unattended {
-            arguments: if auto::offered(program) {
+            arguments: if flags::offers_auto(program) {
                 &["--auto"]
             } else {
                 &[]
             },
             environment: &["OPENCODE_PERMISSION=\"allow\""],
         }
+    }
+    fn given_arguments(
+        &self,
+        program: &[String],
+        given: &[String],
+        repeats: bool,
+    ) -> Result<Arguments> {
+        flags::given(program, given, repeats)
     }
     fn resume_arguments<'a>(&self, target: &ResumeTarget<'a>) -> Result<Vec<&'a str>> {
         Ok(vec!["--session", target.session_id])

@@ -191,6 +191,76 @@ fn a_sandbox_launch_allows_everything_and_a_model_is_its_flag() {
     assert!(chosen.environment.is_empty());
 }
 
+/// By what its `--help` lists, as 1.17.7 and 2.6.6 print it: only OpenCode 1's
+/// terminal has the flag, which 2's would end at once for.
+#[test]
+fn a_model_reaches_opencode_1_as_its_flag_and_2_as_its_plugins_variable() {
+    use vendetta_harness::{Harness, wire::LaunchRequest};
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("opencode");
+    let behind = |help: &str| {
+        fs::write(&program, format!("#!/bin/sh\n{help}\n")).unwrap();
+        fs::set_permissions(
+            &program,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+    };
+    let served = vendetta_harness::served::Served::new(&OpenCode);
+    let launch = |given: &[&str], repeats: bool| {
+        served
+            .launch(&LaunchRequest {
+                program: vec![program.to_str().unwrap().to_owned()],
+                given: vendetta_harness::owned(given),
+                repeats,
+                ..LaunchRequest::default()
+            })
+            .map(|launch| (launch.arguments, launch.environment))
+    };
+    let same = |given: &[&str]| (vendetta_harness::owned(given), Vec::new());
+    let given = ["--print-logs", "--model=a/b"];
+
+    behind("echo '  -m, --model        model to use in the format of provider/model' >&2");
+    assert_eq!(launch(&given, false).unwrap(), same(&given));
+    assert_eq!(launch(&given, true).unwrap(), same(&given));
+    // One that does not say is taken for it.
+    behind("exit 1");
+    assert_eq!(launch(&given, false).unwrap(), same(&given));
+
+    behind(
+        "echo '  --continue, -c          Continue the last session'\n\
+         echo '  models             List all available models'",
+    );
+    for form in [
+        &["--model=a/b/c#high"][..],
+        &["--model", "a/b/c#high"],
+        &["-m", "a/b/c#high"],
+        &["-ma/b/c#high"],
+        &["-m=x/y", "--model=a/b/c#high"],
+    ] {
+        let given = [form, &["--print-logs"]].concat();
+        assert_eq!(
+            launch(&given, false).unwrap(),
+            (
+                vec!["--print-logs".to_owned()],
+                vec!["VENDETTA_OPENCODE_MODEL=a/b/c#high".to_owned()]
+            ),
+            "{form:?}"
+        );
+        // A session keeps its own, which its owner may have changed since.
+        assert_eq!(launch(&given, true).unwrap(), same(&["--print-logs"]));
+    }
+    // Refused before anything starts, not by a terminal that ends.
+    for wrong in ["b", "/b", "a/", "a/b#", "a/#high"] {
+        let said = launch(&["--model", wrong], false).unwrap_err().to_string();
+        assert!(said.contains("provider/model"), "{wrong}: {said}");
+    }
+    // Asked only of a launch with a model.
+    behind(&format!("touch '{}'", dir.path().join("asked").display()));
+    assert_eq!(launch(&["--auto"], false).unwrap(), same(&["--auto"]));
+    assert!(!dir.path().join("asked").exists());
+}
+
 #[test]
 fn settings_schema_is_current() {
     vendetta_protocol::plugin_settings::check_settings_schema::<Settings>("harness-opencode");

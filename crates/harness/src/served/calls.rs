@@ -44,6 +44,11 @@ pub(super) fn launch(kit: &Kit, launch: &LaunchRequest) -> Result<Arguments> {
         );
         arguments.extend(kit.instructions_arguments(text));
     }
+    if !launch.given.is_empty() {
+        let given = kit.given_arguments(&launch.program, &launch.given, launch.repeats)?;
+        arguments.extend(given.arguments);
+        environment.extend(given.environment);
+    }
     let choice = &launch.choice;
     arguments.extend(kit.choice_arguments(choice.model.as_deref(), choice.effort.as_deref()));
     if let Some(profile) = &launch.profile {
@@ -406,6 +411,8 @@ mod tests {
                     profile: Some(profile),
                     unattended: true,
                     program: vec!["/bin/fixture".into()],
+                    given: vec!["--model".into(), "own".into()],
+                    repeats: false,
                     name: Some("Gym refund".into()),
                     instructions: None,
                 })
@@ -425,6 +432,8 @@ mod tests {
                     "--yes",
                     "--title",
                     "Gym refund",
+                    "--model",
+                    "own",
                     "--model=big",
                     "--effort=high",
                     "--skills=a,b",

@@ -91,7 +91,8 @@ pub fn launch(
         .transpose()?
         .unwrap_or_default();
     let own = [&chosen[..], &arguments[..]].concat();
-    let policy = crate::agents::harnesses::policy(provider)?.beside(provider, &own)?;
+    let policy =
+        crate::agents::harnesses::policy(provider)?.with(provider, &program, &own, false)?;
     // Persist before any launch side effect, as tmux launches do.
     let token = profile
         .map(crate::agents::session_profiles::prepare)
@@ -105,7 +106,6 @@ pub fn launch(
     environment.extend(crate::agents::logins::pick_marker(&taken));
     let mut command = crate::agents::launch::launch_command(&environment, &[]);
     policy.append_command(&mut command, &program, marker.as_deref());
-    command.extend(own.iter().map(String::as_str));
     command.extend_from_slice(extra);
     let shared = crate::agents::above::above().launch_arguments(provider, logins);
     command.extend(shared.iter().map(String::as_str));
