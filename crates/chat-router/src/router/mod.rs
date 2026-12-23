@@ -140,6 +140,8 @@ pub(crate) mod topics;
 mod usage;
 #[path = "../voice.rs"]
 mod voice;
+#[path = "../waiting.rs"]
+mod waiting;
 
 mod personal;
 mod reply_media;
@@ -287,6 +289,15 @@ pub struct Router {
     unread_held: HashMap<String, Option<std::time::Instant>>,
     /// How long that lasts before the chat is told.
     pub(crate) unread_wait: std::time::Duration,
+    /// How long held input waits for an agent nothing lists or proves gone.
+    pub(crate) lost_wait: std::time::Duration,
+    /// Processes that outlived a stop, listed as such lately (`waiting.rs`).
+    outlived: HashSet<String>,
+    /// The conversation of the Master listed last.
+    last_master: Option<String>,
+    /// Since when the new process of each restarted one is missed; none once it
+    /// was waited for in vain.
+    restarts: HashMap<String, Option<Instant>>,
     /// Dialogs no card can show yet, by conversation: their id and when
     /// first seen, looked at each tick until drawn or told.
     young_dialogs: HashMap<String, (String, std::time::Instant)>,
@@ -454,13 +465,13 @@ impl Router {
                 topic.question_id = None;
                 topic.question_menus.clear();
             }
-            topic.approval.take_if(|menu| lost(&menu.message));
+            topic.approvals.retain(|menu| !lost(&menu.message));
             topic
                 .dialog
                 .take_if(|told| told.message.as_ref().is_some_and(lost));
             // An approval no card shows is told as the state it is.
             if topic.state == Some(AgentState::Approval)
-                && topic.approval.is_none()
+                && topic.approvals.is_empty()
                 && transport.shows_any(destination) == Some(false)
             {
                 topic.state = None;
@@ -511,6 +522,10 @@ impl Router {
             screen_held: HashSet::new(),
             unread_held: HashMap::new(),
             unread_wait: std::time::Duration::from_secs(15),
+            lost_wait: waiting::LOST_WAIT,
+            outlived: HashSet::new(),
+            last_master: None,
+            restarts: HashMap::new(),
             young_dialogs: HashMap::new(),
             dialog_drawn_wait: std::time::Duration::from_secs(3),
             absent: HashMap::new(),

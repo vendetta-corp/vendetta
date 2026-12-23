@@ -268,6 +268,7 @@ impl Harness for Served {
             read.session.hint.as_deref(),
             read.limit,
             read.content,
+            read.started_ms,
         )
     }
 

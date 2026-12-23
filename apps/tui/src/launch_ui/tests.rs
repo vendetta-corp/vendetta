@@ -473,7 +473,7 @@ fn a_shared_project_launch_names_its_sharer_and_opens_nothing_here() {
             person: "georgi".into(),
             project: "groceries".into(),
             by: "Georgi".into(),
-            gone: false,
+            gone: None,
         });
     dialog.seed_provider("claude");
     assert!(!dialog.inputs().contains(&Input::Folder));
@@ -1576,7 +1576,7 @@ fn a_shared_project_offers_its_sandboxs_harnesses_and_waits_for_its_sharer() {
         person: "ana".into(),
         project: "soup".into(),
         by: "Ana".into(),
-        gone: false,
+        gone: None,
     });
     dialog.seed_provider("opencode");
     assert_eq!(dialog.provider, "claude");
@@ -1590,13 +1590,16 @@ fn a_shared_project_offers_its_sandboxs_harnesses_and_waits_for_its_sharer() {
     );
     press(&mut dialog, KeyCode::Enter);
     assert!(dialog.confirming());
-    dialog.sharer_gone(true);
+    dialog.sharer_gone(Some(ShareGone::Unreachable));
     assert!(!dialog.confirming());
     let text = shown(&dialog);
     assert!(text.contains("Ana's Vendetta is unreachable"), "{text}");
     press(&mut dialog, KeyCode::Enter);
     assert!(!dialog.confirming());
-    dialog.sharer_gone(false);
+    dialog.sharer_gone(Some(ShareGone::Ended));
+    let text = shown(&dialog);
+    assert!(text.contains("soup is no longer shared with you"), "{text}");
+    dialog.sharer_gone(None);
     assert_eq!(dialog.error, "");
     assert!(dialog.arguments().is_ok());
 }

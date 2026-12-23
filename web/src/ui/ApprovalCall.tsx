@@ -5,6 +5,11 @@ import { type CSSProperties, useState } from "react";
 import type { ApprovalCard as Card, DiffLine } from "../kit/approval";
 import { CodeLine, cx } from "./common";
 
+/** The subagent that makes the call, by its task, where the main conversation doesn't: over the call, wherever it is answered. */
+export function CallMaker({ call }: { call: Card }) {
+  return call.agent && <p className="approval-card__agent" data-testid="approval-agent">Subagent: {call.agent}</p>;
+}
+
 /** Its file, command, changed lines and other arguments, each a part of its own, then why the provider asks. `under`: the title over them, which a path doesn't repeat. */
 export function ApprovalCall({ call, under }: { call: Card; under?: string }) {
   return (

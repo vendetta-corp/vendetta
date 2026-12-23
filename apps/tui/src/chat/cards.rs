@@ -281,11 +281,13 @@ pub(crate) fn approval_card(
             Some("Denied") => ("✗", RED),
             _ => ("⊘", crate::dialog::MUTED),
         };
-        let summary = if opened {
-            shown.tool.clone()
-        } else {
-            format!("{} · {}", shown.tool, shown.title)
-        };
+        let mut summary = shown.tool.clone();
+        if !opened {
+            for part in [Some(&shown.title), shown.agent.as_ref()] {
+                part.iter()
+                    .for_each(|part| summary += &format!(" · {part}"));
+            }
+        }
         let arrow = if opened { "▾" } else { "▸" };
         let spans = vec![
             Span::styled(format!("{glyph} "), Style::default().fg(color)),
@@ -299,9 +301,6 @@ pub(crate) fn approval_card(
         card.extend(lines);
     }
     if shown.open || opened {
-        if let Some(agent) = &shown.agent {
-            card.text(&format!("Subagent: {agent}"), dim());
-        }
         card.extend(approvals::rows(&shown, opened, card.inner()));
         card.note(shown.partial.as_ref().map(|partial| partial.note.as_str()));
     }
@@ -681,6 +680,10 @@ mod tests {
         let (lines, hit) = approval_card(&approval(Some("denied")), false, true, 60);
         assert_eq!(text(&lines), ["┃ ✗ Denied · Edit · main.rs ▸"]);
         assert!(hit.is_none());
+        let mut subagents = approval(Some("denied"));
+        subagents.approval.as_mut().unwrap().agent = Some("Review".into());
+        let (lines, _) = approval_card(&subagents, false, true, 60);
+        assert_eq!(text(&lines), ["┃ ✗ Denied · Edit · main.rs · Review ▸"]);
     }
 
     #[test]

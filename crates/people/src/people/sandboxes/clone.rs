@@ -1,0 +1,608 @@
+//! The clone of a sandbox that mounts nothing of this host's (an SSH host's,
+//! a VM's): a volume there, made inside once from a bundle of the owner's
+//! repository, read inside, its branches moved as bundles. The scripts run
+//! the image's own programs, by its own `PATH`, and what a sandbox answers is
+//! only ever parsed. An answer that did not come is an error, never "none".
+
+use super::{
+    Sandbox,
+    provisioner::{RunOnce, Runtime},
+    ssh_hosts::{BUNDLE_TIME, Sent, run, send},
+};
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    fs::File,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::Duration,
+};
+use vendetta_provision::{Bind, Volume};
+
+/// How long reading the clone may take: a stopped VM's boots a VM first.
+const READ_TIME: Duration = Duration::from_secs(60);
+
+/// Whether the clone is there, as each start asks: only `made` says so, and
+/// anything else leaves it to [`MAKE`], which looks for itself.
+const LOOK: &str = r#"PATH=/usr/bin:/bin
+cd "$1" 2>/dev/null && [ -e .git ] && ! [ -e .vendetta-clone.whole ] && echo made
+exit 0"#;
+
+/// Makes the clone in `$1`, its origin `$2`, from the bundle `$f`. One at a
+/// time, by a lock on the folder that a run whose connection is gone holds
+/// too, and a clone already there is left as it is. It is made whole aside,
+/// its origin set, then moved in, `.git` last: a folder with a `.git` holds a
+/// finished clone, and the sandbox's worker never sees one naming the bundle,
+/// which it would file as a local project. A try cut off while cloning is made
+/// again; one cut off while moving goes on. A file already in the way stays:
+/// what is missing under it is written.
+const MAKE: &str = r#"PATH=/usr/bin:/bin
+cd "$1" && exec 9<. && flock 9 || exit 1
+p=.vendetta-clone t=.vendetta-clone.whole
+if [ -e .git ] || [ -L .git ]; then rm -rf "$p" "$t"; exit; fi
+if ! [ -e "$t" ]; then
+  rm -rf "$p" && git clone --quiet --no-tags "$f" "$p" \
+    && git -C "$p" remote set-url origin "$2" && mv -T "$p" "$t" || exit 1
+fi
+for e in "$t"/* "$t"/.[!.]* "$t"/..?*; do
+  n=${e##*/}
+  [ "$n" != .git ] && ! [ -e "./$n" ] && ! [ -L "./$n" ] || continue
+  [ -e "$e" ] || [ -L "$e" ] || continue
+  mv -T -- "$e" "./$n" || exit 1
+done
+in_it() { git --git-dir="$t/.git" --work-tree=. "$@"; }
+in_it ls-files -z --deleted | in_it checkout-index -z --stdin
+left=$(in_it ls-files --deleted) && [ -z "$left" ] || exit 1
+mv -T "$t/.git" .git && rm -rf "$t""#;
+
+/// Set before [`READ`] in a sandbox: its own programs, and none of its user's
+/// git settings, which a run on the clone alone does not have. A file only
+/// those ignore counts as a change, whoever reads.
+const INSIDE: &str = "export PATH=/usr/bin:/bin HOME=/dev/null XDG_CONFIG_HOME=/dev/null \
+     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.excludesFile GIT_CONFIG_VALUE_0=/dev/null\n";
+
+/// Says what the folder `$1` holds: `none` when no clone was ever finished
+/// there, else `clone` and its branches as `SHA<tab>REF`. With `$2`, also what
+/// no fetch brings, one line for each: `commit SHA`, which no branch or remote
+/// has, whatever tag, other ref or worktree's HEAD does; `unpushed SHA`, a
+/// submodule's, which no remote has, some of them twice; `stash SHA`;
+/// `unfinished` for a rebase or a merge; and `changes N FOLDER` for a
+/// worktree's or submodule's uncommitted ones. A worktree that is not all in
+/// the clone, itself or the repository it is of, is there only in the sandbox,
+/// `$2` then `running`: anywhere else it is `unseen FOLDER`. With `$2` as
+/// `folder` it is a project's own, and `unpushed` says its branches' too, and
+/// those a sandbox's fetch brought. `end` closes every answer, so one cut short
+/// is never taken for a shorter one. Files that are not the clone's, with no
+/// `.git` beside them, are nobody's to call nothing, and neither is a
+/// repository git cannot read whole.
+const READ: &str = r#"cd "$1" && here=$(pwd -P) || exit 1
+# Its own repository alone: git takes the one above for a damaged one. And any byte is text, in any encoding.
+export GIT_CEILING_DIRECTORIES="${here%/*}" LC_ALL=C
+if ! [ -e .git ]; then
+  t=.vendetta-clone.whole
+  if [ -e "$t" ]; then
+    there=$(git --git-dir="$t/.git" --work-tree=. --no-optional-locks status --porcelain) || exit 1
+    other=$(printf "%s\n" "$there" | grep -vxE -e "" -e " D .*" -e "[?]{2} (lost[+]found|[.]vendetta-clone([.]whole)?)/")
+  else
+    there=$(ls -A) || exit 1
+    other=$(printf "%s\n" "$there" | grep -vxF -e "" -e lost+found -e .vendetta-clone)
+  fi
+  [ -z "$other" ] || { echo "its folder holds files that are no clone's" >&2; exit 1; }
+  echo none; echo end; exit 0
+fi
+# Of a ref it cannot read git only warns, and goes on without it.
+sound() {
+  said=$("$1" for-each-ref 2>&1 > /dev/null) && [ -z "$said" ] || { printf "%s\n" "$said" >&2; return 1; }
+}
+sound git || exit 1
+echo clone
+git for-each-ref --format="%(objectname)%09%(refname)" refs/heads/ || exit 1
+[ -n "$2" ] || { echo end; exit 0; }
+what=$2 root=$(git rev-parse --absolute-git-dir) || exit 1
+# Git on the git folder this is in. It would go to the worktree of a submodule first, which may be gone.
+repo() { git --git-dir=. --work-tree=. "$@"; }
+commits() {
+  kind=$1; shift
+  repo rev-list --no-commit-header --format="$kind %H" "$@"
+}
+unreadable() { echo "git cannot read the repository in $1" >&2; exit 1; }
+count() { printf "changes %s %s\n" "$(printf %s "$1" | grep -c "")" "$2"; }
+# Those of the worktree $1, less the worktrees inside it, which are read as their own.
+changes() {
+  at=$1 GIT_CEILING_DIRECTORIES=${1%/*}; set -- .
+  trees=$(git -C "$at" worktree list --porcelain) || return 1
+  while IFS= read -r tree; do
+    case $tree in
+      "worktree $at/"*) [ ! -e "${tree#worktree }/.git" ] || set -- "$@" ":(exclude,literal)${tree#"worktree $at/"}" ;;
+    esac
+  done <<LIST
+$trees
+LIST
+  s=$(git -C "$at" --no-optional-locks status --porcelain --untracked-files=all --ignore-submodules=dirty -- "$@") || return 1
+  count "$s" "$at"
+}
+# Each repository in the git folder $1, the submodules' it keeps too, and each worktree of theirs: all have a HEAD.
+repositories() (
+  heads=$(find "$1" ! -type d -name HEAD) || exit 1
+  [ -n "$heads" ] || unreadable "$1"
+  while IFS= read -r g; do
+    case $g in "$1"/HEAD | "$1"/*/HEAD) g=${g%/HEAD} ;; *) exit 1 ;; esac
+    cd "$g" || exit 1
+    if [ -f gitdir ]; then
+      sound repo && t=$(cat gitdir) && t=${t%/.git} || exit 1
+      # The folder itself is one: its repository stays.
+      [ "$g" != "$root" ] || ! repo rev-parse --quiet --verify HEAD > /dev/null \
+        || commits unpushed HEAD --not --glob="refs/*" || exit 1
+    elif [ -d objects ] && [ -d refs ]; then
+      sound repo || exit 1
+      if [ "$g" = "$root" ] && [ "$what" != folder ]; then
+        commits commit --exclude=refs/stash --exclude="refs/prefetch/*" --all --not --branches --remotes || exit 1
+      else
+        if [ "$g" = "$root" ]; then
+          commits unpushed --exclude="refs/[!h]*" --all --remotes=sandbox --remotes=sandbox-kept \
+            --not --exclude="sandbox/*" --exclude="sandbox-kept/*" --remotes
+        else
+          # Its tags came with it, and so did a commit that was fetched by name.
+          cut -f1 FETCH_HEAD 2> /dev/null | repo cat-file --batch-check="^%(objectname)" | grep -v missing \
+            | commits unpushed --stdin --exclude=refs/stash --all --not --remotes --tags
+        fi || exit 1
+        # What a tag alone has came with it too, but for what a HEAD's log has at the commit's own time: that was
+        # made here.
+        tagged=$(repo rev-list --no-commit-header --format="%H %ct" \
+          --tags --not --exclude="sandbox/*" --exclude="sandbox-kept/*" --remotes) || exit 1
+        {
+          sed -n "s/^[^ ]* \([^ ]*\) [^	]*> \([0-9]*\) .*/\1 \2/p" logs/HEAD worktrees/*/logs/HEAD 2> /dev/null | sort -u
+          printf "%s\n" "$tagged"
+        } | sort | uniq -d | sed -n "s/^\([^ ]*\) .*/unpushed \1/p"
+      fi
+      if repo rev-parse --quiet --verify refs/stash > /dev/null; then
+        some=$(commits stash --walk-reflogs refs/stash) || exit 1
+        # Its log expired, and the last one is still there.
+        [ -n "$some" ] || some=$(commits stash --max-count=1 refs/stash) || exit 1
+        printf "%s\n" "$some"
+      fi
+      case $g in "$root") t=$here ;; */.git) t=.. ;; *) t=$(repo config core.worktree) ;; esac
+    else
+      # A branch's, or a log's.
+      case ${g#"$1"} in */refs | */refs/* | */logs | */logs/*) continue ;; esac
+      unreadable "$g"
+    fi
+    for o in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD sequencer; do
+      [ ! -e "$o" ] || { echo unfinished; break; }
+    done
+    if [ -z "$t" ]; then continue
+    # A folder without it is no worktree any more: what is in it, the one around it counts.
+    elif [ -e "$t/.git" ]; then
+      t=$(cd "$t" && pwd -P) || exit 1
+      # Outside the folder that goes, it stays.
+      case $what$t/ in "folder$here"/* | running* | stopped*) ;; *) continue ;; esac
+      changes "$t" || exit 1
+      git -C "$t" -c core.quotePath=false ls-files --stage | sed -n "s/^160000 [^	]*	//p" | while IFS= read -r p; do
+        # A name git only says in its own quotes.
+        case $p in \"*) unreadable "$p" ;; esac
+        # A repository added as it was keeps its own git folder.
+        if [ -d "$t/$p/.git" ]; then repositories "$t/$p/.git" || exit 1
+        elif [ -e "$t/$p/.git" ]; then
+          # A submodule's is found with the others here; else this is a worktree of some other repository, which
+          # may be there only in the sandbox itself.
+          if of=$(git -C "$t/$p" rev-parse --absolute-git-dir); then
+            case $of in "$1"/*) ;; *) changes "$t/$p" || exit 1 ;; esac
+          elif [ "$what" = stopped ]; then printf "unseen %s\n" "$t/$p"
+          else exit 1
+          fi
+        # Of what is in a folder that has none git says nothing.
+        elif [ -d "$t/$p" ]; then
+          s=$(ls -A "$t/$p") || exit 1
+          [ -z "$s" ] || count "$s" "$t/$p"
+        fi
+      done || exit 1
+    elif [ "$what" != folder ]; then
+      t=$(realpath -m -- "$t") || exit 1
+      case $what$t in running* | "stopped$here"/*) printf "changes 0 %s\n" "$t" ;; *) printf "unseen %s\n" "$t" ;; esac
+    fi
+  done <<LIST
+$heads
+LIST
+)
+repositories "$root" || exit 1
+echo end"#;
+
+/// The bundle of its branches on stdout, its length last on stderr; exit 3,
+/// alone, says it has none.
+const BUNDLE: &str = r#"PATH=/usr/bin:/bin
+cd "$1" || exit 1
+any=$(git for-each-ref --count=1 --format=x refs/heads/) || exit 1
+[ -n "$any" ] || exit 3
+f=$(mktemp) || exit 1
+trap "rm -f $f" EXIT
+git bundle create --quiet "$f" --branches && cat "$f" && wc -c < "$f" >&2 || exit 1"#;
+const NO_BRANCHES: i32 = 3;
+
+/// Fetches `$2` from the bundle `$f`.
+const FETCH: &str = r#"PATH=/usr/bin:/bin
+cd "$1" && git fetch --quiet --no-tags "$f" "$2""#;
+
+/// Where the clone is read.
+#[derive(Clone, Copy)]
+pub(crate) enum At<'a> {
+    /// In the sandbox, which runs.
+    Running,
+    /// In a throwaway run of this image on the clone alone, with no network.
+    Image(&'a str),
+}
+
+/// What a finished clone holds.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Holds {
+    /// Its branches, as `SHA<tab>refs/heads/NAME` lines.
+    pub heads: String,
+    /// What no fetch brings, when asked for.
+    pub loose: Loose,
+}
+
+/// What a clone, or a project's folder, holds that no fetch of its branches
+/// brings.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Loose {
+    /// Each worktree's uncommitted changes, by its folder.
+    pub changes: BTreeMap<String, usize>,
+    pub stashes: usize,
+    /// How many of its worktrees are in a rebase or a merge.
+    pub unfinished: usize,
+    /// The commits no branch has.
+    pub commits: Vec<String>,
+    /// The commits no remote has, where a branch does not help: a
+    /// submodule's, and a folder's that goes.
+    pub unpushed: BTreeSet<String>,
+    /// Worktrees not all in the clone, which only the running sandbox can read.
+    pub unseen: Vec<String>,
+}
+
+/// Whether the running sandbox has its clone, finished.
+pub(crate) fn made(runtime: &Runtime, sandbox: &Sandbox) -> Result<bool> {
+    let clone = sandbox.clone.display().to_string();
+    let looked = ["/bin/sh", "-c", LOOK, "sh", &clone];
+    let made = runtime.exec(&sandbox.container, None, &looked)?;
+    Ok(made.checked("Looking for the clone")?.trim() == "made")
+}
+
+/// Makes the clone in the running sandbox, its origin `origin`, else the
+/// owner's repository's path, as a local clone's. A clone there already is
+/// left as it is.
+pub(crate) fn make(runtime: &Runtime, sandbox: &Sandbox, origin: Option<&str>) -> Result<()> {
+    let clone = sandbox.clone.display().to_string();
+    let container = &sandbox.container;
+    // The volume's folder is root's when made; the clone is the image user's.
+    // A VM's volume is ext4, with its own empty lost+found.
+    runtime
+        .exec_root(
+            container,
+            &[
+                "/bin/sh",
+                "-c",
+                "rmdir \"$1/lost+found\" 2>/dev/null; chown agent:agent \"$1\"",
+                "sh",
+                &clone,
+            ],
+        )?
+        .checked("Giving the clone's volume to the image's user")?;
+    let bundle = bundle_file(&sandbox.directory, "clone");
+    let result = (|| {
+        bundle_all(&sandbox.repo, &bundle)?;
+        let origin = origin
+            .map(str::to_owned)
+            .unwrap_or_else(|| sandbox.repo.display().to_string());
+        send(
+            runtime,
+            sandbox,
+            Sent {
+                input: &bundle,
+                script: MAKE,
+                args: &[&clone, &origin],
+                root: false,
+                deadline: BUNDLE_TIME,
+                what: "Cloning inside the sandbox",
+            },
+        )
+    })();
+    let _ = std::fs::remove_file(&bundle);
+    result
+}
+
+/// Bundles all of `repo`'s branches in `into`.
+fn bundle_all(repo: &Path, into: &Path) -> Result<()> {
+    let mut shallow = owner_git(repo);
+    shallow.args(["rev-parse", "--is-shallow-repository"]);
+    ensure!(
+        super::container::run(shallow, "Reading your repository")?.trim() != "true",
+        "{0} is a shallow repository, which only a sandbox that mounts its clone can have: \
+         git -C {0} fetch --unshallow gets the rest of its history",
+        repo.display()
+    );
+    let mut create = owner_git(repo);
+    create
+        .args(["bundle", "create", "--quiet"])
+        .arg(into)
+        .args(["HEAD", "--branches"]);
+    super::container::run(create, "Bundling your repository").map(|_| ())
+}
+
+/// What the clone holds, all of it or its branches alone; `None` when no clone
+/// was ever finished there.
+pub(crate) fn read(
+    runtime: &Runtime,
+    sandbox: &Sandbox,
+    at: At<'_>,
+    all: bool,
+) -> Result<Option<Holds>> {
+    let clone = sandbox.clone.display().to_string();
+    let what = match (all, at) {
+        (false, _) => "",
+        (true, At::Running) => "running",
+        (true, At::Image(_)) => "stopped",
+    };
+    let script = format!("{INSIDE}{READ}");
+    let arguments = ["-c", &script, "sh", &clone, what];
+    let ran = match at {
+        At::Running => {
+            let mut command = vec!["/bin/sh"];
+            command.extend(arguments);
+            runtime.exec(&sandbox.container, None, &command)?
+        }
+        At::Image(image) => runtime.run_once(RunOnce {
+            user: None,
+            image,
+            entrypoint: "/bin/sh",
+            args: &arguments,
+            binds: sandbox
+                .mounts()
+                .then(|| Bind {
+                    source: sandbox.clone.clone(),
+                    path: sandbox.clone.clone(),
+                    read_only: true,
+                })
+                .into_iter()
+                .collect(),
+            volumes: (!sandbox.mounts())
+                .then(|| Volume {
+                    volume: sandbox.clone_volume.clone(),
+                    path: clone.clone(),
+                })
+                .into_iter()
+                .collect(),
+            network: false,
+            deadline: READ_TIME,
+        })?,
+    };
+    holds(&ran.checked("Reading the clone")?)
+}
+
+/// What only `folder` has, a project's own: read here, as a clone is, by the
+/// owner's git and its settings. Nothing when it is gone.
+pub(crate) fn read_folder(folder: &Path) -> Result<Loose> {
+    if !folder.try_exists()? {
+        return Ok(Loose::default());
+    }
+    let mut read = owners("/bin/sh");
+    read.args(["-c", READ, "sh"]).arg(folder).arg("folder");
+    let said = super::container::run(read, "Reading it")?;
+    Ok(holds(&said)?.unwrap_or_default().loose)
+}
+
+/// [`READ`]'s answer. One cut short, wherever that is, is an error.
+fn holds(said: &str) -> Result<Option<Holds>> {
+    let whole = said
+        .strip_suffix("\nend\n")
+        .context("The clone's answer was not whole")?;
+    let mut lines = whole.lines();
+    match (lines.next(), whole) {
+        (_, "none") => return Ok(None),
+        (Some("clone"), _) => {}
+        _ => bail!("The clone's answer cannot be read"),
+    }
+    let mut holds = Holds::default();
+    for line in lines {
+        // A folder's name may have a tab too.
+        let branch = line.split_once('\t');
+        if branch.is_some_and(|(sha, _)| is_commit(sha).is_some()) {
+            holds.heads.push_str(line);
+            holds.heads.push('\n');
+        } else {
+            holds
+                .loose
+                .add(line)
+                .context("The clone's answer cannot be read")?;
+        }
+    }
+    Ok(Some(holds))
+}
+
+impl Loose {
+    /// One line of [`READ`]'s; `None` when it is none of them.
+    fn add(&mut self, line: &str) -> Option<()> {
+        let (what, rest) = line.split_once(' ').unwrap_or((line, ""));
+        match what {
+            "commit" => self.commits.push(is_commit(rest)?.to_owned()),
+            "unpushed" => {
+                self.unpushed.insert(is_commit(rest)?.to_owned());
+            }
+            "stash" => self.stashes += is_commit(rest).map(|_| 1)?,
+            "unfinished" if rest.is_empty() => self.unfinished += 1,
+            // The owner reads these.
+            _ if rest.contains(char::is_control) => return None,
+            "changes" => {
+                let (count, folder) = rest.split_once(' ')?;
+                self.changes.insert(folder.to_owned(), count.parse().ok()?);
+            }
+            "unseen" => self.unseen.push(rest.to_owned()),
+            _ => return None,
+        }
+        Some(())
+    }
+}
+
+/// A commit's whole name.
+fn is_commit(name: &str) -> Option<&str> {
+    (matches!(name.len(), 40 | 64) && name.bytes().all(|b| b.is_ascii_hexdigit())).then_some(name)
+}
+
+/// A bundle of the clone's branches in `into`, made inside the running
+/// sandbox; `false` when it has none, which only the clone itself says.
+pub(crate) fn bundle_out(runtime: &Runtime, sandbox: &Sandbox, into: &Path) -> Result<bool> {
+    let clone = sandbox.clone.display().to_string();
+    let command = runtime.pipe_command(
+        &sandbox.container,
+        false,
+        &["/bin/sh", "-c", BUNDLE, "sh", &clone],
+    )?;
+    let what = "Bundling the sandbox's branches";
+    let ended = run(
+        command,
+        Stdio::null(),
+        File::create(into)?.into(),
+        BUNDLE_TIME,
+        what,
+    )?;
+    let came = std::fs::metadata(into)?.len();
+    if ended.code == NO_BRANCHES && came == 0 {
+        return Ok(false);
+    }
+    let sent = ended.last().parse();
+    ended.checked(what)?;
+    ensure!(sent == Ok(came), "{what} failed: they came cut short");
+    Ok(true)
+}
+
+/// Sends `bundle` in, where the sandbox fetches `refspec` from it itself.
+pub(crate) fn bundle_in(
+    runtime: &Runtime,
+    sandbox: &Sandbox,
+    bundle: &Path,
+    refspec: &str,
+) -> Result<()> {
+    let clone = sandbox.clone.display().to_string();
+    send(
+        runtime,
+        sandbox,
+        Sent {
+            input: bundle,
+            script: FETCH,
+            args: &[&clone, refspec],
+            root: false,
+            deadline: BUNDLE_TIME,
+            what: "The sandbox's fetch",
+        },
+    )
+}
+
+/// The branches of `heads` (`SHA<tab>refs/heads/NAME` lines), each its commit
+/// and name. A line that is no branch is an error: what it stood for is not
+/// known.
+pub(crate) fn branches(heads: &str) -> Result<Vec<(&str, &str)>> {
+    heads
+        .lines()
+        .map(|line| {
+            line.split_once('\t')
+                .and_then(|(sha, name)| {
+                    let name = name.strip_prefix("refs/heads/")?;
+                    (!name.contains(char::is_control)).then_some((is_commit(sha)?, name))
+                })
+                .context("The sandbox's list of its branches cannot be read")
+        })
+        .collect()
+}
+
+/// The branches of `heads` whose commits `repo` lacks.
+pub(crate) fn unknown_heads(repo: &Path, heads: &str) -> Result<Vec<String>> {
+    let branches = branches(heads)?;
+    let commits: Vec<&str> = branches.iter().map(|(sha, _)| *sha).collect();
+    let lacking = lacking(repo, &commits);
+    Ok(branches
+        .into_iter()
+        .filter(|(sha, _)| lacking.iter().any(|lacks| lacks == sha))
+        .map(|(_, name)| name.to_owned())
+        .collect())
+}
+
+/// Those of `commits` that `repo` does not keep, as [`held`] says of one: git
+/// is asked once for all of them.
+pub(crate) fn lacking(repo: &Path, commits: &[&str]) -> Vec<String> {
+    if commits.is_empty() {
+        return Vec::new();
+    }
+    let list = |more: &[&str]| {
+        let mut list = owner_git(repo);
+        // A partial clone would ask its remote for each it lacks.
+        list.env("GIT_NO_LAZY_FETCH", "1");
+        list.args(["rev-list", "--ignore-missing"]);
+        let listed = list.args(commits).args(more).output().ok()?;
+        let listed = listed.status.success().then_some(listed.stdout)?;
+        let listed = String::from_utf8(listed).ok()?;
+        Some(listed.lines().map(str::to_owned).collect::<HashSet<_>>())
+    };
+    let there = list(&["--no-walk"]).unwrap_or_default();
+    let loose = list(&["--not", "--glob=refs/*"]);
+    let keeps = |commit: &str| {
+        there.contains(commit) && loose.as_ref().is_some_and(|loose| !loose.contains(commit))
+    };
+    commits
+        .iter()
+        .filter(|commit| !keeps(commit))
+        .map(|&commit| commit.to_owned())
+        .collect()
+}
+
+/// Whether `repo` keeps the commit `sha`: one of its refs but `except`, or of
+/// the commits `besides`, has it. An object there that none of them has goes
+/// with git's next cleaning, a HEAD on it with the next checkout, and what git
+/// cannot say is no.
+pub(crate) fn held(repo: &Path, sha: &str, except: &[&str], besides: &[&str]) -> bool {
+    let mut lacking = owner_git(repo);
+    lacking.args(["rev-list", "--max-count=1", sha, "--not"]);
+    lacking.args(besides);
+    lacking
+        .args(except.iter().map(|except| format!("--exclude={except}")))
+        .arg("--glob=refs/*")
+        .output()
+        .is_ok_and(|output| output.status.success() && output.stdout.is_empty())
+}
+
+/// Where this process puts its bundle of `what` in `folder`. What processes
+/// killed before they deleted theirs left goes: each is as large as the
+/// branches, and git's lock on one would refuse the next.
+pub(crate) fn bundle_file(folder: &Path, what: &str) -> PathBuf {
+    let start = format!(".{what}-");
+    let own = std::process::id();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let pid = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(&start)?.split('.').next()?.parse().ok());
+        if pid.is_some_and(|pid: u32| {
+            pid == own || vendetta_protocol_rt::process::process_start(pid).is_empty()
+        }) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    folder.join(format!("{start}{own}.bundle"))
+}
+
+/// Git in the owner's repository: trusted, never in a clone.
+pub(crate) fn owner_git(repo: &Path) -> Command {
+    let mut command = owners("git");
+    command.arg("-C").arg(repo);
+    command
+}
+
+/// A program of the owner's that git's own variables here say nothing to.
+fn owners(program: &str) -> Command {
+    let mut command = vendetta_instance::command(program);
+    command
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_CONFIG_PARAMETERS");
+    command
+}
+
+#[cfg(test)]
+mod tests;

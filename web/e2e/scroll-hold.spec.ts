@@ -182,9 +182,11 @@ test("a request in sight stays where it is as text grows below it and the window
   await expect(jump).toHaveCount(0);
   await tap(second);
   await expect(cards).toHaveCount(1);
-  // Its agent goes on and ends its turn: the line that says so comes and goes, and moves the card.
+  // The line of a turn that goes on comes and goes, and moves the card.
   const working = page.locator(".strip__text", { hasText: "Working" });
+  await fetch(`${MOCK}/state?topic=t4&state=running`);
   await expect(working).toBeVisible();
+  await fetch(`${MOCK}/state?topic=t4&state=approval`);
   await expect(working).toHaveCount(0);
 
   // Grown past the last one, answering it follows the end again.

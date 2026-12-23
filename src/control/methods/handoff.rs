@@ -104,7 +104,7 @@ pub(super) fn name_arguments(provider: &str, name: Option<&str>) -> Result<Vec<S
 
 impl Control {
     pub(in crate::control) fn tell_manager(&mut self, manager: &str, text: &str) -> Option<String> {
-        self.tell(manager, text, false, "Team change", None)
+        self.tell(manager, text, false, "Team change", None, &[])
     }
 
     /// [`tell_manager`] with a new manager's brief, which names the manager
@@ -114,9 +114,10 @@ impl Control {
         manager: &str,
         text: &str,
         request: Option<&str>,
+        images: &[vendetta_media::Image],
     ) -> Option<String> {
         let text = &workflows::with_preamble(self, manager, text);
-        self.tell(manager, text, false, "Manager brief", request)
+        self.tell(manager, text, false, "Manager brief", request, images)
     }
 
     /// Who a `create_agent` starts the agent for: the manager the worker's own
@@ -307,7 +308,7 @@ impl Control {
     /// [`tell_manager`] with a team update: a turn it starts, the manager
     /// not running, is quiet.
     pub(crate) fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String> {
-        self.tell(manager, text, true, "Team update", None)
+        self.tell(manager, text, true, "Team update", None, &[])
     }
 
     /// What Vendetta sends a manager never names it, but for the owner's
@@ -319,6 +320,7 @@ impl Control {
         update: bool,
         name: &str,
         request: Option<&str>,
+        images: &[vendetta_media::Image],
     ) -> Option<String> {
         // A manager on another worker: that worker tells it, as its own.
         if vendetta_protocol::worker_identity(manager).is_some() {
@@ -391,10 +393,14 @@ impl Control {
                         );
                     }
                 }
-                let sent = self.call(
-                    "send_message",
-                    json!({"id": id, "text": text, "require_idle": false}),
-                )?;
+                let sent = if images.is_empty() {
+                    self.call(
+                        "send_message",
+                        json!({"id": id, "text": text, "require_idle": false}),
+                    )?
+                } else {
+                    self.send_image(&id, images, text)?
+                };
                 if sent["submitted"] == true {
                     if loud {
                         // The turn it starts is no quiet one, whatever the last
@@ -444,6 +450,16 @@ impl Control {
             }
             Some(naming) => naming,
             None => Naming::From(text.to_owned()),
+        };
+        // By the words, not the files sent with them; with neither words nor
+        // files' names, a waiting one waits on.
+        let naming = match naming {
+            Naming::From(text) => match vendetta_media::said(&text) {
+                said if !said.trim().is_empty() => Naming::From(said.into_owned()),
+                _ if waited => return None,
+                _ => Naming::None,
+            },
+            other => other,
         };
         Some(Named {
             conversation,
@@ -618,7 +634,7 @@ impl Control {
                 Handoff::NotSent(format!("{}; no brief was sent", unended(&reason))),
             );
         }
-        match self.send_brief(&key, project, members, task) {
+        match self.send_brief(&key, project, members, task, &[]) {
             Ok(()) => (key, Handoff::Sent),
             Err(why) => (key, Handoff::NotSent(why)),
         }
@@ -632,13 +648,18 @@ impl Control {
         project: &str,
         members: &[String],
         task: Option<&str>,
+        images: &[vendetta_media::Image],
     ) -> std::result::Result<(), String> {
         let above = self.above(key);
+        // Photos alone are the request.
+        let request = task
+            .filter(|task| !task.trim().is_empty())
+            .or((!images.is_empty()).then_some("See the photos sent with this."));
         let brief = self.listed(members).map(|listed| {
             vendetta_agents::agents::teams::brief(
                 project,
                 &listed,
-                task,
+                request,
                 above
                     .as_ref()
                     .map(|(listed, muted)| (listed.as_slice(), *muted)),
@@ -646,10 +667,10 @@ impl Control {
         });
         let told = brief
             .map_err(|error| format!("{error:#}"))
-            .and_then(|brief| self.brief(key, &brief, task).map_or(Ok(()), Err));
+            .and_then(|brief| self.brief(key, &brief, task, images).map_or(Ok(()), Err));
         if told.is_ok() {
-            // With no request, the owner's first prompt names it.
-            let unnamed = task.is_none_or(|task| task.trim().is_empty());
+            // With no words, the owner's first prompt names it.
+            let unnamed = task.is_none_or(|task| vendetta_media::said(task).trim().is_empty());
             let _ = vendetta_agents::agents::teams::update(|teams| {
                 teams.mark_briefed(key);
                 teams.set_unnamed(key, unnamed);
@@ -693,6 +714,7 @@ impl Control {
                         &brief.project,
                         &brief.members,
                         brief.task.as_deref(),
+                        &[],
                     ) {
                         Ok(()) => return,
                         Err(why) => break why,
@@ -781,8 +803,14 @@ impl Control {
                     .as_ref()
                     .map(|(server, pane)| (server.as_str(), pane.as_str()));
                 loop {
-                    let delivered =
-                        control.deliver_first(&key, pane, Some(&prompt), &images, Duration::ZERO);
+                    let delivered = control.deliver_first(
+                        &key,
+                        pane,
+                        Some(&prompt),
+                        &images,
+                        false,
+                        Duration::ZERO,
+                    );
                     if let Some(conversation) = &delivered.conversation_key {
                         vendetta_agents::agents::held::rekey(hold, conversation);
                     }
@@ -903,16 +931,41 @@ impl Control {
         }
     }
 
+    /// The brief of a listed manager `create_agent {defer_prompt}` started,
+    /// with its request; none for one briefed already, or no manager.
+    fn brief_deferred(
+        &mut self,
+        agent: &Value,
+        request: Option<&str>,
+        images: &[vendetta_media::Image],
+    ) -> Option<std::result::Result<(), String>> {
+        let text = |field: &str| agent[field].as_str().unwrap_or_default().to_owned();
+        let (process, conversation) = (text("process_key"), text("conversation_key"));
+        let key = if conversation.is_empty() {
+            process
+        } else {
+            // Its team is kept under its process until its conversation shows.
+            let pair = [(process, conversation.clone())];
+            let _ = vendetta_agents::agents::teams::update(|teams| Ok(teams.rename(&pair)));
+            conversation
+        };
+        let teams = vendetta_agents::agents::teams::current();
+        let team = teams.managers.get(&key).filter(|team| !team.briefed)?;
+        Some(self.send_brief(&key, &text("project"), &team.members, request, images))
+    }
+
     /// One bounded wait for an agent `create_agent {defer_prompt}` started
     /// to take input, found by its process or conversation key, or by its
     /// pane, then its first message sent once. A provider dialog waiting on
-    /// the owner ends the wait at once; nothing is sent then.
+    /// the owner ends the wait at once; nothing is sent then. With `brief`,
+    /// a manager not briefed yet gets its brief, the message its request.
     pub(in crate::control) fn deliver_first(
         &mut self,
         key: &str,
         pane: Option<(&str, &str)>,
         prompt: Option<&str>,
         images: &[vendetta_media::Image],
+        brief: bool,
         wait: Duration,
     ) -> vendetta_protocol::rpc::launch::Delivered {
         use vendetta_protocol::rpc::launch::{Delivered, FirstOutcome};
@@ -971,6 +1024,15 @@ impl Control {
                         .flatten();
                     if let Some(status) = status {
                         if status["input_ready"] == true {
+                            if brief && let Some(sent) = self.brief_deferred(&agent, prompt, images)
+                            {
+                                return match sent {
+                                    Ok(()) => done(FirstOutcome::Sent, None, conversation),
+                                    Err(why) => {
+                                        done(FirstOutcome::Refused, Some(why), conversation)
+                                    }
+                                };
+                            }
                             let default;
                             let provider = match agent["provider"]
                                 .as_str()

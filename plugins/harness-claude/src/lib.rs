@@ -441,6 +441,9 @@ impl Plugin for Claude {
         user(value)
     }
 
+    fn is_error(&self, value: &Value) -> bool {
+        api_error(value) || filler(value)
+    }
     fn is_transient_error(&self, value: &Value) -> bool {
         transient_error(value)
     }
@@ -469,8 +472,7 @@ impl Plugin for Claude {
             && value["type"] == "user"
             && value["isMeta"] == true
             && value["message"]["content"].as_str().is_some_and(|text| {
-                text.starts_with("Stop hook feedback:")
-                    && vendetta_harness::native::sends_back(text)
+                text.starts_with(STOP_HOOK) && vendetta_harness::native::sends_back(text)
             })
     }
 
@@ -480,9 +482,39 @@ impl Plugin for Claude {
 
     fn hidden_input(&self, value: &Value) -> Option<HiddenInput> {
         if slash_command(value) {
-            return Some(HiddenInput::Owner);
+            return Some(if own_command(value) {
+                HiddenInput::Command
+            } else {
+                HiddenInput::Owner
+            });
         }
-        task_notification(value).map(HiddenInput::FollowUp)
+        if interrupted(value) {
+            return Some(HiddenInput::Interrupt);
+        }
+        if let Some(call) = task_notification(value) {
+            return Some(HiddenInput::FollowUp(call.into_iter().collect()));
+        }
+        // Another session's message, a compaction's summary, and what Claude tells itself; not
+        // what goes on with a turn past its end.
+        (root(value)
+            && value["type"] == "user"
+            && (value["isMeta"] == true || value["isCompactSummary"] == true)
+            && !continuation(value)
+            && !value["message"]["content"]
+                .as_str()
+                .is_some_and(|text| text.starts_with(STOP_HOOK)))
+        .then_some(HiddenInput::Wake)
+    }
+
+    /// Claude tags what is only context, or puts it in blocks.
+    fn goes_on(&self, value: &Value) -> bool {
+        root(value)
+            && value["type"] == "user"
+            && (continuation(value)
+                || value["isMeta"] == true
+                    && value["message"]["content"]
+                        .as_str()
+                        .is_some_and(|text| !text.trim_start().starts_with(['<', '['])))
     }
 
     fn is_final_record(&self, value: &Value) -> bool {
@@ -731,18 +763,39 @@ fn user(value: &Value) -> bool {
                 }))
 }
 
-/// An API error that ended the turn but may clear on its own; the mod may continue the turn.
-fn transient_error(value: &Value) -> bool {
-    root(value)
-        && value["type"] == "assistant"
-        && value["isApiErrorMessage"] == true
-        && matches!(value["error"].as_str(), Some("server_error" | "overloaded"))
+/// How Claude writes a Stop hook's block, which the turn goes on with.
+const STOP_HOOK: &str = "Stop hook feedback:";
+
+/// Claude's own line for a request its provider refused or failed, written as a reply.
+fn api_error(value: &Value) -> bool {
+    root(value) && value["type"] == "assistant" && value["isApiErrorMessage"] == true
 }
 
-/// The mod's own prompt that continues such a turn; not the user's input.
+/// The reply Claude fills in, once the session goes on, for a turn that broke off.
+fn filler(value: &Value) -> bool {
+    root(value)
+        && value["type"] == "assistant"
+        && value["message"]["model"] == "<synthetic>"
+        && matches!(value["message"]["content"].as_array().map(Vec::as_slice),
+            Some([block]) if block["text"] == "No response requested.")
+}
+
+/// An API error that ended the turn but may clear on its own; the mod may continue the turn.
+fn transient_error(value: &Value) -> bool {
+    api_error(value) && matches!(value["error"].as_str(), Some("server_error" | "overloaded"))
+}
+
+/// The mod's own prompt that continues such a turn; not the user's input, as the commands it
+/// passes on are.
 fn continuation(value: &Value) -> bool {
     let origin = &value["origin"];
-    origin["kind"] == "plugin" && origin["name"] == "vendetta" && origin["asUser"] != true
+    origin["kind"] == "plugin"
+        && origin["name"] == "vendetta"
+        && origin["asUser"] != true
+        && value["isMeta"] != true
+        && !value["message"]["content"]
+            .as_str()
+            .is_some_and(|text| text.trim_start().starts_with('<'))
 }
 
 fn tool_result(value: &Value) -> bool {
@@ -884,6 +937,7 @@ fn parse_content<'a>(
         image_refs: Vec::new(),
         final_reference: None,
         schedule_run: None,
+        error: false,
     }))
 }
 
@@ -932,6 +986,25 @@ fn slash_command(value: &Value) -> bool {
                 && text
                     .split_once("<command-name>/")
                     .is_some_and(|(_, rest)| rest.contains("</command-name>"))
+        })
+}
+
+/// Whether it is one of Claude's own, such as `/model`: its name comes first, where one that
+/// prompts the agent starts with its message.
+fn own_command(value: &Value) -> bool {
+    reminder_content(value)
+        .and_then(Value::as_str)
+        .is_some_and(|text| text.trim_start().starts_with("<command-name>"))
+}
+
+/// The line Claude writes where its turn was interrupted: a block, as typed text is not.
+fn interrupted(value: &Value) -> bool {
+    reminder_content(value)
+        .and_then(Value::as_array)
+        .is_some_and(|blocks| {
+            matches!(&blocks[..], [block] if block["text"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("[Request interrupted by user")))
         })
 }
 

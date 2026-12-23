@@ -10,7 +10,7 @@ use std::{
     sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
-use vendetta_credentials::child::{self, Failures, OwnedChild, Pace};
+use vendetta_protocol_rt::child::{self, Failures, OwnedChild, Pace};
 
 const STOP_INTERVAL: Duration = Duration::from_millis(10);
 /// The language hint, when one is configured.
@@ -76,14 +76,9 @@ impl Segmented for Command {
         if let Some(language) = &self.settings.language {
             command.env(LANGUAGE_ENV, language);
         }
-        child::exit_with_parent(&mut command);
-        let mut child = OwnedChild(
-            command
-                .spawn()
-                .map_err(|_| anyhow!("Could not start the transcription command"))?,
-        );
+        let mut child = OwnedChild::spawn(&mut command)
+            .map_err(|_| anyhow!("Could not start the transcription command"))?;
         let mut stdin = child
-            .0
             .stdin
             .take()
             .ok_or_else(|| anyhow!("Transcription command input unavailable"))?;
@@ -94,7 +89,6 @@ impl Segmented for Command {
                 let _ = stdin.write_all(&wav);
             })?;
         let mut stdout = child
-            .0
             .stdout
             .take()
             .ok_or_else(|| anyhow!("Transcription command output unavailable"))?;
@@ -104,7 +98,7 @@ impl Segmented for Command {
         )?;
         let mut output = Vec::new();
         child::pump(
-            &mut child.0,
+            &mut child,
             Some(&mut stdout),
             Pace {
                 chunk: 16 * 1024,

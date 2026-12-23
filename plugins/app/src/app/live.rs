@@ -88,8 +88,8 @@ impl State {
     }
 
     /// What a chat asks, the request its row and its card name
-    /// (`Chat::asking`): its newest open question or approval whose buttons
-    /// still stand, else its newest, as the lock screen answers it. A question
+    /// (`Chat::asking`): its newest open question, or the approval open longest,
+    /// whose buttons still stand, else any, as the lock screen answers it. A question
     /// carries its options only when one press answers it and they fit; an
     /// approval Allow once and Deny, only under all it allows; neither where
     /// this person can't answer it from here. Without `preview` the text is
@@ -113,8 +113,12 @@ impl State {
         };
         let held = self.messages.get(&Some(topic.to_owned()))?;
         let stands = |message: &&wire::Message| open(message) && !message.buttons.is_empty();
-        let newest = held.iter().rev().find(stands);
-        let message = newest.or_else(|| held.iter().rev().find(open))?;
+        let message = if agent.approval {
+            held.iter().find(stands).or_else(|| held.iter().find(open))
+        } else {
+            let newest = held.iter().rev().find(stands);
+            newest.or_else(|| held.iter().rev().find(open))
+        }?;
         let from = self.shared.get(topic);
         let shared = from.map(|from| from.state == wire::PeerState::Linked);
         let here = |how: Option<&wire::Answerable>| {
@@ -128,7 +132,15 @@ impl State {
         let (kind, text, options) = if wanted == AskKind::Approval {
             let approval = message.approval.as_ref()?;
             // As the apps' cards and rows say it.
-            let text = vendetta_kit::chat_row::asks(approval).unwrap_or_default();
+            let waits = |message: &&wire::Message| {
+                let told = |approval: &wire::Approval| approval.terminal;
+                open(message)
+                    && (!message.buttons.is_empty() || message.approval.as_ref().is_some_and(told))
+            };
+            let waiting = held.iter().filter(waits).count();
+            let text = vendetta_kit::chat_row::asks(approval)
+                .map(|asks| vendetta_kit::chat_row::among(waiting, asks))
+                .unwrap_or_default();
             let whole = !text.is_empty()
                 && vendetta_kit::chat_row::says_all(approval)
                 && line(&text, vendetta_kit::live::MAX_ASK_TEXT) == line(&text, usize::MAX);
@@ -433,8 +445,21 @@ mod tests {
             "no Allow without an allow button: Open is left"
         );
         assert_eq!(content.asks[0].agent, "Agent", "a blank title falls back");
+        let text = |content: &Content| content.asks[0].text.clone().unwrap();
+        assert_eq!(text(&content), "Wants to run git push");
         vendetta_kit::live::validate(&content, 0).unwrap();
 
+        // A subagent's beside it: the one open longest stands, with how many wait.
+        let mut beside = {
+            let hub = hub.lock();
+            hub.messages[&Some(topic.clone())][0].clone()
+        };
+        beside.id = "m2".into();
+        beside.approval.as_mut().unwrap().agent = Some("Link check".into());
+        hub.lock().push_message(beside);
+        app.live_status(&source);
+        let content = hub.lock().live_status(true).unwrap().content;
+        assert_eq!(text(&content), "2 approvals \u{b7} Wants to run git push");
         // A question in a chat the overview counts as an approval is no ask of
         // that kind.
         app.live_status(&StatusSource {

@@ -255,7 +255,7 @@ export function entryProject(entry: Pick<HistoryEntry, "project" | "shared">): s
 
 export function historyMatches(entry: HistoryEntry, query: string): boolean {
   const q = query.trim().toLowerCase();
-  return !q || entry.title.toLowerCase().includes(q) || entry.project.toLowerCase().includes(q);
+  return !q || entry.title.toLowerCase().includes(q) || entryProject(entry).toLowerCase().includes(q);
 }
 
 /** Pinned projects, in the owner's order. */

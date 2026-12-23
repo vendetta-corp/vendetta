@@ -1637,7 +1637,7 @@ export interface ChatList {
 export interface Pinned {
 	/** Pinned agents' chats, as topic IDs, in the order pinned. */
 	agents?: string[];
-	/** Pinned projects by name, in pin order. */
+	/** Pinned projects by title (`NAME · SHARER` for a shared one), in pin order. */
 	projects?: string[];
 }
 

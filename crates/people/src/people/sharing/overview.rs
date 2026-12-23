@@ -476,14 +476,11 @@ fn overview(control: &mut dyn Handle) -> Result<wire::AdminOverview> {
     let mut people = Vec::new();
     for instance in &registry.instances {
         let name = &instance.name;
-        let display = instance
-            .display_name
-            .clone()
-            .or_else(|| {
-                directory
-                    .by_name(name)
-                    .map(|person| person.display_name.clone())
-            })
+        // As everyone's lists call them: by their login name where two share a display name.
+        let display = directory
+            .by_name(name)
+            .map(|person| person.display_name.clone())
+            .or_else(|| instance.display_name.clone())
             .unwrap_or_else(|| name.clone());
         let link = peers.as_ref().and_then(|peers| peers.links.get(name));
         let linked = link
@@ -792,9 +789,10 @@ pub fn connect(name: &str) -> Result<wire::Connect> {
         let tailnet = crate::people::tailnet::status();
         let target = crate::people::tailnet::target(&tailnet, &format!("instance:{name}"))
             .filter(|_| tailnet["plugin"] == "running");
-        let display = instance.display_name.as_deref().unwrap_or(name);
+        let directory = peers.directory();
+        let display = directory.by_name(name).map(|it| it.display_name.as_str());
         let address = super::address::of(
-            display,
+            display.or(instance.display_name.as_deref()).unwrap_or(name),
             &crate::people::members::address_in_use(instance),
             target,
             true,

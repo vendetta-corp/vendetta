@@ -2,9 +2,10 @@
 import { ChevronDown, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
-import { type LaunchProject, launchKey, launchProjects, rankProjects, sharedProjects } from "../kit/launch";
+import { type LaunchProject, launchKey, launchProjects, launchTitle, rankProjects, sharedProjects } from "../kit/launch";
 import { NEW_AGENT_WORDS } from "../kit/newAgent";
 import { CHATS } from "../kit/constants";
+import { groupTitle } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Empty, Segmented, Spinner, cx } from "./common";
 import { finePointer } from "./viewport";
@@ -12,7 +13,7 @@ import { ChoicePicker, PickField, teamDefaults } from "./TeamChoices";
 import { AgentPick, HostPick, LoginMenu, ProjectOption, ProviderMenu } from "./picks";
 import { PlacePicker } from "./Places";
 import { offersPlaces } from "../kit/places";
-import { heldProject, useNewAgent, useProjectRows } from "./newAgentForm";
+import { useChosenProject, useNewAgent, useProjectRows } from "./newAgentForm";
 
 type AgentKind = "agent" | "manager";
 
@@ -24,7 +25,8 @@ function liveIn(state: chat.ChatState): Map<string, number> {
   const map = new Map<string, number>();
   for (const topic of Object.values(state.topics)) {
     if (topic.master || topic.state === "exited") continue;
-    const name = (topic.group && state.groups[topic.group]?.name) || "Other";
+    const group = topic.group ? state.groups[topic.group] : undefined;
+    const name = group ? groupTitle(group) : "Other";
     map.set(name, (map.get(name) ?? 0) + 1);
   }
   return map;
@@ -42,8 +44,7 @@ function liveIn(state: chat.ChatState): Map<string, number> {
 export function NewAgentDialog({ project, members: chosen, manager = false, onClose }: { project?: string; members?: string[]; manager?: boolean; onClose: () => void }) {
   const listed = useApp((s) => s.projects);
   const groups = useApp((s) => s.state.groups);
-  // A manager starts in one's own projects only.
-  const shared = useMemo(() => (manager ? [] : sharedProjects(groups)), [manager, groups]);
+  const shared = useMemo(() => sharedProjects(groups), [groups]);
   const projects = useMemo(() => (listed || shared.length ? launchProjects(listed ?? [], shared) : undefined), [listed, shared]);
   const projectsError = useApp((s) => s.projectsError);
   const projectsLoading = useApp((s) => s.projectsLoading);
@@ -62,11 +63,11 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const [opened] = useState<string | undefined>(() => {
     const first = chosen?.map((id) => live.topics[id]).find(Boolean);
     // A manager starts in Chats unless the owner picks another.
-    return project ?? ((first?.group && live.groups[first.group]?.name) || (manager || first ? CHATS : undefined));
+    return project ?? ((first?.group && live.groups[first.group] && groupTitle(live.groups[first.group])) || (manager || first ? CHATS : undefined));
   });
   /** The one picked in the list since. */
   const [picked, setPicked] = useState<LaunchProject>();
-  const chosenProject = picked ? heldProject(projects, picked) : projects?.find((p) => p.name === opened);
+  const chosenProject = useChosenProject(projects, picked, projects?.find((p) => launchTitle(p) === opened), true);
   const chosenKey = chosenProject && launchKey(chosenProject);
   const [request, setRequest] = useState("");
   const [pickingPlace, setPickingPlace] = useState(false);
@@ -87,7 +88,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   }, [online]);
   const counts = useMemo(() => liveIn(live), [live]);
   const searching = query.trim() !== "";
-  const from = projects?.find((p) => p.name === project);
+  const from = projects?.find((p) => launchTitle(p) === project);
   // Best matches first while searching, else with the named project on top: alone, unless the owner looks further.
   const found = useMemo(() => {
     const ranked = rankProjects(projects ?? [], query);
@@ -111,7 +112,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   // A project is chosen for a manager, for an agent whose project was named, and once one that asks where is.
   const picking = managing || project !== undefined || (!!chosenProject && offersPlaces(chosenProject));
   const { form, provider, choices, choice, team, lostPlace, pickPlace, pickProvider, pickLogin, setChoice, setTeam, formFor } = useNewAgent({ project: chosenProject, manager: managing });
-  const rowOf = useProjectRows(projects, provider, form.provider);
+  const rowOf = useProjectRows(projects, provider, form.provider, managing);
   /** Whether a press on a project's row picks it; else it starts an agent there. */
   const picks = (p: LaunchProject) => managing || offersPlaces(p);
   const refusal = (p: LaunchProject) => (picks(p) ? rowOf(p).no_pick : rowOf(p).no_start);
@@ -228,7 +229,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
                 row={rowOf(p)}
                 refused={refusal(p)}
                 query={query}
-                live={counts.get(p.name)}
+                live={counts.get(launchTitle(p))}
                 active={i === highlighted}
                 chosen={picking && chosenKey === launchKey(p)}
                 selected={picks(p) ? chosenKey === launchKey(p) : i === highlighted}
@@ -340,7 +341,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
               onChange={setTeam}
               onModelEnter={toProject}
               names={{ model: "Team model", effort: "Team effort" }}
-              defaults={teamDefaults(choices, options, chosenProject?.name ?? project)}
+              defaults={teamDefaults(choices, options, chosenProject ? (chosenProject.group ? undefined : chosenProject.name) : project)}
             />
           </div>
         )}

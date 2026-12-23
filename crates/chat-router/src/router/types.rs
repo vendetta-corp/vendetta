@@ -424,9 +424,12 @@ pub struct Topic {
     pub(crate) question_pending: bool,
     #[serde(default)]
     pub(super) question_menus: Vec<String>,
-    /// The Allow/Deny message for the agent's open permission dialog.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) approval: Option<ApprovalMenu>,
+    /// The Allow/Deny message of each permission dialog the agent has open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) approvals: Vec<ApprovalMenu>,
+    /// Retired, one menu: a checkpoint that still names it loads.
+    #[serde(default, rename = "approval", skip_serializing)]
+    pub(super) _approval: serde::de::IgnoredAny,
     /// The terminal dialog the chat was told of, so it is told once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) dialog: Option<DialogNotice>,

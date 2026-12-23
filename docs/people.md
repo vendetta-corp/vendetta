@@ -18,7 +18,7 @@ vendetta people add ana             # their folder, workers, address, Master; th
                                     # --display-name "Ana" sets what people see them called
 vendetta people connect ana         # address, a new code, a QR, and an invite to send
 vendetta people list                # each person: status, address, what they have
-vendetta people rename ana "Ana"    # what people see them called
+vendetta people rename ana "Ana"    # what people see them called; two people of one name show by login name
 vendetta people update              # after you deploy: config written again, workers restarted
 vendetta people update ana --master off   # no Master for them (--master on: theirs again)
 vendetta people remove ana          # confirm, then their workers, projects, and folder go
@@ -222,6 +222,6 @@ shows its plan first, and goes only while nothing in it changed.
 A paired device of yours can add and remove people and change what they have. Revoke a
 lost device at once: `vendetta app devices`, then `vendetta app revoke ID`.
 
-People see each other's names only; yours is `[instances] display_name` in your config, your login name by default. You also see each person's projects and their state,
+People see each other's names only; yours is `[instances] display_name` in your config, your login name by default. Two people of one name go by their login names. You also see each person's projects and their state,
 and can start, stop, fetch, recreate, and remove them, and make new ones in their folder:
 their Vendetta does it. You never see their chats unless they share one.

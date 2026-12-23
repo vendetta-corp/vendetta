@@ -462,15 +462,16 @@ impl State {
 /// folder is no repository, which settles nothing.
 pub(crate) fn has_uncommitted(folder: &Path) -> Option<bool> {
     use std::process::{Command, Stdio};
-    let mut child = Command::new("git")
-        .arg("-C")
+    let mut git = Command::new("git");
+    git.arg("-C")
         .arg(folder)
         .args(["status", "--porcelain"])
+        // Killed while it refreshes the index, it would leave the owner's repo locked.
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
+    let mut child = vendetta_protocol_rt::child::OwnedChild::spawn(&mut git).ok()?;
     // One byte of output says dirty; reading it never waits on git to exit,
     // so a long listing cannot fill the pipe and stall.
     let mut out = child.stdout.take()?;
@@ -481,20 +482,14 @@ pub(crate) fn has_uncommitted(folder: &Path) -> Option<bool> {
     });
     let deadline = Instant::now() + Duration::from_secs(5);
     let first = receiver.recv_timeout(deadline.saturating_duration_since(Instant::now()));
-    let answer = match first {
-        Ok(Some(0)) => loop {
-            match child.try_wait().ok()? {
-                Some(status) => break status.success().then_some(false),
-                None if Instant::now() >= deadline => break None,
-                None => thread::sleep(Duration::from_millis(20)),
-            }
-        },
+    match first {
+        Ok(Some(0)) => {
+            let status = child.wait_until(deadline).ok()??;
+            status.success().then_some(false)
+        }
         Ok(Some(_)) => Some(true),
         _ => None,
-    };
-    let _ = child.kill();
-    let _ = child.wait();
-    answer
+    }
 }
 
 enum Act {

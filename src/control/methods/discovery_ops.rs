@@ -142,6 +142,20 @@ impl Control {
             || !history::recorded(key).is_empty())
     }
 
+    /// When the process of an agent, or an exited one's last, started. Known within one boot.
+    pub(super) fn process_started_ms(&self, id: &str) -> Option<i64> {
+        let (boot, start) = match self.agents.get(id) {
+            Some(identity) => (&identity.boot, &identity.start),
+            None => {
+                let entry = self.archives.get(id)?;
+                (&entry.boot, &entry.process_start)
+            }
+        };
+        (boot == vendetta_ui_common::process::boot_id())
+            .then(|| vendetta_protocol_rt::process::started_ms(start))
+            .flatten()
+    }
+
     /// The provider, session, and transcript hint of the live agent or
     /// recorded conversation a conversation key names.
     pub(super) fn conversation(&mut self, key: &str) -> Result<(String, String, Option<PathBuf>)> {

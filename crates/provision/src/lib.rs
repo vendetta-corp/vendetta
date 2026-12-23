@@ -2,11 +2,12 @@
 //! (docs/plugins.md, "Writing a provisioner"). A provisioner is a program the
 //! core runs once per call (`vendetta-provision-NAME call REQUEST`), never a
 //! supervised process: [`Driver`] is the core's side, [`run`] a provisioner's
-//! `main`. Each call is bounded by its deadline, its process group killed past
+//! `main`. Each call is bounded by its deadline, ended with all it started past
 //! it; nothing retries. [`host`] is the host contract the same programs
 //! may answer as `host REQUEST`. Shared OCI runtime (`oci`) and SSH (`ssh`)
 //! helpers live here for provisioner binaries and VM backends.
 
+pub mod ended;
 pub mod host;
 pub mod oci;
 pub mod ssh;
@@ -24,6 +25,7 @@ use std::{
     process::{Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
+use vendetta_protocol_rt::child::LastingChild;
 
 #[cfg(feature = "test-hooks")]
 /// A provisioner a test runs in its own process, found by [`Driver::find`]
@@ -297,6 +299,13 @@ pub enum Request {
     Containers {
         names: Vec<String>,
     },
+    /// Makes what `create` needs that no container is part of, and looks
+    /// whether there is room for the container `name` once an earlier one of
+    /// that name is gone, so `create` does not fail for want of either then.
+    Prepare {
+        image: String,
+        name: String,
+    },
     Create {
         spec: Spec,
     },
@@ -437,6 +446,7 @@ impl Request {
             Self::ImageUser => "image_user",
             Self::Describe => "describe",
             Self::Containers { .. } => "containers",
+            Self::Prepare { .. } => "prepare",
             Self::Create { .. } => "create",
             Self::Start { .. } => "start",
             Self::Stop { .. } => "stop",
@@ -836,7 +846,7 @@ pub fn run(provisioner: &impl Provisioner) -> ! {
     std::process::exit(code);
 }
 
-/// Runs `command` with no input, killing its process group past `deadline`;
+/// Runs `command` with no input, ending it with all it started past `deadline`;
 /// its output is bounded too.
 pub fn bounded(command: Command, deadline: Duration) -> Result<Ran> {
     bounded_input(command, None, deadline, true, MAX_ANSWER)
@@ -848,8 +858,8 @@ pub fn bounded_whole(command: Command, deadline: Duration) -> Result<Ran> {
     bounded_input(command, None, deadline, true, u64::MAX)
 }
 
-/// Runs `command`, `input` written to its stdin and closed, killing its
-/// process group past `deadline`; at most `max_stdout` of its stdout kept.
+/// Runs `command`, `input` written to its stdin and closed, ending it with all
+/// it started past `deadline`; at most `max_stdout` of its stdout kept.
 fn bounded_input(
     mut command: Command,
     input: Option<Vec<u8>>,
@@ -857,7 +867,7 @@ fn bounded_input(
     capture_err: bool,
     max_stdout: u64,
 ) -> Result<Ran> {
-    let mut child = command
+    command
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
@@ -869,10 +879,10 @@ fn bounded_input(
         } else {
             Stdio::inherit()
         })
-        .process_group(0)
-        .spawn()
+        // Out of a terminal's reach: a Ctrl+C would leave a sandbox half made.
+        .process_group(0);
+    let mut child = LastingChild::spawn(&mut command)
         .with_context(|| format!("Run {}", command.get_program().to_string_lossy()))?;
-    let group = child.id() as libc::pid_t;
     let writer = match (input, child.stdin.take()) {
         (Some(input), Some(mut stdin)) => Some(vendetta_instance::spawn(move || {
             use std::io::Write;
@@ -887,29 +897,17 @@ fn bounded_input(
         let _ = (&mut stdout).take(max_stdout).read_to_end(&mut text);
         text
     });
-    let err = child.stderr.take().map(|mut stderr| {
-        vendetta_instance::spawn(move || {
-            let mut text = Vec::new();
-            let _ = (&mut stderr).take(1 << 20).read_to_end(&mut text);
-            text
-        })
-    });
-    let end = Instant::now() + deadline;
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if Instant::now() > end {
-            // SAFETY: kill reads no memory; the group is the child's own.
-            unsafe { libc::kill(-group, libc::SIGKILL) };
-            let _ = child.wait();
-            bail!(
-                "timed out after {} s{}",
-                deadline.as_secs(),
-                ended_with(out, err)
-            );
-        }
-        std::thread::sleep(Duration::from_millis(10));
+    let err = child
+        .stderr
+        .take()
+        .map(|mut stderr| vendetta_instance::spawn(move || tail(&mut stderr, 1 << 20)));
+    let Some(status) = child.wait_until(Instant::now() + deadline)? else {
+        drop(child);
+        bail!(
+            "timed out after {} s{}",
+            deadline.as_secs(),
+            ended_with(out, err)
+        );
     };
     if let Some(writer) = writer {
         let _ = writer.join();
@@ -923,9 +921,28 @@ fn bounded_input(
     })
 }
 
+/// All of `from` read, its last `most` bytes kept: an error's own words come last.
+pub fn tail(from: &mut impl Read, most: usize) -> Vec<u8> {
+    let mut text = Vec::new();
+    let mut chunk = vec![0; 64 << 10];
+    loop {
+        match from.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => text.extend_from_slice(&chunk[..read]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+        if text.len() > 2 * most {
+            text.drain(..text.len() - most);
+        }
+    }
+    text.drain(..text.len().saturating_sub(most));
+    text
+}
+
 /// The end of what a command killed past its deadline printed: its readers
-/// finish once the group is gone, unless something that left the group still
-/// holds a pipe, when what it printed is left unread.
+/// finish once all that descends from it is gone, unless a daemon it left
+/// still holds a pipe, when what it printed is left unread.
 fn ended_with(
     out: std::thread::JoinHandle<Vec<u8>>,
     err: Option<std::thread::JoinHandle<Vec<u8>>>,
@@ -1058,6 +1075,37 @@ mod tests {
             .unwrap();
         assert_eq!(answer, 7);
         assert_eq!(std::fs::read_to_string(&argv).unwrap(), "host -\n");
+    }
+
+    /// What a runtime's failed call started may serve other sandboxes.
+    #[test]
+    fn a_failed_call_leaves_what_it_started() {
+        use std::{io::Write, os::unix::ffi::OsStrExt};
+        let temp = tempfile::tempdir().unwrap();
+        // Named pipes, open here both ways, so no one waits to open them.
+        let pipe = |name: &str| {
+            let path = temp.path().join(name);
+            let named = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+            // SAFETY: a live NUL-terminated path, which mkfifo does not keep.
+            assert_eq!(unsafe { libc::mkfifo(named.as_ptr(), 0o600) }, 0);
+            let mut open = std::fs::OpenOptions::new();
+            open.read(true).write(true).open(path).unwrap()
+        };
+        let (mut asked, mut answered) = (pipe("asked"), pipe("answered"));
+        let mut command = vendetta_instance::command("/bin/sh");
+        command.current_dir(temp.path()).args([
+            "-c",
+            "(read -r line <asked; echo \"$line\" >answered) >/dev/null 2>&1 & exit 3",
+        ]);
+        assert_eq!(bounded(command, Duration::from_secs(10)).unwrap().code, 3);
+        asked.write_all(b"on\n").unwrap();
+        let (sender, said) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = [0; 3];
+            let _ = sender.send(answered.read_exact(&mut line).map(|()| line));
+        });
+        let said = said.recv_timeout(Duration::from_secs(10));
+        assert_eq!(&said.expect("it ended with the call").unwrap(), b"on\n");
     }
 
     #[test]

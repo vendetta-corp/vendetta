@@ -3,7 +3,7 @@
 //! shown as rows and skipped by speech; and the priority cards the command
 //! feed covers, with what is said of each. The line's own state is
 //! `command_line.rs`. Cases: `fixtures/kit/command.json`.
-use crate::chat_row::{self, Call};
+use crate::chat_row::{self, Call, uncapitalized};
 use crate::models::{AgentState, Message, Sender, Topic};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -389,6 +389,12 @@ pub struct PriorityCard {
     pub announcement: String,
     /// All of an approval's call is said then, so it can be allowed by who only heard it.
     pub said: bool,
+    /// Who asks, in a sentence: its title, "subagent “Link check” of Release notes".
+    pub who: String,
+    /// Another approval of the same chat waits: no name or key tells the two apart, so each is
+    /// answered on its card alone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub beside: bool,
 }
 
 /// How much of a call is said aloud: whole where it is shorter.
@@ -438,7 +444,7 @@ fn button(choice: &crate::models::Choice) -> CardButton {
     }
 }
 
-fn approval_card(topic: &Topic, message: &Message) -> Option<PriorityCard> {
+fn approval_card(topic: &Topic, message: &Message, beside: bool) -> Option<PriorityCard> {
     let approval = message
         .approval
         .as_ref()
@@ -462,7 +468,7 @@ fn approval_card(topic: &Topic, message: &Message) -> Option<PriorityCard> {
     // Its arguments stand beneath what it wants; without one, all that is known of it.
     let text = match &code {
         Some(_) => chat_row::wants_over(&call),
-        None => chat_row::asks(approval).unwrap_or_else(|| chat_row::wants_over(&call)),
+        None => chat_row::request(approval).unwrap_or_else(|| chat_row::wants_over(&call)),
     };
     let (said, whole) = match &code {
         Some(code) => {
@@ -479,8 +485,17 @@ fn approval_card(topic: &Topic, message: &Message) -> Option<PriorityCard> {
     let said_all = whole && chat_row::says_all(approval);
     let ends = match (&allow, said_all) {
         (None, _) if approval.partial => "Open its chat to allow it",
+        (_, true) if beside => "Answer it on its card",
         (_, true) => "Say allow or deny",
         (_, false) => "The rest is on screen",
+    };
+    let subagent = chat_row::subagent(approval).map(|name| uncapitalized(&name));
+    let (asker, who) = match subagent {
+        Some(name) => (
+            format!("{}: {name}", topic.title),
+            format!("{name} of {}", topic.title),
+        ),
+        None => (topic.title.clone(), topic.title.clone()),
     };
     Some(PriorityCard {
         kind: CardKind::Approval,
@@ -490,8 +505,7 @@ fn approval_card(topic: &Topic, message: &Message) -> Option<PriorityCard> {
         title: topic.title.clone(),
         headline: format!("{} {}", topic.title, uncapitalized(&text)),
         announcement: format!(
-            "{} {}. {ends}.",
-            topic.title,
+            "{asker} {}. {ends}.",
             uncapitalized(&chat_row::said_on_one_line(&said))
         ),
         text,
@@ -502,15 +516,9 @@ fn approval_card(topic: &Topic, message: &Message) -> Option<PriorityCard> {
         deny: deny.map(|at| button(buttons[at])),
         options: Vec::new(),
         said: said_all,
+        who,
+        beside,
     })
-}
-
-/// "wants to run" of "Wants to run", for the middle of a sentence.
-fn uncapitalized(text: &str) -> String {
-    let mut rest = text.chars();
-    rest.next()
-        .map(|first| first.to_lowercase().chain(rest).collect())
-        .unwrap_or_default()
 }
 
 fn question_card(topic: &Topic, message: &Message) -> Option<PriorityCard> {
@@ -548,6 +556,8 @@ fn question_card(topic: &Topic, message: &Message) -> Option<PriorityCard> {
         deny: None,
         options,
         said: false,
+        who: topic.title.clone(),
+        beside: false,
     })
 }
 
@@ -585,11 +595,13 @@ fn cards(
             continue;
         };
         let answered_here = |message| crate::question::takes_answer(message, topic.linked());
+        let open = list.iter().filter(|m| m.is_open_approval());
+        let beside = open.filter(|m| answered_here(m)).count() > 1;
         let mut asked = false;
         for message in list.iter().rev().filter(|m| m.from == Sender::Agent) {
             if message.approval.is_some() {
                 if covered(topic, CardKind::Approval) && answered_here(message) {
-                    out.extend(approval_card(topic, message));
+                    out.extend(approval_card(topic, message, beside));
                 }
             } else if !asked && message.is_open_question() {
                 // An older one never stands in for the one its agent waits on.
@@ -615,7 +627,7 @@ pub fn read_back(card: &PriorityCard, allow: bool, seen: bool) -> String {
         None => tool.to_owned(),
     };
     let verb = if allow { "Allowing" } else { "Denying" };
-    format!("{verb} {what} for {}. Say cancel to stop.", card.title)
+    format!("{verb} {what} for {}. Say cancel to stop.", card.who)
 }
 
 /// Which approval "allow" or "deny" answers, as indexes into the cards.
@@ -660,13 +672,29 @@ pub fn subject(cards: &[(&str, &str)], looking_at: Option<&str>, named: &str) ->
     }
 }
 
-/// What is said when "allow" or "deny" has no single subject.
+/// What is said when "allow" or "deny" has no single subject: each agent once, with how many
+/// of its own wait. No name tells one agent's apart.
 pub fn ambiguous_text(titles: &[&str]) -> String {
-    let list = match titles {
-        [.., last] if titles.len() > 2 => {
-            format!("{}, and {last}", titles[..titles.len() - 1].join(", "))
+    let mut agents: Vec<(&str, usize)> = Vec::new();
+    for title in titles {
+        match agents.iter_mut().find(|(known, _)| known == title) {
+            Some((_, waiting)) => *waiting += 1,
+            None => agents.push((title, 1)),
         }
-        _ => titles.join(" and "),
+    }
+    if let [(title, waiting @ 2..)] = agents[..] {
+        return format!("{title} has {waiting} approvals open. Answer them on their cards.");
+    }
+    let named: Vec<String> = agents
+        .iter()
+        .map(|(title, waiting)| match waiting {
+            1 => (*title).to_owned(),
+            _ => format!("{title} with {waiting}"),
+        })
+        .collect();
+    let list = match named.as_slice() {
+        [others @ .., last] if named.len() > 2 => format!("{}, and {last}", others.join(", ")),
+        _ => named.join(" and "),
     };
     format!(
         "{} approvals wait: {list}. Say allow or deny with the agent's name, or open its chat.",

@@ -56,8 +56,23 @@ impl Budget {
 
     /// Whether `needs` more bytes fit; the refusal names the figures and
     /// `vendetta vm prune`.
-    pub fn check(&self, _lock: &Lock, layout: &Layout, needs: u64) -> Result<()> {
-        let usage = self.usage(layout)?;
+    pub fn check(&self, lock: &Lock, layout: &Layout, needs: u64) -> Result<()> {
+        self.check_once_freed(lock, layout, needs, 0)
+    }
+
+    /// [`Budget::check`] as it will be with `freed` bytes of the folder gone.
+    pub fn check_once_freed(
+        &self,
+        _lock: &Lock,
+        layout: &Layout,
+        needs: u64,
+        freed: u64,
+    ) -> Result<()> {
+        let now = self.usage(layout)?;
+        let usage = Usage {
+            used: now.used.saturating_sub(freed),
+            fs_free: now.fs_free.saturating_add(freed),
+        };
         let over_budget = usage.used.saturating_add(needs) > self.total;
         let under_floor = usage.fs_free < self.min_free.saturating_add(needs);
         if over_budget || under_floor {

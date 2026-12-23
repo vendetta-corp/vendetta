@@ -20,9 +20,9 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_harness::{
-    Command, HookSettings, HookStatus, Message, ParseContext, Plugin, ProgressBlocks, Reported,
-    ResumeTarget, SessionLayout, TurnEvent, Unattended, UsageRecords, complete_line, fallback_id,
-    header_identity, safe_session_id,
+    Command, HiddenInput, HookSettings, HookStatus, Message, ParseContext, Plugin, ProgressBlocks,
+    Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended, UsageRecords, complete_line,
+    fallback_id, header_identity, safe_session_id,
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, PaneTitle,
@@ -370,6 +370,42 @@ impl Plugin for Codex {
         prompt(value).is_some()
     }
 
+    fn hidden_input(&self, value: &Value) -> Option<HiddenInput> {
+        let event = &value["payload"];
+        if value["type"] != "event_msg" {
+            return None;
+        }
+        match event["type"].as_str()? {
+            "turn_aborted" if event["reason"] == "interrupted" => Some(HiddenInput::Interrupt),
+            // A turn's prompt follows where it has one; a review's or a goal's has none.
+            "task_started" | "turn_started" => Some(HiddenInput::Wake),
+            _ => None,
+        }
+    }
+
+    /// What Codex tells the agent it logs as a user message with a tag of its own.
+    fn goes_on(&self, value: &Value) -> bool {
+        const TAGS: [&str; 3] = [
+            "<codex_internal_context",
+            "<hook_prompt",
+            "<subagent_notification",
+        ];
+        let message = &value["payload"];
+        value["type"] == "response_item"
+            && message["type"] == "message"
+            && message["role"] == "user"
+            && message["content"].as_array().is_some_and(|blocks| {
+                blocks
+                    .iter()
+                    .filter_map(|block| block["text"].as_str())
+                    .any(|text| TAGS.iter().any(|tag| text.starts_with(tag)))
+            })
+    }
+
+    fn is_error(&self, value: &Value) -> bool {
+        value["type"] == "event_msg" && value["payload"]["type"] == "error"
+    }
+
     /// It logs each prompt twice; the event is the one without injected context.
     fn is_logged_prompt(&self, value: &Value) -> bool {
         value["type"] == "event_msg"
@@ -603,6 +639,7 @@ fn parse_final(value: &Value, line_start: u64, line_hash: u64) -> Option<Message
         image_refs: Vec::new(),
         final_reference: None,
         schedule_run: None,
+        error: false,
     })
 }
 

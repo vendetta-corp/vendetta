@@ -359,7 +359,13 @@ pub(super) fn create_with_attachments(
         "A new agent's first message has no marks"
     );
     ensure!(attachments.len() <= 10, "At most ten attachments");
-    let text = args["prompt"]
+    // A manager's first message is its request.
+    let words = if args["manager"] == true {
+        "task"
+    } else {
+        "prompt"
+    };
+    let text = args[words]
         .as_str()
         .filter(|text| !text.trim().is_empty())
         .map(str::to_owned);
@@ -369,10 +375,6 @@ pub(super) fn create_with_attachments(
     ensure!(
         !voice || (attachments.len() == 1 && text.is_none()),
         "A voice note must be sent on its own"
-    );
-    ensure!(
-        args["manager"] != true || voice,
-        "A manager's first message is its request: text or one voice note"
     );
     ensure!(
         attachments

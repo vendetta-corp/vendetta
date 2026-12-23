@@ -26,6 +26,25 @@ pub struct Group {
     pub project_id: Option<String>,
 }
 
+impl Group {
+    /// What lists and pins call it.
+    pub fn title(&self) -> String {
+        project_title(&self.name, self.shared_by.as_deref())
+    }
+}
+
+/// What stands between a shared project's name and its sharer's.
+pub const SHARED_BY: &str = " · ";
+
+/// What lists and pins call a project: its name, and for one another person
+/// shares also whose it is, as this person may have one of that name.
+pub fn project_title(name: &str, shared_by: Option<&str>) -> String {
+    match shared_by {
+        Some(by) => format!("{name}{SHARED_BY}{by}"),
+        None => name.to_owned(),
+    }
+}
+
 /// Whether another person's worker answers.
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

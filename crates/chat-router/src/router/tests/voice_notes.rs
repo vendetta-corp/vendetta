@@ -3,7 +3,7 @@
 use super::*;
 
 /// Hears a recording only once its gate opens, reporting the limit asked.
-struct GatedTranscriber {
+pub(super) struct GatedTranscriber {
     gate: Arc<AtomicBool>,
     text: String,
     heard: u32,
@@ -46,7 +46,7 @@ impl vendetta_transcription::Transcriber for GatedTranscriber {
     }
 }
 
-fn gated(
+pub(super) fn gated(
     text: &str,
     heard: u32,
     cut: bool,

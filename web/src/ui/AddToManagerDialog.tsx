@@ -2,6 +2,7 @@
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
+import { groupTitle } from "../kit/sharing";
 import { count, managerChoices, teamSize } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { Dialog, Spinner } from "./common";
@@ -15,7 +16,7 @@ export function AddToManagerDialog({ members, onClose }: { members: string[]; on
   const [adding, setAdding] = useState<string | null>(null);
   const choices = useMemo(() => managerChoices(state, members), [state, members]);
   const q = query.trim().toLowerCase();
-  const shown = choices.filter((t) => !q || t.title.toLowerCase().includes(q) || (t.group && state.groups[t.group]?.name.toLowerCase().includes(q)));
+  const shown = choices.filter((t) => !q || t.title.toLowerCase().includes(q) || (t.group && state.groups[t.group] && groupTitle(state.groups[t.group]).toLowerCase().includes(q)));
   const names = members.map((id) => chat.displayName(state, id));
   const add = async (manager: string) => {
     setAdding(manager);
