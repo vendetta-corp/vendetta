@@ -392,16 +392,25 @@ fn slow_agy_send_runs_off_router_thread_without_blocking_other_chats_and_keeps_o
         .iter()
         .map(|(target, text)| (target.clone(), text.clone()))
         .collect();
-    // Claude (`!ScreenPrompts`) ran directly on conn 1 without opening a sibling
-    // connection; agy (`ScreenPrompts`) used fresh sibling connections (2, 3).
+    // Each by its agent's handle on a connection of its own, never the
+    // router's main one, the first.
+    let (order, mut connections): (Vec<_>, Vec<_>) = delivered
+        .iter()
+        .map(|(target, text)| {
+            let (agent, connection) = target.split_once('-').unwrap();
+            ((agent, text.as_str()), connection)
+        })
+        .unzip();
     assert_eq!(
-        delivered,
+        order,
         [
-            ("claude-1".to_owned(), "for claude".to_owned()),
-            ("agy-2".to_owned(), "first agy".to_owned()),
-            ("agy-3".to_owned(), "second agy".to_owned()),
+            ("claude", "for claude"),
+            ("agy", "first agy"),
+            ("agy", "second agy"),
         ]
     );
+    connections.sort_unstable();
+    assert_eq!(connections, ["2", "3", "4"]);
 }
 
 #[test]
