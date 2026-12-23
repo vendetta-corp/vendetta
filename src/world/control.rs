@@ -357,39 +357,80 @@ fn a_handle_outlasts_its_agents_first_conversation_name_and_no_other() {
     let world = World::new();
     let work = world.project("work");
     let agent = strict_agent(&world, &work, LOOP);
-    let named = agent.session.clone();
-    world.status(&agent, json!({"session_id": ""}));
-    let mut listed = Value::Null;
-    wait("the agent is listed with no conversation yet", || {
-        listed = world.listed(&agent).unwrap_or_default();
-        listed["session_id"] == ""
-    });
-    let id = listed["id"].clone();
+    let listed_in = |session: &str| {
+        world.status(&agent, json!({"session_id": session}));
+        let mut listed = Value::Null;
+        wait("the listing has its conversation", || {
+            listed = world.listed(&agent).unwrap_or_default();
+            listed["session_id"] == session
+        });
+        listed
+    };
+    // Found, an agent nobody stopped is refused for that alone.
+    let finds = |id: &Value| {
+        let refused = world.call("kill_agent", json!({"id": id})).unwrap();
+        let reason = refused["reason"].as_str().unwrap();
+        reason.starts_with("not_stopping")
+    };
+    let id = listed_in("")["id"].clone();
     // Named between the listing and the calls: the process is the one listed.
-    world.status(&agent, json!({"session_id": named}));
-    let refused = world.call("kill_agent", json!({"id": id})).unwrap();
-    assert!(
-        refused["reason"]
-            .as_str()
-            .unwrap()
-            .starts_with("not_stopping"),
-        "{refused}"
+    world.status(&agent, json!({"session_id": "first"}));
+    let waited = world
+        .call("wait_for_agent", json!({"id": id, "timeout_seconds": 0}))
+        .unwrap();
+    let first = listed_in("first");
+    assert_eq!(
+        waited["agent"]["conversation_key"],
+        first["conversation_key"]
     );
-    wait("the listing has its conversation", || {
-        listed = world.listed(&agent).unwrap_or_default();
-        listed["session_id"] == named.as_str()
-    });
-    assert_eq!(listed["id"], id, "one agent, one handle");
-    // In another conversation it is no longer the one the handle was given for.
-    world.status(&agent, json!({"session_id": "after-clear"}));
+    assert_eq!(first["id"], id, "one agent, one handle");
+    assert!(finds(&id));
+
+    // With no conversation again, as Codex after /new, it has another handle.
+    let between = listed_in("")["id"].clone();
+    assert_ne!(between, id);
+    assert!(finds(&between) && !finds(&id));
+    // That one may be for any conversation it had or gets.
+    world.status(&agent, json!({"session_id": "second"}));
+    assert!(!finds(&between));
+    let second = listed_in("second")["id"].clone();
+    assert!(second != id && second != between);
+    assert!(finds(&second) && !finds(&between) && !finds(&id));
     assert_eq!(
         world.call("close_agent", json!({"id": id})).unwrap(),
         json!({"id": id, "terminated": false, "rejected": true})
     );
     assert!(agent.alive_as_started());
-    world.status(&agent, json!({"session_id": named}));
     assert_eq!(
-        world.call("close_agent", json!({"id": id})).unwrap(),
-        json!({"id": id, "terminated": true})
+        world.call("close_agent", json!({"id": second})).unwrap(),
+        json!({"id": second, "terminated": true})
     );
+}
+
+#[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS names a script's process after its shell, so no harness detects it"
+)]
+fn a_handle_named_by_a_listing_is_not_named_again() {
+    let world = World::new();
+    let work = world.project("work");
+    let agent = strict_agent(&world, &work, LOOP);
+    let mut ids = Vec::new();
+    for session in ["", "first"] {
+        world.status(&agent, json!({"session_id": session}));
+        wait("the listing has its conversation", || {
+            let listed = world.listed(&agent).unwrap_or_default();
+            ids.extend(listed.get("id").cloned());
+            listed["session_id"] == session
+        });
+    }
+    ids.dedup();
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    world.status(&agent, json!({"session_id": "after-clear"}));
+    assert_eq!(
+        world.call("close_agent", json!({"id": ids[0]})).unwrap(),
+        json!({"id": ids[0], "terminated": false, "rejected": true})
+    );
+    assert!(agent.alive_as_started());
 }

@@ -20,6 +20,16 @@ pub(super) struct Identity {
     pub(super) executable: std::path::PathBuf,
 }
 
+impl Identity {
+    /// The same process with no conversation.
+    fn unnamed(&self) -> Self {
+        Self {
+            session_id: String::new(),
+            ..self.clone()
+        }
+    }
+}
+
 /// A snapshot as it was taken.
 pub(super) struct Scan {
     pub(super) id: u64,
@@ -471,6 +481,11 @@ impl Control {
         if let Some(id) = self.agent_ids.get(&identity) {
             return id.clone();
         }
+        if !identity.session_id.is_empty()
+            && let Some(id) = self.take_name(&identity)
+        {
+            return id;
+        }
         self.next += 1;
         let id = format!("agent-{}-{}", self.namespace, self.next);
         self.agents.insert(id.clone(), identity.clone());
@@ -775,10 +790,8 @@ impl Control {
         Ok(None)
     }
 
-    /// [`Self::find`] for the handle `id`. One given before its agent named a
-    /// conversation is that agent's still, and holds the name from now on: the
-    /// process never changed. One that had a conversation and is in another
-    /// is not.
+    /// [`Self::find`] for the handle `id`, given its agent's first name since
+    /// ([`Self::take_name`]).
     pub(super) fn find_held(
         &mut self,
         id: &str,
@@ -796,24 +809,36 @@ impl Control {
             .flat_map(|pane| pane.agents.iter().map(move |agent| (Some(pane), agent)));
         let named = placed
             .chain(unplaced.iter().map(|found| (None, &found.agent)))
-            .filter(|(_, agent)| agent.pid == expected.pid)
+            .filter(|(_, agent)| agent.pid == expected.pid && !agent.session_id.is_empty())
             .map(|(pane, agent)| Self::identity(pane, agent))
-            .find(|identity| {
-                let unnamed = Identity {
-                    session_id: String::new(),
-                    ..identity.clone()
-                };
-                unnamed == *expected
-            });
-        let Some(named) = named else {
-            return Ok(None);
-        };
-        let found = Self::find(&named, panes, unplaced)?;
-        if found.is_some() {
-            self.agents.insert(id.to_owned(), named.clone());
-            self.agent_ids.entry(named).or_insert_with(|| id.to_owned());
+            .find(|named| named.unnamed() == *expected);
+        match named {
+            Some(named) if self.take_name(&named).as_deref() == Some(id) => {
+                Self::find(&named, panes, unplaced)
+            }
+            _ => Ok(None),
         }
-        Ok(found)
+    }
+
+    /// Gives the handle its agent got before it had a conversation the first
+    /// one it names: the process is the one the handle was given for. Not
+    /// where this connection knew the process in a conversation: one without
+    /// (Codex after `/new`) then leaves the handle's open.
+    fn take_name(&mut self, named: &Identity) -> Option<String> {
+        let unnamed = named.unnamed();
+        let id = self.agent_ids.get(&unnamed)?.clone();
+        let known = self.agents.values().any(|held| {
+            held.pid == named.pid && held.start == named.start && !held.session_id.is_empty()
+        });
+        if known {
+            return None;
+        }
+        self.agent_ids.remove(&unnamed);
+        self.agent_ids.insert(named.clone(), id.clone());
+        self.agents.insert(id.clone(), named.clone());
+        // Looked for before its transcript had a name.
+        self.peeks.remove(&id);
+        Some(id)
     }
 
     /// [`Self::resolve`], with the panes of the scan that found the agent.
