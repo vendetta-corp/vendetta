@@ -290,7 +290,8 @@ for path in {paths!r}:
                     == [at_ana[lead['conversation_key']]]) and teams
         teams = wait(ana_team, 'the shared team in ana\'s teams', timeout=30)
         assert {'manager': at_ana[lead['conversation_key']],
-                'members': [at_ana[member['conversation_key']]]} in teams['teams'], teams
+                'members': [at_ana[member['conversation_key']]],
+                'team_updates': False} in teams['teams'], teams
         assert not any('choices' in t for t in teams['teams'] if t['manager'].startswith('vendetta:peer:')), teams
         carol_teams = carol.call('teams')
         assert not any('vendetta:peer:' in json.dumps(t) for t in carol_teams['teams']), carol_teams
