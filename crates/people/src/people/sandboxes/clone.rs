@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fs::File,
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
@@ -74,8 +75,11 @@ const INSIDE: &str = "export PATH=/usr/bin:/bin HOME=/dev/null XDG_CONFIG_HOME=/
 /// branches' too, and those a sandbox's fetch brought. `end` closes every
 /// answer, so one cut short is never taken for a shorter one. Files that are not
 /// the clone's, with no `.git` beside them, are nobody's to call nothing, and
-/// neither is a repository git cannot read whole. With a `$3` it is another
-/// repository, maybe a bare one, read as a submodule is: those lines alone.
+/// neither is a repository git cannot read whole. For when the project's folder
+/// goes too: `branch SHA`, a branch's commit that no remote has by the remote
+/// branches here, some of them twice, and `remote SHA`, the last of each of
+/// those. A first commit without files is never named. With a `$3` it is another
+/// repository, maybe a bare one, read as a submodule is: the other lines alone.
 const READ: &str = r#"cd "$1" && here=$(pwd -P) || exit 1
 # Its own repository alone: git takes the one above for a damaged one. And any byte is text, in any encoding.
 export GIT_CEILING_DIRECTORIES="${here%/*}" LC_ALL=C
@@ -104,10 +108,12 @@ root=$own kept=--remotes; [ -z "$3" ] || root=
 [ "$what" != folder ] || kept="--glob=refs/*"
 # Git on the git folder this is in. It would go to the worktree of a submodule first, which may be gone.
 repo() { git --git-dir=. --work-tree=. "$@"; }
-# Its refs are files here, and some gits ask which is meant.
+# Its refs are files here, and some gits ask which is meant. A first commit without files loses nothing.
+empty=$(git hash-object -t tree /dev/null) || exit 1
 commits() {
   kind=$1; shift
-  repo rev-list --no-commit-header --format="$kind %H" "$@" --
+  listed=$(repo rev-list --no-commit-header --format="$kind %H %T %P" "$@" --) || return 1
+  printf "%s\n" "$listed" | sed "/^$/d;/ $empty $/d;s/^\([^ ]* [^ ]*\) .*/\1/"
 }
 unreadable() { echo "git cannot read the repository in $1" >&2; exit 1; }
 count() { printf "changes %s %s\n" "$(printf %s "$1" | grep -c "")" "$2"; }
@@ -143,6 +149,20 @@ repositories() (
       sound repo && bare=$(repo config --type=bool --default=false core.bare) || exit 1
       if [ "$g" = "$root" ] && [ "$what" != folder ]; then
         commits commit --exclude=refs/stash --exclude="refs/prefetch/*" --all --not --branches --remotes || exit 1
+        # The project's folder is no remote. Its branches are under `owner`, and under `origin` in a clone with no
+        # other, where all of them would be too many to name: a branch that ends on one is named by its last commit.
+        commits branch --branches --not --exclude="owner/*" --remotes || exit 1
+        folders="owner/*"
+        case $(repo config remote.origin.url) in /*)
+          folders="origin/*"
+          ends=$(repo rev-list --simplify-by-decoration --branches --not --exclude="owner/*" --exclude="$folders" \
+            --remotes --) || exit 1
+          {
+            printf "%s\n" "$ends"
+            repo for-each-ref --format="%(objectname)" refs/heads | sort -u
+          } | sort | uniq -d | commits branch --no-walk --stdin || exit 1 ;;
+        esac
+        commits remote --no-walk --exclude="owner/*" --exclude="$folders" --remotes || exit 1
       else
         if [ "$g" = "$root" ]; then
           commits unpushed --exclude="refs/[!h]*" --all --remotes=sandbox --remotes=sandbox-kept \
@@ -162,7 +182,7 @@ s/^\([^	]*\)	[^	]*	\([a-z -]*'[^ ]*' of \)\{0,1\}[^/:]*:.*/\1/p" FETCH_HEAD 2> /
         {
           sed -n "s/^[^ ]* \([^ ]*\) [^	]*> \([0-9]*\) .*/\1 \2/p" logs/HEAD worktrees/*/logs/HEAD 2> /dev/null | sort -u
           printf "%s\n" "$tagged"
-        } | sort | uniq -d | sed -n "s/^\([^ ]*\) .*/unpushed \1/p"
+        } | sort | uniq -d | sed -n "s/^\([^ ]*\) .*/\1/p" | commits unpushed --no-walk --stdin || exit 1
         # None came with one that was made here, nor with a bare one without worktrees: a copy, or pushed to.
         [ -n "$(repo remote)" ] && { [ "$bare" = false ] || [ -d worktrees ]; } \
           || commits unpushed --tags --not --exclude="sandbox/*" --exclude="sandbox-kept/*" --remotes || exit 1
@@ -360,6 +380,18 @@ pub(crate) struct Holds {
     pub heads: String,
     /// What no fetch brings, when asked for.
     pub loose: Loose,
+    /// What of its branches is pushed, when asked for.
+    pub pushed: Pushed,
+}
+
+/// What of its branches a clone knows to be pushed, by the remote branches it
+/// has: the project's folder is no remote.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Pushed {
+    /// The commits that no remote has.
+    pub not: Vec<String>,
+    /// The last commit of each remote branch.
+    pub ends: Vec<String>,
 }
 
 /// What a clone, or a project's folder, holds that no fetch of its branches
@@ -596,12 +628,14 @@ fn holds(said: &str) -> Result<Option<Holds>> {
         if branch.is_some_and(|(sha, _)| is_commit(sha).is_some()) {
             holds.heads.push_str(line);
             holds.heads.push('\n');
-        } else {
-            holds
-                .loose
-                .add(line)
-                .context("The clone's answer cannot be read")?;
+            continue;
         }
+        let known = match line.split_once(' ') {
+            Some(("branch", sha)) => is_commit(sha).map(|sha| holds.pushed.not.push(sha.into())),
+            Some(("remote", sha)) => is_commit(sha).map(|sha| holds.pushed.ends.push(sha.into())),
+            _ => holds.loose.add(line),
+        };
+        known.context("The clone's answer cannot be read")?;
     }
     Ok(Some(holds))
 }
@@ -716,32 +750,50 @@ pub(crate) fn unknown_heads(repo: &Path, heads: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-/// Those of `commits` that `repo` does not keep, as [`held`] says of one: git
-/// is asked once for all of them.
+/// Those of `commits` that `repo` does not keep, as [`held`] says of one.
 pub(crate) fn lacking(repo: &Path, commits: &[&str]) -> Vec<String> {
+    let kept = had(repo, commits, &[], &["--glob=refs/*"]);
+    commits
+        .iter()
+        .filter(|&&commit| !kept.contains(commit))
+        .map(|&commit| commit.to_owned())
+        .collect()
+}
+
+/// Those of `commits` that are in `repo` and that its `refs`, or the commits
+/// `ends` that are there too, have: git is asked once for all of them. None,
+/// when it cannot say.
+pub(crate) fn had(repo: &Path, commits: &[&str], ends: &[&str], refs: &[&str]) -> HashSet<String> {
     if commits.is_empty() {
-        return Vec::new();
+        return HashSet::new();
     }
-    let list = |more: &[&str]| {
+    let list = |ends: &[&str], more: &[&str]| {
         let mut list = owner_git(repo);
         // A partial clone would ask its remote for each it lacks.
         list.env("GIT_NO_LAZY_FETCH", "1");
-        list.args(["rev-list", "--ignore-missing"]);
-        let listed = list.args(commits).args(more).output().ok()?;
-        let listed = listed.status.success().then_some(listed.stdout)?;
+        list.args(["rev-list", "--ignore-missing", "--stdin"]);
+        list.args(more).stdin(Stdio::piped());
+        list.stdout(Stdio::piped()).stderr(Stdio::null());
+        let mut list = list.spawn().ok()?;
+        // As many as there are would not all be arguments. Git reads them all before it answers.
+        let mut names: String = commits.iter().map(|commit| format!("{commit}\n")).collect();
+        names.extend(ends.iter().map(|end| format!("^{end}\n")));
+        let written = list.stdin.take()?.write_all(names.as_bytes());
+        let listed = list.wait_with_output().ok()?;
+        let listed = (written.is_ok() && listed.status.success()).then_some(listed.stdout)?;
         let listed = String::from_utf8(listed).ok()?;
         Some(listed.lines().map(str::to_owned).collect::<HashSet<_>>())
     };
-    let there = list(&["--no-walk"]).unwrap_or_default();
-    let loose = list(&["--not", "--glob=refs/*"]);
-    let keeps = |commit: &str| {
-        there.contains(commit) && loose.as_ref().is_some_and(|loose| !loose.contains(commit))
+    let there = list(&[], &["--no-walk"]).unwrap_or_default();
+    let mut besides = vec!["--not"];
+    besides.extend(refs);
+    let Some(loose) = list(ends, &besides) else {
+        return HashSet::new();
     };
-    commits
+    let asked = commits
         .iter()
-        .filter(|commit| !keeps(commit))
-        .map(|&commit| commit.to_owned())
-        .collect()
+        .filter(|&&commit| there.contains(commit) && !loose.contains(commit));
+    asked.map(|&commit| commit.to_owned()).collect()
 }
 
 /// Whether `repo` keeps the commit `sha`: one of its refs but `except`, or of

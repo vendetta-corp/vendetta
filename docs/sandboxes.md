@@ -358,10 +358,11 @@ your branch, and the sandbox fetches it from there.
 - a submodule's commits that no remote of it has;
 - and whatever could not be read, with why.
 
-For a project's folder that goes too, it is every commit that no remote has. Of the commits that
-only a tag has, in that folder or a submodule, it names those made there in the last 90 days, while
-the worktree they were made in is still there: it takes the others to have come with the tag. In a
-repository without a remote it names them all.
+When the project's folder goes too, a fetch into it saves nothing: it counts every commit not pushed,
+by the remote branches that the folder or the clone knows, so one pushed from inside is not named. Of
+the commits that only a tag has, in that folder or a submodule, it names those made there in the last
+90 days, while the worktree they were made in is still there: it takes the others to have come with the
+tag. In a repository without a remote it names them all, but for a first commit without files.
 
 The sandbox's `~/projects` goes too, and so do the folders of agents started without a project
 (`chats`): each repository there is named the same way, by the commits that no remote has. So is one

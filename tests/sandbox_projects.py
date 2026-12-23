@@ -288,11 +288,11 @@ checkouts = "{checkouts}"
                                    error=True)
             assert '“Fresh Start” becomes fresh-start, which is already a sandbox project' in refused, \
                 refused
-            # One Vendetta made goes with its folder, its unpushed work said first.
+            # One Vendetta made goes with its folder; its own first commit is no work to lose.
             plan = control.call('sandbox_project_remove_plan', {'name': 'fresh-start'})
             assert plan['delete_folder'] and not plan['folder_optional'], plan
             assert f'Its folder {fresh}, which Vendetta made' in plan['lines'], plan
-            assert f'In {fresh}, 1 commit not pushed would be lost' in plan['warnings'], plan
+            assert plan['warnings'] == [], plan
             ended, _ = wait_job(control, control.call('sandbox_project_remove',
                                                       {'plan': plan['plan']})['job'])
             assert ended['state'] == 'done', ended
@@ -331,8 +331,8 @@ checkouts = "{checkouts}"
             run([runtime, 'exec', f'{prefix}origin', 'sh', '-c', f'echo draft > {clone}/draft.txt'])
             plan = control.call('sandbox_project_remove_plan', {'name': 'origin'})
             # Its clone's folder was pushed upstream; the sandbox's work was not.
-            assert plan['warnings'] == ['In the sandbox, 1 change not committed and 1 branch not fetched '
-                                        '(agent/work) would be lost'], plan
+            assert plan['warnings'] == ['In the sandbox, 1 change not committed and 1 commit not pushed '
+                                        'would be lost'], plan
             stale = plan['plan'].rsplit(':', 1)[0] + ':0000000000000000'
             # A plan that is not the current one is refused before any job starts.
             refused = control.call('sandbox_project_remove', {'plan': stale}, error=True)

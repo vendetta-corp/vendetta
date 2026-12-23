@@ -494,6 +494,13 @@ fn a_clones_branches_and_changes_are_read() {
 
 /// An empty commit in `folder`.
 fn commit(folder: &Path, text: &str) -> String {
+    let mut first = owner_git(folder);
+    first.args(["rev-parse", "--quiet", "--verify", "HEAD"]);
+    if !first.output().unwrap().status.success() {
+        // Without a file it would be nothing to lose.
+        std::fs::write(folder.join("first"), "").unwrap();
+        git(folder, &["add", "first"]);
+    }
     git(folder, &["commit", "--quiet", "--allow-empty", "-m", text]);
     git(folder, &["rev-parse", "HEAD"])
 }
@@ -1053,7 +1060,7 @@ fn a_worktree_that_was_moved_copied_or_replaced_is_read() {
     let copy = projects.join("copy");
     std::fs::create_dir(&copy).unwrap();
     std::fs::copy(theirs.join(".git"), copy.join(".git")).unwrap();
-    for file in ["new", "newer"] {
+    for file in ["first", "new", "newer"] {
         std::fs::write(copy.join(file), "").unwrap();
     }
     for name in ["clone", "tree"] {
@@ -1352,6 +1359,96 @@ fn an_answer_about_what_is_beside_the_clone_is_whole_or_an_error() {
 fn all(repo: &Path) -> BTreeSet<String> {
     let all = git(repo, &["rev-list", "--all"]);
     all.lines().map(str::to_owned).collect()
+}
+
+/// As a new project starts.
+#[test]
+fn a_first_commit_without_files_loses_nothing() {
+    let world = World::new();
+    world.make();
+    let shop = world.projects().join("shop");
+    std::fs::create_dir_all(&shop).unwrap();
+    git(&shop, &["init", "--quiet", "--initial-branch=main"]);
+    let start = ["commit", "--quiet", "--allow-empty", "-m", "start"];
+    git(&shop, &start);
+    git(&shop, &["tag", "start"]);
+    let lost = || {
+        let beside = world.beside("running")["~/projects/shop"].unpushed_beside;
+        assert_eq!(folder(&shop).unpushed.len(), beside);
+        beside
+    };
+    assert_eq!(lost(), 0);
+    // Any later one says something of what is there, files or none.
+    git(&shop, &start);
+    assert_eq!(lost(), 1);
+    // Nor on no branch.
+    git(&world.clone, &["checkout", "--quiet", "--orphan", "new"]);
+    git(&world.clone, &["rm", "-r", "--quiet", "--cached", "."]);
+    git(&world.clone, &start);
+    git(&world.clone, &["tag", "start"]);
+    git(&world.clone, &["checkout", "--quiet", "--force", "main"]);
+    git(&world.clone, &["branch", "--quiet", "-D", "new"]);
+    assert!(world.loose("running").commits.is_empty());
+}
+
+/// By the remote branches it has: the project's folder is no remote.
+#[test]
+fn a_clone_says_which_of_its_branches_commits_no_remote_has() {
+    let world = World::new();
+    world.make();
+    let pushed = || {
+        let Pushed { not, ends } = world.read(true).unwrap().unwrap().pushed;
+        (BTreeSet::from_iter(not), BTreeSet::from_iter(ends))
+    };
+    let main = git(&world.clone, &["rev-parse", "HEAD"]);
+    git(&world.clone, &["checkout", "--quiet", "-b", "work"]);
+    let one = commit(&world.clone, "one");
+    let two = commit(&world.clone, "two");
+    let origin = [("not yet", vec![&one, &two]), ("pushed", vec![])];
+    for (what, not) in origin {
+        let not = BTreeSet::from_iter(not.into_iter().cloned());
+        assert_eq!(pushed().0, not, "{what}");
+        assert!(world.loose("stopped").unpushed.is_empty(), "{what}");
+        git(
+            &world.clone,
+            &["update-ref", "refs/remotes/origin/work", "HEAD"],
+        );
+    }
+    assert_eq!(pushed().1, [main.clone(), two.clone()].into());
+    // What the folder sent is on no remote for it.
+    git(&world.clone, &["checkout", "--quiet", "-b", "sent"]);
+    let three = commit(&world.clone, "three");
+    git(
+        &world.clone,
+        &["update-ref", "refs/remotes/owner/sent", "HEAD"],
+    );
+    assert_eq!(
+        pushed(),
+        ([three.clone()].into(), [main.clone(), two.clone()].into())
+    );
+    // Where the folder is its origin, a branch that ends on one of the folder's is named too.
+    let folder = world.repo.display().to_string();
+    git(&world.clone, &["remote", "set-url", "origin", &folder]);
+    let ends = [main.clone(), two.clone(), three.clone()];
+    assert_eq!(pushed(), (ends.into(), BTreeSet::new()));
+    // Until a remote has it, or a later one: still not what is before it.
+    let forge = [
+        (&main, vec![two.clone(), three.clone()]),
+        (&two, vec![three]),
+    ];
+    for (end, not) in forge {
+        git(
+            &world.clone,
+            &["update-ref", "refs/remotes/forge/work", end],
+        );
+        let not = BTreeSet::from_iter(not);
+        assert_eq!(pushed(), (not, [end.clone()].into()));
+    }
+    // A fetch asks for none of it.
+    assert_eq!(
+        world.read(false).unwrap().unwrap().pushed,
+        Pushed::default()
+    );
 }
 
 /// It is larger than one argument of a program may be.
@@ -1711,6 +1808,8 @@ fn an_answer_cut_short_is_never_taken_for_a_whole_one() {
         "clone\nchanges x /a\nend\n",
         "clone\ncommit abc\nend\n",
         "clone\nunpushed\nend\n",
+        "clone\nbranch abc\nend\n",
+        "clone\nremote\nend\n",
         "clone\nunfinished x\nend\n",
         "clone\nchanges 1 /a\u{1b}[31m\nend\n",
         "clone\nchanges 1 /a\tb\nend\n",

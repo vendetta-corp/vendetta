@@ -339,7 +339,6 @@ impl Sandbox {
     }
 }
 
-/// Where new and cloned projects are made: `[sandboxes] checkouts`.
 /// The hosts of `[hosts]` sandboxes are made on, by name: not those
 /// running their own Vendetta, whose sandboxes are only attached to.
 pub fn box_names(settings: &Settings) -> Vec<String> {
@@ -351,6 +350,7 @@ pub fn box_names(settings: &Settings) -> Vec<String> {
         .collect()
 }
 
+/// Where new and cloned projects are made: `[sandboxes] checkouts`.
 pub fn checkouts_folder(settings: &Settings) -> PathBuf {
     expand_home(&settings.checkouts)
 }

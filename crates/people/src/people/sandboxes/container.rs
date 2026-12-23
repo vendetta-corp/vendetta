@@ -677,10 +677,12 @@ pub struct Removal {
 /// What removing a project would lose: the work in its sandbox, and in
 /// `folder` when that goes too.
 fn losing(folder: Option<&Path>, left: &cli::Left) -> Vec<cli::Loss> {
-    let mut losing = folder.map_or_else(Vec::new, |folder| {
-        cli::Left::of(folder).losses(&folder.display().to_string())
-    });
-    losing.extend(left.losses("the sandbox"));
+    let Some(folder) = folder else {
+        return left.losses("the sandbox");
+    };
+    let (there, here) = left.with(folder);
+    let mut losing = there.losses(&folder.display().to_string());
+    losing.extend(here.losses("the sandbox"));
     losing
 }
 
@@ -1193,7 +1195,8 @@ mod tests {
         git(&["commit", "-q", "--allow-empty", "-m", "one"]);
         git(&["commit", "-q", "--allow-empty", "-m", "two"]);
         std::fs::write(repo.join("a.txt"), "a").unwrap();
-        assert_eq!(said(), "1 change not committed and 2 commits not pushed");
+        // The first has no files: it is nothing to lose.
+        assert_eq!(said(), "1 change not committed and 1 commit not pushed");
         // Committed and pushed, nothing is lost.
         let bare = directory.path().join("remote.git");
         std::fs::create_dir(&bare).unwrap();
@@ -1255,6 +1258,68 @@ mod tests {
         std::fs::remove_file(repo.join(".git/HEAD")).unwrap();
         assert!(said().contains("could not be read"), "{}", said());
         assert_eq!(of(&directory.path().join("gone")), "");
+    }
+
+    /// With the folder going too, a fetch into it saves nothing.
+    #[test]
+    fn a_commit_counts_once_and_until_a_remote_has_it() {
+        use crate::people::sandboxes::clone::{Pushed, owner_git};
+        let directory = tempfile::tempdir().unwrap();
+        let shop = directory.path().join("shop");
+        std::fs::create_dir(&shop).unwrap();
+        let git = |args: &[&str]| {
+            let mut git = owner_git(&shop);
+            git.args(["-c", "user.name=o", "-c", "user.email=o@x"]);
+            git.args(args);
+            run(git, "Git").unwrap().trim().to_owned()
+        };
+        let commit = |text: &str| {
+            git(&["commit", "-q", "--allow-empty", "-m", text]);
+            git(&["rev-parse", "HEAD"])
+        };
+        git(&["init", "-q", "-b", "main"]);
+        commit("start");
+        let pushed = commit("pushed");
+        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let mine = commit("mine");
+        git(&["checkout", "-q", "--detach"]);
+        let fetched = commit("fetched");
+        git(&["update-ref", "refs/remotes/sandbox/work", "HEAD"]);
+        git(&["checkout", "-q", "main"]);
+        let later = "1".repeat(40);
+        let left = |not: &[&String], ends: &[&String]| cli::Left {
+            branches: vec!["work".into()],
+            pushed: Some(Pushed {
+                not: not.iter().map(|&one| one.clone()).collect(),
+                ends: ends.iter().map(|&one| one.clone()).collect(),
+            }),
+            ..Default::default()
+        };
+        let there =
+            |count: &str| format!("In {}, {count} not pushed would be lost", shop.display());
+        let here = |count: &str| format!("In the sandbox, {count} would be lost");
+        let said = |left: &cli::Left| -> Vec<String> {
+            let losing = losing(Some(&shop), left).into_iter();
+            losing.map(|loss| loss.said).collect()
+        };
+        // The fetched one is there, the later one only in the sandbox.
+        let all = left(&[&mine, &fetched, &later], &[&pushed]);
+        assert_eq!(
+            said(&all),
+            [there("2 commits"), here("1 commit not pushed")]
+        );
+        // Pushed from inside, what the folder has of it is no loss either.
+        assert_eq!(said(&left(&[], &[&fetched])), Vec::<String>::new());
+        assert_eq!(said(&left(&[], &[&later, &mine])), [there("1 commit")]);
+        // One that was not read says no more than which branches the folder lacks.
+        let unread = cli::Left {
+            pushed: None,
+            ..left(&[], &[])
+        };
+        let branch = here("1 branch not fetched (work)");
+        assert_eq!(said(&unread), [there("2 commits"), branch.clone()]);
+        // The folder staying, that is what would be lost.
+        assert_eq!(losing(None, &all)[0].said, branch);
     }
 
     #[test]

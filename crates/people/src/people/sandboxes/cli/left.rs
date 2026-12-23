@@ -4,7 +4,7 @@
 
 use super::super::{
     Sandbox,
-    clone::{self, All, At, Beside, Loose, lacking, owner_git as git, unknown_heads},
+    clone::{self, All, At, Beside, Loose, Pushed, lacking, owner_git as git, unknown_heads},
     container::{plural, run as checked},
     provisioner::{Container, Status},
 };
@@ -90,10 +90,12 @@ pub(super) fn unfetched(
 }
 
 /// What deleting a sandbox's volumes, or a project's folder, would lose.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Left {
     /// Its branches not fetched.
     pub branches: Vec<String>,
+    /// What of its branches is pushed, once they were read.
+    pub pushed: Option<Pushed>,
     /// What no fetch brings.
     pub loose: Loose,
     /// What could not be read, each with why.
@@ -103,7 +105,7 @@ pub(crate) struct Left {
 }
 
 /// One thing that would be lost.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Loss {
     pub said: String,
     /// What the consent is to: `said`, or without why it could not be read,
@@ -118,7 +120,11 @@ pub(crate) fn left(context: &Sandboxes, sandbox: &Sandbox, container: Option<&Co
     let mut heads = String::new();
     let all = holds(context, sandbox, container, true);
     match left.itself(all) {
-        Ok(holds) => (left.loose, heads) = (in_none(&sandbox.repo, holds.loose), holds.heads),
+        Ok(holds) => {
+            left.loose = in_none(&sandbox.repo, holds.loose);
+            left.pushed = Some(holds.pushed);
+            heads = holds.heads;
+        }
         Err(error) if sandbox.mounts() => left.missed("changes", &error),
         Err(error) => left.missed("branches and changes", &error),
     }
@@ -137,9 +143,78 @@ pub(crate) fn left(context: &Sandboxes, sandbox: &Sandbox, container: Option<&Co
 
 /// `loose`, less the commits `repo` has.
 fn in_none(repo: &Path, mut loose: Loose) -> Loose {
-    let all: Vec<&str> = loose.commits.iter().map(String::as_str).collect();
-    loose.commits = lacking(repo, &all);
+    loose.commits = lacking(repo, &names(&loose.commits));
     loose
+}
+
+fn names(commits: &[String]) -> Vec<&str> {
+    commits.iter().map(String::as_str).collect()
+}
+
+/// How much would be lost, by kind.
+#[derive(Default)]
+pub(super) struct Counts {
+    pub changes: usize,
+    pub stashes: usize,
+    pub unfinished: usize,
+    pub commits: usize,
+    pub unpushed: usize,
+    pub branches: usize,
+    pub files: usize,
+}
+
+impl Counts {
+    pub(super) fn add(&mut self, loose: &Loose) {
+        self.changes += loose.changes.values().sum::<usize>();
+        self.stashes += loose.stashes;
+        self.unfinished += loose.unfinished;
+        self.commits += loose.commits.len();
+        self.unpushed += loose.unpushed.len() + loose.unpushed_beside;
+        self.files += loose.files;
+    }
+
+    /// What of it, all in `place`, would be lost: `names` says which branches.
+    pub(super) fn lost(&self, place: &str, names: &str) -> Option<Loss> {
+        let fetches = format!(" not fetched{names}");
+        let parts: Vec<String> = [
+            (self.changes, "change", "changes", " not committed"),
+            (self.stashes, "stash", "stashes", ""),
+            (
+                self.unfinished,
+                "rebase or merge",
+                "rebases or merges",
+                " not finished",
+            ),
+            (self.commits, "commit", "commits", " on no branch"),
+            (self.unpushed, "commit", "commits", " not pushed"),
+            (self.branches, "branch", "branches", &fetches),
+        ]
+        .into_iter()
+        .filter(|(count, ..)| *count > 0)
+        .map(|(count, one, many, more)| format!("{}{more}", plural(count, one, many)))
+        .collect();
+        (!parts.is_empty())
+            .then(|| Loss::agreed(format!("In {place}, {} would be lost", listed(&parts))))
+    }
+
+    /// Its files in no repository, which need no consent.
+    pub(super) fn files(&self, place: &str) -> Option<Loss> {
+        let (one, many) = ("file in no repository goes", "files in no repository go");
+        (self.files > 0).then(|| Loss {
+            said: format!("In {place}, {} too", plural(self.files, one, many)),
+            agreed: None,
+        })
+    }
+}
+
+impl Loss {
+    /// One that the consent is to as it is said.
+    pub(super) fn agreed(said: String) -> Self {
+        Self {
+            agreed: Some(said.clone()),
+            said,
+        }
+    }
 }
 
 /// `a`, `a and b`, `a, b, and c`.
@@ -161,6 +236,33 @@ impl Left {
             Err(error) => left.missed("changes and commits", &error),
         }
         left
+    }
+
+    /// What would be lost with the project's own `folder` going too: there, and
+    /// then what is here alone. A fetch into it saves nothing, so a commit counts
+    /// until a remote has it, by the remote branches of either, and once.
+    pub(crate) fn with(&self, folder: &Path) -> (Self, Self) {
+        let (mut there, mut here) = (Self::of(folder), self.clone());
+        let Some(Pushed { not, ends }) = &self.pushed else {
+            // Its branches were not read: which are not in the folder is all that is known.
+            return (there, here);
+        };
+        let unpushed = &mut there.loose.unpushed;
+        let asked: Vec<&str> = unpushed.iter().map(String::as_str).collect();
+        // Its own remotes only end the search.
+        let own = [
+            "--exclude=sandbox/*",
+            "--exclude=sandbox-kept/*",
+            "--remotes",
+        ];
+        let pushed = clone::had(folder, &asked, &names(ends), &own);
+        unpushed.retain(|commit| !pushed.contains(commit));
+        here.branches.clear();
+        here.loose.unpushed.extend(lacking(folder, &names(not)));
+        here.loose
+            .unpushed
+            .retain(|commit| !unpushed.contains(commit));
+        (there, here)
     }
 
     /// What the clone or the folder itself holds, what is beside it noted.
@@ -208,49 +310,12 @@ impl Left {
     /// What of it, all that is in `place`, would be lost: what is known, and
     /// each thing that could not be read.
     pub(crate) fn losses(&self, place: &str) -> Vec<Loss> {
-        let Loose {
-            changes,
-            stashes,
-            unfinished,
-            commits,
-            unpushed,
-            unpushed_beside,
-            unseen,
-            files,
-            unread,
-        } = &self.loose;
-        let unpushed = unpushed.len() + unpushed_beside;
-        let fetches = format!(" not fetched ({})", self.branches.join(", "));
-        let parts: Vec<String> = [
-            (
-                changes.values().sum(),
-                "change",
-                "changes",
-                " not committed",
-            ),
-            (*stashes, "stash", "stashes", ""),
-            (
-                *unfinished,
-                "rebase or merge",
-                "rebases or merges",
-                " not finished",
-            ),
-            (commits.len(), "commit", "commits", " on no branch"),
-            (unpushed, "commit", "commits", " not pushed"),
-            (self.branches.len(), "branch", "branches", &fetches),
-        ]
-        .into_iter()
-        .filter(|(count, ..)| *count > 0)
-        .map(|(count, one, many, more)| format!("{}{more}", plural(count, one, many)))
-        .collect();
-        let mut losses = Vec::new();
-        if !parts.is_empty() {
-            let said = format!("In {place}, {} would be lost", listed(&parts));
-            losses.push(Loss {
-                agreed: Some(said.clone()),
-                said,
-            });
-        }
+        let Loose { unseen, unread, .. } = &self.loose;
+        let mut counts = Counts::default();
+        counts.add(&self.loose);
+        counts.branches = self.branches.len();
+        let names = format!(" ({})", self.branches.join(", "));
+        let mut losses = Vec::from_iter(counts.lost(place, &names));
         let only = "only the running sandbox reads a worktree outside its clone and ~/projects: \
                     start it first";
         let outside = unseen
@@ -267,13 +332,7 @@ impl Left {
             ),
             agreed: Some(format!("In {place}, {what} not read")),
         }));
-        if *files > 0 {
-            let (one, many) = ("file in no repository goes", "files in no repository go");
-            losses.push(Loss {
-                said: format!("In {place}, {} too", plural(*files, one, many)),
-                agreed: None,
-            });
-        }
+        losses.extend(counts.files(place));
         for (name, loose) in &self.beside {
             let one = Self {
                 loose: loose.clone(),
