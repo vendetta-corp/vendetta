@@ -113,7 +113,7 @@ fn check(setup: &Setup, who: &Who, args: SecretSaveCheckArgs) -> Result<SecretSa
     setup.secrets.save_check(who, args, &stop())
 }
 
-fn put(setup: &Setup, who: &Who, ask: SaveAsk) -> Result<(SecretRef, Item, GrantedBy)> {
+fn put(setup: &Setup, who: &Who, ask: SaveAsk) -> Result<(SecretRef, Saved, GrantedBy)> {
     setup.secrets.save(who, ask, &stop())
 }
 
@@ -792,8 +792,8 @@ fn a_retry_names_the_field_only_as_far_as_the_owner_allowed() {
     assert!(text.contains("field token: give the same"), "{text}");
     assert!(saved(&setup).is_empty());
     assert!(check(&setup, &me(), ahead(&card, &["token"])).unwrap().held);
-    let (_, item, _) = put(&setup, &me(), named(&card, &[])).unwrap();
-    assert_eq!(item.fields, ["token"]);
+    let (_, saved, _) = put(&setup, &me(), named(&card, &[])).unwrap();
+    assert_eq!(saved.item.fields, ["token"]);
     // Several fields keep their names, and the value waits on.
     let id = hold(&["one", "two"]);
     for text in [
@@ -870,8 +870,8 @@ fn a_retry_that_cannot_be_saved_leaves_the_kept_value_as_it_was() {
         assert!(text.starts_with("secrets_failed: a "), "{text}");
         assert!(!text.contains("lost") && !text.contains(KEPT), "{text}");
     }
-    let (_, item, _) = again("token", None).unwrap();
-    assert_eq!(item.fields, ["token"]);
+    let (_, saved, _) = again("token", None).unwrap();
+    assert_eq!(saved.item.fields, ["token"]);
 }
 
 #[test]

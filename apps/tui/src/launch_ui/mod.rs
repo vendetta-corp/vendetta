@@ -54,7 +54,10 @@ fn launched(
         (value[told] == false || reason.is_some()).then(|| {
             (
                 value[told] == false,
-                reason.unwrap_or("no reason given").to_owned(),
+                reason
+                    .unwrap_or("no reason given")
+                    .trim_end_matches('.')
+                    .to_owned(),
             )
         })
     };

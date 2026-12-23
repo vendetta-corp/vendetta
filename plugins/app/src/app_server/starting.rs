@@ -579,7 +579,9 @@ fn launch(
 /// What the chat says of a manager whose brief did not go, or may not have:
 /// under the owner's voice note, and as a notice.
 fn brief_untold(receipt: &Value) -> Option<(&'static str, String)> {
-    let why = receipt["brief_error"].as_str();
+    let why = receipt["brief_error"]
+        .as_str()
+        .map(|why| why.trim_end_matches('.'));
     if receipt["briefed"] == false {
         let why = why.unwrap_or("it did not take input");
         Some((

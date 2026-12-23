@@ -670,10 +670,10 @@ fn a_muted_members_approval_sounds_and_nothing_else_it_sends_does() {
         {
             let mut h = harness.lock();
             h.agents[0]["state"] = json!("approval");
-            h.approval = Some(json!({"id": "a".repeat(32), "tool": "Bash",
+            h.approvals = vec![json!({"id": "a".repeat(32), "tool": "Bash",
                 "input": {"command": "rm -f build.log", "description": "Remove the log"},
                 "full": {"command": "rm -f build.log"}, "whole": true,
-                "reason": "rm can delete files"}));
+                "reason": "rm can delete files"})];
         }
         router.tick().unwrap();
         let approval = sent_with_alerting(&harness)[before..].to_vec();
@@ -698,7 +698,7 @@ fn a_muted_members_approval_sounds_and_nothing_else_it_sends_does() {
         // Its reply once the approval is over goes as any muted chat's.
         {
             let mut h = harness.lock();
-            h.approval = None;
+            h.approvals.clear();
             h.agents[0]["state"] = json!("idle");
             h.batches.insert(
                 Some("baseline".into()),

@@ -16,6 +16,7 @@ use std::{
     process::{Command, Stdio},
     sync::mpsc,
 };
+use vendetta_protocol_rt::child::OwnedChild;
 
 /// The longest line read, from the caller or from Claude.
 const MAX_LINE: u64 = 256 * 1024;
@@ -23,16 +24,16 @@ const MAX_LINE: u64 = 256 * 1024;
 pub(crate) fn run(arguments: &[String]) -> Result<()> {
     let program =
         crate::complete::program(std::env::var(vendetta_harness::install::PROGRAM_ENV).ok())?;
-    let mut child = Command::new(&program[0])
+    let mut command = Command::new(&program[0]);
+    command
         .args(&program[1..])
         .args(claude_arguments(arguments)?)
         .env_remove(vendetta_harness::install::PROGRAM_ENV)
         .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("Claude Code could not start")?;
+        .stderr(Stdio::null());
+    let mut child = OwnedChild::spawn(&mut command).context("Claude Code could not start")?;
     let mut claude = child.stdin.take().context("Claude's input")?;
     let events = child.stdout.take().context("Claude's output")?;
     let (send, received) = mpsc::channel();
@@ -53,7 +54,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
     writeln!(claude, "{warm}")
         .and_then(|()| claude.flush())
         .context("Claude stopped reading")?;
-    let ended = loop {
+    loop {
         let sends = match received.recv() {
             Ok(Input::Caller(line)) => talk.caller(&line)?,
             Ok(Input::Claude(line)) => talk.claude(&line),
@@ -77,11 +78,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
                 }
             }
         }
-    };
-    drop(claude);
-    let _ = child.kill();
-    let _ = child.wait();
-    ended
+    }
 }
 
 /// Claude's print mode reading prompts as stream-json, with the instructions,

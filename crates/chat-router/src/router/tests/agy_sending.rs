@@ -140,7 +140,7 @@ fn serve_connection(stream: UnixStream, shared: Arc<std::sync::Mutex<ServerState
                 "images_supported": false,
             })),
             "read_agent_dialog" => Ok(json!({"id": params["id"], "dialog": null})),
-            "read_agent_approval" => Ok(json!({"id": params["id"], "approval": null})),
+            "read_agent_approval" => Ok(json!({"id": params["id"], "approvals": []})),
             "read_agent_todos" => {
                 Ok(json!({"id": params["id"], "supported": false, "todos": null}))
             }

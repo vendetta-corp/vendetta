@@ -25,7 +25,7 @@ export function AgentNode({ k, node, path = k, above }: { k: string; node: UiNod
   const onAction = useCallback((a: CardAction) => (a.ask ? setAsking({ ask: a.ask, label: a.label, item: a.item }) : c.follow(a.on, k, a.item)), [c.follow, k]);
   const onNewAgent = useCallback((project: string) => c.follow({ navigate: { new_agent: { project } } }, k), [c.follow, k]);
   // An answer hides the agent's card wherever it draws.
-  const onAnswered = useCallback(() => c.onAnswered(k), [c.onAnswered, k]);
+  const onAnswered = useCallback((_: string, message: string) => c.onAnswered(k, message), [c.onAnswered, k]);
   const id = useId();
   if (!agent || typeof agent !== "object" || typeof agent.title !== "string") return null;
   const on = new Set(above).add(k);

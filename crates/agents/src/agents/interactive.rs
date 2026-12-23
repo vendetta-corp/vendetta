@@ -122,7 +122,7 @@ struct Response {
     #[serde(default)]
     config: Option<std::path::PathBuf>,
     #[serde(default)]
-    approval: Option<vendetta_harness::native::Approval>,
+    approvals: Vec<vendetta_harness::native::Approval>,
     #[serde(default)]
     dialog: Option<vendetta_harness::native::Dialog>,
     #[serde(default)]
@@ -541,28 +541,33 @@ pub fn send_image(agent: &Agent, start: &str, images: &[Image], text: &str) -> R
         .send_image(images, text)
 }
 
-/// The permission dialog a natively bridged agent has open now, which the
-/// owner can answer from Vendetta unless it is `terminal`; `None` when there
-/// is none, or its bridge tells of none (the dialog stays its terminal's).
-pub fn read_approval(
+/// The permission dialogs a natively bridged agent has open now, its
+/// subagents' too, oldest first. The owner can answer each from Vendetta
+/// unless it is `terminal`; one its bridge tells nothing of stays its
+/// terminal's.
+pub fn read_approvals(
     agent: &Agent,
     start: &str,
-) -> Result<Option<vendetta_harness::native::Approval>> {
+) -> Result<Vec<vendetta_harness::native::Approval>> {
     let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
     if !capabilities.has_mod && !capabilities.native_interaction {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let client = Client::new(agent, start, directory()?)?;
     let Some(response) = client.exchange(Operation::Inspect)? else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    if let Some(approval) = &response.approval {
+    ensure!(
+        response.approvals.len() <= vendetta_harness::native::MAX_APPROVALS,
+        "Too many approvals"
+    );
+    for approval in &response.approvals {
         approval.validate()?;
     }
-    Ok(response.approval)
+    Ok(response.approvals)
 }
 
-/// The owner's answer to that dialog, once: the Mod ends the call it asks
+/// The owner's answer to one of those dialogs, once: the Mod ends the call it asks
 /// about, refused, or, approved, unrun for the agent to make again; omp's
 /// extension closes its dialog as that answer. Accepted only once the bridge
 /// has.
@@ -570,11 +575,10 @@ pub fn approve(agent: &Agent, start: &str, approval_id: &str, allow: bool) -> Re
     let client = directory()
         .and_then(|directory| Client::new(agent, start, directory))
         .map_err(|_| rejection("Native approval target is unavailable"))?;
-    let current = read_approval(agent, start)
-        .ok()
-        .flatten()
-        .filter(|approval| approval.id == approval_id);
-    let current = current
+    let current = read_approvals(agent, start)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|approval| approval.id == approval_id)
         .ok_or_else(|| refusal("That permission dialog is no longer open", Refusal::Closed))?;
     if current.terminal {
         return Err(rejection(

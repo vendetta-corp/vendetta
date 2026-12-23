@@ -219,6 +219,7 @@ extension AppModel {
     func refreshWords(_ ids: some Sequence<String>) {
         // Only a limit's words count down, and by the minute.
         let minute = Int64(Date().timeIntervalSince1970) / 60 * 60_000
+        var asked = false
         for id in ids {
             guard let feed = feeds[id], let topic = feed.topic else { continue }
             let away = unreachableWorker(topic)
@@ -238,13 +239,13 @@ extension AppModel {
             let shown = feed.look.state
             let asks = shown == .question || shown == .approval
             let asking = asks ? chat.asking(id, state: shown) : nil
-            feed.asks(asking)
+            if feed.asks(asking) { asked = true }
             var words = RowWords.Facts(state: shown)
             words.master = topic.master
             words.unread = feed.look.unread
             words.starting = topic.starting || topic.declared?.failed != nil
             words.putAway = topic.settled != nil || (topic.snoozedUntilMs ?? 0) > Int64(Date().timeIntervalSince1970 * 1000)
-            words.preview = asks ? asking?.text : feed.lines.said
+            words.preview = asks ? asking?.row : feed.lines.said
             words.team = team
             words.subagents = feed.subagents.count
             var strip = StripLine.Facts(state: state)
@@ -267,6 +268,8 @@ extension AppModel {
             }
             feed.say(.init(place: place, words: words, strip: strip))
         }
+        // A card answered comes back at once for what its chat asks next.
+        if asked { settleAnswers() }
     }
 
     /// Works out the menus, swipes and Stop of chats `ids` and their managers

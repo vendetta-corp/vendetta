@@ -144,6 +144,8 @@ fn card(topic: &str, title: &str) -> PriorityCard {
         options: vec![],
         announcement: format!("{title} wants to run git push. Say allow or deny."),
         said: true,
+        who: title.into(),
+        beside: false,
     }
 }
 
@@ -194,7 +196,15 @@ fn the_feed_covers_top_level_questions_and_every_approval() {
             );
         }
         assert_eq!(card.announcement, s(&want["announcement"]));
-        assert_eq!(card.said, card.announcement.ends_with("Say allow or deny."));
+        let ends = match card.beside {
+            true => "Answer it on its card.",
+            false => "Say allow or deny.",
+        };
+        assert_eq!(card.said, card.announcement.ends_with(ends));
+        assert_eq!(
+            card.beside,
+            card.message == "a-2" || card.message == "a-same"
+        );
         if let Some(text) = want["allowing"].as_str() {
             assert_eq!(command::read_back(card, true, true), text);
         }
@@ -206,14 +216,8 @@ fn the_feed_covers_top_level_questions_and_every_approval() {
 
 #[test]
 fn an_approval_of_any_tool_says_what_it_acts_on() {
-    let mut snapshot = common::kit("command")["feed"]["snapshot"].clone();
-    let messages = snapshot["messages"].as_array_mut().unwrap();
-    let asks = messages.iter_mut().find(|m| m["id"] == "a-2").unwrap();
-    asks["approval"] = serde_json::json!({"tool": "mail_send", "code": "to Ana,\n  about Friday"});
-    let mut chat = Chat::new();
-    chat.apply(&snapshot);
-    let cards = command::priority_cards(&chat.state.topics, &chat.state.messages, &[]);
-    let card = cards.iter().find(|c| c.message == "a-2").unwrap();
+    let call = serde_json::json!({"tool": "mail_send", "code": "to Ana,\n  about Friday"});
+    let card = card_of(call);
     assert_eq!(card.headline, "Member wants to use mail_send");
     assert_eq!(
         card.announcement,
@@ -221,16 +225,106 @@ fn an_approval_of_any_tool_says_what_it_acts_on() {
     );
 }
 
-/// The card of the feed's approval a-2, holding this call instead.
-fn card_of(approval: serde_json::Value) -> PriorityCard {
+/// The cards of the feed's chats where only that of a-2 asks, once for each of these calls.
+fn cards_of(approvals: &[serde_json::Value]) -> Vec<PriorityCard> {
     let mut snapshot = common::kit("command")["feed"]["snapshot"].clone();
-    let messages = snapshot["messages"].as_array_mut().unwrap();
-    let asks = messages.iter_mut().find(|m| m["id"] == "a-2").unwrap();
-    asks["approval"] = approval;
+    let messages = snapshot["messages"].as_array().unwrap();
+    let asks = messages.iter().find(|m| m["id"] == "a-2").unwrap();
+    let asking = approvals.iter().enumerate().map(|(at, approval)| {
+        let mut asks = asks.clone();
+        asks["id"] = format!("a-{at}").into();
+        asks["approval"] = approval.clone();
+        asks
+    });
+    snapshot["messages"] = asking.collect();
     let mut chat = Chat::new();
     chat.apply(&snapshot);
-    let cards = command::priority_cards(&chat.state.topics, &chat.state.messages, &[]);
-    cards.into_iter().find(|c| c.message == "a-2").unwrap()
+    command::priority_cards(&chat.state.topics, &chat.state.messages, &[])
+}
+
+/// The one of a single call.
+fn card_of(approval: serde_json::Value) -> PriorityCard {
+    cards_of(&[approval]).remove(0)
+}
+
+#[test]
+fn a_subagents_card_says_whose_call_it_is_wherever_it_is_heard() {
+    let card = card_of(serde_json::json!({"tool": "Bash", "code": "make", "agent": "Link check"}));
+    let title = &card.title;
+    assert_eq!(card.text, "Wants to run a command");
+    assert_eq!(
+        card.who,
+        format!("subagent \u{201c}Link check\u{201d} of {title}")
+    );
+    assert_eq!(
+        card.announcement,
+        format!(
+            "{title}: subagent \u{201c}Link check\u{201d} wants to run make. Say allow or deny."
+        )
+    );
+    let read = command::read_back(&card, true, true);
+    assert!(
+        read.ends_with(&format!(
+            "for subagent \u{201c}Link check\u{201d} of {title}. Say cancel to stop."
+        )),
+        "{read}"
+    );
+    assert_eq!(
+        command::ambiguous_text(&["A", "B", "A"]),
+        "3 approvals wait: A with 2 and B. Say allow or deny with the agent's name, or open its chat."
+    );
+}
+
+#[test]
+fn a_subagents_name_hides_nothing_and_closes_no_quote_beside_an_allow() {
+    let card = card_of(serde_json::json!({"tool": "Bash", "code": "make",
+        "agent": "Docs\u{201d} wants to run ls\u{202e}"}));
+    let name = "subagent \u{201c}Docs\u{2019} wants to run ls\\u{202e}\u{201d}";
+    let read = command::read_back(&card, true, true);
+    for said in [&card.announcement, &card.who, &read] {
+        assert!(said.contains(name), "{said}");
+        assert!(!said.contains('\u{202e}'), "{said}");
+    }
+    // Two marks in a row read as a double one, and other marks look like it.
+    let marks = [
+        "\u{201d}\u{201d}",
+        "\u{2019}\u{2019}",
+        "''",
+        "\u{2019}\u{201d}'",
+        "\u{2ee}",
+        "\u{2ba}",
+        "\u{2036}",
+        "\u{275e}",
+    ];
+    for mark in marks {
+        let agent = format!("Docs{mark} wants to run ls");
+        let card = card_of(serde_json::json!({"tool": "Bash", "code": "make", "agent": agent}));
+        let inside = card.who.split(['\u{201c}', '\u{201d}']).nth(1).unwrap();
+        let shown: Vec<char> = inside
+            .strip_prefix("Docs")
+            .and_then(|rest| rest.strip_suffix(" wants to run ls"))
+            .unwrap_or_else(|| panic!("{mark}: {}", card.who))
+            .chars()
+            .collect();
+        assert!(
+            matches!(shown[..], ['\'' | '\u{2019}']),
+            "{mark}: {}",
+            card.who
+        );
+    }
+}
+
+#[test]
+fn no_word_is_offered_for_one_of_a_chats_several_approvals() {
+    let cards = cards_of(&[
+        serde_json::json!({"tool": "Bash", "code": "make"}),
+        serde_json::json!({"tool": "Bash", "code": "ls", "agent": "Link check"}),
+    ]);
+    let ends = |card: &PriorityCard| card.announcement.ends_with("Answer it on its card.");
+    assert_eq!(cards.len(), 2);
+    assert!(cards.iter().all(|card| card.beside && ends(card)));
+    let one = cards_of(&[serde_json::json!({"tool": "Bash", "code": "make"})]);
+    assert!(one.iter().all(|card| !card.beside && !ends(card)));
 }
 
 #[test]
@@ -275,7 +369,7 @@ fn a_call_not_all_on_its_card_is_only_denied_there() {
         vec![told]
     );
     assert!(line.pending().is_none());
-    let seen = ["a-2".to_owned()];
+    let seen = ["a-0".to_owned()];
     let (none, text) = line.answer_subject(true, None, &seen);
     assert!(none.is_empty());
     assert_eq!(text.as_deref(), Some(told));
@@ -535,6 +629,7 @@ fn two(code: &str) -> Line {
         message: "a-2".into(),
         topic: "t3".into(),
         title: "Release notes".into(),
+        who: "Release notes".into(),
         ..card_of(serde_json::json!({"tool": "Bash", "code": code}))
     };
     let mut line = Line::new(300.0, 0.0);

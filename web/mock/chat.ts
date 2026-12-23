@@ -387,6 +387,8 @@ export function handlePress(ws: any, frame: J) {
       message.buttons = [];
       emit({ type: "buttons_cleared", topic: message.topic, id: message.id });
     }
+    // Another still open keeps the agent waiting on one.
+    if (messages.some((m) => m.topic === message.topic && m.approval && !m.approval.decision && (m.buttons?.length || m.approval.terminal))) return;
     setState(message.topic, "running");
     later(() => setState(message.topic, "idle"), 1500);
     return;

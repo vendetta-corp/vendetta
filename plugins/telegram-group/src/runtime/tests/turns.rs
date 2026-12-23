@@ -515,7 +515,8 @@ fn rejected_require_idle_prompt_clears_turn_and_prevents_owner_leak() {
     assert!(
         alerts[0]["text"]
             .as_str()
-            .is_some_and(|t| t.contains("refused") && t.contains("busy"))
+            .is_some_and(|t| t.contains("refused")
+                && t.ends_with(vendetta_protocol::InputBlockReason::Busy.message()))
     );
     assert!(sent.is_empty(), "the group is told nothing: {sent:?}");
 }

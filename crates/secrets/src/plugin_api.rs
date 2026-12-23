@@ -219,6 +219,9 @@ pub fn serve(
                 "A title is 1 to 256 bytes, no control characters"
             );
             check_fields(&call.fields)?;
+            // Before the item exists: once it does, the answer names it.
+            let reference = SecretRef::new(&scheme, &vault, &call.title, None)
+                .map_err(|_| coded(ErrorCode::Failed, "no reference can name the item"))?;
             owning(provide, &scheme, stop)?;
             let save = SaveArgs {
                 vault: vault.clone(),
@@ -238,8 +241,10 @@ pub fn serve(
                 Some(&behalf),
                 stop,
             )?;
-            let _: Saved = typed(answer, &scheme, SAVE)?;
-            let reference = SecretRef::new(&scheme, &vault, &call.title, None)?;
+            // The provider answered, so the item is there, whatever the answer holds.
+            if let Err(error) = typed::<Saved>(answer, &scheme, SAVE) {
+                eprintln!("Secrets: an item was saved, but {error:#}");
+            }
             Ok(json!({"reference": reference}))
         }
         wire::PLUGIN_SECRET_UPDATE => {

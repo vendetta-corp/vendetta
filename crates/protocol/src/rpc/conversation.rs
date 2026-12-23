@@ -60,7 +60,7 @@ pub struct AgentQuestion {
     pub images_supported: bool,
 }
 
-/// The permission dialog a Mod-bridged agent has open.
+/// The permission dialogs a natively bridged agent has open.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadAgentApproval {
@@ -69,11 +69,12 @@ pub struct ReadAgentApproval {
 
 request!(ReadAgentApproval = "read_agent_approval" => AgentApproval);
 
-/// What [`ReadAgentApproval`] answers: null while none is open.
+/// What [`ReadAgentApproval`] answers: its main loop's and its subagents',
+/// oldest first, each answered on its own by its id.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentApproval {
     pub id: String,
-    pub approval: Option<crate::relayed::Approval>,
+    pub approvals: Vec<crate::relayed::Approval>,
 }
 
 /// A dialog a Mod-bridged agent waits on in its terminal that its bridge

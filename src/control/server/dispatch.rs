@@ -703,6 +703,7 @@ pub(super) fn try_handle(
                 control.call("list_agents", json!({}))?;
                 control.call("list_history", json!({}))?;
             }
+            control.sweep_pictures();
             let generation = pictures::generation();
             if args.since == Some(generation) {
                 return Ok(serde_json::to_value(

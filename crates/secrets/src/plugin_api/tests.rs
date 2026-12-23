@@ -80,6 +80,41 @@ fn a_plugin_saves_updates_and_reads_its_own_item() {
 }
 
 #[test]
+fn a_saved_item_is_named_whatever_its_provider_answered() {
+    let fake = Fake {
+        garbled: true,
+        ..Fake::default()
+    };
+    let saved = call(
+        &fake,
+        &Declares::default(),
+        "tools",
+        "plugin_secret_save",
+        json!({"vault": "local://tools", "title": "A", "fields": {"t": "1"}}),
+    )
+    .unwrap();
+    assert_eq!(saved["reference"], "local://tools/A");
+    assert_eq!(fake.items.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_save_no_reference_could_name_is_refused_before_anything_is_saved() {
+    let (fake, declared) = (Fake::default(), Declares::default());
+    // Each `%` is three bytes in a reference.
+    let vault = format!("local://{}", "%25".repeat(200));
+    let error = call(
+        &fake,
+        &declared,
+        "tools",
+        "plugin_secret_save",
+        json!({"vault": vault, "title": "%".repeat(200), "fields": {"t": "1"}}),
+    )
+    .unwrap_err();
+    assert_eq!(code_of(&error), Some(ErrorCode::Failed), "{error:#}");
+    assert!(fake.items.lock().unwrap().is_empty());
+}
+
+#[test]
 fn a_save_to_an_existing_title_is_refused() {
     let (fake, declared) = (Fake::default(), Declares::default());
     let save = json!({"vault": "local://MCP", "title": "brave", "fields": {"t": "1"}});

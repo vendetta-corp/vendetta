@@ -20,6 +20,22 @@ extension MockSocket {
         let approval: [String: JSON]
     }
 
+    /// With `MUX_APPROVAL=subagents`, two of Deploy's subagents wait on their own beside its open dialog.
+    static var shownApprovals: [MockApproval] {
+        openApproval == "subagents" ? approvals + subagentApprovals : approvals
+    }
+
+    static let subagentApprovals: [MockApproval] = [
+        MockApproval(key: "review", number: 95, minutes: 6.1, approval: [
+            "tool": "Bash", "title": "Clear the old draft", "code": "rm -rf notes/draft && mkdir -p notes/draft",
+            "agent": "Release notes review", "reason": "This command removes files outside what Claude can check.",
+        ]),
+        MockApproval(key: "links", number: 96, minutes: 6.2, approval: [
+            "tool": "Bash", "title": "Check every link in the notes", "code": "npx linkinator notes --recurse",
+            "agent": "Link check", "reason": "Running a package from npm needs approval.",
+        ]),
+    ]
+
     static let approvals: [MockApproval] = [
         MockApproval(key: "survey", number: 91, minutes: 5, approval: [
             "tool": "Bash", "title": "List all call/request sites and topics",
@@ -60,11 +76,11 @@ extension MockSocket {
         ]),
     ]
 
-    /// `MUX_APPROVAL=command|lines|edit|long|args|padded|path|partial|subagent`: what Deploy's open dialog asks instead.
+    /// `MUX_APPROVAL=command|lines|edit|long|args|padded|path|partial|terminal`: what Deploy's open dialog asks instead.
     nonisolated(unsafe) static var openApproval = ProcessInfo.processInfo.environment["MUX_APPROVAL"]
 
     static let openApprovals: [String: [String: JSON]] = [
-        "subagent": [
+        "terminal": [
             "tool": "Bash", "title": "Make the notes folder", "code": "mkdir -p notes && ls notes",
             "agent": "Release notes review", "terminal": true,
         ],
@@ -173,7 +189,7 @@ extension MockSocket {
     /// A press on Deploy's open dialog: it ends in place, once.
     func pressApproval(_ data: String) -> Bool {
         let parts = data.split(separator: ":").map(String.init)
-        guard parts.count == 3, parts[0] == "a", let item = Self.approvals.first(where: { $0.key == parts[1] }) else { return false }
+        guard parts.count == 3, parts[0] == "a", let item = Self.shownApprovals.first(where: { $0.key == parts[1] }) else { return false }
         guard Self.approvalDecisions[item.key] == nil else {
             push(["type": "toast", "text": "This approval is no longer open. Nothing was sent.", "warning": true])
             return true

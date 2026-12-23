@@ -2077,9 +2077,28 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.state.messages["t-approval"]?.count, count)
     }
 
-    /// A subagent's dialog says who asks and what for, takes no answer here, and needs no banner over the chat.
-    func testASubagentsApprovalIsToldAndNeverAnsweredHere() async throws {
-        MockSocket.openApproval = "subagent"
+    /// Each subagent's dialog has a card naming it, answered on its own while the others stay open.
+    func testSubagentsApprovalsAreEachAnsweredOnTheirOwn() async throws {
+        MockSocket.openApproval = "subagents"
+        defer { MockSocket.openApproval = nil; MockSocket.approvalDecisions["review"] = nil }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        func open() -> [Message] {
+            (model.state.messages["t-approval"] ?? []).filter { $0.approval != nil && $0.approval?.decision == nil }
+        }
+        XCTAssertEqual(open().map { Approvals.card($0)?.agent }, [nil, "Release notes review", "Link check"])
+        XCTAssertTrue(open().allSatisfy { !$0.buttons.isEmpty && Approvals.card($0)?.note == nil })
+        let review = open()[1]
+        model.press(try XCTUnwrap(review.buttons.flatMap { $0 }.first { $0.text == "Allow once" }), on: review)
+        let answered = await wait { model.state.find("t-approval", id: review.id)?.approval?.decision == .allowed }
+        XCTAssertTrue(answered)
+        XCTAssertEqual(open().map { Approvals.card($0)?.agent }, [nil, "Link check"])
+    }
+
+    /// A dialog only the terminal answers says who asks and what for, takes no answer here, and needs no banner over the chat.
+    func testAnApprovalOfTheTerminalsIsToldAndNeverAnsweredHere() async throws {
+        MockSocket.openApproval = "terminal"
         defer { MockSocket.openApproval = nil }
         let model = model()
         model.start()

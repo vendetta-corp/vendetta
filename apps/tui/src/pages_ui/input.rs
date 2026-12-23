@@ -84,6 +84,7 @@ impl Screen {
 
     pub(crate) fn key(&mut self, key: KeyEvent, keys: &Keys, icons: &IconSet) -> Outcome {
         self.status = None;
+        self.stands_in = false;
         self.chat_key_label = keys.label(Action::OpenChat);
         // A key before the frame that shows the selection acts on it too.
         self.settle();
@@ -843,6 +844,7 @@ impl Screen {
     /// A click takes the focus and opens what it lands on; a right-click on
     /// a card opens its actions there; the wheel moves the focus.
     pub(crate) fn mouse(&mut self, mouse: MouseEvent, icons: &IconSet) -> Outcome {
+        self.stands_in &= mouse.kind == MouseEventKind::Moved;
         if self.help
             || self.prompt.is_some()
             || self.picker.is_some()

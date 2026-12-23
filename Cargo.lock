@@ -4654,6 +4654,7 @@ dependencies = [
  "sha2",
  "typeshare",
  "typeshare-core",
+ "unicode-segmentation",
  "vendetta-instance",
 ]
 
@@ -4732,6 +4733,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-child"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "rustix",
+ "vendetta-instance",
+]
+
+[[package]]
 name = "vendetta-claude-proxy"
 version = "0.1.0"
 dependencies = [
@@ -4791,6 +4802,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
+ "vendetta-child",
  "vendetta-instance",
 ]
 
@@ -4852,6 +4864,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "vendetta-child",
  "vendetta-dictation",
  "vendetta-protocol",
 ]
@@ -5359,7 +5372,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "libc",
  "schemars",
  "serde",
  "serde_json",
@@ -5484,6 +5496,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
+ "vendetta-child",
  "vendetta-instance",
  "vendetta-protocol",
  "vendetta-protocol-rt",
@@ -6014,6 +6027,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ureq",
+ "vendetta-child",
  "vendetta-credentials",
  "vendetta-http",
  "vendetta-instance",

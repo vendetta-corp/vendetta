@@ -32,8 +32,8 @@ pub(super) fn read_agent_question(
     })?)
 }
 
-/// The permission dialog a natively bridged agent has open, which the owner
-/// can answer from the app unless it is `terminal`, as a subagent's is.
+/// The permission dialogs a natively bridged agent has open, its subagents'
+/// too, each of which the owner can answer from the app unless it is `terminal`.
 pub(super) fn read_agent_approval(
     control: &mut Control,
     _name: &str,
@@ -47,14 +47,14 @@ pub(super) fn read_agent_approval(
         .context("Agent identity unavailable")?
         .start
         .clone();
-    let approval = if agent.state == State::Approval {
-        vendetta_agents::agents::interactive::read_approval(&agent, &start)?
+    let approvals = if agent.state == State::Approval {
+        vendetta_agents::agents::interactive::read_approvals(&agent, &start)?
     } else {
-        None
+        Vec::new()
     };
     Ok(serde_json::to_value(AgentApproval {
         id: args.id,
-        approval,
+        approvals,
     })?)
 }
 
@@ -175,7 +175,7 @@ pub(super) fn answer_agent_dialog(
     }
 }
 
-/// The owner's answer to that dialog, from the chooser or an app device
+/// The owner's answer to one of those dialogs, from the chooser or an app device
 /// through the supervised plugin serving it: never an agent's, the Master's,
 /// or a schedule's.
 pub(super) fn answer_agent_approval(
@@ -250,10 +250,11 @@ pub(super) fn answer_agent_question(
     };
     let (_, agent) = match control.writable(&args.id, false) {
         Ok(target) => target,
-        // It went on without this answer, or a dialog came after the question.
+        // It went on without this answer. A subagent's approval may open
+        // beside a question that is still asked.
         Err(_)
             if control.resolve(&args.id).is_ok_and(|(_, agent)| {
-                matches!(agent.state, State::Running | State::Approval)
+                !agent.question_pending && matches!(agent.state, State::Running | State::Approval)
             }) =>
         {
             return refused("closed");

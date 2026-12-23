@@ -14,13 +14,14 @@ use crate::control::methods::Control;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
+    collections::{HashMap, HashSet},
     os::unix::net::UnixStream,
     sync::{Arc, Mutex, mpsc::Receiver},
     time::Duration,
 };
 use vendetta_base::link::{Link, SCHEDULE_TIME, ask, link};
 use vendetta_people::people::remote::{
-    PassedOn, SECTIONS, extend, restore_id, sort_history, sort_overview, text,
+    PassedOn, SECTIONS, add_recorded, extend, restore_id, sort_history, sort_overview, text,
 };
 use vendetta_protocol::rpc::deletions::DeletedConversation;
 use vendetta_protocol::{Event, rpc::coordinator::REQUEST_ID_UNKEPT, unknown, worker_identity};
@@ -705,7 +706,7 @@ fn named_elsewhere(args: &Value) -> Vec<String> {
 /// never gone. For one that left the fleet the coordinator answers: none.
 fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut listing = control.call_inner("list_history", args.clone())?;
-    let names: std::collections::HashMap<String, String> = enrolled().into_iter().collect();
+    let names: HashMap<String, String> = enrolled().into_iter().collect();
     let mut by_worker: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     for key in named_elsewhere(args) {
         let (id, _) = worker_identity(&key).context("Not a worker's key")?;
@@ -728,6 +729,10 @@ fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Resul
                 LISTING_TIME,
             )
             .with_context(|| format!("worker_unreachable: asking worker {id} for its history"))?;
+            add_recorded(&mut listing, answer["recorded"].clone());
+            if answer["incomplete"] == true {
+                listing["incomplete"] = json!(true);
+            }
             for entry in answer["entries"].as_array().cloned().unwrap_or_default() {
                 if keys
                     .iter()
@@ -743,12 +748,99 @@ fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Resul
     Ok(listing)
 }
 
-/// Whether `list_history` with `args` lists every conversation: no limit, no
-/// chosen ones.
-fn whole_history(args: &Value) -> bool {
-    ["limit", "conversation_key", "conversation_keys"]
-        .iter()
-        .all(|field| args[field].is_null() || args[field] == json!([]))
+/// Has the pictures of conversations that are gone forgotten: each place's
+/// are asked of it by key. It waits on every place that is slow to answer.
+pub(crate) fn sweep_pictures(
+    control: &mut Control,
+    sweep: vendetta_agents::agents::pictures::Sweep,
+) {
+    let mut live: Option<Live> = None;
+    sweep.run(|keys| {
+        let live = live.get_or_insert_with(|| live_agents(control));
+        held(control, live, keys)
+    });
+}
+
+/// Which conversations the place that has `keys`, all of one place, holds,
+/// live or recorded at any age; `None` when that is not certain.
+pub(crate) fn held(control: &mut Control, live: &Live, keys: &[String]) -> Option<HashSet<String>> {
+    let worker = worker_identity(keys.first()?).map(|(id, _)| id);
+    let args = json!({"conversation_keys": keys});
+    let listing = match (worker, link()) {
+        (None, _) => control.call_inner("list_history", args),
+        // One that left the fleet has none: the coordinator says so.
+        (Some(_), Some(link)) => named_history(control, &link, &args),
+        (Some(_), None) if vendetta_projects::projects::registry::coordinated() => return None,
+        // This worker left it.
+        (Some(_), None) => return Some(HashSet::new()),
+    }
+    .ok()?;
+    if listing["incomplete"] == true {
+        return None;
+    }
+    let running = match worker {
+        None => live.here.as_ref()?.clone(),
+        Some(id) => match live.elsewhere.as_ref()?.get(id) {
+            Some(running) => running.as_ref()?.clone(),
+            // Answered for, yet not listed: it left the fleet, unless it was
+            // linked only since.
+            None if others_agents()?.contains_key(id) => return None,
+            None => HashSet::new(),
+        },
+    };
+    Some(
+        conversations_in(&listing["entries"])
+            .chain(conversations_in(&listing["recorded"]))
+            .chain(running)
+            .collect(),
+    )
+}
+
+/// The live conversations everywhere.
+pub(crate) struct Live {
+    /// This worker's with its sandboxes'; `None` when they could not be listed.
+    here: Option<HashSet<String>>,
+    elsewhere: Option<OthersAgents>,
+}
+
+/// Each linked worker's live conversations by its id, `None` for one that
+/// could not list them.
+type OthersAgents = HashMap<String, Option<HashSet<String>>>;
+
+/// The live conversations everywhere: one that just started may be in no
+/// history yet.
+pub(crate) fn live_agents(control: &mut Control) -> Live {
+    let here = control
+        .call_inner("list_agents", json!({}))
+        .ok()
+        .map(|listing| conversations_in(&listing["agents"]).collect());
+    Live {
+        here,
+        elsewhere: others_agents(),
+    }
+}
+
+/// The other workers' live conversations; `None` when the coordinator did
+/// not answer.
+fn others_agents() -> Option<OthersAgents> {
+    let (answered, failed) = listed(&link()?, "list_agents", &json!({})).ok()?;
+    let failed = failed.into_iter().map(|worker| (worker.id, None));
+    Some(
+        answered
+            .into_iter()
+            .map(|(id, _, listing)| (id, Some(conversations_in(&listing["agents"]).collect())))
+            .chain(failed)
+            .collect(),
+    )
+}
+
+/// The keys of the conversations a listing's `entries` are of.
+fn conversations_in(entries: &Value) -> impl Iterator<Item = String> + '_ {
+    entries
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["conversation_key"].as_str().map(str::to_owned))
 }
 
 fn listing(
@@ -760,16 +852,7 @@ fn listing(
     history: bool,
 ) -> Result<Value> {
     let mut listing = control.call_inner(method, args.clone())?;
-    let (added, answered) = adopted(control, link, method, args, list, history);
-    // A whole history of a worker that answered names all its conversations:
-    // pictures this worker drew for others of its are of deleted ones.
-    if history && whole_history(args) {
-        let listed: std::collections::HashSet<String> = added
-            .iter()
-            .filter_map(|entry| entry["conversation_key"].as_str().map(str::to_owned))
-            .collect();
-        vendetta_agents::agents::pictures::prune_workers(&answered, &listed);
-    }
+    let added = adopted(control, link, method, args, list, history);
     extend(&mut listing, list, added);
     if history {
         sort_history(&mut listing);
@@ -778,7 +861,7 @@ fn listing(
 }
 
 /// The other workers' entries of `method`'s `list`, as this worker lists
-/// them, and which workers answered.
+/// them.
 fn adopted(
     control: &mut Control,
     link: &Arc<Link>,
@@ -786,16 +869,14 @@ fn adopted(
     args: &Value,
     list: &str,
     history: bool,
-) -> (Vec<Value>, Vec<String>) {
+) -> Vec<Value> {
     let mut added = Vec::new();
-    let mut answered = Vec::new();
     for (id, name, result) in fleet(link, method, args) {
         for entry in result[list].as_array().cloned().unwrap_or_default() {
             added.push(adopt(control, &id, &name, entry, history));
         }
-        answered.push(id);
     }
-    (added, answered)
+    added
 }
 
 /// The other workers' entries of a listing alone, as [`listing`] adds them
@@ -810,7 +891,7 @@ pub(crate) fn others(
     let Some(link) = link() else {
         return Vec::new();
     };
-    let mut entries = adopted(control, &link, method, args, list, history).0;
+    let mut entries = adopted(control, &link, method, args, list, history);
     // Pictures this worker draws, as `Control::call` marks the routed listing.
     vendetta_agents::agents::pictures::mark(&mut entries);
     entries

@@ -356,7 +356,7 @@ pub struct Harness {
     /// The worker's answer to `cancel_prompt`; it cancels when none.
     pub cancel_reply: Option<Value>,
     /// The permission dialog open in the agent, as its bridge reads it.
-    pub approval: Option<Value>,
+    pub approvals: Vec<Value>,
     /// The answer's receipt; else accepted for the open dialog.
     pub approval_receipt: Option<Value>,
     /// The agents, by id, whose terminal cannot be read: what is open there
