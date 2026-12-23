@@ -1540,11 +1540,12 @@ fn a_groups_turn_an_older_scan_tells_of_is_the_owners_and_no_managers() {
     .unwrap();
     vendetta_agents::agents::joining::rename(&[("process".to_owned(), "named".to_owned())]);
     let settings = Settings::default();
+    let relay = Relay::start(vendetta_protocol_rt::state_directory().join("no-tmux")).unwrap();
     let router = Router {
         settings: &settings,
         master: None,
         control: None,
-        relay: None,
+        relay: Some(&relay),
         feed: None,
     };
     let mut awaiting = Awaiting::default();
@@ -1575,11 +1576,11 @@ fn a_groups_turn_an_older_scan_tells_of_is_the_owners_and_no_managers() {
         );
         awaiting.held.len() > before
     };
-    assert!(!owner_hears(Activity::Approval), "its manager's to answer");
+    assert!(!owner_hears(Activity::Input), "its manager's to answer");
     let now_ms = chrono::Utc::now().timestamp_millis();
     vendetta_agents::agents::relay::begin_group_quiet("named", now_ms, "turn");
     assert!(!owner_hears(Activity::Completed), "the group shows it");
-    assert!(owner_hears(Activity::Approval), "it waits for the owner");
+    assert!(owner_hears(Activity::Input), "it waits for the owner");
 }
 
 /// A quiet turn's end an event told leaves a listing's showing of the same
