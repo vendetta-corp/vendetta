@@ -449,8 +449,8 @@ In this order:
 - Projects with none: those shared with this person while the share is received, by name;
   this person's sandbox projects, in the sandbox list's order (`sandbox projects`); every
   other group of their own with no chats, by name; projects only the history knows (its
-  exited conversations), the newest updated first; then projects only a `vendetta.toml`
-  names, in `project_files` order.
+  exited conversations, less those another person shares), the newest updated first; then
+  projects only a `vendetta.toml` names, in `project_files` order.
 
 How a sandbox project's sandbox is (building, stopped, …) stays the clients' to show, from
 its group's `sandbox`, else the sandbox list and jobs, by the section's title.
