@@ -136,7 +136,7 @@ until new-chat-kind
 until Default model
 tapid new-chat-kind
 tapat Manager
-until Its team runs on
+until new-chat-team-model
 wait 5
 shot new-manager
 """, env=dict(START, MUX_NEW_AGENT_DRAFT="Ship_v2_invoices:_the_API,_the_web_page_and_the_docs."))
@@ -197,7 +197,7 @@ tapid video-expand
 until viewer-mark
 wait 2
 tapid viewer-mark
-until cue-menu-1
+until Suggest a change to cue 1
 wait 12
 shot cue-sheet
 tapid marks-cues-toggle

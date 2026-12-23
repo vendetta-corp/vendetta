@@ -130,10 +130,13 @@ export default function dev(m: Mock) {
     const d = new Date(now);
     return new Date(d.getFullYear(), d.getMonth(), d.getDate() - daysBack, h, mi).getTime();
   };
+  /** How many days ago the last runs on these weekdays were (0 is Sunday). */
+  const daysBack = (days: number[]) => [...Array(30).keys()].filter((d) => days.includes(new Date(at("0 0", d)).getDay()));
+  const [weekdays, mondays] = [daysBack([1, 2, 3, 4, 5]), daysBack([1])];
   w.setSchedules([
     { schedule: t.job("nightly-audit", "infra", "Run the dependency audit and report anything new.", { cron: "0 3 * * *" }), recovery_needed: false, last_outcome: { status: "submitted", at_ms: at("0 3", 0), occurrence: "minute:1" } },
-    { schedule: t.job("weekly-pr-sweep", "atlas-api", "Review the open PRs and tell me which are safe to merge.", { cron: "0 9 * * 1", provider: "codex" }), recovery_needed: false, last_outcome: { status: "submitted", at_ms: at("0 9", 1), occurrence: "minute:2" } },
-    { schedule: t.job("staging-smoke", "atlas-web", "Run the smoke tests against staging.", { cron: "30 7 * * 1-5" }), recovery_needed: true, last_outcome: { status: "failed", at_ms: at("30 7", 0), occurrence: "minute:3" } },
+    { schedule: t.job("weekly-pr-sweep", "atlas-api", "Review the open PRs and tell me which are safe to merge.", { cron: "0 9 * * 1", provider: "codex" }), recovery_needed: false, last_outcome: { status: "submitted", at_ms: at("0 9", mondays[0]), occurrence: "minute:2" } },
+    { schedule: t.job("staging-smoke", "atlas-web", "Run the smoke tests against staging.", { cron: "30 7 * * 1-5" }), recovery_needed: true, last_outcome: { status: "failed", at_ms: at("30 7", weekdays[0]), occurrence: "minute:3" } },
     { schedule: t.job("deploy-review", "atlas-api", "A deploy finished. Read its log and tell me if anything looks off.", { new: undefined, reuse: true }), conversation: { provider: "claude", session_id: "sess-deploy-review", conversation_key: "k-t8", since_ms: now - 51 * hour }, recovery_needed: false, last_outcome: { status: "submitted", at_ms: now - 3 * hour, occurrence: "webhook:deploy:run-41" } },
   ]);
   const run = (id: string, occurrence: string, started: number, status: string, extra: J = {}) => ({ id, occurrence, status, started_ms: started, finished_ms: started + 3000, ...extra });
@@ -141,11 +144,11 @@ export default function dev(m: Mock) {
     const session = w.schedules.find((r: J) => r.schedule.id === id)?.schedule.tmux_session;
     const receipt = { receipt: { action: "new", tmux_session: session } };
     if (id === "nightly-audit") return [0, 1, 2, 3, 4, 5, 6].map((d) => run(id, `minute:${30 - d}`, at("0 3", d), "submitted", { ...receipt, ...(d === 0 ? { topic: "t7" } : {}) }));
-    if (id === "weekly-pr-sweep") return [1, 8, 15].map((d) => run(id, `minute:${20 - d}`, at("0 9", d), "submitted", receipt));
+    if (id === "weekly-pr-sweep") return mondays.slice(0, 3).map((d) => run(id, `minute:${20 - d}`, at("0 9", d), "submitted", receipt));
     if (id === "staging-smoke")
       return [
-        run(id, "minute:14", at("30 7", 0), "failed", { error: "The agent did not start: atlas-web's session was busy with an approval" }),
-        ...[1, 4, 5, 6].map((d) => run(id, `minute:${13 - d}`, at("30 7", d), "submitted", receipt)),
+        run(id, "minute:14", at("30 7", weekdays[0]), "failed", { error: "The agent did not start: atlas-web's session was busy with an approval" }),
+        ...weekdays.slice(1, 5).map((d) => run(id, `minute:${13 - d}`, at("30 7", d), "submitted", receipt)),
       ];
     if (id === "deploy-review")
       return [

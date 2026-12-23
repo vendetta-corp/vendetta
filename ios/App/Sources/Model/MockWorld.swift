@@ -237,7 +237,7 @@ extension MockSocket {
     }
 
     /// Fixed for the app's run, so every snapshot names the same messages.
-    static let base = (Date().timeIntervalSince1970 * 1000).rounded() - 600_000
+    static let base = Double(ProcessInfo.processInfo.environment["MUX_BASE"] ?? "") ?? (Date().timeIntervalSince1970 * 1000).rounded() - 600_000
 
     func snapshot() -> JSON {
         let base = Self.base

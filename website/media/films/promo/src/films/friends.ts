@@ -52,12 +52,12 @@ export const friends: FilmDef = {
     // The chat again. Then the mark.
     {
       kind: "end",
-      beats: [40, 54],
+      beats: [40, 56],
       enter: "whip",
       slab: { ...project, at: hold(1) },
       w: 410, tallW: 560,
-      mark: 46,
-      caption: { text: "trail-maps, on all three phones", beats: [40.7, 44.4] },
+      mark: 48,
+      caption: { text: "trail-maps, on all three phones", beats: [40.7, 46.4] },
       line: "Free and open source. Runs on your computer.",
     },
   ],

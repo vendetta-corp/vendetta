@@ -226,7 +226,7 @@ family = {
         "b-recipe": {"file": "assets/recipe.jpg", "mime": "image/jpeg"},
     },
     "messages": [
-        msg(1, "t-master", "agent", 1, "Good evening. **Summer holiday** asks which week suits you both."),
+        msg(1, "t-master", "agent", 1, "Good morning. **Summer holiday** asks which week suits you both."),
         voice(2, "t-grocery", -200, "b-voice-ani", 4, "We're out of olive oil, and I need lemons for Saturday.", origin=person("Ani")),
         msg(3, "t-grocery", "agent", -199, "Added **olive oil** and **lemons**. The list has 10 items; it's pinned at the top.",
             blobs=[{"id": "page-list", "mime": "text/html", "size": 3100, "file_name": "2026-11-17-groceries.html"}]),
@@ -365,7 +365,7 @@ company = {
     "messages": [
         msg(1, "t-master", "agent", 1, "Good morning. The Monday report is in, and one release waits for your approval."),
         msg(2, "t-chief", "owner", -6, "Collect last week's work from each lead and report.", origin={"kind": "schedule", "name": "monday"}),
-        msg(3, "t-chief", "agent", -2, "**Week 46**\n\n**Engineering.** Booking API 4.2 is ready and waits for your approval to push. The recurring-event sync bug is reproduced; a fix is in review.\n\n"
+        msg(3, "t-chief", "agent", -2, "**Last week**\n\n**Engineering.** Booking API 4.2 is ready and waits for your approval to push. The recurring-event sync bug is reproduced; a fix is in review.\n\n"
             "**Growth.** Three pricing options compared on October's 412 trials. The growth lead needs your pick before the test starts.\n\n"
             "**Support.** 38 conversations, median first reply 2 h 10 min. Six were about calendar sync; they're linked to the bug.\n\n"
             "Two things need you: the release approval and the pricing choice."),

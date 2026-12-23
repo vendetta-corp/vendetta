@@ -415,7 +415,7 @@ clips["listen-web"] = {
     await c.run(0.3);
     c.hold(1.8);
     // A long press on the reply opens its menu (the same menu a right click opens).
-    const reply = c.page.getByRole("main").getByText("Week 46");
+    const reply = c.page.getByRole("main").getByText("Last week", { exact: true });
     await c.moveTo(reply, 0.9, { dx: 60 });
     await c.pointerState("down");
     await c.run(0.5);

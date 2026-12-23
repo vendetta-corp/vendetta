@@ -51,7 +51,7 @@ export default function company(m: Mock) {
   said("master", 5 * 60 - 1, "agent", "Nothing right now. **Calendar sync** has one failing test for recurring events over a clock change, and the Engineering lead expects it today.");
 
   said("chief", 600, "owner", "Collect last week's work from each lead and report.", { origin: { kind: "schedule", name: "monday" } });
-  said("chief", 596, "agent", "**Week 46**\n\n**Engineering.** Invoice exports shipped on Thursday. Calendar sync is one test from done.\n\n**Growth.** 412 trials, 38 paid (9.2%). The pricing page test is ready and needs your choice of plan.\n\n**Support.** 61 tickets, median first reply 14 minutes. One double charge needs your approval to refund.\n\n| Lead | Done | Open | Needs you |\n| --- | --- | --- | --- |\n| Engineering | 7 | 2 | 0 |\n| Growth | 4 | 3 | 1 |\n| Support | 61 | 5 | 1 |");
+  said("chief", 596, "agent", "**Last week**\n\n**Engineering.** Invoice exports shipped on Thursday. Calendar sync is one test from done.\n\n**Growth.** 412 trials, 38 paid (9.2%). The pricing page test is ready and needs your choice of plan.\n\n**Support.** 61 tickets, median first reply 14 minutes. One double charge needs your approval to refund.\n\n| Lead | Done | Open | Needs you |\n| --- | --- | --- | --- |\n| Engineering | 7 | 2 | 0 |\n| Growth | 4 | 3 | 1 |\n| Support | 61 | 5 | 1 |");
 
   said("eng", 55, "owner", "Vendetta team update: Calendar sync finished its turn; Invoice exports is idle.", { origin: { kind: "worker", name: "Team update" } });
   working("eng", 3, "Invoice exports is merged. Reading what Calendar sync has left before I report to the Chief of staff.\n\n⏺ Bash(vendetta agent team)", [["Read the team's replies", "done"], ["Check the open PRs", "active"], ["Report to the Chief of staff", "pending"]]);
@@ -75,14 +75,17 @@ export default function company(m: Mock) {
   const monday = { id: "monday", cron: "0 8 * * 1", timezone: w.tasksZone, agent: "chief", provider: "claude", reuse: false };
   w.projectFiles.push({ folder: FOLDER, project: "northwind", hash: "nw-3", state: "trusted", trusted: true, agents: [fileAgent("chief", "Chief of staff"), fileAgent("eng", "Engineering lead", "chief"), fileAgent("growth", "Growth lead", "chief"), fileAgent("support", "Support lead", "chief")], schedules: [monday] });
   t.realTiming();
+  // Mondays at 08:00.
+  const mondays = [0, 7, 14].map((d) => new Date(now).setHours(8, 0, 0, 0) - (((new Date(now).getDay() + 6) % 7) + d) * 24 * hour);
   w.setSchedules([
-    { schedule: t.job("file-7c2d41aa90b3-monday", "northwind", "Collect last week's work from each lead and report.", { cron: "0 8 * * 1", source: { kind: "file", folder: FOLDER, id: "monday", agent: "chief" } }), recovery_needed: false, last_outcome: { status: "submitted", at_ms: now - 10 * hour, occurrence: "minute:4" } },
+    { schedule: t.job("file-7c2d41aa90b3-monday", "northwind", "Collect last week's work from each lead and report.", { cron: "0 8 * * 1", source: { kind: "file", folder: FOLDER, id: "monday", agent: "chief" } }), recovery_needed: false, last_outcome: { status: "submitted", at_ms: mondays[0], occurrence: "minute:30" } },
     { schedule: t.job("support-inbox", "northwind", "A new ticket arrived in the support inbox. Triage it.", { new: undefined, reuse: true }), conversation: { provider: "claude", session_id: "sess-inbox-triage", conversation_key: "k-s1", since_ms: now - 5 * 24 * hour }, recovery_needed: false, last_outcome: { status: "submitted", at_ms: now - 21 * minute, occurrence: "webhook:support-inbox:tkt-2291" } },
   ]);
   const runs: J[] = [
     { n: 2291, ago: 21 }, { n: 2290, ago: 95 }, { n: 2289, ago: 230 }, { n: 2288, ago: 19 * 60 }, { n: 2287, ago: 26 * 60 },
   ].map((r) => ({ id: "support-inbox", occurrence: `webhook:support-inbox:tkt-${r.n}`, status: "submitted", started_ms: now - r.ago * minute, finished_ms: now - r.ago * minute + 2000, receipt: { action: "prompted", tmux_session: "northwind" } }));
-  const runsOf = (id: string) => (id === "support-inbox" ? runs : [1, 8, 15].map((d) => ({ id, occurrence: `minute:${30 - d}`, status: "submitted", started_ms: now - (d - 1) * 24 * hour - 10 * hour, finished_ms: now - (d - 1) * 24 * hour - 10 * hour + 3000, receipt: { action: "prompted", tmux_session: "northwind" } })));
+  const weekly = mondays.map((at, i) => ({ id: "file-7c2d41aa90b3-monday", occurrence: `minute:${30 - i}`, status: "submitted", started_ms: at, finished_ms: at + 3000, receipt: { action: "prompted", tmux_session: "northwind" } }));
+  const runsOf = (id: string) => (id === "support-inbox" ? runs : id.endsWith("-monday") ? weekly : []);
 
   // A webhook from the support inbox runs the schedule: a new run, and triage takes the ticket.
   m.custom.beats.webhook = () => {

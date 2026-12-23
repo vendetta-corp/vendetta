@@ -22,7 +22,7 @@ enum MockDemo {
         return world
     }()
     /// The messages' minute 0; `MUX_BASE` sets it, so a script knows their IDs.
-    static let base = Double(ProcessInfo.processInfo.environment["MUX_BASE"] ?? "") ?? MockSocket.base
+    private static var base: Double { MockSocket.base }
     /// Chats' states as the steps left them, and the messages steps cleared or showed.
     nonisolated(unsafe) static var states: [String: String] = [:]
     nonisolated(unsafe) static var cleared: Set<String> = []

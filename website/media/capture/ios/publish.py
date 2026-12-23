@@ -16,9 +16,9 @@ MANIFEST = os.path.join(SITE, "media", "manifest")
 
 # slug: alt text. Stills have <slug>-dark.png and, where shot, <slug>-light.png.
 ASSETS = {
-    "screen-iphone": "The iPhone app's chat list for a developer: the Master on top, then atlas-api with one agent waiting on an approval, one asking whether to drop a table, one running, and one ready",
+    "screen-iphone": "The iPhone app's inbox for a developer: the Master on top, two agents that need an answer or an approval, three to review, and three working",
     "still-ios-chat": "A chat with a running agent on iPhone: its replies, a Rust snippet, its tool calls, and the working line above the composer",
-    "working-line": "The working line opened on iPhone: the agent's progress on the fix, one step done, one in progress, one blocked, and the checks still to run",
+    "working-line": "The Current work sheet on iPhone: the agent's plan with two of five steps done and one in progress, and a message queued for after its turn",
     "question-buttons": "A question card on iPhone under the agent's findings: Drop sessions_old? It has 0 rows, with Drop it marked recommended, Keep it, and Other",
     "approval": "An approval card on iPhone: the agent wants to run the sessions migration on staging; the command and the reason are shown above Allow once and Deny",
     "voice-note": "A sent voice note on iPhone with its waveform, length, and transcript, and the agent's reply to it",
@@ -26,14 +26,14 @@ ASSETS = {
     "voice-mode": "Voice mode with the Master on iPhone: a sheet over the chat list with a microphone, Speak now, and Send now",
     "marks-video": "The marks editor on a video on iPhone: a box drawn around the logo on one frame with the note Wrong logo here, and an In and Out segment on the filmstrip with the note Cut this in half",
     "cue-sheet": "The narration cue sheet on iPhone: the video frame, its filmstrip, and the three narration lines with their times, each with a menu to suggest a change",
-    "new-agent": "The new agent composer on iPhone: a first message field, the project, an ephemeral switch, and chips for Agent, Claude, model, and effort",
-    "new-manager": "The new chat composer on iPhone set to Manager: What should it get done?, the project, and chips for provider, model, and effort",
+    "new-agent": "The new agent composer on iPhone: the first message typed, chips for the project, the computer, Claude, the model, and the effort, and Start",
+    "new-manager": "The new manager composer on iPhone: what it should get done typed, chips for the project, the computer, Claude, the model, and the effort, and what its team runs on",
     "alert-timer": "A chat with an agent on iPhone: a chime alert saying the snapshot is restored, and a running 25-minute countdown to look at the upgrade check, with a cancel button",
     "marks-photo-ios": "The marks editor on a photo on iPhone: a box drawn on the trail sign with the note Is this the fork before the hut?, listed as mark 1",
     "beat-friends": "The shared trail-maps chat on Dessi's iPhone: messages marked From Tom and From Rui, Rui's photo of a trail sign, and the agent answering each by name",
-    "beat-company": "A founder's chat list on iPhone: the Chief of staff managing an Engineering lead and a Growth lead, with their members folded under each and one approval waiting",
+    "beat-company": "A founder's project on iPhone: the Chief of staff over an Engineering lead, a Growth lead, and a Support lead, their agents below them, and one approval waiting",
     "company-report": "The Monday report on iPhone: a schedule's prompt to the Chief of staff and its reply with a paragraph each for engineering, growth, and support",
-    "family-list": "The chat list on Peter's iPhone with the groceries sandbox project, shared with one person, and its two chats",
+    "family-list": "The inbox on Peter's iPhone with chats of the home and groceries projects: one asks which week suits the summer holiday, three are ready, one is working",
 }
 # slug: (alt text, seconds). Clips have <slug>.mp4 and <slug>.jpg in $S/clips.
 CLIPS = {

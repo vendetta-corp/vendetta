@@ -131,10 +131,10 @@ tapid video-expand
 until viewer-mark
 wait 2
 tapid viewer-mark
-until cue-menu-1
+until Suggest a change to cue 1
 wait 12
 state 4.0
-tapid cue-menu-1
+tapat Suggest a change to cue 1
 until Add at play head
 wait 1
 state 4.5

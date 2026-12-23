@@ -57,12 +57,12 @@ export const families: FilmDef = {
     // The list again: eggs are ticked as the screen settles, four of eight left. Then the mark.
     {
       kind: "end",
-      beats: [48, 62],
+      beats: [48, 64],
       enter: "whip",
       slab: { ...list, at: pin(LIST.marks!.eggs, "enter", { after: 24, min: 5.2 }) },
       w: 700, tallW: 880,
-      mark: 54,
-      caption: { text: "The list stays pinned in the chat", beats: [48.7, 52.4] },
+      mark: 56,
+      caption: { text: "The list stays pinned in the chat", beats: [48.7, 54.4] },
       line: "Free and open source. Runs on your computer.",
     },
   ],
