@@ -10,6 +10,7 @@ use crate::{
 use anyhow::Result;
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    path::Path,
     time::{Duration, Instant},
 };
 use vendetta_protocol::{AgentInfo, State, now_ms};
@@ -59,7 +60,7 @@ pub(super) fn restore_persisted_turns(
                 prompt_hashes: persisted.prompt_hashes.clone(),
                 prompt_before: persisted.prompt_before,
                 listed: persisted.listed.clone(),
-                read_deferred_at: None,
+                deferred: None,
             },
         );
         if let Some(cursor) = state.data.turn_cursors.get(key) {
@@ -126,34 +127,44 @@ pub(super) fn flush_finishing_turns(
     heartbeat: &Heartbeat,
     read_retry: Duration,
 ) {
-    let candidates: Vec<(String, String, std::path::PathBuf, bool, bool)> = resolved
+    let candidates: Vec<(String, String, std::path::PathBuf, bool, bool, bool)> = resolved
         .per_binding
         .iter()
         .filter_map(|status| {
-            let BindingStatus::Exact(TargetAgent::Live(agent)) = status else {
+            let BindingStatus::Exact(target) = status else {
                 return None;
             };
-            let key = &agent.conversation_key;
-            let turn = active_turns.get(key)?;
-            let due = match turn.read_deferred_at {
-                Some(at) => at.elapsed() >= read_retry,
-                None => {
-                    turn.submitted
-                        && (turn.seen_busy || turn.replied)
-                        && !agent_is_busy_or_waiting(agent)
-                }
-            };
-            if due {
-                Some((
-                    key.clone(),
-                    agent.id.clone(),
-                    std::path::PathBuf::from(&agent.cwd),
+            let (id, cwd, sandboxed, busy) = match target {
+                TargetAgent::Live(agent) => (
+                    &agent.id,
+                    agent.cwd.as_path(),
                     agent.sandbox.is_some(),
+                    agent_is_busy_or_waiting(agent),
+                ),
+                TargetAgent::History(entry) => (
+                    &entry.id,
+                    Path::new(&entry.entry.cwd),
+                    entry.sandbox.is_some(),
+                    false,
+                ),
+            };
+            let live = matches!(target, TargetAgent::Live(_));
+            let key = target.conversation_key();
+            let turn = active_turns.get(key)?;
+            let due = match turn.deferred {
+                Some(deferred) => deferred.tried.elapsed() >= read_retry,
+                None => live && turn.submitted && (turn.seen_busy || turn.replied) && !busy,
+            };
+            due.then(|| {
+                (
+                    key.to_owned(),
+                    id.clone(),
+                    cwd.to_owned(),
+                    sandboxed,
+                    busy,
                     resolved.conflicted_keys.contains(key),
-                ))
-            } else {
-                None
-            }
+                )
+            })
         })
         .collect();
 
@@ -162,7 +173,7 @@ pub(super) fn flush_finishing_turns(
         cursors,
         active_turns,
     };
-    for (key, agent_id, cwd, is_sandboxed, is_conflicted) in candidates {
+    for (key, agent_id, cwd, is_sandboxed, is_busy_or_waiting, is_conflicted) in candidates {
         deliver_for_conversation(
             feed,
             &mut state,
@@ -171,7 +182,7 @@ pub(super) fn flush_finishing_turns(
                 agent_id: &agent_id,
                 agent_cwd: &cwd,
                 is_sandboxed,
-                is_busy_or_waiting: false,
+                is_busy_or_waiting,
                 is_conflicted,
             },
             heartbeat,
@@ -261,8 +272,11 @@ pub(super) fn refresh_typing_at(
             turn.idle_since = None;
             return true;
         }
-        if turn.read_deferred_at.is_some() {
-            let keep = now_ms().saturating_sub(turn.started_ms) < TURN_REPLY_TTL.as_millis() as u64;
+        if let Some(deferred) = turn.deferred {
+            // The read past the TTL ends the wait itself: this is for when none comes.
+            let last_read = Duration::from_secs(60);
+            let waited = now.saturating_duration_since(deferred.since);
+            let keep = waited < TURN_REPLY_TTL + last_read;
             if !keep {
                 eprintln!(
                     "vendetta-telegram-group: retiring active group turn for {key} (chat {}): its replies could not be read or told apart",

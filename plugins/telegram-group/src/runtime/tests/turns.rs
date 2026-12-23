@@ -57,7 +57,7 @@ fn active_turn_survives_turn_reply_ttl_while_busy_and_expires_once_idle() {
             prompt_hashes: Vec::new(),
             prompt_before: None,
             listed: Listed::default(),
-            read_deferred_at: None,
+            deferred: None,
         },
     );
 
@@ -144,7 +144,7 @@ fn active_turn_survives_turn_reply_ttl_while_busy_and_expires_once_idle() {
             prompt_hashes: Vec::new(),
             prompt_before: None,
             listed: Listed::default(),
-            read_deferred_at: None,
+            deferred: None,
         },
     );
     refresh_typing_at(
@@ -195,7 +195,7 @@ fn active_turn_survives_turn_reply_ttl_while_busy_and_expires_once_idle() {
             prompt_hashes: Vec::new(),
             prompt_before: None,
             listed: Listed::default(),
-            read_deferred_at: None,
+            deferred: None,
         },
     );
     refresh_typing_at(
@@ -589,4 +589,146 @@ fn prompt_refused_once_waits_and_goes_again() {
     assert_eq!(emojis, vec![json!("👀"), json!("👍")]);
     assert!(alerts.is_empty());
     assert!(sent.is_empty());
+}
+
+/// A worker whose transcript, history and prompts each may be unreadable.
+#[derive(Default)]
+struct Reads {
+    messages: Option<Value>,
+    history: Option<Value>,
+    prompts: Vec<Value>,
+}
+
+impl WorkerClient for Reads {
+    fn subscribe(&self, _: &[Topic]) -> Result<()> {
+        unreachable!()
+    }
+    fn call(&self, _: &str, _: Value) -> Result<Value> {
+        unreachable!()
+    }
+    fn call_timeout(&self, method: &str, _: Value, _: Duration) -> Result<Value> {
+        let answer = match method {
+            "read_agent_messages" => self.messages.clone(),
+            "read_agent_history" => self.history.clone(),
+            "prompts" => Some(json!({"prompts": self.prompts})),
+            _ => unreachable!("{method}"),
+        };
+        answer.context("Exact transcript is temporarily unavailable")
+    }
+    fn next_event(&self, _: Duration) -> Result<Option<Event>> {
+        unreachable!()
+    }
+    fn drain_events(&self) -> Result<Vec<Event>> {
+        unreachable!()
+    }
+    fn closed(&self) -> bool {
+        false
+    }
+}
+
+fn read(messages: &[Value], reset: bool) -> Option<Value> {
+    Some(json!({
+        "id": "a", "cursor": "next", "messages": messages, "supported": true,
+        "has_more": false, "reset": reset, "untrusted": true, "local_root": null
+    }))
+}
+
+/// A turn of an hour's work whose replies wait since `waited` ago, if they do, read again:
+/// how many were sent, and the turn unless that ended it.
+fn read_again(feed: &Reads, waited: Option<Duration>, busy: bool) -> (usize, Option<GroupTurn>) {
+    let since = waited.map(|waited| Instant::now().checked_sub(waited).unwrap());
+    let turn = GroupTurn {
+        chat_id: -1001,
+        thread_id: None,
+        reply_to_message_id: Some(11),
+        idle_since: None,
+        last_typing_at: None,
+        submitted: true,
+        seen_busy: true,
+        replied: false,
+        started_ms: now_ms() - 3_600_000,
+        prompt_hashes: vec!["ours".into()],
+        prompt_before: None,
+        listed: Listed {
+            id: Some("1-5".into()),
+            before: None,
+        },
+        deferred: since.map(|since| Deferred {
+            since,
+            tried: since,
+        }),
+    };
+    let mut turns = HashMap::from([("conv-1".to_owned(), turn)]);
+    let mut cursors = HashMap::from([("conv-1".to_owned(), "at".to_owned())]);
+    let mut sent = VecDeque::new();
+    deliver_for_conversation(
+        feed,
+        &mut delivery::DeliveryState {
+            outbound_queue: &mut sent,
+            cursors: &mut cursors,
+            active_turns: &mut turns,
+        },
+        delivery::ConversationTarget {
+            key: "conv-1",
+            agent_id: "a",
+            agent_cwd: Path::new("/tmp"),
+            is_sandboxed: false,
+            is_busy_or_waiting: busy,
+            is_conflicted: false,
+        },
+        &Heartbeat::new("tg-group-read-test", Duration::from_secs(60)),
+    );
+    let turn = turns.remove("conv-1");
+    // Held replies are still unread; a turn that ended leaves none for the next.
+    let held = turn.as_ref().is_some_and(|turn| turn.deferred.is_some());
+    assert_eq!(cursors["conv-1"], if held { "at" } else { "next" });
+    (sent.len(), turn)
+}
+
+#[test]
+fn an_unreadable_history_holds_replies_from_its_first_failure_and_then_posts_them() {
+    let reply = |text: &str| json!({"id": text, "text": text, "schedule_run": null});
+    let mut feed = Reads {
+        messages: read(&[reply("one"), reply(""), reply("two")], false),
+        ..Reads::default()
+    };
+    // However long the turn has run, the wait counts from the first failure.
+    let (sent, turn) = read_again(&feed, None, false);
+    assert_eq!(sent, 0);
+    let first = turn.unwrap().deferred.unwrap();
+    assert_eq!(first.since, first.tried);
+    let almost = TURN_REPLY_TTL - Duration::from_secs(30);
+    let (sent, turn) = read_again(&feed, Some(almost), false);
+    assert_eq!(sent, 0);
+    let again = turn.unwrap().deferred.unwrap();
+    assert!(again.tried - again.since >= almost);
+    // At its end every reply with its text is posted, and only a turn that is done ends.
+    let (sent, turn) = read_again(&feed, Some(TURN_REPLY_TTL), false);
+    assert_eq!((sent, turn.is_none()), (2, true));
+    let (sent, turn) = read_again(&feed, Some(TURN_REPLY_TTL), true);
+    assert!(sent == 2 && turn.unwrap().deferred.is_none());
+    // Not where the worker took another prompt since: they may answer that one.
+    let mut theirs = listed(&[], "something else", "owner");
+    theirs["prompt"] = json!("1-6");
+    feed.prompts = vec![theirs];
+    let (sent, turn) = read_again(&feed, Some(TURN_REPLY_TTL), false);
+    assert_eq!((sent, turn.is_none()), (0, true));
+}
+
+#[test]
+fn a_turn_whose_transcript_cannot_be_read_waits_and_one_with_nothing_held_does_not() {
+    let (_, turn) = read_again(&Reads::default(), None, false);
+    assert!(turn.unwrap().deferred.is_some());
+    // Tried just now, so not again before the retry interval.
+    let waited = Duration::from_secs(100);
+    let (_, turn) = read_again(&Reads::default(), Some(waited), false);
+    let deferred = turn.unwrap().deferred.unwrap();
+    assert!(deferred.tried - deferred.since >= waited);
+    // Its transcript was replaced: what was held is gone.
+    let reset = Reads {
+        messages: read(&[], true),
+        ..Reads::default()
+    };
+    let (_, turn) = read_again(&reset, Some(waited), false);
+    assert!(turn.unwrap().deferred.is_none());
 }

@@ -1,7 +1,7 @@
 //! Transcript baseline syncing, reply attribution, and conversation reply delivery.
 
 use super::{
-    GroupTurn, PendingSend, RPC_TIMEOUT, WorkerClient,
+    GroupTurn, PendingSend, RPC_TIMEOUT, TURN_REPLY_TTL, WorkerClient,
     outbound::{enqueue_chunks, enqueue_reply_media},
     turns::agent_is_busy_or_waiting,
     worker_request,
@@ -15,14 +15,12 @@ use anyhow::Result;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::Path,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use vendetta_protocol::{
-    AgentInfo, NoFinal,
+    AgentInfo,
     rpc::{
-        conversation::{
-            AgentMessage, HistoryMessage, ReadAgentHistory, ReadAgentMessages, ReadFinal,
-        },
+        conversation::{AgentMessage, HistoryMessage, ReadAgentHistory, ReadAgentMessages},
         plugins::{Delivery as PromptDelivery, ListPrompts, PromptState},
     },
 };
@@ -138,8 +136,8 @@ pub(super) fn deliver_new_replies(
                 if state
                     .active_turns
                     .get(key)
-                    .and_then(|turn| turn.read_deferred_at)
-                    .is_some_and(|at| at.elapsed() < read_retry)
+                    .and_then(|turn| turn.deferred)
+                    .is_some_and(|deferred| deferred.tried.elapsed() < read_retry)
                 {
                     continue;
                 }
@@ -235,6 +233,7 @@ pub(super) fn deliver_for_conversation(
         return;
     };
     let mut collected = Vec::new();
+    let mut failed = false;
     for _ in 0..MAX_TRANSCRIPT_PAGES {
         heartbeat.beat();
         let resp = match worker_request(
@@ -250,6 +249,7 @@ pub(super) fn deliver_for_conversation(
             Ok(resp) => resp,
             Err(err) => {
                 eprintln!("vendetta-telegram-group: read_agent_messages error: {err:#}");
+                failed = true;
                 break;
             }
         };
@@ -281,35 +281,9 @@ pub(super) fn deliver_for_conversation(
         return;
     }
 
-    // A final reply that came without its text is read by its reference. Until one that may
-    // still be there is read, the replies stay unread and the turn reads them again.
-    if let Some(turn) = active_turns.get_mut(key) {
-        for mut msg in std::mem::take(&mut collected) {
-            if msg.text.trim().is_empty()
-                && let Some(reference) = msg.final_reference.clone()
-            {
-                heartbeat.beat();
-                match worker_request(feed, &ReadFinal { reference }, RPC_TIMEOUT) {
-                    Ok(full) => msg.text = full.text,
-                    Err(error) if NoFinal::of(&format!("{error:#}")) == NoFinal::NotNow => {
-                        turn.read_deferred_at = Some(Instant::now());
-                        return;
-                    }
-                    Err(error) => {
-                        eprintln!(
-                            "vendetta-telegram-group: skipping reply message {} for {key}: {error:#}",
-                            msg.id
-                        );
-                        continue;
-                    }
-                }
-            }
-            collected.push(msg);
-        }
-    }
-
     // Replies past a later prompt answer that prompt, not the group. Until the transcript says
-    // which these are, they stay unread and the turn reads them again.
+    // which these are, they stay unread and the turn reads them again. One that could not be
+    // read for as long as a turn waits holds them no longer.
     let group_replies = match active_turns.get_mut(key) {
         Some(turn) if !collected.is_empty() && !turn.prompt_hashes.is_empty() => {
             // Only final replies name a place in history; a tool's images don't.
@@ -317,13 +291,42 @@ pub(super) fn deliver_for_conversation(
                 .into_iter()
                 .filter_map(|(anchor, is_final)| is_final.then_some(anchor))
                 .collect();
-            match group_replies(feed, key, agent_id, turn, &finals, heartbeat) {
-                GroupReplies::Unknown => {
-                    turn.read_deferred_at = Some(Instant::now());
+            let found = group_replies(feed, key, agent_id, turn, &finals, heartbeat);
+            let waited = turn
+                .deferred
+                .is_some_and(|deferred| deferred.since.elapsed() >= TURN_REPLY_TTL);
+            match found {
+                GroupReplies::Known { only, earlier } => Some((only, earlier)),
+                GroupReplies::Unreadable if waited => {
+                    eprintln!(
+                        "vendetta-telegram-group: posting {} reply message(s) for {key} though its history could not be read",
+                        collected.len()
+                    );
+                    None
+                }
+                GroupReplies::Unknown if waited && !is_busy_or_waiting => {
+                    eprintln!(
+                        "vendetta-telegram-group: retiring active group turn for {key} (chat {}): its replies could not be told apart",
+                        turn.chat_id
+                    );
+                    active_turns.remove(key);
+                    cursors.insert(key.to_owned(), cursor);
                     return;
                 }
-                GroupReplies::Known { only, earlier } => Some((only, earlier)),
+                GroupReplies::Unreadable | GroupReplies::Unknown => {
+                    turn.defer();
+                    return;
+                }
             }
+        }
+        Some(turn) if collected.is_empty() => {
+            if failed {
+                // What it could not read may be the group's: its turn waits for it.
+                turn.defer();
+            } else {
+                turn.deferred = None;
+            }
+            None
         }
         _ => None,
     };
@@ -344,7 +347,7 @@ pub(super) fn deliver_for_conversation(
         return;
     };
 
-    turn.read_deferred_at = None;
+    turn.deferred = None;
     let anchors = reply_anchors_of(&collected);
     let mut held_back = 0;
     for (msg, (anchor, _)) in collected.into_iter().zip(anchors) {
@@ -404,8 +407,10 @@ pub(super) fn deliver_for_conversation(
     }
     // A prompt after the group's ends its turn, as a finished reply does.
     let later_prompt = group_replies.is_some_and(|(only, _)| only.is_some());
-    if later_prompt || !is_busy_or_waiting && turn.replied {
+    if later_prompt || !is_busy_or_waiting && turn.replied && !failed {
         active_turns.remove(key);
+    } else if failed {
+        turn.defer();
     }
 }
 
@@ -431,8 +436,11 @@ enum GroupReplies {
         /// Anchors of replies to prompts before the group's.
         earlier: HashSet<String>,
     },
-    /// The transcript can't say yet: unreadable, or the group's prompt not in it.
+    /// The transcript can't say yet: the group's prompt is not in it, or another prompt is
+    /// known whose replies may be among these.
     Unknown,
+    /// The history or the worker's prompts can't be read, and no other prompt is known.
+    Unreadable,
 }
 
 /// History entries read first; a group prompt further back reads the most there are.
@@ -604,9 +612,10 @@ fn group_replies(
         Ok(around) => around,
         Err(err) => {
             eprintln!("vendetta-telegram-group: prompts error: {err:#}");
-            return GroupReplies::Unknown;
+            return GroupReplies::Unreadable;
         }
     };
+    let later_known = !later_hashes.is_empty();
     let ours = |entry: &HistoryMessage| turn.prompt_hashes.contains(&shown_hash(entry));
     let mut another_since = false;
     for (round, limit) in HISTORY_READS.into_iter().enumerate() {
@@ -626,7 +635,11 @@ fn group_replies(
             Ok(history) => history,
             Err(err) => {
                 eprintln!("vendetta-telegram-group: read_agent_history error: {err:#}");
-                return GroupReplies::Unknown;
+                return if later_known || another_since {
+                    GroupReplies::Unknown
+                } else {
+                    GroupReplies::Unreadable
+                };
             }
         };
         if !history.supported {

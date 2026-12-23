@@ -133,37 +133,6 @@ fn replies_wait_out_an_unreadable_transcript_and_then_reach_the_group() {
 }
 
 #[test]
-fn a_reply_that_came_without_its_text_waits_while_it_may_still_be_read() {
-    let not_now = || Err("harness_unavailable: not searched in time".to_owned());
-    let gone = || Err("final_gone: its record is no longer in its transcript".to_owned());
-    for (finals, sent) in [
-        (
-            vec![not_now(), not_now(), Ok("read late".to_owned())],
-            vec![json!("read late"), json!("late group reply")],
-        ),
-        // One that never will be keeps none of the others waiting.
-        (vec![gone()], vec![json!("late group reply")]),
-    ] {
-        let harness = quiet_group_turn_in_grace(Some(Vec::new()));
-        {
-            let mut c = harness.ctrl_state.lock();
-            if sent.len() > 1 {
-                let shown = history_reply("read late");
-                c.transcript.as_mut().unwrap().push(shown);
-            }
-            c.finals = finals.into();
-            c.messages.push(json!({
-                "id": "m0", "text": "", "schedule_run": null,
-                "final_reference": final_reference()
-            }));
-        }
-        let read = harness.ctrl_state.clone();
-        assert_eq!(late_reply_sent(harness), sent);
-        assert!(read.lock().finals.is_empty());
-    }
-}
-
-#[test]
 fn a_group_prompt_shown_with_its_sender_like_line_quoted_is_still_the_groups() {
     let harness = quiet_group_turn_in_grace_with(
         MockControlState {

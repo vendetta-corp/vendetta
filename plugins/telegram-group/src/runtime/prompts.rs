@@ -313,7 +313,7 @@ fn start_group_prompt(
                     prompt_hashes: Vec::new(),
                     prompt_before: None,
                     listed: Listed::default(),
-                    read_deferred_at: None,
+                    deferred: None,
                 },
             );
             waiting.sent.insert(target_key.clone(), prompt.clone());

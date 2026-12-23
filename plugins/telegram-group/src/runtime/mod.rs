@@ -174,8 +174,23 @@ struct GroupTurn {
     /// The group's prompt's id in the worker's `prompts` listing, and the newest id listed
     /// just before it was sent.
     listed: Listed,
-    /// When a read found replies it could not yet tell the group's: it is read again later.
-    read_deferred_at: Option<Instant>,
+    /// While its replies can't be read, or told the group's: they are read again later.
+    deferred: Option<Deferred>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Deferred {
+    since: Instant,
+    tried: Instant,
+}
+
+impl GroupTurn {
+    /// Leaves its replies for a later read.
+    fn defer(&mut self) {
+        let tried = Instant::now();
+        let since = self.deferred.map_or(tried, |deferred| deferred.since);
+        self.deferred = Some(Deferred { since, tried });
+    }
 }
 
 type AlbumKey = (i64, Option<i64>, i64, String);
@@ -682,7 +697,7 @@ pub(crate) fn run_loop<F: WorkerClient, A: WorkerClient>(
                                     );
                                     if active_turns
                                         .get(&conversation_key)
-                                        .is_some_and(|turn| turn.read_deferred_at.is_none())
+                                        .is_some_and(|turn| turn.deferred.is_none())
                                     {
                                         active_turns.remove(&conversation_key);
                                     }
