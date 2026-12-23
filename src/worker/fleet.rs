@@ -395,7 +395,7 @@ fn keep(key: String, generation: u64, answer: &Listed) {
 /// The other workers' answers to `method`, as the coordinator merged them:
 /// `(id, name, result)`, a worker unreachable or slow left out. Without the
 /// coordinator, none.
-pub(crate) fn fleet(link: &Arc<Link>, method: &str, args: &Value) -> Vec<(String, String, Value)> {
+pub(crate) fn fleet(link: &Arc<Link>, method: &str, args: &Value) -> Vec<Answer> {
     listed(link, method, args)
         .map(|(answered, _)| answered)
         .unwrap_or_default()
@@ -404,7 +404,7 @@ pub(crate) fn fleet(link: &Arc<Link>, method: &str, args: &Value) -> Vec<(String
 /// The fleet's answers to one listing: those that answered, and every other
 /// enrolled worker, linked but failing or not linked at all.
 pub(crate) struct Asked {
-    pub answered: Vec<(String, String, Value)>,
+    pub answered: Vec<Answer>,
     pub unanswered: Vec<Unanswered>,
 }
 
@@ -459,8 +459,12 @@ pub(crate) fn asked(link: &Arc<Link>, method: &str, args: &Value) -> Asked {
     }
 }
 
-/// Each answering worker's `(id, name, result)`, and those whose call failed.
-type Listed = (Vec<(String, String, Value)>, Vec<Unanswered>);
+/// One worker's `(id, name, result)`: the result shared with every listing
+/// that reuses it while it is kept.
+pub(crate) type Answer = (String, String, Arc<Value>);
+
+/// Each answering worker's [`Answer`], and those whose call failed.
+type Listed = (Vec<Answer>, Vec<Unanswered>);
 
 /// The coordinator's `fleet_list`: each linked worker's answer, and those
 /// whose call failed. None while the coordinator last said this worker is
@@ -494,17 +498,20 @@ fn listed(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
 
 /// The coordinator's `fleet_list`, asked.
 fn ask_fleet(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
-    let answer = ask(
+    let mut answer = ask(
         link,
         "fleet_list",
         json!({"method": method, "params": args}),
         LISTING_TIME,
     )
     .inspect_err(|error| eprintln!("Coordinator: {method} of the fleet: {error:#}"))?;
-    let workers = answer["workers"].as_array().cloned().unwrap_or_default();
+    let workers = match answer["workers"].take() {
+        Value::Array(workers) => workers,
+        _ => Vec::new(),
+    };
     *ALONE.lock().unwrap() = workers.is_empty().then(std::time::Instant::now);
     let (mut answered, mut failed) = (Vec::new(), Vec::new());
-    for worker in workers {
+    for mut worker in workers {
         let Some(id) = worker["id"].as_str().map(str::to_owned) else {
             continue;
         };
@@ -519,7 +526,7 @@ fn ask_fleet(link: &Arc<Link>, method: &str, args: &Value) -> Result<Listed> {
                     linked: true,
                 });
             }
-            None => answered.push((id, name, worker["result"].clone())),
+            None => answered.push((id, name, Arc::new(worker["result"].take()))),
         }
     }
     Ok((answered, failed))
@@ -872,8 +879,8 @@ fn adopted(
 ) -> Vec<Value> {
     let mut added = Vec::new();
     for (id, name, result) in fleet(link, method, args) {
-        for entry in result[list].as_array().cloned().unwrap_or_default() {
-            added.push(adopt(control, &id, &name, entry, history));
+        for entry in result[list].as_array().into_iter().flatten() {
+            added.push(adopt(control, &id, &name, entry.clone(), history));
         }
     }
     added
@@ -923,8 +930,8 @@ pub(crate) fn conversations(control: &mut Control) -> (Vec<Value>, bool) {
                 .iter()
                 .all(|(id, _)| answered.iter().any(|(answered, ..)| answered == id));
         for (id, name, result) in answered {
-            for entry in result[list].as_array().cloned().unwrap_or_default() {
-                entries.push(adopt(control, &id, &name, entry, history));
+            for entry in result[list].as_array().into_iter().flatten() {
+                entries.push(adopt(control, &id, &name, entry.clone(), history));
             }
         }
     }
@@ -944,7 +951,7 @@ fn sandboxes(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Va
     let mut listing: wire::SandboxList =
         serde_json::from_value(control.call_inner("list_sandboxes", args.clone())?)?;
     for (id, name, result) in fleet(link, "list_sandboxes", args) {
-        let Ok(theirs) = serde_json::from_value::<wire::SandboxList>(result) else {
+        let Ok(theirs) = <wire::SandboxList as serde::Deserialize>::deserialize(&*result) else {
             continue;
         };
         listing.sandboxes.extend(
@@ -969,10 +976,9 @@ fn overview(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Val
         for section in SECTIONS {
             let added: Vec<Value> = result[section]
                 .as_array()
-                .cloned()
-                .unwrap_or_default()
                 .into_iter()
-                .map(|entry| adopt(control, &id, &name, entry, false))
+                .flatten()
+                .map(|entry| adopt(control, &id, &name, entry.clone(), false))
                 .collect();
             extend(&mut board, section, added);
         }
