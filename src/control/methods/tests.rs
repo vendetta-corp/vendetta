@@ -749,7 +749,20 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
             .to_string();
         assert_eq!(NoFinal::of(&error), why, "{provider}: {error}");
     }
-    assert!(control.call("read_final", json!({})).is_err());
+    // Nor will what is no reference ever be read.
+    for args in [
+        json!({}),
+        json!({"reference": null}),
+        json!({"reference": "x"}),
+        json!({"reference": {"provider": "fixture"}}),
+    ] {
+        let error = control.call("read_final", args.clone()).unwrap_err();
+        assert_eq!(
+            NoFinal::of(&format!("{error:#}")),
+            NoFinal::Refused,
+            "{args}: {error:#}"
+        );
+    }
     assert_eq!(
         control
             .call(

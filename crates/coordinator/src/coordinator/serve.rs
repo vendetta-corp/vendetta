@@ -925,6 +925,16 @@ pub(super) fn worker_call(
     if method == "fleet_chats_deleted" {
         return super::plugins::chats_deleted(coordinator, id, &params);
     }
+    if method == "fleet_final" {
+        let enrolled = |id: &str| {
+            coordinator
+                .registry
+                .records()
+                .iter()
+                .any(|worker| worker.id == id)
+        };
+        return coordinator.router.final_text(enrolled, params);
+    }
     if method.starts_with("fleet_") {
         let owner_caller = coordinator.registry.is_owner_worker(id);
         return coordinator.router.handle(id, owner_caller, method, params);

@@ -18,7 +18,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use vendetta_protocol::rpc::people as wire;
-use vendetta_protocol::{Event, peer_identity, peer_key, sandbox_identity};
+use vendetta_protocol::{Event, NoFinal, peer_identity, peer_key, sandbox_identity};
 
 /// What the peer route calls on a control handle, beyond people's own.
 pub trait Handle: crate::people::handle::Handle {
@@ -131,6 +131,9 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             let Some((person, args)) = WRAPPING.final_reference(args) else {
                 return Ok(None);
             };
+            if peers.directory().by_name(&person).is_none() {
+                return Err(NoFinal::gone("its person is not here any more"));
+            }
             let link = link_of(&peers, &person)?;
             let mut result = link.call(&peers, "read_final", args, timeout(name, &Value::Null))?;
             wrap(&person, &mut result);

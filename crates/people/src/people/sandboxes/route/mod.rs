@@ -24,7 +24,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use vendetta_protocol::rpc::people as wire;
-use vendetta_protocol::{SandboxState, process_identity, sandbox_identity, sandbox_key};
+use vendetta_protocol::{NoFinal, SandboxState, process_identity, sandbox_identity, sandbox_key};
 
 /// What the sandbox route calls on a control handle, beyond people's own.
 pub trait Handle: crate::people::handle::Handle {
@@ -360,9 +360,26 @@ fn read_final(links: &Links, args: &Value) -> Result<Option<Value>> {
     let Some((name, args)) = WRAPPING.final_reference(args) else {
         return Ok(None);
     };
-    let mut result = link(links, &name)?.call("read_final", args, Duration::from_secs(60))?;
+    let link = link(links, &name).map_err(|error| {
+        let projects = super::projects::read(&vendetta_protocol_rt::state_directory());
+        if removed(&name, &projects) {
+            NoFinal::gone("its sandbox project is removed")
+        } else {
+            error
+        }
+    })?;
+    let mut result = link.call("read_final", args, Duration::from_secs(60))?;
     wrap(&name, &mut result);
     Ok(Some(result))
+}
+
+/// Whether sandbox project `name` is none of the recorded ones; not while
+/// they cannot be read.
+fn removed(name: &str, projects: &Result<super::projects::Projects>) -> bool {
+    !super::is_chats(name)
+        && projects
+            .as_ref()
+            .is_ok_and(|projects| !projects.contains_key(name))
 }
 
 pub(super) fn state_name(state: Option<SandboxState>) -> &'static str {

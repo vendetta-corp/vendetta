@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 use vendetta_people::people::remote::{Bounds, Wrapping};
-use vendetta_protocol::{Event, worker_identity, worker_key};
+use vendetta_protocol::{Event, NoFinal, worker_identity, worker_key};
 
 /// The listings a worker may ask the fleet's of.
 pub(crate) const LISTINGS: &[&str] = &[
@@ -176,17 +176,20 @@ impl Router {
             "fleet_create" => self.create(caller, params),
             "fleet_schedule" => self.schedule(caller, params),
             "fleet_host" => self.host(params),
-            "fleet_final" => self.final_text(params),
             _ => bail!("Unknown method {method} on the coordinator's link"),
         }
     }
 
     /// The full text of a reply on worker `worker`, its reference that
-    /// worker's own again; the answer wrapped as its.
-    fn final_text(&self, params: Value) -> Result<Value> {
+    /// worker's own again; the answer wrapped as its. `enrolled` says which
+    /// workers there are, linked or not.
+    pub fn final_text(&self, enrolled: impl Fn(&str) -> bool, params: Value) -> Result<Value> {
         let worker = params["worker"]
             .as_str()
-            .context("fleet_final names a worker")?;
+            .ok_or_else(|| NoFinal::refused("fleet_final names a worker"))?;
+        if !enrolled(worker) {
+            return Err(NoFinal::gone("its worker is removed"));
+        }
         let mut result = self.link(worker)?.lease()?.call(
             "read_final",
             params.get("params").cloned().unwrap_or_else(|| json!({})),
@@ -483,6 +486,20 @@ mod tests {
         );
         assert!(entry.get("image_refs").is_none());
         assert_eq!(entry["cwd"], json!("/w"));
+    }
+
+    #[test]
+    fn a_reply_of_a_removed_worker_is_gone_and_one_not_linked_is_not_now() {
+        let read = |enrolled: bool, params: Value| {
+            let error = Router::default()
+                .final_text(|_| enrolled, params)
+                .unwrap_err();
+            NoFinal::of(&format!("{error:#}"))
+        };
+        let params = json!({"worker": "00112233aabbccdd", "params": {}});
+        assert_eq!(read(false, params.clone()), NoFinal::Gone);
+        assert_eq!(read(true, params), NoFinal::NotNow);
+        assert_eq!(read(true, json!({})), NoFinal::Refused);
     }
 
     #[test]

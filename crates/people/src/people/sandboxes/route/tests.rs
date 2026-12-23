@@ -302,3 +302,16 @@ fn delete_member_only_falls_back_on_unknown_agent_reason_code() {
         "Unknown agent conversation c"
     )));
 }
+
+#[test]
+fn a_reply_of_a_removed_sandbox_project_is_gone_and_one_not_linked_is_not_now() {
+    let project =
+        serde_json::from_value(json!({"repo": "/r", "origin": "new", "created_ms": 1})).unwrap();
+    let recorded = Ok(super::super::projects::Projects::from([(
+        "groceries".to_owned(),
+        project,
+    )]));
+    assert!(!removed("groceries", &recorded));
+    assert!(removed("site", &recorded));
+    assert!(!removed("site", &Err(anyhow::anyhow!("unreadable"))));
+}
