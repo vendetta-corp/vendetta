@@ -139,8 +139,8 @@ fn a_call_cut_off_after_it_was_written_is_uncertain_and_asked_again_gives_its_fi
     assert_eq!(again, sent);
     assert_eq!(times(&agent, "once"), 1);
 
-    // A new request there is refused: that connection listed no such handle.
-    let anew = json!({"id": id, "text": "anew", "request_id": "turn-2"});
+    // Without a request ID a handle is its own connection's: refused there.
+    let anew = json!({"id": id, "text": "anew"});
     let refused = a.0.run(|| fresh.call("send_message", anew)).unwrap();
     assert_eq!(refused["rejected"], true, "{refused}");
     assert_eq!(times(&agent, "anew"), 0);
@@ -257,15 +257,14 @@ fn a_call_that_never_left_is_refused_and_runs_when_asked_anew() {
     assert!(!uncertain(&refused), "{refused:#}");
     assert_eq!(times(&agent, "later"), 0);
     let _linked = behind.link(&coordinator);
-    let last = std::cell::RefCell::new(String::new());
-    let sent = wait(
-        || format!("B takes it: {}", last.borrow()),
-        || {
-            a.try_call("send_message", ask.clone())
-                .map_err(|error| *last.borrow_mut() = format!("{error:#}"))
-                .ok()
-        },
-    );
+    seen(&a, &agent);
+    // The refusal stands under its ID: a new one runs.
+    let error = a.try_call("send_message", ask.clone()).unwrap_err();
+    assert_eq!(error.to_string(), refused.to_string());
+    assert!(!uncertain(&error), "{error:#}");
+    assert_eq!(times(&agent, "later"), 0);
+    let anew = json!({"id": id, "text": "later", "request_id": "turn-2"});
+    let sent = a.call("send_message", anew);
     assert_eq!(sent["submitted"], true, "{sent}");
     assert_eq!(times(&agent, "later"), 1);
 }

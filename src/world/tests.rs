@@ -95,7 +95,7 @@ fn a_restart_that_does_not_resume_says_how_many_messages_were_not_sent() {
         .restart(id.as_str().unwrap(), false, Some(0))
         .unwrap_err();
     assert!(vendetta_protocol::uncertain(&error), "{error:#}");
-    assert!(!agent.alive(), "{error:#}");
+    assert!(!agent.alive_as_started(), "{error:#}");
     let notes = serde_json::to_value(annotations::notes()).unwrap();
     let noted: Vec<&str> = notes["notes"]
         .as_array()

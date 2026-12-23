@@ -379,6 +379,10 @@ fn a_sandbox_projects_trusted_file_runs_its_team_and_schedules_inside() {
     });
     let running = shop.declared("helper").unwrap();
     assert_eq!(running["declared"]["paused"], false, "{running}");
+    // Told later, it would take the quiet turn a schedule starts below.
+    wait("the lead told of the question", || {
+        shop.typed(pid).contains("asks a question")
+    });
     mark(json!({"state": "idle", "question_pending": false}));
 
     // The owner's stop, once that is answered, leaves it paused.
