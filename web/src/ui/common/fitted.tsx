@@ -52,15 +52,19 @@ function Parts({ parts }: { parts: readonly PlacePart[] }) {
 /** `title`: a chat's own, over a message box that says the state too. Read aloud it is always whole. */
 export function Fitted({ parts, title, className }: { parts: readonly PlacePart[]; title?: boolean; className?: string }) {
   const own = useRef<HTMLSpanElement>(null);
-  const [room, setRoom] = useState<{ width: number; font: string; loaded: boolean }>();
+  const all = useRef<HTMLSpanElement>(null);
+  const [room, setRoom] = useState<{ width: number; fits: boolean; font: string; loaded: boolean }>();
   useLayoutEffect(() => {
     const el = own.current;
-    if (!el) return;
+    const whole = all.current;
+    if (!el || !whole) return;
     const measure = () => {
       const { width } = el.getBoundingClientRect();
+      // Letters set together are a little narrower than one by one: the line itself says whether it fits.
+      const fits = whole.scrollWidth <= whole.clientWidth;
       const font = fontOf(el);
       const loaded = document.fonts?.status !== "loading";
-      setRoom((was) => (was?.width === width && was.font === font && was.loaded === loaded ? was : { width, font, loaded }));
+      setRoom((was) => (was?.width === width && was.fits === fits && was.font === font && was.loaded === loaded ? was : { width, fits, font, loaded }));
     };
     measure();
     void document.fonts?.ready.then(measure);
@@ -68,15 +72,15 @@ export function Fitted({ parts, title, className }: { parts: readonly PlacePart[
     const watch = new ResizeObserver(measure);
     watch.observe(el);
     return () => watch.disconnect();
-  }, []);
+  }, [parts]);
   const drawn = useMemo(() => {
-    if (!room?.width) return parts;
+    if (!room?.width || room.fits) return parts;
     const letters = `${BETWEEN}… on ${parts.map((part) => part.text).join("")}`;
     return placeFit({ parts, room: room.width, advances: advances(letters, room.font, room.loaded), box: BOX, between: BETWEEN, title });
   }, [parts, room, title]);
   return (
     <span ref={own} className={cx("fitted", className)}>
-      <span className="fitted__whole">
+      <span ref={all} className="fitted__whole">
         <Parts parts={parts} />
       </span>
       <span className="fitted__drawn" aria-hidden>
