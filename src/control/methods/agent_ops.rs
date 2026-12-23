@@ -797,11 +797,14 @@ impl Control {
         Ok(closed(true))
     }
 
+    /// Sends `images` with `text`; with `require_idle`, as `send_message`,
+    /// only to an agent at rest.
     pub(in crate::control) fn send_image(
         &mut self,
         id: &str,
         images: &[vendetta_media::Image],
         text: &str,
+        require_idle: bool,
     ) -> Result<Value> {
         let receipt = |submitted: bool| {
             serde_json::to_value(vendetta_protocol::rpc::plugins::Receipt {
@@ -812,7 +815,7 @@ impl Control {
                 ..Default::default()
             })
         };
-        let (_, agent) = match self.writable(id, true) {
+        let (_, agent) = match self.writable(id, !require_idle) {
             Ok(target) => target,
             Err(_) => return Ok(receipt(false)?),
         };
@@ -825,7 +828,10 @@ impl Control {
         // no path on this disk.
         if !vendetta_agents::agents::harness::capabilities(agent.provider.as_str()).native_images {
             let prompt = vendetta_people::people::sandboxes::inside::photo_prompt(images, text)?;
-            return self.call("send_message", json!({"id": id, "text": prompt}));
+            return self.call(
+                "send_message",
+                json!({"id": id, "text": prompt, "require_idle": require_idle}),
+            );
         }
         let start = &self
             .agents

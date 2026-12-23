@@ -508,7 +508,7 @@ impl Control {
                 .as_ref()
                 .and_then(|target| prompts::Watch::transcript(target, &prompt));
             let named = self.naming_for(&ready.id, &prompt);
-            let sent = self.send_image(&ready.id, &pictures, &prompt);
+            let sent = self.send_image(&ready.id, &pictures, &prompt, !ready.background);
             if sent.as_ref().is_ok_and(|sent| sent["submitted"] == true) {
                 self.named(named, &ready.provider);
                 self.track_prompt(

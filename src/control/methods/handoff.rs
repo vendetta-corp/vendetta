@@ -367,7 +367,7 @@ impl Control {
                     if loud {
                         // The turn it starts is no quiet one, whatever the last
                         // was; the last one's reply is left as it was until then.
-                        vendetta_agents::agents::relay::undo_quiet(&keyed);
+                        vendetta_agents::agents::relay::end_quiet(&keyed);
                     }
                     return Ok(None);
                 }
@@ -845,7 +845,7 @@ impl Control {
                     json!({"id": id, "text": prompt, "require_idle": false}),
                 )
             } else {
-                self.send_image(id, images, prompt)
+                self.send_image(id, images, prompt, false)
             }
         } else {
             vendetta_people::people::sandboxes::inside::photo_prompt(images, prompt).and_then(
