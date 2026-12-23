@@ -338,3 +338,47 @@ fn native_records_are_read_only_from_the_runtime_records_folder() {
     let (loaded, _) = load_from(state.path(), records.path(), false);
     assert_eq!(loaded[&record.pid][0].session_id, "state-only");
 }
+
+#[test]
+fn a_state_a_helper_left_after_its_record_was_read_stands() {
+    use crate::agents::discovery::tests::{environment, idler};
+    use vendetta_harness::native::NativeRecord;
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let mut root = idler(dir.path(), Some("bridged-agent")).spawn().unwrap();
+    environment(&root);
+    let start = process_start(root.id());
+    // Its helper is gone: its lifetime matches no process.
+    let path = dir.path().join(format!(
+        "bridged-native-{}-{start}-{}-0.json",
+        root.id(),
+        u32::MAX
+    ));
+    let now = chrono::Utc::now().timestamp_millis();
+    let record = |heartbeat_ms: i64, replaced: bool| -> NativeRecord {
+        serde_json::from_value(serde_json::json!({
+            "provider": "bridged", "pid": root.id(), "process_start": start,
+            "session_id": "session", "state": "running", "detail": "bridged-native-running",
+            "updated_ms": 1, "heartbeat_ms": heartbeat_ms, "replaced": replaced,
+        }))
+        .unwrap()
+    };
+    let write = |record: &NativeRecord| {
+        fs::write(&path, serde_json::to_vec(record).unwrap()).unwrap();
+        fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    };
+    // Read while the helper ran; replaced, it wrote its last state and ended.
+    let read = record(now - 500, false).hook;
+    write(&record(now, true));
+    let (left, fresh) = judged(&path, read.clone());
+    // One that ended with no such word is gone.
+    write(&record(now, false));
+    let (_, crashed) = judged(&path, read);
+    root.kill().unwrap();
+    root.wait().unwrap();
+    assert_eq!(
+        (left.state, left.heartbeat_ms, fresh),
+        (State::Running, now, Some(true))
+    );
+    assert_eq!(crashed, Some(false));
+}

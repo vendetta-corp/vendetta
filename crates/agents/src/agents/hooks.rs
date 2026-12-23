@@ -83,9 +83,11 @@ fn load_paths(
         };
         // Only absence proves death: permissions and transient read failures
         // must never remove the last known status of a live agent.
-        let bridged = native_folder
-            .then(|| crate::agents::native::record_fresh(&path, &hook))
-            .flatten();
+        let (hook, bridged) = if native_folder {
+            judged(&path, hook)
+        } else {
+            (hook, None)
+        };
         if !vendetta_protocol_rt::process::alive(hook.pid) {
             if clear {
                 if bridged.is_none()
@@ -136,6 +138,21 @@ fn load_paths(
         records.push(hook);
     }
     (hooks, observed)
+}
+
+/// `hook`, read from the native record at `path`, and whether it is fresh
+/// ([`crate::agents::native::record_fresh`]). A helper an upgrade replaces writes
+/// its last state and ends: where that came after `hook` was read, what it
+/// left is judged instead, so its session never reads unknown.
+fn judged(path: &std::path::Path, hook: HookRecord) -> (HookRecord, Option<bool>) {
+    let fresh = crate::agents::native::record_fresh(path, &hook);
+    if fresh == Some(false)
+        && let Some(left) = parsed(path).filter(|left| left.heartbeat_ms != hook.heartbeat_ms)
+    {
+        let fresh = crate::agents::native::record_fresh(path, &left);
+        return (left, fresh);
+    }
+    (hook, fresh)
 }
 
 /// How long a record of a conversation a shared server runs is kept once no

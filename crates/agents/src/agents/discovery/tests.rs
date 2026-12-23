@@ -45,7 +45,7 @@ fn settle(copy: &std::path::Path) {
 /// A harmless child that idles: `sleep`, or on macOS, which kills copies
 /// of its own programs and hides their environment, this test binary in
 /// [`idle_until_killed`]. With a `name`, a copy by that name in `dir` runs.
-fn idler(dir: &std::path::Path, name: Option<&str>) -> std::process::Command {
+pub(in crate::agents) fn idler(dir: &std::path::Path, name: Option<&str>) -> std::process::Command {
     let program = if cfg!(target_os = "macos") {
         std::env::current_exe().unwrap()
     } else {
@@ -84,7 +84,7 @@ fn idler(dir: &std::path::Path, name: Option<&str>) -> std::process::Command {
 
 /// A spawned process's environment, once the kernel has finished its
 /// exec: just after spawn returns it can still read as empty.
-fn environment(child: &std::process::Child) -> Vec<u8> {
+pub(in crate::agents) fn environment(child: &std::process::Child) -> Vec<u8> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         match vendetta_protocol_rt::process::environment(child.id()) {
