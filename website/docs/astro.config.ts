@@ -29,10 +29,11 @@ export default defineConfig({
   server: { port: 4431 },
   markdown: {
     processor: unified({ remarkPlugins: [remarkVendetta] }),
-    // Tokens are coloured by CSS variables, set from the product's --tok-* in code.css.
+    // Tokens are coloured by CSS variables, set from the product's --tok-* in content.css.
     shikiConfig: { theme: "css-variables", wrap: false },
   },
-  vite: { server: { fs: { allow: [".", shared, tokens] } } },
+  // The oldest browsers that know light-dark(): Safari 17 still needs its prefix for the blur under the bar.
+  vite: { build: { cssTarget: ["chrome123", "firefox120", "safari17.5"] }, server: { fs: { allow: [".", shared, tokens] } } },
   integrations: [
     starlight({
       title: "Vendetta docs",

@@ -200,6 +200,7 @@ svg.wires g{transition:opacity .6s}
 .mem{margin-left:1.4em;position:relative}
 .mem::before{content:"";position:absolute;left:-.75em;top:-.35em;width:.55em;height:1.05em;border-left:1px solid var(--line-2);border-bottom:1px solid var(--line-2);border-bottom-left-radius:2px}
 .vrow{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:7px;border-top:1px solid var(--line)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 .paused .bars i.on::after{animation-play-state:paused}
 #web,#term,#phone{cursor:zoom-in}
@@ -534,6 +535,7 @@ svg.wires g{transition:opacity .6s}
 .mem{margin-left:1.4em;position:relative}
 .mem::before{content:"";position:absolute;left:-.75em;top:-.35em;width:.55em;height:1.05em;border-left:2px solid var(--line-2);border-bottom:2px solid var(--line-2);border-bottom-left-radius:4px}
 .vrow{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:7px;border-top:1px solid var(--line)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 .paused .bars i.on::after{animation-play-state:paused}
 .client,.zoom{cursor:pointer}
@@ -699,11 +701,13 @@ let later = [];
 const R_ = id => R.getElementById(id);
 // Scene timers and animations run SPEED times real time; pause() holds both where they are.
 const SPEED = 1.3;
+// With reduced motion a scene stands still as it ends, and the next one comes by the buttons alone.
+const STILL = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let paused = false;
 const sceneAnims = () => R.getAnimations().filter(a => { const t = a.effect && a.effect.target; return t && !t.closest(".pulse,.pop,.peek,.hot,.viewer"); });
 const speedUp = () => sceneAnims().forEach(a => { if (a.playbackRate !== SPEED) a.playbackRate = SPEED; });
 function run(t) { later = later.filter(x => x !== t); t.f(); speedUp(); }
-const at = (ms, f) => { const t = { f, left: ms / SPEED }; t.due = performance.now() + t.left; t.id = setTimeout(() => run(t), t.left); later.push(t); };
+const at = (ms, f) => { if (STILL) return f(); const t = { f, left: ms / SPEED }; t.due = performance.now() + t.left; t.id = setTimeout(() => run(t), t.left); later.push(t); };
 // Each open overlay holds the timeline; it runs again once none does.
 const holds = new Set();
 function pause(r = "ui") { holds.add(r); hold(); }
@@ -767,14 +771,15 @@ function go(i) {
     at(200, () => R.getElementById("m1").classList.add("go")); at(3400, () => stage.classList.add("new4")); at(3550, () => R.getElementById("r-auth").classList.add("hit"));
     at(1300, () => R.getElementById("m2").classList.add("go")); at(4650, () => R.getElementById("r-shots").classList.add("hit"));
   }
-  const G = id => R_(id).classList.add("go"), C = c => stage.classList.add(c), U = c => stage.classList.remove(c);
+  const G = id => R_(id).classList.add("go"), C = c => stage.classList.add(c), U = c => STILL || stage.classList.remove(c);
   if (i === 5) { at(100, () => G("m-team")); at(3800, () => C("team5")); at(4200, () => R_("r-lead").classList.add("hit")); at(4700, () => C("pay5")); at(5200, () => C("ui5")); at(5700, () => G("m-ask")); at(7200, () => C("relay5")); at(9100, () => R_("r-auth").classList.add("hit")); }
   if (i === 6) { at(100, () => G("m-secret")); at(3000, () => C("fs")); at(7000, () => U("fs")); at(7100, () => G("m-key")); at(8400, () => R_("r-notes").classList.add("hit")); }
   if (i === 7) { at(1500, () => C("fire7")); at(1900, () => R_("r-sched").classList.add("hit")); at(2600, () => G("m-task")); at(6100, () => C("task7")); }
   if (i === 8) { C("rdy8"); at(200, () => G("m-diff")); at(3100, () => C("fd")); at(7000, () => U("fd")); at(7100, () => G("m-mark")); at(10450, () => { U("rdy8"); R_("r-auth").classList.add("hit"); }); }
   if (i === 11) { at(400, () => G("m-tool")); at(3650, () => C("hit11")); at(3900, () => G("m-res")); at(7150, () => R_("sb").classList.add("hit")); }
   if (i === 10) { at(700, () => G("m-in")); at(4050, () => R_("sb").classList.add("hit")); at(4500, () => G("m-out")); at(5600, () => C("deny10")); }
-  if (i < scenes.length - 1) at(scenes[i].ms, () => go(i + 1));
+  if (STILL) ticks[i].className = "done";
+  else if (i < scenes.length - 1) at(scenes[i].ms, () => go(i + 1));
   else at(scenes[i].ms, () => { ticks[i].className = "done"; });
   speedUp();
   if (holds.size) hold();
@@ -788,6 +793,7 @@ function spawn(d, len) {
   p.animate([{ offsetDistance: "0%" }, { offsetDistance: "100%" }], { duration: len / 0.2, easing: "linear" }).onfinish = () => p.remove();
 }
 function tick() {
+  if (STILL) return;
   n++;
   const coord = cur >= 3, [ox, oy] = origins[n % 4];
   if (!coord) {
@@ -889,11 +895,13 @@ const ticks = scenes.map(s => { const i = document.createElement("i"); i.style.s
 let later = [], cur = 0;
 // Scene timers and animations run SPEED times real time; pause() holds both where they are.
 const SPEED = 1.3;
+// With reduced motion a scene stands still as it ends, and the next one comes by the buttons alone.
+const STILL = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let paused = false;
 const sceneAnims = () => R.getAnimations().filter(a => { const t = a.effect && a.effect.target; return t && !t.closest(".pulse,.pop,.peek,.hot,.viewer"); });
 const speedUp = () => sceneAnims().forEach(a => { if (a.playbackRate !== SPEED) a.playbackRate = SPEED; });
 function run(t) { later = later.filter(x => x !== t); t.f(); speedUp(); }
-const at = (ms, f) => { const t = { f, left: ms / SPEED }; t.due = performance.now() + t.left; t.id = setTimeout(() => run(t), t.left); later.push(t); };
+const at = (ms, f) => { if (STILL) return f(); const t = { f, left: ms / SPEED }; t.due = performance.now() + t.left; t.id = setTimeout(() => run(t), t.left); later.push(t); };
 // Each open overlay holds the timeline; it runs again once none does.
 const holds = new Set();
 function pause(r = "ui") { holds.add(r); hold(); }
@@ -957,14 +965,15 @@ function go(i) {
     at(200, () => R.getElementById("m1").classList.add("go")); at(3500, () => stage.classList.add("new6")); at(3650, () => R.getElementById("r-auth").classList.add("hit"));
     at(1400, () => R.getElementById("m2").classList.add("go")); at(4850, () => R.getElementById("r-shots").classList.add("hit"));
   }
-  const G = id => R.getElementById(id).classList.add("go"), C = c => stage.classList.add(c), U = c => stage.classList.remove(c);
+  const G = id => R.getElementById(id).classList.add("go"), C = c => stage.classList.add(c), U = c => STILL || stage.classList.remove(c);
   if (i === 7) { at(100, () => G("m-team")); at(3800, () => C("team7")); at(4200, () => R.getElementById("r-lead").classList.add("hit")); at(4700, () => C("pay7")); at(5200, () => C("ui7")); at(5700, () => G("m-ask")); at(7200, () => C("relay7")); at(9100, () => R.getElementById("r-auth").classList.add("hit")); }
   if (i === 8) { at(100, () => G("m-secret")); at(3000, () => C("zs")); at(7000, () => U("zs")); at(7100, () => G("m-key")); at(8400, () => R.getElementById("r-notes").classList.add("hit")); }
   if (i === 9) { at(1500, () => C("fire9")); at(1900, () => R.getElementById("r-sched").classList.add("hit")); at(2600, () => G("m-task")); at(6100, () => C("task9")); }
   if (i === 10) { C("rdy10"); at(200, () => G("m-diff")); at(3100, () => C("zd")); at(7100, () => U("zd")); at(7200, () => G("m-mark")); at(10650, () => { U("rdy10"); R.getElementById("r-auth").classList.add("hit"); }); }
   if (i === 13) { at(400, () => G("m-tool")); at(3650, () => C("hit13")); at(3900, () => G("m-res")); at(7150, () => R.getElementById("sb").classList.add("hit")); }
   if (i === 12) { at(700, () => G("m-in")); at(4050, () => R.getElementById("sb").classList.add("hit")); at(4500, () => G("m-out")); at(5600, () => C("deny12")); }
-  if (i < scenes.length - 1) at(scenes[i].ms, () => go(i + 1));
+  if (STILL) ticks[i].className = "done";
+  else if (i < scenes.length - 1) at(scenes[i].ms, () => go(i + 1));
   else at(scenes[i].ms, () => { ticks[i].className = "done"; });
   speedUp();
   if (holds.size) hold();
@@ -981,6 +990,7 @@ function spawn(d, len) {
   p.animate([{ offsetDistance: "0%" }, { offsetDistance: "100%" }], { duration: len / 0.24, easing: "linear" }).onfinish = () => p.remove();
 }
 function tick() {
+  if (STILL) return;
   n++;
   const coord = cur >= 5;
   const [ox, oy] = origins[n % 4];

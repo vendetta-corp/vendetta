@@ -219,7 +219,6 @@ const agents: Agent[] = [
     position: relative;
   }
   .card {
-    --brand: var(--ink-3);
     display: flex;
     flex-direction: column;
     gap: 18px;
@@ -454,7 +453,6 @@ const agents: Agent[] = [
       transform: rotate(180deg);
     }
     .agent[data-open] .card {
-      transform: none;
       border-bottom-left-radius: 0;
       border-bottom-right-radius: 0;
     }
@@ -475,16 +473,6 @@ const agents: Agent[] = [
     }
     .agent[data-open] .pop {
       display: block;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .card,
-    .pop,
-    .chev {
-      transition: none;
-    }
-    .agent[data-open] .card {
-      transform: none;
     }
   }
 </style>

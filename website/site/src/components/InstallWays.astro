@@ -21,7 +21,7 @@ const { steps } = Astro.props;
     </button>
   </div>
   <div class="way" id="way-human" role="tabpanel" aria-labelledby="way-human-tab">
-    <Path steps={steps} compact />
+    <Path steps={steps} />
   </div>
   <div class="way" id="way-agent" role="tabpanel" aria-labelledby="way-agent-tab" hidden>
     <p class="agent-lede">Paste this into Claude Code, Codex, omp, OpenCode, or Antigravity CLI. It installs Vendetta, then sets up your config from the docs, asking you before each change. It never asks for a token in the chat.</p>
@@ -77,6 +77,11 @@ const { steps } = Astro.props;
     letter-spacing: inherit;
     cursor: pointer;
     transition: background-color 150ms ease-out, color 150ms ease-out;
+  }
+  @media (max-width: 760px) {
+    .switch button {
+      min-height: 44px;
+    }
   }
   .switch button:hover {
     color: var(--ink);

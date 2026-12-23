@@ -4,12 +4,12 @@ import Media from "./Media.astro";
 import Code from "./Code.astro";
 import { getMedia, hasMedia } from "../lib/media";
 interface Step { title: string; text: string; slug?: string; code?: string; file?: string; lang?: "sh" | "text" }
-interface Props { steps: Step[]; compact?: boolean }
-const { steps, compact = false } = Astro.props;
+interface Props { steps: Step[] }
+const { steps } = Astro.props;
 // Clips are shot in the dark theme only: beside one, the path's stills are dark too.
 const dark = steps.some((step) => step.slug && getMedia(step.slug, Astro.url.pathname)?.kind === "clip");
 ---
-<ol class:list={["path", compact && "compact"]}>
+<ol class="path">
   {steps.map((step, i) => {
     const shown = step.slug ? hasMedia(step.slug, Astro.url.pathname) : false;
     return (

@@ -25,8 +25,8 @@ KEYS = ("q-web", "q-tui2", "q-ios", "web-full", "tty-full", "claude-full", "ios-
 LIGHT = [k for k in KEYS if (site / f"public/hero/{k}-light.webp").exists()]
 fonts = site.parent / "shared/fonts"
 if standalone:
-    # The page's own colours, which the drawing takes: the app's tokens and the site's over them.
-    TOKENS = (site.parents[1] / "web/src/styles/tokens.css").read_text() + re.search(r":root \{.*?\n\}", (site / "src/styles/global.css").read_text(), re.S).group(0)
+    # The page's own colours, which the drawing takes: the app's tokens and the sites' over them.
+    TOKENS = (site.parents[1] / "web/src/styles/tokens.css").read_text() + re.search(r":root \{.*?\n\}", (site.parent / "shared/look.css").read_text(), re.S).group(0)
     IMG = {k: data(site / f"public/hero/{k}.webp", "image/webp") for k in KEYS}
     IMG_LIGHT = {k: data(site / f"public/hero/{k}-light.webp", "image/webp") for k in LIGHT}
     FONTS = {f: data(fonts / f"{n}.woff2", "font/woff2") for f, n in

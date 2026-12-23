@@ -37,25 +37,27 @@ What each colour stands for, on every page and in every film:
 
 | Tone | In the apps | On the sites |
 | --- | --- | --- |
-| `live`, green | Running | Your agents where you started them; the docs' Start pages |
-| `ready`, blue | Ready to read | Reviewing work, links; the docs' Guides |
-| `ask`, amber | A question waits | Answering from anywhere; the docs' Using it |
-| `agent`, pink | Other agents and people | Teams, sharing, families and friends |
-| `think`, violet | Thinking | Plugins and workflows; the docs' Building on it |
+| `live`, green | Running | Your agents where you started them, developers, installing; the docs' Start pages |
+| `ready`, blue | Ready to read | Reviewing work, friends, links; the docs' Guides |
+| `ask`, amber | A question waits | Answering from anywhere, families; the docs' Using it |
+| `agent`, pink | Other agents and people | Teams, sharing, founders, the invited |
+| `think`, violet | Thinking | Plugins and workflows, video; the docs' Building on it |
 | `web`, teal | The web | Security, privacy; the docs' Running it |
+| `limit`, orange | A limit comes near | Plugins that connect other services |
 | `slate` | Quiet | The docs' Reference |
 
 - The main button is ink. It is never red: red means "needs approval" in the apps.
 - Links are blue in both themes. Nothing else is coloured for decoration.
-- Words are 4.5:1 or better on their ground, body text 7:1, in both themes; a sign on its
-  colour is 3:1 or better.
+- Words are 4.5:1 or better on their ground, the docs' long text 7:1, in both themes; a sign
+  on its colour is 3:1 or better.
 
 ## Light
 
 - The home page opens in green, blue, and amber light, up behind the bar. Each part under it
   stands in a wash of its own colour, from one side and then the other. The closing card has
   the light of the opening.
-- Any other page opens in a wash of its own colour, a docs page in its group's.
+- Any other page opens in a wash of its own colour, or in the home page's green and blue; a
+  docs page in its group's.
 - A card that names a group is lit from the corner its sign stands in. A capture stands on
   its part's `--lit` ground, which takes more of the colour in the dark.
 - A phone shows fewer and wider washes; the desktop's would read as stripes.
@@ -109,8 +111,9 @@ Both self-hosted from `shared/fonts` in Latin and Cyrillic.
 | Search | A panel over the page; `/` opens it. |
 | On this page | A column on the right; under 1160 px a bar that opens a card. |
 
-Focus is visible on everything, the same 2 px blue ring everywhere, round at its corners. Hover changes a colour and never moves
-anything. On a phone every control is 44 px or has that much around it to press.
+Focus is visible on everything, the same 2 px blue ring everywhere, round at its corners.
+Hover changes a colour; only a link's arrow moves, by 2 px. On a phone every control is
+44 px or has that much around it to press.
 
 ## Motion
 
@@ -118,7 +121,8 @@ anything. On a phone every control is 44 px or has that much around it to press.
   apart.
 - The dot of a capability with a picture breathes until it is chosen. Clips and films carry
   the rest.
-- Hover and press take 150 ms. `prefers-reduced-motion` stops all of it.
+- Hover and press take 150 ms. `prefers-reduced-motion` stops all of it, and holds the map on
+  one scene, which its buttons change.
 
 ## On a phone
 

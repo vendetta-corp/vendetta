@@ -19,7 +19,6 @@
   --s-page: 1200px;
   --s-gap: 16px;
   --s-section: clamp(80px, 10vw, 144px);
-  --s-block: 28px;
   --s-nav: 64px;
   --s-zoom: 1;
 
@@ -33,7 +32,6 @@
 @media (max-width: 760px) {
   :root {
     --s-gutter: 16px;
-    --s-block: 20px;
     --s-gap: 12px;
     --s-nav: 56px;
     --s-body: 1rem;
@@ -48,7 +46,7 @@
 }
 html {
   -webkit-text-size-adjust: 100%;
-  scroll-padding-top: calc(var(--s-nav) + 24px);
+  scroll-padding-top: calc((var(--s-nav) + 24px) * var(--s-zoom));
   scrollbar-color: var(--line-2) transparent;
 }
 /* On a very wide screen the page is set larger, so it isn't a thin column in the middle.
@@ -308,13 +306,6 @@ main {
 .sec-head h2 {
   font-size: var(--s-h2-page);
 }
-.sec-text {
-  margin-top: 10px;
-  color: var(--ink-2);
-}
-.sec-text p + p {
-  margin-top: 12px;
-}
 .sec-visual {
   min-width: 0;
 }
@@ -491,20 +482,6 @@ main {
   display: inline-block;
   overflow: visible;
 }
-.glyph.run {
-  fill: var(--tone-live);
-}
-.glyph.ready {
-  fill: none;
-  stroke: var(--tone-ready);
-  stroke-width: 2;
-}
-.glyph.ask {
-  fill: var(--tone-ask);
-}
-.glyph.appr {
-  fill: var(--tone-alarm);
-}
 
 /* Keycap */
 .key {
@@ -612,6 +589,9 @@ main {
   color: var(--ink-2);
   cursor: pointer;
   transition: color 0.15s, background 0.15s;
+}
+html:not(.js) .nav-mode {
+  display: none;
 }
 .nav-mode:hover {
   color: var(--ink);
@@ -954,8 +934,13 @@ html.zoom-open body {
   font: 550 var(--s-small) / 1 var(--font-body);
   cursor: pointer;
 }
-.media figcaption,
-.caption {
+@media (max-width: 760px) {
+  .media-play {
+    height: 44px;
+    padding: 0 18px;
+  }
+}
+.media figcaption {
   margin-top: 12px;
   font-size: var(--s-small);
   line-height: 1.5;
@@ -1291,15 +1276,12 @@ table.pairs tr:first-child td {
   gap: 8px;
   margin-bottom: 16px;
   font-size: var(--s-ui);
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 .crumb svg {
   width: 17px;
   height: 17px;
   color: var(--tone-ink);
-}
-.crumb a {
-  color: var(--ink-2);
 }
 .crumb a:hover {
   color: var(--ink);
@@ -1453,10 +1435,18 @@ table.pairs tr:first-child td {
   border-radius: var(--r-card);
   background: var(--card);
   box-shadow: var(--lift);
-  overflow: hidden;
 }
 .related li + li {
   border-top: 1px solid var(--line);
+}
+.related li:first-child a {
+  border-radius: calc(var(--r-card) - 1px) calc(var(--r-card) - 1px) 0 0;
+}
+.related li:last-child a {
+  border-radius: 0 0 calc(var(--r-card) - 1px) calc(var(--r-card) - 1px);
+}
+.related a:focus-visible {
+  outline-offset: -2px;
 }
 .related a {
   display: grid;

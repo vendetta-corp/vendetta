@@ -65,6 +65,14 @@
 :where(a, summary):focus-visible {
   border-radius: 6px;
 }
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
 /* What is mixed from a part's colour. A group of docs pages sets its own the same way. */
 :root,
 [data-tone],

@@ -64,7 +64,7 @@ const where: Record<string, string> = {
           <div class="tg-head">
             <span class="ic"><Icon aria-hidden="true" /></span>
             <div>
-              <h3><button type="button" aria-expanded={k === 0 ? "true" : "false"} data-tg-h>{g.name}<small>{g.items.length}</small></button></h3>
+              <h3><button type="button" disabled role="presentation" data-tg-h>{g.name}<small>{g.items.length}</small></button></h3>
               <p class="blurb">{g.blurb}</p>
             </div>
           </div>
@@ -217,8 +217,9 @@ const where: Record<string, string> = {
         lists.forEach((l, j) => (l.hidden = j !== k));
         const first = lists[k].querySelector<HTMLElement>("li[data-shot]");
         // A group with no screenshot shows none, rather than the last group's.
-        if (fig && !narrow.matches) fig.classList.toggle("empty", !first);
-        if (!narrow.matches) show(first);
+        if (narrow.matches) return;
+        fig?.classList.toggle("empty", !first);
+        show(first);
       };
       groups.forEach((g, k) => {
         g.addEventListener("mouseenter", () => group(k));
@@ -236,19 +237,30 @@ const where: Record<string, string> = {
           if (e.key === "Enter" || e.key === " ") e.preventDefault(), li.click();
         });
       }
-      // On a phone the main list's groups fold; the first starts open.
-      for (const tg of panel.querySelectorAll<HTMLElement>("[data-tg]")) {
-        const head = tg.querySelector<HTMLButtonElement>("[data-tg-h]")!;
+      const shut = () => { fig?.remove(); panel.querySelector("li.on")?.classList.remove("on"); };
+      // On a phone the main list's groups fold; the first starts open. Elsewhere their headings are no buttons.
+      const folds = [...panel.querySelectorAll<HTMLElement>("[data-tg]")].map((tg) => ({ tg, head: tg.querySelector<HTMLButtonElement>("[data-tg-h]")! }));
+      for (const { tg, head } of folds) {
         head.addEventListener("click", () => {
-          if (!narrow.matches) return;
-          const open = tg.classList.toggle("shut") === false;
+          const open = !tg.classList.toggle("shut");
           head.setAttribute("aria-expanded", String(open));
-          if (!open && fig && tg.contains(fig)) fig.remove(), tg.querySelector("li.on")?.classList.remove("on");
+          if (!open && fig && tg.contains(fig)) shut();
         });
       }
-      if (!narrow.matches) show(panel.querySelector<HTMLElement>("li[data-shot]"));
-      else if (fig) fig.hidden = false, fig.remove();
-      narrow.addEventListener("change", () => { if (!narrow.matches && fig && !fig.isConnected) home!.append(fig); });
+      const settle = () => {
+        for (const { tg, head } of folds) {
+          head.disabled = !narrow.matches;
+          if (narrow.matches) head.removeAttribute("role"), head.setAttribute("aria-expanded", String(!tg.classList.contains("shut")));
+          else head.setAttribute("role", "presentation"), head.removeAttribute("aria-expanded");
+        }
+        const open = panel.querySelector<HTMLElement>("li.on");
+        if (narrow.matches) shut();
+        else if (open) show(open);
+        else if (groups.length) group(Math.max(0, groups.findIndex((g) => g.getAttribute("aria-current") === "true")));
+        else show(panel.querySelector<HTMLElement>("li[data-shot]"));
+      };
+      settle();
+      narrow.addEventListener("change", settle);
       // Beside the main list the stage keeps up: the group in the middle of the screen shows on it, in its colour.
       const reading = new IntersectionObserver((entries) => {
         const here = entries.find((e) => e.isIntersecting)?.target;
@@ -261,9 +273,6 @@ const where: Record<string, string> = {
 </script>
 
 <style>
-  .cx {
-    scroll-margin-top: calc(var(--s-nav) + 16px);
-  }
   .all[hidden],
   .panel.top[hidden] {
     display: none;
@@ -416,6 +425,9 @@ const where: Record<string, string> = {
     background: color-mix(in oklab, var(--tone) 13%, transparent);
     box-shadow: none;
   }
+  .tg li.on small {
+    color: var(--ink-2);
+  }
   .tg li b {
     font-size: 1.0625rem;
     letter-spacing: -0.014em;
@@ -431,7 +443,7 @@ const where: Record<string, string> = {
     font-size: 0.92em;
     overflow-wrap: anywhere;
   }
-  /* The mark of a screenshot waiting behind this one; the shown one breathes. */
+  /* The mark of a screenshot behind this one: it breathes until that is the one shown. */
   .hot,
   .dot {
     grid-row: 1;
@@ -470,9 +482,6 @@ const where: Record<string, string> = {
     0% { opacity: 0.6; transform: scale(0.6); }
     70%, 100% { opacity: 0; transform: scale(1.6); }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .hot::after { animation: none; }
-  }
   /* The stage: the screenshot, framed as the device it was taken on, on its group's colour. */
   .pv {
     align-self: start;
@@ -483,7 +492,7 @@ const where: Record<string, string> = {
     align-items: center;
     justify-content: center;
     gap: 22px;
-    height: min(700px, 100vh - var(--s-nav) - 32px);
+    height: min(700px, 100vh / var(--s-zoom) - var(--s-nav) - 32px);
     padding: 24px;
     border-radius: var(--r-card);
     background: var(--lit);
@@ -579,7 +588,8 @@ const where: Record<string, string> = {
   .more:hover {
     background: var(--fill);
   }
-  .more [hidden] {
+  .more [hidden],
+  :global(html:not(.js)) .more {
     display: none;
   }
 
@@ -659,7 +669,7 @@ const where: Record<string, string> = {
   }
   .all .pv {
     grid-area: pv;
-    height: min(660px, 100vh - var(--s-nav) - 32px);
+    height: min(660px, 100vh / var(--s-zoom) - var(--s-nav) - 32px);
   }
   header {
     grid-area: head;
@@ -721,7 +731,7 @@ const where: Record<string, string> = {
       padding: 20px;
     }
     .pv {
-      height: min(600px, 100vh - var(--s-nav) - 32px);
+      height: min(600px, 100vh / var(--s-zoom) - var(--s-nav) - 32px);
       padding: 16px;
     }
     ul {
@@ -762,12 +772,14 @@ const where: Record<string, string> = {
     .tg h3 button {
       align-items: center;
       min-height: 52px;
+    }
+    .tg h3 button:enabled {
       cursor: pointer;
     }
     .tg h3 small {
       display: inline;
     }
-    .tg h3 button::after {
+    .tg h3 button:enabled::after {
       content: "";
       width: 8px;
       height: 8px;
@@ -777,11 +789,11 @@ const where: Record<string, string> = {
       transform: translateY(-2px) rotate(45deg);
       transition: transform 0.2s;
     }
-    .tg:not(.shut) h3 button::after {
+    .tg:not(.shut) h3 button:enabled::after {
       transform: translateY(2px) rotate(-135deg);
     }
     .tg .blurb,
-    .tg.shut ul {
+    :global(.js) .tg.shut ul {
       display: none;
     }
     .tg ul {
@@ -795,6 +807,8 @@ const where: Record<string, string> = {
     }
     .apps button {
       flex: none;
+      align-items: center;
+      min-height: 44px;
     }
     .all .panel,
     .all .panel.bare {
@@ -811,7 +825,12 @@ const where: Record<string, string> = {
     }
     nav button {
       flex: none;
+      align-items: center;
+      min-height: 44px;
       white-space: nowrap;
+    }
+    nav button:focus-visible {
+      outline-offset: -2px;
     }
     .pv,
     .all .pv {

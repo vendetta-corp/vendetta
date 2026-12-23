@@ -808,12 +808,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition-duration: 0s !important;
-  }
-}
-
 /* Pieces that sit beside or inside others take no paragraph gap. */
 .sl-markdown-content kbd,
 .sl-markdown-content .vt-code > *,

@@ -1,7 +1,6 @@
 ---
 import Text from "../layouts/Text.astro";
 import Code from "../components/Code.astro";
-import Glyph from "../components/Glyph.astro";
 import { CONTACT_EMAIL, SOURCE_URL, docs } from "../lib/site";
 
 const outbound: [string, string, string][] = [
@@ -43,7 +42,7 @@ const outbound: [string, string, string][] = [
     <li><b>Plugins run as you.</b> The worker checks everything a plugin asks it to do, but the plugin's own process has your permissions. Turn on only plugins you trust.</li>
   </ul>
 
-  <h2><span class="with-glyph"><Glyph kind="appr" />Approvals</span></h2>
+  <h2><span class="with-glyph"><svg class="glyph" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 0.5 10 9.5H0Z" /></svg>Approvals</span></h2>
   <p>Agents Vendetta starts on your computer ask before running commands by default. You can change the arguments they launch with, per provider, in the configuration. <a class="link" href={docs("using/agents")}>Launch arguments</a></p>
   <p>Agents in a sandbox don't ask. The sandbox is the boundary. It holds a private clone of the repository, and your logins reach it through a proxy and are never copied in.</p>
 

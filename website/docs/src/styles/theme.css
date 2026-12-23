@@ -200,18 +200,20 @@ mobile-starlight-toc nav::before {
 }
 /* The open menu and the bar over it are one ground. */
 :root:has(#starlight__sidebar:popover-open) .page > .header::before {
+  content: "";
   inset: 0;
   background: var(--page);
   -webkit-mask: none;
   mask: none;
   opacity: 1;
 }
-/* With "On this page" in a bar under it, the two are one ground. */
+/* With "On this page" in a bar under it, one pane of glass stands behind both. */
 @media (max-width: 1159px) {
   :root:has(mobile-starlight-toc) .page > .header::before {
-    inset: 0;
-    -webkit-mask: none;
-    mask: none;
+    content: none;
+  }
+  mobile-starlight-toc nav::before {
+    top: calc(-1 * var(--sl-nav-height));
   }
 }
 
@@ -528,7 +530,7 @@ site-search button[data-open-modal] svg {
   font-size: 14px;
 }
 .vt-menu-foot a {
-  min-height: 0;
+  min-height: 44px;
   padding: 0;
   color: var(--ink-2);
 }
@@ -536,6 +538,7 @@ site-search button[data-open-modal] svg {
   background: none;
 }
 .vt-menu-foot .vt-mode {
+  min-height: 44px;
   border: 1px solid var(--edge);
   padding: 0 14px;
   background: var(--card);

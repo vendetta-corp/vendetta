@@ -1,4 +1,4 @@
-// The colour (data-tone in styles/global.css) and sign a thing keeps wherever the site names it.
+// The colour (data-tone in shared/look.css) and sign a thing keeps wherever the site names it.
 import AppWindow from "@lucide/astro/icons/app-window";
 import Bot from "@lucide/astro/icons/bot";
 import Clapperboard from "@lucide/astro/icons/clapperboard";
