@@ -133,35 +133,24 @@ pub(super) fn take_held(link: &Arc<Link>, links: &Arc<Links>) {
 const HELD: Duration = Duration::from_millis(vendetta_protocol::secrets::MAX_WAIT_MS)
     .saturating_add(crate::people::sandboxes::host_calls::WAIT);
 
-/// One of a sandbox's calls being served here, until dropped.
-struct Serving<'a>(&'a Link, u64);
-
-impl<'a> Serving<'a> {
-    /// None for a call served already, as its announcement and a new link's
-    /// look at the held ones both name it, and past the most a sandbox holds,
-    /// whatever it says.
-    fn begin(link: &'a Link, call: u64) -> Option<Self> {
+/// Serves one of a sandbox's calls: not one served already, as its announcement
+/// and a new link's look at the held ones both name it, nor past the most a
+/// sandbox holds, whatever it says.
+pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
+    {
         let mut serving = link.serving.lock().unwrap();
         if serving.len() >= crate::people::sandboxes::host_calls::MAX || !serving.insert(call) {
-            return None;
+            return;
         }
-        Some(Self(link, call))
     }
-}
-
-impl Drop for Serving<'_> {
-    fn drop(&mut self) {
-        self.0.serving.lock().unwrap().remove(&self.1);
-    }
+    serve_once(link, links, call);
+    link.serving.lock().unwrap().remove(&call);
 }
 
 /// Takes one of a sandbox's plugin commands, asks the host's plugin once, and
 /// answers. The take and the answer are each repeated over the next link when
 /// one is cut: neither loses the command, and nothing runs it twice.
-pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
-    let Some(_serving) = Serving::begin(link, call) else {
-        return;
-    };
+fn serve_once(link: &Link, links: &Links, call: u64) {
     let Ok(request_id) = vendetta_protocol_rt::process::uuid() else {
         return;
     };
