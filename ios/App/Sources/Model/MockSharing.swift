@@ -188,7 +188,7 @@ final class MockSharing: @unchecked Sendable {
         guard Self.on, let share = received.first(where: { $0["id"]?.string == "r-ana-recipes" }) else { return [] }
         return [[
             "id": "h-peer-soups", "title": "Freezer soups", "provider": "claude", "project": "recipes", "state": "exited", "detail": "",
-            "updated_ms": .number(now - 3 * 3_600_000), "conversation_key": "conv-peer-soups", "kept": false, "ephemeral": false,
+            "updated_ms": .number(now - 3 * 3_600_000), "conversation_key": "conv-peer-soups", "muted": false, "kept": false, "ephemeral": false,
             "shared": ["by": share["by"] ?? "", "state": .string(stateOf("ana"))], "sandbox": ["name": "recipes", "state": "running"],
         ]]
     }
