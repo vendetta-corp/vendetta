@@ -111,6 +111,7 @@ pub(super) const HISTORY_REPLY: std::time::Duration = std::time::Duration::from_
 pub(super) struct HistoryInputs {
     pub(super) arguments: String,
     pub(super) listing: super::built::Inputs,
+    pub(super) journaled: u64,
     pub(super) resumed: usize,
 }
 

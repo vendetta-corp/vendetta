@@ -11,13 +11,13 @@ vendetta_instance::instance_local! {
 }
 
 /// What listings show, and no event or saved value here says at once, changed:
-/// a stop under way, a quiet turn, a prompt that waits, a recorded conversation.
+/// a stop under way, a quiet turn, a prompt that waits.
 pub fn changed() {
     CHANGES.fetch_add(1, Ordering::AcqRel);
 }
 
 /// How often [`changed`] ran.
-pub(super) fn changes() -> u64 {
+fn changes() -> u64 {
     CHANGES.load(Ordering::Acquire)
 }
 

@@ -575,6 +575,16 @@ fn read_journal(path: &Path) -> Option<Vec<Entry>> {
 /// listing, which shows live agents as its scan does.
 const OBSERVED: &str = "observed";
 
+vendetta_instance::instance_local! {
+    /// Bumped by every journal saved but the [`OBSERVED`] ones.
+    static JOURNALED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+}
+
+/// Changes whenever this process recorded what [`refresh`] lists anew.
+pub fn journaled() -> u64 {
+    JOURNALED.load(std::sync::atomic::Ordering::Acquire)
+}
+
 fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     let temporary = dir.join(format!(".{name}-{}.tmp", std::process::id()));
     let mut file = fs::OpenOptions::new()
@@ -587,7 +597,7 @@ fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     file.sync_all()?;
     fs::rename(&temporary, dir.join(format!("{name}.json")))?;
     if !name.starts_with(OBSERVED) {
-        super::marks::changed();
+        JOURNALED.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     }
     Ok(())
 }

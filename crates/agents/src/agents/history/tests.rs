@@ -462,17 +462,15 @@ fn expiry_preserves_live_recent_and_locked_journals() {
 }
 
 #[test]
-fn a_listing_that_journals_what_it_saw_leaves_listings_as_they_are() {
-    use crate::agents::marks::changes;
+fn a_listing_that_journals_what_it_saw_leaves_the_history_as_it_is() {
     let temporary = vendetta_layers_testing::tempdir().unwrap();
     let dir = temporary.path();
-    let (seen, before) = (entry(), changes());
+    let (seen, before) = (entry(), journaled());
     observe(dir, &seen);
     assert!(dir.join("observed-codex-4294967295-99.json").exists());
-    assert_eq!(changes(), before);
-    // What a hook says of an agent is news to a listing.
+    assert_eq!(journaled(), before);
     append(dir, "hook", &seen).unwrap();
-    assert_ne!(changes(), before);
+    assert_eq!(journaled(), before + 1);
 }
 
 fn entry() -> Entry {

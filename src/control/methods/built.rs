@@ -45,6 +45,8 @@ const KEPT: usize = 4;
 
 /// One kind of listing, as last built.
 pub(super) struct Built<T> {
+    /// What this kind alone is made of besides, by how often it changed.
+    own: fn() -> u64,
     state: Mutex<State<T>>,
     done: Condvar,
 }
@@ -58,14 +60,15 @@ struct State<T> {
 struct Entry<T> {
     scan: u64,
     limit: usize,
-    inputs: Inputs,
+    inputs: (Inputs, u64),
     until: Instant,
     listing: Arc<T>,
 }
 
 impl<T> Built<T> {
-    pub(super) const fn new() -> Self {
+    pub(super) const fn new(own: fn() -> u64) -> Self {
         Self {
+            own,
             state: Mutex::new(State {
                 kept: Vec::new(),
                 building: Vec::new(),
@@ -92,7 +95,7 @@ impl<T> Built<T> {
         let deadline = Instant::now() + WAIT;
         let mut state = self.lock();
         let inputs = loop {
-            let inputs = Inputs::now(control);
+            let inputs = (Inputs::now(control), (self.own)());
             if let Some(entry) = state.kept.iter().find(|entry| {
                 entry.scan == scan
                     && entry.limit == limit
@@ -115,7 +118,7 @@ impl<T> Built<T> {
         drop(state);
         let _building = Building(self, (scan, limit));
         let listing = Arc::new(build(control)?);
-        if Inputs::now(control) == inputs {
+        if (Inputs::now(control), (self.own)()) == inputs {
             let mut state = self.lock();
             state
                 .kept
@@ -163,7 +166,7 @@ mod tests {
     use super::*;
     use crate::control::load::{Count, counted};
     use serde_json::json;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
     /// Long past any test's length: nothing here goes stale by age.
     const LONG: Duration = Duration::from_secs(600);
@@ -251,7 +254,7 @@ mod tests {
     #[test]
     fn a_listing_too_old_to_answer_with_is_let_go() {
         let (_dir, open) = connections();
-        let listings = Built::<usize>::new();
+        let listings = Built::<usize>::new(|| 0);
         let mut control = on_scan(&open);
         listings.get(&mut control, 0, LONG, |_| Ok(1)).unwrap();
         let old = listings.get(&mut control, 5, Duration::ZERO, |_| Ok(2));
@@ -282,7 +285,7 @@ mod tests {
     #[test]
     fn connections_that_ask_together_share_one_build() {
         let (_dir, open) = connections();
-        let (listings, builds) = (Built::<usize>::new(), AtomicUsize::new(0));
+        let (listings, builds) = (Built::<usize>::new(|| 0), AtomicUsize::new(0));
         let (started, building) = std::sync::mpsc::channel();
         let ask = |mut control: Control, started: Option<std::sync::mpsc::Sender<()>>| {
             *listings
@@ -309,7 +312,7 @@ mod tests {
     #[test]
     fn a_build_that_failed_is_kept_for_no_one() {
         let (_dir, open) = connections();
-        let listings = Built::<usize>::new();
+        let listings = Built::<usize>::new(|| 0);
         let mut control = on_scan(&open);
         let failed = listings.get(&mut control, 0, LONG, |_| anyhow::bail!("no"));
         assert!(failed.is_err());
@@ -319,9 +322,30 @@ mod tests {
     }
 
     #[test]
+    fn what_one_kind_is_made_of_alone_makes_only_it_stale() {
+        vendetta_instance::instance_local! {
+            static CHANGED: AtomicU64 = AtomicU64::new(0);
+        }
+        let (_dir, open) = connections();
+        let mut control = on_scan(&open);
+        let (history, agents) = (
+            Built::<usize>::new(|| CHANGED.load(Ordering::SeqCst)),
+            Built::<usize>::new(|| 0),
+        );
+        for (built, expected) in [(1, (1, 1)), (2, (1, 1)), (3, (3, 1))] {
+            if built == 3 {
+                CHANGED.fetch_add(1, Ordering::SeqCst);
+            }
+            let mut get =
+                |of: &Built<usize>| *of.get(&mut control, 0, LONG, |_| Ok(built)).unwrap();
+            assert_eq!((get(&history), get(&agents)), expected);
+        }
+    }
+
+    #[test]
     fn a_change_while_it_was_built_makes_it_stale() {
         let (_dir, open) = connections();
-        let listings = Built::<usize>::new();
+        let listings = Built::<usize>::new(|| 0);
         let mut control = on_scan(&open);
         listings
             .get(&mut control, 0, LONG, |_| {

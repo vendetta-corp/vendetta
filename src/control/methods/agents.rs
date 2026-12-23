@@ -306,11 +306,11 @@ impl Control {
 }
 
 vendetta_instance::instance_local! {
-    static AGENTS_BUILT: Built<HostAgents> = Built::new();
+    static AGENTS_BUILT: Built<HostAgents> = Built::new(|| 0);
 }
 
 vendetta_instance::instance_local! {
-    static HISTORY_BUILT: Built<Vec<Recorded>> = Built::new();
+    static HISTORY_BUILT: Built<Vec<Recorded>> = Built::new(history::journaled);
 }
 
 /// Lets go of the listings no call is answered with any more.

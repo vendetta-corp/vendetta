@@ -46,6 +46,7 @@ impl Control {
         let inputs = HistoryInputs {
             arguments: arguments.to_string(),
             listing: super::built::Inputs::now(self),
+            journaled: vendetta_agents::agents::history::journaled(),
             resumed: self.resumed.len(),
         };
         let scan = self.recent_scan(recent_read()).map(|scan| scan.id);
