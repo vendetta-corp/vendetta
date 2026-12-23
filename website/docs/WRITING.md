@@ -82,7 +82,7 @@ becomes a dot on the line, and the headings carry the order.
 ::::path
 ### Add them
 
-In the app, open Settings, then People.
+Add a person with the name they'll see, then make their pairing code.
 
 ### Send them the code
 

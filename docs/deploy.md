@@ -10,6 +10,9 @@ Worktrees (`deploy`, `deploy-ios`, `deploy-agent`, `testflight`) are derived as 
 # config.toml
 [deploy]
 # repo = "~/src/vendetta"                  # optional: defaults to the repository holding scripts/deploy
+# quiet_wait_secs = 300                    # the switch waits this long for a moment with no active Claude request,
+# busy_max_active = 4                      # then takes the first with at most this many (0: only a quiet one),
+# busy_wait_secs = 1800                    # for this long more; then the round fails and switches nothing
 
 [deploy.hosts.primary]
 role = "local"                             # primary host running the round
@@ -48,7 +51,7 @@ web = true
 [deploy.probes]
 provider = "claude"
 # sockets = ["~/.local/state/vendetta/coordinator/proxies/claude.sock"]  # Claude proxy sockets:
-#                                          # one request each, in turn, from the quiet window until
+#                                          # one request each, in turn, from the switch until
 #                                          # 20 s after the last restart; failures are listed
 # request_model = "claude-haiku-4-5"
 # targets = [

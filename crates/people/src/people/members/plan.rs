@@ -256,13 +256,14 @@ impl Plan<'_> {
     }
 
     /// People's sandbox image: built in rootless Podman by this install,
-    /// whatever runtime the admin's own sandboxes use.
-    fn image(&self, seen: &Seen) -> Step {
+    /// whatever runtime the admin's own sandboxes use. Getting it checks it:
+    /// a look at it that fails later, on a busy runtime, does not undo that.
+    fn image(&self, seen: &Seen, ran: &HashSet<&str>) -> Step {
         // Only for someone who has or gets a sandbox: their Master's, or one of theirs.
         let needed = self.master || !seen.sandboxes.is_empty();
         Step::new(
             "image",
-            done_if(seen.image || !needed),
+            done_if(seen.image || !needed || ran.contains("image")),
             vec![Cmd::Note(
                 "build people's sandbox image in rootless Podman (people/image.json)".into(),
             )],
@@ -351,7 +352,7 @@ impl Plan<'_> {
                 Vec::new(),
             )
             .internal(Internal::Ready),
-            self.image(seen),
+            self.image(seen, ran),
         ];
         steps.push(self.master(seen));
         steps.push(Step::new(
@@ -370,7 +371,7 @@ impl Plan<'_> {
         let mut restart = vec!["restart".to_owned()];
         restart.extend(system::units(self.name));
         let mut steps = vec![
-            self.image(seen),
+            self.image(seen, ran),
             self.units(seen),
             self.folder(seen),
             Step::new(

@@ -78,9 +78,20 @@ pub struct Loaded {
 }
 
 pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
-    let file: File = load_config(explicit)?;
-    let configured = file.plugins.hud.is_some();
-    let hud = file.plugins.hud.unwrap_or_default();
+    let file: File = load_config(explicit, "hud-kitty", check)?;
+    Ok(Loaded {
+        icons: file.icons.unwrap_or(Icons::Auto),
+        socket: file.plugins.tmux.tmux_socket(),
+        configured: file.plugins.hud.is_some(),
+        hud: file.plugins.hud.unwrap_or_default(),
+    })
+}
+
+fn check(file: &File) -> Result<()> {
+    file.plugins.tmux.validate()?;
+    let Some(hud) = &file.plugins.hud else {
+        return Ok(());
+    };
     ensure!(
         (1..=20).contains(&hud.max_agents),
         "plugins.hud-kitty.max_agents must be 1..20"
@@ -108,14 +119,7 @@ pub fn load(explicit: Option<&Path>) -> Result<Loaded> {
         hud.min_width >= 24 && hud.min_height >= 8,
         "plugins.hud-kitty.min_width must be at least 24 and plugins.hud-kitty.min_height at least 8"
     );
-    file.plugins.tmux.validate()?;
-    let socket = file.plugins.tmux.tmux_socket();
-    Ok(Loaded {
-        icons: file.icons.unwrap_or(Icons::Auto),
-        socket,
-        hud,
-        configured,
-    })
+    Ok(())
 }
 
 #[cfg(test)]

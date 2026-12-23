@@ -449,9 +449,10 @@ fn main() {
 
 fn run() -> Result<()> {
     vendetta_protocol_rt::supervise()?;
-    let file: File = load_config(None)?;
+    let file: File = load_config(None, PLUGIN, |file: &File| {
+        validate(&file.plugins.hub, &file.master)
+    })?;
     let settings = file.plugins.hub;
-    validate(&settings, &file.master)?;
     let directory = vendetta_protocol_rt::state_directory().join(PLUGIN);
     vendetta_protocol_rt::private_state_directory(&directory)?;
     let path = directory.join("state.json");

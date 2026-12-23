@@ -41,8 +41,6 @@ The app transport (`plugins/app`), app media, the web client (`web/`), and the i
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
-
 - On a Mac, `cargo test` runs all tests in one process: a test's switch (stand-in converter, polled folder) belongs to its thread or fixture, never the process; a test waiting on frames runs under a whole-test limit (`page_state.rs`'s `limited`).
 - Web: `bun run check`, `bun run test`, `bun run e2e` in `web/`. Each builds the kit to WebAssembly first, needing the `wasm32-unknown-unknown` target and `wasm-bindgen` at the version `crates/kit/Cargo.toml` pins. Without `web/node_modules` every script fails at once.
 - What a screen shows and does goes in the DOM tests (`src/**/*.test.tsx`, happy-dom, `openApp` in `src/test/app.tsx`); `e2e/` only for what needs a real browser: layout, scrolling, animation, media, clipboard, touch.

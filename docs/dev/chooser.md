@@ -58,8 +58,6 @@ The owner's rules: change only when asked; add new ones here.
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
-
 Flows are tested in process against `server::fake::Worker` (the real wire); flows ending in a worker call go in `ui/flow_tests.rs`.
 
 tmux tests need `cargo build --profile itest --locked` first and run an owned worker (`tests/owned_worker.py`); never type into user panes. `tests/tmux_preview.py` and `tests/tmux_input.py` take `--socket` to use an owned session on the live server (input after installing its extended-key settings). `tests/tmux_live.py` (`--kitty` for graphics) checks the installed binary: its popup binding ignores `--binary`.

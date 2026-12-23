@@ -9,6 +9,4 @@ Command mode across the app plugin, web, and iOS ([Apps](apps.md)).
 
 ## Validation
 
-Integration tests here run nightly, not in the gate; run one by hand when you change it.
-
 `python3 tests/command_app.py` (nightly) pairs two devices with the real plugin on an owned worker.

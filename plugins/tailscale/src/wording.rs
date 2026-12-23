@@ -37,7 +37,7 @@ pub(crate) fn annotate(report: &mut Value) {
                 target["note"] = json!(clipped(note, NOTE_MAX));
                 target["fix_steps"] = json!([
                     {"label": "Allow Funnel for this computer",
-                     "detail": "Copies a policy snippet", "copy": funnel},
+                     "detail": "Add this to the tailnet policy", "copy": funnel},
                     {"label": "Open the tailnet policy", "url": POLICY_FILE},
                 ]);
             }
@@ -64,13 +64,13 @@ pub(crate) fn annotate(report: &mut Value) {
         target["note"] = json!(clipped(note, NOTE_MAX));
         let mut steps = vec![
             json!({"label": "Define the service in Tailscale",
-                   "detail": "Opens the admin console with the name filled in",
+                   "detail": "The name is filled in",
                    "url": format!("{ADMIN_CONSOLE}/new?name={bare}")}),
             json!({"label": "Approve this computer as its host", "url": ADMIN_CONSOLE}),
         ];
         if let Some(policy) = &policy {
             steps.push(json!({"label": "Or approve every name at once",
-                              "detail": "Copies a policy snippet", "copy": policy}));
+                              "detail": "Add this to the tailnet policy", "copy": policy}));
         }
         target["fix_steps"] = json!(steps);
     }

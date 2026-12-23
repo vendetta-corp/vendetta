@@ -145,14 +145,19 @@ struct Plugins {
 
 impl Dictation {
     pub fn load(explicit: Option<&Path>) -> Result<Self> {
-        let file: File = load_config(explicit)?;
+        let file: File = load_config(explicit, "dictation", |file: &File| {
+            file.plugins.dictation.check()
+        })?;
         let mut dictation = file.plugins.dictation;
         dictation.master = file.master.on();
-        dictation
-            .recording
+        Ok(dictation)
+    }
+
+    fn check(&self) -> Result<()> {
+        self.recording
             .validate()
             .context("Invalid [plugins.dictation.recording]")?;
-        if let Some(frontend) = &dictation.frontend {
+        if let Some(frontend) = &self.frontend {
             ensure!(
                 frontend
                     .command
@@ -165,7 +170,7 @@ impl Dictation {
                 "plugins.dictation.frontend.command must name a program"
             );
         }
-        Ok(dictation)
+        Ok(())
     }
 }
 

@@ -6,6 +6,4 @@ The share extension ([Apps](apps.md); contract: docs/app-protocol.md).
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
-
 `cargo nextest run -p vendetta-app page_meta`, `tests/app_transport.py`, `ios/scripts/kit-test.sh`.

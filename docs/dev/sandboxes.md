@@ -15,7 +15,7 @@ Notes for `people::sandboxes`, `crates/provision`, `plugins/provision-*`, `crate
 - Three image families from one Dockerfile: `sandbox` (containers), `guest` (VM sandboxes), `host`, each with its own tags and registry suffix. Adding `guest`/`host` binaries must not change the sandbox image's files or tags.
 - Image currency is the install's, not the running worker's: a pulled image is judged by the installed `vendetta`'s sources, a person's build by the installed file's hash.
 - Where this host's home is the image's (`/home/agent`), clone and inbox land in the state volume; `make_mount_points` creates them as the image's user first, since the runtime would make them as root.
-- `images.rs` alone says what a sandbox's runtime calls this install's image. A host that `pulls` gets it by push, never `save`/`load`. What was read before a push is old after it, so no command waits for one: where the image is needed and not pushed, it ends as `NotPushed`, having changed nothing and holding nothing, and `starting_over` pushes and runs it again from its first line. A new command that makes a container runs in `starting_over`. Docker and Podman are never asked for `pulls`: `describe` is `podman info`, minutes on a busy host. `tests/sandbox_calls.py` holds how many runtime calls each command may make. A clone without a container is read with what the host last pulled, never with an image nobody pushed. A failed push gets advice only for words that are sure to mean it. A `status` starts nothing there, so a stopped clone reads as not read.
+- `images.rs` alone says what a sandbox's runtime calls this install's image. A host that `pulls` gets it by push, never `save`/`load`. What was read before a push is old after it: whatever makes a container runs in `starting_over`, ends as `NotPushed` before it changes anything, and starts again from its first line. Never ask Docker or Podman for `pulls`: their `describe` can take minutes. A clone without a container is read with what the host last pulled; a `status` starts nothing there.
 
 ## SSH hosts
 
@@ -39,7 +39,7 @@ A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sa
 
 ## Updates
 
-- `vendetta sandbox update-all` is the one entry point for moving sandboxes onto this install's image. A failed job restarts only when it waited for CI's image (`NOT_PUBLISHED`).
+- `vendetta sandbox update-all` is the one entry point for moving sandboxes onto this install's image. A failed job restarts only when this install's image could not be pulled (`NOT_PUBLISHED`).
 - Stopped sandboxes are recreated at once; running ones one at a time once none of their agents is mid-turn, open conversations resumed after (`vendetta agent resume` inside, reading the sandbox's own history). Then unused images go, here and on SSH hosts.
 - An agent with no transcript yet is not history: name it as not restored. Declared agents resume too; the reconciler starts nothing of a file the host does not trust.
 
