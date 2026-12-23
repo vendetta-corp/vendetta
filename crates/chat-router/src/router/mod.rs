@@ -848,6 +848,7 @@ impl Router {
 
     #[track_caller]
     pub(crate) fn call(&mut self, name: &str, args: Value) -> Result<Value> {
+        debug_assert!(!MAY_WAIT.contains(&name), "{name} is a `command`");
         self.active()?;
         // A call that may change the worker is an effect: what led to it is
         // written first. Reads skip the write, as does settling the Master's
@@ -1215,6 +1216,10 @@ pub mod harness;
 
 #[cfg(test)]
 mod tests;
+
+/// What may wait for a sandbox's next link, and so never goes on the router's
+/// main connection ([`Router::command`]).
+const MAY_WAIT: [&str; 4] = ["send_message", "send_image", "create_agent", "start_master"];
 
 /// How long the router waits for a command that itself may wait: below its 90 s
 /// watch.

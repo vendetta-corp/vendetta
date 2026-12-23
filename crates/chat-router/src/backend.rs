@@ -17,9 +17,6 @@ use vendetta_protocol_rt::{Client, deadline};
 #[cfg(any(test, feature = "testing"))]
 pub(crate) type ControlScript = dyn FnMut(&str, Value) -> Result<Value> + Send;
 
-/// The router's calls that may wait for a sandbox's next link.
-const MAY_WAIT: [&str; 4] = ["send_message", "send_image", "create_agent", "start_master"];
-
 #[derive(Clone)]
 pub enum Backend {
     Client(Arc<Client>),
@@ -35,9 +32,7 @@ impl Backend {
         Self::Script(Arc::new(Mutex::new(Box::new(script))))
     }
 
-    /// A call answered at once. A message or a launch is a [`Backend::command`].
     pub(crate) fn call(&self, name: &str, args: Value) -> Result<Value> {
-        debug_assert!(!MAY_WAIT.contains(&name), "{name} holds up the router");
         crate::trace::timed(name, || self.call_untimed(name, args))
     }
 
