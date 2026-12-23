@@ -14,6 +14,7 @@ use std::{
 use vendetta_base::harnesses as registry;
 use vendetta_harness::native::{self, NativeRecord};
 use vendetta_harness::status::HookRecord;
+use vendetta_protocol_rt::process::running_start;
 
 /// A native record older than this, its helper has stopped reporting.
 const FRESH: Duration = Duration::from_secs(5);
@@ -84,13 +85,15 @@ pub(crate) fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
         let (helper, helper_start) = suffix.split_once('-').context("Missing helper lifetime")?;
         let helper: u32 = helper.parse()?;
         ensure!(!helper_start.is_empty(), "Missing helper lifetime");
-        if process_start(helper) == helper_start {
-            verify_helper(id, helper, hook.pid, &hook.process_start)?;
-            ensure!(
-                process_start(helper) == helper_start,
-                "Helper lifetime changed"
-            );
-        } else {
+        // One that ended and waits to be reaped is gone too.
+        let alive = || running_start(helper).as_deref() == Some(helper_start);
+        // One that ends as it is verified is judged by what it left.
+        let verified = alive()
+            && match verify_helper(id, helper, hook.pid, &hook.process_start) {
+                verdict if alive() => verdict.map(|()| true)?,
+                _ => false,
+            };
+        if !verified {
             let now = chrono::Utc::now().timestamp_millis();
             ensure!(
                 NativeRecord::read(path).is_some_and(|record| {

@@ -974,4 +974,4 @@ fn names_conversation(path: &Path, session_id: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
