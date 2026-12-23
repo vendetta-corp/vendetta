@@ -3,7 +3,7 @@
 
 use super::{Known, Link, PING, POLL};
 use crate::people::sandboxes::provisioner::{Runtime, Status};
-use crate::people::sandboxes::{Sandbox, Settings, cli, configured, instance, settings};
+use crate::people::sandboxes::{Sandbox, Settings, cli, configured, instance, route, settings};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{
@@ -213,8 +213,25 @@ impl Links {
         }
     }
 
-    /// Starts or starts the sandbox named `name` now, for a launch or resume,
-    /// and waits for its link.
+    /// Waits up to `timeout` for the link of `name` to answer, whichever its
+    /// settings make it meanwhile.
+    fn ready(&self, name: &str, timeout: Duration) -> Result<Arc<Link>> {
+        let deadline = Instant::now() + vendetta_protocol_rt::deadline::within(timeout);
+        loop {
+            let link = route::link(self, name)?;
+            if link.ready() {
+                return Ok(link);
+            }
+            if Instant::now() > deadline {
+                link.conn()?;
+                bail!("sandbox_unreachable: {name} did not answer");
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Starts the sandbox named `name` now, for a launch or resume, and waits
+    /// for its link.
     pub(crate) fn start_sandbox(self: &Arc<Self>, name: &str) -> Result<Arc<Link>> {
         let settings = self.settings()?;
         let link = self
@@ -256,7 +273,7 @@ impl Links {
             cli::start(&context, &link.sandbox)?;
             self.poll(&settings);
         }
-        link.ready(Duration::from_secs(20))?;
+        let link = self.ready(name, Duration::from_secs(20))?;
         // A host's sandbox has its files before anything starts in it.
         if let Ok(runtime) = Runtime::for_sandbox(&settings, &link.sandbox) {
             link.copy_in(&runtime);

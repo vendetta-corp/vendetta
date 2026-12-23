@@ -89,7 +89,7 @@ fn forward_keys(
         }
     }
     let bound = timeout(method, &args);
-    let mut result = link(links, name)?.command(method, args, bound)?;
+    let mut result = links.command(name, method, args, bound)?;
     wrap(name, &mut result);
     Ok(Some(result))
 }

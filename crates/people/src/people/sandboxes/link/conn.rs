@@ -16,7 +16,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vendetta_link::{Channels, Pipe, Pipes, SILENCE, Side, WRITE_DEADLINE, Writer};
+use vendetta_link::{Channels, MAX_LINE, Pipe, Pipes, SILENCE, Side, WRITE_DEADLINE, Writer};
 use vendetta_protocol::Frame;
 use vendetta_protocol_rt::Uncertain;
 
@@ -28,7 +28,8 @@ pub(super) enum Reply {
     Uncertain(String),
 }
 
-/// A request that was never written, as the link ended first: certainly not done.
+/// A request that was never written, as the link ended first, was full, or no
+/// time was left: certainly not done.
 #[derive(Debug)]
 pub(super) struct Unwritten(pub(super) String);
 
@@ -60,8 +61,10 @@ impl Carrier {
         }
     }
 
-    /// Reaps a process carrier; a stream has nothing to reap.
+    /// Ends it and reaps a process carrier; a stream has nothing to reap. What
+    /// closed the link may not have ended it yet, and waits for its lock here.
     pub(super) fn reap(&mut self) {
+        self.end();
         if let Self::Process(child) = self {
             let _ = child.wait();
         }
@@ -168,6 +171,20 @@ impl Conn {
         Ok(())
     }
 
+    /// Queues a request's line. One that finds no room behind others as large
+    /// is refused, and they go on: a reporter that stopped reading is found by
+    /// its pings ([`Self::stalled`]).
+    fn ask(&self, line: Vec<u8>) -> Result<()> {
+        ensure!(
+            !self.closed.load(Ordering::Acquire),
+            "sandbox_unreachable: the sandbox's link ended"
+        );
+        self.writer.send(line).map_err(|_| {
+            anyhow!("sandbox_busy: the sandbox's link is still sending what came before; try again")
+        })
+    }
+
+    #[cfg(test)]
     pub(super) fn send_frame(&self, c: u32, frame: &Frame) -> Result<()> {
         self.send(vendetta_link::frame_line(c, &serde_json::to_vec(frame)?))
     }
@@ -241,14 +258,28 @@ impl Conn {
         timeout: Duration,
     ) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (sender, receiver) = mpsc::sync_channel(1);
-        self.pending.lock().unwrap().insert((c, id), sender);
         let frame = Frame::Request {
             id,
             method: method.into(),
             params,
         };
-        if let Err(error) = self.send_frame(c, &frame) {
+        let line = vendetta_link::frame_line(c, &serde_json::to_vec(&frame)?);
+        // Its newline fits too. A longer one would end the link, and every
+        // stream of the sandbox's agents with it.
+        ensure!(
+            line.len() < MAX_LINE,
+            "sandbox_unsupported: {method} is {} MiB, and a sandbox takes at most {} MiB at \
+             once: send less, as with fewer or smaller pictures",
+            line.len().div_ceil(1 << 20),
+            MAX_LINE >> 20,
+        );
+        if vendetta_protocol_rt::deadline::within(timeout).is_zero() {
+            let late = "sandbox_unreachable: no time was left to ask the sandbox; nothing was sent";
+            return Err(Unwritten(late.into()).into());
+        }
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.pending.lock().unwrap().insert((c, id), sender);
+        if let Err(error) = self.ask(line) {
             self.pending.lock().unwrap().remove(&(c, id));
             return Err(Unwritten(format!("{error:#}")).into());
         }

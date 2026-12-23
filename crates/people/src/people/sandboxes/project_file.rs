@@ -95,7 +95,7 @@ pub fn places() -> Vec<Place> {
 /// Whether the sandbox runs and its link answers: only then is what it says
 /// of its agents current.
 pub fn running(link: &Link) -> bool {
-    link.known().state == Some(SandboxState::Running) && link.ready(Duration::ZERO).is_ok()
+    link.known().state == Some(SandboxState::Running) && link.ready()
 }
 
 /// Names a declared agent of a sandbox as its file does, by its wrapped
@@ -103,10 +103,8 @@ pub fn running(link: &Link) -> bool {
 pub fn rename(key: &str, name: &str) -> Result<()> {
     let (sandbox, inner) =
         vendetta_protocol::sandbox_identity(key).context("Not a sandbox's conversation")?;
-    let link = super::link::links()
-        .and_then(|links| links.get(sandbox))
-        .context("No such sandbox")?;
-    link.call(
+    super::link::links().context("No such sandbox")?.command(
+        sandbox,
         "rename_agent",
         json!({"conversation_key": inner, "name": name}),
         READ,

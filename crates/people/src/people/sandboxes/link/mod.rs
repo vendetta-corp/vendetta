@@ -323,6 +323,7 @@ impl Link {
         {
             return;
         }
+        // Over this link only: the next one reads the setting again first.
         match self.call("set_team_updates", json!({"on": host}), REFRESH_CALL) {
             Ok(_) => {
                 self.snapshot.lock().unwrap().team_updates = Some(host);
@@ -659,23 +660,18 @@ impl Link {
         }
     }
 
-    /// Waits up to `timeout` for the sandbox's link to say hello.
-    pub fn ready(&self, timeout: Duration) -> Result<()> {
-        let deadline = Instant::now() + vendetta_protocol_rt::deadline::within(timeout);
-        loop {
-            if let Ok(conn) = self.conn()
-                && conn.hello.lock().unwrap().is_some()
-                && conn.fresh.load(Ordering::Acquire)
-            {
-                return Ok(());
-            }
-            if Instant::now() > deadline {
-                return self.conn().map(drop).and_then(|_| {
-                    bail!("sandbox_unreachable: {} did not answer", self.sandbox.name)
-                });
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
+    /// Whether its link answers and is read from.
+    pub fn ready(&self) -> bool {
+        !self.known().paused() && self.live()
+    }
+
+    /// Whether its worker is known to be gone, as its container is.
+    fn ended(&self) -> bool {
+        self.read.load(Ordering::Acquire)
+            && matches!(
+                self.known().state,
+                None | Some(SandboxState::Stopped | SandboxState::Updating)
+            )
     }
 
     pub fn lease(&self) -> Result<Lease> {
@@ -777,7 +773,19 @@ impl Link {
         if self.sandbox.mounts() || self.sandbox.attached {
             return;
         }
+        self.copied_by(|has| super::copies::sync(runtime, &self.sandbox, has));
+    }
+
+    /// [`Self::copy_in`] by `sync`, given what the sandbox has and returning
+    /// what it has then. One that failed may be in place all the same: what
+    /// the sandbox has is unknown, and all of it is copied again.
+    fn copied_by(
+        &self,
+        sync: impl FnOnce(&BTreeMap<String, String>) -> Result<BTreeMap<String, String>>,
+    ) {
+        let reporter = || self.conn.lock().unwrap().as_ref().map(Arc::downgrade);
         let _copying = self.copying.lock().unwrap();
+        let before = reporter();
         // Not known before a reporter's hello.
         let Some(has) = self.copied.lock().unwrap().clone() else {
             return;
@@ -785,12 +793,21 @@ impl Link {
         if has == super::copies::fingerprint(&self.sandbox) {
             return;
         }
-        match super::copies::sync(runtime, &self.sandbox, &has) {
-            Ok(now) => *self.copied.lock().unwrap() = Some(now),
-            Err(error) => eprintln!(
+        let now = sync(&has).unwrap_or_else(|error| {
+            eprintln!(
                 "Sandbox {}: copying its files in: {error:#}",
                 self.sandbox.name
-            ),
+            );
+            BTreeMap::new()
+        });
+        let mut copied = self.copied.lock().unwrap();
+        // Another reporter says itself what its container has, perhaps a new one.
+        let same = match (before, reporter()) {
+            (Some(before), Some(now)) => before.ptr_eq(&now),
+            (before, now) => before.is_none() && now.is_none(),
+        };
+        if same {
+            *copied = Some(now);
         }
     }
 

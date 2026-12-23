@@ -357,11 +357,12 @@ fn cancel_prompt(control: &mut dyn Handle, links: &Links, args: &Value) -> Resul
     else {
         return Ok(None);
     };
-    let Some(link) = links.get(name) else {
+    if links.get(name).is_none() {
         return Ok(None);
-    };
+    }
     control.require_owner_or_worker("cancel_prompt")?;
-    let mut result = link.command(
+    let mut result = links.command(
+        name,
         "cancel_prompt",
         json!({"prompt": id}),
         timeout("cancel_prompt", args),

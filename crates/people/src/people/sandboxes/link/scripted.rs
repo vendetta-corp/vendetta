@@ -143,7 +143,7 @@ impl Sandboxed {
 pub(super) struct Linked {
     pub(super) sandbox: Arc<Sandboxed>,
     pub(super) link: Arc<Link>,
-    links: Arc<Links>,
+    pub(super) links: Arc<Links>,
     published: Arc<Mutex<Vec<Event>>>,
     reading: thread::JoinHandle<()>,
     _dir: tempfile::TempDir,
@@ -188,6 +188,7 @@ fn linked_as(answers: &[(&str, Answer)], attached: bool) -> Linked {
         copied: Mutex::default(),
     });
     let reading = join(&link, &links, &scripted);
+    links.put(&link);
     Linked {
         sandbox: scripted,
         link,
@@ -223,10 +224,43 @@ fn join(link: &Arc<Link>, links: &Arc<Links>, scripted: &Arc<Sandboxed>) -> thre
     vendetta_instance::spawn(move || read(link, links, conn, reading))
 }
 
+impl Links {
+    fn put(&self, link: &Arc<Link>) {
+        let name = link.sandbox.name.clone();
+        self.links.lock().unwrap().insert(name, link.clone());
+    }
+}
+
 impl Linked {
+    /// [`Links::command`] to it.
+    pub(super) fn command(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
+        self.links.command("m", method, params, timeout)
+    }
+
+    /// Links it anew, as the supervisor does when its settings changed.
+    pub(super) fn settle_anew(&self) {
+        let mut sandbox = self.link.sandbox.clone();
+        sandbox.memory = "3g".into();
+        self.link.drop_conn();
+        let link = Arc::new(Link::new(sandbox));
+        self.links.put(&link);
+        join(&link, &self.links, &self.sandbox);
+    }
+
+    /// Lets go of it, as the supervisor does once it is removed.
+    pub(super) fn remove(&self) {
+        self.links.links.lock().unwrap().clear();
+        self.link.drop_conn();
+    }
+
     /// Links again each time its link ended, as the supervisor does, until
     /// what it returns is dropped.
     pub(super) fn relinking(&self) -> Relinking {
+        self.relinking_after(Duration::from_millis(5))
+    }
+
+    /// [`Self::relinking`], a link made `after` the last one ended.
+    pub(super) fn relinking_after(&self, after: Duration) -> Relinking {
         let go = Arc::new(AtomicBool::new(true));
         let (link, links, sandbox) = (self.link.clone(), self.links.clone(), self.sandbox.clone());
         let going = go.clone();
@@ -238,10 +272,10 @@ impl Linked {
                     .unwrap()
                     .as_ref()
                     .is_none_or(|conn| conn.closed.load(Ordering::Acquire));
+                thread::sleep(after);
                 if ended {
                     join(&link, &links, &sandbox);
                 }
-                thread::sleep(Duration::from_millis(5));
             }
         });
         Relinking(go)

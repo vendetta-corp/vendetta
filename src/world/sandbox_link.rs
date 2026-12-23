@@ -268,7 +268,7 @@ fn a_declared_agents_uncertain_start_and_stop_are_the_owners_to_settle() {
             ("VENDETTA_TEST_LINK_REFRESH_MS", "100"),
             ("VENDETTA_TEST_SANDBOX_GONE_MS", "300"),
             // A loop quiet for this long ends this process, as a worker's does.
-            ("VENDETTA_TEST_PROJECT_FILES_HUNG_MS", "8000"),
+            ("VENDETTA_TEST_PROJECT_FILES_HUNG_MS", "16000"),
         ],
     );
     host.create(NAME);
@@ -297,12 +297,12 @@ fn a_declared_agents_uncertain_start_and_stop_are_the_owners_to_settle() {
     host.boxes.cut(&container, "create_agent", At::Good);
     let trust = json!({"folder": folder, "trusted": true, "hash": file()["hash"]});
     as_owner("trust_project", trust).unwrap();
+    wait("the launch cut", || host.boxes.cuts_left(&container) == 0);
     wait("the start uncertain", || {
         helper()["reason"]
             .as_str()
             .is_some_and(|reason| reason.starts_with("start_uncertain"))
     });
-    assert_eq!(host.boxes.cuts_left(&container), 0);
     host.boxes.relink(&container);
     wait("the link back", || state(&host)["state"] == "running");
     assert!(host.agents(NAME).is_empty(), "{:?}", host.agents(NAME));

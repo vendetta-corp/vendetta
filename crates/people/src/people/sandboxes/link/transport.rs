@@ -102,7 +102,7 @@ pub(super) fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: 
         if let Some(protocol) = spoken(&first).filter(|spoken| *spoken != u64::from(LINK_PROTOCOL))
         {
             mismatched.store(true, Ordering::Release);
-            bail!("{}", mismatch(&name, &format!("link protocol {protocol}")));
+            bail!("{}", mismatch(&name, Some(protocol)));
         }
         let Up::Other(FromSandbox::Hello(hello)) =
             Up::parse(&first).context("Invalid reporter hello")?
@@ -229,7 +229,7 @@ pub(super) fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: 
                 // wire before crates/link, whatever protocol it said.
                 Up::Other(FromSandbox::Connect { s, .. }) if Side::Dialer.owns(s) => {
                     mismatched.store(true, Ordering::Release);
-                    bail!("{}", mismatch(&name, "an older link"));
+                    bail!("{}", mismatch(&name, None));
                 }
                 Up::Other(FromSandbox::Connect { s, socket }) => conn.connect(s, &socket),
                 Up::Pipe(pipe) => conn.pipes.receive(pipe),
@@ -287,8 +287,17 @@ fn spoken(hello: &[u8]) -> Option<u64> {
     serde_json::from_slice::<Value>(hello).ok()?["hello"]["protocol"].as_u64()
 }
 
-/// Why a reporter of another wire is refused, and what moves it onto this one.
-fn mismatch(name: &str, speaks: &str) -> String {
+/// Why a reporter that `speaks` another link protocol, or none that has a
+/// number, is refused, and what brings both ends onto one.
+fn mismatch(name: &str, speaks: Option<u64>) -> String {
+    if let Some(protocol) = speaks.filter(|speaks| *speaks > u64::from(LINK_PROTOCOL)) {
+        return format!(
+            "protocol mismatch: sandbox {name} runs a newer Vendetta image (link protocol \
+             {protocol}, this worker {LINK_PROTOCOL}); restart the worker (vendetta notify stop, \
+             then vendetta notify start), once Vendetta here is as new"
+        );
+    }
+    let speaks = speaks.map_or("an older link".into(), |it| format!("link protocol {it}"));
     format!(
         "protocol mismatch: sandbox {name} runs an older Vendetta image ({speaks}, this Vendetta \
          link protocol {LINK_PROTOCOL}); run vendetta sandbox update-all, or refresh the image \

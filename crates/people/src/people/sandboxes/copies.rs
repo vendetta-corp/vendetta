@@ -196,7 +196,8 @@ pub(super) fn sync(
             "Packing the sandbox's files",
         )?;
         let length = std::fs::metadata(&packed)?.len().to_string();
-        let mut arguments = vec!["/bin/sh", "-c", PLACE, "sh", &length];
+        let time = TIME.as_secs().to_string();
+        let mut arguments = vec!["/bin/sh", "-c", PLACE, "sh", &time, &length];
         arguments.extend(&mounts);
         run(
             runtime.pipe_command(&sandbox.container, true, &arguments)?,
@@ -244,20 +245,22 @@ fn pack(stage: &Path, mounts: &[&str]) -> Command {
     tar
 }
 
-/// Puts what [`pack`] packed, `$1` bytes, in place in each folder named after
+/// Puts what [`pack`] packed, `$2` bytes, in place in each folder named after
 /// it, while agents read them: what is no longer there goes, and each new file
 /// is renamed over the old one. The folder itself stays, as it may be a mount,
 /// and nothing beside it is written. Files are given to root only by root.
 ///
 /// A connection that was cut reads as the end, so fewer bytes than said change
-/// nothing; one that hangs may never end, so all is read before any lock.
+/// nothing; one that hangs may never end, so all is read before any lock, in
+/// `$1` seconds: the host waits no longer.
 const PLACE: &str = r#"set -e
 umask 022
-length=$1
-shift
+time=$1
+length=$2
+shift 2
 packed=$(mktemp)
 trap 'rm -f "$packed"' EXIT
-head -c "$length" > "$packed"
+timeout "$time" head -c "$length" > "$packed"
 [ "$(wc -c < "$packed")" -eq "$length" ] || { echo "the copy was cut" >&2; exit 1; }
 lock=3
 for d in "$@"; do
@@ -361,6 +364,11 @@ mod tests {
             std::fs::set_permissions(parent, std::fs::Permissions::from_mode(mode)).unwrap();
         }
 
+        /// The sandbox's temporary folder.
+        fn temporary(&self) -> PathBuf {
+            self.root.path().join("tmp")
+        }
+
         fn write(&self, name: &str, text: &str) {
             let path = self.host.join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -385,10 +393,22 @@ mod tests {
             length: usize,
             stream: &[u8],
         ) -> (std::process::Child, std::process::ChildStdin) {
+            self.placing_within(TIME, length, stream)
+        }
+
+        fn placing_within(
+            &self,
+            time: Duration,
+            length: usize,
+            stream: &[u8],
+        ) -> (std::process::Child, std::process::ChildStdin) {
             use std::io::Write;
+            std::fs::create_dir_all(self.temporary()).unwrap();
             let mut place = Command::new("/bin/sh")
-                .args(["-c", PLACE, "sh", &length.to_string()])
+                .args(["-c", PLACE, "sh", &time.as_secs().to_string()])
+                .arg(length.to_string())
                 .arg(&self.inside)
+                .env("TMPDIR", self.temporary())
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -561,6 +581,34 @@ mod tests {
         let (held, mark) = copied.held();
         assert_eq!(held[Path::new("CLAUDE.md")], "two");
         assert_eq!(mark, Some(digest(&copied.host, None)));
+    }
+
+    /// Nothing ends a connection whose host is gone: the copy ends itself,
+    /// and leaves nothing.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_copy_whose_connection_never_ends_gives_up() {
+        let copied = Copied::new();
+        copied.write("CLAUDE.md", "one");
+        let packed = copied.packed();
+        let (mut place, connection) =
+            copied.placing_within(Duration::from_secs(1), packed.len(), &packed[..100]);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let ended = loop {
+            if let Some(ended) = place.try_wait().unwrap() {
+                break Some(ended);
+            }
+            if Instant::now() > deadline {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        drop(connection);
+        let _ = place.wait();
+        assert!(!ended.expect("it still waits").success());
+        assert_eq!(copied.held(), (BTreeMap::new(), None));
+        let left = std::fs::read_dir(copied.temporary()).unwrap().count();
+        assert_eq!(left, 0, "its temporary file is left");
     }
 
     #[test]

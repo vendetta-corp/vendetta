@@ -271,7 +271,7 @@ pub(super) fn create(
         vendetta_agents::agents::joining::begin_in_sandbox(manager, &name, before)
     });
     let bound = timeout("create_agent", &forwarded);
-    let mut receipt = link.command("create_agent", forwarded, bound)?;
+    let mut receipt = links.command(&name, "create_agent", forwarded, bound)?;
     wrap(&name, &mut receipt);
     if let (Some(joining), Some(key)) = (&joining, receipt["process_key"].as_str()) {
         joining.keyed(key);
@@ -415,7 +415,9 @@ pub(super) fn resume(
         std::time::Instant::now() + vendetta_protocol_rt::deadline::within(Duration::from_secs(20));
     let mut process = None;
     while process.is_none() && std::time::Instant::now() < deadline {
-        if let Ok(listing) = link.call("list_agents", json!({}), Duration::from_secs(30)) {
+        let listing = super::link(links, &name)
+            .and_then(|link| link.call("list_agents", json!({}), Duration::from_secs(30)));
+        if let Ok(listing) = listing {
             process = listing["agents"]
                 .as_array()
                 .into_iter()
@@ -514,7 +516,8 @@ pub(super) fn delete_history(
         serde_json::to_value(&fresh)? == serde_json::to_value(&host)?,
         "This conversation or its chats changed; review the deletion again"
     );
-    let result = link(links, name)?.command(
+    let result = links.command(
+        name,
         "delete_history",
         serde_json::to_value(DeleteHistory {
             plan: args.plan["inner"].clone(),

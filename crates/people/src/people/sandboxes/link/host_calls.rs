@@ -166,12 +166,13 @@ pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
         return;
     };
     let take = json!({"call": call, "request_id": request_id});
-    let Ok(payload) = link.persist("host_take", take, HELD) else {
+    let name = &link.sandbox.name;
+    let Ok(payload) = links.persist(name, "host_take", take, HELD) else {
         return;
     };
     let result = (|| -> Result<Value> {
         if secrets::is_secret(&payload) {
-            return secrets::serve(&link.sandbox.name, &payload, &AtomicBool::new(false));
+            return secrets::serve(name, &payload, &AtomicBool::new(false));
         }
         if let Some(answer) = crate::people::above::above().serve_workflows(link, &payload) {
             return answer;
@@ -189,10 +190,7 @@ pub(super) fn serve_host_call(link: &Link, links: &Links, call: u64) {
         Ok(result) => json!({"call": call, "result": result}),
         Err(error) => json!({"call": call, "error": format!("{error:#}")}),
     };
-    if let Err(error) = link.persist("host_reply", reply, HELD) {
-        eprintln!(
-            "Sandbox {}: answering a plugin command: {error:#}",
-            link.sandbox.name
-        );
+    if let Err(error) = links.persist(name, "host_reply", reply, HELD) {
+        eprintln!("Sandbox {name}: answering a plugin command: {error:#}");
     }
 }

@@ -189,7 +189,8 @@ fn an_old_reporter_is_refused_at_once_and_never_spins() {
     let links = Arc::new(links);
     // Older ones, whose hellos lack what this one's says, and one that speaks
     // this protocol but numbers its pipes as they did.
-    for protocol in [2, 4, LINK_PROTOCOL] {
+    // A newer one is refused the same way, and says which end is behind.
+    for protocol in [2, 4, LINK_PROTOCOL, LINK_PROTOCOL + 1] {
         let dir = tempfile::tempdir().unwrap();
         let count = dir.path().join("count");
         let link = Arc::new(Link::new(sandbox("m")));
@@ -205,10 +206,16 @@ fn an_old_reporter_is_refused_at_once_and_never_spins() {
             .unwrap_or(0);
         assert!(read_lines <= 2, "protocol {protocol}: {read_lines} lines");
         let error = link.known().error.unwrap_or_default();
+        let cures = if protocol > LINK_PROTOCOL {
+            ["runs a newer Vendetta image", "restart the worker"]
+        } else {
+            [
+                "vendetta sandbox update-all",
+                "vendetta sandbox image refresh",
+            ]
+        };
         assert!(
-            error.contains("protocol mismatch")
-                && error.contains("vendetta sandbox update-all")
-                && error.contains("vendetta sandbox image refresh"),
+            error.contains("protocol mismatch") && cures.iter().all(|cure| error.contains(cure)),
             "{error}"
         );
         assert!(conn.closed.load(Ordering::Acquire));
@@ -431,6 +438,51 @@ fn a_copied_in_sandbox_is_told_only_once_its_files_are_there() {
     assert!(!link.files_current(), "the files changed since the copy");
     // A mounted sandbox sees the host's files itself.
     assert!(Link::new(sandbox("near")).files_current());
+}
+
+/// The connection may end after the script inside had it all.
+#[test]
+fn a_copy_that_failed_is_made_again_though_the_files_are_as_before() {
+    let claude = tempfile::tempdir().unwrap();
+    let write = |text: &str| std::fs::write(claude.path().join("settings.json"), text).unwrap();
+    let mut copied = sandbox("far");
+    copied.no_binds = true;
+    copied.claude_dir = Some(claude.path().to_path_buf());
+    let link = Link::new(copied);
+    let held = || super::super::copies::fingerprint(&link.sandbox);
+    write("one");
+    *link.copied.lock().unwrap() = Some(held());
+    write("two");
+    link.copied_by(|_| anyhow::bail!("its connection ended"));
+    write("one");
+    assert!(!link.files_current());
+    link.copied_by(|has| {
+        assert!(has.is_empty(), "{has:?}");
+        Ok(held())
+    });
+    assert!(link.files_current());
+
+    // A container made meanwhile has none of it, as its reporter said.
+    write("two");
+    let conn = deaf();
+    link.copied_by(|_| {
+        *link.conn.lock().unwrap() = Some(conn.clone());
+        *link.copied.lock().unwrap() = Some(BTreeMap::new());
+        Ok(held())
+    });
+    assert!(!link.files_current());
+    conn.close();
+}
+
+/// Its reading ended while another thread, which marked it closed, has yet
+/// to end the process.
+#[test]
+fn a_reporter_still_running_when_its_link_is_reaped_is_ended_first() {
+    let conn = deaf();
+    conn.closed.store(true, Ordering::Release);
+    let started = Instant::now();
+    conn.carrier.lock().unwrap().reap();
+    assert!(started.elapsed() < Duration::from_secs(15));
 }
 
 #[test]
