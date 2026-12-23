@@ -174,6 +174,10 @@ pub struct LaunchLogin {
     /// it would wait at its sign-in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub missing: bool,
+    /// The coordinator serves this worker no such login, which the config or
+    /// Sharing names: it runs no proxy for it, or the worker joined none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unserved: bool,
 }
 
 /// What placement rules deny one harness on one place (`options.placement`).

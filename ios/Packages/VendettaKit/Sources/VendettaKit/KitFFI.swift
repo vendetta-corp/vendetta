@@ -9952,8 +9952,8 @@ public struct KitLoginEntry {
      */
     public var selected: Bool
     /**
-     * That there is no such login to start on, and where to sign in: a note
-     * while it is the selected one, which still may be picked.
+     * That there is no such login to start on, and where to sign in if that
+     * helps: a note while it is the selected one, which still may be picked.
      */
     public var missing: String?
 
@@ -9980,8 +9980,8 @@ public struct KitLoginEntry {
          * the first allowed.
          */selected: Bool, 
         /**
-         * That there is no such login to start on, and where to sign in: a note
-         * while it is the selected one, which still may be picked.
+         * That there is no such login to start on, and where to sign in if that
+         * helps: a note while it is the selected one, which still may be picked.
          */missing: String?) {
         self.provider = provider
         self.source = source

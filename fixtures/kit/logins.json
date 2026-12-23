@@ -42,6 +42,16 @@
         ],
         "default_login": {"provider": "codex", "source": "coordinator"}
       },
+      {
+        "provider": "agy",
+        "models": [],
+        "team": {},
+        "logins": [
+          {"provider": "google", "source": "own", "label": "Google · This worker"},
+          {"provider": "google", "source": "coordinator", "label": "Google · Coordinator", "unserved": true}
+        ],
+        "default_login": {"provider": "google", "source": "coordinator"}
+      },
       {"provider": "opencode", "models": [], "team": {}}
     ],
     "placement": {
@@ -63,6 +73,12 @@
     }
   },
   "rows": [
+    {
+      "place": "", "provider": "agy",
+      "labels": ["Google on this computer", "Google on the coordinator (not served)"],
+      "denied": false, "reason": null, "selected": "google/coordinator", "denials": {},
+      "missing": {"google/coordinator": "The coordinator serves no Google login"}
+    },
     {
       "place": "host", "provider": "omp", "host": "desk",
       "denied": false, "reason": null, "selected": "claude/own", "denials": {},

@@ -851,6 +851,11 @@ export interface LaunchLogin {
 	 * it would wait at its sign-in.
 	 */
 	missing?: boolean;
+	/**
+	 * The coordinator serves this worker no such login, which the config or
+	 * Sharing names: it runs no proxy for it, or the worker joined none.
+	 */
+	unserved?: boolean;
 }
 
 /** A login a placement rule denies, and why. */

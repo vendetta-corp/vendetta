@@ -160,18 +160,23 @@ pub fn label(provider: &str, login: LoginProvider, source: Login) -> String {
 }
 
 /// Whether a start of `provider` on `login` from `source` has none to run on:
-/// the coordinator's while it has none; this worker's own where the
+/// the coordinator's where it said so; this worker's own where the
 /// coordinator said it has none either, and nothing while the harness
 /// cannot tell.
 fn missing(provider: &str, login: LoginProvider, source: Login) -> bool {
     if login == LoginProvider::Native || vendetta_base::settings::sandboxes::inside() {
         return false;
     }
-    if source == Login::Coordinator {
-        return !coordinator_has(login);
-    }
     crate::agents::above::above().coordinator_has(login) == Some(false)
-        && crate::agents::harnesses::signed_out(provider, login)
+        && (source == Login::Coordinator || crate::agents::harnesses::signed_out(provider, login))
+}
+
+/// Whether `source` is a coordinator that serves this worker no login: it
+/// runs no proxy for it, or there is none.
+fn unserved(source: Login) -> bool {
+    source == Login::Coordinator
+        && !vendetta_base::settings::sandboxes::inside()
+        && !vendetta_base::proxies::claude()
 }
 
 /// `provider`'s logins in `launch_options`: every one a start may pick here,
@@ -187,6 +192,7 @@ pub fn offered(provider: &str) -> (Vec<LaunchLogin>, Option<AgentLogin>) {
                     source: source.into(),
                     label: label(provider, login, source),
                     missing: missing(provider, login, source),
+                    unserved: unserved(source),
                 })
         })
         .collect();

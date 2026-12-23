@@ -300,7 +300,7 @@ login"), and `vendetta agent create --login codex=coordinator` does the same (`-
 takes Codex from its configured source). `[harnesses.ID] login = "codex"` sets the default,
 else the first the harness runs on; the harness's other logins stay routed as configured.
 The coordinator's is offered only while joined to a coordinator that serves it; one your
-config names that the coordinator doesn't have stays listed, as not signed in. A resume keeps the
+config names that the coordinator doesn't have or serve stays listed, saying so. A resume keeps the
 agent's logins.
 The agent's details show them (`vendetta agent info`). Sandbox projects' agents take what
 Sharing grants their sandbox.

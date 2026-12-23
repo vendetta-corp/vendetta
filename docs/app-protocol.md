@@ -1641,7 +1641,7 @@ worktrees, `gone` once its folder is), `project_set {id, name?, color?, default_
 (`project_set`: sets each field given, `color` 0 to 11, `default_place` one of its
 `places`; replies `{}`, and a `projects` event and the group's `group` event follow),
 `options` (`launch_options`, replied as
-`{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?}], team:{model?, effort?}, logins?:[{provider, source, label, missing?}], default_login?:{provider, source}}], project_teams?, placement?}`:
+`{default_provider, ephemeral_after_ms, providers:[{provider, models:[{id, name, login?, source?}], team:{model?, effort?}, logins?:[{provider, source, label, missing?, unserved?}], default_login?:{provider, source}}], project_teams?, placement?}`:
 what `create` may take, `project_teams` (`{PROJECT: {PROVIDER: {model?, effort?}}}`) a
 project's team settings where its workflows set others than `team`; its efforts are the [harness](#harnesses)'s, and a running agent of one
 with `changes_model_live` takes `set_choice`. `logins` is every login a new agent of the
@@ -1650,7 +1650,8 @@ harness's own; `source` `own` or `coordinator`, coordinator ones only while join
 served, and not those it said it has none of unless the config or Sharing names it; `label` what the Login row calls a `native` one,
 the others worded by their computer; `missing` (`true`) that there is no such login: a
 `coordinator` one the coordinator doesn't have, an `own` one neither has, where its harness
-can tell (Codex, and Claude but on macOS)),
+can tell (Codex, and Claude but on macOS); `unserved` (`true`) that the coordinator serves
+this worker no such login, running no proxy for it or not joined),
 `default_login` the one a create naming none takes;
 a model's `login` is the login it runs on (absent: every one), `source` set when only that
 source has it, so the model list shows the picked login's. `placement`

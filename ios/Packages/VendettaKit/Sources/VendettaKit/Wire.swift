@@ -1382,12 +1382,16 @@ public struct WireLaunchLogin: Codable, Equatable, Sendable {
 	/// have, an `own` one neither it nor this worker has. An agent started on
 	/// it would wait at its sign-in.
 	public let missing: Bool?
+	/// The coordinator serves this worker no such login, which the config or
+	/// Sharing names: it runs no proxy for it, or the worker joined none.
+	public let unserved: Bool?
 
-	public init(provider: WireLoginProvider, source: WireLoginSource, label: String, missing: Bool?) {
+	public init(provider: WireLoginProvider, source: WireLoginSource, label: String, missing: Bool?, unserved: Bool?) {
 		self.provider = provider
 		self.source = source
 		self.label = label
 		self.missing = missing
+		self.unserved = unserved
 	}
 }
 
