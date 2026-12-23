@@ -185,6 +185,65 @@ fn a_row_on_a_host_keeps_that_it_failed_or_waits_before_its_title() {
     }
 }
 
+/// So it is on the owner's own computer; there every other row, and one that
+/// fits, is cut only in what it is doing.
+#[test]
+fn a_narrow_row_says_that_it_failed_or_waits_and_where_it_runs() {
+    let icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+    let title = "Plan the week's dinners from what is left in the pantry";
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    let topic = &mut frames[0]["topics"][1];
+    topic["title"] = json!(title);
+    topic["worker"] = json!({"id": "00112233aabbccdd", "name": "workshop-linux-01"});
+    topic["sandbox"] = json!({"name": "groceries", "state": "running"});
+    let mut row = |state: &str, failed: Option<&str>, width: u16| {
+        let topic = &mut frames[0]["topics"][1];
+        topic["state"] = json!(state);
+        topic["declared"] = failed.map_or(Value::Null, |failed| {
+            json!({"folder": "/p", "id": "dinners", "paused": false, "idle_stopped": false, "failed": failed})
+        });
+        let mut view = view(&frames);
+        crate::test_support::rows(width, 40, |frame| {
+            view.draw(frame, frame.area(), &icons, true, None)
+        })
+        .into_iter()
+        .find(|line| line.contains("Plan"))
+        .unwrap()
+    };
+    let words = |row: &str| row.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (state, failed, says) in [
+        (
+            "exited",
+            Some("no room for it there"),
+            "Failed to start: no room for it there",
+        ),
+        ("question", None, "Question"),
+        ("approval", None, "Approval"),
+    ] {
+        let whole = row(state, failed, 160);
+        let (line, age) = whole.trim_end().rsplit_once(' ').unwrap();
+        assert!(line.contains(title) && line.contains(says), "{whole}");
+        let least = says.split(' ').next().unwrap();
+        let needs = line.trim_end().chars().count() + 1 + age.len();
+        for width in 48..160 {
+            let row = row(state, failed, width as u16);
+            assert!(
+                row.contains(least) && row.contains("wor…-01") && row.trim_end().ends_with(age),
+                "{width}: {row}"
+            );
+            assert_eq!(
+                words(&row) == words(&whole),
+                width >= needs,
+                "{width}: {row}"
+            );
+        }
+    }
+    for width in 80..160 {
+        let row = row("running", None, width);
+        assert!(row.contains(title), "{width}: {row}");
+    }
+}
+
 /// The open chat says in words that its sandbox is down, on its own computer
 /// too; it neither works nor offers a stop then. One that ended with it reads
 /// as ever.
@@ -3347,13 +3406,14 @@ fn a_long_mark_is_cut_so_the_rows_age_shows_in_a_narrow_list() {
     let mut view = view(&[teams()]);
     let failing = view.model.topic("t4").unwrap().clone();
     let age = vendetta_kit::words::ago(view.model.chat.activity(&failing), super::now_ms());
-    for width in [60, 100] {
+    // The list is 21 cells wide in the first: no room for the title too.
+    for (width, says) in [(60, "  Failed …"), (100, "Failing  Failed to start")] {
         let row = drawn(&mut view, width, 24)
             .into_iter()
             .map(|r| r.chars().take(36).collect::<String>())
-            .find(|r| r.contains(" Failing "))
+            .find(|r| r.contains("Failed"))
             .unwrap();
-        assert!(row.contains("Failing  F"), "{row}");
+        assert!(row.contains(says), "{row}");
         assert!(row.contains("…"), "{row}");
         assert!(row.trim_end().ends_with(&format!(" {age}")), "{row}");
     }

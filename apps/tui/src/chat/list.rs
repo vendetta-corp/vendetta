@@ -305,9 +305,9 @@ const WORDS_KEEP: [usize; 2] = [18, 10];
 
 /// One chat row's line, `key` its open key, and which of its spans is the
 /// one to cut when the row is narrow: the draft, the kit's mark, or what it
-/// is doing. One in a sandbox on a host names both computers in `width`, half
-/// of it at least: that mark, then the title, gives way to them. The title
-/// goes first where the words say that it didn't start or waits on the owner.
+/// is doing. Where the words say that it didn't start or waits on the owner
+/// it is cut to `width` here, its title first. So is one in a sandbox on a
+/// host, its words first: it names both computers, in half of `width` at least.
 pub(crate) fn chat_line(
     model: &Model,
     topic: &Topic,
@@ -361,11 +361,7 @@ pub(crate) fn chat_line(
         ..chat_row::RowFacts::default()
     });
     let title = spans.len() - 1;
-    let failed = matches!(look.mark, Some(chat_row::Mark::Failed { .. }));
-    let waits = model
-        .state_of(topic)
-        .is_some_and(AgentState::needs_attention);
-    let must_read = draft.is_none() && (failed || waits);
+    let mut must_read = false;
     let mut flexible = None;
     if let Some(draft) = draft {
         spans.push(Span::styled("  Draft: ", Style::default().fg(DRAFT)));
@@ -375,6 +371,7 @@ pub(crate) fn chat_line(
             Style::default().fg(MUTED),
         ));
     } else if let Some(chat_row::Mark::Failed { label }) = &look.mark {
+        must_read = true;
         flexible = Some(spans.len());
         spans.push(Span::styled(
             format!("  {label}"),
@@ -387,6 +384,7 @@ pub(crate) fn chat_line(
             Style::default().fg(MUTED),
         ));
     } else if let Some(doing) = doing(topic, unreachable, now_ms) {
+        must_read = matches!(doing.as_str(), "Question" | "Approval");
         flexible = Some(spans.len());
         spans.push(Span::styled(
             format!("  {doing}"),
@@ -410,12 +408,13 @@ pub(crate) fn chat_line(
             Style::default().fg(MUTED),
         ));
     }
-    if let Some((sandbox, on)) = topic
+    let muted = Style::default().fg(MUTED);
+    let hosted = topic
         .sandbox
         .as_ref()
-        .and_then(|s| Some((s, s.host.clone()?)))
-    {
-        let muted = Style::default().fg(MUTED);
+        .and_then(|s| Some((s, s.host.clone()?)));
+    let on_host = hosted.is_some();
+    if let Some((sandbox, on)) = hosted {
         spans.push(Span::styled(
             format!("  {} ", icons.get(Icon::Sandbox)),
             muted,
@@ -427,30 +426,27 @@ pub(crate) fn chat_line(
             Some(on),
             width.saturating_sub(used).max(width / 2),
         );
-        let place = Span::styled(place.unwrap_or_default(), muted);
-        let mut over = (used + place.width()).saturating_sub(width);
-        let order = match flexible {
-            Some(at) if must_read => {
-                let [most, least] = WORDS_KEEP;
-                vec![
-                    (title, TITLE_KEEPS),
-                    (at, most),
-                    (at, least),
-                    (title, 0),
-                    (at, 0),
-                ]
-            }
-            at => at.into_iter().chain([title]).map(|at| (at, 0)).collect(),
-        };
-        for (at, keeps) in order {
-            over = give_way(&mut spans[at], over, keeps);
-        }
-        spans.push(place);
+        spans.push(Span::styled(place.unwrap_or_default(), muted));
     } else if let Some(worker) = worker_tag(model, topic, icons) {
-        spans.push(Span::styled(
-            format!("  {worker}"),
-            Style::default().fg(MUTED),
-        ));
+        spans.push(Span::styled(format!("  {worker}"), muted));
+    }
+    let order = match flexible {
+        Some(at) if must_read => {
+            let [most, least] = WORDS_KEEP;
+            vec![
+                (title, TITLE_KEEPS),
+                (at, most),
+                (at, least),
+                (title, 0),
+                (at, 0),
+            ]
+        }
+        at if on_host => at.into_iter().chain([title]).map(|at| (at, 0)).collect(),
+        _ => Vec::new(),
+    };
+    let mut over = Line::from(spans.clone()).width().saturating_sub(width);
+    for (at, keeps) in order {
+        over = give_way(&mut spans[at], over, keeps);
     }
     (Line::from(spans), flexible)
 }
@@ -546,6 +542,11 @@ fn give_way(span: &mut Span<'static>, over: usize, keeps: usize) -> usize {
     over.saturating_sub(whole - span.width())
 }
 
+/// What a row's age takes, with the space before it.
+fn age_width(age: &str) -> usize {
+    if age.is_empty() { 0 } else { age.len() + 1 }
+}
+
 /// A chat's row: its line, then its age at the right edge, and its last words, beneath it in `two` lines, else after it where there is room.
 fn chat_item(
     mut line: Line<'static>,
@@ -564,7 +565,7 @@ fn chat_item(
         }
         vec![Span::styled(text, muted)]
     };
-    let age_width = if age.is_empty() { 0 } else { age.len() + 1 };
+    let age_width = age_width(&age);
     // The age always shows: a long mark or draft is cut with "…" first.
     let over = (line.width() + age_width).saturating_sub(width);
     if let Some(span) = flexible.and_then(|at| line.spans.get_mut(at)) {
@@ -646,20 +647,19 @@ pub(crate) fn draw(
                 match model.topic(topic) {
                     Some(chat) => {
                         let age = vendetta_kit::words::ago(model.chat.activity(chat), now_ms);
-                        let picked = picked.contains(topic);
-                        let beside = age.len() + 1 + if picked { 2 } else { 0 };
+                        let tag = picked.contains(topic).then(|| {
+                            Span::styled(
+                                format!("{} ", icons.get(Icon::Tagged)),
+                                Style::default().fg(ACCENT),
+                            )
+                        });
+                        let beside = age_width(&age) + tag.as_ref().map_or(0, Span::width);
                         let room = width.saturating_sub(beside);
                         let (mut line, mut flexible) =
                             chat_line(model, chat, *depth, key.as_deref(), icons, now_ms, room);
-                        if picked {
+                        if let Some(tag) = tag {
                             flexible = flexible.map(|at| at + 1);
-                            line.spans.insert(
-                                1,
-                                Span::styled(
-                                    format!("{} ", icons.get(Icon::Tagged)),
-                                    Style::default().fg(ACCENT),
-                                ),
-                            );
+                            line.spans.insert(1, tag);
                         }
                         if model.open.as_deref() == Some(topic) {
                             line = line.style(Style::default().add_modifier(Modifier::BOLD));
