@@ -232,7 +232,7 @@ pub(crate) fn prepare_input(
     hint: Option<&Path>,
 ) -> Result<String> {
     let since = chrono::Utc::now().timestamp_millis();
-    match read(provider, session_id, conversation, hint, None) {
+    match read(provider, session_id, conversation, hint, None, false) {
         Ok(result) => Ok(result.cursor),
         Err(error) if missing_file(&error) && provider.capabilities.defers_baseline => {
             deferred_cursor(provider, session_id, conversation, since)
@@ -288,12 +288,15 @@ fn missing_file(error: &anyhow::Error) -> bool {
     })
 }
 
+/// The completed replies past `supplied_cursor`. Those of an agent whose
+/// process has `ended` are never held back.
 pub(crate) fn read(
     provider: &Kit,
     session_id: &str,
     conversation: &str,
     hint: Option<&Path>,
     supplied_cursor: Option<&str>,
+    ended: bool,
 ) -> Result<ReadResult> {
     ensure!(
         provider.capabilities.transcripts,
@@ -333,10 +336,11 @@ pub(crate) fn read(
     })();
     let (path, mut file) = match source {
         Ok(source) => source,
+        // Not written yet, or gone with nothing left that would write it.
         Err(error)
             if supplied
                 .as_ref()
-                .is_some_and(|cursor| cursor.awaiting_user_since_ms.is_some())
+                .is_some_and(|cursor| ended || cursor.awaiting_user_since_ms.is_some())
                 && missing_file(&error) =>
         {
             return Ok(ReadResult {
@@ -420,6 +424,7 @@ pub(crate) fn read(
             current_len,
             blob_root.as_deref(),
             &path,
+            ended,
         )? {
             scan
         } else {

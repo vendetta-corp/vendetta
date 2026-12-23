@@ -104,6 +104,7 @@ fn messages_read(
         conversation: conversation.into(),
         cursor: cursor.map(|cursor| Cursor(cursor.into())),
         since_ms: None,
+        ended: false,
     }
 }
 

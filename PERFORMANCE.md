@@ -397,7 +397,7 @@ arenas) / with twelve / after:
 - Nightly: `.github/workflows/perf.yml` runs `tests/perf/nightly.py`: three
   `server_bench.py --counts` runs and the kit's benchmarks, medians held to
   `tests/perf/baseline.json`. A regression past its tolerance fails the run and files or updates
-  one GitHub issue per metric. `--counts` gives per-request syscall counts (`/proc` stat opens,
+  one GitHub issue per call, phase or kit benchmark. `--counts` gives per-request syscall counts (`/proc` stat opens,
   stats, history stats), which barely move between machines; prefer adding a count to a timing.
   Change a baseline on purpose: download the run's `perf-results` artifact, run
   `python3 tests/perf/nightly.py --compare perf-results.json --update-baseline`, and commit

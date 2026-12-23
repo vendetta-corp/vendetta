@@ -131,6 +131,52 @@ fn a_stop_archives_its_topic_though_what_it_dropped_cannot_be_said() {
     assert!(router.state.topics[0].closed);
 }
 
+/// The last answer of an ended agent left uncertain on its way: the chat still
+/// hears that the agent ended and what was dropped, and its topic stays open.
+#[test]
+fn a_stop_says_what_it_did_though_the_last_answer_is_uncertain() {
+    let (_directory, harness, mut router) = platform_fixture("approval", true);
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "dropped sentinel", false);
+    router.tick().unwrap();
+    set_state(&harness, "running");
+    {
+        let mut h = harness.lock();
+        // The answer lies past the pages one tick reads, so /stop comes first.
+        let mut cursor = "baseline".to_owned();
+        for page in 0..PAGES_PER_TICK {
+            let next = format!("page-{page}");
+            h.batches.insert(Some(cursor), batch(&next, &[], true));
+            cursor = next;
+        }
+        h.batches.insert(
+            Some(cursor),
+            batch("finished", &[("last", "LAST ANSWER")], false),
+        );
+        h.fail_send_at = Some(h.send_attempts + 1);
+        h.sent.clear();
+    }
+    update(&mut router, &harness, 2, "/stop", false);
+    let _ = router.tick();
+    assert_eq!(harness.lock().lifecycle, ["terminated"]);
+    assert!(matches!(
+        router.state.topics[0].pending,
+        Some(Pending::Reply { .. })
+    ));
+    assert!(!router.state.topics[0].closed);
+    let said: Vec<_> = harness
+        .lock()
+        .sent
+        .iter()
+        .filter_map(|message| message["text"].as_str().map(str::to_owned))
+        .collect();
+    let times = |text: &str| said.iter().filter(|said| said.contains(text)).count();
+    assert_eq!(times("dropped"), 1, "{said:?}");
+    assert_eq!(times("Agent exit confirmed"), 1, "{said:?}");
+    assert_eq!(times("once that is settled"), 1, "{said:?}");
+    assert_eq!(times("send a new prompt here"), 0, "{said:?}");
+}
+
 /// An answer to a question that is gone stays one: refused, never held to go
 /// as an ordinary prompt.
 #[test]

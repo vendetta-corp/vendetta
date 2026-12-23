@@ -490,16 +490,35 @@ pub fn session_file_of(provider: &str, session_id: &str) -> Option<String> {
 }
 
 fn session_file_in(dir: &Path, provider: &str, session_id: &str) -> Option<String> {
+    newest_of(dir, provider, session_id, |entry| {
+        !entry.session_file.is_empty()
+    })
+    .map(|entry| entry.session_file)
+}
+
+/// The folder the history last recorded for this conversation, if any.
+pub fn cwd_of(provider: &str, session_id: &str) -> Option<String> {
+    newest_of(&directory(), provider, session_id, |entry| {
+        !entry.cwd.is_empty()
+    })
+    .map(|entry| entry.cwd)
+}
+
+fn newest_of(
+    dir: &Path,
+    provider: &str,
+    session_id: &str,
+    has: impl Fn(&Entry) -> bool,
+) -> Option<Entry> {
     load(dir, chrono::Utc::now().timestamp_millis())
         .into_iter()
         .filter(|entry| {
             entry.provider == provider
                 && entry.session_id == session_id
                 && !session_id.is_empty()
-                && !entry.session_file.is_empty()
+                && has(entry)
         })
         .max_by_key(|entry| entry.updated_ms)
-        .map(|entry| entry.session_file)
 }
 
 fn conversation_deleted_in(dir: &Path, provider: &str, session_id: &str) -> Result<bool> {

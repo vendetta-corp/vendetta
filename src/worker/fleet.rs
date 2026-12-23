@@ -117,9 +117,12 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             );
             return Ok(Some(listing));
         }
-        // Another worker's conversation is unknown here, never gone.
+        // Another worker's conversation is unknown here, never gone, while
+        // this host is of the fleet.
         anyhow::ensure!(
-            name != "list_history" || named_elsewhere(args).is_empty(),
+            name != "list_history"
+                || named_elsewhere(args).is_empty()
+                || !vendetta_projects::projects::registry::coordinated(),
             "worker_unreachable: its worker is reached through the coordinator, and this host is not linked to it"
         );
         return Ok(None);
@@ -699,7 +702,7 @@ fn named_elsewhere(args: &Value) -> Vec<String> {
 /// worker, which finds one of any age while its transcript is kept, where the
 /// fleet's listings hold only each worker's newest journals of the week. A
 /// worker that cannot be asked fails the call: its conversation is unknown,
-/// never gone.
+/// never gone. For one that left the fleet the coordinator answers: none.
 fn named_history(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Value> {
     let mut listing = control.call_inner("list_history", args.clone())?;
     let names: std::collections::HashMap<String, String> = enrolled().into_iter().collect();

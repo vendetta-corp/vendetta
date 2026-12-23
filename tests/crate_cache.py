@@ -61,7 +61,8 @@ def main():
         registry.write_text('pub fn seven() -> u32 { 7 }\n')
         env = {**os.environ, 'VENDETTA_FIXED_ROOT': str(temp / 'fixed'), 'VENDETTA_CRATE_CACHE_DIR': str(store),
                'CARGO_HOME': str(cargo)}
-        for name in ('VENDETTA_SCCACHE', 'CC_TEST', 'VENDETTA_CRATE_CACHE', 'VENDETTA_CRATE_CACHE_WAIT'):
+        for name in ('VENDETTA_SCCACHE', 'VENDETTA_SCCACHE_PORT', 'CC_TEST', 'VENDETTA_CRATE_CACHE',
+                     'VENDETTA_CRATE_CACHE_WAIT'):
             env.pop(name, None)
 
         def command(where, name, emit='dep-info,metadata', test=False):
