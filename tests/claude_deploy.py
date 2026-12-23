@@ -69,7 +69,7 @@ REPORT = 'SYNTHETIC RELOAD REPORT'
 BACKGROUND_REPLY = 'SYNTHETIC BACKGROUND REPLY'
 SPAWN_ID = 'toolu_owned_reload_spawn'
 WAIT_ID = 'toolu_owned_reload_wait'
-# The longest the reloaded Mod's helper may take to report, from Claude's reload.
+# The longest the reloaded Mod's helper may take to report, from its start.
 TAKEOVER_S = int(os.environ.get('VENDETTA_TEST_RELOAD_TAKEOVER_MS', '8000')) / 1000
 kinds = []
 held = threading.Event()
@@ -339,30 +339,25 @@ def main():
         wait(lambda: 'task' in kinds, f'The background subagent never ran its command:\n{screen("idle")}\n{kinds}',
              timeout=60)
         before = own()
-        # Claude's own notices of each Mod reload, the scrollback included.
-        reloads = lambda: tmux('capture-pane', '-p', '-S', '-', '-t', 'idle').count('vendetta: reloaded')
-        reloaded = reloads()
         bridge.write_text(bridge.read_text() + '\n// A third owned test change.\n')
         wait(lambda: BACKGROUND_REPLY in screen('idle'), f'The background turn did not finish:\n{screen("idle")}',
              timeout=60)
         turn_ended = time.monotonic()
-        # When Claude reloads the Mod is its own, and slow on a loaded host: the takeover is
-        # timed from the reload.
-        wait(lambda: reloads() > reloaded, f'Claude did not reload the Mod again:\n{screen("idle")}', timeout=60)
-        ended = time.monotonic()
+        # When Claude reloads the Mod is its own, slow on a loaded host, and since 2.1.347 not
+        # told in the transcript: the reload shows in its helper, while the old Mod holds the call.
         wait(lambda: own() - before,
-             f'The reloaded Mod\'s helper did not take over while the old Mod held a call:\n{screen("idle")}',
-             timeout=TAKEOVER_S)
+             lambda: f'The reloaded Mod\'s helper did not take over while the old Mod held a call:\n{screen("idle")}',
+             timeout=60)
+        ended = time.monotonic()
         wait(lambda: states()['idle'] not in (None, 'unknown'),
-             f'The session read unknown after the reload:\n{screen("idle")}',
-             timeout=max(.5, TAKEOVER_S - (time.monotonic() - ended)))
+             lambda: f'The session read unknown after the reload:\n{screen("idle")}', timeout=TAKEOVER_S)
         assert not GATE.exists() and 'report' not in kinds, kinds
         took = time.monotonic() - ended
         since_turn = time.monotonic() - turn_ended
         GATE.touch()
         wait(lambda: 'report' in kinds, f'The subagent never reported:\n{screen("idle")}\n{kinds}', timeout=60)
         wait(idle, f'Claude did not read idle once the subagent ended:\n{screen("idle")}', timeout=60)
-        print(f'PASS a reloaded Mod reports {took:.1f}s after Claude reloaded it ({since_turn:.1f}s after the turn) '
+        print(f'PASS a reloaded Mod reports {took:.1f}s after its helper started ({since_turn:.1f}s after the turn) '
               'while the old one holds a background call')
         # Its helper exits while the Mod's requests wait on it unanswered: held still, then replaced.
         before = own()
