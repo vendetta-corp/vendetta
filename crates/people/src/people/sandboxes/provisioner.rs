@@ -344,11 +344,12 @@ impl Runtime {
         }
         let pulls = self.describe()?.pulls;
         if let Some(repository) = &pulls {
-            // It becomes an argument and a record: no tag, and no login in it.
+            // It becomes an argument and a record; what is wrong is not repeated, as
+            // it may be a login.
             anyhow::ensure!(
                 vendetta_base::settings::sandboxes::valid_registry(repository),
-                "The host's registry must be an image name without a tag or a login, as \
-                 registry.example/me/sandbox"
+                "The host's registry must be the registry's host and a lower-case name, with no \
+                 tag and no login, as registry.example/me/sandbox"
             );
         }
         PULLS

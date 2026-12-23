@@ -7,6 +7,7 @@ use super::super::{
     clone::{self, At, Loose, lacking, owner_git as git, unknown_heads},
     container::{plural, run as checked},
     provisioner::{Container, Status},
+    ssh_hosts,
 };
 use super::{Sandboxes, lifecycle::owns_volume};
 use anyhow::{Context, Result, bail, ensure};
@@ -37,26 +38,27 @@ pub(super) fn clone_holds(
     }
     let image = match container {
         Some(container) => container.image.clone(),
-        None => {
-            let built = context.images_for(sandbox)?.built()?;
-            let named = built
-                .map(|built| context.named(sandbox, &built))
-                .transpose()?;
-            let there = match &named {
-                Some(named) if sandbox.remote() => named.there(),
-                // The record outlives the image.
-                Some(named) => runtime.image_id(&named.run)?.is_some(),
-                None => false,
-            };
-            named
-                .filter(|_| there)
-                .context(
-                    "it has no container, and no sandbox image is there to read its clone with",
-                )?
-                .run
-        }
+        None => image_there(context, sandbox)?
+            .context("it has no container, and no sandbox image is there to read its clone with")?,
     };
     clone::read(&runtime, sandbox, At::Image(&image), all)
+}
+
+/// An image `sandbox`'s runtime has, to read its clone with: the one built
+/// last, or where it is pulled the one its host pulled last, as nobody may
+/// have pushed a newer one.
+fn image_there(context: &Sandboxes, sandbox: &Sandbox) -> Result<Option<String>> {
+    let runtime = context.on(sandbox)?;
+    if let Some((on, _)) = &sandbox.on_host
+        && runtime.pulls()?.is_some()
+    {
+        return Ok(ssh_hosts::pulled(&context.state, on));
+    }
+    let Some(built) = context.images_for(sandbox)?.built()? else {
+        return Ok(None);
+    };
+    // The record outlives the image.
+    Ok(runtime.image_id(&built.tag)?.map(|_| built.tag))
 }
 
 /// Branches in a mounted clone whose commits the owner's repo does not have.
@@ -93,9 +95,12 @@ pub(super) fn unfetched(
         if container.is_none() && !owns_volume(context, sandbox, &sandbox.clone_volume)? {
             return Ok(Vec::new());
         }
+        let (is, then) = match container {
+            Some(_) => ("does not run", "start"),
+            None => ("has no container", "create"),
+        };
         bail!(
-            "it does not run, and reading them would start one for it: \
-             vendetta sandbox start {} first",
+            "it {is}, and reading them would start one for it: vendetta sandbox {then} {} first",
             sandbox.name
         );
     }

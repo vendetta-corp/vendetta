@@ -287,21 +287,24 @@ pub(crate) fn valid_image(image: &str) -> bool {
         })
 }
 
-/// An image name whose registry host may name a port (`host:5000/name`).
+/// An image's name with its registry's host (`host:5000/me/name`). A runtime
+/// takes a first part with no dot and no port for a folder of a registry of
+/// its own choice, so that is none.
 pub fn valid_registry(registry: &str) -> bool {
-    let Some((host, name)) = registry.split_once('/') else {
+    let Some((place, name)) = registry.split_once('/') else {
         return false;
     };
-    let host = match host.split_once(':') {
-        Some((host, port)) => {
-            if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
-                return false;
-            }
-            host
-        }
-        None => host,
+    let (host, port) = match place.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (place, None),
     };
-    valid_image(host) && !host.contains('/') && valid_image(name)
+    let ends = |part: &str| part.ends_with(|last: char| last.is_ascii_alphanumeric());
+    (host == "localhost" || host.contains('.') || port.is_some())
+        && port
+            .is_none_or(|port| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()))
+        && host.split('.').all(|part| valid_image(part) && ends(part))
+        && name.len() <= 128
+        && name.split('/').all(|part| valid_image(part) && ends(part))
 }
 
 /// Names of the host's own files beside sandboxes' folders and clones.
@@ -332,7 +335,8 @@ pub fn validate(settings: &Settings) -> Result<()> {
     );
     ensure!(
         settings.registry.is_empty() || valid_registry(&settings.registry),
-        "sandboxes.registry must be an image name without a tag, or empty"
+        "sandboxes.registry must be a registry's host and a lower-case image name, without a tag, \
+         as ghcr.io/me/sandbox, or empty"
     );
     for (name, memory) in std::iter::once(("sandboxes", &settings.memory)).chain(
         settings.projects.iter().filter_map(|(name, project)| {

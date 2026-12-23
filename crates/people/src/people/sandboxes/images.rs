@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::HashSet,
     fs::File,
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::Mutex,
     time::{Duration, Instant},
@@ -48,11 +48,6 @@ impl Named {
     /// Whether a container that says it runs `image` runs this one.
     pub(crate) fn runs(&self, image: &str) -> bool {
         self.id.as_deref().is_some_and(|id| same_image(id, image))
-    }
-
-    /// Whether the runtime has it, or knows where to get it.
-    pub(crate) fn there(&self) -> bool {
-        self.id.is_some()
     }
 }
 
@@ -101,10 +96,12 @@ vendetta_instance::instance_local! {
     static PUSHED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 }
 
-/// Pushes the image `tag` here as `reference`, unless this process did. The
-/// registry takes only the layers it lacks, so an image that is there already
-/// costs seconds, and one its registry deleted comes back.
-pub(crate) fn push(state: &Path, local: &Runtime, tag: &str, reference: &str) -> Result<()> {
+/// Pushes the image whose id here is `id` as `reference`, unless this process
+/// did: by its id, as a build may be moving its tag to one not checked yet.
+/// The registry takes only the layers it lacks, so an image that is there
+/// already costs seconds, and one its registry deleted comes back. `locks` is
+/// [`locks`]'s folder.
+pub(crate) fn push(locks: &Path, local: &Runtime, id: &str, reference: &str) -> Result<()> {
     if PUSHED
         .lock()
         .unwrap()
@@ -114,18 +111,12 @@ pub(crate) fn push(state: &Path, local: &Runtime, tag: &str, reference: &str) ->
         return Ok(());
     }
     let (repository, _) = reference.rsplit_once(':').context("No tag to push")?;
-    let _pushing = pushing(state)?;
+    let _pushing = pushing(locks)?;
     untag_left(local, repository);
-    println!("Pushing the image {tag} to {repository}: the first time takes minutes");
-    local.image_tag(tag, reference)?;
+    println!("Pushing the image to {repository}: the first time takes minutes");
+    local.image_tag(id, reference)?;
     let ended = local.push_command(reference).and_then(|command| {
-        ssh_hosts::run_told(
-            command,
-            Stdio::null(),
-            Stdio::inherit(),
-            PUSH_TIME,
-            "Pushing the image",
-        )
+        ssh_hosts::run(command, Stdio::null(), None, PUSH_TIME, "Pushing the image")
     });
     // The name was only for the push: with it the image would outlive its use here.
     if let Err(error) = local.image_remove(reference, UNTAG_TIME) {
@@ -144,14 +135,20 @@ pub(crate) fn push(state: &Path, local: &Runtime, tag: &str, reference: &str) ->
     Ok(())
 }
 
+/// Where a push's lock is: one for this user, as their runtime's tags are, and
+/// two installs of theirs may push to one repository.
+pub(crate) fn locks(state: &Path) -> PathBuf {
+    vendetta_protocol_rt::runtime_directory()
+        .map_or_else(|| state.join("sandboxes"), |folder| folder.join("vendetta"))
+}
+
 /// One push at a time: each takes the name it pushed under off again.
-fn pushing(state: &Path) -> Result<File> {
-    let folder = super::projects::directory(state)?;
+fn pushing(locks: &Path) -> Result<File> {
+    vendetta_protocol_rt::private_state_directory(locks)?;
     let end = Instant::now() + PUSH_TIME;
     let mut told = false;
     loop {
-        // No sandbox's lock has this name.
-        if let Some(lock) = vendetta_protocol_rt::lock_state_file(&folder, ".image.pushing")? {
+        if let Some(lock) = vendetta_protocol_rt::lock_state_file(locks, ".image.pushing")? {
             return Ok(lock);
         }
         ensure!(
@@ -184,53 +181,89 @@ fn ours<'a>(
     let end = format!("-{}", short(&image.id));
     image.tags.iter().filter(move |tag| {
         tag.rsplit_once(':')
-            .is_some_and(|(name, tag)| name == repository && tag.ends_with(&end))
+            .is_some_and(|(name, tag)| plain(name) == plain(repository) && tag.ends_with(&end))
     })
 }
 
-/// Why a push to `repository` failed and what to do about it, from what
-/// `runtime` said: the error codes of registries, as both runtimes pass them on.
+/// An image's name as Docker lists it: its own registry's, short.
+fn plain(name: &str) -> &str {
+    let name = name
+        .strip_prefix("docker.io/")
+        .or_else(|| name.strip_prefix("index.docker.io/"))
+        .unwrap_or(name);
+    name.strip_prefix("library/").unwrap_or(name)
+}
+
+/// Why a push to `repository` failed, from what `runtime` said, and what to do
+/// about it when its words say that for sure: advice for another failure is
+/// worse than none.
 fn refused(said: &str, runtime: &str, repository: &str) -> String {
-    let last = said
+    let said: Vec<&str> = said
         .lines()
-        .rev()
         .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or("no error output");
+        .filter(|line| !line.is_empty())
+        .collect();
+    let Some(last) = said.last() else {
+        return "no error output".to_owned();
+    };
+    // Podman's error may have more than one line; Docker's is the last. What
+    // comes before is progress, and what it got over.
+    let starts = |line: &&str| line.starts_with("Error: ") || line.starts_with("Error response");
+    let error = &said[said.iter().rposition(starts).unwrap_or(said.len() - 1)..];
     let last = last.strip_prefix("Error: ").unwrap_or(last);
     let host = repository.split('/').next().unwrap_or(repository);
-    // Docker's words for any refusal: they tell the one from the other no more than "denied".
-    let lower = said
-        .to_ascii_lowercase()
-        .replace("repository does not exist or may require authorization", "");
-    let says = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+    let words = words(error, host);
+    // A registry's own code stands alone between colons, as in
+    // `denied: requested access…`; a phrase is whole wherever it is.
+    let code = |codes: &[&str]| words.split(':').any(|part| codes.contains(&part.trim()));
+    let says = |phrases: &[&str]| phrases.iter().any(|phrase| words.contains(phrase));
+    let no_project = words.split(':').any(|part| {
+        let part: Vec<&str> = part.split_whitespace().collect();
+        matches!(part[..], ["project", _, "not", "found"])
+    });
     let advice = if says(&[
-        "no space left",
-        "quota",
+        "no space left on device",
+        "storage quota",
+        "quota exceeded",
         "insufficient storage",
         "insufficient_storage",
     ]) {
         "there is no space left, here or in the registry: free some, or delete old images there"
             .to_owned()
     } else if says(&[
-        "name unknown",
-        "name_unknown",
-        "repository name not known",
-        "repository not found",
-        "repository does not exist",
-    ]) || (says(&["project"]) && says(&["not found"]))
+        "server gave http response to https client",
+        "certificate signed by unknown authority",
+    ]) {
+        format!(
+            "{host} has no TLS certificate that {runtime} here trusts: give it one, or in \
+             {runtime}'s own settings trust its CA or list the registry as insecure"
+        )
+    } else if no_project
+        || code(&["name unknown", "name_unknown"])
+        || says(&[
+            "repository name not known to registry",
+            "repository not found",
+        ])
     {
         format!("{host} has no such repository: create it there, or give the host another")
-    } else if says(&[
-        "unauthorized",
-        "authentication required",
-        "no basic auth",
-        "401",
-    ]) {
+    } else if code(&["unauthorized"])
+        || says(&[
+            "401 unauthorized",
+            "authentication required",
+            "no basic auth credentials",
+        ])
+    {
         format!(
             "{runtime} is not signed in to {host} here: run {runtime} login {host}, then try again"
         )
-    } else if says(&["denied", "forbidden", "403"]) {
+    } else if code(&["denied"])
+        || says(&[
+            "403 forbidden",
+            "insufficient_scope",
+            "push access denied",
+            "requested access to the resource is denied",
+        ])
+    {
         format!(
             "{runtime}'s login to {host} may not push there, or there is none: run {runtime} \
              login {host} with one that may, and check that the repository exists"
@@ -239,6 +272,23 @@ fn refused(said: &str, runtime: &str, repository: &str) -> String {
         return last.to_owned();
     };
     format!("{advice} ({last})")
+}
+
+/// `error`'s own words, one space apart: no name, path, address or digest, any
+/// of which may hold any word. The colon after one stays, as what is between
+/// two is told by it.
+fn words(error: &[&str], host: &str) -> String {
+    let named = |word: &str| word.contains('/') || word.contains(host) || word.contains("sha256:");
+    error
+        .iter()
+        .flat_map(|line| line.split_whitespace())
+        .filter_map(|word| match named(word) {
+            true => word.ends_with(':').then_some(":"),
+            false => Some(word),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
 }
 
 #[cfg(test)]
@@ -271,11 +321,11 @@ mod tests {
         assert_eq!(copied.run, built.tag);
         assert!(copied.runs("sha256:feed") && !copied.runs(ID));
         let absent = named(&built, Via::Copy(None));
-        assert!(!absent.there() && !absent.runs("") && !absent.runs(ID));
+        assert!(!absent.runs("") && !absent.runs(ID));
         let pulled = named(&built, Via::Registry(REPOSITORY));
         let reference = format!("{REPOSITORY}:1.2.3-abc-token-0123456789ab");
         assert_eq!(pulled.run, reference);
-        assert!(pulled.there() && pulled.runs(&reference) && !pulled.runs(ID));
+        assert!(pulled.runs(&reference) && !pulled.runs(ID));
         // Another content under the same tag here is another name there.
         let other = Built {
             id: "sha256:fedcba9876543210".into(),
@@ -305,7 +355,7 @@ mod tests {
         sandbox.on_host = Some(("lab".into(), on_host));
         assert_eq!(known(&sandbox, None), None);
         let copies = Description::default();
-        assert!(!known(&sandbox, Some(&copies)).unwrap().there());
+        assert!(!known(&sandbox, Some(&copies)).unwrap().runs(ID));
         std::fs::create_dir_all(state.path().join("sandboxes")).unwrap();
         std::fs::write(
             state.path().join("sandboxes/hosts.json"),
@@ -343,6 +393,18 @@ mod tests {
             ours(&image, REPOSITORY).collect::<Vec<_>>(),
             [&image.tags[0]]
         );
+        // Docker lists its own registry's without its host.
+        let image = ImageEntry {
+            tags: vec!["me/sandbox:1-0123456789ab".into()],
+            ..image
+        };
+        for (repository, found) in [
+            ("docker.io/me/sandbox", 1),
+            ("index.docker.io/me/sandbox", 1),
+            (REPOSITORY, 0),
+        ] {
+            assert_eq!(ours(&image, repository).count(), found, "{repository}");
+        }
     }
 
     /// What Docker, Podman and registries say, and what the owner is told.
@@ -385,6 +447,26 @@ mod tests {
                 "there is no space left",
             ),
             (
+                "Error: writing blob: initiating layer upload to /v2/me/sandbox/blobs/uploads/ in \
+                 registry.example:5000: StatusCode: 403 Forbidden",
+                "may not push there, or there is none",
+            ),
+            (
+                "Error: unable to retrieve auth token: invalid username/password: unauthorized: \
+                 access to the requested resource is not authorized",
+                "podman login registry.example:5000,",
+            ),
+            (
+                "Error: pinging container registry registry.example:5000: Get \
+                 \"https://registry.example:5000/v2/\": http: server gave HTTP response to HTTPS client",
+                "list the registry as insecure",
+            ),
+            (
+                "Get \"https://registry.example:5000/v2/\": tls: failed to verify certificate: x509: \
+                 certificate signed by unknown authority",
+                "trust its CA",
+            ),
+            (
                 "denied: adding 1.2 GiB of storage would exceed the storage quota",
                 "there is no space left",
             ),
@@ -397,12 +479,45 @@ mod tests {
                 "{error}"
             );
         }
-        let other = "Error: dial tcp 10.0.0.1:443: connect: connection refused\n";
-        assert_eq!(
-            refused(other, "podman", REPOSITORY),
-            "dial tcp 10.0.0.1:443: connect: connection refused"
-        );
         assert_eq!(refused(" \n", "podman", REPOSITORY), "no error output");
+    }
+
+    /// Digits of a digest, names, and progress say nothing of why it failed.
+    #[test]
+    fn a_push_that_failed_otherwise_gets_no_advice() {
+        let refused_connection = "dial tcp 10.0.0.1:443: connect: connection refused";
+        for (said, repository, last) in [
+            (
+                "Copying blob sha256:77440144f403\nError: dial tcp 10.0.0.1:443: connect: connection refused\n",
+                REPOSITORY,
+                refused_connection,
+            ),
+            (
+                "a1403bc: Pushing\nread tcp 10.0.0.2:401->10.0.0.1:443: read: connection reset by peer",
+                REPOSITORY,
+                "read tcp 10.0.0.2:401->10.0.0.1:443: read: connection reset by peer",
+            ),
+            (
+                "Error: Get \"https://denied.example/v2/storage/quota/sandbox\": \
+                 lookup denied.example: no such host",
+                "denied.example/storage/quota/sandbox",
+                "Get \"https://denied.example/v2/storage/quota/sandbox\": \
+                 lookup denied.example: no such host",
+            ),
+            (
+                "time=\"1\" level=warning msg=\"Failed, retrying in 1s (1/3). Error: unauthorized\"\n\
+                 Error: dial tcp 10.0.0.1:443: connect: connection refused",
+                REPOSITORY,
+                refused_connection,
+            ),
+            (
+                "open /home/me/.docker/config.json: permission denied",
+                REPOSITORY,
+                "open /home/me/.docker/config.json: permission denied",
+            ),
+        ] {
+            assert_eq!(refused(said, "podman", repository), last);
+        }
     }
 
     /// A stand-in runtime that keeps the calls it gets and pushes as `push` does.
@@ -449,6 +564,13 @@ mod tests {
             ("registry.example/me/sandbox:latest", false),
             ("--creds=x", false),
             ("", false),
+            ("localhost/me/sandbox", true),
+            ("me/sandbox", false),
+            ("registry.example/me/", false),
+            ("registry.example/me//x", false),
+            ("registry.example:/me", false),
+            ("registry..example/me", false),
+            ("registry.example/Me/sandbox", false),
         ]
         .into_iter()
         .enumerate()
@@ -468,7 +590,7 @@ mod tests {
                 Err(error) => {
                     let error = format!("{error:#}");
                     assert!(
-                        !good && error.contains("without a tag or a login"),
+                        !good && error.contains("lower-case name, with no tag and no login"),
                         "{error}"
                     );
                     assert!(!error.contains("secret"), "{error}");
@@ -490,7 +612,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let reference = format!("{REPOSITORY}:once-0123456789ab");
-        let push = |runtime: &Runtime| super::push(folder.path(), runtime, "vs:1", &reference);
+        let push = |runtime: &Runtime| super::push(folder.path(), runtime, ID, &reference);
         let refusing = stand_in(folder.path(), "echo unauthorized >&2; exit 1");
         let error = push(&refusing).unwrap_err().to_string();
         assert!(
@@ -499,10 +621,57 @@ mod tests {
         );
         let whole = ["images", "image_tag", "push_command", "image_remove"];
         assert_eq!(calls(), whole);
+        // What is pushed is that image, wherever its tag is by now.
+        let text = std::fs::read_to_string(folder.path().join("calls")).unwrap();
+        let tagged: serde_json::Value = serde_json::from_str(text.lines().nth(1).unwrap()).unwrap();
+        assert_eq!(tagged["params"]["source"], ID);
         // One that failed is tried again; one that went is not.
-        let taking = stand_in(folder.path(), "exit 0");
+        let taking = stand_in(
+            folder.path(),
+            "echo https://a.example/up?sig=secret; exit 0",
+        );
         push(&taking).unwrap();
         push(&taking).unwrap();
         assert_eq!(calls(), [whole, whole].concat());
+    }
+
+    /// Only a host's runtime may pull: this one's says so, and nothing is made.
+    #[test]
+    fn this_hosts_own_runtime_that_pulls_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("says-pulls");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\necho '{{\"ok\":{{\"os\":\"linux\",\"arch\":\"amd64\",\"pulls\":\"{REPOSITORY}\"}}}}'\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut settings = super::super::Settings {
+            runtime: "stand".into(),
+            ..Default::default()
+        };
+        settings.projects.insert(
+            "groceries".into(),
+            super::super::Project {
+                repo: "/r".into(),
+                ..Default::default()
+            },
+        );
+        let context = super::super::cli::Sandboxes {
+            runtime: stand_in_at(program),
+            state: folder.path().into(),
+            instance: "abc".into(),
+            built: folder.path().join("image.json"),
+            settings,
+        };
+        let sandbox = context.sandbox("groceries").unwrap();
+        let error = context.pushed(&sandbox).unwrap_err().to_string();
+        assert!(error.starts_with("sandbox_unsupported: "), "{error}");
+        assert!(
+            error.contains("stand") && error.contains("[hosts]"),
+            "{error}"
+        );
     }
 }

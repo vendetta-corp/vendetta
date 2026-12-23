@@ -767,7 +767,7 @@ impl Driver {
         match answer {
             Answer::Ok(value) => serde_json::from_value(value)
                 .with_context(|| format!("{} {method}: unexpected answer", self.name)),
-            Answer::Error(error) => Err(anyhow!(error)),
+            Answer::Error(error) => Err(anyhow!(without_queries(&error))),
         }
     }
 
@@ -941,6 +941,49 @@ fn bounded_input(
     })
 }
 
+/// Takes the query off each URL in what is written through it, whatever its
+/// pieces: a registry's may be a signed upload's, which lets anyone in.
+#[derive(Default)]
+pub struct Queries {
+    /// How much of a URL was seen: 1 to 3 of `://`, 4 in its query.
+    seen: usize,
+}
+
+impl Queries {
+    /// Cuts those in `text`, in place; how much of it is left.
+    pub fn cut(&mut self, text: &mut [u8]) -> usize {
+        const START: &[u8] = b"://";
+        const QUERY: usize = 4;
+        let mut kept = 0;
+        for at in 0..text.len() {
+            let byte = text[at];
+            let ends = byte.is_ascii_whitespace() || b"\"'`<>\\".contains(&byte);
+            let cut = self.seen == QUERY && !ends;
+            self.seen = match self.seen {
+                _ if ends => 0,
+                QUERY => QUERY,
+                3 if byte == b'?' => QUERY,
+                3 => 3,
+                seen if byte == START[seen] => seen + 1,
+                _ => usize::from(byte == START[0]),
+            };
+            if !cut {
+                text[kept] = byte;
+                kept += 1;
+            }
+        }
+        kept
+    }
+}
+
+/// `text`, its URLs without their queries.
+pub fn without_queries(text: &str) -> String {
+    let mut text = text.as_bytes().to_vec();
+    let kept = Queries::default().cut(&mut text);
+    text.truncate(kept);
+    String::from_utf8_lossy(&text).into_owned()
+}
+
 /// All of `from` read, its last `most` bytes kept: an error's own words come last.
 pub fn tail(from: &mut impl Read, most: usize) -> Vec<u8> {
     let mut text = Vec::new();
@@ -1017,6 +1060,24 @@ pub fn strings(parts: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_urls_query_goes_however_it_comes_in_pieces() {
+        let said =
+            "Put \"https://a.example/up?sig=s3cret&x=1\": EOF\nwhat? http://b.example/v2/ why?\n";
+        let cut = "Put \"https://a.example/up?\": EOF\nwhat? http://b.example/v2/ why?\n";
+        assert_eq!(without_queries(said), cut);
+        for size in 1..12 {
+            let mut queries = Queries::default();
+            let mut kept = Vec::new();
+            for piece in said.as_bytes().chunks(size) {
+                let mut piece = piece.to_vec();
+                let left = queries.cut(&mut piece);
+                kept.extend_from_slice(&piece[..left]);
+            }
+            assert_eq!(String::from_utf8(kept).unwrap(), cut, "{size}");
+        }
+    }
 
     #[test]
     fn sizes_read_in_either_runtimes_units() {

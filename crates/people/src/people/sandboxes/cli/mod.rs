@@ -395,16 +395,30 @@ impl Sandboxes {
     }
 
     /// Pushes this install's image where `sandbox`'s host pulls it from, and
-    /// does nothing for any other host. It can take minutes and be refused, so
-    /// it comes while the sandbox is still in use.
-    pub(crate) fn pushed(&self, sandbox: &Sandbox) -> Result<()> {
-        if !sandbox.remote() || self.on(sandbox)?.pulls()?.is_none() {
-            return Ok(());
-        }
+    /// says as what: the name to make a container from. Nothing for a runtime
+    /// that has the image or gets a copy. It can take minutes and be refused,
+    /// so it comes while the sandbox is still in use.
+    pub(crate) fn pushed(&self, sandbox: &Sandbox) -> Result<Option<String>> {
+        let runtime = self.on(sandbox)?;
+        let Some(repository) = runtime.pulls()? else {
+            return Ok(None);
+        };
+        ensure!(
+            sandbox.remote(),
+            "sandbox_unsupported: the runtime {} says it pulls its images from {repository}, which \
+             only the runtime of a host in [hosts] may: this computer's own has the image itself",
+            runtime.driver.name
+        );
         let images = self.images_for(sandbox)?;
         let built = images.image()?;
-        let reference = self.named(sandbox, &built)?.run;
-        images::push(&self.state, &images.runtime, &built.tag, &reference)
+        let reference = images::named(&built, Via::Registry(&repository)).run;
+        images::push(
+            &images::locks(&self.state),
+            &images.runtime,
+            &built.id,
+            &reference,
+        )?;
+        Ok(Some(reference))
     }
 
     /// What `sandbox`'s container is made of, in place and checked before
@@ -412,9 +426,12 @@ impl Sandboxes {
     /// there for a container, its proxies' folders and instructions, and its
     /// volumes.
     fn ready(&self, sandbox: &Sandbox) -> Result<Ready> {
-        self.pushed(sandbox)?;
         let images = self.images_for(sandbox)?;
-        let built = images.image()?;
+        let pushed = self.pushed(sandbox)?;
+        let (image, pulls) = match pushed {
+            Some(reference) => (reference, true),
+            None => (images.image()?.tag, false),
+        };
         if super::is_vm(&sandbox.runtime) {
             super::container::runs_here(&self.settings, &sandbox.runtime)?;
         }
@@ -423,14 +440,13 @@ impl Sandboxes {
         sandbox.write_instructions(&self.settings.instructions)?;
         // A VM's OS disk is its project's size.
         let runtime = self.on(&sandbox)?.with_disk(sandbox.disk.as_deref());
-        let image = if sandbox.remote() && runtime.pulls()?.is_none() {
-            let copy =
-                super::ssh_hosts::ensure_image(&images.runtime, &runtime, &sandbox, &built.tag)?;
-            images::named(&built, Via::Copy(Some(copy))).run
-        } else {
-            self.named(&sandbox, &built)?.run
-        };
+        if sandbox.remote() && !pulls {
+            super::ssh_hosts::ensure_image(&images.runtime, &runtime, &sandbox, &image)?;
+        }
         runtime.prepare(&image, &sandbox.container)?;
+        if let (true, Some((on, _))) = (pulls, &sandbox.on_host) {
+            super::ssh_hosts::record_pulled(&self.state, on, &image)?;
+        }
         volumes_ready(self, &sandbox)?;
         make_mount_points(self, &sandbox, &image)?;
         Ok(Ready {

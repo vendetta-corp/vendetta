@@ -10,6 +10,7 @@ pushes with a real runtime to a real registry.
 Usage: tests/sandbox_push.py [--keep]
 """
 import argparse
+import errno
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -52,7 +54,10 @@ class World:
                         XDG_RUNTIME_DIR=str(runtime_dir), GIT_CONFIG_GLOBAL=str(scratch / 'gitconfig'),
                         GIT_CONFIG_NOSYSTEM='1', VENDETTA_PROVISION_FAKE_REGISTRY=str(self.registry))
         self.here = Boxes('fake', scratch / 'here', self.env)
-        far = {'VENDETTA_PROVISION_FAKE_PULLS': repository, 'VENDETTA_PROVISION_FAKE_REGISTRY': str(self.registry)}
+        # The remote's way to it, which a test can turn away.
+        self.far_registry = scratch / 'far-registry'
+        self.far_registry.symlink_to(self.registry)
+        far = {'VENDETTA_PROVISION_FAKE_PULLS': repository, 'VENDETTA_PROVISION_FAKE_REGISTRY': str(self.far_registry)}
         self.boxes = Boxes('fake', scratch / 'far', far)
         self.remote = Remote(short / 'remote', far)
         self.boxes.env = dict(self.env, **far)
@@ -153,6 +158,53 @@ def a_refused_push_changes_nothing(world, demo):
     refuses.unlink()
 
 
+def a_push_holds_nothing(world, demo):
+    """While a recreate pushes, the sandbox stops and starts; and the recreate goes by what it finds after."""
+    world.sandbox('stop', demo.name)
+    old = demo.made()['image']
+    refuses = world.registry / 'refuses'
+    os.mkfifo(refuses)
+    ended = []
+    slow = threading.Thread(target=lambda: ended.append(world.sandbox('recreate', demo.name, check=False)))
+    slow.start()
+
+    def reads():
+        assert slow.is_alive(), ended
+        try:
+            return os.fdopen(os.open(refuses, os.O_WRONLY | os.O_NONBLOCK), 'w')
+        except OSError as error:
+            assert error.errno == errno.ENXIO, error
+            return None
+    # From then on the push waits to be told why it is refused.
+    with wait(reads, 'the push to begin', timeout=60):
+        world.sandbox('start', demo.name)
+        world.sandbox('stop', demo.name)
+        world.sandbox('start', demo.name)
+        assert slow.is_alive(), ended
+        # Nothing to tell: it goes on.
+        refuses.unlink()
+    slow.join(timeout=120)
+    [ran] = ended
+    assert ran.returncode != 0 and 'runs: stop it first' in ran.stderr, ran
+    assert demo.running() and demo.made()['image'] == old, demo.made()
+    demo.assert_work()
+
+
+def a_host_that_cannot_pull_keeps_what_it_has(world, demo):
+    """The image is in the registry and the host is turned away: the recreate fails, and the sandbox runs on."""
+    old = demo.made()['image']
+    empty = world.scratch / 'empty'
+    empty.mkdir()
+    world.far_registry.unlink()
+    world.far_registry.symlink_to(empty)
+    said = world.refused('recreate', demo.name, '--stop')
+    assert 'manifest unknown' in said, said
+    assert demo.running() and demo.made()['image'] == old, demo.made()
+    demo.assert_work()
+    world.far_registry.unlink()
+    world.far_registry.symlink_to(world.registry)
+
+
 def a_recreate_moves_to_the_new_one(world, demo):
     """The same recreate once the registry takes it: the new image, the same clone."""
     world.sandbox('recreate', demo.name, '--stop')
@@ -207,9 +259,14 @@ def a_purge_reads_a_stopped_clone(world, demo):
     demo.refused_purge('1 branch not fetched (work)')
     world.sandbox('remove', demo.name)
     demo.refused_purge('1 branch not fetched (work)')
+    unread = demo.status()['unfetched_error']
+    assert f'sandbox create {demo.name} first' in unread, unread
     world.sandbox('create', demo.name)
     world.sandbox('fetch', demo.name)
     world.sandbox('stop', demo.name)
+    world.sandbox('remove', demo.name)
+    # Nobody pushed this one: the clone is read with what the host has.
+    world.sandbox('image', 'build', '--local', '--claude', '9.9.11')
     world.sandbox('remove', demo.name, '--purge')
     demo.assert_gone()
 
@@ -222,8 +279,8 @@ def no_image_was_asked_about(world, _):
 
 
 CHECKS = [an_add_pushes_and_runs_by_reference, a_look_starts_nothing, a_refused_push_changes_nothing,
-          a_recreate_moves_to_the_new_one, a_worker_creates_lists_and_updates,
-          a_purge_reads_a_stopped_clone, no_image_was_asked_about]
+          a_push_holds_nothing, a_host_that_cannot_pull_keeps_what_it_has, a_recreate_moves_to_the_new_one,
+          a_worker_creates_lists_and_updates, a_purge_reads_a_stopped_clone, no_image_was_asked_about]
 
 
 def main():

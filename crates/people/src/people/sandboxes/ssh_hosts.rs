@@ -65,65 +65,64 @@ impl Ended {
     }
 }
 
-/// Runs `command` with these ends, killing its process group past `deadline`.
-pub(super) fn run(
-    command: Command,
-    stdin: Stdio,
-    stdout: Stdio,
-    deadline: Duration,
-    what: &str,
-) -> Result<Ended> {
-    run_with(command, stdin, stdout, deadline, what, false)
-}
-
-/// [`run`], what it says on stderr passed on as it comes: its progress.
-pub(super) fn run_told(
-    command: Command,
-    stdin: Stdio,
-    stdout: Stdio,
-    deadline: Duration,
-    what: &str,
-) -> Result<Ended> {
-    run_with(command, stdin, stdout, deadline, what, true)
-}
-
-/// A command's stderr, passed on to this one's when `told`.
+/// What a command prints, passed on to this one's stderr when `told`, its
+/// URLs without their queries.
 struct Said<R> {
     from: R,
     told: bool,
+    queries: vendetta_provision::Queries,
 }
 
 impl<R: Read> Read for Said<R> {
     fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
-        let read = self.from.read(into)?;
-        if self.told {
-            // One nobody reads any more ends no command.
-            let _ = std::io::stderr().write_all(&into[..read]);
+        loop {
+            let read = self.from.read(into)?;
+            let kept = self.queries.cut(&mut into[..read]);
+            // All of it a query's: nothing is not the end.
+            if kept == 0 && read > 0 {
+                continue;
+            }
+            if self.told {
+                // One nobody reads any more ends no command.
+                let _ = std::io::stderr().write_all(&into[..kept]);
+            }
+            return Ok(kept);
         }
-        Ok(read)
     }
 }
 
-fn run_with(
+/// Runs `command` with these ends, killing its process group past `deadline`.
+/// With no `stdout`, all it prints is passed on as it comes: its progress.
+pub(super) fn run(
     mut command: Command,
     stdin: Stdio,
-    stdout: Stdio,
+    stdout: Option<Stdio>,
     deadline: Duration,
     what: &str,
-    told: bool,
 ) -> Result<Ended> {
+    let (from, stderr) = std::io::pipe()?;
+    let told = stdout.is_none();
+    let stdout = match stdout {
+        Some(stdout) => stdout,
+        None => stderr.try_clone()?.into(),
+    };
     let mut child = command
         .stdin(stdin)
         .stdout(stdout)
-        .stderr(Stdio::piped())
+        .stderr(stderr)
         .process_group(0)
         .spawn()
         .with_context(|| format!("{what}: starting"))?;
+    // It keeps the pipe's other end, and with it the end of what is read.
+    drop(command);
     let group = child.id() as libc::pid_t;
-    let from = child.stderr.take().context("No stderr")?;
     let said = vendetta_instance::spawn(move || {
-        let mut stderr = Said { from, told };
-        String::from_utf8_lossy(&vendetta_provision::tail(&mut stderr, 64 << 10)).into_owned()
+        let mut said = Said {
+            from,
+            told,
+            queries: Default::default(),
+        };
+        String::from_utf8_lossy(&vendetta_provision::tail(&mut said, 64 << 10)).into_owned()
     });
     let end = Instant::now() + deadline;
     let status = loop {
@@ -146,7 +145,7 @@ fn run_with(
 
 /// [`run`], an error unless it ended well.
 fn checked(command: Command, stdin: Stdio, deadline: Duration, what: &str) -> Result<()> {
-    run(command, stdin, Stdio::null(), deadline, what)?.checked(what)
+    run(command, stdin, Some(Stdio::null()), deadline, what)?.checked(what)
 }
 
 /// Goes before each script that is sent something: puts its input, `$1` bytes,
@@ -190,36 +189,74 @@ pub(crate) fn same_image(a: &str, b: &str) -> bool {
     !a.trim().is_empty() && plain(a) == plain(b)
 }
 
-/// What each host calls the image last copied to it: runtimes name one image
-/// differently, so a host's sandbox is current when it runs the host's copy.
+/// What each host calls the image it last got: runtimes name one image
+/// differently, so a host's sandbox is current when it runs the host's copy,
+/// and one that pulls has only what was pushed for it.
 fn images_file(state: &Path) -> PathBuf {
     state.join("sandboxes/hosts.json")
 }
 
-/// The host's id of `tag`, as recorded when it was copied.
-pub fn recorded(state: &Path, on_host: &str, tag: &str) -> Option<String> {
+/// What is recorded for the host `on`.
+fn image_on(state: &Path, on: &str) -> Option<serde_json::Value> {
     let text = std::fs::read(images_file(state)).ok()?;
-    let images: serde_json::Value = serde_json::from_slice(&text).ok()?;
-    let entry = &images[on_host];
-    (entry["tag"] == tag)
-        .then(|| entry["id"].as_str().map(str::to_owned))
+    let mut images: serde_json::Value = serde_json::from_slice(&text).ok()?;
+    Some(images.get_mut(on)?.take())
+}
+
+/// The host's id of `tag`, as recorded when it was copied.
+pub fn recorded(state: &Path, on: &str, tag: &str) -> Option<String> {
+    let image = image_on(state, on)?;
+    (image["tag"] == tag)
+        .then(|| image["id"].as_str().map(str::to_owned))
         .flatten()
 }
 
-fn record(state: &Path, on_host: &str, tag: &str, id: &str) -> Result<()> {
+/// The image the host last pulled, as [`record_pulled`] kept it.
+pub(super) fn pulled(state: &Path, on: &str) -> Option<String> {
+    image_on(state, on)?["pulled"].as_str().map(str::to_owned)
+}
+
+/// Keeps that the host pulled `reference`: what reads a clone there once its
+/// sandbox has no container, whatever is built here since.
+pub(super) fn record_pulled(state: &Path, on: &str, reference: &str) -> Result<()> {
+    if pulled(state, on).as_deref() == Some(reference) {
+        return Ok(());
+    }
+    record(state, on, serde_json::json!({"pulled": reference}))
+}
+
+fn record(state: &Path, on: &str, image: serde_json::Value) -> Result<()> {
+    let folder = super::projects::directory(state)?;
+    // Another command's record for another host is in the same file.
+    let end = Instant::now() + Duration::from_secs(10);
+    let _recording = loop {
+        // No sandbox's lock has this name.
+        if let Some(lock) = vendetta_protocol_rt::lock_state_file(&folder, ".hosts.recording")? {
+            break lock;
+        }
+        ensure!(
+            Instant::now() < end,
+            "Another record of a host's image did not end"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
     let file = images_file(state);
     let mut images: serde_json::Value = std::fs::read(&file)
         .ok()
         .and_then(|text| serde_json::from_slice(&text).ok())
         .filter(serde_json::Value::is_object)
         .unwrap_or_else(|| serde_json::json!({}));
-    images[on_host] = serde_json::json!({"tag": tag, "id": id});
-    super::projects::directory(state)?;
+    images[on] = image;
     vendetta_base::files::write_replacing(
         &file,
         &format!("{}\n", serde_json::to_string_pretty(&images)?),
         0o600,
     )
+}
+
+/// Keeps the host's id of `tag`, copied there.
+fn record_copy(state: &Path, on: &str, tag: &str, id: &str) -> Result<()> {
+    record(state, on, serde_json::json!({"tag": tag, "id": id}))
 }
 
 /// `tag`'s layers here (hex), bottom first, as its runtime lists them.
@@ -274,13 +311,13 @@ fn copy(local: &Runtime, remote: &Runtime, tag: &str, present: &HashSet<String>)
 }
 
 /// Copies `tag` from this host's runtime to `sandbox`'s host, unless it is
-/// there, and records the host's id of it, which it returns.
+/// there, and records the host's id of it.
 pub(crate) fn ensure_image(
     local: &Runtime,
     remote: &Runtime,
     sandbox: &Sandbox,
     tag: &str,
-) -> Result<String> {
+) -> Result<()> {
     let state = vendetta_protocol_rt::state_directory();
     let on_host = sandbox
         .on_host
@@ -288,8 +325,7 @@ pub(crate) fn ensure_image(
         .map(|(name, _)| name.as_str())
         .unwrap_or_default();
     if let Some(id) = remote.image_id(tag)? {
-        record(&state, on_host, tag, &id)?;
-        return Ok(id);
+        return record_copy(&state, on_host, tag, &id);
     }
     // Layers the host holds under any image cross as empty files, found by
     // their files' names as the save streams by: one save, no reading first.
@@ -323,8 +359,7 @@ pub(crate) fn ensure_image(
     let id = remote
         .image_id(tag)?
         .with_context(|| format!("The host has no image {tag} after loading it"))?;
-    record(&state, on_host, tag, &id)?;
-    Ok(id)
+    record_copy(&state, on_host, tag, &id)
 }
 
 /// The image's user owns its volumes: a host's sandbox runs in its runtime's

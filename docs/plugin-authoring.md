@@ -635,7 +635,7 @@ goes to the caller's. Nothing is retried.
 | `volume_remove` | `name` | `null` |
 | `image` | `reference` | `{id}`, or `null` only when the runtime says there is none |
 | `image_label` | `reference`, `label` | the label's value, `""` when unset |
-| `image_tag` | `source`, `target` | `null` |
+| `image_tag` | `source`, `target` | `null`; `source` is a tag or an id |
 | `image_remove` | `reference` | `null`; refused while a container uses it |
 | `images` | | `[{id, tags, layers}]`: every image, its layers' uncompressed digests bottom first |
 | `run_once` | `image`, `entrypoint`, `args`, `binds`, `volumes`, `network`, `user` | `{code, stdout, stderr}`: a throwaway container, removed after; as `user` (`root`) when given |
@@ -652,7 +652,19 @@ When a host says `pulls`, the core pushes this install's image there from this h
 and names it `PULLS:TAG-ID`, ID being the first 12 digits of its id: one name, one content. That is
 `spec.image` and `run_once`'s `image`, and `containers` answers it back as `image`. Such a runtime is
 asked nothing else about images: no `image*` call, no `build_command`, `pull_command`,
-`save_command`, or `load_command`.
+`save_command`, or `load_command`. What it must keep to:
+
+- Pull in `prepare`, and run the image there: the core takes the old container
+  down after it, so an image that cannot be pulled or does not run has to fail there. Later, the
+  sandbox is left without a container.
+- Finish the pull inside the call's `deadline_ms`: `prepare` and `create` get 300 s, the `run_once` that
+  reads a stopped sandbox's clone 60 s.
+- Pull with a login of the host's own. This host's login only pushes, and never crosses.
+- Keep every reference you were given pullable while a container was made from it, and after that the last
+  one `prepare` ran: a clone without a container is read with that. The images have the architecture of the
+  computer Vendetta runs on.
+- Only the runtime of a host in `[hosts]` may say `pulls`, which today is one behind `provision-ssh`. One of
+  this computer's own that says it makes no sandbox: the core refuses it.
 
 `exec` and `run_once` answer a `code` only for a command that ran to its end: its own.
 When the runtime could not run it (no such container, one that is stopped, a lost

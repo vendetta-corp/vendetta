@@ -425,9 +425,9 @@ pub fn push(fake: &Fake, reference: &str) -> Result<()> {
         .with_context(|| format!("An image does not exist locally with the tag: {reference}"))?;
     let folder = pushed(reference)?;
     let refuses = folder.parent().context("No parent")?.join("refuses");
-    if let Ok(why) = fs::read_to_string(refuses) {
-        bail!("{}", why.trim());
-    }
+    // A pipe there holds the push until a test has written to it, or nothing.
+    let why = fs::read_to_string(refuses).unwrap_or_default();
+    ensure!(why.trim().is_empty(), "{}", why.trim());
     let target = folder.join(found.id.trim_start_matches("sha256:"));
     if target.exists() {
         println!("Layer already exists");
