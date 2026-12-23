@@ -110,6 +110,9 @@ fn ask_app(link: &Arc<vendetta_base::link::Link>, hooks: &Arc<crate::worker::fle
 
 const WORKERS_FILE: &str = "workers.json";
 
+/// What this worker last told of its Master's start ([`last_master_start`]).
+const MASTER_START_FILE: &str = "master-start.json";
+
 vendetta_instance::instance_local! {
     /// The coordinator said its workers changed: asked again in the next pass.
     static WANT_WORKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -573,7 +576,7 @@ fn linked(ctx: LinkContext<'_>, older: &mut bool, up: impl FnOnce()) -> Result<(
     let mut socket = dial(url, Duration::from_secs(10))?;
     let build = vendetta_people::people::sharing::build_info();
     let (mut plugins_told, plugins_state) = crate::plugins::install::auto::state();
-    let mut start_told = master_start(path).unwrap_or_default();
+    let mut start_told = last_master_start(path);
     serve::send(
         &mut socket,
         &Line::Other(Own::Hello(LinkHello {
@@ -835,6 +838,7 @@ fn linked(ctx: LinkContext<'_>, older: &mut bool, up: impl FnOnce()) -> Result<(
                     && start != start_told
                 {
                     link.send(&Line::Other(Own::MasterStart(start.clone())))?;
+                    keep_master_start(&start);
                     start_told = start;
                 }
             }
@@ -876,6 +880,28 @@ pub(crate) fn master_start(
         logins: harness.as_deref().map(master_logins),
         harness,
     })
+}
+
+/// [`master_start`] as last told, over links and restarts, while it cannot
+/// be told now: a hello never takes back what the coordinator knows.
+fn last_master_start(path: &Path) -> vendetta_protocol::rpc::coordinator::MasterStart {
+    if let Some(start) = master_start(path) {
+        keep_master_start(&start);
+        return start;
+    }
+    std::fs::read(directory().join(MASTER_START_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn keep_master_start(start: &vendetta_protocol::rpc::coordinator::MasterStart) {
+    let kept = serde_json::to_vec(start)
+        .map_err(Into::into)
+        .and_then(|bytes| write_private(&directory().join(MASTER_START_FILE), &bytes));
+    if let Err(error) = kept {
+        eprintln!("Coordinator: keeping what the Master starts on: {error:#}");
+    }
 }
 
 /// What the Master's harness starts with here, and may: the coordinator
@@ -1222,6 +1248,7 @@ fn forget_coordinator(directory: &Path) {
         MASTER_FILE,
         APP_FILE,
         WORKERS_FILE,
+        MASTER_START_FILE,
         "proxies.json",
         vendetta_people::claude_proxy::LOGINS_FILE,
     ] {
@@ -1440,12 +1467,14 @@ mod tests {
         assert!(remember_workers(directory, &ListWorkersReply::default()).unwrap());
         std::fs::write(directory.join(MASTER_FILE), "{}").unwrap();
         std::fs::write(directory.join("proxies.json"), "{}").unwrap();
+        std::fs::write(directory.join(MASTER_START_FILE), "{}").unwrap();
         std::fs::write(directory.join("enrollment.json"), "{}").unwrap();
         forget_coordinator(directory);
         assert_eq!(told_app(directory), None);
         assert_eq!(told_workers(directory), None);
         assert!(!directory.join(MASTER_FILE).exists());
         assert!(!directory.join("proxies.json").exists());
+        assert!(!directory.join(MASTER_START_FILE).exists());
         assert!(
             directory.join("enrollment.json").exists(),
             "leave removes it itself, last"

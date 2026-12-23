@@ -346,8 +346,18 @@ fn the_master_moves_as_what_a_linked_workers_starts_on_changes() {
     says(false);
     runs("b", "and none again");
 
-    // Half-saved, a's config says nothing; saved, its Master starts elsewhere.
+    // A config that cannot be loaded says nothing, over a new link too.
     let saved = std::fs::read_to_string(a.0.config()).unwrap();
+    let known = starts(&coordinator, "a");
+    assert_eq!(known["harness"], "routed");
+    relink(&coordinator, &[&a, &b], || {
+        let broken = saved.replacen("harness = \"routed\"", "harness = 7", 1);
+        std::fs::write(a.0.config(), broken).unwrap();
+    });
+    assert_eq!(starts(&coordinator, "a"), known);
+    runs("b", "a's config cannot be loaded");
+
+    // Saved whole, its Master starts elsewhere.
     std::fs::write(
         a.0.config(),
         saved.replacen("harness = \"routed\"", "harness = \"fixture\"", 1),
