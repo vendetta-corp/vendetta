@@ -663,3 +663,28 @@ fn a_links_chat_is_found_or_said_why_not() {
         );
     }
 }
+
+#[test]
+fn what_another_shares_names_its_sharer_and_is_no_project_of_ones_own() {
+    let ended = |id: &str, project: &str, updated_ms: i64| {
+        json!({"id": id, "title": id, "provider": "claude", "project": project, "exited": true,
+            "updated_ms": updated_ms, "conversation_key": format!("c-{id}")})
+    };
+    let mut shared = ended("theirs", "atlas", 9);
+    shared["shared"] = json!({"by": "Ana", "person": "ana", "key": "k", "state": "linked"});
+    let entries = json!([ended("old", "garden", 1), shared, ended("new", "demo", 5)]);
+    let listed = history_entries(&entries);
+    let by = |id: &str| {
+        let entry = listed.iter().find(|entry| entry.id == id).unwrap();
+        entry.shared.as_ref().map(|shared| shared.by.clone())
+    };
+    assert_eq!(by("theirs").as_deref(), Some("Ana"));
+    assert_eq!(by("new"), None);
+    // Ended there, it makes no second project of that name here.
+    assert_eq!(
+        super::watchers::ended_projects(&entries),
+        ["demo", "garden"]
+    );
+    let card = overview_agent(&entries[1]);
+    assert_eq!(card.shared.map(|shared| shared.by).as_deref(), Some("Ana"));
+}

@@ -366,7 +366,7 @@ fn history_entries_with(
                 deletes_ms: entry["deletes_ms"].as_i64(),
                 sandbox: crate::app_wire::sandbox_from_entry(entry),
                 declared: crate::app_wire::declared_from_entry(entry),
-                shared: None,
+                shared: crate::app_wire::shared_from_entry(entry),
                 avatar,
             })
         })
@@ -444,7 +444,7 @@ pub(crate) fn overview_agent(agent: &Value) -> wire::OverviewAgent {
         deletes_ms: agent["deletes_ms"].as_i64(),
         sandbox: crate::app_wire::sandbox_from_entry(agent),
         declared: crate::app_wire::declared_from_entry(agent),
-        shared: None,
+        shared: crate::app_wire::shared_from_entry(agent),
         peek: peek(&agent["peek"]),
         todo: None,
         schedule: agent["schedule"].as_str().map(str::to_owned),
