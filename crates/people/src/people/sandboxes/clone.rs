@@ -99,7 +99,9 @@ sound git || exit 1
 [ -n "$3" ] || { echo clone; git for-each-ref --format="%(objectname)%09%(refname)" refs/heads/; } || exit 1
 [ -n "$2" ] || { echo end; exit 0; }
 what=$2 own=$(git rev-parse --absolute-git-dir) || exit 1
-root=$own kept="--glob=refs/*"; [ -z "$3" ] || root= kept=--remotes
+root=$own kept=--remotes; [ -z "$3" ] || root=
+# With a project's folder goes no ref of a worktree's repository: that is outside it, or read itself.
+[ "$what" != folder ] || kept="--glob=refs/*"
 # Git on the git folder this is in. It would go to the worktree of a submodule first, which may be gone.
 repo() { git --git-dir=. --work-tree=. "$@"; }
 commits() {
@@ -131,9 +133,11 @@ repositories() (
     cd "$g" || exit 1
     if [ -f gitdir ]; then
       sound repo && t=$(cat gitdir) && t=${t%/.git} || exit 1
-      # The folder itself is one: its repository stays, but not one beside the clone, whose remotes do.
-      [ "$g" != "$own" ] || ! repo rev-parse --quiet --verify HEAD > /dev/null \
-        || commits unpushed HEAD --not "$kept" || exit 1
+      if [ "$g" = "$own" ]; then
+        # The folder itself is one, and may have been moved.
+        t=$here
+        ! repo rev-parse --quiet --verify HEAD > /dev/null || commits unpushed HEAD --not "$kept" || exit 1
+      fi
     elif [ -d objects ] && [ -d refs ]; then
       sound repo && bare=$(repo config --type=bool --default=false core.bare) || exit 1
       if [ "$g" = "$root" ] && [ "$what" != folder ]; then
@@ -157,7 +161,7 @@ s/^\([^	]*\)	[^	]*	\([a-z -]*'[^ ]*' of \)\{0,1\}[^/:]*:.*/\1/p" FETCH_HEAD 2> /
           printf "%s\n" "$tagged"
         } | sort | uniq -d | sed -n "s/^\([^ ]*\) .*/unpushed \1/p"
         # None came with one that was made here, or that others push to.
-        [ -n "$(repo remote)" ] && [ "$bare" = false ] \
+        [ -n "$(repo remote)" ] && { [ "$bare" = false ] || [ -n "$(repo for-each-ref --count=1 refs/remotes)" ]; } \
           || commits unpushed --tags --not --exclude="sandbox/*" --exclude="sandbox-kept/*" --remotes || exit 1
       fi
       if repo rev-parse --quiet --verify refs/stash > /dev/null; then
@@ -221,10 +225,11 @@ repositories "$own" || exit 1
 /// at: `$5` seconds are for all of it, and none keeps the clone from being
 /// read. `end` closes the answer. An empty `$2` or `$4` is not there.
 const ALL: &str = r#"export LC_ALL=C
-stop=$(($(date +%s) + $5)) script=$1 what=$3 share=$4 late="unread it takes too long" clone= inside= last= nl="
+stop=$(($(date +%s) + $5)) script=$1 what=$3 share=$4 late="unread it takes too long" clone= folders= inside= over= nl="
 "
-if [ -n "$2" ]; then /bin/sh -c "$1" sh "$2" "$3"; else echo none; echo end; fi
-printf "\nbeside %s\n" "$?"
+said="none${nl}end" code=0
+[ -z "$2" ] || { said=$(/bin/sh -c "$1" sh "$2" "$3"); code=$?; }
+printf "%s\n\nbeside %s\n" "$said" "$code"
 [ -n "$3" ] || { echo end; exit 0; }
 # Not every system that has a project's own folder has these.
 command -v timeout > /dev/null || timeout() { shift; "$@"; }
@@ -232,6 +237,7 @@ closed="-type d ( ! -readable -o ! -executable ) -prune"
 if find / -prune -readable > /dev/null 2>&1; then closed="-ignore_readdir_race $closed"; else closed=; fi
 # A program in what is left of the time.
 within() { left=$((stop - $(date +%s))); [ "$left" -gt 0 ] || return 124; timeout "$left" "$@"; }
+why() { [ "$1" = 124 ] && echo "$late" || echo "unread it cannot be opened"; }
 say() {
   case $1 in
     projects*) printf "beside ~/%s\n" "$1" ;;
@@ -241,70 +247,74 @@ say() {
   esac
   printf "%s\n" "$2"
 }
+# The folders an answer names.
+known=$nl
+knows() { known=$known$(printf "%s\n" "$1" | sed -n "s/^changes [0-9]* //p")$nl; }
+knows "$said"
 [ ! -e "$2/.git" ] || clone=$(cd "$2" && pwd -P) || exit 1
 set -- ${clone:+"$clone"}
-folders=
 if [ -n "$share" ]; then
   cd "$share" && share=$(pwd -P) || exit 1
   for d in projects vendetta/chats; do
     if [ -e "$d" ]; then folders="$folders $d"
-    elif [ -L "$d" ] || { [ -e "${d%/*}" ] && [ ! -x "${d%/*}" ]; }; then say "$d" "unread it cannot be opened"
+    elif [ -L "$d" ]; then say "$d" "unread it cannot be opened"
     fi
   done
 fi
 [ -n "$clone$folders" ] || { echo end; exit 0; }
 # Each .git, and each bare repository by its objects; a line break in a name is none that is there.
-found=$nl$({ within find -H "$@" $folders $closed ${closed:+-print0 -o} -name .git -prune -print0 -o -type d -name objects -print0; printf "%s\0" "$?"; } \
+found=$({ within find -H "$@" $folders $closed ${closed:+-print0 -o} -name .git -prune -print0 -o -type d -name objects -print0; printf "%s\0" "$?"; } \
   2> /dev/null | tr "\n\0" "?\n")
-case ${found##*"$nl"} in 0) ;; 124) say "other folders" "$late" ;; *) say "other folders" "unread it cannot be opened" ;; esac
-# REPOSITORY//KIND/FOLDER: its own folder, that of a bare one, the bare one, then its worktrees and submodules.
-list=$(printf "%s\n" "${found%"$nl"*}" | while IFS= read -r g; do
-  t=${g%/*} d=$g k=a
-  if [ ! -r "$g" ] || { [ -d "$g" ] && [ ! -x "$g" ]; }; then printf "%s//x/%s\n" "$g" "$g"; continue; fi
-  case $g in
-    */objects) [ -d "$t/refs" ] || [ -f "$t/HEAD" ] || continue; d=$t k=c ;;
-  esac
-  own=$(git --git-dir="$d" rev-parse --is-bare-repository --absolute-git-dir 2> /dev/null) || own=
-  case $own in
-    "") own=/${t#/}; [ "$what" != stopped ] || [ ! -f "$g" ] || k=u ;;
-    true*) [ "$k" = c ] || k=b ;;
-  esac
-  own=/${own#*/}
-  [ ! -f "$own/commondir" ] || k=d own=${own%/worktrees/*}
-  case $own in */.git/*) k=d own=${own%%/.git/*}/.git ;; esac
-  printf "%s//%s/%s\n" "$own" "$k" "$t"
+[ "${found##*"$nl"}" = 0 ] || say "other folders" "$(why "${found##*"$nl"}")"
+# Worktrees and submodules last: the others name theirs.
+list=$(printf "%s\n" "$found" | sed "\$d" | while IFS= read -r g; do
+  if [ ! -r "$g" ] || { [ -d "$g" ] && [ ! -x "$g" ]; }; then k=x
+  elif [ -f "$g" ]; then k=c
+  elif [ "${g##*/}" = .git ]; then k=a
+  elif [ -d "${g%/*}/refs" ] || [ -f "${g%/*}/HEAD" ]; then k=b
+  else continue
+  fi
+  printf "%s%s\n" "$k" "$g"
 done | sort)
-while IFS= read -r t; do
-  own=${t%%//*} t=${t#*//}
-  k=${t%%/*} t=${t#*/}
+while IFS= read -r g; do
+  k=${g%"${g#?}"} g=${g#?}
+  t=${g%/*} own=
+  [ -n "$k" ] || continue
+  [ "$k" != x ] || { say "$g" "unread it cannot be opened"; continue; }
+  [ -z "$over" ] || { say "$t" "$late"; continue; }
+  if [ "$k" = b ]; then
+    # One in the files of the repository around it, which says what changed in them.
+    ! within git --literal-pathspecs -C "${t%/*}" ls-files --error-unmatch "./${t##*/}/HEAD" > /dev/null 2>&1 || continue
+  else own=$(git --git-dir="$g" rev-parse --is-bare-repository --absolute-git-dir 2> /dev/null) || own=
+  fi
   # What is around a bare one is in no repository.
-  [ "$k" = b ] || inside="$inside$nl//$t/"
-  # Those of one that was read were read with it.
-  [ "$own" != "$last" ] || continue
-  case $k in a | b | c) last=$own ;; esac
+  case $own in true*) ;; *) inside="$inside$nl//$t/" ;; esac
   [ "$t" != "$clone" ] || continue
-  case $k in
-    "") continue ;;
-    x) say "$t" "unread it cannot be opened"; continue ;;
-    u) say "$t" "unseen $(cd "$t" && pwd -P)"; continue ;;
-  esac
+  if [ "$k" = c ]; then
+    here=$(cd "$t" && pwd -P)
+    # Read with its repository, if that is one of these and knows that it is here.
+    case /${own#*/} in
+      "${clone:--}"/* | "$share"/projects/* | "$share"/vendetta/chats/*) case $known in *"$nl$here$nl"*) continue ;; esac ;;
+    esac
+    [ "$what$own" != stopped ] || { say "$t" "unseen $here"; continue; }
+  fi
   said=$(within /bin/sh -c "$script" sh "$t" "$what" beside 2> /dev/null)
   case $? in
-    0) say "$t" "count $(printf "%s\n" "$said" | sort -u | grep -c "^unpushed ")"; printf "%s\n" "$said" | grep -v "^unpushed " ;;
-    124) say "$t" "$late"; say "other folders" "$late"; break ;;
+    0) knows "$said"; say "$t" "count $(printf "%s\n" "$said" | sort -u | grep -c "^unpushed ")"; printf "%s\n" "$said" | grep -v "^unpushed " ;;
+    124) over=1; say "$t" "$late" ;;
     *) say "$t" "unread git cannot read it whole" ;;
   esac
 done <<LIST
 $list
 LIST
 [ -z "$folders" ] || {
-  within find -H $folders $closed ${closed:+-o} -name .git -prune -o ! -type d ! -type l -printf "//%p\0" || printf "late\0"
+  within find -H $folders $closed ${closed:+-o} -name .git -prune -o ! -type d ! -type l -printf "//%p\0" || printf "//%s\0" "$?"
 } 2> /dev/null | tr "\n\0" "?\n" | grep -vF -f /dev/fd/3 3<<LIST \
   | sed "s,^//\(vendetta/chats\)/.*,\1,;s,^//\(projects/[^/]*\)/.*,\1,;s,^//\(projects\)/.*,\1," \
   | sort | uniq -c | while read -r n t; do
 ///$inside
 LIST
-  [ "$t" = late ] && say "other folders" "$late" || say "$t" "files $n"
+  case $t in //*) say "other folders" "$(why "${t#//}")" ;; *) say "$t" "files $n" ;; esac
 done
 echo end"#;
 /// How long [`ALL`] reads, from its start: a little less than a call to a

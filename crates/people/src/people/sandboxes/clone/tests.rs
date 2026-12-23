@@ -998,6 +998,143 @@ fn a_worktree_of_a_repository_elsewhere_is_read_while_the_sandbox_runs() {
     assert!(read("running").unread.is_some());
 }
 
+/// Its repository knows only where it was, and another may be there now.
+#[test]
+fn a_worktree_that_was_moved_copied_or_replaced_is_read() {
+    let world = World::new();
+    world.make();
+    let projects = world.projects();
+    let (shop, away) = (projects.join("shop"), world.repo.join("../away"));
+    repository(&shop);
+    git(&shop, &["update-ref", "refs/remotes/origin/main", "main"]);
+    repository(&away);
+    let tree = |repo: &Path, path: PathBuf| {
+        let to = path.display().to_string();
+        git(repo, &["worktree", "add", "--quiet", "--detach", &to]);
+        path
+    };
+    let moved = |repo: &Path, path: PathBuf| {
+        let to = path.with_extension("moved");
+        std::fs::rename(tree(repo, path), &to).unwrap();
+        std::fs::write(to.join("new"), "").unwrap();
+        to
+    };
+    moved(&world.clone, projects.join("ours"));
+    let theirs = moved(&shop, projects.join("theirs"));
+    let copy = projects.join("copy");
+    std::fs::create_dir(&copy).unwrap();
+    std::fs::copy(theirs.join(".git"), copy.join(".git")).unwrap();
+    for file in ["new", "newer"] {
+        std::fs::write(copy.join(file), "").unwrap();
+    }
+    for name in ["clone", "tree"] {
+        std::fs::remove_dir_all(tree(&shop, projects.join(name))).unwrap();
+    }
+    repository(&projects.join("clone"));
+    tree(&away, projects.join("tree"));
+    for what in ["running", "stopped"] {
+        let read: Vec<(String, usize, usize)> = (world.beside(what).into_iter())
+            .map(|(name, loose)| {
+                let changes = loose.changes.values().sum();
+                (
+                    name.replace("~/projects/", ""),
+                    loose.unpushed_beside,
+                    changes,
+                )
+            })
+            .collect();
+        let expected = [
+            ("clone", 1, 0),
+            ("copy", 0, 2),
+            ("ours.moved", 0, 1),
+            ("shop", 0, 0),
+            ("theirs.moved", 0, 1),
+            ("tree", 1, 0),
+        ];
+        let expected = expected.map(|(name, commits, files)| (name.to_owned(), commits, files));
+        assert_eq!(read, expected, "{what}");
+    }
+    // A project's own folder may be one.
+    let own = std::fs::canonicalize(moved(&world.repo, world.repo.join("../own"))).unwrap();
+    let changes = [(own.display().to_string(), 1)];
+    assert_eq!(folder(&own).changes, changes.into());
+}
+
+/// As the ones a test reads: a change to it is one of the repository around it.
+#[test]
+fn a_bare_repository_that_is_some_others_files_is_not_read() {
+    let world = World::new();
+    world.make();
+    let shop = world.projects().join("shop");
+    repository(&shop);
+    let from = world.repo.display().to_string();
+    for outer in [&world.clone, &shop, &world.repo] {
+        for name in ["tracked.git", "work.git"] {
+            let bare = outer.join("tests").join(name).display().to_string();
+            git(outer, &["clone", "--quiet", "--bare", &from, &bare]);
+            if name == "tracked.git" {
+                git(outer, &["add", "-A"]);
+                git(outer, &["commit", "--quiet", "-m", "tests"]);
+            }
+        }
+    }
+    let beside = world.beside("running");
+    let names: Vec<&String> = beside.keys().collect();
+    let expected = [
+        "clone/tests/work.git",
+        "~/projects/shop",
+        "~/projects/shop/tests/work.git",
+    ];
+    assert_eq!(names, expected);
+    let beside = read_folder(&world.repo).unwrap().1.unwrap();
+    let work = std::fs::canonicalize(world.repo.join("tests/work.git")).unwrap();
+    let names: Vec<&String> = beside.keys().collect();
+    assert_eq!(names, [&work.display().to_string()]);
+}
+
+/// Its tags came with a fetch, as its branches did.
+#[test]
+fn a_release_in_a_bare_repository_with_worktrees_is_no_work() {
+    let world = World::new();
+    world.make();
+    git(&world.repo, &["checkout", "--quiet", "--detach"]);
+    commit(&world.repo, "release");
+    git(&world.repo, &["tag", "v1"]);
+    git(&world.repo, &["checkout", "--quiet", "main"]);
+    let site = world.projects().join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    let from = world.repo.display().to_string();
+    git(&site, &["clone", "--quiet", "--bare", &from, ".bare"]);
+    std::fs::write(site.join(".git"), "gitdir: ./.bare\n").unwrap();
+    let branches = "+refs/heads/*:refs/remotes/origin/*";
+    git(&site, &["config", "remote.origin.fetch", branches]);
+    git(&site, &["fetch", "--quiet", "origin"]);
+    git(&site, &["worktree", "add", "--quiet", "main"]);
+    let unpushed = || world.beside("running")["~/projects/site/.bare"].unpushed_beside;
+    assert_eq!(unpushed(), 0);
+    commit(&site.join("main"), "mine");
+    assert_eq!(unpushed(), 1);
+}
+
+/// Its branch stays there, and only what is not committed goes.
+#[test]
+fn a_worktree_in_a_projects_folder_loses_no_commit_of_a_repository_outside() {
+    let world = World::new();
+    let outside = world.repo.join("../outside");
+    repository(&outside);
+    let tree = std::fs::canonicalize(&world.repo).unwrap().join("tree");
+    let path = tree.display().to_string();
+    git(
+        &outside,
+        &["worktree", "add", "--quiet", "-b", "tree", &path],
+    );
+    commit(&tree, "mine");
+    std::fs::write(tree.join("new"), "").unwrap();
+    let beside = read_folder(&world.repo).unwrap().1.unwrap();
+    let tree = &beside[&path];
+    assert_eq!((tree.unpushed_beside, tree.changes[&path]), (0, 1));
+}
+
 /// They ask for nothing, so their number is no reason to.
 #[test]
 fn very_many_files_beside_the_clone_are_counted() {
