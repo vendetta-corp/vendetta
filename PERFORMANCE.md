@@ -119,7 +119,21 @@ during a build waits for it. Only each connection's handles are its own.
   fleet's kept answers and the host's panes: every `list_agents` copied each sandbox's whole
   history to read its agents.
 
-BENCH
+`tests/fleet_reads_bench.py`: 65 agents, 25 working, six clients that list after each change, and
+another worker's client that reads an agent five times a second. Two runs of each, in turns, on a
+loaded host:
+
+| | before | after |
+| --- | --- | --- |
+| worker, % of a core | 46.6, 50.5 | 35.0, 29.8 |
+| of it in the kernel | 12.2, 12.6 | 6.4, 5.4 |
+| `list_agents` asked for the other worker's ~100 reads | 125, 120 | 19, 23 |
+| `list_agents`, median ms | 7.3, 9.3 | 4.3, 4.5 |
+| the other worker's read, median ms | 42.9, 55.4 | 35.9, 36.7 |
+
+About half of what is left there is `list_history`, 30 ms for 600 conversations whether built or
+kept: copying, freeing and writing its `Value` tree for each client. Ask for it only on `history`
+events, and with the `limit` shown.
 
 ## Memoize per pass, or for a few seconds
 
@@ -428,6 +442,8 @@ arenas) / with twelve / after:
   recomputes and reads, calls asked of and answered for the fleet, per method and a second,
   and the 12 control methods served that took the most processor time (`% CPU` of one core), by
   the plugin or program that asked.
+- `perf record -e cycles:u` profiles one's own process; with call stacks it needs
+  `--call-graph dwarf --user-callchains`, or it opens no event.
 - Per thread on a live process: read `/proc/PID/task/TID/stat` ticks over 20–30 s for CPU, and
   `sudo strace -c -p TID` for syscall counts. Attribute calls to a method by the last request
   read on that connection's thread.
