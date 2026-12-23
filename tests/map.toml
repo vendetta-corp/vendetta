@@ -73,6 +73,7 @@ files = [
   "tests/fixtures/cluster.py",
   "tests/fixtures/anthropic_model.py",
   "tests/fixtures/openai_model.py",
+  "tests/fixtures/chooser_rows.py",
   "tests/tmux_chats.py",
 ]
 

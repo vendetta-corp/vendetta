@@ -26,6 +26,7 @@ from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures import chooser_rows  # noqa: E402
 from fixtures import pane_input  # noqa: E402
 from fixtures import git_env  # noqa: E402
 
@@ -109,8 +110,7 @@ def main():
 
         def line(text):
             """The first tree row naming `text`, beside no preview or dialog."""
-            rows = [row.split('││')[0] for row in screen().splitlines()]
-            return next((row for row in rows if text in row), None)
+            return next((row for row in chooser_rows.left(screen()) if text in row), None)
 
         def selected(text):
             return (line(text) or '  ')[1] == '›'
@@ -121,11 +121,12 @@ def main():
             top = next((i for i, row in enumerate(rows) if 'Jump to an agent or project' in row), None)
             if top is None:
                 return None
-            left, right = rows[top].index('╭'), rows[top].index('╮')
+            left = rows[top].index('Jump to an agent or project')
             entries = []
+            # What is typed, then the entries, then its keys.
             for row in rows[top + 2:]:
-                inner = row[left + 1:right].strip()
-                if not inner or 'choose' in inner or row[left] != '│':
+                inner = row[left:left + 88]  # as wide as the dialog draws
+                if not inner.strip() or 'choose' in inner:
                     break
                 cells = [cell.strip() for cell in re.split(r'\s{2,}', inner[2:]) if cell.strip()]
                 entries.append((cells[0], cells[-1] if len(cells) > 1 else ''))
