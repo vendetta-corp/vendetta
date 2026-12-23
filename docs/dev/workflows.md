@@ -23,4 +23,4 @@ Rules for `workflows`, `src/control/methods/workflows.rs`, and `crates/protocol/
 
 ## Validation
 
-Integration tests here run at Deploy, not in the gate; run one by hand when you change it. Delivery changes also run the extensions' tests (`tests/omp.test.ts`, `tests/opencode.test.ts`, the Mod's `bridge.test.mjs`).
+Delivery changes also run the extensions' tests (`tests/omp.test.ts`, `tests/opencode*.test.ts`, the Mod's `bridge.test.mjs`).

@@ -32,6 +32,7 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
         turn: None,
         unseen: None,
         model_moved: None,
+        events: Vec::new(),
         approval_ms: None,
     };
     let native = dir.path().join(format!(
@@ -87,6 +88,7 @@ fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
         turn: None,
         unseen: None,
         model_moved: None,
+        events: Vec::new(),
         approval_ms: None,
     };
     let live_path = dir.path().join("live.json");
@@ -143,6 +145,7 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
         turn: None,
         unseen: None,
         model_moved: None,
+        events: Vec::new(),
         approval_ms: None,
     };
     let native = dir
@@ -169,6 +172,7 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
 
 #[test]
 fn the_history_gets_each_hook_record_once_and_each_later_change() {
+    vendetta_layers_testing::serve();
     let record = |session: &str, updated_ms: i64| HookRecord {
         provider: "agy".into(),
         pid: 7,
@@ -193,6 +197,7 @@ fn the_history_gets_each_hook_record_once_and_each_later_change() {
         turn: None,
         unseen: None,
         model_moved: None,
+        events: Vec::new(),
         approval_ms: None,
     };
     let mut journaled = HashMap::new();
@@ -217,6 +222,10 @@ fn the_history_gets_each_hook_record_once_and_each_later_change() {
         )),
         [("a".into(), 2, false)]
     );
+    // A terminal that journals itself is its history's only writer.
+    let mut own = record("c", 1);
+    own.provider = vendetta_layers_testing::SELF_SHOWN.into();
+    assert!(unjournaled(&mut journaled, vec![own]).is_empty());
 }
 
 #[test]
@@ -242,6 +251,7 @@ fn a_finished_turn_with_background_work_loads_running_unless_it_serves() {
             id: "task-1".into(),
             kind: BackgroundKind::Subagent,
             serving: false,
+            pid: None,
         }],
         limit_resets_ms: None,
         auth_failed: None,
@@ -251,6 +261,7 @@ fn a_finished_turn_with_background_work_loads_running_unless_it_serves() {
         turn: None,
         unseen: None,
         model_moved: None,
+        events: Vec::new(),
         approval_ms: None,
     };
     let path = dir.path().join("omp.json");
@@ -314,6 +325,7 @@ fn native_records_are_read_only_from_the_runtime_records_folder() {
         turn: None,
         unseen: None,
         model_moved: None,
+        events: Vec::new(),
         approval_ms: None,
     };
     let name = format!(
@@ -337,4 +349,41 @@ fn native_records_are_read_only_from_the_runtime_records_folder() {
     .unwrap();
     let (loaded, _) = load_from(state.path(), records.path(), false);
     assert_eq!(loaded[&record.pid][0].session_id, "state-only");
+}
+
+#[test]
+fn a_background_shell_with_its_process_is_work_until_it_serves() {
+    let _instance = vendetta_instance::Instance::new("judged-shells").enter();
+    let shell = |id: &str, kind, pid| Background {
+        id: id.into(),
+        kind,
+        serving: false,
+        pid,
+    };
+    let own = Some(std::process::id());
+    // A test run beside this one may listen in this process too: only that
+    // this listener makes it a server is told here.
+    let _listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut work = [
+        shell("server", BackgroundKind::Shell, own),
+        shell("task", BackgroundKind::Task, own),
+        shell("unknown", BackgroundKind::Shell, None),
+    ];
+    let start = Instant::now();
+    let mut read = |after: u64| {
+        judge_at(&mut work, start + Duration::from_millis(after));
+        work.iter().map(|work| work.serving).collect::<Vec<_>>()
+    };
+    assert_eq!(read(0), [false; 3]);
+    assert_eq!(read(4_000), [false; 3]);
+    assert_eq!(read(5_000), [true, false, false]);
+
+    // Kept for the next one asked, as a record read again or an entry is.
+    let mut again = [shell("server", BackgroundKind::Shell, own)];
+    judge_at(&mut again, start + Duration::from_millis(5_100));
+    assert!(again[0].serving);
+    // A minute unasked, it is judged anew.
+    let mut later = [shell("server", BackgroundKind::Shell, own)];
+    judge_at(&mut later, start + Duration::from_secs(70));
+    assert!(!later[0].serving);
 }

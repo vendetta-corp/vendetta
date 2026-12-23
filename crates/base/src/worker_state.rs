@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_STATE_BYTES: u64 = 4096;
+const MAX_STATE_BYTES: u64 = 64 * 1024;
 
 pub struct Paths {
     pub dir: PathBuf,

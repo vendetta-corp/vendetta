@@ -27,6 +27,53 @@ vendetta_instance::instance_local! {
         const { Mutex::new(std::collections::BTreeMap::new()) };
 }
 
+/// A record that names what it tells of: its conversation, its time, and the
+/// harness's ids.
+type Named = (String, i64, Vec<String>);
+
+/// How many of a process's records are kept: a listing may come after more.
+const NAMED: usize = 16;
+
+vendetta_instance::instance_local! {
+    /// The newest records of each process that name what they tell of.
+    static EVENTS: Mutex<std::collections::BTreeMap<(u32, String), std::collections::VecDeque<Named>>> =
+        const { Mutex::new(std::collections::BTreeMap::new()) };
+}
+
+/// Keeps what `signal`, of conversation `session`, tells of by its harness's ids.
+pub(super) fn note_events(pid: u32, start: &str, session: &str, signal: &Signal) {
+    if signal.events.is_empty() {
+        return;
+    }
+    let mut events = EVENTS.lock().unwrap();
+    let kept = events.entry((pid, start.to_owned())).or_default();
+    let named = (session.to_owned(), signal.updated_ms, signal.events.clone());
+    if !kept.contains(&named) {
+        kept.push_back(named);
+        if kept.len() > NAMED {
+            kept.pop_front();
+        }
+    }
+    if events.len() > LIMIT {
+        events.retain(|(pid, start), _| !crate::agents::history::process_exited(*pid, start));
+    }
+}
+
+/// The harness's ids of what the record of `process`, a process key, told at
+/// `updated_ms` in conversation `session`: how its turn ended, or what it asks.
+/// Empty where the process names nothing; `None` where it does, and not this.
+pub fn events(process: &str, session: &str, updated_ms: i64) -> Option<Vec<String>> {
+    let events = EVENTS.lock().unwrap();
+    let Some(kept) = vendetta_protocol::process_identity(process)
+        .and_then(|(_, _, pid, start)| events.get(&(pid, start.to_owned())))
+    else {
+        return Some(Vec::new());
+    };
+    kept.iter()
+        .rfind(|(of, at, _)| of == session && *at == updated_ms)
+        .map(|(_, _, ids)| ids.clone())
+}
+
 vendetta_instance::instance_local! {
     /// When the newest approval of each process opened.
     static OPENED: Mutex<std::collections::BTreeMap<(u32, String), i64>> =
@@ -150,7 +197,7 @@ pub(super) fn started(key: Key, signal: &Signal, now: i64) -> Option<i64> {
     shown
 }
 
-/// A turn id a record may carry: a short token, never free text. Records the
+/// A turn's or an event's id a record may carry: a short token, never free text. Records the
 /// extensions write themselves are read as they are.
 pub(super) fn token(id: &str) -> bool {
     !id.is_empty()
@@ -198,6 +245,30 @@ mod tests {
             updated_ms,
             ..Signal::default()
         }
+    }
+
+    #[test]
+    fn what_a_record_tells_of_is_known_after_the_ones_that_follow() {
+        let process = vendetta_protocol::process_key("boot", "codex", 43, "9");
+        let asks = |id: &str, at: i64| Signal {
+            events: vec![id.to_owned()],
+            ..signal(State::Input, at)
+        };
+        let named = |id: &str| Some(vec![id.to_owned()]);
+        note_events(43, "9", "one", &signal(State::Input, 1));
+        assert_eq!(events(&process, "one", 1), Some(vec![]));
+        note_events(43, "9", "one", &asks("frm_1", 1));
+        note_events(43, "9", "two", &asks("frm_2", 2));
+        note_events(43, "9", "two", &signal(State::Running, 3));
+        assert_eq!(events(&process, "one", 1), named("frm_1"));
+        assert_eq!(events(&process, "two", 2), named("frm_2"));
+        assert_eq!(events(&process, "two", 1), None);
+        assert_eq!(events(&process, "two", 3), None);
+        for at in 0..NAMED as i64 {
+            note_events(43, "9", "two", &asks("frm_3", 10 + at));
+        }
+        assert_eq!(events(&process, "two", 2), None);
+        assert_eq!(events(&process, "two", 10), named("frm_3"));
     }
 
     #[test]

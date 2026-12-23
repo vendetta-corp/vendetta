@@ -594,8 +594,9 @@ while True:
                 snapshot = call('read_agent', {'id': handle, 'check_input': True})
                 reason = 'approval' if state_name == 'approval' else 'unknown_state'
                 assert snapshot['input_ready'] is False and snapshot['input_blocked_reason'] == reason, snapshot
+                said = {'message': 'Fixture ready.'} if state_name == 'unknown' else {}
                 assert call('send_message', {'id': handle, 'text': 'forbidden'}) == {
-                    'id': handle, 'submitted': False, 'rejected': True, 'reason': reason,
+                    'id': handle, 'submitted': False, 'rejected': True, 'reason': reason, **said,
                 }
                 assert call('interrupt_agent', {'id': handle}) == {
                     'id': handle, 'interrupt_sent': False, 'rejected': True, 'reason': reason,

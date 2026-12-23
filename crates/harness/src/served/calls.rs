@@ -21,7 +21,7 @@ pub(super) fn launch(kit: &Kit, launch: &LaunchRequest) -> Result<Arguments> {
     let mut arguments = Vec::new();
     let mut environment = Vec::new();
     if launch.unattended {
-        let unattended = kit.unattended();
+        let unattended = kit.unattended(&launch.program);
         arguments.extend(unattended.arguments.iter().map(|value| (*value).to_owned()));
         environment.extend(
             unattended
@@ -43,6 +43,11 @@ pub(super) fn launch(kit: &Kit, launch: &LaunchRequest) -> Result<Arguments> {
             "{kit} takes no instructions at launch"
         );
         arguments.extend(kit.instructions_arguments(text));
+    }
+    if !launch.given.is_empty() {
+        let given = kit.given_arguments(&launch.program, &launch.given, launch.repeats)?;
+        arguments.extend(given.arguments);
+        environment.extend(given.environment);
     }
     let choice = &launch.choice;
     arguments.extend(kit.choice_arguments(choice.model.as_deref(), choice.effort.as_deref()));
@@ -236,7 +241,7 @@ mod tests {
             }))
             .unwrap()
         }
-        fn unattended(&self) -> Unattended {
+        fn unattended(&self, _program: &[String]) -> Unattended {
             Unattended {
                 arguments: &["--yes"],
                 environment: &["LAUNCHED_ASK=never"],
@@ -405,6 +410,9 @@ mod tests {
                     },
                     profile: Some(profile),
                     unattended: true,
+                    program: vec!["/bin/fixture".into()],
+                    given: vec!["--model".into(), "own".into()],
+                    repeats: false,
                     name: Some("Gym refund".into()),
                     instructions: None,
                 })
@@ -424,6 +432,8 @@ mod tests {
                     "--yes",
                     "--title",
                     "Gym refund",
+                    "--model",
+                    "own",
                     "--model=big",
                     "--effort=high",
                     "--skills=a,b",

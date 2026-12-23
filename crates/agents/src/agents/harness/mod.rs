@@ -11,7 +11,7 @@ use vendetta_base::harnesses as registry;
 #[cfg(test)]
 mod registry_tests;
 
-pub use registry::capabilities;
+pub use registry::{capabilities, terminals_record};
 
 pub use sessions::{recover_metadata, resolve_session_file};
 pub use vendetta_harness::safe_session_id;

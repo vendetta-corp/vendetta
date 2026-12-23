@@ -1,7 +1,7 @@
 ---
 title: "Skills and MCP servers"
 description: "You install a skill or an MCP server with Vendetta once, and every agent of yours has it: Claude, omp, Codex, OpenCode and Antigravity, on every host joined to your coordinator, whether Vendetta…"
-lastUpdated: 2026-12-21
+lastUpdated: 2026-12-22
 lead: false
 ---
 
@@ -102,7 +102,8 @@ Every harness sees the one folder; each loads it its own way.
   server in `config.toml`. New sessions see both; running ones don't reload.
 - **omp** reads the folder through `skills.customDirectories` and `mcp.json`, at its own rescan or its
   next start. If you turn on its `skills.enableCodexUser`, a shared skill can show twice.
-- **OpenCode** reads its `tools.json` once at load, so each running session is told once to restart.
+- **OpenCode** 1 reads its `tools.json` once at load, so each running session is told once to restart.
+  OpenCode 2 reads it again before each prompt.
 - **Antigravity** links the plugin's skills and `mcp_config.json` into the folder. The next session or
   an Antigravity reload picks up changes.
 - Only the Vendetta whose state folder is ~/.local/state/vendetta registers in the harness configs.

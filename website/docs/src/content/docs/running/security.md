@@ -91,7 +91,7 @@ What an agent is started with is `[harnesses.PROVIDER]` in the config, its :term
 | Claude Code | `args = ["--dangerously-skip-permissions"]`. It still asks before removals it finds dangerous, unless `env` has `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS = "1"`; then even `rm -rf ~` runs, and Claude in Chrome acts on any site in any Chrome connected to your account without asking |
 | Codex | `args = ["--dangerously-bypass-approvals-and-sandbox"]`, which also turns off Codex's sandbox |
 | omp | `args = ["--approval-mode=yolo"]` |
-| OpenCode | `env = { OPENCODE_PERMISSION = '"allow"' }` |
+| OpenCode | `env = { OPENCODE_PERMISSION = '"allow"' }`; OpenCode 2: `args = ["--auto"]` |
 | agy | `args = ["--dangerously-skip-permissions"]` |
 
 A running agent takes a change when it next restarts or resumes. See [Managed agents](/using/agents/#launch-arguments).

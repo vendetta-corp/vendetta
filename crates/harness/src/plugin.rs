@@ -256,6 +256,23 @@ pub trait Plugin: Send + Sync {
             .collect()
     }
 
+    /// A launch's `given` arguments as `program` (resolved, then its leading
+    /// arguments) takes them: some version may take one another way, or refuse
+    /// what it says no other way. `repeats` as [`LaunchRequest`]'s.
+    ///
+    /// [`LaunchRequest`]: crate::wire::LaunchRequest
+    fn given_arguments(
+        &self,
+        _program: &[String],
+        given: &[String],
+        _repeats: bool,
+    ) -> Result<crate::wire::Arguments> {
+        Ok(crate::wire::Arguments {
+            arguments: given.to_vec(),
+            environment: Vec::new(),
+        })
+    }
+
     /// The command that moves a running agent to `model`.
     fn model_command(&self, model: &str) -> String {
         format!("/model {model}")
@@ -341,8 +358,9 @@ pub trait Plugin: Send + Sync {
         None
     }
 
-    /// How a launch runs without approval prompts, as a sandbox's agents do.
-    fn unattended(&self) -> Unattended {
+    /// How a launch of `program` (resolved, then its leading arguments; empty,
+    /// not known) runs without approval prompts, as a sandbox's agents do.
+    fn unattended(&self, _program: &[String]) -> Unattended {
         Unattended::default()
     }
 

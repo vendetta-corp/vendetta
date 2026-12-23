@@ -140,7 +140,7 @@ pub fn since(key: &str) -> Option<i64> {
     None
 }
 
-/// The process exited: its stop is done.
+/// The process exited, or is not stopped after all.
 pub fn forget(key: &str) {
     if let Some(pending) = PENDING
         .lock()

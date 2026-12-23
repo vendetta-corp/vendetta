@@ -118,7 +118,10 @@ impl Router {
             if !ready {
                 return done(self.notice(
                     &update.destination,
-                    &format!("Remote input is blocked. {}", reason.message()),
+                    &format!(
+                        "Remote input is blocked. {}",
+                        reason.explained(&agent.detail)
+                    ),
                 ));
             }
             ensure!(
@@ -225,7 +228,14 @@ impl Router {
             } else {
                 Refusal::UnknownState
             };
-            return done(self.rejected_input(update, reason, status(current.state)));
+            let words = vendetta_protocol::detail_words(&current.detail);
+            let why = if reason == Refusal::UnknownState && !words.is_empty() {
+                let why = vendetta_protocol::InputBlockReason::UnknownState.explained(words);
+                format!("Nothing was submitted. {why}")
+            } else {
+                status(current.state).to_owned()
+            };
+            return done(self.rejected_input(update, reason, &why));
         }
         if command == Some("/stop") {
             if current.state != AgentState::Running {

@@ -242,7 +242,9 @@ fn starts_service(services: &Services, command_line: &[u8]) -> bool {
             return false;
         }
         if !argument.starts_with('-') {
-            return has(&services.commands, argument);
+            return has(&services.commands, argument)
+                && (services.flags.is_empty()
+                    || args.any(|flag| services.flags.iter().any(|own| own.as_bytes() == flag)));
         }
         if argument.starts_with("--") && argument.contains('=') {
             continue;
@@ -280,6 +282,15 @@ mod tests {
         assert!(identifies(&detect, "echo", b"echo\0fix the serve bug\0"));
         assert!(identifies(&detect, "echo", b"echo\0--port\0serve\0"));
         assert!(!identifies(&detect, "echo", b"echo\0serve\0"));
+        let mut flagged = detect.clone();
+        flagged.services.as_mut().unwrap().flags = vec!["--stdio".into()];
+        assert!(identifies(&flagged, "echo", b"echo\0serve\0"));
+        assert!(identifies(&flagged, "echo", b"echo\0--stdio\0fix\0"));
+        assert!(!identifies(
+            &flagged,
+            "echo",
+            b"echo\0serve\0--port\x001\0--stdio\0"
+        ));
         assert!(identifies(&detect, "node", b"node\0/lib/echo/cli.js\0"));
         assert!(!identifies(&detect, "node", b"node\0/lib/other/cli.js\0"));
         assert!(!identifies(

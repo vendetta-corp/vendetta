@@ -519,11 +519,15 @@ pub(super) fn mark_pictures(name: &str, listing: &mut Value) {
 
 /// Whether a listed agent may be asked if it takes input: named by its
 /// conversation, or of a harness that names its conversation only with its
-/// first prompt (agy), which takes that prompt before it is named.
+/// first prompt (agy), which takes that prompt before it is named, or whose
+/// own integration says it shows none (OpenCode 2 on its start screen).
 fn may_take_input(agent: &Value) -> bool {
     agent["session_id"]
         .as_str()
         .is_some_and(|session| !session.is_empty())
+        || agent["source"]
+            .as_str()
+            .is_some_and(|source| source != "process")
         || agent["provider"]
             .as_str()
             .and_then(vendetta_base::harnesses::id_of)

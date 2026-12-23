@@ -159,6 +159,7 @@ impl App {
                         title: String::new(),
                         tab: String::new(),
                         background: Vec::new(),
+                        events: Vec::new(),
                     })
                 })?;
             open_project(terminals.socket(), entry)

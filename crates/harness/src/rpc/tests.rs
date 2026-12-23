@@ -455,6 +455,9 @@ fn every_call_answers_over_the_socket_as_in_process() {
             model: None,
         }),
         unattended: true,
+        program: vec!["/bin/fixture".into()],
+        given: vec!["--model=m".into()],
+        repeats: true,
         name: Some("Fix it".into()),
         instructions: Some("Review first.\n".into()),
     };

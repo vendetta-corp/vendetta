@@ -37,7 +37,7 @@ mod wire;
 pub use agent::{
     AgentInfo, AgentWorker, AuthFailed, Declared, FORCE_STOP_AFTER_MS, Placement, RELOAD_PENDING,
     ResumedReadiness, Sandbox, SandboxState, ShareGiven, Shared, SharedState, StaleBuild, State,
-    resumed_agent_readiness,
+    detail_words, resumed_agent_readiness,
 };
 
 /// Marks a provider process Vendetta itself runs for a utility task, such as

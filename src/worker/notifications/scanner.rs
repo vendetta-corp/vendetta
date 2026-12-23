@@ -4,14 +4,14 @@
 use super::{EXPIRY, POLL};
 use anyhow::{Result, bail};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, OpenOptions},
     io::Read,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
-use vendetta_agents::agents::history::{Activity, Entry};
+use vendetta_agents::agents::history::{Activity, Entry, Recorded};
 const MAX_FILES: usize = 4096;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_ENTRY_BYTES: usize = 16 * 1024;
@@ -72,6 +72,15 @@ fn turn_key(entry: &Entry) -> TurnKey {
 
 pub(super) struct Scanner {
     baseline: i64,
+    /// Since when no worker ran to tell what was journaled, when the last one
+    /// stopped a short while ago.
+    missed_since: Option<i64>,
+    /// Whether the first scan, which tells of that, is over.
+    scanned: bool,
+    /// The conversations whose last entry is an end that left work in the
+    /// background, of the harnesses that name their events: after a long time
+    /// without a worker none from before this one, as nothing is told so late.
+    early: HashMap<TurnKey, Entry>,
     pub(super) files: HashMap<PathBuf, (Fingerprint, u64)>,
     generation: u64,
     pub(super) seen: HashMap<Identity, i64>,
@@ -84,9 +93,12 @@ pub(super) struct Scanner {
 }
 
 impl Scanner {
-    pub(super) fn new(baseline: i64) -> Self {
+    pub(super) fn new(baseline: i64, missed_since: Option<i64>) -> Self {
         Self {
             baseline,
+            missed_since,
+            scanned: false,
+            early: HashMap::new(),
             files: HashMap::new(),
             generation: 0,
             seen: HashMap::new(),
@@ -97,11 +109,28 @@ impl Scanner {
 
     #[cfg(test)]
     pub(super) fn accept(&mut self, entry: &Entry, now: i64) -> Option<Duration> {
-        self.accept_with_start(entry, now)
+        self.accept_with_start(entry, now, true)
             .map(|(remaining, _)| remaining)
     }
 
-    fn accept_with_start(&mut self, entry: &Entry, now: i64) -> Option<(Duration, Option<i64>)> {
+    /// Whether `entry` came while no worker ran: how a turn ended, or what
+    /// still waits, its conversation's `last` entry. Only one its harness
+    /// names, which the last worker did not tell of too ([`super::told`]).
+    fn missed(&self, entry: &Entry, last: bool) -> bool {
+        !self.scanned
+            && self.missed_since.is_some_and(|since| {
+                (since + 1..=self.baseline).contains(&entry.updated_ms)
+                    && !entry.events.is_empty()
+                    && (last || matches!(entry.activity(), Activity::Completed | Activity::Error))
+            })
+    }
+
+    fn accept_with_start(
+        &mut self,
+        entry: &Entry,
+        now: i64,
+        last: bool,
+    ) -> Option<(Duration, Option<i64>)> {
         let activity = entry.activity?;
         if activity == Activity::Working {
             let key = turn_key(entry);
@@ -129,9 +158,13 @@ impl Scanner {
         };
         // A hook can be written after this poll captured `now`. Give that race one
         // poll of clock grace rather than caching the file and losing its event.
-        let age = now.saturating_sub(entry.updated_ms);
+        let age = if self.missed(entry, last) {
+            0
+        } else {
+            now.saturating_sub(entry.updated_ms)
+        };
         if !activity.attention()
-            || entry.updated_ms <= self.baseline
+            || entry.updated_ms <= self.baseline && !self.missed(entry, last)
             || age < -(POLL.as_millis() as i64)
             || age >= EXPIRY.as_millis() as i64
         {
@@ -190,6 +223,31 @@ impl Scanner {
         self.scan_with(directory, now, |entry, remaining, _| {
             receive(entry, remaining)
         })
+    }
+
+    /// The ends whose background work is over, by `left`, with no entry of
+    /// their own to say so: what still ran serves. One whose terminal
+    /// `shows` it is left to the listing, which knows of its next turn. One
+    /// from before the last worker stopped is told if that one `heard` it.
+    pub(super) fn over(
+        &mut self,
+        shows: impl Fn(&Entry) -> bool,
+        left: impl Fn(&Entry) -> usize,
+        heard: impl Fn(&Entry) -> bool,
+    ) -> Vec<Entry> {
+        let since = self.missed_since.unwrap_or(self.baseline);
+        let mut over = Vec::new();
+        self.early.retain(|_, entry| {
+            if entry.process_exited() {
+                return false;
+            }
+            let done = !shows(entry) && left(entry) == 0;
+            if done && (entry.updated_ms > since || heard(entry)) {
+                over.push(entry.clone());
+            }
+            !done
+        });
+        over
     }
 
     pub(super) fn scan_with(
@@ -272,12 +330,31 @@ impl Scanner {
             if entries.len() > 256 {
                 continue;
             }
-            for entry in entries {
-                if let Some((remaining, turn_started)) = self.accept_with_start(&entry, now) {
+            let mut lasts = HashMap::new();
+            if entries.iter().any(|entry| !entry.events.is_empty()) {
+                lasts.extend((0..).zip(&entries).map(|(at, entry)| (turn_key(entry), at)));
+            }
+            for (key, at) in &lasts {
+                let last: &Entry = &entries[*at];
+                let kept = self.missed_since.is_some() || last.updated_ms > self.baseline;
+                if last.early() && !last.events.is_empty() && kept {
+                    if self.early.len() < MAX_SEEN {
+                        self.early.insert(key.clone(), last.clone());
+                    }
+                } else {
+                    self.early.remove(key);
+                }
+            }
+            let lasts: HashSet<usize> = lasts.into_values().collect();
+            for (at, entry) in entries.into_iter().enumerate() {
+                if let Some((remaining, turn_started)) =
+                    self.accept_with_start(&entry, now, lasts.contains(&at))
+                {
                     receive(entry, remaining, turn_started);
                 }
             }
         }
+        self.scanned = true;
         self.files
             .retain(|_, (_, generation)| *generation == self.generation);
         Ok(())

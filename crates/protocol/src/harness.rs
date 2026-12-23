@@ -458,11 +458,16 @@ pub struct Detect {
 
 /// A harness whose terminals may be clients of one of its `services`, which
 /// runs their conversations, hooks and tools; it says which each shows
-/// (`clients`).
+/// (`clients`), unless each terminal records its own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharedServer {
     /// The environment variable a conversation's tools run with, its id.
     pub session_variable: String,
+    /// Each terminal records the conversation it shows itself, in its own
+    /// process's status record, and journals how its turns end: the harness is
+    /// never asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recorded: bool,
 }
 
 /// A script a runtime runs: the runtime's family, the script's file name,
@@ -502,12 +507,16 @@ impl Runtime {
 
 /// Service processes that share an agent's executable, told apart by the
 /// command line's first positional argument; later arguments, which may be a
-/// prompt, are never searched.
+/// prompt, are searched only for `flags` after a service's command.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Services {
     /// First positional arguments that start a service.
     #[serde(default)]
     pub commands: Vec<String>,
+    /// When given, `commands` start one only with one of these after them,
+    /// such as `--stdio`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<String>,
     /// A first argument starting with one of these is a service.
     #[serde(default)]
     pub prefixes: Vec<String>,

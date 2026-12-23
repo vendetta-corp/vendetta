@@ -460,6 +460,7 @@ mod tests {
                 activity: None,
                 detail: String::new(),
                 background: Vec::new(),
+                events: Vec::new(),
                 updated_ms: 100,
                 title: title.into(),
                 project: "vendetta".into(),

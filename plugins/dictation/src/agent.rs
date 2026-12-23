@@ -301,7 +301,8 @@ impl Recipient for Target {
             Some(SendRefusal::Blocked(reason)) => reason,
             _ => InputBlockReason::Unavailable,
         };
-        bail!("{}", reason.message().trim_end_matches('.'))
+        let why = reply.message.as_deref().unwrap_or(reason.message());
+        bail!("{}", why.trim_end_matches('.'))
     }
 
     fn transcribing(&mut self) {

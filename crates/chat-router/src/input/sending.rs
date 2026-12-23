@@ -366,13 +366,9 @@ impl Router {
             if deleted {
                 return Ok(());
             }
-            // A command that only opens in the terminal: the bridge's own line names it.
-            let message = match receipt["message"].as_str() {
-                Some(message) if reason == vendetta_protocol::InputBlockReason::TerminalOnly => {
-                    message.to_owned()
-                }
-                _ => reason.message().to_owned(),
-            };
+            // Its own line where the worker has one: a command that only opens
+            // in the terminal, or what an agent in an unknown state waits for.
+            let message = receipt["message"].as_str().unwrap_or(reason.message());
             return self.notice(
                 &update.destination,
                 &format!("Nothing was submitted. {message}"),

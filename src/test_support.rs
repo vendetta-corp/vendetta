@@ -31,6 +31,7 @@ pub(crate) fn exited_entry(cwd: &Path) -> Entry {
         project: String::new(),
         tab: String::new(),
         background: Vec::new(),
+        events: Vec::new(),
     }
 }
 

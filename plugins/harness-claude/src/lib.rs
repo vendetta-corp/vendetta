@@ -255,7 +255,7 @@ impl Plugin for Claude {
         Ok(())
     }
 
-    fn unattended(&self) -> Unattended {
+    fn unattended(&self, _program: &[String]) -> Unattended {
         Unattended {
             arguments: &["--dangerously-skip-permissions"],
             environment: &[],

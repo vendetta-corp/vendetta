@@ -26,6 +26,7 @@ fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
         project: "PRIVATE_PROJECT".into(),
         tab: "PRIVATE_TAB".into(),
         background: Vec::new(),
+        events: Vec::new(),
     }
 }
 
@@ -126,7 +127,7 @@ fn a_status_probe_does_not_make_a_starting_worker_quit() {
 #[test]
 fn baseline_legacy_and_linked_panes_do_not_generate_notifications() {
     vendetta_layers_testing::serve();
-    let mut scanner = Scanner::new(1000);
+    let mut scanner = Scanner::new(1000, None);
     assert!(
         scanner
             .accept(&entry(Some(Activity::Approval), 999), 1100)
@@ -153,7 +154,7 @@ fn changed_journals_preserve_every_new_attention_transition() {
     let journal = dir.path().join("hook-codex-42-100.json");
     let mut entries = vec![entry(Some(Activity::Completed), 999)];
     fs::write(&journal, serde_json::to_vec(&entries).unwrap()).unwrap();
-    let mut scanner = Scanner::new(1000);
+    let mut scanner = Scanner::new(1000, None);
     let mut received = Vec::new();
     scanner
         .scan(dir.path(), 1000, |entry, _| {
@@ -211,8 +212,141 @@ fn changed_journals_preserve_every_new_attention_transition() {
         .unwrap();
     assert!(scanner.files.is_empty());
     assert!(scanner.seen.is_empty());
-    let mut restarted = Scanner::new(1004);
+    let mut restarted = Scanner::new(1004, None);
     assert!(restarted.accept(&entries[1], 1005).is_none());
+}
+
+/// `activity` of the conversation `session`, named by the id `event`.
+fn named(session: &str, activity: Activity, event: &str, at: i64) -> Entry {
+    let mut entry = entry(Some(activity), at);
+    entry.session_id = session.into();
+    entry.events = vec![event.into()];
+    entry
+}
+
+#[test]
+fn what_came_while_no_worker_ran_is_heard_at_the_first_scan() {
+    use Activity::{Approval, Completed, Error, Input, Working};
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    // The terminal went from `left` to `next`, which it exited in.
+    let moved = [
+        named("left", Completed, "told-before", 500),
+        named("left", Completed, "end", 700),
+        named("next", Input, "answered", 710),
+        named("next", Error, "failure", 720),
+        named("next", Approval, "waits", 730),
+        entry(Some(Completed), 740),
+        named("other", Input, "exited", 750),
+        named("other", Activity::Stopped, "", 760),
+        named("later", Working, "", 800),
+        named("later", Completed, "after", 1001),
+    ];
+    let journal = dir.path().join("hook-codex-42-100.json");
+    fs::write(&journal, serde_json::to_vec(&moved).unwrap()).unwrap();
+    let heard = |scanner: &mut Scanner, now| {
+        let mut heard = Vec::new();
+        scanner
+            .scan(dir.path(), now, |entry, remaining| {
+                heard.push((entry.events.concat(), remaining));
+            })
+            .unwrap();
+        heard
+    };
+    // Long ago, as the last worker may have stopped minutes before.
+    let now = 1000 + EXPIRY.as_millis() as i64;
+    let mut scanner = Scanner::new(1000, Some(600));
+    assert_eq!(
+        heard(&mut scanner, now),
+        [
+            ("end".into(), EXPIRY),
+            ("failure".into(), EXPIRY),
+            ("waits".into(), EXPIRY),
+            ("after".into(), Duration::from_millis(1)),
+        ]
+    );
+    // The journal grows: what it held before is no news.
+    let mut grown = moved.to_vec();
+    grown.push(named("later", Input, "new", now));
+    fs::write(&journal, serde_json::to_vec(&grown).unwrap()).unwrap();
+    assert_eq!(
+        heard(&mut scanner, now + 100),
+        [("new".into(), EXPIRY - Duration::from_millis(100))]
+    );
+    // With no worker a short while ago, nothing is replayed.
+    assert_eq!(heard(&mut Scanner::new(1000, None), 1002).len(), 1);
+}
+
+#[test]
+fn an_end_whose_background_work_only_serves_is_over_though_its_terminal_left() {
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let write = |pid: u32, start: &str, entries: &[Entry]| {
+        let journal = dir.path().join(format!("hook-codex-{pid}-{start}.json"));
+        fs::write(journal, serde_json::to_vec(entries).unwrap()).unwrap();
+    };
+    let pid = std::process::id();
+    let start = vendetta_agents::agents::discovery::process_start(pid);
+    let end = |session: &str, work: usize| {
+        let mut entry = named(session, Activity::Completed, session, 100);
+        entry.boot = vendetta_ui_common::process::boot_id().into();
+        (entry.pid, entry.process_start) = (pid, start.clone());
+        entry.background = vec![serde_json::json!({"id": "job", "kind": "shell"}); work];
+        entry
+    };
+    let mut gone = end("gone", 1);
+    gone.process_start = "1".into();
+    let entries = || {
+        let ends = [
+            ("woken", 1),
+            ("serves", 1),
+            ("runs", 2),
+            ("shown", 1),
+            ("done", 0),
+        ];
+        ends.map(|(session, work)| end(session, work)).to_vec()
+    };
+    write(pid, &start, &entries());
+    write(pid, "1", &[gone]);
+    let mut scanner = Scanner::new(50, None);
+    let scan = |scanner: &mut Scanner| scanner.scan(dir.path(), 101, |_, _| {}).unwrap();
+    scan(&mut scanner);
+    // None from before this worker is told so late, but what it just missed, or the last one heard
+    // of while its work still ran.
+    let heard = |entry: &Entry| entry.session_id == "runs";
+    for (missed_since, told) in [(None, 0), (Some(100), 1), (Some(99), 4)] {
+        let mut late = Scanner::new(1000, missed_since);
+        scan(&mut late);
+        // The same journal goes on, with another conversation.
+        let mut entries = entries();
+        entries.push(named("next", Activity::Working, "", 1001));
+        write(pid, &start, &entries);
+        scan(&mut late);
+        let over = late.over(|_| false, |_| 0, heard);
+        assert_eq!(over.len(), told, "{missed_since:?}");
+        write(pid, &start, &entries[..5]);
+    }
+    // Its next turn runs: that one's end is told.
+    let mut entries = vec![
+        end("woken", 1),
+        end("serves", 1),
+        end("runs", 2),
+        end("shown", 1),
+    ];
+    let mut next = entries[0].clone();
+    next.activity = Some(Activity::Working);
+    entries.push(next);
+    write(pid, &start, &entries);
+    scan(&mut scanner);
+    let mut over = |shown: &str| -> Vec<String> {
+        let shows = |entry: &Entry| entry.session_id == shown;
+        let over = scanner.over(shows, |entry| entry.background.len() - 1, |_| false);
+        over.into_iter().map(|entry| entry.session_id).collect()
+    };
+    assert_eq!(over("shown"), ["serves"]);
+    // Told once; and its terminal went on to another conversation.
+    assert_eq!(over(""), ["shown"]);
+    assert_eq!(over(""), Vec::<String>::new());
 }
 
 #[test]
@@ -382,7 +516,7 @@ fn a_turn_that_ends_while_its_state_is_unknown_is_told() {
     transitions.observe(&listing(&[("a", "running", false, "")]), start);
     // Its helper restarts, as a deploy replaces it, while the turn ends.
     transitions.observe(&listing(&[("a", "unknown", false, "")]), start);
-    assert_eq!(transitions.running(), ["a"]);
+    assert!(transitions.running().keys().eq(["a"]));
     transitions.observe(&listing(&[("a", "idle", false, "")]), start);
     assert_eq!(
         kinds(transitions.due(start + HOLD)),
@@ -409,7 +543,12 @@ fn a_restarted_worker_tells_of_turns_that_ended_while_it_was_down() {
     );
     let kept = || Running {
         saved_ms: now_ms - 2_000,
-        processes: vec!["a".into(), alive.clone()],
+        processes: ["a", &alive]
+            .map(|process| {
+                let chat = held_by(&format!("conversation-{process}"));
+                (process.into(), ("running".into(), chat))
+            })
+            .into(),
     };
     let mut transitions = Transitions::resumed(Some(kept()), now_ms);
     // Its first listing misses an agent whose process still runs, as before
@@ -537,6 +676,156 @@ fn a_turn_that_failed_before_a_listing_saw_it_run_is_told_once_each_time() {
     // A record written now of a turn that failed long ago.
     assert_eq!(told("t5", 86_400_000, &shown(done, 5_000)), 0);
     assert_eq!(told("t5", 86_400_000, &shown(error, 86_400_000)), 0);
+}
+
+#[test]
+fn a_terminal_that_goes_to_another_conversation_ends_no_turn_where_it_records_its_own() {
+    use vendetta_layers_testing::{SELF_SHOWN, fixture};
+    vendetta_layers_testing::serve();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let shown = |provider: &str, state: &str, conversation: &str, detail: &str| {
+        let mut agents = listing(&[("a", state, false, detail)]);
+        agents[0]["provider"] = provider.into();
+        agents[0]["conversation_key"] = conversation.into();
+        agents
+    };
+    // It ran one conversation and now shows `conversation`; `restarted`: the
+    // worker was, meanwhile.
+    let ends = |provider: &str, conversation: &str, detail: &str, restarted: bool| {
+        let start = Instant::now();
+        let mut transitions = Transitions::default();
+        transitions.observe(&shown(provider, "running", "one", ""), start);
+        if restarted {
+            let kept = Running {
+                saved_ms: now_ms,
+                processes: transitions.running(),
+            };
+            let kept = serde_json::to_value(&kept).unwrap();
+            transitions = Transitions::resumed(serde_json::from_value(kept).unwrap(), now_ms);
+        }
+        transitions.observe(&shown(provider, "unknown", "", ""), start);
+        transitions.observe(&shown(provider, "input", conversation, detail), start);
+        kinds(transitions.due(start + HOLD))
+    };
+    for (detail, activity) in [
+        ("Turn complete", Activity::Completed),
+        ("Agent error \u{b7} needs attention", Activity::Error),
+        ("Ready for a prompt", Activity::Completed),
+    ] {
+        let told = vec![("a".to_owned(), activity as u8)];
+        for restarted in [false, true] {
+            assert_eq!(ends(SELF_SHOWN, "two", detail, restarted), []);
+            assert_eq!(ends(SELF_SHOWN, "one", detail, restarted), told);
+            assert_eq!(ends(fixture::ID, "two", detail, restarted), told);
+        }
+    }
+}
+
+#[test]
+fn the_most_agents_at_work_fit_the_file_that_keeps_them() {
+    vendetta_layers_testing::serve();
+    let boot = "01234567-89ab-cdef-0123-456789abcdef";
+    let agents: Vec<_> = (0..transitions::RUNNING_KEPT as u32 + 1)
+        .map(|at| {
+            let mut agent = listing(&[("a", "running", false, "")]).remove(0);
+            let process =
+                vendetta_protocol::process_key(boot, "claude", 4_000_000 + at, "1234567890");
+            agent["process_key"] = process.into();
+            agent["background"] = serde_json::json!({"jobs": 1});
+            agent
+        })
+        .collect();
+    let mut transitions = Transitions::default();
+    transitions.observe(&agents, Instant::now());
+    let kept = Running {
+        saved_ms: chrono::Utc::now().timestamp_millis(),
+        processes: transitions.running(),
+    };
+    assert_eq!(kept.processes.len(), transitions::RUNNING_KEPT);
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let paths = Paths::at(dir.path().join("notifications")).unwrap();
+    paths.save(RUNNING_FILE, &kept).unwrap();
+    let read: Running = paths.load(RUNNING_FILE).unwrap().unwrap();
+    assert_eq!(read.processes, kept.processes);
+}
+
+#[test]
+fn background_work_that_ends_while_no_worker_runs_is_told_by_the_next() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let mut works = listing(&[("a", "running", false, "")]);
+    works[0]["background"] = serde_json::json!({"jobs": 1});
+    let mut transitions = Transitions::default();
+    transitions.observe(&works, start);
+    let kept = Running {
+        saved_ms: now_ms,
+        processes: transitions.running(),
+    };
+    let kept = serde_json::to_value(&kept).unwrap();
+    for (then, told) in [
+        (listing(&[("a", "input", false, "Turn complete")]), 1),
+        (works, 0),
+    ] {
+        let kept = serde_json::from_value(kept.clone()).unwrap();
+        let mut transitions = Transitions::resumed(kept, now_ms);
+        transitions.observe(&then, start);
+        assert_eq!(transitions.due(start + HOLD).len(), told);
+    }
+}
+
+#[test]
+fn a_listed_event_its_harness_names_is_held_back_by_no_other_of_its_conversation() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    // One it left unnamed is its journal's to tell.
+    for (events, held_back, told) in [
+        (Some(vec!["frm_2".to_owned()]), true, 1),
+        (Some(vec![]), true, 0),
+        (Some(vec![]), false, 1),
+        (None, false, 0),
+    ] {
+        let mut transitions = Transitions::default();
+        transitions.events_now.insert("a".into(), events.clone());
+        transitions.observe(&listing(&[("a", "running", false, "")]), start);
+        transitions.observe(&listing(&[("a", "input", true, "")]), start);
+        if held_back {
+            transitions.alerted(Some(held_by("conversation-a")), start, 0);
+        }
+        let due = transitions.due(start + HOLD);
+        assert_eq!(due.len(), told, "{events:?}");
+        assert!(
+            due.iter()
+                .all(|alert| Some(&alert.events) == events.as_ref())
+        );
+    }
+}
+
+#[test]
+fn work_that_goes_on_within_the_hold_is_not_over_where_its_end_has_a_name() {
+    vendetta_layers_testing::serve();
+    let start = Instant::now();
+    let shown = |state: &str, jobs: Option<u32>| {
+        let mut agents = listing(&[("a", state, false, "")]);
+        if let Some(jobs) = jobs {
+            agents[0]["background"] = serde_json::json!({"jobs": jobs, "since_ms": 1});
+        }
+        agents
+    };
+    // An unnamed end is told as it always was.
+    for (events, backgrounds) in [(vec!["end".to_owned()], [2, 0]), (vec![], [0, 0])] {
+        let mut transitions = Transitions::default();
+        transitions.events_now.insert("a".into(), Some(events));
+        transitions.observe(&shown("running", Some(1)), start);
+        transitions.observe(&shown("input", None), start);
+        transitions.observe(&shown("running", Some(2)), start);
+        let mut told = transitions.due(start + HOLD);
+        let later = start + HOLD + REPEAT;
+        transitions.observe(&shown("input", None), later);
+        told.extend(transitions.due(later + HOLD));
+        let told: Vec<usize> = told.iter().map(|alert| alert.background).collect();
+        assert_eq!(told, backgrounds);
+    }
 }
 
 #[test]
@@ -772,12 +1061,6 @@ fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
     assert_eq!(long.agent, "Fixture");
     assert_eq!(long.text.chars().count(), HUD_CHARS + 1);
     assert!(hud_notice("agy", Activity::Completed, ("t", "p", ""), false, "x").is_none());
-    assert_eq!(asked("bridged-native-idle"), "");
-    assert_eq!(asked("Fix the -native- parser"), "Fix the -native- parser");
-    assert_eq!(
-        asked("Permission: exec_command"),
-        "Permission: exec_command"
-    );
 }
 
 #[test]
@@ -1248,6 +1531,9 @@ fn a_hook_record_without_a_title_is_named_as_the_agent_is_listed() {
     let listed = transitions.listed.get("a");
     assert_eq!(shown_title("", "conversation-a", listed), "Refactor");
     assert_eq!(shown_title("Hooked", "conversation-a", None), "Hooked");
+    // Listed with another conversation by now: the record's own title.
+    assert_eq!(shown_title("Hooked", "conversation-b", listed), "Hooked");
+    assert_eq!(shown_title("", "conversation-b", listed), "");
     // The owner's name over both.
     vendetta_agents::agents::names::set("conversation-a", "Implement #506").unwrap();
     assert_eq!(
@@ -1363,7 +1649,7 @@ fn scanner_tracks_turn_start_across_working_and_completed_hooks() {
     vendetta_layers_testing::serve();
     let dir = vendetta_layers_testing::tempdir().unwrap();
     let journal = dir.path().join("hook-fixture-42-100.json");
-    let mut scanner = Scanner::new(1000);
+    let mut scanner = Scanner::new(1000, None);
     let entries = vec![
         entry(Some(Activity::Working), 990),
         entry(Some(Activity::Completed), 995),
@@ -1422,6 +1708,7 @@ fn a_quiet_reply_a_sandbox_recorded_alerts_the_owner_of_no_one() {
                 updated_ms: 1,
                 expiry: EXPIRY,
                 turn_started_ms: None,
+                events: &[],
                 background: 0,
                 muted: false,
                 quiet,
@@ -1449,6 +1736,15 @@ fn a_failed_turn_is_noted_in_its_chat_muted_or_not_but_a_sandboxs_is_not() {
         relay: None,
         feed: None,
     };
+    let awaiting = std::cell::RefCell::new(Awaiting::default());
+    let named = [String::from("msg_1")];
+    let events = |detail: &str| {
+        if detail.contains("again") {
+            &named[..]
+        } else {
+            &[]
+        }
+    };
     let route = |process: &str, key: &str, activity: Activity, detail: &str, muted: bool| {
         let happened = Happened {
             process: process.into(),
@@ -1465,13 +1761,14 @@ fn a_failed_turn_is_noted_in_its_chat_muted_or_not_but_a_sandboxs_is_not() {
             updated_ms: 1,
             expiry: EXPIRY,
             turn_started_ms: None,
+            events: events(detail),
             background: 1,
             muted,
             quiet: false,
         };
         // Work it left running holds back a finished turn's end, never a failure's.
         assert_eq!(happened.early(), activity == Activity::Completed);
-        router.route(happened, &mut Awaiting::default());
+        router.route(happened, &mut awaiting.borrow_mut());
         let listed = serde_json::to_value(vendetta_agents::agents::annotations::notes()).unwrap();
         let texts: Vec<String> = listed["notes"]
             .as_array()
@@ -1497,6 +1794,12 @@ fn a_failed_turn_is_noted_in_its_chat_muted_or_not_but_a_sandboxs_is_not() {
         ["The agent's turn failed with an error; its terminal says why"]
     );
     assert!(route("p", "failed-d", Activity::Completed, "Turn complete", false).is_empty());
+    // One its harness names is noted once, whichever terminals tell of it.
+    for process in ["p", "q", "p"] {
+        let detail = "Agent error \u{b7} shown again";
+        let noted = route(process, "failed-f", Activity::Error, detail, false);
+        assert_eq!(noted, ["The agent's turn failed: shown again"]);
+    }
     let inner = vendetta_protocol::process_key("b", "fixture", 7, "1");
     let boxed = vendetta_protocol::sandbox_key("box", &inner).unwrap();
     assert!(route(&boxed, "failed-e", Activity::Error, credit, false).is_empty());
@@ -1530,6 +1833,7 @@ fn a_quiet_turns_end_is_no_alert_and_the_next_question_or_approval_still_is() {
                 updated_ms: 1,
                 expiry: EXPIRY,
                 turn_started_ms: None,
+                events: &[],
                 background: 0,
                 muted: false,
                 quiet,
@@ -1580,6 +1884,7 @@ fn a_listing_of_a_quiet_turns_end_an_event_told_is_no_alert_and_the_next_questio
         updated_ms: at_ms,
         expiry: EXPIRY,
         turn_started_ms: None,
+        events: &[],
         background: 0,
         muted: false,
         quiet: true,
@@ -1639,6 +1944,7 @@ fn a_turn_after_a_quiet_ones_told_end_alerts_though_it_ends_within_the_repeat_wi
         updated_ms: at_ms,
         expiry: EXPIRY,
         turn_started_ms: None,
+        events: &[],
         background,
         muted: false,
         quiet: true,

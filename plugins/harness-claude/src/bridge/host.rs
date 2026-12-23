@@ -217,6 +217,7 @@ impl Host {
                         id: id.clone(),
                         kind: BackgroundKind::Shell,
                         serving: serves(id),
+                        pid: None,
                     });
                 }
             }
@@ -348,6 +349,7 @@ impl Host {
             turn: turn.clone(),
             unseen: fresh.and_then(|s| s.unseen.clone()),
             model_moved: None,
+            events: Vec::new(),
             approval_ms,
         };
         // As shown: a stale record's last state never lets an idle stop through

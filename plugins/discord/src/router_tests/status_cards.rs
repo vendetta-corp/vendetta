@@ -585,6 +585,22 @@ fn a_refused_interrupt_settles_and_claims_nothing_was_sent() {
 }
 
 #[test]
+fn stop_with_only_background_work_left_says_where_to_end_it() {
+    let (_directory, harness, mut router) = fixture("running");
+    harness.lock().status_enabled = true;
+    harness.lock().drawing = Some(discord_drawing());
+    router.tick().unwrap();
+    harness.lock().refuse_interrupt = Some("background_only");
+    let update = status_click(&router, "stop");
+    router.handle(&update).unwrap();
+    let said = format!("{:?}", harness.lock().callbacks);
+    assert!(
+        said.contains("stop the agent from the app or the chooser"),
+        "{said}"
+    );
+}
+
+#[test]
 fn failed_status_delivery_does_not_block_final_receipts_or_replay_them() {
     let (_directory, harness, mut router) = fixture("idle");
     {

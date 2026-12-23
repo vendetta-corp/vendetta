@@ -184,6 +184,7 @@ mod tests {
         AgentInfo {
             provider: serde_json::from_value(serde_json::json!("claude")).unwrap(),
             title: title.into(),
+            detail: String::new(),
             state,
             pid,
             process_key: format!("boot:claude:{pid}:1"),

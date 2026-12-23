@@ -2784,6 +2784,7 @@ pub(super) fn activity(pane: &Pane, state: State, time: i64) -> vendetta_protoco
         session_file: String::new(),
         exited: false,
         background: Vec::new(),
+        events: Vec::new(),
     }
 }
 

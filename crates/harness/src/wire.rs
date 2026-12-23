@@ -370,6 +370,18 @@ pub struct LaunchRequest {
     pub profile: Option<vendetta_protocol::Profile>,
     /// Start without approval prompts, as a sandbox's agents do.
     pub unattended: bool,
+    /// The program it runs, resolved, then its leading arguments, for what an
+    /// installed version takes; empty, not known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub program: Vec<String>,
+    /// Arguments the launch has already, the host's configured ones and its
+    /// own: answered as `program` takes them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub given: Vec<String>,
+    /// It repeats a launch, or resumes a conversation nobody picks a model for
+    /// now: one that keeps its own needs none of `given`'s.
+    #[serde(default)]
+    pub repeats: bool,
     /// The conversation's display name, for a harness that takes it at launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,

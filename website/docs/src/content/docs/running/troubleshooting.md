@@ -30,18 +30,18 @@ Its :term[integration] is not loaded. An agent without one is still found and ti
 | Claude Code | `vendetta install claude`, then restart Claude and resume. It needs Claude Code 2.1.333 or newer; `install.sh` skips an older one with a note. |
 | Codex | `vendetta install codex`, then trust the hooks under `/hooks` in Codex. Without hooks, Codex state falls back to its rollout files. |
 | omp | `vendetta install omp`, then restart omp and resume. `/reload` does not reload extensions. |
-| OpenCode | `vendetta install opencode`, then restart OpenCode. |
+| OpenCode | `vendetta install opencode`, then restart OpenCode 1. OpenCode 2 loads it by itself. |
 | Antigravity CLI | `vendetta install agy`, then restart agy. |
 
 Agents that were running when you installed need a restart to load the integration.
 
 ### omp or OpenCode reports no state on macOS
 
-Their integrations read `/proc`, which macOS does not have. Those agents are listed and report no state there. Claude Code, Codex, and Antigravity CLI report state on macOS.
+Their integrations run `vendetta process-identity` there. Start the agent where `vendetta` is on `PATH`.
 
 ### An OpenCode pane shows as a process only
 
-It runs `opencode attach`. The plugin runs in the OpenCode server, so the attached pane has no state of its own.
+It runs OpenCode 1's `opencode attach`, or OpenCode 2's `opencode mini` or `opencode run`. The plugin does not run in those terminals, so the pane has no state of its own.
 
 ### An agent is not listed
 

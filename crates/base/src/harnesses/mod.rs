@@ -239,3 +239,11 @@ pub fn id_of(id: impl AsRef<str>) -> Option<&'static str> {
 pub fn capabilities(id: impl AsRef<str>) -> Capabilities {
     get(id).map_or_else(Capabilities::default, |harness| harness.capabilities)
 }
+
+/// Whether each terminal of harness `id` records the conversation it shows,
+/// and journals how its turns end, itself.
+pub fn terminals_record(id: impl AsRef<str>) -> bool {
+    get(id)
+        .and_then(|harness| harness.declaration.detect.shared_server.as_ref())
+        .is_some_and(|server| server.recorded)
+}

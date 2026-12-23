@@ -2,10 +2,11 @@
 """A chat is never stuck behind a dialog in OpenCode's terminal, and nothing
 typed for it lands in one.
 
-Real OpenCode with Vendetta's plugin installed in an owned config folder, its
+Real OpenCode 1 with Vendetta's plugin installed in an owned config folder, its
 data, state, and cache owned too, on an owned tmux server and worker. Its
 model picker is opened by typing `/models`, as a person would:
 
+- Before its first prompt, typed there, it takes no message and says why.
 - A message goes natively past it into the session; no dialog is told.
 - A slash command, which is typed, is refused `terminal_prompt` and never
   reaches the picker's search box; asked with `screen`, read_agent_dialog
@@ -37,12 +38,12 @@ def wait_for(predicate, description, timeout=30):
 
 def main():
     opencode = shutil.which('opencode')
-    if not opencode:
-        print('SKIP opencode is not installed')
+    if not opencode or not opencode_plugin.version(opencode).startswith('1.'):
+        print('SKIP OpenCode 1 is not installed')
         return
     with tempfile.TemporaryDirectory(prefix='vt-ocu-') as temporary:
         directory = Path(temporary)
-        for name in ('config', 'project', 'state', 'data', 'cache', 'xdg-config/opencode', 'home'):
+        for name in ('config', 'project', 'state', 'data', 'cache', 'xdg-config/opencode', 'home', 'bin'):
             (directory / name).mkdir(parents=True)
         (directory / 'config/opencode.json').write_text(json.dumps({'autoupdate': False, 'share': 'disabled'}))
         env = {key: value for key, value in os.environ.items()
@@ -52,7 +53,12 @@ def main():
         env.update(OPENCODE_CONFIG_DIR=str(directory / 'config'), XDG_CONFIG_HOME=str(directory / 'xdg-config'),
                    OPENCODE_TEST_HOME=str(directory / 'home'),
                    XDG_STATE_HOME=str(directory / 'state'), XDG_DATA_HOME=str(directory / 'data'),
-                   XDG_CACHE_HOME=str(directory / 'cache'), TERM='xterm-256color')
+                   XDG_CACHE_HOME=str(directory / 'cache'), OPENCODE_DISABLE_AUTOUPDATE='1', TERM='xterm-256color')
+        # OpenCode asks Homebrew whether it installed it, whatever `autoupdate` says; the real one
+        # goes on writing its cache here after OpenCode ended.
+        (directory / 'bin/brew').write_text('#!/bin/sh\nexit 1\n')
+        (directory / 'bin/brew').chmod(0o755)
+        env['PATH'] = f'{directory / "bin"}{os.pathsep}{env["PATH"]}'
         subprocess.run([str(tmux_control.BINARY.with_name('vendetta-harness-opencode')), 'install'],
                        env=env, check=True, capture_output=True, timeout=30)
         # Each config folder it reads gets the plugin package, or it installs one from npm before drawing.
@@ -83,6 +89,14 @@ def main():
 
             # Its plugin package is in place: it draws once started.
             wait_for(lambda: 'Ask anything' in screen(), lambda: f'OpenCode did not draw:\n{screen()}', 60)
+            waits = wait_for(lambda: (agent() or {}).get('detail') and agent(), lambda: f'Its plugin records nothing: {agent()}')
+            assert 'first prompt is typed in its terminal' in waits['detail'], waits
+            refused = call('send_message', {'id': waits['id'], 'text': 'TOO EARLY'})
+            assert refused.get('rejected') is True and refused.get('reason') == 'unknown_state', refused
+            assert refused.get('message') == waits['detail'] + '.', refused
+            held = call('deliver_first', {'agent': waits['process_key'], 'prompt': 'TOO EARLY', 'wait_ms': 1})
+            assert held['outcome'] == 'waiting' and held['reason'] == waits['detail'], held
+            print('PASS OpenCode that has had no prompt refuses a message, and is listed with why')
             # Keys reach it once its first key is in, an Esc, which does nothing else in its
             # editor; a key that follows it within the escape time reads as Alt+x, so x is
             # typed again until it shows. (End there aborts OpenCode 1.17.)
@@ -141,6 +155,8 @@ def main():
         finally:
             if rpc:
                 rpc.close()
+                # Before its folder goes, which it would write into again.
+                tmux_control.stop_tmux_terminal(env)
             tmux_end.kill_server(tmux, env)
 
 

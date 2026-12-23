@@ -231,6 +231,27 @@ impl Control {
             let state = agent["state"].as_str();
             let idle = matches!(state, Some("idle" | "input" | "limited"));
             let stuck = settled && (idle || state == Some("unknown"));
+            // Its turn ended: waiting for the rest may never end, a server's say.
+            if state == Some("running") && agent["background"].is_object() {
+                return Ok(Err(
+                    "Only work it left in the background still runs; stop it first, which ends that work",
+                ));
+            }
+            // Its record doesn't tell a turn from the work one left (omp's).
+            if state == Some("running")
+                && agent["question_pending"] != true
+                && let Some(pid) = agent["pid"]
+                    .as_u64()
+                    .and_then(|pid| u32::try_from(pid).ok())
+                && vendetta_agents::agents::hooks::names_background(
+                    pid,
+                    &vendetta_agents::agents::discovery::process_start(pid),
+                )
+            {
+                return Ok(Err(
+                    "It is working, or work it left in the background still runs; stop it first, which ends both",
+                ));
+            }
             if !(idle || stuck) || agent["question_pending"] == true {
                 return Ok(Err(
                     "It is working, asking, or waiting on an approval; wait for it, or interrupt it first",

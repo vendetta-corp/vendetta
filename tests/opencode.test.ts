@@ -37,8 +37,25 @@ type Fixture = {
   emit: (type: string, properties?: object) => Promise<void>;
   sibling: (directory: string) => Promise<Hooks>;
   state: () => Signal;
-  history: () => HistoryEntry[];
+  /** Its history once `ready`: where its pane is, is asked of tmux meanwhile. */
+  history: (ready?: (entries: HistoryEntry[]) => boolean) => Promise<HistoryEntry[]>;
 };
+
+/** The record of a terminal that shows no session its plugin knows of. */
+const NONE = { session_id: "", state: "unknown", question_pending: false,
+  detail: "OpenCode 1 takes messages once its first prompt is typed in its terminal" };
+
+/** What `read` gives once it gives something: what another program answers first. */
+async function until<T>(read: () => T | undefined | false): Promise<T> {
+  const end = Date.now() + 5_000;
+  for (;;) {
+    let found: T | undefined | false;
+    try { found = read(); } catch { /* Not written yet. */ }
+    if (found) return found;
+    if (Date.now() > end) throw new Error("It never came");
+    await Bun.sleep(2);
+  }
+}
 
 async function withPlugin(run: (fixture: Fixture) => Promise<void>, tmux: boolean | string = true) {
   const dir = mkdtempSync(join(tmpdir(), "vendetta-opencode-test-"));
@@ -103,12 +120,12 @@ async function withPlugin(run: (fixture: Fixture) => Promise<void>, tmux: boolea
   const siblings: Hooks[] = [];
   try {
     const input = { client, directory: "/owned/project" } as unknown as PluginInput;
-    hooks = await plugin(input);
+    hooks = await plugin.server(input);
     // The published SDK Event union lags the actual permission/question events.
     const eventObserver = hooks.event as unknown as (input: { event: { type: string; properties: object } }) => Promise<void>;
     await run({ dir, file, hooks, metadata, lookup, pending, native,
       sibling: async directory => {
-        const sibling = await plugin({ client, directory } as unknown as PluginInput);
+        const sibling = await plugin.server({ client, directory } as unknown as PluginInput);
         siblings.push(sibling);
         return sibling;
       },
@@ -133,11 +150,12 @@ async function withPlugin(run: (fixture: Fixture) => Promise<void>, tmux: boolea
       },
       emit: async (type, properties = {}) => { await eventObserver({ event: { type, properties } }); },
       state: () => JSON.parse(readFileSync(file, "utf8")),
-      history: () => {
+      history: (ready = entries => entries.at(-1)!.activity === JSON.parse(readFileSync(file, "utf8")).activity) => until(() => {
         const historyDir = join(dir, "vendetta", "history");
         const name = readdirSync(historyDir).find(name => name.endsWith(".json"))!;
-        return JSON.parse(readFileSync(join(historyDir, name), "utf8"));
-      },
+        const entries = JSON.parse(readFileSync(join(historyDir, name), "utf8"));
+        return ready(entries) && entries;
+      }),
     });
     expect(forbidden).toEqual([]);
   } finally {
@@ -200,21 +218,24 @@ exec /bin/cat '${response}'
     try {
       for (const item of cases) {
         writeFileSync(response, [item.session ?? "$0", item.pane ?? "%98", item.physical ?? "physical",
-          "2: agent", "Agent title", String(process.pid), item.owner, item.metadata].join("\t") + "\n");
+          "2: agent", "OC | Agent title", String(process.pid), item.owner, item.metadata].join("\t") + "\n");
         await emit("session.created", { info: { id: "root" } });
         await emit("session.status", { sessionID: "root", status: { type: "busy" } });
-        expect(history().at(-1)).toMatchObject({ project: item.expected, tmux_session: "$0", pane: "%98",
-          session_id: "root", activity: "working", managed: item.managed ?? false });
-        expect(history().at(-1)).not.toHaveProperty("scope");
+        const now = (await history()).at(-1);
+        expect(now).toMatchObject({ project: item.expected, tmux_session: "$0", pane: "%98",
+          session_id: "root", activity: "working", managed: item.managed ?? false,
+          title: item.session || item.pane ? "" : "Agent title" });
+        expect(now).not.toHaveProperty("scope");
         await emit("session.idle", { sessionID: "root" });
+        await history();
       }
       rmSync(response);
       await emit("session.status", { sessionID: "root", status: { type: "busy" } });
       expect(state().activity).toBe("working");
-      expect(history().at(-1)).toMatchObject({ project: "", tmux_session: "$0", pane: "%98", activity: "working" });
+      expect((await history()).at(-1)).toMatchObject({ project: "", tmux_session: "$0", pane: "%98", activity: "working" });
       expect(state().process_start).toBe(start);
       const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-      expect(history().every((entry: { boot: string; server: string }) => entry.boot === boot
+      expect((await history()).every((entry: { boot: string; server: string }) => entry.boot === boot
         && entry.server === `/tmp/test-socket,${process.pid},${start},${boot}`)).toBe(true);
       if (source === "vendetta") expect(readFileSync(asked, "utf8")).toContain(`${process.pid} ${process.pid}\n`);
     } finally {
@@ -349,6 +370,73 @@ test("opencode reads a conversation too long as failed only when no compaction c
   });
 });
 
+test("opencode says why a turn failed, in words of its own", async () => {
+  await withPlugin(async ({ emit, state }) => {
+    await emit("session.created", { info: { id: "root" } });
+    for (const [name, statusCode, cause] of [["ProviderAuthError", undefined, "login refused, sign in again with /connect"],
+      ["APIError", 401, "login refused, sign in again with /connect"], ["APIError", 429, "the provider takes no more requests for now"],
+      ["APIError", 503, "the provider had an error of its own"], ["APIError", undefined, "needs attention"],
+      ["MessageOutputLengthError", undefined, "the model's reply was too long"], ["UnknownError", undefined, "needs attention"]] as const) {
+      await emit("session.status", { sessionID: "root", status: { type: "busy" } });
+      expect(state()).not.toHaveProperty("auth_failed");
+      await emit("session.error", { sessionID: "root", error: { name, data: { message: "private", statusCode } } });
+      await emit("session.status", { sessionID: "root", status: { type: "idle" } });
+      expect(state()).toMatchObject({ state: "input", activity: "error", detail: `Agent error · ${cause}` });
+      expect("auth_failed" in state()).toBe(cause.startsWith("login"));
+    }
+  });
+});
+
+test("opencode names each end by its last reply's id, and what waits by its own", async () => {
+  await withPlugin(async ({ emit, state }) => {
+    const made = (kind: string, count: number) => `${kind}_${count.toString(16).padStart(12, "0")}AbCdEfGhIjKl09`;
+    const status = (type: string) => emit("session.status", { sessionID: "root", status: { type } });
+    const reply = (count: number) => emit("message.updated", { info: { id: made("msg", count), sessionID: "root", role: "assistant", parentID: "msg_01" } });
+    await emit("session.created", { info: { id: "root" } });
+    const seen = new Set<string>();
+    const fresh = () => { const { events } = state() as { events?: string[] }; expect(events).toHaveLength(1);
+      expect(seen.has(events![0])).toBe(false); seen.add(events![0]); };
+    await status("busy"); await reply(1); await reply(2); await status("idle");
+    fresh();
+    await status("busy");
+    await emit("permission.asked", { id: made("per", 1), sessionID: "root" });
+    fresh();
+    await emit("permission.replied", { sessionID: "root", requestID: made("per", 1) });
+    await emit("question.asked", { id: made("que", 1), sessionID: "root", questions: [] });
+    fresh();
+    await emit("question.replied", { sessionID: "root", requestID: made("que", 1) });
+    expect(state()).not.toHaveProperty("events");
+    await reply(3); await status("idle");
+    fresh();
+    // One that ends before any reply is not the end the late word of an older reply is of.
+    await status("busy"); await reply(3); await emit("session.error", { sessionID: "root", error: { name: "UnknownError" } });
+    expect(state()).toMatchObject({ activity: "error" });
+    expect(state()).not.toHaveProperty("events");
+  });
+});
+
+test("opencode tells of a session left for another while it worked, until it is done", async () => {
+  await withPlugin(async ({ emit, state, history }) => {
+    const status = (sessionID: string, type: string) => emit("session.status", { sessionID, status: { type } });
+    await emit("session.created", { info: { id: "idle", title: "Never worked" } });
+    await emit("session.created", { info: { id: "first", title: "The first" } });
+    await status("first", "busy");
+    await emit("session.created", { info: { id: "second", title: "The second" } });
+    await emit("question.asked", { id: "question", sessionID: "first", questions: [] });
+    await emit("question.replied", { sessionID: "first", requestID: "question" });
+    await status("first", "idle");
+    await emit("session.idle", { sessionID: "first" });
+    await emit("session.updated", { info: { id: "first", title: "Renamed" } });
+    await emit("session.updated", { info: { id: "idle", title: "Never worked" } });
+    const entries: any[] = await history(entries => entries.some(entry => entry.session_id === "first" && entry.activity === "completed"));
+    const of = (id: string) => entries.filter(entry => entry.session_id === id).map(entry => entry.activity);
+    expect(of("first")).toEqual(["started", "working", "input", "working", "completed"]);
+    expect(entries.filter(entry => entry.session_id === "first").slice(2).map(entry => entry.title)).toEqual(Array(3).fill("The first"));
+    expect(of("idle")).toEqual(["started"]);
+    expect(state()).toMatchObject({ session_id: "second", activity: "started" });
+  });
+});
+
 test("opencode observes turn state and preserves concurrent permission/question precedence", async () => {
   await withPlugin(async ({ emit, state, history }) => {
     await emit("session.created", { info: { id: "root" } });
@@ -389,12 +477,12 @@ test("opencode observes turn state and preserves concurrent permission/question 
     expect(state().state).toBe("running");
     await emit("session.status", { sessionID: "root", status: { type: "idle" } });
     expect(state().state).toBe("input");
-    expect(history().map(entry => entry.activity)).toEqual([
+    expect((await history()).map(entry => entry.activity)).toEqual([
       "started", "working", "input", "approval", "input", "working", "error", "working", "completed",
     ]);
     await emit("session.status", { sessionID: "root", status: { type: "busy" } });
     await emit("session.idle", { sessionID: "root" });
-    expect(history().slice(-3).map(entry => entry.activity)).toEqual(["completed", "working", "completed"]);
+    expect((await history(entries => entries.length === 11)).slice(-3).map(entry => entry.activity)).toEqual(["completed", "working", "completed"]);
   });
 });
 
@@ -442,11 +530,11 @@ test("opencode keeps session switches isolated and cannot resurrect deleted or d
     await emit("session.error", { error: { name: "UnknownError" } });
     expect(state().state).toBe("approval");
     await emit("session.deleted", { info: { id: "first" } });
-    expect(existsSync(file)).toBe(false);
-    expect(history().at(-1).activity).toBe("stopped");
+    expect(state()).toMatchObject(NONE);
+    await history(entries => entries.at(-1)!.activity === "stopped");
     await emit("session.status", { sessionID: "first", status: { type: "busy" } });
     await emit("session.updated", { info: { id: "first" } });
-    expect(existsSync(file)).toBe(false);
+    expect(state()).toMatchObject(NONE);
     await emit("session.created", { info: { id: "third" } });
     expect(state().session_id).toBe("third");
     await hooks.dispose!();
@@ -456,11 +544,28 @@ test("opencode keeps session switches isolated and cannot resurrect deleted or d
   });
 });
 
+test("opencode says why it takes no message before its first prompt, and never over another project's session", async () => {
+  await withPlugin(async ({ emit, state, rpc, sibling, dir, file, hooks }) => {
+    expect(state()).toMatchObject({ provider: "opencode", pid: process.pid, ...NONE });
+    expect(existsSync(join(dir, "vendetta/history"))).toBe(false);
+    expect(existsSync(join(dir, "vendetta/interactive"))).toBe(false);
+    await emit("session.created", { info: { id: "root" } });
+    expect(state()).toMatchObject({ session_id: "root", state: "idle", detail: "Ready for a prompt" });
+    expect(await rpc({ op: "inspect" })).toMatchObject({ ok: true, question: null });
+    const other = await sibling("/second/project");
+    expect(state().session_id).toBe("root");
+    await other.dispose!();
+    expect(state().session_id).toBe("root");
+    await hooks.dispose!();
+    expect(existsSync(file)).toBe(false);
+  });
+});
+
 test("opencode survives missing metadata, hung lookups, and independent state/history failures", async () => {
-  await withPlugin(async ({ emit, state, dir, file, lookup }) => {
+  await withPlugin(async ({ emit, state, dir, file, lookup, history }) => {
     lookup.get = async () => { throw new Error("metadata unavailable"); };
     await emit("session.status", { sessionID: "unknown", status: { type: "busy" } });
-    expect(existsSync(file)).toBe(false);
+    expect(state()).toMatchObject(NONE);
     await emit("session.created", { info: { id: "root" } });
     lookup.get = async () => Promise.withResolvers<unknown>().promise;
     await Promise.all([
@@ -481,6 +586,10 @@ test("opencode survives missing metadata, hung lookups, and independent state/hi
     expect(state().state).toBe("approval");
     await emit("permission.replied", { sessionID: "root", requestID: "approval", reply: "once" });
     expect(state().state).toBe("running");
+    // What could not be written meanwhile is kept until it can.
+    rmSync(join(stateDir, "history"));
+    await emit("session.status", { sessionID: "root", status: { type: "idle" } });
+    expect((await history()).slice(-3).map(entry => entry.activity)).toEqual(["approval", "working", "completed"]);
   });
 });
 
@@ -516,13 +625,14 @@ test("opencode bounds private history and persists only content-free process and
     // Each entry asks tmux and git, so a turn's two, as written, fill the
     // history near its bound; the turns after them pass it.
     await turns(1);
-    const turn = history().slice(-2);
+    const turn = (await history(entries => entries.length === 3)).slice(-2);
     const [name] = readdirSync(join(dir, "vendetta", "history"));
     writeFileSync(join(dir, "vendetta", "history", name), JSON.stringify(Array.from({ length: 125 }, () => turn).flat()));
     await turns(2);
-    expect(history()).toHaveLength(254);
+    await history(entries => entries.length === 254);
     await turns(3);
-    const entries = history();
+    const ended = state().updated_ms;
+    const entries = await history(entries => entries.at(-1)!.state === "input" && entries.at(-1)!.updated_ms === ended);
     expect(entries).toHaveLength(256);
     expect(entries[0].state).toBe("running");
     expect(entries.at(-1).state).toBe("input");
@@ -538,13 +648,13 @@ test("opencode bounds private history and persists only content-free process and
     await emit("session.status", { sessionID: "root", status: { type: "retry", message: secret, attempt: 1, next: 100 } });
     await emit("session.error", { sessionID: "root", error: { name: secret, data: { message: secret, responseBody: secret } } });
     expect(JSON.stringify(state())).not.toContain(secret);
-    expect(JSON.stringify(history())).not.toContain(secret);
+    expect(JSON.stringify(await history())).not.toContain(secret);
     expect(state().provider).toBe("opencode");
     expect(state().pid).toBe(process.pid);
     const processStat = readFileSync(`/proc/${process.pid}/stat`, "utf8");
     expect(state().process_start).toBe(processStat.slice(processStat.lastIndexOf(")") + 1).trim().split(/\s+/)[19]);
     const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-    expect(history().every(entry => entry.boot === boot && entry.server === `/tmp/test-socket,${process.pid},${entry.process_start},${boot}`
+    expect((await history()).every(entry => entry.boot === boot && entry.server === `/tmp/test-socket,${process.pid},${entry.process_start},${boot}`
       && entry.pane === "%98" && entry.tmux_session === "$0")).toBe(true);
     expect(statSync(file).mode & 0o777).toBe(0o600);
     const historyDir = join(dir, "vendetta", "history");
@@ -552,7 +662,8 @@ test("opencode bounds private history and persists only content-free process and
     expect(statSync(historyDir).mode & 0o777).toBe(0o700);
     expect(readdirSync(historyDir).every(name => name.endsWith(".json") && (statSync(join(historyDir, name)).mode & 0o777) === 0o600)).toBe(true);
   });
-});
+  // Some 280 records written one after another: seconds on a loaded host.
+}, 30_000);
 
 test("opencode journals history without tmux metadata", async () => {
   await withPlugin(async ({ emit, state, dir }) => {
@@ -598,7 +709,7 @@ test("opencode uses native question reply in source order without persisting que
     ]);
     expect((await rpc(answer)).ok).toBe(false);
     expect(native.calls.filter(call => call.method === "POST")).toHaveLength(1);
-    expect(JSON.stringify([state(), history()])).not.toContain("Choose a color");
+    expect(JSON.stringify([state(), await history()])).not.toContain("Choose a color");
   });
 });
 
@@ -1033,7 +1144,10 @@ test("opencode adds the owner's workflows to a root session's system prompt, nev
       expect(child.system).toEqual(["Base."]);
       expect(readFileSync(join(bin, "reads"), "utf8")).toBe("workflow mine --json\n");
     });
-  } finally { process.env.PATH = path; }
+  } finally {
+    process.env.PATH = path;
+    rmSync(bin, { recursive: true });
+  }
 });
 
 test("opencode reads the registered folders from a test's own home when VENDETTA_TEST_HARNESS_HOME names one", async () => {

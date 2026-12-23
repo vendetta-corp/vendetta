@@ -504,7 +504,16 @@ terminal's cells and cursor before that, where only `Absent`, an empty prompt, h
 pasted, and again before Enter, where only `InPrompt`, the prompt holding that text alone,
 has it sent. `end_turn` ends a
 turn there, and with `all` everything the conversation runs, as when its terminal is
-stopped.
+stopped. One whose terminals each write a status record of the conversation they show, named
+by their own process, and journal how its turns end, declares `recorded` there: none of
+this is asked of it, and its bridge ends what a stopped terminal's conversation runs.
+A record's and a journal
+entry's `events` are the harness's own ids of the turn's end, or of the questions or
+approvals that wait: short tokens, never words, and never one that may name another later.
+The worker tells of each once, whichever terminals show it. A terminal that goes to another
+conversation while one runs journals how that one ends all the same, titled as it is. A
+background shell in either may give its `pid`: the worker then reads whether it serves, and
+one that does keeps nothing working.
 A harness that declares `completes` gives `complete_command`:
 the command that answers one prompt headless and prints the answer as plain text as it is
 written; narration runs it. One

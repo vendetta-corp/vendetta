@@ -484,6 +484,7 @@ fn entry() -> Entry {
         project: "project".into(),
         tab: "1: agent".into(),
         background: Vec::new(),
+        events: Vec::new(),
     }
 }
 
@@ -1322,6 +1323,7 @@ fn a_restarted_worker_journals_no_hook_record_the_history_already_holds() {
         turn: None,
         unseen: None,
         model_moved: None,
+        events: Vec::new(),
         approval_ms: None,
     };
     let entries = || -> usize {
@@ -1348,6 +1350,16 @@ fn a_restarted_worker_journals_no_hook_record_the_history_already_holds() {
     assert!(!hook_journaled_in(dir, &answered));
     journal_first(&answered);
     assert_eq!(entries(), 3);
+    // One end after another, by its harness's own name.
+    let named = |event: &str| HookRecord {
+        events: vec![event.into()],
+        ..answered.clone()
+    };
+    for (event, count) in [("msg_1", 4), ("msg_1", 4), ("msg_2", 5)] {
+        journal_first(&named(event));
+        record_hook_in(dir, &named(event)).unwrap();
+        assert_eq!(entries(), count);
+    }
 }
 
 #[test]
@@ -1381,6 +1393,7 @@ fn an_exited_agents_hook_record_is_placed_where_its_hook_ran() {
         turn: None,
         unseen: None,
         model_moved: None,
+        events: Vec::new(),
         approval_ms: None,
     };
     record_hook_in(&dir, &record).unwrap();

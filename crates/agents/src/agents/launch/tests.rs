@@ -554,6 +554,7 @@ fn a_pick_stands_in_for_the_short_flags_codex_and_opencode_declare() {
 
 #[test]
 fn a_resume_takes_the_configured_flags_and_variables_as_they_are_now() {
+    vendetta_layers_testing::serve();
     let marker = format!("{}=token", crate::agents::session_profiles::MARKER);
     let saved = |command: &[&str], own: Option<&[&str]>| SavedLaunch {
         provider: "fixture".into(),
@@ -578,7 +579,8 @@ fn a_resume_takes_the_configured_flags_and_variables_as_they_are_now() {
     );
     let resumed = |saved: SavedLaunch| {
         let own = saved.own(&policy.arguments, &flags, &[]);
-        saved.repeated_with(&policy, &program, own).0
+        let policy = policy.clone().with("fixture", &program, &own, true);
+        saved.repeated_with(&policy.unwrap(), &program)
     };
     // The launch's model stays; the program, flags, and variables are today's.
     assert_eq!(
@@ -671,12 +673,67 @@ fn a_launch_with_a_picked_model_leaves_the_configured_one_out() {
     assert_eq!(
         policy
             .clone()
-            .beside("fixture", &strings(&["--model=b"]))
+            .with("fixture", &[], &strings(&["--model=b"]), false)
             .unwrap()
             .arguments,
-        ["--skip", "--thinking=low"]
+        ["--skip", "--thinking=low", "--model=b"]
     );
-    assert_eq!(policy.clone().beside("fixture", &[]).unwrap(), policy);
+    assert_eq!(
+        policy.clone().with("fixture", &[], &[], false).unwrap(),
+        policy
+    );
+}
+
+/// OpenCode 2's terminal takes no `--model`, whether it is picked for the
+/// launch, configured, or was a launch's while OpenCode 1 was installed.
+#[test]
+fn a_launch_is_written_as_the_installed_version_takes_it() {
+    vendetta_base::harnesses::serve_in_process(vec![&vendetta_harness_opencode::OpenCode]);
+    let program = |help: &str| strings(&["sh", "-c", &format!("echo '{help}'"), "opencode"]);
+    let one = program("  -m, --model  model to use");
+    let two = program("  --continue, -c  Continue the last session");
+    let policy = |arguments: &[&str]| crate::agents::harnesses::LaunchPolicy {
+        arguments: strings(arguments),
+        environment: strings(&["A=1"]),
+    };
+    let own = strings(&["--model=c/d"]);
+    let launched = |configured: &[&str], program: &[String], own: &[String], repeats: bool| {
+        let policy = policy(configured).with("opencode", program, own, repeats);
+        let policy = policy.unwrap();
+        // Told after the launch's time.
+        let told = |variable: &String| match variable.split_once(':') {
+            Some((_, model)) => format!("model {model}"),
+            None => variable.clone(),
+        };
+        (
+            policy.arguments,
+            policy.environment.iter().map(told).collect(),
+        )
+    };
+    let configured = ["--print-logs", "-m", "a/b"];
+    for repeats in [false, true] {
+        assert_eq!(
+            launched(&configured, &one, &own, repeats),
+            (strings(&["--print-logs", "--model=c/d"]), strings(&["A=1"]))
+        );
+    }
+    let told = |model: &str| {
+        (
+            strings(&["--print-logs"]),
+            strings(&["A=1", &format!("model {model}")]),
+        )
+    };
+    assert_eq!(launched(&configured, &two, &own, false), told("c/d"));
+    assert_eq!(launched(&configured, &two, &[], false), told("a/b"));
+    assert_eq!(
+        launched(&configured, &two, &own, true),
+        (strings(&["--print-logs"]), strings(&["A=1"]))
+    );
+    assert!(
+        policy(&[])
+            .with("opencode", &two, &strings(&["--model=d"]), false)
+            .is_err()
+    );
 }
 
 #[test]

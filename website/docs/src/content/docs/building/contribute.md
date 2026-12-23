@@ -127,7 +127,7 @@ Changes to the omp and OpenCode extensions run:
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
-tests/slot bun test tests/omp.test.ts tests/opencode.test.ts
+tests/slot bun test tests/omp.test.ts tests/opencode.test.ts tests/opencode2.test.ts
 ```
 
 Web client changes run, in `web/`, `bun run check`, then `bun run test` and `bun run e2e` through `tests/slot`. iOS changes run `ios/scripts/kit-test.sh`, which tests VendettaKit on Linux.

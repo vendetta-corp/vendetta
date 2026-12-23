@@ -1,27 +1,28 @@
 # OpenCode harness
 
-Rules for `plugins/harness-opencode`. `integrations/opencode.ts` is the plugin; it imports
-`./.vendetta/interactive.ts`, which `install` writes beside it (shared with omp,
-`plugins/harness-omp/AGENTS.md`). `src/titles.rs` reads titles, read-only, from
+Rules for `plugins/harness-opencode`. `src/titles.rs` reads titles, read-only, from
 `opencode.db` only, never an agent's `OPENCODE_DB` or `opencode-CHANNEL.db`.
+
+OpenCode 1 runs `integrations/opencode.ts`'s `server` in the terminal; 2 runs its `setup` in
+the background server its terminals share, and `vendetta/tui.ts` in each terminal.
 
 ## Behavior to preserve
 
 The owner's rules: change them only when asked; add new ones here.
 
-- Questions need OpenCode's v2 SDK APIs; under `opencode attach` the plugin runs in the
-  server, so that pane is process-only. Only the owner makes approval decisions.
-- A dialog in OpenCode's terminal never holds a message (it goes natively); a slash command
-  (typed) is refused while one shows. `blocker` names only a dialog's header row
-  (`Title …… esc`).
-- A root session's system prompt gets the owner's workflows (`vendetta workflow mine`, at
-  most every 30 s) through `experimental.chat.system.transform`; a subagent's gets none.
-- The plugin file exports only the plugin: OpenCode calls each export as one.
-- The first start after a plugin appears in a config folder waits about a minute while
-  OpenCode installs it from npm.
+- An OpenCode 2 terminal's session is only the one its own route shows; nothing in the
+  server guesses. A subagent's commands are no agent's, and never the owner's.
+- Under OpenCode 1's `opencode attach` the pane is process-only. Only the owner makes
+  approval decisions.
+- A dialog in the terminal never holds a message (it goes natively); a slash command
+  (typed; run natively in 2) is refused while one shows.
+- A root session's system prompt gets the owner's workflows; a subagent's gets none.
+- OpenCode 2's terminal exits on `--model`: the plugin gives a launch's model to the first
+  session (`src/flags.rs`).
+- `opencode.ts` exports only its default: OpenCode 1 calls each export as a plugin.
 
 ## Validation
 
-`bun install --frozen-lockfile --ignore-scripts`, then `bun test tests/opencode.test.ts`;
-`cargo test -p vendetta-harness-opencode`. Integration tests (`tests/opencode_unblock.py`)
-run at Deploy, not in the gate: run them by hand when you change this.
+`bun install --frozen-lockfile --ignore-scripts`, then `bun test tests/opencode*.test.ts`;
+`cargo test -p vendetta-harness-opencode`. By hand when you change this:
+`tests/opencode_unblock.py` (OpenCode 1), `tests/opencode2_service.py` (2).

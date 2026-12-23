@@ -214,6 +214,7 @@ mod tests {
         AgentInfo {
             provider: serde_json::from_value(serde_json::json!("codex")).unwrap(),
             title: "界 Task".into(),
+            detail: String::new(),
             state,
             pid,
             process_key: String::new(),

@@ -189,7 +189,7 @@ impl App {
                     agent.provider,
                     agent.pid,
                     self.teams.shown(agent).label(),
-                    agent.detail,
+                    vendetta_protocol::detail_words(&agent.detail),
                     self.config.keys.label(Action::Confirm)
                 )))
                 .wrap(ratatui::widgets::Wrap { trim: false })

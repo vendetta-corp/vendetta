@@ -88,6 +88,7 @@ impl Plugin for Omp {
                     value_options: owned(VALUE_OPTIONS),
                     switches: owned(SWITCHES),
                     optional_values: owned(&["-r"]),
+                    flags: Vec::new(),
                 }),
                 ..Detect::default()
             },
@@ -185,7 +186,7 @@ impl Plugin for Omp {
     fn model_command(&self, model: &str) -> String {
         format!("/switch {model}")
     }
-    fn unattended(&self) -> Unattended {
+    fn unattended(&self, _program: &[String]) -> Unattended {
         Unattended {
             arguments: &["--approval-mode=yolo"],
             environment: &[],

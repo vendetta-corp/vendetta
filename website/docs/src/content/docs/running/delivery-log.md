@@ -103,6 +103,7 @@ refused; and when a call failed, `cause`, what failed underneath, with the sourc
 | `worker_native_inspection` | The native question state could not be safely inspected. |
 | `worker_no_terminal` | This agent has no terminal that Vendetta can type into. |
 | `worker_not_running` | The agent isn't working on a turn. |
+| `worker_background_only` | No turn runs, only work the last one left in the background: an interrupt ends none of it, stopping the agent does. |
 | `worker_stopped` | Escape was pressed in this agent's terminal. It takes prompts from Vendetta again once something is typed there. |
 | `worker_working` | The agent is working, and what was asked waits for it to be idle. |
 | `worker_terminal_prompt` | A dialog in the agent's terminal waits for an answer there. |

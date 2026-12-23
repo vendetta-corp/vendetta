@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { homedir } from "node:os";
@@ -19,25 +19,32 @@ export const kernel = { proc: "/proc", argv: ["vendetta", "process-identity"] };
 
 /** This boot and when each process started, as the worker identifies processes;
  * empty strings for what cannot be read, such as a process that is gone. */
-export function processIdentity(pids: Array<number | string>): { boot: string; starts: Map<string, string> } {
-  const ids = pids.map(String).filter(pid => /^[1-9]\d*$/.test(pid));
-  const starts = new Map(ids.map(pid => [pid, ""]));
+export type Processes = { boot: string; starts: Map<string, string> };
+const processIds = (pids: Array<number | string>) => pids.map(String).filter(pid => /^[1-9]\d*$/.test(pid));
+
+/** `pids` as /proc has them; null where there is none. */
+export function procIdentity(pids: Array<number | string>): Processes | null {
+  if (!existsSync(join(kernel.proc, "self/stat"))) return null;
+  const starts = new Map(processIds(pids).map(pid => [pid, ""]));
   let boot = "";
-  if (existsSync(join(kernel.proc, "self/stat"))) {
-    try { boot = readFileSync(join(kernel.proc, "sys/kernel/random/boot_id"), "utf8").trim(); } catch { /* Unknown boot. */ }
-    for (const pid of ids) {
-      try {
-        const stat = readFileSync(join(kernel.proc, pid, "stat"), "utf8");
-        starts.set(pid, stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19] ?? "");
-      } catch { /* Gone. */ }
-    }
-    return { boot, starts };
+  try { boot = readFileSync(join(kernel.proc, "sys/kernel/random/boot_id"), "utf8").trim(); } catch { /* Unknown boot. */ }
+  for (const pid of starts.keys()) {
+    try {
+      const stat = readFileSync(join(kernel.proc, pid, "stat"), "utf8");
+      starts.set(pid, stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/)[19] ?? "");
+    } catch { /* Gone. */ }
   }
+  return { boot, starts };
+}
+
+/** What `vendetta process-identity` printed of `pids`; nothing known when it failed. */
+function workerIdentity(pids: Array<number | string>, printed: string): Processes {
+  const starts = new Map(processIds(pids).map(pid => [pid, ""]));
+  let boot = "";
   try {
-    const answer = JSON.parse(execFileSync(kernel.argv[0], [...kernel.argv.slice(1), ...ids],
-      { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }));
+    const answer = JSON.parse(printed);
     if (typeof answer?.boot === "string") boot = answer.boot;
-    for (const pid of ids) {
+    for (const pid of starts.keys()) {
       const start = answer?.starts?.[pid];
       if (typeof start === "string") starts.set(pid, start);
     }
@@ -45,6 +52,32 @@ export function processIdentity(pids: Array<number | string>): { boot: string; s
   return { boot, starts };
 }
 
+export function processIdentity(pids: Array<number | string>): Processes {
+  const known = procIdentity(pids);
+  if (known) return known;
+  let printed = "";
+  try {
+    printed = execFileSync(kernel.argv[0], [...kernel.argv.slice(1), ...processIds(pids)],
+      { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] });
+  } catch { /* Nothing known. */ }
+  return workerIdentity(pids, printed);
+}
+
+/** What `program` prints; it is ended after `timeout` ms. The caller's screen goes on meanwhile. */
+export function printed(program: string, args: string[], timeout: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(program, args, { encoding: "utf8", timeout, killSignal: "SIGKILL" },
+      (error, stdout) => { if (error) reject(error); else resolve(stdout); });
+  });
+}
+
+/** As `processIdentity`, for a process that never waits on another program. */
+export async function identifyProcesses(pids: Array<number | string>): Promise<Processes> {
+  return procIdentity(pids) ?? workerIdentity(pids,
+    await printed(kernel.argv[0], [...kernel.argv.slice(1), ...processIds(pids)], 2000).catch(() => ""));
+}
+
+/** An agent as its record names it; `session_id` is `""` while it shows no conversation. */
 export type Identity = { provider: string; pid: number; process_start: string; session_id: string };
 export type Question = {
   id: string;
@@ -56,7 +89,7 @@ export type Question = {
 };
 export type Answer = { id: string; selected_options: string[]; custom_input?: string; note?: string };
 export type Request = {
-  v: 1; identity: Identity; op: "inspect" | "todos" | "commands" | "tools" | "answer" | "image" | "text" | "interrupt" | "approve" | "choice";
+  v: 1; identity: Identity; op: "inspect" | "todos" | "commands" | "tools" | "answer" | "image" | "text" | "interrupt" | "end" | "approve" | "choice";
   question_id?: string; answers?: Answer[]; cancel?: boolean;
   images?: Array<{ mime_type: string; data: string }>; text?: string;
   approval_id?: string; allow?: boolean; model?: string; effort?: string;
@@ -82,6 +115,8 @@ export type TodoInspection = { supported: boolean; todos: TodoSnapshot | null };
 export type Command = { name: string; description: string; source: string };
 export type CommandInspection = { supported: boolean; commands: Command[] | null };
 export type InteractiveBridge = { close(): void };
+/** `moved`: the message started a conversation, which the agent shows now. */
+type Submitted = "moved" | void;
 type Options = {
   identity: () => Identity | null;
   inspect: () => Promise<Inspection> | Inspection;
@@ -91,11 +126,16 @@ type Options = {
   /** The provider's own slash commands, read-only. */
   commands?: () => Promise<CommandInspection> | CommandInspection;
   answer: (request: Request) => Promise<void>;
-  image?: (request: Request) => Promise<void>;
+  image?: (request: Request) => Promise<Submitted>;
   /** Submit a text-only prompt through the provider's own input queue. */
-  text?: (request: Request) => Promise<void>;
+  text?: (request: Request) => Promise<Submitted>;
+  /** `text` runs a slash command as the provider's own prompt does. */
+  runsCommands?: true;
   /** End the running turn, as Escape does; never with a question or approval open. */
   interrupt?: (request: Request) => Promise<void>;
+  /** The worker stops this process next, and no other shows its session: end the work that
+   * would go on without it, on a server. */
+  end?: (request: Request) => Promise<void>;
   /** The owner's answer to the open permission dialog `inspect` names. */
   approve?: (request: Request) => Promise<void>;
   /** Move the session to `model`, `effort`, or both, from its next request. */
@@ -103,7 +143,7 @@ type Options = {
 };
 
 const MAX_BODY = 24 * 1024 * 1024;
-type RejectionCode = "stale_identity" | "stale_question" | "invalid_question" | "invalid_answer" | "invalid_request" | "busy" | "idle" | "unsupported" | "unavailable" | "taken";
+type RejectionCode = "stale_identity" | "stale_question" | "invalid_question" | "invalid_answer" | "invalid_request" | "busy" | "idle" | "unsupported" | "unavailable" | "taken" | "terminal_draft";
 const rejectionKey = Symbol.for("vendetta.interactive.rejection");
 const rejectionHost = globalThis as typeof globalThis & {
   [rejectionKey]?: new (code: RejectionCode) => Error & { readonly code: RejectionCode };
@@ -128,7 +168,7 @@ function validIdentity(value: unknown): value is Identity {
     && typeof value.provider === "string" && /^(omp|opencode)$/.test(value.provider)
     && Number.isSafeInteger(value.pid) && (value.pid as number) > 0
     && typeof value.process_start === "string" && /^\d{1,32}$/.test(value.process_start)
-    && text(value.session_id, 4096) && value.session_id.length > 0;
+    && text(value.session_id, 4096);
 }
 
 function sameIdentity(a: Identity | null, b: Identity): boolean {
@@ -138,7 +178,7 @@ function sameIdentity(a: Identity | null, b: Identity): boolean {
 
 function validRequest(value: unknown): value is Request {
   if (!record(value) || value.v !== 1 || !validIdentity(value.identity)) return false;
-  if (value.op === "inspect" || value.op === "todos" || value.op === "commands" || value.op === "tools") return keys(value, ["v", "identity", "op"]);
+  if (value.op === "inspect" || value.op === "todos" || value.op === "commands" || value.op === "tools" || value.op === "end") return keys(value, ["v", "identity", "op"]);
   if (value.op === "interrupt") return keys(value, ["v", "identity", "op", "held"]) && (value.held === undefined || typeof value.held === "boolean");
   if (value.op === "answer") {
     if (!keys(value, ["v", "identity", "op", "question_id", "answers", "cancel"])
@@ -451,16 +491,16 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
           images_supported: !!adapter.image, supported: result.supported, todos: result.todos }) + "\n");
       } else if (value.op !== "inspect") {
         const handler = value.op === "answer" ? adapter.answer : value.op === "text" ? adapter.text
-          : value.op === "interrupt" ? adapter.interrupt : value.op === "approve" ? adapter.approve
+          : value.op === "interrupt" ? adapter.interrupt : value.op === "end" ? adapter.end : value.op === "approve" ? adapter.approve
           : value.op === "choice" ? adapter.choice : adapter.image;
         if (!handler) throw rejection("unsupported");
         // No await between this check and adapter entry. Async adapters must repeat
         // their own identity/pending checks after their final provider read.
         if (!sameIdentity(adapter.identity(), identity)) throw rejection("stale_identity");
         enteredAdapter = true;
-        await handler(value);
+        const moved = await handler(value) === "moved";
         if (closed || registrations.get(adapterKey) !== adapter
-          || !sameIdentity(adapter.identity(), identity)) throw new Error("internal");
+          || !moved && !sameIdentity(adapter.identity(), identity)) throw new Error("internal");
         if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true, images_supported: !!adapter.image, text_supported: !!adapter.text, submitted: true }) + "\n");
       } else {
         const inspection = await adapter.inspect();
@@ -472,7 +512,7 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
         const approvals = adapter.approve ? (inspection.approvals ?? []).filter(boundedApproval) : [];
         if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true, question,
           images_supported: !!adapter.image && inspection.images_supported, text_supported: !!adapter.text,
-          ...(adapter.choice ? { choice_supported: true } : {}), ...(approvals.length ? { approvals } : {}),
+          ...(adapter.runsCommands ? { runs_commands: true } : {}), ...(adapter.choice ? { choice_supported: true } : {}), ...(approvals.length ? { approvals } : {}),
           ...(inspection.replaced === true ? { replaced: true } : {}) }) + "\n");
       }
     } catch (error) {

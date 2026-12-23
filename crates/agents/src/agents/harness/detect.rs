@@ -62,11 +62,6 @@ pub fn shared_server(name: &str, command_line: &[u8]) -> Option<&'static Harness
         .find(|harness| detect::is_shared_server(&harness.declaration.detect, name, command_line))
 }
 
-/// Harness `id` declares such a server.
-pub fn has_shared_server(id: &str) -> bool {
-    registry::get(id).is_some_and(|harness| harness.declaration.detect.shared_server.is_some())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

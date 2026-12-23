@@ -59,11 +59,13 @@ pub(super) fn unended(reason: &str) -> &str {
     reason.trim_end_matches('.')
 }
 
-/// That `who` takes no input yet, and why `blocked`, its reason's code, says so.
-fn not_ready(who: &str, blocked: &Value) -> String {
-    let why = blocked
-        .as_str()
-        .map_or("It is starting.", InputBlockReason::words);
+/// That `who`, listed as `agent`, takes no input yet, and why `blocked`, its
+/// reason's code, says so, or its harness where it knows better.
+fn not_ready(who: &str, blocked: &Value, agent: &Value) -> String {
+    let detail = agent["detail"].as_str().unwrap_or_default();
+    let why = blocked.as_str().map_or("It is starting.".into(), |code| {
+        InputBlockReason::from_code(code).map_or(code.to_owned(), |reason| reason.explained(detail))
+    });
     format!("The {who} is not taking input yet. {why}")
 }
 
@@ -575,7 +577,7 @@ impl Control {
                         )
                         .is_ok_and(|status| {
                             if status["input_ready"] != true {
-                                reason = not_ready(who, &status["input_blocked_reason"]);
+                                reason = not_ready(who, &status["input_blocked_reason"], &agent);
                             }
                             status["input_ready"] == true
                         });
@@ -1081,7 +1083,7 @@ impl Control {
                                 );
                             }
                             other => {
-                                reason = not_ready("agent", &json!(other));
+                                reason = not_ready("agent", &json!(other), &agent);
                             }
                         }
                     }

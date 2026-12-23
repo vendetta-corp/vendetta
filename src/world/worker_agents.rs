@@ -219,12 +219,12 @@ impl Worker {
     }
 
     /// Waits until its notifications saw `agent`'s turn end, as the running
-    /// turns they keep, no longer naming it, say.
+    /// turns they keep say: they name it no longer, or for what it left at work.
     pub(crate) fn seen_ended(&self, agent: &Agent) {
         self.seen_kept(agent, false, "its notifications see the turn end");
     }
 
-    /// Waits until the running turns its notifications keep name `agent`, or not.
+    /// Waits until its notifications keep a running turn of `agent`, or none.
     fn seen_kept(&self, agent: &Agent, running: bool, what: &str) {
         let (dir, process) = self.run(|| {
             (
@@ -244,8 +244,8 @@ impl Worker {
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
                 .and_then(|kept| {
                     kept["processes"]
-                        .as_array()
-                        .map(|kept| kept.iter().any(|key| *key == process.as_str()))
+                        .as_object()
+                        .map(|kept| kept.get(&process).is_some_and(|kept| kept[0] == "running"))
                 })
                 .is_some_and(|listed| listed == running)
         });

@@ -72,6 +72,42 @@ fn a_refused_stop_says_why_and_settles() {
 }
 
 #[test]
+fn a_message_to_an_unknown_agent_is_refused_with_what_its_detail_says() {
+    for (detail, says) in [
+        (
+            "Takes messages once its first prompt is typed",
+            "Nothing was submitted. Takes messages once its first prompt is typed.",
+        ),
+        // A native bridge's marker is no reason.
+        ("claude-native-unknown", "Agent state is unknown."),
+        ("", "Agent state is unknown."),
+    ] {
+        let (_directory, harness, mut router) = fixture("unknown");
+        harness.lock().agents[0]["detail"] = json!(detail);
+        router.tick().unwrap();
+        update(&mut router, &harness, 1, "hello", false);
+        router.tick().unwrap();
+        assert!(mutations(&harness).is_empty());
+        let sent = sent_text(&harness);
+        assert!(sent.iter().any(|text| text.starts_with(says)), "{sent:?}");
+        assert!(
+            !sent.iter().any(|text| text.contains("-native-")),
+            "{sent:?}"
+        );
+    }
+    // One that went unknown after the chat read it: the worker's refusal says it.
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    harness.lock().input_receipt = Some(json!({"id": "live-a", "submitted": false,
+        "rejected": true, "reason": "unknown_state", "message": "Type its first prompt there."}));
+    update(&mut router, &harness, 1, "hello", false);
+    router.tick().unwrap();
+    let sent = sent_text(&harness);
+    let says = "Nothing was submitted. Type its first prompt there.";
+    assert!(sent.iter().any(|text| text == says), "{sent:?}");
+}
+
+#[test]
 fn stop_requires_running_and_never_approves() {
     for state in ["idle", "input", "approval", "unknown", "running"] {
         let (_directory, harness, mut router) = fixture(state);
@@ -84,6 +120,19 @@ fn stop_requires_running_and_never_approves() {
             assert_eq!(calls[0].0, "interrupt_agent");
         }
     }
+}
+
+#[test]
+fn a_refused_stop_says_why_and_leaves_the_chat_free() {
+    let (_directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    harness.lock().refuse_interrupt = Some("background_only");
+    update(&mut router, &harness, 1, "/stop", false);
+    router.tick().unwrap();
+    let sent = sent_text(&harness);
+    let says = "Not interrupted: No turn is running, only work left in the background. Stop here only interrupts a turn; to end that work, stop the agent from the app or the chooser.";
+    assert_eq!(sent.last().map(String::as_str), Some(says), "{sent:?}");
+    assert!(router.state.topics[0].pending.is_none());
 }
 
 #[test]

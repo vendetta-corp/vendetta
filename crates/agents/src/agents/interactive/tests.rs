@@ -435,6 +435,7 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         "malformed",
         "missing",
         "terminal",
+        "unsent",
     ] {
         let fixture = Fixture::new();
         let inspection = fixture.response(Some(question()), None);
@@ -470,6 +471,9 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
             response["error"] = json!("terminal_prompt");
             response["rejected"] = json!(false);
         }
+        if receipt == "unsent" {
+            response["error"] = json!("terminal_draft");
+        }
         let mut first = serde_json::to_vec(&inspection).unwrap();
         first.push(b'\n');
         let mut second = match receipt {
@@ -486,7 +490,11 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
             .answer(NONCE, &[selection()], false)
             .err()
             .unwrap();
-        assert_eq!(rejected(&error), receipt == "rejected");
+        assert_eq!(rejected(&error), ["rejected", "unsent"].contains(&receipt));
+        assert_eq!(
+            error.downcast_ref::<InputBlockReason>() == Some(&InputBlockReason::TerminalDraft),
+            receipt == "unsent"
+        );
         // Dispatched, and waiting on a dialog in the terminal: told as such.
         assert_eq!(
             error.downcast_ref::<InputBlockReason>() == Some(&InputBlockReason::TerminalPrompt),
@@ -914,4 +922,20 @@ fn the_sub_agents_a_bridge_lists_are_read_for_the_apps_while_they_work() {
     let server = fixture.serve(vec![listing(json!([bad]))]);
     assert!(read_tools(&agent, &start).is_err());
     server.join().unwrap();
+}
+
+/// An agent whose own integration says it shows no conversation takes the
+/// message that starts one; one only its process names has said nothing.
+#[test]
+fn an_agent_that_shows_no_conversation_is_asked_only_when_it_says_so() {
+    vendetta_layers_testing::serve();
+    let start = crate::agents::discovery::process_start(std::process::id());
+    let client = |source: &str| {
+        let mut agent = agent();
+        agent.session_id.clear();
+        agent.source = source.into();
+        Client::new(&agent, &start, "/run/interactive".into())
+    };
+    assert_eq!(client("plugin").unwrap().identity.session_id, "");
+    assert!(client("process").is_err());
 }

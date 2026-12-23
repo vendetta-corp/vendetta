@@ -846,12 +846,12 @@ fn another_workers_agent_is_never_watched_so_no_record_of_it_lands_here() {
     );
 }
 
-/// A stand-in of the harness whose clients share a server, or the server.
-fn shared_agent(dir: &std::path::Path, server: bool) -> std::process::Child {
+/// A stand-in, `name`, of a harness whose clients share a server, or the server.
+fn shared_agent(dir: &std::path::Path, name: &str, server: bool) -> std::process::Child {
     let program = dir.join(if server { "server" } else { "client" });
     fs::create_dir_all(&program).unwrap();
-    let copy = program.join("shared-agent");
-    let idle = idler(&program, (!copy.exists()).then_some("shared-agent"));
+    let copy = program.join(name);
+    let idle = idler(&program, (!copy.exists()).then_some(name));
     let mut command = vendetta_instance::command(copy);
     if server {
         command.arg(vendetta_layers_testing::SERVES);
@@ -946,9 +946,9 @@ impl Sharing {
         vendetta_layers_testing::serve();
         vendetta_base::serving();
         let dir = vendetta_layers_testing::tempdir().unwrap();
-        let server = shared_agent(dir.path(), true);
+        let server = shared_agent(dir.path(), "shared-agent", true);
         let clients: Vec<_> = (0..clients)
-            .map(|_| shared_agent(dir.path(), false))
+            .map(|_| shared_agent(dir.path(), "shared-agent", false))
             .collect();
         let pane = crate::terminals::terminal::tests::panes().remove(0);
         let panes = clients.iter().map(|client| Pane {
@@ -1241,7 +1241,7 @@ fn a_closing_client_leaves_what_another_may_just_have_switched_to() {
     sharing.show(1, Some("b"), Some("running"));
     let each = [("a", State::Running), ("b", State::Running)];
     sharing.until("each its own", &each);
-    let mut fresh = shared_agent(sharing.dir.path(), false);
+    let mut fresh = shared_agent(sharing.dir.path(), "shared-agent", false);
     STARTING.lock().unwrap().push(process(fresh.id()));
     assert_eq!(stop(&sharing), Some(Ended::ShownElsewhere), "one started");
     fresh.kill().unwrap();
@@ -1353,7 +1353,7 @@ fn above_a_shared_server_stands_the_client_whose_conversation_asks() {
     assert_eq!(above(&[other.id()]), Some(1));
     assert_eq!(above(&[]), Some(1));
     // One not asked about yet, whose own hooks say it shows it.
-    let mut fresh = shared_agent(sharing.dir.path(), false);
+    let mut fresh = shared_agent(sharing.dir.path(), "shared-agent", false);
     sharing.record(fresh.id(), false, "b", "running");
     sharing.record(server, true, "b", "running");
     assert_eq!(above(&[other.id()]), Some(fresh.id()));
@@ -1370,6 +1370,82 @@ fn above_a_shared_server_stands_the_client_whose_conversation_asks() {
     let runs = crate::agents::owner::agent_among(asks.id(), &table);
     assert_eq!(runs, Some((server, "shared".to_owned())));
     for child in [&mut asks, &mut other] {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+}
+
+/// Terminals that record the conversation they show, as OpenCode 2's: each
+/// shows its own record's, one with none shows none, and the harness is never
+/// asked. The terminals a conversation is shown in are found by those records.
+#[test]
+fn terminals_that_record_what_they_show_are_never_asked_about() {
+    use std::sync::atomic::Ordering;
+    use vendetta_layers_testing::{SELF_ASKED, SELF_SHOWN};
+    vendetta_layers_testing::serve();
+    vendetta_base::serving();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let mut agents =
+        [true, false, false, false].map(|server| shared_agent(dir.path(), "self-agent", server));
+    let [server, one, two, none] = agents.each_ref().map(std::process::Child::id);
+    let state = crate::agents::hooks::directory();
+    fs::create_dir_all(&state).unwrap();
+    let record = |pid: u32, session: &str, start: &str, updated_ms: i64| {
+        let value = serde_json::json!({
+            "provider": SELF_SHOWN, "pid": pid, "process_start": start, "session_id": session,
+            "state": "running", "detail": "Working", "updated_ms": updated_ms,
+        });
+        let path = state.join(format!("{pid}-{session}.json"));
+        fs::write(&path, value.to_string()).unwrap();
+        path
+    };
+    let records = [
+        record(one, "ses_shown", &process_start(one), 1),
+        record(two, "ses_shown", &process_start(two), 2),
+        // A process gone whose pid is another's now.
+        record(none, "ses_shown", "1", 3),
+    ];
+    let mut monitor = Monitor::default();
+    for _ in 0..3 {
+        let found: HashMap<u32, String> = monitor
+            .discover(&[])
+            .into_iter()
+            .filter(|found| found.agent.provider == SELF_SHOWN)
+            .map(|found| (found.agent.pid, found.agent.session_id))
+            .collect();
+        let shown = |session: &str| session.to_owned();
+        let each = [
+            (one, shown("ses_shown")),
+            (two, shown("ses_shown")),
+            (none, shown("")),
+        ];
+        assert_eq!(found, each.into(), "the server {server} is no agent");
+    }
+    assert_eq!(SELF_ASKED.load(Ordering::SeqCst), 0);
+    let showing: Vec<u32> = shared::showing(SELF_SHOWN, "ses_shown")
+        .iter()
+        .map(|client| client.pid)
+        .collect();
+    assert_eq!(showing, [two, one], "the newest first");
+    assert!(!conversation_unknown(SELF_SHOWN, one));
+    let runs = still_shows(SELF_SHOWN, one, &Screens, "ses_shown");
+    assert_eq!(runs, Some(Runs::Itself), "nothing there asks a server");
+    // What one shows ends with the last terminal that does, as it says itself.
+    let process = |pid: u32| Process {
+        pid,
+        start: process_start(pid),
+    };
+    let (first, second, third) = (process(one), process(two), process(none));
+    let ended = stopping::begin("one", SELF_SHOWN, &first, &Screens);
+    assert_eq!(ended, Some(Ended::ShownElsewhere));
+    let left = [("two", SELF_SHOWN, &second), ("none", SELF_SHOWN, &third)];
+    let ended = stopping::begin_all(&left, &Screens);
+    assert_eq!(ended, [Some(Ended::Yes), None]);
+    assert_eq!(SELF_ASKED.load(Ordering::SeqCst), 0);
+    for path in records {
+        fs::remove_file(path).unwrap();
+    }
+    for child in &mut agents {
         child.kill().unwrap();
         child.wait().unwrap();
     }

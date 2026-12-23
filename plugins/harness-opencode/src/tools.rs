@@ -1,7 +1,8 @@
 //! The central tools in OpenCode: Vendetta's plugin adds each registered
 //! target's folder to `skills.paths` and its gateway entry to `mcp` when
-//! OpenCode loads it (its `config` hook), so sessions the owner starts by
-//! hand get them too. This side keeps the list of folders the plugin reads
+//! OpenCode loads it (its `config` hook), or in OpenCode 2 adds the skills and
+//! the entry themselves and reads them again before each prompt, so sessions
+//! the owner starts by hand get them too. This side keeps the list of folders the plugin reads
 //! (`plugins/.vendetta/tools.json`); `import` reads the owner's own skills
 //! and `mcp` in OpenCode's config. Edits keep every other entry and the
 //! file's formatting.
@@ -20,7 +21,7 @@ use vendetta_harness::{
     },
 };
 
-const HOW: &str = "Vendetta's OpenCode plugin: skills.paths and mcp.vendetta, at the next start";
+const HOW: &str = "Vendetta's OpenCode plugin: skills and mcp.vendetta, at OpenCode 1's next start and OpenCode 2's next prompt";
 
 /// Where `tools_register` and `tools_import` keep their files: OpenCode's config
 /// folder, or a test's own home (`VENDETTA_TEST_HARNESS_HOME`). The extension
@@ -57,9 +58,10 @@ fn read(path: &Path) -> Result<Option<String>> {
     }
 }
 
-/// OpenCode reads its config once at a session's start, so every running
+/// OpenCode 1 reads its config once at a session's start, so every running
 /// session predates a change to the skills or the gateway entry: each is named
-/// `restart`; the worker tells it once per session. A revision that changed
+/// `restart`; the worker tells it once per session. OpenCode 2's are not: its
+/// plugin reads the folders again. A revision that changed
 /// neither (the content last seen for the target) names nobody.
 pub(crate) fn reload(
     request: &vendetta_harness::wire::ReloadRequest,
@@ -85,7 +87,9 @@ pub(crate) fn reload(
     let listed = client.call_timeout("list_agents", json!({}), wait)?;
     // Remembered once the sessions are named: a failed listing asks again.
     let _ = remember(&kept, &seen);
-    Ok(restarting(&listed))
+    Ok(restarting(&listed, |pid, session| {
+        recorded_by_terminal(&vendetta_protocol_rt::state_directory(), pid, session)
+    }))
 }
 
 type Seen = std::collections::BTreeMap<String, String>;
@@ -114,8 +118,19 @@ pub(crate) fn remember(kept: &Path, seen: &Seen) -> Result<()> {
     Ok(())
 }
 
-/// The sessions of OpenCode in a `list_agents` listing, as `restart`.
-pub(crate) fn restarting(listed: &Value) -> vendetta_harness::wire::Reloaded {
+/// Whether an OpenCode 2 terminal, process `pid`, recorded that it shows
+/// `session` in the state folder `state`: its records are named for both,
+/// OpenCode 1's for the process alone.
+pub(crate) fn recorded_by_terminal(state: &Path, pid: u64, session: &str) -> bool {
+    !session.contains('/') && state.join(format!("{pid}-{session}.json")).exists()
+}
+
+/// The sessions of OpenCode in a `list_agents` listing, as `restart`, but
+/// those (by pid and session) that `reread` the tools by themselves.
+pub(crate) fn restarting(
+    listed: &Value,
+    reread: impl Fn(u64, &str) -> bool,
+) -> vendetta_harness::wire::Reloaded {
     let sessions: Vec<_> = listed["agents"]
         .as_array()
         .into_iter()
@@ -125,6 +140,12 @@ pub(crate) fn restarting(listed: &Value) -> vendetta_harness::wire::Reloaded {
             agent["process_key"]
                 .as_str()
                 .is_none_or(vendetta_harness::native::local_key)
+        })
+        .filter(|agent| {
+            let session = agent["session_id"].as_str().unwrap_or_default();
+            !agent["pid"]
+                .as_u64()
+                .is_some_and(|pid| reread(pid, session))
         })
         .filter_map(|agent| agent["conversation_key"].as_str())
         .map(|key| vendetta_harness::wire::ReloadSession {
@@ -206,10 +227,26 @@ fn config_file(config: &Path) -> PathBuf {
     }
 }
 
+/// Where a config keeps its MCP servers: OpenCode 1's in `mcp`, 2's in
+/// `mcp.servers`, though 2 reads both. A server called `servers` has a type.
+fn servers_path(config: &Value) -> &'static [&'static str] {
+    match config["mcp"].get("servers") {
+        Some(servers) if servers.is_object() && !servers["type"].is_string() => &["mcp", "servers"],
+        _ => &["mcp"],
+    }
+}
+
+/// `config`'s MCP servers by name, where [`servers_path`] says they are.
+fn servers_of(config: &Value) -> &Value {
+    servers_path(config)
+        .iter()
+        .fold(config, |value, key| &value[key])
+}
+
 /// The servers of OpenCode's `mcp`: `remote` ones with a URL, `local` ones
 /// with a command (a wrapper of a URL is that URL).
 fn servers(config: &Value) -> Vec<vendetta_harness::wire::ImportServer> {
-    let Some(mcp) = config["mcp"].as_object() else {
+    let Some(mcp) = servers_of(config).as_object() else {
         return Vec::new();
     };
     let mut list: Vec<_> = mcp
@@ -282,12 +319,12 @@ pub(crate) fn import(config: &Path, request: &ImportRequest) -> Result<Imported>
             for name in servers {
                 if name == "vendetta" {
                     done.skipped.push(skip(name, "Vendetta's own"));
-                } else if held["mcp"].get(name).is_none() {
+                } else if servers_of(&held).get(name).is_none() {
                     done.skipped.push(skip(name, "not found"));
                 } else {
                     edited = Some(config_edit::remove(
                         edited.as_deref().unwrap_or_default(),
-                        &["mcp", name],
+                        &[servers_path(&held), &[name.as_str()]].concat(),
                     )?);
                     done.removed.servers.push(name.clone());
                 }
