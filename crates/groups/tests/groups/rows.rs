@@ -708,7 +708,7 @@ fn a_stop_drops_what_waits_and_ends_what_runs() {
     });
     desk.not(API, Why::Approval);
     assert!(desk.keeper.stands_now()[0].stops);
-    assert_eq!(stops(&desk.not(API, Why::Working)), []);
+    assert!(stops(&desk.not(API, Why::Working)).is_empty());
     let (late, effects) = desk.reply(API, &turn, "@iOS app @Docs lead go");
     assert_eq!(
         (desk.entry(&late).asks.len(), starts(&effects)),
