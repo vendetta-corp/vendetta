@@ -28,10 +28,15 @@ use {
 
 const FRESH: Duration = Duration::from_secs(5);
 /// How often a record whose state stands is written again for its heartbeat:
-/// the Mod polls every 250 ms, and each write wakes the worker. Well inside
-/// the worker's own 5 s freshness (`crates/agents/src/agents/native.rs`): at 5 s, a record
-/// went stale for a moment before each beat, and its chat flipped stale and back.
+/// each write wakes the worker. Well inside the worker's own 5 s freshness
+/// (`crates/agents/src/agents/native.rs`): at 5 s, a record went stale for a
+/// moment before each beat, and its chat flipped stale and back.
 const BEAT: Duration = Duration::from_secs(2);
+/// How long a poll of the Mod's is left open for a command. Each request makes
+/// Claude read the file of every session in its folder, so an idle Mod sends few.
+/// Below Claude's own limit of a request, 30 s. A Claude that hangs, not stopped by
+/// a signal, reads live for this and [`FRESH`] more.
+const HOLD: Duration = Duration::from_secs(20);
 /// How often a helper removes records its root's gone helpers left;
 /// `VENDETTA_TEST_CLAUDE_PRUNE_MS` in a test.
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
@@ -61,7 +66,7 @@ mod wire;
 use host::Host;
 use transport::{DeadlineReader, Socket, http, read_line, respond_http};
 #[cfg(test)]
-use transport::{SocketOwner, lifetime_gone, reclaim_socket};
+use transport::{SocketOwner, lifetime_gone, readable, reclaim_socket};
 #[cfg(test)]
 use wire::*;
 use wire::{Bootstrap, Identity};
@@ -279,6 +284,7 @@ pub(super) fn nonce() -> Result<String> {
 pub(super) fn wait_listeners(
     control: &UnixListener,
     external: &UnixListener,
+    held: Option<&UnixStream>,
     deadline: Instant,
 ) -> std::io::Result<()> {
     #[repr(C)]
@@ -301,6 +307,12 @@ pub(super) fn wait_listeners(
             events: 1,
             revents: 0,
         },
+        // Closed by Claude; poll skips a negative descriptor.
+        PollFd {
+            fd: held.map_or(-1, AsRawFd::as_raw_fd),
+            events: 1,
+            revents: 0,
+        },
     ];
     loop {
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -318,7 +330,7 @@ pub(super) fn wait_listeners(
             )
         };
         if result >= 0 {
-            if descriptors
+            if descriptors[..2]
                 .iter()
                 .any(|descriptor| descriptor.revents & (8 | 16 | 32) != 0)
             {
@@ -348,7 +360,9 @@ fn wake_deadline(host: &Host, health: Instant) -> Instant {
     if let Some(pending) = &host.pending {
         deadline = deadline.min(pending.deadline);
     }
-    if let Some(healthy) = host.healthy {
+    if let Some(held) = &host.held {
+        deadline = deadline.min(held.deadline);
+    } else if let Some(healthy) = host.healthy {
         deadline = deadline.min(healthy + FRESH);
     }
     deadline
@@ -468,6 +482,7 @@ pub(crate) fn run() -> Result<()> {
         serving: HashMap::new(),
         shells: Vec::new(),
         policy_wait: None,
+        held: None,
     };
     let prior = earlier(&records, root, &start, &host.hook);
     host.observed = carried(&prior, root, &start);
@@ -508,8 +523,12 @@ pub(crate) fn run() -> Result<()> {
                 return Ok(());
             }
             health_deadline = Instant::now() + Duration::from_secs(1);
-            // A shell starts or stops listening between the Mod's reports.
-            if host.judge_servers(Instant::now()) {
+            if vendetta_protocol_rt::process::suspended(root) {
+                host.suspended();
+            }
+            // A shell starts or stops listening between the Mod's reports, and
+            // while a poll is open nothing else renews the record's heartbeat.
+            if host.judge_servers(Instant::now()) || host.held.is_some() {
                 host.persist()?;
             }
             // A helper this one replaced may still have been exiting at start.
@@ -537,9 +556,14 @@ pub(crate) fn run() -> Result<()> {
                     ensure!(peer(&stream)? == (root, uid()), "Control peer mismatch");
                     native::verify_root(root, &start, is_claude)?;
                     let (path, body) = http(&mut stream)?;
-                    host.control(&path, &body)
+                    let reply = host.control(&path, &body)?;
+                    let holds = host.holds(&path, &body, &reply);
+                    Ok((reply, holds))
                 })();
-                respond_http(&mut stream, result);
+                match result {
+                    Ok((_, true)) => host.hold(stream),
+                    result => respond_http(&mut stream, result.map(|(reply, _)| reply)),
+                }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
             Err(e) => return Err(e.into()),
@@ -551,9 +575,11 @@ pub(crate) fn run() -> Result<()> {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
             Err(e) => return Err(e.into()),
         }
+        host.release();
         wait_listeners(
             &control.listener,
             &external.listener,
+            host.held.as_ref().map(|held| &held.stream),
             wake_deadline(&host, health_deadline),
         )?;
     }

@@ -265,6 +265,15 @@ pub(super) struct CommandList {
 pub(super) struct Poll {
     pub(super) v: u8,
     pub(super) session_id: String,
+    /// Asks to be answered once there is a command, not at once ([`Held`]).
+    #[serde(default)]
+    pub(super) wait: bool,
+}
+/// The Mod's poll, left unanswered until a command comes for it.
+pub(super) struct Held {
+    pub(super) stream: UnixStream,
+    /// When it is answered without one.
+    pub(super) deadline: Instant,
 }
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

@@ -88,6 +88,7 @@ export const register = on => {
     try { await bridge.refresh(api); bridge.suspended = false; bridge.unbound = false; }
     catch { bridge.state = 'unknown'; bridge.suspended = true; bridge.unbound = true; }
     bridge.start(api);
+    void bridge.poll(api);
   };
 
   // Observed: the dialog is the owner's, in the terminal or from Vendetta
@@ -149,7 +150,7 @@ export const register = on => {
       if (e.reason !== 'clear') {
         bridge.enabled = false;
         bridge.timer?.cancel();
-        bridge.pollTimer?.cancel();
+        bridge.watchTimer?.cancel();
         void bridge.child?.return().catch(() => {});
       }
     }
@@ -438,6 +439,9 @@ export const register = on => {
         void bridge.publish(api);
       }
     }
+    // The read subscribes the band here too: a mode changed in the terminal
+    // redraws it, and is told at once.
+    if (await bridge.readMode(api)) void bridge.publish(api);
     return drawHeld($, e, api, result);
   });
   on('ui.render', { component: 'AskUserQuestion' }, async ($, e, next) => {

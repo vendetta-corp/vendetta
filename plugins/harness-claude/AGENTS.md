@@ -29,6 +29,11 @@ The owner's rules: change them only when asked; add new ones here.
 - The Mod reports without events (idle, it sees none): a heartbeat binds a session
   unread at its event; its two timers re-arm each other; one whose native call never settles
   is left behind.
+- Every `$.http.fetch` makes Claude read the file of every session in its folder: post only what
+  changed, and wait for commands on the one poll the helper leaves open (`HOLD`). That one
+  never carries a command, only has the Mod ask for it: a Claude that hangs must not take one.
+  While none is open, each heartbeat posts the state, which alone tells the helper that the Mod
+  is there.
 - Commands expire without replay; reloads, session changes, and process replacement
   invalidate pending work.
 - Persist only lifetime and ownership metadata, never question, task, or prompt contents. Task

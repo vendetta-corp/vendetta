@@ -1,12 +1,12 @@
 //! Session state machine, record persistence, and control/external handlers for the Claude Mod bridge.
 
-use super::transport::{DeadlineReader, read_line, respond_external};
+use super::transport::{DeadlineReader, read_line, readable, respond_external, respond_http};
 use super::wire::{
-    Call, CommandList, External, Fate, Identity, MAX_OUTPUT_CHARS, Operation, Pending, Poll,
+    Call, CommandList, External, Fate, Held, Identity, MAX_OUTPUT_CHARS, Operation, Pending, Poll,
     Queued, Settle, Settlement, Snapshot,
 };
 use super::{
-    BEAT, EXTERNAL_LIMIT, FRESH, ID, IO_TIME, MAX_FATES, Observed, POLICY_WAIT_FOR,
+    BEAT, EXTERNAL_LIMIT, FRESH, HOLD, ID, IO_TIME, MAX_FATES, Observed, POLICY_WAIT_FOR,
     background_shells, command_time, limit, login_renewed, nonce, parent, peer, store, uid,
     valid_cwd, valid_session,
 };
@@ -53,11 +53,61 @@ pub(super) struct Host {
     /// Since when the Mod waits on Claude's organization policy, which refuses
     /// its posts until it loads; ends at the Mod's next state (#255).
     pub(super) policy_wait: Option<Instant>,
+    /// The Mod's poll waiting for a command: while it is open, the Mod is there.
+    pub(super) held: Option<Held>,
 }
 
 impl Host {
     pub(super) fn fresh(&self) -> bool {
-        self.healthy.is_some_and(|at| at.elapsed() < FRESH)
+        self.held.is_some() || self.healthy.is_some_and(|at| at.elapsed() < FRESH)
+    }
+    /// Whether the poll `bytes` answered with `reply` is left open instead.
+    /// With no state known it is answered at once, which has the Mod send it.
+    pub(super) fn holds(&self, path: &str, bytes: &[u8], reply: &Value) -> bool {
+        path == "/poll"
+            && reply["command"].is_null()
+            && self.snapshot.is_some()
+            && serde_json::from_slice::<Poll>(bytes).is_ok_and(|poll| poll.wait)
+    }
+    /// Leaves the poll on `stream` open until a command comes ([`Host::release`]).
+    pub(super) fn hold(&mut self, stream: UnixStream) {
+        self.held = Some(Held {
+            stream,
+            deadline: Instant::now() + HOLD,
+        });
+    }
+    /// Ends the open poll once a command came, or after [`HOLD`]: the Mod asks
+    /// again at once, and that request takes the command. One given to the open
+    /// poll itself would be lost, or run late, in a Claude that hangs.
+    pub(super) fn release(&mut self) {
+        let Some(held) = &self.held else {
+            return;
+        };
+        let now = Instant::now();
+        let waits = self.pending.as_ref().is_some_and(|p| p.command.is_some());
+        if readable(&held.stream) {
+            self.held = None;
+        } else if waits || now >= held.deadline {
+            self.end_held();
+        } else {
+            return;
+        }
+        self.healthy = Some(now);
+    }
+    /// A suspended Claude keeps its poll open and reads nothing: the poll no
+    /// longer says that the Mod is there.
+    pub(super) fn suspended(&mut self) {
+        if self.held.take().is_some() {
+            self.healthy = Some(Instant::now());
+        }
+    }
+    fn end_held(&mut self) {
+        if let Some(mut held) = self.held.take() {
+            respond_http(
+                &mut held.stream,
+                Ok(json!({"v":1,"command":null,"again":true})),
+            );
+        }
     }
     pub(super) fn ready(&self) -> bool {
         self.fresh()
@@ -153,6 +203,7 @@ impl Host {
             Settlement::Rejected
         };
         self.finish(status, None, None);
+        self.end_held();
         self.snapshot = None;
         self.healthy = None;
     }

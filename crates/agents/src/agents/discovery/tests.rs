@@ -623,6 +623,59 @@ fn a_status_record_counts_only_for_its_own_harness_process_and_start() {
     }
 }
 
+#[test]
+fn a_replaced_helpers_state_stands_however_far_its_exit_got() {
+    use crate::agents::native::record_fresh;
+    use std::os::unix::fs::PermissionsExt;
+    vendetta_layers_testing::serve();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
+    let mut root = idler(dir.path(), Some("bridged-agent")).spawn().unwrap();
+    environment(&root);
+    // Exited and not reaped, as Claude leaves a helper for a moment: its
+    // start still reads, its program no longer does.
+    let mut helper = idler(dir.path(), None).spawn().unwrap();
+    let (pid, start) = (root.id(), process_start(root.id()));
+    let name = format!(
+        "bridged-native-{pid}-{start}-{}-{}.json",
+        helper.id(),
+        process_start(helper.id())
+    );
+    let path = dir.path().join(name);
+    let write = |replaced: bool, heartbeat_ms: i64| -> HookRecord {
+        let value = serde_json::json!({
+            "provider": "bridged", "pid": pid, "process_start": start,
+            "session_id": "session", "state": "idle", "detail": "bridged-native-idle",
+            "updated_ms": 1, "heartbeat_ms": heartbeat_ms, "replaced": replaced,
+        });
+        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        serde_json::from_value(value).unwrap()
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    let last = write(true, now);
+    assert_eq!(record_fresh(&path, &last), Some(false), "not the root's");
+    helper.kill().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while vendetta_protocol_rt::process::executable(helper.id()).is_some() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the helper never ended"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let before = write(false, now - 1);
+    assert_eq!(record_fresh(&path, &before), Some(false), "not replaced");
+    let last = write(true, now);
+    assert_eq!(record_fresh(&path, &last), Some(true), "not reaped yet");
+    // Read just before the helper wrote its last record.
+    assert_eq!(record_fresh(&path, &before), Some(true), "read before");
+    helper.wait().unwrap();
+    assert_eq!(record_fresh(&path, &last), Some(true), "gone");
+    root.kill().unwrap();
+    root.wait().unwrap();
+    assert_eq!(record_fresh(&path, &last), Some(false), "its root is gone");
+}
+
 /// Starts a stand-in of `provider`, running as `name`, by a shell that exits
 /// at once: its ancestry holds no tmux this test may itself run under. It
 /// reports conversation `id` and holds `open` open, then this answers what
