@@ -240,7 +240,8 @@ pub struct Managed {
     /// Its conversation, once a first message or brief named it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation_key: Option<String>,
-    /// Whether its first message was sent.
+    /// Whether its first message was sent; absent with a `prompt_error`, it
+    /// may have been.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompted: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -252,7 +253,8 @@ pub struct Managed {
     /// It is a manager.
     #[serde(default, skip_serializing_if = "off")]
     pub manager: bool,
-    /// Whether the manager's brief was sent.
+    /// Whether the manager's brief was sent; absent with a `brief_error`, it
+    /// may have been.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub briefed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -342,6 +344,8 @@ pub enum FirstOutcome {
     Gone,
     /// It takes input but refused the message; nothing was sent.
     Refused,
+    /// Sent once, but whether the agent took it is not known: never sent again.
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

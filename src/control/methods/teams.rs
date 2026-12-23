@@ -43,13 +43,19 @@ fn team_update(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         vendetta_protocol::text_ok(&told.text, 64 * 1024),
         "A team update is 1 to 64 KiB of text"
     );
-    let refused = control.tell(
+    let untold = control.tell(
         &told.manager,
         &told.text,
         told.update,
         &told.name,
         told.request.as_deref(),
     );
+    let refused = match untold {
+        Some(untold) if untold.unknown => {
+            return Err(vendetta_protocol::Uncertain(untold.why).into());
+        }
+        untold => untold.map(|untold| untold.why),
+    };
     Ok(serde_json::to_value(Told { refused })?)
 }
 

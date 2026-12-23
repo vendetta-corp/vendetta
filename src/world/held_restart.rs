@@ -71,15 +71,15 @@ fn held_first_messages_and_briefs_are_noted_after_a_restart() {
     assert_eq!(
         noted(&key),
         [
-            "Its first message was not sent: Vendetta restarted while it waited for the \
-          agent to take input. Send it again."
+            "Its first message may not have been sent: Vendetta restarted while it held it. \
+          Check its terminal before you send it again."
         ]
     );
     assert_eq!(
         noted(&lead_key),
         [
-            "Its brief was not sent: Vendetta restarted while it waited for the manager to \
-          take input. Tell it what to do."
+            "Its brief may not have been sent: Vendetta restarted while it held it. Check \
+          its terminal before you tell it what to do."
         ]
     );
     assert_eq!(std::fs::read_to_string(&held).unwrap(), "[]");

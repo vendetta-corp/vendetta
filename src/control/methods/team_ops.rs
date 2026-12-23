@@ -389,7 +389,7 @@ impl Control {
         let told = if change.briefed {
             self.tell_manager(manager, &text)
         } else {
-            self.brief(manager, &text, None)
+            self.brief(manager, &text, None).map(|untold| untold.why)
         };
         match told {
             None => {

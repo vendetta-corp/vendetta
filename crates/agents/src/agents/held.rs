@@ -2,7 +2,7 @@
 //! (`create_agent --prompt`) or a new manager's brief, sent once the agent
 //! takes input. The messages stay in memory; only which conversation had one
 //! and of what kind is kept in `held.json`, so a worker that restarts first
-//! notes on each that it was not sent.
+//! notes on each that it may not have been.
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -98,7 +98,7 @@ pub fn rekey(id: u64, key: &str) {
     }
 }
 
-/// The hold ended: sent, or noted as not sent.
+/// The hold ended: sent, or noted.
 pub fn end(id: u64) {
     let mut holds = HOLDS
         .lock()
@@ -112,10 +112,10 @@ pub fn end(id: u64) {
 fn lost(kind: Kind) -> &'static str {
     match kind {
         Kind::Prompt => {
-            "Its first message was not sent: Vendetta restarted while it waited for the agent to take input. Send it again."
+            "Its first message may not have been sent: Vendetta restarted while it held it. Check its terminal before you send it again."
         }
         Kind::Brief => {
-            "Its brief was not sent: Vendetta restarted while it waited for the manager to take input. Tell it what to do."
+            "Its brief may not have been sent: Vendetta restarted while it held it. Check its terminal before you tell it what to do."
         }
     }
 }

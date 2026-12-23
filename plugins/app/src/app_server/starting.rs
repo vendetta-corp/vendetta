@@ -15,6 +15,8 @@ const DELIVER_WAIT_MS: u64 = 10_000;
 const WAITING_LIMIT: Duration = Duration::from_secs(90);
 #[cfg(test)]
 const WAITING_LIMIT: Duration = Duration::from_secs(3);
+/// Said of a first message that may have reached the agent.
+const UNTOLD: &str = "Vendetta could not tell whether the agent got this message.";
 /// How long a provider dialog may wait on the owner.
 const NEEDS_YOU_LIMIT: Duration = Duration::from_secs(30 * 60);
 
@@ -558,27 +560,42 @@ fn launch(
         let _ = state.set_launch(topic, Some(launch.clone()));
         if record.manager {
             // A voice note was the brief: read once briefed.
+            let untold = brief_untold(&receipt);
             state.first_outcome(
                 topic,
-                receipt["briefed"] != false,
-                Some("The manager was not briefed".into()),
+                untold.is_none(),
+                untold.as_ref().map(|(short, _)| (*short).to_owned()),
             );
-            if receipt["briefed"] == false {
-                let why = receipt["brief_error"]
-                    .as_str()
-                    .unwrap_or("it did not take input");
-                state.notice(
-                    topic,
-                    &format!(
-                        "The manager started but was not briefed: {why}. Tell it its task here."
-                    ),
-                );
+            if let Some((_, notice)) = untold {
+                state.notice(topic, &notice);
             }
             let _ = state.end_start(topic);
         }
     }
     shared.hub.changed.notify_all();
     Ok(launch)
+}
+
+/// What the chat says of a manager whose brief did not go, or may not have:
+/// under the owner's voice note, and as a notice.
+fn brief_untold(receipt: &Value) -> Option<(&'static str, String)> {
+    let why = receipt["brief_error"].as_str();
+    if receipt["briefed"] == false {
+        let why = why.unwrap_or("it did not take input");
+        Some((
+            "The manager was not briefed",
+            format!("The manager started but was not briefed: {why}. Tell it its task here."),
+        ))
+    } else {
+        why.map(|why| {
+            (
+                "The manager may not have been briefed",
+                format!(
+                    "The manager started but may not have been briefed: {why}. Check its terminal before you tell it its task here."
+                ),
+            )
+        })
+    }
 }
 
 /// Waits for the agent to take input, a bounded call at a time, and sends
@@ -632,11 +649,7 @@ fn deliver(
             Err(error) if vendetta_protocol_rt::uncertain(&error) => {
                 // It may have gone: never sent again; the owner may Resend.
                 let mut state = shared.hub.lock();
-                state.first_outcome(
-                    topic,
-                    false,
-                    Some("Vendetta could not tell whether the agent got this message.".into()),
-                );
+                state.first_outcome(topic, false, Some(UNTOLD.into()));
                 let _ = state.end_start(topic);
                 return Ok(());
             }
@@ -678,6 +691,10 @@ fn deliver(
             }
             FirstOutcome::Refused => {
                 ready(Some((false, delivered.reason)));
+                return Ok(());
+            }
+            FirstOutcome::Unknown => {
+                ready(Some((false, Some(UNTOLD.into()))));
                 return Ok(());
             }
             FirstOutcome::Gone => {

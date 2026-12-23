@@ -678,9 +678,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             Ok(key) => control.first_prompt(&receipt, key, prompt, provider, images),
             Err(error) => (
                 String::new(),
-                super::Handoff::NotSent(format!(
+                super::Handoff::NotSent(super::NotTold::refused(format!(
                     "The agent's process is unknown, so the first message was not sent: {error:#}"
-                )),
+                ))),
             ),
         });
     }
@@ -722,9 +722,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         match sent {
             super::Handoff::Sent => launched.prompted = Some(true),
             super::Handoff::Held => launched.prompt_held = true,
-            super::Handoff::NotSent(why) => {
-                launched.prompted = Some(false);
-                launched.prompt_error = Some(why);
+            super::Handoff::NotSent(untold) => {
+                launched.prompted = (!untold.unknown).then_some(false);
+                launched.prompt_error = Some(untold.why);
             }
         }
     }
@@ -734,9 +734,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         match briefed {
             super::Handoff::Sent => launched.briefed = Some(true),
             super::Handoff::Held => launched.brief_held = true,
-            super::Handoff::NotSent(why) => {
-                launched.briefed = Some(false);
-                launched.brief_error = Some(why);
+            super::Handoff::NotSent(untold) => {
+                launched.briefed = (!untold.unknown).then_some(false);
+                launched.brief_error = Some(untold.why);
             }
         }
     }

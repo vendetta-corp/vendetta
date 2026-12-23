@@ -237,9 +237,14 @@ impl Reconciler {
         );
         let mut note = None;
         if spec.manager {
-            if receipt["briefed"] == false {
-                note = receipt["brief_error"].as_str().map(str::to_owned);
-            }
+            // Not sent, or, with no `briefed`, it may have been.
+            note = receipt["brief_error"].as_str().map(|why| {
+                if receipt["briefed"] == false {
+                    why.to_owned()
+                } else {
+                    format!("its brief may not have been sent: {why}")
+                }
+            });
         } else if let Some(brief) = briefing {
             // Its first prompt, once it takes input: again on the handle
             // it moved to when it named its conversation meanwhile.
@@ -356,9 +361,14 @@ impl Reconciler {
         );
         let mut note = None;
         if spec.manager {
-            if receipt["briefed"] == false {
-                note = receipt["brief_error"].as_str().map(str::to_owned);
-            }
+            // Not sent, or, with no `briefed`, it may have been.
+            note = receipt["brief_error"].as_str().map(|why| {
+                if receipt["briefed"] == false {
+                    why.to_owned()
+                } else {
+                    format!("its brief may not have been sent: {why}")
+                }
+            });
         } else if let Some(brief) = &spec.brief {
             for attempt in 0..BRIEF_TRIES {
                 match await_listed(

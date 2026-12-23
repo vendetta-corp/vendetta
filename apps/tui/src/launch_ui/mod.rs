@@ -48,18 +48,34 @@ fn launched(
     value: &serde_json::Value,
     open_sandbox: impl FnOnce(&str) -> anyhow::Result<crate::terminal::TerminalRef>,
 ) -> anyhow::Result<Launched> {
-    let warning = (value["briefed"] == false)
-        .then(|| {
-            let reason = value["brief_error"].as_str().unwrap_or("no reason given");
+    // With a reason and no answer it may have gone.
+    let untold = |told: &str, error: &str| {
+        let reason = value[error].as_str();
+        (value[told] == false || reason.is_some()).then(|| {
+            (
+                value[told] == false,
+                reason.unwrap_or("no reason given").to_owned(),
+            )
+        })
+    };
+    let warning = untold("briefed", "brief_error")
+        .map(|(known, reason)| if known {
             format!(
                 "The manager started, but it did not take its brief: {reason}. Tell it what to do from its terminal or chat; nothing was retried."
             )
+        } else {
+            format!(
+                "The manager started, but it may not have its brief: {reason}. Check its terminal before you tell it what to do; nothing was retried."
+            )
         })
         .or_else(|| {
-            (value["prompted"] == false).then(|| {
-                let reason = value["prompt_error"].as_str().unwrap_or("no reason given");
+            untold("prompted", "prompt_error").map(|(known, reason)| if known {
                 format!(
                     "The agent started, but your first message was not sent: {reason}. Send it from its terminal or chat; nothing was retried."
+                )
+            } else {
+                format!(
+                    "The agent started, but your first message may not have been sent: {reason}. Check its terminal before you send it again; nothing was retried."
                 )
             })
         });
