@@ -134,7 +134,7 @@ pub(crate) fn signed_out(request: &ModelsRequest) -> bool {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Default::default()),
         Err(_) => None,
     };
-    !TOKENS.iter().any(|name| set(name))
+    !TOKENS.iter().any(set)
         && !request.arguments.iter().any(elsewhere)
         && config.is_some_and(|config| !ELSEWHERE.iter().any(|key| config.contains_key(key)))
         && matches!(home.join("auth.json").try_exists(), Ok(false))
