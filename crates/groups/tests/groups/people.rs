@@ -97,7 +97,7 @@ fn what_was_not_sent_when_its_author_left_is_not_asked_again() {
         assert_eq!(desk.shown(&hers, API), Shown::Queued(None));
         let effects = desk.go(Event::Started {
             turn: start.turn,
-            answer: rejected(Some(Why::Working)),
+            answer: rejected(Why::Working),
         });
         assert_eq!(starts(&effects), []);
         assert_eq!(desk.shown(&hers, API), Shown::Not(why));
@@ -191,7 +191,7 @@ fn a_person_starts_an_exited_agent_and_never_a_paused_one() {
     assert_eq!(start.carried[0].from, From::Person("Ana".into()));
     let effects = desk.go(Event::Started {
         turn: start.turn,
-        answer: rejected(Some(Why::Paused)),
+        answer: rejected(Why::Paused),
     });
     assert_eq!(starts(&effects), []);
     let paused = Shown::Queued(Some(Waits::For {
@@ -209,7 +209,7 @@ fn a_person_starts_an_exited_agent_and_never_a_paused_one() {
     // Turned down even so, it is not tried again before a word of it.
     let effects = desk.go(Event::Started {
         turn: start.turn,
-        answer: rejected(Some(Why::Paused)),
+        answer: rejected(Why::Paused),
     });
     assert_eq!(starts(&effects), []);
     assert_eq!(starts(&desk.not(API, Why::Paused)).len(), 1);

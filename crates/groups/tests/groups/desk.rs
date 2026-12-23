@@ -76,12 +76,8 @@ pub fn not_confirmed() -> TurnStarted {
     }
 }
 
-pub fn rejected(why: Option<Why>) -> TurnStarted {
-    TurnStarted {
-        rejected: true,
-        reason: why,
-        ..TurnStarted::default()
-    }
+pub fn rejected(why: Why) -> TurnStarted {
+    TurnStarted::refused(why)
 }
 
 impl Desk {

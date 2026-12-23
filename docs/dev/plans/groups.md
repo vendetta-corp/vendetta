@@ -139,7 +139,8 @@ What an ask waits for is how its member stands now, and is not saved. A message'
 messages that one asks. A message no agent took has its text only in the keeper's memory and with the app or device that sent it; a note, where notes are kept.
 
 A turn's id stands for one exact text: trying again is a new turn. A start is sent once; without an answer it is asked about under the same id, without its text.
-Nothing is asked of a member before its worker said how it stands, also after a restart or a lost call.
+Nothing is asked of a member before its worker said how it stands, also after a restart or a lost call. An exited one whose start failed is tried
+again when its worker says so anew or someone asks once more, not over and over.
 
 Memory: 4 MiB of text a group, 32 MiB in all, oldest first out and read again by reference; never text not yet delivered, which is
 bounded on the way in and with the handover's own limit. Attachments are files on the keeper's disk (`group-files/`, 0600, 1 GiB, oldest first

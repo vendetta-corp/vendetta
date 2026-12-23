@@ -27,6 +27,7 @@ impl Keeper {
         standing.more |= away(standing.state) || (runs && standing.state != Some(state));
         standing.state = Some(state);
         standing.heard = true;
+        standing.refused = false;
     }
 
     pub(crate) fn no_answer(&mut self, call: &Call) {
@@ -191,15 +192,20 @@ impl Keeper {
         let Some(standing) = self.live.members.get_mut(&no) else {
             return;
         };
-        // Its worker never saw this turn: only asked about, not turned down.
         let Some(why) = answer.reason else { return };
         let state = State::Not {
             why,
             resets_ms: answer.resets_ms,
             since_ms: None,
         };
+        let starts = match why {
+            Why::Exited => word.is_some(),
+            Why::Paused => word == Some(Resume::Owner),
+            _ => false,
+        };
         match why {
-            Why::Stopped => {}
+            // Nothing kept it from this turn: its worker never saw it before.
+            Why::Stopped | Why::Unsent => {}
             Why::NotMember | Why::Place | Why::Master | Why::Shared | Why::NoTranscripts => {
                 self.gone(now, no, why, None);
             }
@@ -208,10 +214,12 @@ impl Keeper {
                 standing.state = Some(state);
                 standing.more = true;
             }
-            // Turned down for what it should have taken: not at once again.
-            Why::Files => standing.state = None,
-            Why::Exited if word.is_some() => standing.state = None,
-            Why::Paused if word == Some(Resume::Owner) => standing.state = None,
+            Why::Files => standing.state = Some(state),
+            // It was to start, and would not: not at once again.
+            _ if starts => {
+                standing.state = Some(state);
+                standing.refused = true;
+            }
             // What was told since is newer than this answer.
             _ if standing.heard => {}
             _ => standing.state = Some(state),

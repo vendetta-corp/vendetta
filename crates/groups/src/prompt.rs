@@ -143,12 +143,22 @@ impl Start {
 
     /// The most bytes the prompt takes without its entries.
     fn head(&self) -> usize {
-        // Each count at its longest.
+        // Each count at its longest, and the line about marks in quoted text,
+        // which any entry with one brings.
         let head = Self {
             left_out: MAX_PROMPT,
             ..self.clone()
         };
-        group_prompt::write(&head.prompt(Vec::new(), MAX_PROMPT)).len()
+        let marked = group_prompt::Entry {
+            from: From::Owner,
+            to_you: false,
+            at: String::new(),
+            reply_to: None,
+            attached: 0,
+            cut: false,
+            text: "@".into(),
+        };
+        group_prompt::write(&head.prompt(vec![marked], MAX_PROMPT)).len()
     }
 
     /// The most bytes an entry's header takes.

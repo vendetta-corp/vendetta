@@ -637,7 +637,7 @@ impl World {
             }
             Effect::Ask { no, turn } => {
                 let records = &mut self.agent(*no).records;
-                let known = records.entry(turn.clone()).or_insert(rejected(None));
+                let known = records.entry(turn.clone()).or_insert(rejected(Why::Unsent));
                 Event::Started {
                     turn: turn.clone(),
                     answer: known.clone(),
@@ -647,7 +647,7 @@ impl World {
                 let agent = self.agent(*no);
                 let known = agent.records.contains_key(turn);
                 if !known {
-                    let stopped = rejected(Some(Why::Stopped));
+                    let stopped = rejected(Why::Stopped);
                     agent.records.insert(turn.clone(), stopped);
                 }
                 if agent.runs == Some(Runs::Turn(turn.clone())) {
@@ -672,7 +672,7 @@ impl World {
             return known.clone();
         }
         if let Some(why) = agent.refuses(start) {
-            let answer = rejected(Some(why));
+            let answer = rejected(why);
             agent.records.insert(start.turn.clone(), answer.clone());
             return answer;
         }

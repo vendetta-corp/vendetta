@@ -34,11 +34,11 @@ pub(crate) fn unique(name: &str, taken: &[&str]) -> String {
 }
 
 /// Whether `text` goes on with `name`, whole and in any case. A mark a prompt
-/// puts before an `@` is no part of a name that has one.
+/// puts in a name, before an `@` or in some words, is no part of it.
 fn goes_on(text: &str, name: &str) -> bool {
     let mut text = text.chars().peekable();
     for wanted in name.chars() {
-        if wanted == '@' {
+        if wanted != '\\' {
             text.next_if_eq(&'\\');
         }
         let fits = text.next().is_some_and(|got| {
@@ -144,13 +144,14 @@ impl Group {
 mod tests {
     use super::*;
 
-    const NAMES: [(&str, No); 6] = [
+    const NAMES: [(&str, No); 7] = [
         ("Backend", 1),
         ("Backend API", 2),
         ("iOS app", 3),
         ("Fix @mentions", 4),
         ("Ana (agent)", 5),
         ("Ana", 6),
+        ("Orchestrate", 7),
     ];
 
     #[test]
@@ -166,6 +167,7 @@ mod tests {
             ("@iOS\napp", vec![3]),
             ("@iOS app, again @iOS app", vec![3]),
             ("@Fix @mentions and @Fix \\@mentions", vec![4]),
+            ("@O\\rchestrate and @orchestrate", vec![7]),
             ("@Ana (agent), not @Ana", vec![5, 6]),
             ("mail me@Backend", vec![]),
             ("> \\@iOS app said so", vec![]),

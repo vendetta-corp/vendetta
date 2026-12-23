@@ -106,7 +106,7 @@ fn a_turn_without_an_answer_is_asked_about_and_never_started_again() {
     assert_eq!(desk.shown(&entry, API), Shown::Queued(None));
     let effects = desk.go(Event::Started {
         turn: start.turn.clone(),
-        answer: rejected(None),
+        answer: rejected(Why::Unsent),
     });
     assert_eq!(starts(&effects), []);
     assert_eq!(desk.shown(&entry, API), Shown::NotDelivered);
@@ -208,7 +208,7 @@ fn a_member_not_at_rest_gets_all_it_was_asked_meanwhile_in_one_turn() {
         // The listing still said it was idle.
         let effects = desk.go(Event::Started {
             turn: start.turn.clone(),
-            answer: rejected(Some(why)),
+            answer: rejected(why),
         });
         assert_eq!(starts(&effects), [], "{why:?}: tried again at once");
         assert_eq!(desk.shown(&first, API), queued(why));
@@ -236,7 +236,7 @@ fn a_rejection_older_than_the_last_word_is_tried_again_once() {
     desk.state(API, State::Rest);
     let reject = |start: &Start| Event::Started {
         turn: start.turn.clone(),
-        answer: rejected(Some(Why::Working)),
+        answer: rejected(Why::Working),
     };
     let next = one_start(&desk.go(reject(&start)));
     assert_eq!(starts(&desk.go(reject(&next))), []);
@@ -378,6 +378,27 @@ fn an_exited_agent_starts_for_the_owner_and_not_for_an_agent() {
     );
 }
 
+/// Row 16: its start fails.
+#[test]
+fn one_that_would_not_start_is_not_tried_over_and_over() {
+    let mut desk = Desk::of(&TWO, &[]);
+    desk.not(API, Why::Exited);
+    let (entry, effects) = desk.send(OWNER, &[API], "Wake up");
+    let fails = |start: &Start| Event::Started {
+        turn: start.turn.clone(),
+        answer: rejected(Why::Exited),
+    };
+    assert_eq!(starts(&desk.go(fails(&one_start(&effects)))), []);
+    assert_eq!(desk.shown(&entry, API), queued(Why::Exited));
+    // Told anew it is tried once more, and when the owner asks again.
+    let start = one_start(&desk.not(API, Why::Exited));
+    assert_eq!(starts(&desk.go(fails(&start))), []);
+    let (_, effects) = desk.send(OWNER, &[API], "Please");
+    let start = one_start(&effects);
+    assert_eq!(asked(&start).len(), 2);
+    desk.take(&start);
+}
+
 /// Row 16: it exits just before the call.
 #[test]
 fn an_agents_ask_of_one_that_exited_meanwhile_is_held() {
@@ -388,7 +409,7 @@ fn an_agents_ask_of_one_that_exited_meanwhile_is_held() {
     assert_eq!(start.resume, None);
     let effects = desk.go(Event::Started {
         turn: start.turn,
-        answer: rejected(Some(Why::Exited)),
+        answer: rejected(Why::Exited),
     });
     assert_eq!(starts(&effects), []);
     assert_eq!(desk.shown(&reply, IOS), Shown::Held(Held::Exited));
@@ -431,7 +452,7 @@ fn a_clear_moves_to_the_new_conversation_and_nothing_is_asked_again() {
     let (new, effects) = desk.send(OWNER, &[API], "Third");
     let start = one_start(&effects);
     assert_eq!(start.conversation, "chat-1");
-    let mut answer = rejected(Some(Why::Conversation));
+    let mut answer = rejected(Why::Conversation);
     answer.conversation = Some("chat-9".into());
     let effects = desk.go(Event::Started {
         turn: start.turn.clone(),
@@ -551,7 +572,7 @@ fn a_member_whose_chat_is_deleted_leaves_and_what_it_wrote_stays() {
     let turn = desk.keeper.group().open_turn(IOS).unwrap().id.clone();
     desk.go(Event::Started {
         turn,
-        answer: rejected(Some(Why::NotMember)),
+        answer: rejected(Why::NotMember),
     });
     assert_eq!(desk.keeper.group().agents().count(), 0);
 }
@@ -697,7 +718,7 @@ fn a_stop_drops_what_waits_and_ends_what_runs() {
     });
     let effects = desk.go(Event::Started {
         turn: start.turn,
-        answer: rejected(Some(Why::Stopped)),
+        answer: rejected(Why::Stopped),
     });
     assert_eq!(starts(&effects), []);
     assert_eq!(desk.shown(&sent, IOS), Shown::Not(Dropped::Stopped));
@@ -888,7 +909,7 @@ fn two_groups_ask_one_agent_one_after_the_other() {
     let start = one_start(&effects);
     other.go(Event::Started {
         turn: start.turn,
-        answer: rejected(Some(Why::Working)),
+        answer: rejected(Why::Working),
     });
     assert_eq!(other.shown(&entry, API), queued(Why::Working));
     one.reply(API, &turn, "Here");

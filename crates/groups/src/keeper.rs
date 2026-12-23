@@ -39,6 +39,9 @@ pub(crate) struct Standing {
     pub state: Option<State>,
     /// It was told since the last start was given.
     pub heard: bool,
+    /// It was to be started again, and its worker would not: not before it is
+    /// told anew, or someone asks once more.
+    pub refused: bool,
     /// Its transcript has more than was read.
     pub more: bool,
 }
@@ -48,6 +51,7 @@ impl Default for Standing {
         Self {
             state: None,
             heard: false,
+            refused: false,
             more: true,
         }
     }
@@ -170,6 +174,14 @@ impl Keeper {
 
     fn happened(&mut self, now: &mut Now, event: Event) -> Result<Done, Refused> {
         let at = self.group.at(now.ms);
+        if matches!(
+            event,
+            Event::Send { .. } | Event::Resend { .. } | Event::Release { .. }
+        ) {
+            for standing in self.live.members.values_mut() {
+                standing.refused = false;
+            }
+        }
         match event {
             Event::Send {
                 by,
@@ -328,7 +340,11 @@ impl Keeper {
     }
 
     fn start_one(&mut self, now: &mut Now, no: No) -> Option<crate::Start> {
-        let needs = match self.live.members.get(&no)?.state? {
+        let standing = self.live.members.get(&no)?;
+        if standing.refused {
+            return None;
+        }
+        let needs = match standing.state? {
             State::Rest => None,
             State::Not {
                 why: Why::Exited, ..
