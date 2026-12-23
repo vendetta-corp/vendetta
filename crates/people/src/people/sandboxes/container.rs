@@ -663,7 +663,8 @@ pub struct Removal {
     pub lines: Vec<String>,
     /// What would be lost: work not pushed anywhere, said plainly; also among `lines`.
     pub warnings: Vec<String>,
-    losing: Vec<cli::Loss>,
+    /// What of it the consent is to.
+    agreed: Vec<String>,
     /// The project's own folder.
     pub folder: PathBuf,
     /// Whether the person chooses if the folder goes: only for a folder they
@@ -681,6 +682,12 @@ fn losing(folder: Option<&Path>, left: &cli::Left) -> Vec<cli::Loss> {
     });
     losing.extend(left.losses("the sandbox"));
     losing
+}
+
+/// What of it needs consent.
+fn agreed(losing: &[cli::Loss]) -> Vec<String> {
+    let agreed = losing.iter().filter_map(|loss| loss.agreed.clone());
+    agreed.collect()
 }
 
 /// The plan names its project, whether its folder goes, and a digest of the
@@ -776,20 +783,20 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
     // What would be lost, said before anything is confirmed.
     let left = cli::left(&context, &sandbox, owned.as_ref());
     let losing = losing(delete_folder.then_some(entry.repo.as_path()), &left);
-    let warnings: Vec<String> = losing.iter().map(|loss| loss.said.clone()).collect();
-    for (at, loss) in losing.iter().enumerate() {
-        keyed.push((lines.len() + at, loss.agreed.clone()));
-    }
-    lines.extend(warnings.iter().cloned());
+    let agreed = agreed(&losing);
     let mut consented = lines.clone();
     for (at, line) in keyed {
         consented[at] = line;
     }
+    consented.extend(agreed.iter().cloned());
+    lines.extend(losing.iter().map(|loss| loss.said.clone()));
+    let warnings = losing.into_iter().filter(|loss| loss.agreed.is_some());
+    let warnings = warnings.map(|loss| loss.said).collect();
     Ok(Removal {
         plan: format!("{name}:{}:{}", u8::from(delete_folder), digest(&consented)),
         lines,
         warnings,
-        losing,
+        agreed,
         folder: entry.repo,
         folder_optional,
         delete_folder,
@@ -869,11 +876,8 @@ pub fn remove(config: Option<PathBuf>, expected: &str) -> Result<()> {
         &context,
         &sandbox,
         Some(&|left| {
-            let now = losing(folder, left);
             ensure!(
-                now.iter()
-                    .map(|loss| &loss.agreed)
-                    .eq(current.losing.iter().map(|loss| &loss.agreed)),
+                agreed(&losing(folder, left)) == current.agreed,
                 "What removing {name} would lose changed: look at the plan again"
             );
             Ok(())
@@ -1138,6 +1142,22 @@ mod tests {
             "In the sandbox, 1 branch not fetched (late) would be lost"
         );
         assert_ne!(one[0].agreed, late[0].agreed);
+        assert_eq!(agreed(&late), [late[0].said.clone()]);
+        // How many files are in no repository is said, and changes no plan.
+        let files = crate::people::sandboxes::clone::Loose {
+            files: 2,
+            ..Default::default()
+        };
+        let files = cli::Left {
+            beside: [("chats".to_owned(), files)].into(),
+            ..Default::default()
+        };
+        let files = losing(None, &files);
+        assert_eq!(
+            files[0].said,
+            "In the sandbox's chats, 2 files in no repository go too"
+        );
+        assert!(agreed(&files).is_empty());
     }
 
     #[test]

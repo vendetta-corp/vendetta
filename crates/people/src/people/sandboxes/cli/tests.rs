@@ -437,23 +437,32 @@ fn a_purge_names_what_is_beside_the_clone() {
         changes: [("/p/shop".to_owned(), count)].into(),
         ..Loose::default()
     };
-    with(vec![("shop", changes(0))]).nothing("demo").unwrap();
-    let files = Loose {
-        files: 3,
+    let files = |files| Loose {
+        files,
         ..Loose::default()
     };
+    // Files alone are named, and need no `--force`.
+    let some = with(vec![("chats", files(1)), ("~/projects/shop", changes(0))]);
+    some.nothing("demo").unwrap();
+    let said: Vec<String> = (some.losses("demo").into_iter())
+        .map(|loss| loss.said)
+        .collect();
+    assert_eq!(said, ["In demo's chats, 1 file in no repository goes too"]);
     let late = Loose {
         unread: Some("it takes too long".to_owned()),
         ..Loose::default()
     };
-    let all = with(vec![("", late), ("notes", files), ("shop", changes(1))]);
+    let all = with(vec![
+        ("~/projects", late),
+        ("~/projects/notes", files(3)),
+        ("~/projects/shop", changes(1)),
+    ]);
     let refused = all.nothing("demo").unwrap_err().to_string();
     assert!(
         refused.starts_with(
             "In demo's ~/projects, some of it could not be read (it takes too long): work there \
              that is nowhere else would be lost. In demo's ~/projects/notes, 3 files in no \
-             repository would be lost. In demo's ~/projects/shop, 1 change not committed would \
-             be lost. "
+             repository go too. In demo's ~/projects/shop, 1 change not committed would be lost. "
         ),
         "{refused}"
     );
@@ -484,7 +493,7 @@ fn a_stopped_sandboxes_worktrees_are_as_they_were_while_it_ran() {
     };
     let said = |left: Left| -> Vec<String> {
         let losses = left.losses("demo").into_iter();
-        losses.map(|loss| loss.agreed).collect()
+        losses.filter_map(|loss| loss.agreed).collect()
     };
     let now = left(&[], unseen(&["/tmp/tree"])).since(&ran(0));
     assert!(said(now).is_empty());

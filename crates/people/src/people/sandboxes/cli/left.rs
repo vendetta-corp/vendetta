@@ -107,8 +107,9 @@ pub(crate) struct Left {
 pub(crate) struct Loss {
     pub said: String,
     /// What the consent is to: `said`, or without why it could not be read,
-    /// which differs from one reading to the next.
-    pub agreed: String,
+    /// which differs from one reading to the next. Files in no repository need
+    /// none.
+    pub agreed: Option<String>,
 }
 
 /// [`Left`] of `sandbox`, whose container is `container`.
@@ -119,7 +120,7 @@ pub(crate) fn left(context: &Sandboxes, sandbox: &Sandbox, container: Option<&Co
     let (clone, beside) = all.unwrap_or_else(|error| (Err(anyhow!("{error:#}")), Err(error)));
     match beside {
         Ok(beside) => left.beside = beside,
-        Err(error) => left.missed("~/projects", &error),
+        Err(error) => left.missed("~/projects and the chats", &error),
     }
     match clone.map(Option::unwrap_or_default) {
         Ok(holds) => (left.loose, heads) = (in_none(&sandbox.repo, holds.loose), holds.heads),
@@ -221,7 +222,6 @@ impl Left {
             (commits.len(), "commit", "commits", " on no branch"),
             (unpushed.len(), "commit", "commits", " not pushed"),
             (self.branches.len(), "branch", "branches", &fetches),
-            (*files, "file", "files", " in no repository"),
         ]
         .into_iter()
         .filter(|(count, ..)| *count > 0)
@@ -231,7 +231,7 @@ impl Left {
         if !parts.is_empty() {
             let said = format!("In {place}, {} would be lost", listed(&parts));
             losses.push(Loss {
-                agreed: said.clone(),
+                agreed: Some(said.clone()),
                 said,
             });
         }
@@ -249,28 +249,33 @@ impl Left {
                 "In {place}, {what} could not be read ({why}): work there that is nowhere else \
                  would be lost"
             ),
-            agreed: format!("In {place}, {what} not read"),
+            agreed: Some(format!("In {place}, {what} not read")),
         }));
+        if *files > 0 {
+            let (one, many) = ("file in no repository goes", "files in no repository go");
+            losses.push(Loss {
+                said: format!("In {place}, {} too", plural(*files, one, many)),
+                agreed: None,
+            });
+        }
         for (name, loose) in &self.beside {
-            let slash = if name.is_empty() { "" } else { "/" };
             let one = Self {
                 loose: loose.clone(),
                 ..Self::default()
             };
-            losses.extend(one.losses(&format!("{place}'s ~/projects{slash}{name}")));
+            losses.extend(one.losses(&format!("{place}'s {name}")));
         }
         losses
     }
 
-    /// Refuses while anything would be lost, or could not be read.
+    /// Refuses while anything that needs consent would be lost, or could not be
+    /// read.
     pub(super) fn nothing(&self, name: &str) -> Result<()> {
-        let losses: Vec<String> = self
-            .losses(name)
-            .into_iter()
-            .map(|loss| loss.said)
-            .collect();
+        let losses = self.losses(name);
+        let none = losses.iter().all(|loss| loss.agreed.is_none());
+        let losses: Vec<String> = losses.into_iter().map(|loss| loss.said).collect();
         ensure!(
-            losses.is_empty(),
+            none,
             "{}. vendetta sandbox fetch {name} brings its branches, and only those; --force \
              deletes it all, ignored files too",
             losses.join(". ")

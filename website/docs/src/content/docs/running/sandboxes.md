@@ -369,8 +369,9 @@ For a project's folder that goes too, it is every commit that no remote has. Of 
 only a tag has, in that folder or a submodule, it names those made there in the last 90 days:
 the others came with the tag.
 
-The sandbox's `~/projects` goes too: each repository an agent has there is named the same way, by
-the commits that no remote has, and each folder with files in no repository by how many.
+The sandbox's `~/projects` goes too, and so do the folders of agents started without a project
+(`chats`): each repository there is named the same way, by the commits that no remote has. Files in
+no repository are only counted, and need no `--force`.
 
 Ignored files go unsaid: a `.env` or a build folder in the clone is deleted with it. A file only
 the agent's own `~/.gitconfig` ignores counts as a change.

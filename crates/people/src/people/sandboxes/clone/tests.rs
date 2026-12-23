@@ -121,17 +121,27 @@ impl World {
         holds(&self.answer(what).unwrap()).unwrap().unwrap().loose
     }
 
-    /// Its sandbox's `~/projects`, beside the clone.
+    /// The volume of its sandbox's `~/projects`, beside the clone.
+    fn share(&self) -> PathBuf {
+        std::fs::canonicalize(self.clone.parent().unwrap()).unwrap()
+    }
+
     fn projects(&self) -> PathBuf {
-        let share = std::fs::canonicalize(self.clone.parent().unwrap()).unwrap();
-        share.join("projects")
+        self.share().join("projects")
+    }
+
+    /// Where an agent started without a project gets its folder.
+    fn chats(&self) -> PathBuf {
+        let chats = vendetta_protocol_rt::chats_directory();
+        let share = chats.ancestors().nth(2).unwrap();
+        self.share().join(chats.strip_prefix(share).unwrap())
     }
 
     /// What [`ALL`] says of both, told `what` and how many `seconds` it has.
     fn all(&self, what: &str, seconds: &str) -> Ran {
         let clone = self.clone.display().to_string();
-        let projects = self.projects().display().to_string();
-        let arguments = [READ, &clone, what, &projects, seconds];
+        let share = self.share().display().to_string();
+        let arguments = [READ, &clone, what, &share, seconds];
         let output = sh(&format!("{INSIDE}{ALL}"), &arguments, b"");
         Ran {
             code: output.status.code().unwrap(),
@@ -752,7 +762,8 @@ fn a_repository_beside_the_clone_is_read_as_the_clone_is() {
         changes: [(to.clone(), 0)].into(),
         ..Loose::default()
     };
-    assert_eq!(world.beside("running"), [("org/shop".into(), clean)].into());
+    let one = [("~/projects/org/shop".to_owned(), clean)];
+    assert_eq!(world.beside("running"), one.into());
     // A branch does not help there.
     let mine = commit(&shop, "mine");
     for text in ["stashed\n", "changed\n"] {
@@ -765,7 +776,7 @@ fn a_repository_beside_the_clone_is_read_as_the_clone_is() {
     // One of the clone's worktrees is the clone's to say, one of the shop's the shop's.
     let trees = [
         (&world.clone, projects.join("tree")),
-        (&shop, projects.join("shop-tree")),
+        (&shop, world.chats().join("shop-tree")),
         (&shop, world.repo.join("../elsewhere")),
     ];
     for (of, tree) in &trees {
@@ -777,9 +788,10 @@ fn a_repository_beside_the_clone_is_read_as_the_clone_is() {
     for (what, seen) in [("running", true), ("stopped", false)] {
         let beside = world.beside(what);
         let names: Vec<&String> = beside.keys().collect();
-        assert_eq!(names, ["bibliothèque", "org/shop"], "{what}");
-        assert_eq!(beside["bibliothèque"].unpushed, [first.clone()].into());
-        let shop = &beside["org/shop"];
+        let expected = ["~/projects/bibliothèque", "~/projects/org/shop"];
+        assert_eq!(names, expected, "{what}");
+        assert_eq!(beside[expected[0]].unpushed, [first.clone()].into());
+        let shop = &beside[expected[1]];
         assert_eq!((&shop.unpushed, shop.stashes), (&[mine.clone()].into(), 1));
         assert_eq!(shop.changes.values().sum::<usize>(), 2 + usize::from(seen));
         assert_eq!(shop.unseen.is_empty(), seen, "{what}");
@@ -792,7 +804,34 @@ fn a_repository_beside_the_clone_is_read_as_the_clone_is() {
     }
 }
 
-/// Once for each folder, whatever is in it.
+/// One that others push to has no files of its own; `~/projects` has the others in it.
+#[test]
+fn a_bare_repository_and_one_in_projects_itself_are_read() {
+    let world = World::new();
+    world.make();
+    let projects = world.projects();
+    let first = repository(&projects.join("work"));
+    let path = |name: &str| projects.join(name).display().to_string();
+    let (work, bare, empty) = (path("work"), path("bare.git"), path("empty.git"));
+    git(&projects, &["clone", "--quiet", "--bare", &work, &bare]);
+    git(&projects, &["init", "--quiet", "--bare", &empty]);
+    std::fs::write(projects.join("tracked"), "").unwrap();
+    let own = repository(&projects);
+    for what in ["running", "stopped"] {
+        let beside = world.beside(what);
+        let pushed = Loose {
+            unpushed: [first.clone()].into(),
+            ..Loose::default()
+        };
+        assert_eq!(beside["~/projects/bare.git"], pushed, "{what}");
+        assert_eq!(beside["~/projects/empty.git"], Loose::default(), "{what}");
+        assert_eq!(beside["~/projects/work"].unpushed, pushed.unpushed);
+        let itself = &beside["~/projects"];
+        assert_eq!((&itself.unpushed, itself.files), (&[own.clone()].into(), 0));
+    }
+}
+
+/// Once for each folder in `~/projects`, whatever is in it, and once for all chats.
 #[test]
 fn files_beside_the_clone_in_no_repository_are_counted() {
     let world = World::new();
@@ -804,12 +843,24 @@ fn files_beside_the_clone_in_no_repository_are_counted() {
     for file in ["notes/a b", "notes/deep/er/.hidden", "alone"] {
         std::fs::write(projects.join(file), "").unwrap();
     }
+    for chat in ["2026-12-01-a", "2026-12-02-b"] {
+        repository(&world.chats().join(chat).join("shop"));
+        std::fs::write(world.chats().join(chat).join("file"), "").unwrap();
+    }
     std::os::unix::fs::symlink(&world.clone, projects.join("link")).unwrap();
     let beside = world.beside("running");
     let files: Vec<(&str, usize)> = (beside.iter())
         .map(|(name, loose)| (name.as_str(), loose.files))
         .collect();
-    assert_eq!(files, [("", 1), ("notes", 2), ("notes/shop", 0)]);
+    let expected = [
+        ("chats", 2),
+        ("chats/2026-12-01-a/shop", 0),
+        ("chats/2026-12-02-b/shop", 0),
+        ("~/projects", 1),
+        ("~/projects/notes", 2),
+        ("~/projects/notes/shop", 0),
+    ];
+    assert_eq!(files, expected);
 }
 
 /// Neither keeps the other from being read, and nothing is passed over.
@@ -825,15 +876,17 @@ fn what_is_not_read_beside_the_clone_is_said() {
     let (clone, beside) = answers(world.all("running", BESIDE_TIME)).unwrap();
     assert!(clone.unwrap().is_some());
     let beside = beside.unwrap();
-    let unread = |name: &str| beside[name].unread.as_deref();
-    assert_eq!(unread("broken"), Some("git cannot read it whole"));
-    assert_eq!((unread("whole"), beside["whole"].unpushed.len()), (None, 1));
+    let (broken, whole) = (&beside["~/projects/broken"], &beside["~/projects/whole"]);
+    let unread = broken.unread.as_deref();
+    assert_eq!(unread, Some("git cannot read it whole"));
+    assert_eq!((&whole.unread, whole.unpushed.len()), (&None, 1));
     // No time is left for any.
     let (clone, beside) = answers(world.all("running", "0")).unwrap();
     assert!(clone.unwrap().is_some());
     let beside = beside.unwrap();
     assert_eq!(beside.len(), 1);
-    assert_eq!(beside[""].unread.as_deref(), Some("it takes too long"));
+    let unread = beside["~/projects"].unread.as_deref();
+    assert_eq!(unread, Some("it takes too long"));
     // A clone that cannot be read.
     std::fs::write(world.clone.join(".git/refs/heads/work"), "").unwrap();
     let (clone, beside) = answers(world.all("running", BESIDE_TIME)).unwrap();
@@ -853,9 +906,9 @@ fn a_very_large_folder_beside_the_clone_is_not_read_whole() {
     }
     repository(&projects.join("shop"));
     let beside = world.beside("running");
-    let large = beside["large"].unread.as_deref();
+    let large = beside["~/projects/large"].unread.as_deref();
     assert_eq!(large, Some("it takes too long"));
-    assert_eq!(beside["shop"].unpushed.len(), 1);
+    assert_eq!(beside["~/projects/shop"].unpushed.len(), 1);
 }
 
 /// Wherever it is cut, and whatever a folder is called.
