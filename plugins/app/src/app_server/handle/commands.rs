@@ -460,10 +460,6 @@ pub(in super::super) fn spawn_call(
         } else {
             CALL_TIMEOUT
         };
-    // Calls that wait on an agent's terminal or first prompt run on their
-    // own connection, so the app's other calls do not wait behind them.
-    let alone = (method == "create_agent" && arguments["manager"] == true)
-        || matches!(method, "set_agent_choice" | "send_message");
     spawn_request_as(
         shared,
         connection,
@@ -472,9 +468,10 @@ pub(in super::super) fn spawn_call(
         request,
         action,
         move |worker| {
-            let mut value = if alone {
-                vendetta_protocol_rt::Client::connect(&worker.control, "messaging")?
-                    .call_timeout(method, arguments, timeout)?
+            let mut value = if method == "resume_agent" {
+                agents::resume(worker, arguments)?
+            } else if agents::passed_on(method) {
+                agents::own_client(worker)?.call_timeout(method, arguments, timeout)?
             } else {
                 client(worker)?.call_timeout(method, arguments, timeout)?
             };
@@ -485,6 +482,7 @@ pub(in super::super) fn spawn_call(
                     |run| &run["receipt"]["conversation_key"],
                 );
             } else if method == "list_history" {
+                agents::note_history(worker, &value["entries"]);
                 value = json!({"entries": history_entries_for(worker, &value["entries"])});
             } else if method == "list_projects" {
                 let mut projects = projects(&value);

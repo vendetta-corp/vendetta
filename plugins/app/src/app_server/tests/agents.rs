@@ -94,16 +94,137 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
             "list_history",
             "list_history",
             "list_projects",
+            // The entry's handle is one connection's: found again on the resume's.
+            "list_history",
             "resume_agent",
             "rename_agent",
             "agent_info"
         ]
     );
+    assert_eq!(calls[4].1, json!({"conversation_key":"conv-coach"}));
     assert_eq!(
-        calls[5].1,
+        calls[6].1,
         json!({"conversation_key":"conv-coach","name":"Coach"})
     );
-    assert_eq!(calls[6].1, json!({"conversation_key":"conv-coach"}));
+    assert_eq!(calls[7].1, json!({"conversation_key":"conv-coach"}));
+}
+
+/// The worker answers a connection's calls in turn, and a command it passes to
+/// a sandbox whose link is cut waits for the next link: none may hold up what
+/// every device reads on the shared connection.
+#[test]
+fn a_command_held_for_its_sandbox_holds_up_no_other_request() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    // The commands held now, let go one at a time.
+    let (held, holds) = std::sync::mpsc::channel::<String>();
+    let (go, gone) = std::sync::mpsc::channel::<()>();
+    let (held, gone) = (Mutex::new(held), Mutex::new(gone));
+    serve_control(socket_path.clone(), move |connection, method, params| {
+        let handle = |kind: &str| format!("{kind}-{connection}");
+        match method {
+            "list_agents" => Some(Ok(json!({"agents": [{
+                "id": handle("agent"), "conversation_key": "conv-coach",
+                "process_key": "process-coach", "state": "running", "question_pending": false,
+            }]}))),
+            "list_history" => Some(Ok(json!({"entries": [{
+                "id": handle("entry"), "exited": true, "title": "Coach",
+                "conversation_key": "conv-coach",
+            }]}))),
+            "list_projects" => Some(Ok(json!({"projects": []}))),
+            _ => {
+                if let Some(id) = params["id"].as_str() {
+                    assert!(
+                        [handle("agent"), handle("entry")]
+                            .iter()
+                            .any(|own| own == id),
+                        "{method} names another connection's {id}, not {connection}'s"
+                    );
+                }
+                held.lock().unwrap().send(method.to_owned()).unwrap();
+                gone.lock().unwrap().recv().unwrap();
+                Some(Ok(match method {
+                    "close_agent" => json!({"id": params["id"], "terminated": true}),
+                    "kill_agent" => json!({"id": params["id"], "killed": true}),
+                    "restart_agent" => json!({"id": params["id"], "restarted": true}),
+                    "interrupt_agent" => json!({"id": params["id"], "interrupt_sent": true}),
+                    "mute_agents" => json!({"agents": params["agents"], "muted": true}),
+                    "keep_agents" => json!({"agents": params["agents"], "kept": true}),
+                    "delete_agent" => json!({"agent": params["agent"], "deleted": true}),
+                    "agent_commands" => json!({"live": true, "commands": []}),
+                    _ => json!({}),
+                }))
+            }
+        }
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let topic = app.create("▶ coach / Coach", None).unwrap().thread.unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[{"conversation_key":"conv-coach","destination":{"channel":"app","thread":topic}}]})
+            .to_string(),
+    )
+    .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    let ask = |socket: &mut Client, request: &str, action: &str, args: &Value| {
+        write(
+            socket,
+            json!({"type":"agents","request":request,"action":action,"args":args}),
+        );
+    };
+    let answered = |socket: &mut Client, request: &str| loop {
+        let reply = next(socket);
+        if matches!(reply["type"].as_str(), Some("agents_result" | "error")) {
+            assert!(
+                reply["request"] == request || reply["id"] == request,
+                "waiting for {request}: {reply}"
+            );
+            return reply;
+        }
+    };
+    ask(&mut socket, "h", "history", &json!({}));
+    let history = answered(&mut socket, "h");
+    let entry = history["value"]["entries"][0]["id"].clone();
+    for (action, method, args) in [
+        ("stop", "close_agent", json!({"topic": topic})),
+        ("force_stop", "kill_agent", json!({"topic": topic})),
+        ("restart", "restart_agent", json!({"topic": topic})),
+        ("interrupt", "interrupt_agent", json!({"topic": topic})),
+        (
+            "mute",
+            "mute_agents",
+            json!({"topic": topic, "muted": true}),
+        ),
+        ("keep", "keep_agents", json!({"topic": topic, "kept": true})),
+        (
+            "rename",
+            "rename_agent",
+            json!({"topic": topic, "name": "Coach"}),
+        ),
+        ("info", "agent_info", json!({"topic": topic})),
+        ("commands", "agent_commands", json!({"topic": topic})),
+        (
+            "set_choice",
+            "set_agent_choice",
+            json!({"topic": topic, "effort": "low"}),
+        ),
+        ("resume", "resume_agent", json!({"id": entry})),
+        ("delete", "delete_agent", json!({"topic": topic})),
+    ] {
+        let request = format!("held-{action}");
+        ask(&mut socket, &request, action, &args);
+        let asked = holds.recv_timeout(PATIENCE);
+        assert_eq!(asked.as_deref(), Ok(method), "{action}");
+        // The worker holds it, and answers another request meanwhile.
+        let meanwhile = format!("during-{action}");
+        ask(&mut socket, &meanwhile, "projects", &json!({}));
+        let projects = answered(&mut socket, &meanwhile);
+        assert_eq!(projects["ok"], true, "{action}: {projects}");
+        go.send(()).unwrap();
+        let reply = answered(&mut socket, &request);
+        assert_eq!(reply["ok"], true, "{action}: {reply}");
+    }
 }
 
 #[test]
@@ -1426,10 +1547,7 @@ fn set_agent_choice_runs_on_its_own_control_connection() {
             .unwrap()
             .push((connection, method.to_owned(), params.clone()));
         match method {
-            "agent_info" => Some(Ok(json!({
-                "provider": "agy", "supported": true,
-                "model": {"id": "gemini-4", "name": "Gemini 4", "effort": "high"}
-            }))),
+            "list_projects" => Some(Ok(json!({"projects": []}))),
             "list_agents" => Some(Ok(json!({
                 "agents": [{
                     "id": format!("a-{connection}"),
@@ -1486,10 +1604,10 @@ fn set_agent_choice_runs_on_its_own_control_connection() {
     assert_eq!(interrupt_reply["ok"], true, "{interrupt_reply}");
     write(
         &mut socket,
-        json!({"type":"agents","request":"i1","action":"info","args":{"topic":topic}}),
+        json!({"type":"agents","request":"p1","action":"projects"}),
     );
-    let info_reply = next_of(&mut socket, "agents_result");
-    assert_eq!(info_reply["ok"], true, "{info_reply}");
+    let projects_reply = next_of(&mut socket, "agents_result");
+    assert_eq!(projects_reply["ok"], true, "{projects_reply}");
 
     let calls = calls.lock().unwrap();
     let choice_conn = calls
@@ -1502,13 +1620,17 @@ fn set_agent_choice_runs_on_its_own_control_connection() {
         .find(|(_, m, _)| m == "interrupt_agent")
         .unwrap()
         .0;
-    let info_conn = calls.iter().find(|(_, m, _)| m == "agent_info").unwrap().0;
+    let shared_conn = calls
+        .iter()
+        .find(|(_, m, _)| m == "list_projects")
+        .unwrap()
+        .0;
     assert_ne!(
-        choice_conn, info_conn,
+        choice_conn, shared_conn,
         "set_agent_choice must not share the app's shared control connection"
     );
     assert_ne!(
-        interrupt_conn, info_conn,
+        interrupt_conn, shared_conn,
         "interrupt_agent must not share the app's shared control connection"
     );
 }

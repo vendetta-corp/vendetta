@@ -143,6 +143,9 @@ struct Shared {
     /// The web client's canonical folder, when one is served.
     web: Option<PathBuf>,
     client: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
+    /// The history entries listed on `client`, by handle there: each one's
+    /// conversation (`agents::resume`).
+    history: Mutex<std::collections::HashMap<String, String>>,
     /// Drawn pictures' own connection (`agents::pictures_client`).
     pictures: Mutex<Option<Arc<vendetta_protocol_rt::Client>>>,
     /// Sends' page marks' own connection (`agents::page_marks_client`).
@@ -304,6 +307,7 @@ pub(crate) fn start(
         tasks: AtomicBool::new(tasks_served(&options.control)),
         web,
         client: Mutex::new(None),
+        history: Mutex::default(),
         pictures: Mutex::new(None),
         page_marks: Mutex::new(None),
         calls: Mutex::new(Calls::default()),
