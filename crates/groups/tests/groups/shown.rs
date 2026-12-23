@@ -271,6 +271,21 @@ fn a_persons_held_message_waits_for_the_owner_and_agents_do_not() {
     assert_eq!(row.section, Section::Review);
 }
 
+/// After a restart nobody is out of reach for not being told of yet.
+#[test]
+fn a_restart_changes_no_row() {
+    let mut desk = Desk::of(&AGENTS, &[]);
+    desk.working(API, "Go on");
+    let (waits, _) = desk.send(OWNER, &[API], "And then?");
+    let before = (row(&desk), word(&desk, IOS));
+    desk.restart(true);
+    assert_eq!((row(&desk), word(&desk, IOS)), before);
+    assert_eq!(word(&desk, API), Word::Working);
+    assert_eq!(desk.shown(&waits, API), Shown::Queued(None));
+    desk.state(API, State::Away);
+    assert_eq!(word(&desk, API), Word::Away);
+}
+
 /// A step says what of the group shows anew, and nothing when nothing does.
 #[test]
 fn a_step_says_what_changed() {

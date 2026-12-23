@@ -21,14 +21,16 @@ pub const MAX_ENTRIES: usize = 500;
 pub const MAX_NOTES: usize = 200;
 /// The most characters of a note.
 pub const NOTE_CHARACTERS: usize = 4000;
-/// The asks of agents that start turns after one message of the owner's.
+/// The asks of agents that are taken after one message of the owner's.
 pub const AGENT_ASKS: u32 = 6;
-/// The asks of one person that start turns after one message of the owner's.
+/// The asks of one person that are taken after one message of the owner's.
 pub const PERSON_ASKS: u32 = 20;
 /// The messages one person may send in a minute.
 pub const PERSON_MINUTE: usize = 10;
 /// The messages of one person that may wait at once.
 pub const PERSON_WAITING: usize = 8;
+/// The most files of a message.
+pub const MAX_FILES: usize = 10;
 
 /// Whether a field has nothing to save.
 fn none<T: Default + PartialEq>(value: &T) -> bool {
@@ -58,7 +60,7 @@ pub struct Group {
     pub owner: String,
     /// The last number given, also one whose agent never joined.
     pub last_no: No,
-    /// The asks of agents that started turns since the owner last wrote.
+    /// The asks of agents taken since the owner last wrote.
     #[serde(default, skip_serializing_if = "none")]
     pub agent_asks: u32,
     pub members: Vec<Member>,
@@ -104,9 +106,6 @@ pub struct Member {
     /// marked in its prompts.
     pub harness: String,
     pub name: String,
-    /// The names it had here before.
-    #[serde(default, skip_serializing_if = "none")]
-    pub was: Vec<Was>,
     /// The conversation it is read in, and up to where: from its start
     /// without a cursor.
     pub conversation: String,
@@ -124,14 +123,6 @@ pub struct Member {
     pub left: bool,
 }
 
-/// A name that counts for turns begun before `until_ms`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Was {
-    pub name: String,
-    pub until_ms: i64,
-}
-
 /// Someone the owner added.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -142,7 +133,7 @@ pub struct Person {
     /// They read what was said from here on, all of it from 0.
     #[serde(default, skip_serializing_if = "none")]
     pub from_ms: i64,
-    /// Their asks that started turns since the owner last wrote.
+    /// Their asks taken since the owner last wrote.
     #[serde(default, skip_serializing_if = "none")]
     pub asks: u32,
     /// When they sent what they sent in the last minute.
@@ -204,6 +195,7 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "none")]
         to: Option<Place>,
     },
+    /// The old name counts for the turns begun under it.
     Renamed {
         was: String,
         name: String,
@@ -292,7 +284,7 @@ pub struct Turn {
     #[serde(default, skip_serializing_if = "none")]
     pub replied: bool,
     /// Its prompt in the member's transcript, where the messages it asked are
-    /// read from.
+    /// read from. None once that can no longer be read.
     #[serde(default, skip_serializing_if = "none")]
     pub prompt: Option<Record>,
 }
@@ -453,6 +445,16 @@ impl Group {
     pub fn stopped(&self, turn: &Turn) -> bool {
         self.member(turn.member)
             .is_some_and(|member| turn.at_ms < member.stopped_ms)
+    }
+
+    /// Whether an ask of `entry` waits, or is on its way and may wait again.
+    pub(crate) fn waits(&self, entry: &Entry) -> bool {
+        let sending = |turn: &str| {
+            let turn = self.turn(turn);
+            turn.is_some_and(|turn| turn.state == TurnState::Sending)
+        };
+        let mut asks = entry.asks.iter();
+        asks.any(|ask| ask.waits() || ask.turn().is_some_and(sending))
     }
 
     /// The entries `turn` asks, in the prompt's order.

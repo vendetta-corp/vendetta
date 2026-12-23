@@ -131,6 +131,44 @@ fn a_message_of_one_who_left_is_dropped_once_its_text_is_nowhere() {
     assert_eq!(desk.shown(&hers, API), Shown::Not(Dropped::Gone));
 }
 
+/// Row P2: what the owner sent again or let through is the owner's word.
+#[test]
+fn what_the_owner_sent_again_outlives_its_author() {
+    for waits in [true, false] {
+        let mut desk = Desk::of(&AGENTS, &["Ana"]);
+        let ana = 3;
+        let (hers, effects) = desk.send(ana, &[API], "Go on");
+        let start = one_start(&effects);
+        desk.take(&start);
+        desk.over(API, &start.turn, None);
+        if waits {
+            desk.not(API, Why::Working);
+        }
+        let effects = desk.go(Event::Resend {
+            by: OWNER,
+            entry: hers.clone(),
+            member: None,
+        });
+        desk.go(Event::Remove { by: ana, no: ana });
+        if let Some(start) = starts(&effects).pop() {
+            desk.go(Event::Started {
+                turn: start.turn,
+                answer: rejected(Why::Working),
+            });
+        }
+        let start = one_start(&desk.state(API, State::Rest));
+        assert_eq!(start.carried[0].entry, hers);
+        // Its prompt is gone, and so is Ana: nobody has it any more.
+        let gone = vec![(hers.clone(), Unread::Gone)];
+        let effects = desk.go(Event::Unwritten {
+            turn: start.turn,
+            entries: gone,
+        });
+        assert_eq!(starts(&effects), []);
+        assert_eq!(desk.shown(&hers, API), Shown::Not(Dropped::Gone));
+    }
+}
+
 /// Rows P2 and P4: a person may leave, and take nobody with them.
 #[test]
 fn a_person_removes_nobody_else() {
@@ -181,6 +219,31 @@ fn an_agent_called_as_a_person_takes_the_number() {
     assert_eq!(told(&effects), [(OWNER, Told::Answer), (4, Told::Named)]);
 }
 
+/// Rows P3 and P5: whoever takes a name, those after them give way: agents to
+/// all, people to the owner.
+#[test]
+fn everyone_after_who_takes_a_name_gives_way() {
+    let mut desk = Desk::of(&["iOS app", "Ana 2", "iOS\u{a0}app"], &["Ana"]);
+    let ana = 4;
+    let names = |desk: &Desk| -> Vec<String> {
+        let group = desk.keeper.group();
+        let agents = group.agents().map(|member| member.name.clone());
+        let people = group.readers().map(|person| person.name.clone());
+        agents.chain(people).chain([group.owner.clone()]).collect()
+    };
+    let second = "iOS\u{a0}app 2";
+    assert_eq!(names(&desk), ["iOS app", "Ana 2", second, "Ana", "Nora"]);
+    desk.go(Event::Rename {
+        no: OWNER,
+        name: "ANA".into(),
+    });
+    assert_eq!(names(&desk), ["iOS app", "Ana 2 2", second, "Ana 2", "ANA"]);
+    // Each says so, in the timeline.
+    let renamed = desk.keeper.group().entries.iter();
+    let renamed: Vec<_> = renamed.map(|entry| entry.to[0]).collect();
+    assert_eq!(renamed, [OWNER, ana, 2]);
+}
+
 /// Row P7.
 #[test]
 fn a_person_starts_an_exited_agent_and_never_a_paused_one() {
@@ -208,13 +271,13 @@ fn a_person_starts_an_exited_agent_and_never_a_paused_one() {
     let start = one_start(&effects);
     assert_eq!(start.resume, Some(Resume::Owner));
     assert_eq!(start.carried.len(), 3);
-    // Turned down even so, it is not tried again before a word of it.
+    // Turned down even so, it is not tried again for being told the same.
     let effects = desk.go(Event::Started {
         turn: start.turn,
         answer: rejected(Why::Paused),
     });
     assert_eq!(starts(&effects), []);
-    assert_eq!(starts(&desk.not(API, Why::Paused)).len(), 1);
+    assert_eq!(starts(&desk.not(API, Why::Paused)), []);
 }
 
 /// Row P8.
@@ -285,6 +348,40 @@ fn a_note_between_people_is_in_no_prompt() {
             .count()
     };
     assert_eq!((notes(ben), notes(ana)), (MAX_NOTES, 1));
+}
+
+/// Row P5: an ID or a file's name is none a text could hide in.
+#[test]
+fn an_id_or_a_files_name_that_is_a_text_is_refused() {
+    let mut desk = Desk::of(&AGENTS, &["Ana"]);
+    let file = |id: &str, name: &str| File {
+        id: id.into(),
+        name: name.into(),
+        bytes: 1,
+    };
+    let good = file("1f0c-22", "Снимка 1.png");
+    let send = |send: &str, files: Vec<File>| Event::Send {
+        by: 3,
+        send: send.into(),
+        to: vec![API],
+        re: None,
+        size: Size::of("Look"),
+        files,
+    };
+    for bad in [
+        send("", vec![]),
+        send("two words", vec![]),
+        send(&"x".repeat(129), vec![]),
+        send("a", vec![file("two words", "a.png")]),
+        send("a", vec![file("1", "")]),
+        send("a", vec![file("1", "a\nb.png")]),
+        send("a", vec![file("1", &"x".repeat(256))]),
+        send("a", vec![good.clone(); MAX_FILES + 1]),
+    ] {
+        assert_eq!(desk.try_go(bad).unwrap_err(), Refused::Form);
+    }
+    assert!(desk.keeper.group().entries.is_empty());
+    desk.go(send("0c1d-9:1_a.b", vec![good; MAX_FILES]));
 }
 
 /// Rows P5 and 26, as far as they are decided here.

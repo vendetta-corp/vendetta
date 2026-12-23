@@ -2,6 +2,7 @@
 
 use crate::desk::*;
 use vendetta_groups::*;
+use vendetta_protocol::rpc::groups::Why;
 
 /// Asks agent `no` once and lets it answer.
 fn round(desk: &mut Desk, by: No, no: No) -> bool {
@@ -109,9 +110,70 @@ fn a_person_sends_ten_a_minute_and_eight_may_wait() {
     }
     let start = one_start(&desk.state(API, State::Rest));
     assert_eq!(start.carried.iter().filter(|one| one.asked).count(), 29);
-    // One that is cancelled waits no longer.
+    // Those it took wait no longer.
+    desk.take(&start);
     desk.ms += 60_000;
     desk.send(ana, &[API], "Later");
+}
+
+/// What may come back from a turn that is on its way counts as waiting, and so
+/// does what a person sends again.
+#[test]
+fn a_persons_messages_on_their_way_count_among_the_eight() {
+    let mut desk = Desk::of(&["Backend API", "iOS app"], &["Ana"]);
+    let ana = 3;
+    let (old, effects) = desk.send(ana, &[IOS], "Old");
+    let start = one_start(&effects);
+    desk.take(&start);
+    desk.over(IOS, &start.turn, None);
+    desk.not(IOS, Why::Working);
+    desk.state(API, State::Away);
+    for at in 1..=PERSON_WAITING {
+        desk.send(ana, &[API], &format!("Message {at}"));
+    }
+    let start = one_start(&desk.state(API, State::Rest));
+    desk.ms += 60_000;
+    let again = |by| Event::Resend {
+        by,
+        entry: old.clone(),
+        member: None,
+    };
+    let more = desk.try_send(ana, &[API], "One more");
+    assert_eq!(more.unwrap_err(), Refused::TooMany);
+    assert_eq!(desk.try_go(again(ana)).unwrap_err(), Refused::TooMany);
+    // The owner's word is not hers, and whatever waits, the group opens again.
+    desk.go(again(OWNER));
+    let mut back = desk.clone();
+    back.go(Event::Started {
+        turn: start.turn.clone(),
+        answer: rejected(Why::Working),
+    });
+    back.restart(true);
+    // Taken, there is room.
+    desk.take(&start);
+    desk.send(ana, &[API], "One more");
+}
+
+/// Row 28: a message nobody has any more is sent again, not asked again.
+#[test]
+fn a_resend_without_a_text_counts_for_nothing() {
+    let mut desk = Desk::of(&["Backend API"], &["Ana"]);
+    let ana = 2;
+    let (hers, effects) = desk.send(ana, &[API], "Go on");
+    desk.go(Event::Started {
+        turn: one_start(&effects).turn,
+        answer: not_confirmed(),
+    });
+    desk.restart(false);
+    desk.state(API, State::Rest);
+    let again = desk.try_go(Event::Resend {
+        by: ana,
+        entry: hers.clone(),
+        member: None,
+    });
+    assert_eq!(again.unwrap_err(), Refused::NoText);
+    assert_eq!(desk.keeper.group().person(ana).unwrap().asks, 1);
+    assert_eq!(desk.shown(&hers, API), Shown::NotConfirmed);
 }
 
 #[test]

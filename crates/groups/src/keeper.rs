@@ -1,9 +1,10 @@
 //! One group in the hands of its keeper: a step at a time.
 
+use crate::act::drop_asks;
 use crate::event::{Call, Done, Effect, Event, Inviting, Joining, Now, Position, Refused, State};
 use crate::model::*;
 use crate::shown::Changed;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use vendetta_protocol::group_prompt::plain_name;
 use vendetta_protocol::rpc::groups::{Place, Resume, Why};
 
@@ -17,10 +18,9 @@ pub struct Keeper {
 /// What a restart forgets, and learns again.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Live {
-    /// The messages whose texts the caller has.
-    pub texts: HashSet<String>,
-    /// The entries whose texts could not be read.
-    pub unread: HashSet<String>,
+    /// The entries whose texts are elsewhere than the group says
+    /// ([`Keeper::text`]): with the caller, or not to be read now.
+    pub texts: HashMap<String, Text>,
     pub members: BTreeMap<No, Standing>,
     /// Calls that have no answer yet.
     pub out: HashSet<Call>,
@@ -32,6 +32,28 @@ pub(crate) struct Live {
     pub left: Vec<No>,
 }
 
+impl Live {
+    /// The owner or a person asks member `no`: it may be started for that.
+    pub fn asked(&mut self, no: No) {
+        if let Some(standing) = self.members.get_mut(&no) {
+            standing.failed = None;
+        }
+    }
+}
+
+/// Where the text of an entry is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Text {
+    /// With the caller, in memory.
+    Here,
+    /// In a transcript: a reply, or a message in a prompt that asked it.
+    There,
+    /// There, on a host that is away.
+    NotNow,
+    /// Only whoever sent it may still have it.
+    Nowhere,
+}
+
 /// A member, as far as is known.
 #[derive(Clone, Debug)]
 pub(crate) struct Standing {
@@ -39,9 +61,9 @@ pub(crate) struct Standing {
     pub state: Option<State>,
     /// It was told since the last start was given.
     pub heard: bool,
-    /// It was to be started again, and its worker would not: not before it is
-    /// told anew, or someone asks once more.
-    pub refused: bool,
+    /// It could not be started again when it was told to stand so: not once
+    /// more before it is told otherwise, or someone asks.
+    pub failed: Option<Why>,
     /// Its transcript has more than was read.
     pub more: bool,
 }
@@ -51,7 +73,7 @@ impl Default for Standing {
         Self {
             state: None,
             heard: false,
-            refused: false,
+            failed: None,
             more: true,
         }
     }
@@ -70,6 +92,11 @@ pub struct New {
 }
 
 /// A step taken, not yet so: the keeper is as it was until [`Step::commit`].
+///
+/// One that cannot be saved is not committed, and never was. What was wished
+/// is refused; what a member's worker or a link said is given again as an
+/// event, or, where it answers a call, [`Event::NoAnswer`] for that call:
+/// that alone needs no save, and the call is made again.
 #[must_use = "a step that is not committed never was"]
 pub struct Step<'a> {
     keeper: &'a mut Keeper,
@@ -142,7 +169,11 @@ impl Keeper {
         next.tidy();
         next.due(&mut effects);
         Ok(Step {
-            save: next.group.lasts(&self.group).then(|| next.save()),
+            save: if next.group.lasts(&self.group) {
+                Some(next.save()?)
+            } else {
+                None
+            },
             changed: Changed::between(self, &next),
             keeper: self,
             next,
@@ -168,21 +199,12 @@ impl Keeper {
                 .iter()
                 .map(|one| one.id.as_str())
                 .collect();
-            self.live.texts.retain(|id| kept.contains(id.as_str()));
-            self.live.unread.retain(|id| kept.contains(id.as_str()));
+            self.live.texts.retain(|id, _| kept.contains(id.as_str()));
         }
     }
 
     fn happened(&mut self, now: &mut Now, event: Event) -> Result<Done, Refused> {
         let at = self.group.at(now.ms);
-        if matches!(
-            event,
-            Event::Send { .. } | Event::Resend { .. } | Event::Release { .. }
-        ) {
-            for standing in self.live.members.values_mut() {
-                standing.refused = false;
-            }
-        }
         match event {
             Event::Send {
                 by,
@@ -212,12 +234,17 @@ impl Keeper {
             Event::Invite(inviting) => {
                 let no = self.invite(inviting, at)?;
                 self.happens(now, OWNER, Kind::Joined, vec![no]);
-                self.number_agents(now);
+                self.give_way(now, no);
             }
             Event::Remove { by, no } => self.remove(now, by, no)?,
-            Event::Rename { no, name } => self.rename(now, no, &name)?,
+            Event::Rename { no, name } => {
+                if !self.group.is_agent(no) && !self.group.is_reader(no) {
+                    return Err(Refused::NotHere);
+                }
+                self.rename(now, no, &name);
+            }
             Event::Title(title) => self.group.title = plain_name(&title),
-            Event::Linked => self.live.unread.clear(),
+            Event::Linked => self.live.texts.retain(|_, text| *text == Text::Here),
             Event::State { no, state } => self.stands(no, state),
             Event::More { no } => {
                 if let Some(standing) = self.live.members.get_mut(&no) {
@@ -259,32 +286,35 @@ impl Keeper {
         at_ms
     }
 
-    /// Whether an entry's text can be read, as far as is known.
-    pub(crate) fn has_text(&self, entry: &Entry) -> bool {
-        !self.live.unread.contains(&entry.id)
-            && (!matches!(entry.kind, Kind::Message)
-                || self.live.texts.contains(&entry.id)
-                || self.group.prompts(entry).next().is_some())
+    /// Where an entry's text is, as far as is known.
+    pub(crate) fn text(&self, entry: &Entry) -> Text {
+        let asked = || self.group.prompts(entry).next().is_some();
+        match self.live.texts.get(&entry.id) {
+            Some(text) => *text,
+            None if entry.kind != Kind::Message || asked() => Text::There,
+            None => Text::Nowhere,
+        }
     }
 
-    /// The messages whose texts and files nothing else has: no agent is known
-    /// to have taken them, and one is still to.
+    /// The messages whose texts and files are still to be kept: an agent is to
+    /// take them, or took them and its prompt was not seen yet.
     pub fn keeps(&self) -> impl Iterator<Item = &Entry> {
         self.group.entries.iter().filter(|entry| {
-            let taken = |ask: &Ask| {
-                ask.turn()
-                    .and_then(|turn| self.group.turn(turn))
-                    .is_none_or(|turn| matches!(turn.state, TurnState::Over(_)))
+            let unseen = |turn: &str| {
+                let turn = self.group.turn(turn);
+                turn.is_some_and(|turn| {
+                    turn.prompt.is_none() && !matches!(turn.state, TurnState::Over(_))
+                })
             };
+            let mut asks = entry.asks.iter();
             entry.kind == Kind::Message
-                && self.group.prompts(entry).next().is_none()
-                && entry.asks.iter().any(|ask| ask.waits() || !taken(ask))
+                && asks.any(|ask| ask.waits() || ask.turn().is_some_and(unseen))
         })
     }
 
     /// The entries that wait for member `no` and can be read: the owner's
     /// first, then the oldest.
-    fn waiting(&self, no: No) -> Vec<&Entry> {
+    pub(crate) fn waiting(&self, no: No) -> Vec<&Entry> {
         let mut waiting: Vec<&Entry> = self
             .group
             .entries
@@ -293,7 +323,7 @@ impl Keeper {
                 entry
                     .ask(no)
                     .is_some_and(|ask| ask.state == AskState::Waiting)
-                    && self.has_text(entry)
+                    && matches!(self.text(entry), Text::Here | Text::There)
             })
             .collect();
         waiting.sort_by_key(|entry| entry.from != OWNER);
@@ -308,20 +338,15 @@ impl Keeper {
             .entries
             .iter()
             .filter(|entry| {
-                entry.kind == Kind::Message
-                    && entry.asks.iter().any(Ask::waits)
-                    && !self.live.texts.contains(&entry.id)
-                    && self.group.prompts(entry).next().is_none()
+                entry.asks.iter().any(Ask::waits)
+                    && self.text(entry) == Text::Nowhere
                     && self.group.left(entry.from).is_some()
             })
             .map(|entry| entry.id.clone())
             .collect();
         for id in gone {
-            let Some(entry) = self.group.entry_mut(&id) else {
-                continue;
-            };
-            for ask in entry.asks.iter_mut().filter(|ask| ask.waits()) {
-                ask.state = AskState::Dropped(Dropped::Gone);
+            if let Some(entry) = self.group.entry_mut(&id) {
+                drop_asks(&mut entry.asks, Dropped::Gone, |_| true);
             }
         }
     }
@@ -342,7 +367,7 @@ impl Keeper {
 
     fn start_one(&mut self, now: &mut Now, no: No) -> Option<crate::Start> {
         let standing = self.live.members.get(&no)?;
-        if standing.refused {
+        if standing.failed.is_some() {
             return None;
         }
         let needs = match standing.state? {
@@ -530,11 +555,6 @@ impl Group {
         self.turns.retain(|turn| asked.contains(turn.id.as_str()));
         let used: HashSet<u32> = self.records().map(|record| record.transcript).collect();
         self.transcripts.retain(|one| used.contains(&one.no));
-        // Whoever was on a turn then may still call it so.
-        let first = self.turns.first().map_or(i64::MAX, |turn| turn.at_ms);
-        for member in &mut self.members {
-            member.was.retain(|was| was.until_ms > first);
-        }
         // Who left is remembered while something here is theirs.
         let named = |no: No| {
             entries

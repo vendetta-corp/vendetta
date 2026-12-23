@@ -21,9 +21,9 @@ Each says what it is, why, and what was turned down.
    turn here: at most the newest 20 entries, 8 KiB each, 32 KiB in all, saying how many were left out or could not
    be read. A new member, and one whose conversation was cleared, starts with the same 20; earlier messages are read,
    never asked of it. Turned down: every message as it arrives (a turn per member per message).
-3. **Agents asking each other.** `@Name` of a member in a reply asks that member. At most 6 such asks start turns after
-   one message of the owner's, counted for the whole group and saved, so neither a loop, a fan-out nor a restart gets
-   past it; nobody else's message starts the count again. Asks beyond that are **held**, with one line and one button
+3. **Agents asking each other.** `@Name` of a member in a reply asks that member. At most 6 such asks are taken after
+   one message of the owner's, counted for the whole group as they are asked, and saved, so neither a loop, a fan-out nor a
+   restart gets past it; nobody else's message starts the count again. Asks beyond that are **held**, with one line and one button
    for the owner, **Let it answer**, which starts those, checked again like any other, and no more. Held too: an
    agent's ask of an exited agent, which it would start. The owner's next message to an agent drops the held asks of agents.
    **Stop** drops what waits and ends what runs; what a turn begun before it still says asks nobody, one begun after it may ask within the same 6.
@@ -106,13 +106,14 @@ place only.
 
 ## Model
 
-The keeper's `groups/ID.json` (0600, whole, atomic, synced before a turn is sent). It is read back with every rule here checked; a damaged one, or a newer
-build's, stays as it is, and only that group is out of use. A `cursor` that moved over nothing of the group's waits for the next write.
+The keeper's `groups/ID.json` (0600, whole, atomic, synced before a turn is sent). It is read back with all checked that makes it this group; limits on
+sending are none of that. A damaged one, or a newer build's, also by one field or word unknown here, stays as it is, says which, and only that
+group is out of use. A step whose save fails never was. A `cursor` that moved over nothing of the group's waits for the next write.
 
-- group: random `id`, `place`, `title`, `created_ms`, `owner` (their name), `last_no`, `agent_asks`, those that started turns since the owner last wrote;
-- members and people share one row of numbers, never reused; the owner is 0. A member: `{no, address, harness, name, was?, conversation, cursor?, read_ms, stopped_ms, left?}`;
+- group: random `id`, `place`, `title`, `created_ms`, `owner` (their name), `last_no`, `agent_asks`, those taken since the owner last wrote;
+- members and people share one row of numbers, never reused; the owner is 0. A member: `{no, address, harness, name, conversation, cursor?, read_ms, stopped_ms, left?}`;
   `cursor`, up to where its transcript is read, from when it joined; `read_ms`, the time up to which its current conversation has read the group, 0
-  after a clear; `stopped_ms`, its last Stop; `was`, its earlier names, each until when. A person, at most 32: `{no, address, name, from_ms, asks, sent_ms, left?}`,
+  after a clear; `stopped_ms`, its last Stop. A person, at most 32: `{no, address, name, from_ms, asks, sent_ms, left?}`,
   their own count and when they sent in the last minute;
 - entries, newest 500 and every older one with an open ask: `{id, at_ms, from, kind, to, send?, re?, size?, files?, asks?, tell?}`, in order, `id` random,
   `at_ms` always rising; `send` the sender's ID for it; `re` the entry it replies to, never a copy of its text; `size` in bytes, quoted; `tell`, whom it
@@ -138,10 +139,12 @@ turn: sending ─taken─▶ running ─at rest; exited, stopped, cleared, gone,
 
 What an ask waits for is how its member stands now, and is not saved. A message's text is read from the prompt of a turn that took it, by its place among the
 messages that one asks. A message no agent took has its text only in the keeper's memory and with the app or device that sent it; a note, where notes are kept.
+So a text is here, in a transcript, not to be read now, or nowhere; by that an ask of it goes, waits for the host, or is not delivered.
+Files are kept until each agent asked has them.
 
 A turn's id stands for one exact text: trying again is a new turn. A start is sent once; without an answer it is asked about under the same id, without its text.
 Nothing is asked of a member before its worker said how it stands, also after a restart or a lost call. An exited one whose start failed is tried
-again when its worker says so anew or someone asks once more, not over and over.
+again when it stood otherwise or someone asks once more, not over and over.
 
 Memory: 4 MiB of text a group, 32 MiB in all, oldest first out and read again by reference; never text not yet delivered, which is
 bounded on the way in and with the handover's own limit. Attachments are files on the keeper's disk (`group-files/`, 0600, 1 GiB, oldest first
@@ -215,7 +218,7 @@ Fix the server side first.
 - In quoted text and names one backslash stands wherever the member's own harness acts on it: before an `@` (a file) for all, behind a `$`
   that a name follows (a skill) for Codex alone, and inside its own words (`ultrathink`, `orchestrate`, …) for Claude Code and for omp; two
   harnesses drop a word joiner and act all the same. The prompt says which where one stands, and by that line they are taken off again
-  exactly: a message is read back from here (4). The keeper compares names and mentions without them.
+  exactly: a message is read back from here (4). An answer's text stays as its agent wrote it: only names and mentions are compared without them.
 - A reply to an entry names it by its number, or gives its first line if this member may see it and it is not here.
 - An ask of an agent's says so: "Agent "iOS app" asks you; the owner has not." A new conversation is named from the message, never from
   this header.
@@ -227,8 +230,9 @@ Fix the server side first.
 A member's name in the group is its title when it joined, shown and editable in the sheets that add and list it; creating and adding take a name
 for each member, those already in too. Where names start alike or equal a person's, the sheet suggests shorter ones. It does not follow the
 agent's title, which its harness changes as it works: that tells others of private work and moves names under the reader. `@` and a
-name, also in quotes, ignoring case, longest first, outside code, not inside a word, never the writer itself. Equal names take a number behind the whole name, everywhere,
-an agent before a person; "owner" and "Vendetta" are taken. A name as it was when the turn started still counts.
+name, also in quotes, ignoring case, longest first, outside code, not inside a word, a web address or another name, never the writer itself.
+Names that differ in case or spaces alone are equal, and take a number behind the whole name, everywhere, an agent before a person, a person
+before the owner; "owner" and "Vendetta" are taken. A rename says so in the timeline, and a name as it was when the turn started still counts.
 
 ## The apps
 

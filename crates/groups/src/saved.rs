@@ -1,14 +1,17 @@
-//! A group on disk, `groups/ID.json`: written whole, read back with every rule
-//! checked.
+//! A group on disk, `groups/ID.json`: written whole, and read back only when
+//! it is all known here.
 
-use crate::keeper::Keeper;
+use crate::event::Refused;
+use crate::keeper::{Keeper, Text};
 use crate::model::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use vendetta_protocol::group_prompt::{plain_name, turn_id};
+use vendetta_protocol::group_prompt::turn_id;
 
 /// The form this build writes, and the only one it reads.
 const VERSION: u32 = 1;
+/// Later than any clock, with room for what comes after.
+const NEVER_MS: i64 = i64::MAX / 2;
 
 #[derive(Serialize)]
 struct Write<'a> {
@@ -33,7 +36,8 @@ struct Version {
 /// group is out of use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unreadable {
-    /// A newer build wrote it: opened again by one that knows its form.
+    /// A newer build wrote it, by its form or by a field or a word unknown
+    /// here, which the next save would drop: opened by one that knows it.
     Newer(u32),
     /// What is wrong with it, without any of its content.
     Damaged(String),
@@ -52,13 +56,13 @@ impl std::error::Error for Unreadable {}
 
 impl Keeper {
     /// The group as it is saved.
-    pub fn save(&self) -> Vec<u8> {
+    pub fn save(&self) -> Result<Vec<u8>, Refused> {
         let form = Write {
             version: VERSION,
             group: &self.group,
         };
-        // Its keys are strings and its numbers whole: nothing can fail.
-        serde_json::to_vec(&form).unwrap_or_default()
+        // A transcript's path may be no text.
+        serde_json::to_vec(&form).map_err(|_| Refused::Unsaved)
     }
 
     /// A saved group after a restart. `texts` are the messages whose texts
@@ -76,16 +80,23 @@ impl Keeper {
         if version < VERSION {
             return Err(Unreadable::Damaged(format!("form {version}")));
         }
-        let form: Form = serde_json::from_slice(saved).map_err(damaged)?;
+        let form: Form = serde_json::from_slice(saved).map_err(|error| {
+            if error.is_data() {
+                Unreadable::Newer(version)
+            } else {
+                damaged(error)
+            }
+        })?;
         form.group.check().map_err(Unreadable::Damaged)?;
         let mut keeper = Self::with(form.group);
-        keeper.live.texts = texts.into_iter().collect();
+        keeper.live.texts = texts.into_iter().map(|id| (id, Text::Here)).collect();
         Ok(keeper)
     }
 }
 
 impl Group {
-    /// The rules that hold of a group after every step.
+    /// What a file must be to be this group. No step breaks any of it: what is
+    /// only a limit on sending or joining is none of it.
     pub fn check(&self) -> Result<(), String> {
         let rule = |holds: bool, what: &str| {
             if holds { Ok(()) } else { Err(what.to_owned()) }
@@ -108,22 +119,6 @@ impl Group {
             rule((1..=self.last_no).contains(&no), "a number never given")?;
             rule(numbers.insert(no), "a number given twice")?;
         }
-        rule(self.agents().count() <= MAX_MEMBERS, "too many members")?;
-        rule(self.readers().count() <= MAX_PEOPLE, "too many people")?;
-        rule(self.agent_asks <= AGENT_ASKS, "too many asks of agents")?;
-        rule(
-            self.people.iter().all(|person| person.asks <= PERSON_ASKS),
-            "too many asks of a person",
-        )?;
-        let names = self
-            .agents()
-            .map(|member| &member.name)
-            .chain(self.readers().map(|person| &person.name));
-        let mut taken = HashSet::from([self.owner.to_lowercase()]);
-        for name in names {
-            rule(!name.is_empty() && plain_name(name) == *name, "a bad name")?;
-            rule(taken.insert(name.to_lowercase()), "two of one name")?;
-        }
         Ok(())
     }
 
@@ -144,8 +139,10 @@ impl Group {
             rule(ids.insert(&entry.id), "an entry twice")?;
             rule(entry.at_ms > last, "entries out of order")?;
             last = entry.at_ms;
+            let tell = entry.tell.iter().map(|tell| &tell.to);
             rule(
-                known.contains(&entry.from) && entry.to.iter().all(|to| known.contains(to)),
+                known.contains(&entry.from)
+                    && entry.to.iter().chain(tell).all(|to| known.contains(to)),
                 "an entry of or for nobody known",
             )?;
             let agent = self.member(entry.from).is_some();
@@ -162,14 +159,7 @@ impl Group {
             };
             rule(asks, "an entry with the wrong asks")?;
         }
-        rule(
-            self.entries
-                .iter()
-                .rev()
-                .skip(MAX_ENTRIES)
-                .all(|entry| !entry.asks.is_empty()),
-            "too many entries",
-        )
+        rule(last < NEVER_MS, "an entry that never was")
     }
 
     fn check_asks(&self, rule: &impl Fn(bool, &str) -> Result<(), String>) -> Result<(), String> {
@@ -188,6 +178,7 @@ impl Group {
                 "a turn of nobody",
             )?;
         }
+        rule(last < NEVER_MS, "a turn that never was")?;
         let mut open = HashSet::new();
         for turn in self.turns.iter().filter(|turn| turn.open()) {
             rule(open.insert(turn.member), "two open turns of a member")?;
@@ -220,16 +211,7 @@ impl Group {
                 rule(members.insert(ask.member), "an ask twice")?;
             }
         }
-        rule(asked.len() == turns.len(), "a turn that asks nothing")?;
-        for person in self.readers() {
-            let waits =
-                |entry: &&Entry| entry.from == person.no && entry.asks.iter().any(Ask::waits);
-            rule(
-                self.entries.iter().filter(waits).count() <= PERSON_WAITING,
-                "too many messages of a person wait",
-            )?;
-        }
-        Ok(())
+        rule(asked.len() == turns.len(), "a turn that asks nothing")
     }
 
     fn check_transcripts(

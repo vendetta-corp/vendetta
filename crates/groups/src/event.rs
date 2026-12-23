@@ -120,6 +120,7 @@ pub enum Event {
     /// link, whenever it changes, and again after a [`Event::NoAnswer`]:
     /// nothing is asked of a member before. Also now and then while something
     /// waits for it: a start may be rejected for what its listing never shows.
+    /// One that could not be started is tried again when it stands otherwise.
     State {
         no: No,
         state: State,
@@ -190,6 +191,20 @@ pub enum State {
 }
 
 impl State {
+    /// Why it takes no turn, while its host is within reach.
+    pub(crate) fn why(self) -> Option<Why> {
+        match self {
+            Self::Not { why, .. } => Some(why),
+            Self::Rest | Self::Away => None,
+        }
+    }
+
+    /// Why it would have to be started first.
+    pub(crate) fn down(self) -> Option<Why> {
+        self.why()
+            .filter(|why| matches!(why, Why::Exited | Why::Paused))
+    }
+
     pub const fn not(why: Why) -> Self {
         Self::Not {
             why,
@@ -284,8 +299,8 @@ pub enum Effect {
     Leave {
         no: No,
     },
-    /// Alert a reader to an entry. The entry's ID tells an alert that comes
-    /// twice.
+    /// Alert a reader to an entry, once in a step. One that comes twice has
+    /// the same entry, reader and reason.
     Tell {
         entry: String,
         to: No,
@@ -329,4 +344,9 @@ pub enum Refused {
     Nothing,
     /// Its text is not here: send it again under its ID.
     NoText,
+    /// An ID, or a file's name, that none is, or too many files.
+    Form,
+    /// The group cannot be written down as it would be: it stays as it was,
+    /// and the same again would do no better.
+    Unsaved,
 }

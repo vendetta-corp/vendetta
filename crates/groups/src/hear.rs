@@ -1,19 +1,11 @@
 //! What members' workers say: how a member stands, what became of its turns,
 //! and what it wrote.
 
+use crate::act::drop_asks;
 use crate::event::{Call, Found, Now, Position, Read, State, Unread};
-use crate::keeper::{Keeper, id};
+use crate::keeper::{Keeper, Text, id};
 use crate::model::*;
-use vendetta_protocol::rpc::groups::{Place, Resume, TurnStarted, Why};
-
-/// What was asked in a turn that was never sent.
-fn again(stopped: bool) -> AskState {
-    if stopped {
-        AskState::Dropped(Dropped::Stopped)
-    } else {
-        AskState::Waiting
-    }
-}
+use vendetta_protocol::rpc::groups::{Place, TurnStarted, Why};
 
 impl Keeper {
     pub(crate) fn stands(&mut self, no: No, state: State) {
@@ -24,9 +16,11 @@ impl Keeper {
         let away = |state: Option<State>| matches!(state, None | Some(State::Away));
         // Back again, or a turn that may be over: there may be more to read.
         standing.more |= away(standing.state) || (runs && standing.state != Some(state));
+        if standing.failed != state.why() {
+            standing.failed = None;
+        }
         standing.state = Some(state);
         standing.heard = true;
-        standing.refused = false;
     }
 
     pub(crate) fn no_answer(&mut self, call: &Call) {
@@ -51,40 +45,32 @@ impl Keeper {
         }
     }
 
-    /// An agent's ask never starts an agent that has exited: with nobody
-    /// else's beside it, it is held for the owner.
-    pub(crate) fn hold_exited(&mut self, no: No) {
+    fn has_exited(&self, no: No) -> bool {
         let state = self.live.members.get(&no).and_then(|one| one.state);
-        if !matches!(
-            state,
-            Some(State::Not {
-                why: Why::Exited,
-                ..
-            })
-        ) || self.group.open_turn(no).is_some()
+        state.and_then(State::why) == Some(Why::Exited)
+    }
+
+    /// An agent's ask never starts an agent that has exited: with nobody
+    /// else's beside it that will, it is held for the owner.
+    pub(crate) fn hold_exited(&mut self, no: No) {
+        if !self.has_exited(no) || self.group.open_turn(no).is_some() {
+            return;
+        }
+        let word = |entry: &Entry| {
+            let ask = entry.ask(no).filter(|ask| ask.state == AskState::Waiting)?;
+            Some(self.group.word(entry, ask))
+        };
+        if self
+            .waiting(no)
+            .into_iter()
+            .any(|entry| word(entry).flatten().is_some())
         {
             return;
         }
-        let waiting: Vec<&Entry> = self
-            .group
-            .entries
-            .iter()
-            .filter(|entry| {
-                entry
-                    .ask(no)
-                    .is_some_and(|ask| ask.state == AskState::Waiting)
-            })
-            .collect();
-        let started = |entry: &&Entry| {
-            entry
-                .ask(no)
-                .is_some_and(|ask| self.group.word(entry, ask).is_some())
-        };
-        if waiting.iter().any(started) {
-            return;
-        }
-        let waiting: Vec<String> = waiting.iter().map(|entry| entry.id.clone()).collect();
-        for held in waiting {
+        let agents = self.group.entries.iter();
+        let agents = agents.filter(|entry| word(entry) == Some(None));
+        let agents: Vec<String> = agents.map(|entry| entry.id.clone()).collect();
+        for held in agents {
             if let Some(entry) = self.group.entry_mut(&held)
                 && let Some(ask) = entry.asks.iter_mut().rev().find(|ask| ask.member == no)
             {
@@ -120,14 +106,7 @@ impl Keeper {
         let Some(standing) = self.live.members.get_mut(&no) else {
             return;
         };
-        let exited = matches!(
-            standing.state,
-            Some(State::Not {
-                why: Why::Exited | Why::Paused,
-                ..
-            })
-        );
-        if exited && !standing.heard {
+        if standing.state.and_then(State::down).is_some() && !standing.heard {
             standing.state = Some(State::not(Why::Working));
         }
     }
@@ -152,7 +131,7 @@ impl Keeper {
 
     /// Nothing was sent, or ever will be under this id: what it asked waits
     /// again, but not past a Stop, nor for one who has left meanwhile.
-    pub(crate) fn unsent(&mut self, id: &str, state: AskState) {
+    fn unsent(&mut self, id: &str, stopped: bool) {
         let authors: Vec<No> = self.group.asked(id).map(|entry| entry.from).collect();
         let left: Vec<(No, Dropped)> = authors
             .into_iter()
@@ -163,10 +142,9 @@ impl Keeper {
             for ask in entry.asks.iter_mut().filter(|ask| ask.turn() == Some(id)) {
                 ask.cut = false;
                 ask.state = match left {
-                    Some((_, why)) if state == AskState::Waiting && ask.released_ms.is_none() => {
-                        AskState::Dropped(*why)
-                    }
-                    _ => state.clone(),
+                    _ if stopped => AskState::Dropped(Dropped::Stopped),
+                    Some((_, why)) if ask.released_ms.is_none() => AskState::Dropped(*why),
+                    _ => AskState::Waiting,
                 };
             }
         }
@@ -174,10 +152,10 @@ impl Keeper {
     }
 
     fn rejected(&mut self, now: &mut Now, id: &str, no: No, answer: &TurnStarted) {
-        let stopped = self
-            .group
-            .turn(id)
-            .is_some_and(|turn| self.group.stopped(turn));
+        let turn = self.group.turn(id);
+        let stopped = turn.is_some_and(|turn| self.group.stopped(turn));
+        // Written before a clear that has been followed since.
+        let old = turn.is_some_and(|turn| turn.at_ms < self.group.cleared_ms(no));
         let word = self
             .group
             .asked(id)
@@ -186,21 +164,16 @@ impl Keeper {
                 self.group.word(entry, ask)
             })
             .max();
-        let stopped = stopped || answer.reason == Some(Why::Stopped);
-        self.unsent(id, again(stopped));
+        self.unsent(id, stopped || answer.reason == Some(Why::Stopped));
         let Some(standing) = self.live.members.get_mut(&no) else {
             return;
         };
-        let Some(why) = answer.reason else { return };
+        let why = answer.reason.unwrap_or(Why::NoInput);
+        let down = standing.state.and_then(State::down);
         let state = State::Not {
             why,
             resets_ms: answer.resets_ms,
             since_ms: None,
-        };
-        let starts = match why {
-            Why::Exited => word.is_some(),
-            Why::Paused => word == Some(Resume::Owner),
-            _ => false,
         };
         match why {
             // Nothing kept it from this turn: its worker never saw it before.
@@ -208,18 +181,20 @@ impl Keeper {
             Why::NotMember | Why::Place | Why::Master | Why::Shared | Why::NoTranscripts => {
                 self.gone(now, no, why, None);
             }
+            Why::Conversation if old => {}
             // It goes on where its transcript leads.
             Why::Conversation => {
                 standing.state = Some(state);
                 standing.more = true;
             }
             Why::Files => standing.state = Some(state),
-            // It was to start, and would not: not at once again.
-            _ if starts => {
-                standing.state = Some(state);
-                standing.refused = true;
-            }
             // What was told since is newer than this answer.
+            _ if standing.heard && down.is_none() => {}
+            // It was to start, and would not.
+            Why::Exited | Why::Paused if word.is_some() => {
+                standing.failed = down.or(Some(why));
+                standing.state = Some(state);
+            }
             _ if standing.heard => {}
             _ => standing.state = Some(state),
         }
@@ -233,24 +208,34 @@ impl Keeper {
         if turn.state != TurnState::Sending {
             return;
         }
-        let no = turn.member;
         let stopped = self.group.stopped(turn);
-        self.unsent(id, again(stopped));
+        self.unsent(id, stopped);
         for (entry, unread) in entries {
-            let Some(entry) = self.group.entry_mut(entry) else {
-                continue;
-            };
-            // A message's sender may still have it; a reply is only where it
-            // was said.
-            if *unread == Unread::Gone && entry.kind != Kind::Message {
-                for ask in &mut entry.asks {
-                    if ask.member == no && ask.waits() {
-                        ask.state = AskState::Dropped(Dropped::Gone);
-                    }
+            match unread {
+                Unread::Now => {
+                    self.live.texts.insert(entry.clone(), Text::NotNow);
                 }
-            } else {
-                self.live.texts.remove(&entry.id);
-                self.live.unread.insert(entry.id.clone());
+                Unread::Gone => self.gone_text(entry),
+            }
+        }
+    }
+
+    /// An entry's text can be read no more: a message's sender may still have
+    /// it, a reply was only where it was said.
+    fn gone_text(&mut self, id: &str) {
+        self.live.texts.remove(id);
+        let Some(entry) = self.group.entry_mut(id) else {
+            return;
+        };
+        if entry.kind != Kind::Message {
+            drop_asks(&mut entry.asks, Dropped::Gone, |_| true);
+            return;
+        }
+        let turns = entry.asks.iter().filter_map(Ask::turn);
+        let turns: Vec<String> = turns.map(str::to_owned).collect();
+        for turn in turns {
+            if let Some(turn) = self.group.turn_mut(&turn) {
+                turn.prompt = None;
             }
         }
     }
@@ -296,14 +281,8 @@ impl Keeper {
         }
         if let Some(standing) = self.live.members.get_mut(&no) {
             standing.more |= read.more;
-            let waited = matches!(
-                standing.state,
-                Some(State::Not {
-                    why: Why::Conversation,
-                    ..
-                })
-            );
-            if moved && waited {
+            let why = standing.state.and_then(State::why);
+            if moved && why == Some(Why::Conversation) {
                 standing.state = Some(State::Rest);
             }
         }
@@ -496,14 +475,7 @@ impl Keeper {
     /// An agent's ask of another: held when it would start one that has
     /// exited, or when agents asked enough since the owner last wrote.
     fn agent_asks(&mut self, member: No) -> Ask {
-        let exited = matches!(
-            self.live.members.get(&member).and_then(|one| one.state),
-            Some(State::Not {
-                why: Why::Exited,
-                ..
-            })
-        );
-        let state = if exited {
+        let state = if self.has_exited(member) {
             AskState::Held(Held::Exited)
         } else if self.group.agent_asks >= AGENT_ASKS {
             AskState::Held(Held::Agents)

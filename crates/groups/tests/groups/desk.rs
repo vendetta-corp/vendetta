@@ -112,7 +112,7 @@ impl Desk {
         };
         let keeper = Keeper::new(new, &now).unwrap();
         Self {
-            disk: keeper.save(),
+            disk: keeper.save().unwrap(),
             keeper,
             ms: 1_000_000,
             ids: 1000,
@@ -128,6 +128,18 @@ impl Desk {
     pub fn try_go(&mut self, event: Event) -> Result<(Done, Vec<Effect>), Refused> {
         self.ms += 1000;
         self.at_once(event)
+    }
+
+    /// Takes a step whose save fails: it never was. Whether it had anything
+    /// to save.
+    pub fn fails(&mut self, event: Event) -> bool {
+        let mut ids = || u64::MAX;
+        let mut now = Now {
+            ms: self.ms,
+            ids: &mut ids,
+        };
+        let step = self.keeper.step(&mut now, event);
+        step.is_ok_and(|step| step.save.is_some())
     }
 
     /// Takes a step without the clock going on, and holds it to what is true

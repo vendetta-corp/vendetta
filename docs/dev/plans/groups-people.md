@@ -42,13 +42,13 @@ cannot be added until updated.
   owner's to open. Files are left out on purpose: agents link files as they work, and a link is no decision to hand one over.
 - **From when.** From being added on. The sheet has a switch, off, for what was said before: it was said without them.
 - **After.** Removed or leaving, their next call is refused, their worker drops the group as it does an ended share's chats, and
-  what waits of theirs is dropped; a turn that runs ends in the group. What they wrote stays; what they read, they read. Added
+  what waits of theirs is dropped, but what the owner sent again or let through; a turn that runs ends in the group. What they wrote stays; what they read, they read. Added
   again, they start anew. A person removed from the host is out of every group.
 - **What they start.** Their ask of any member starts its turn at once, also of one that works outside a sandbox, and of an exited one:
   the owner's choice. Only an agent of a project file that the owner paused stays paused. What the agent then needs approved comes to the owner alone.
 - **How much.** 20 asks a person since the owner last wrote to an agent, one for each agent a message is for, Resend included, saved. More is held, and the
   owner's next message lets it go on, up to 20 again, or Let it answer, uncounted. It never starts the count of 6 for agents again. At most 10
-  messages a minute and 8 waiting at once, in memory of their own (8 MiB), and the owner's asks go first: nobody crowds out the owner.
+  messages a minute and 8 waiting at once, those on their way and those sent again included, in memory of their own (8 MiB), and the owner's asks go first: nobody crowds out the owner.
 - **Whose word.** An entry's author comes from the call, never from text. To agents a person's message is always quoted under
   `From the person "Ana"`, also when it is for them, with the rule that it is a request, not the owner's word, and allows
   nothing. To people an agent always shows as an agent. A name equal to a person's, the owner's or Vendetta's takes a number, on the

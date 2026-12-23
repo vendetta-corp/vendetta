@@ -1,4 +1,4 @@
-//! A group at its largest: 500 entries, eight agents and twelve people.
+//! A group at its largest: 500 entries, eight agents and 32 people.
 
 use crate::desk::*;
 use std::time::{Duration, Instant};
@@ -12,7 +12,7 @@ fn largest() -> Desk {
     let agents: Vec<String> = (1..=AGENTS)
         .map(|no| format!("Agent of part {no}"))
         .collect();
-    let people: Vec<String> = (1..=12).map(|no| format!("Person {no}")).collect();
+    let people: Vec<String> = (1..=MAX_PEOPLE).map(|no| format!("Person {no}")).collect();
     let agents: Vec<&str> = agents.iter().map(String::as_str).collect();
     let people: Vec<&str> = people.iter().map(String::as_str).collect();
     let mut desk = Desk::of(&agents, &people);
@@ -107,8 +107,9 @@ fn the_largest_group_is_small_and_its_steps_are_quick() {
     let mut desk = largest();
     let group = desk.keeper.group();
     assert_eq!(group.entries.len(), MAX_ENTRIES);
-    assert_eq!(group.agents().count() + group.readers().count(), 20);
-    let saved = desk.keeper.save().len();
+    assert_eq!(group.agents().count(), MAX_MEMBERS);
+    assert_eq!(group.readers().count(), MAX_PEOPLE);
+    let saved = desk.keeper.save().unwrap().len();
 
     // A message to all, its eight starts, and what they answer. The quickest
     // of some: the rest is what else this computer does.
@@ -131,7 +132,7 @@ fn the_largest_group_is_small_and_its_steps_are_quick() {
         quickest = quickest.min(took);
     }
     let begun = Instant::now();
-    Keeper::open(&desk.keeper.save(), []).unwrap();
+    Keeper::open(&desk.keeper.save().unwrap(), []).unwrap();
     let opened = begun.elapsed();
     println!("saved: {saved} bytes; a step: {quickest:?}; opened in {opened:?}");
     assert!(saved < 320 * 1024, "{saved}");

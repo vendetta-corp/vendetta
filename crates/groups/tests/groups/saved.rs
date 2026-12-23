@@ -37,7 +37,7 @@ fn it_is_read_back_as_it_was() {
     let desk = busy();
     let again = open(&value(&desk)).unwrap();
     assert_eq!(again.group(), desk.keeper.group());
-    assert_eq!(again.save(), desk.disk);
+    assert_eq!(again.save().unwrap(), desk.disk);
     assert!(desk.keeper.group().entries.len() > 5);
 }
 
@@ -55,9 +55,37 @@ fn a_newer_form_is_left_for_who_wrote_it() {
     let mut newer = value(&busy());
     newer["version"] = json!(2);
     newer["group"] = json!({ "something": "else" });
+    newer["beside"] = json!([1]);
     assert_eq!(open(&newer).unwrap_err(), Unreadable::Newer(2));
     newer["version"] = json!(0);
     assert!(matches!(open(&newer), Err(Unreadable::Damaged(_))));
+}
+
+/// Nor is one damaged that has a field or a word more, wherever: a reason, or
+/// what a reference says, is added elsewhere than here.
+#[test]
+fn what_is_unknown_here_is_a_newer_builds() {
+    let good = value(&busy());
+    let places = [
+        "",
+        "/group",
+        "/group/place",
+        "/group/members/0",
+        "/group/people/0",
+        "/group/entries/0",
+        "/group/entries/0/asks/0",
+        "/group/turns/0",
+        "/group/turns/0/prompt",
+        "/group/transcripts/0/of",
+    ];
+    for place in places {
+        let mut newer = good.clone();
+        newer.pointer_mut(place).unwrap()["new"] = json!(1);
+        assert_eq!(open(&newer).unwrap_err(), Unreadable::Newer(1), "{place}");
+    }
+    let mut newer = good;
+    newer["group"]["entries"][0]["kind"] = json!({ "left": { "why": "retired" } });
+    assert_eq!(open(&newer).unwrap_err(), Unreadable::Newer(1));
 }
 
 /// What the references into one transcript say alike is there once, and each
@@ -95,6 +123,73 @@ fn a_cut_one_is_damaged() {
     }
 }
 
+/// What only limits sending is no rule of the file: with more of it than may
+/// be, it opens and goes on.
+#[test]
+fn one_past_a_limit_opens() {
+    let mut past = value(&busy());
+    past["group"]["agent_asks"] = json!(AGENT_ASKS + 1);
+    past["group"]["people"][0]["asks"] = json!(PERSON_ASKS + 1);
+    past["group"]["owner"] = json!("ana");
+    let mut desk = busy();
+    desk.disk = past.to_string().into_bytes();
+    desk.restart(true);
+    for no in [API, IOS] {
+        desk.state(no, State::Rest);
+    }
+    desk.send(OWNER, &[API], "Go on");
+}
+
+/// A path that is no text cannot be written down. The group stays as it was.
+#[cfg(unix)]
+#[test]
+fn what_cannot_be_written_down_is_no_step() {
+    use std::os::unix::ffi::OsStringExt;
+    let mut desk = Desk::of(&["Backend API"], &[]);
+    let (_, effects) = desk.send(OWNER, &[API], "Go on");
+    let start = one_start(&effects);
+    desk.go(Event::Started {
+        turn: start.turn.clone(),
+        answer: taken(),
+    });
+    let mut odd = reference("odd");
+    odd.path = std::ffi::OsString::from_vec(b"/home/\xff/x.jsonl".to_vec()).into();
+    let found = Found::Prompt {
+        turn: start.turn,
+        reference: Box::new(odd),
+    };
+    let before = desk.keeper.group().clone();
+    let read = desk.reads(API, vec![found]);
+    assert_eq!(desk.try_go(read).unwrap_err(), Refused::Unsaved);
+    assert_eq!(*desk.keeper.group(), before);
+}
+
+/// A step whose save failed never was: what it heard is given again, or none
+/// for its call, which is made again then.
+#[test]
+fn an_answer_whose_save_failed_is_asked_for_again() {
+    let mut desk = Desk::of(&["Backend API"], &[]);
+    let (sent, effects) = desk.send(OWNER, &[API], "Go on");
+    let start = one_start(&effects);
+    let answer = Event::Started {
+        turn: start.turn.clone(),
+        answer: taken(),
+    };
+    assert!(desk.fails(answer.clone()));
+    let mut again = desk.clone();
+    again.go(answer.clone());
+    assert_eq!(again.shown(&sent, API), Shown::Read);
+
+    let saved = desk.disk.clone();
+    desk.go(Event::NoAnswer(Call::Turn(start.turn.clone())));
+    assert_eq!(desk.disk, saved, "it needs no save itself");
+    let effects = desk.state(API, State::Rest);
+    let asks = |effect: &Effect| matches!(effect, Effect::Ask { .. });
+    assert!(effects.iter().any(asks), "{effects:?}");
+    desk.go(answer);
+    assert_eq!(desk.shown(&sent, API), Shown::Read);
+}
+
 /// Each rule, broken alone.
 #[test]
 fn one_that_breaks_a_rule_is_damaged() {
@@ -108,11 +203,6 @@ fn one_that_breaks_a_rule_is_damaged() {
     type Break<'a> = (&'a str, &'a dyn Fn(&mut Value));
     let breaks: &[Break] = &[
         ("no id", &|all| all["group"]["id"] = json!("")),
-        ("an unknown field", &|all| all["group"]["new"] = json!(1)),
-        ("an unknown field of an ask", &|all| {
-            let at = first(all, "message");
-            all["group"]["entries"][at]["asks"][0]["new"] = json!(1);
-        }),
         ("a number twice", &|all| {
             all["group"]["people"][0]["no"] = json!(API);
         }),
@@ -121,18 +211,6 @@ fn one_that_breaks_a_rule_is_damaged() {
         }),
         ("the owner's number", &|all| {
             all["group"]["members"][0]["no"] = json!(OWNER);
-        }),
-        ("two of one name", &|all| {
-            all["group"]["members"][0]["name"] = json!("ANA");
-        }),
-        ("a name of two lines", &|all| {
-            all["group"]["members"][0]["name"] = json!("a\nb");
-        }),
-        ("too many agents' asks", &|all| {
-            all["group"]["agent_asks"] = json!(7);
-        }),
-        ("too many of a person's", &|all| {
-            all["group"]["people"][0]["asks"] = json!(21);
         }),
         ("a bad entry id", &|all| {
             all["group"]["entries"][0]["id"] = json!("x");
@@ -143,6 +221,14 @@ fn one_that_breaks_a_rule_is_damaged() {
         }),
         ("entries out of order", &|all| {
             all["group"]["entries"][0]["at_ms"] = json!(i64::MAX);
+        }),
+        ("an entry at the end of time", &|all| {
+            let last = all["group"]["entries"].as_array().unwrap().len() - 1;
+            all["group"]["entries"][last]["at_ms"] = json!(i64::MAX);
+        }),
+        ("an alert for nobody", &|all| {
+            let tell = json!({ "to": 77, "why": "held" });
+            all["group"]["entries"][0]["tell"] = json!([tell]);
         }),
         ("an entry of nobody", &|all| {
             all["group"]["entries"][0]["from"] = json!(9);

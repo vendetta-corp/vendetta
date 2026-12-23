@@ -57,7 +57,7 @@ pub enum Reply {
 }
 
 /// A prompt, and the files that go with it, by their message's place in it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Written {
     pub text: String,
     pub files: Vec<(usize, File)>,

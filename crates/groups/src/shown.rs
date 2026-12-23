@@ -2,7 +2,7 @@
 //! (docs/dev/plans/groups.md, "The apps").
 
 use crate::event::State;
-use crate::keeper::Keeper;
+use crate::keeper::{Keeper, Text};
 use crate::model::*;
 use std::collections::HashMap;
 use vendetta_protocol::rpc::groups::Why;
@@ -10,7 +10,8 @@ use vendetta_protocol::rpc::groups::Why;
 /// What became of an entry's ask of one member.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {
-    /// Queued, and for what; none while it is on its way.
+    /// Queued, and for what; none while it is on its way, or until its member
+    /// is told of after a restart.
     Queued(Option<Waits>),
     Held(Held),
     Read,
@@ -252,9 +253,11 @@ impl Keeper {
         match &ask.state {
             AskState::Held(why) => Shown::Held(*why),
             AskState::Dropped(why) => Shown::Not(*why),
-            AskState::Waiting if self.has_text(entry) => Shown::Queued(self.waits(ask.member)),
-            AskState::Waiting if entry.kind == Kind::Message => Shown::NotDelivered,
-            AskState::Waiting => Shown::Queued(Some(Waits::Away)),
+            AskState::Waiting => match self.text(entry) {
+                Text::Here | Text::There => Shown::Queued(self.waits(ask.member)),
+                Text::NotNow => Shown::Queued(Some(Waits::Away)),
+                Text::Nowhere => Shown::NotDelivered,
+            },
             AskState::InTurn { turn, .. } => match turns.get(turn.as_str()) {
                 Some(turn) if turn.replied => Shown::Read,
                 Some(turn) => match turn.state {
@@ -269,17 +272,14 @@ impl Keeper {
     }
 
     fn state(&self, no: No) -> Option<State> {
-        self.live
-            .members
-            .get(&no)?
-            .state
-            .filter(|state| *state != State::Away)
+        self.live.members.get(&no)?.state
     }
 
     /// What an ask of member `no` waits for.
     fn waits(&self, no: No) -> Option<Waits> {
         match self.state(no) {
-            None | Some(State::Away) => Some(Waits::Away),
+            None => None,
+            Some(State::Away) => Some(Waits::Away),
             Some(State::Not { why, resets_ms, .. }) => Some(Waits::For { why, resets_ms }),
             Some(State::Rest) => self.group.open_turn(no).map(|_| Waits::For {
                 why: Why::Working,
@@ -309,7 +309,7 @@ impl Keeper {
         };
         let at_ms = turn.map(|turn| turn.at_ms);
         let (word, since_ms) = match (state, why) {
-            (None, _) => (Word::Away, None),
+            (Some(State::Away), _) => (Word::Away, None),
             (_, Some(Why::Limit | Why::LimitUnknown)) => (Word::Limit, since_ms),
             (_, Some(Why::Approval)) if turn.is_some() => (Word::Approval, since_ms.or(at_ms)),
             (_, Some(Why::Question)) if turn.is_some() => (Word::Question, since_ms.or(at_ms)),

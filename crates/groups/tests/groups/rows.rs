@@ -3,7 +3,7 @@
 use crate::desk::*;
 use vendetta_groups::*;
 use vendetta_protocol::group_prompt::{From, MAX_ASKED, find, quoted_len};
-use vendetta_protocol::rpc::groups::{Resume, Why};
+use vendetta_protocol::rpc::groups::{Place, Resume, Why};
 
 const TWO: [&str; 2] = ["Backend API", "iOS app"];
 const THREE: [&str; 3] = ["Backend API", "iOS app", "Docs lead"];
@@ -375,7 +375,8 @@ fn an_exited_agent_starts_for_the_owner_and_not_for_an_agent() {
     let (_, turn) = desk.working(API, "Ask around");
     let (reply, effects) = desk.reply(API, &turn, "@iOS app, how far?");
     assert_eq!(starts(&effects), []);
-    assert!(told(&effects).contains(&(OWNER, Told::Held)));
+    // The answer is the owner's too: one alert, to what waits for them.
+    assert_eq!(told(&effects), [(OWNER, Told::Held)]);
     assert_eq!(desk.shown(&reply, IOS), Shown::Held(Held::Exited));
     assert_eq!(desk.keeper.group().agent_asks, 0);
     let mut let_through = desk.clone();
@@ -401,7 +402,8 @@ fn an_exited_agent_starts_for_the_owner_and_not_for_an_agent() {
 /// Row 16: its start fails.
 #[test]
 fn one_that_would_not_start_is_not_tried_over_and_over() {
-    let mut desk = Desk::of(&TWO, &[]);
+    let mut desk = Desk::of(&TWO, &["Ana"]);
+    let ana = 3;
     desk.not(API, Why::Exited);
     let (entry, effects) = desk.send(OWNER, &[API], "Wake up");
     let fails = |start: &Start| Event::Started {
@@ -410,13 +412,43 @@ fn one_that_would_not_start_is_not_tried_over_and_over() {
     };
     assert_eq!(starts(&desk.go(fails(&one_start(&effects)))), []);
     assert_eq!(desk.shown(&entry, API), queued(Why::Exited));
-    // Told anew it is tried once more, and when the owner asks again.
+    // Told the same again it is not, nor for a word to someone else.
+    for _ in 0..3 {
+        assert_eq!(starts(&desk.not(API, Why::Exited)), []);
+    }
+    desk.send(ana, &[OWNER], "It sleeps");
+    let (_, effects) = desk.send(ana, &[IOS], "Are you there?");
+    assert_eq!(one_start(&effects).no, IOS);
+    // It is tried once more when it stood otherwise, and when someone asks.
+    desk.not(API, Why::Starting);
     let start = one_start(&desk.not(API, Why::Exited));
+    // Also told so while its start is under way.
+    desk.not(API, Why::Exited);
     assert_eq!(starts(&desk.go(fails(&start))), []);
-    let (_, effects) = desk.send(OWNER, &[API], "Please");
+    assert_eq!(starts(&desk.not(API, Why::Exited)), []);
+    let (_, effects) = desk.send(ana, &[API], "Please");
     let start = one_start(&effects);
     assert_eq!(asked(&start).len(), 2);
     desk.take(&start);
+}
+
+/// Row 16: a message that is nowhere starts nobody, and what an agent asked is
+/// not hidden behind it.
+#[test]
+fn an_agents_ask_behind_one_not_delivered_is_held() {
+    let mut desk = Desk::of(&TWO, &["Ana"]);
+    let ana = 3;
+    desk.not(IOS, Why::Working);
+    let (_, turn) = desk.working(API, "Ask it");
+    let (hers, _) = desk.send(ana, &[IOS], "Hello");
+    desk.restart(false);
+    desk.not(IOS, Why::Working);
+    desk.not(API, Why::Working);
+    let (reply, _) = desk.reply(API, &turn, "@iOS app, how far?");
+    let effects = desk.not(IOS, Why::Exited);
+    assert_eq!(desk.shown(&hers, IOS), Shown::NotDelivered);
+    assert_eq!(desk.shown(&reply, IOS), Shown::Held(Held::Exited));
+    assert_eq!(told(&effects), [(OWNER, Told::Held)]);
 }
 
 /// Row 16: it exits just before the call.
@@ -503,6 +535,37 @@ fn a_clear_moves_to_the_new_conversation_and_nothing_is_asked_again() {
     );
 }
 
+/// Row 17: the clear was read before the rejection it caused came.
+#[test]
+fn a_rejection_for_a_conversation_already_left_is_tried_again_at_once() {
+    let mut desk = Desk::of(&TWO, &[]);
+    let (_, effects) = desk.send(OWNER, &[API], "Go on");
+    let start = one_start(&effects);
+    desk.read(API, vec![cleared("chat-9")]);
+    let effects = desk.go(Event::Started {
+        turn: start.turn,
+        answer: rejected(Why::Conversation),
+    });
+    assert_eq!(one_start(&effects).conversation, "chat-9");
+}
+
+/// Row 11: a worker that gives no reason is not asked at once again.
+#[test]
+fn a_rejection_without_a_reason_waits() {
+    let mut desk = Desk::of(&TWO, &[]);
+    let (sent, effects) = desk.send(OWNER, &[API], "Go on");
+    let effects = desk.go(Event::Started {
+        turn: one_start(&effects).turn,
+        answer: vendetta_protocol::rpc::groups::TurnStarted {
+            reason: None,
+            ..rejected(Why::NoInput)
+        },
+    });
+    assert_eq!(starts(&effects), []);
+    assert_eq!(desk.shown(&sent, API), queued(Why::NoInput));
+    assert_eq!(starts(&desk.state(API, State::Rest)).len(), 1);
+}
+
 /// Row 17: while idle, and in a turn.
 #[test]
 fn a_clear_ends_the_turn_and_the_next_reads_the_last_twenty_anew() {
@@ -563,6 +626,25 @@ fn a_name_from_before_a_rename_counts_for_turns_begun_under_it() {
     assert_eq!(desk.keeper.group().member(API).unwrap().name, "PHONE 2");
 }
 
+/// Rows 20 and P3: so it is with a person's name and the owner's.
+#[test]
+fn a_persons_name_from_before_counts_too() {
+    let mut desk = Desk::of(&TWO, &["Ana", "Ben"]);
+    let (ana, ben) = (3, 4);
+    let (_, turn) = desk.working(API, "Ask around");
+    let rename = |no, name: &str| Event::Rename {
+        no,
+        name: name.into(),
+    };
+    desk.go(rename(ana, "Anna"));
+    desk.go(rename(OWNER, "Eleanor"));
+    desk.go(rename(ben, "Nora"));
+    let named = |text: &str| desk.keeper.group().named(API, Some(&turn), text);
+    assert_eq!(named("@Ana, @Anna"), [ana]);
+    assert_eq!(named("@Nora, @Eleanor"), [OWNER]);
+    assert_eq!(desk.keeper.group().named(API, None, "@Nora, @Ana"), [ben]);
+}
+
 /// An agent repeats a name with the marks its prompts have in it, those of its
 /// own harness.
 #[test]
@@ -615,6 +697,56 @@ fn a_member_whose_chat_is_deleted_leaves_and_what_it_wrote_stays() {
         answer: rejected(Why::NotMember),
     });
     assert_eq!(desk.keeper.group().agents().count(), 0);
+}
+
+/// Row 37: it says where the agent runs now, and gives it nothing more.
+#[test]
+fn a_member_that_runs_elsewhere_leaves() {
+    let mut desk = Desk::of(&TWO, &[]);
+    let (_, turn) = desk.working(API, "Go on");
+    let (waits, _) = desk.send(OWNER, &[API], "And then?");
+    let there = Place::Sandbox {
+        worker: None,
+        name: "shop".into(),
+        created_ms: 1,
+    };
+    let effects = desk.go(Event::Gone {
+        no: API,
+        why: Why::Place,
+        to: Some(there.clone()),
+    });
+    assert_eq!(effects, [Effect::Leave { no: API }]);
+    let left = desk.keeper.group().entries.last().unwrap();
+    let kind = Kind::Left {
+        why: Some(Why::Place),
+        to: Some(there),
+    };
+    assert_eq!((left.from, &left.kind), (API, &kind));
+    assert_eq!(desk.shown(&waits, API), Shown::Not(Dropped::Left));
+    desk.restart(true);
+    let late = desk.keeper.group().turn(&turn).unwrap().state;
+    assert_eq!(late, TurnState::Over(Some(Ended::Left)));
+    assert_eq!(desk.go(Event::Linked), []);
+}
+
+/// Row 22: removed while its turn is on its way, which it may have taken.
+#[test]
+fn one_removed_as_it_is_asked_may_have_read_it() {
+    let mut desk = Desk::of(&TWO, &[]);
+    let (sent, effects) = desk.send(OWNER, &[API], "Go on");
+    let start = one_start(&effects);
+    desk.go(Event::Remove { by: OWNER, no: API });
+    let ended = Shown::NoAnswer(Some(Ended::Left));
+    assert_eq!(desk.shown(&sent, API), ended);
+    desk.go(Event::Started {
+        turn: start.turn,
+        answer: rejected(Why::NotMember),
+    });
+    assert_eq!(desk.shown(&sent, API), ended);
+    // It was said here: the others read it.
+    let (_, effects) = desk.send(OWNER, &[IOS], "And you?");
+    let start = one_start(&effects);
+    assert_eq!(start.carried[0].entry, sent);
 }
 
 /// Rows 22 and 23.
@@ -794,6 +926,24 @@ fn a_stop_drops_what_waits_and_ends_what_runs() {
     assert_eq!(starts(&effects).len(), 1);
 }
 
+/// Row 27: its turn is over, and what it started in the background is not.
+#[test]
+fn a_stop_after_a_turn_is_over_keeps_its_late_word_from_asking() {
+    for member in [None, Some(API)] {
+        let mut desk = Desk::of(&TWO, &[]);
+        let (_, turn) = desk.working(API, "Run the tests");
+        desk.reply(API, &turn, "They are running.");
+        desk.over(API, &turn, None);
+        desk.go(Event::Stop { by: OWNER, member });
+        let (late, effects) = desk.reply(API, &turn, "All pass. @iOS app, go on");
+        assert_eq!(desk.entry(&late).to, [IOS]);
+        assert_eq!(
+            (desk.entry(&late).asks.len(), starts(&effects)),
+            (0, vec![])
+        );
+    }
+}
+
 /// Row 27: a stop no one heard is asked for again, and one that came too late
 /// ends the turn all the same.
 #[test]
@@ -909,6 +1059,41 @@ fn a_text_that_cannot_be_read_is_said_or_waited_for() {
     assert_eq!(find(&text)[0].entries, ["Ask them", "Go on"]);
 }
 
+/// Row 28: a message whose prompt is on a host that is away goes by itself
+/// once that is back: it is not said to be lost.
+#[test]
+fn a_message_on_a_host_that_is_away_waits_for_it() {
+    let mut desk = Desk::of(&TWO, &["Ana"]);
+    let ana = 3;
+    let (hers, effects) = desk.send(ana, &[API, IOS], "Both of you");
+    for start in starts(&effects) {
+        desk.take(&start);
+        desk.over(start.no, &start.turn, None);
+    }
+    desk.restart(false);
+    desk.state(IOS, State::Rest);
+    let resend = Event::Resend {
+        by: ana,
+        entry: hers.clone(),
+        member: Some(IOS),
+    };
+    let unwritten = |start: Start, why| Event::Unwritten {
+        turn: start.turn,
+        entries: vec![(hers.clone(), why)],
+    };
+    let start = one_start(&desk.go(resend.clone()));
+    desk.go(unwritten(start, Unread::Now));
+    assert_eq!(desk.shown(&hers, IOS), Shown::Queued(Some(Waits::Away)));
+    // It is back, and its prompts are gone: whoever wrote it may still have it.
+    let start = one_start(&desk.go(Event::Linked));
+    assert_eq!(starts(&desk.go(unwritten(start, Unread::Gone))), []);
+    assert_eq!(desk.shown(&hers, IOS), Shown::NotDelivered);
+    assert_eq!(starts(&desk.go(Event::Linked)), []);
+    // With nobody to ask for it, that is said, and not tried for ever.
+    desk.go(Event::Remove { by: OWNER, no: ana });
+    assert_eq!(desk.shown(&hers, IOS), Shown::Not(Dropped::Removed));
+}
+
 /// Row 28: a message is read from any prompt that carried it.
 #[test]
 fn a_message_is_read_back_from_each_prompt_that_asked_it() {
@@ -926,6 +1111,51 @@ fn a_message_is_read_back_from_each_prompt_that_asked_it() {
     desk.texts.clear();
     assert_eq!(desk.text(&first).unwrap(), "  > quoted\n@src/main.rs");
     assert_eq!(desk.text(&second).unwrap(), "Both of you\n");
+}
+
+/// Row 1, as far as it is decided here: a message's files are kept while an
+/// agent it asks is still to take them, whoever else has.
+#[test]
+fn files_are_kept_until_every_agent_has_them() {
+    let mut desk = Desk::of(&TWO, &[]);
+    desk.not(IOS, Why::Working);
+    let file = File {
+        id: "upload-1".into(),
+        name: "Plan (final).pdf".into(),
+        bytes: 9,
+    };
+    let send = |file: &File| Event::Send {
+        by: OWNER,
+        send: "with-a-file".into(),
+        to: vec![API, IOS],
+        re: None,
+        size: Size::of("Look"),
+        files: vec![file.clone()],
+    };
+    let kept = |desk: &Desk| {
+        desk.keeper
+            .keeps()
+            .map(|one| one.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let (sent, effects) = desk.sent(send(&file), "Look").unwrap();
+    let start = one_start(&effects);
+    let written = start.write(|entry| desk.text(entry), |_| String::new());
+    assert!(written.unwrap().files == [(0, file.clone())]);
+    desk.take(&start);
+    assert_eq!(kept(&desk), [sent.as_str()]);
+    desk.restart(false);
+    assert_eq!(kept(&desk), [sent.as_str()]);
+    let start = one_start(&desk.state(IOS, State::Rest));
+    assert_eq!(kept(&desk), [sent.as_str()]);
+    // Nobody saw it taken: it may be sent once more.
+    desk.go(Event::Started {
+        turn: start.turn.clone(),
+        answer: not_confirmed(),
+    });
+    assert_eq!(kept(&desk), [sent.as_str()]);
+    desk.read(IOS, vec![prompt(&start.turn)]);
+    assert!(kept(&desk).is_empty());
 }
 
 /// Row 30.
