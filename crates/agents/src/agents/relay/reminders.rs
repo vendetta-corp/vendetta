@@ -38,11 +38,12 @@ pub fn configure(settings: &Settings) {
 }
 
 /// A member's event a manager was told of in a team update, waiting for it to
-/// act: reminded once at `due_ms`, unless it acts first.
+/// act: reminded once, the period in force ([`remind_ms`]) after `told_ms`, unless
+/// it acts first.
 struct Reminder {
     manager: String,
     event: Event<()>,
-    due_ms: i64,
+    told_ms: i64,
 }
 
 vendetta_instance::instance_local! {
@@ -65,10 +66,10 @@ fn reminders<R>(change: impl FnOnce(&mut Vec<Reminder>) -> R) -> R {
     )
 }
 
-/// Waits for `manager` to act on the members whose events it was just told
-/// of: their finished turns, questions, and errors, a newer one replacing an
+/// Waits for `manager` to act on the members whose events it was told of
+/// at `told_ms`: their finished turns, questions, and errors, a newer one replacing an
 /// older one of the same member.
-pub(super) fn arm(manager: &str, events: &[Event<()>], now_ms: i64) {
+pub(super) fn arm(manager: &str, events: &[Event<()>], told_ms: i64) {
     {
         let mut waiting = WAITING
             .lock()
@@ -101,7 +102,7 @@ pub(super) fn arm(manager: &str, events: &[Event<()>], now_ms: i64) {
             list.push(Reminder {
                 manager: manager.to_owned(),
                 event: event.later(),
-                due_ms: now_ms.saturating_add(after),
+                told_ms,
             });
         }
         let excess = list.len().saturating_sub(REMINDERS_MAX);
@@ -178,14 +179,16 @@ fn remind_ms(project: &str) -> i64 {
 /// None while reminders are off for its project, which drops those waiting.
 pub(super) fn take_due(now_ms: i64) -> Vec<(String, Vec<Event<()>>)> {
     reminders(|list| {
-        let mut on: HashMap<String, bool> = HashMap::new();
-        list.retain(|reminder| {
-            *on.entry(reminder.event.project.clone())
-                .or_insert_with(|| remind_ms(&reminder.event.project) > 0)
-        });
+        let mut periods: HashMap<String, i64> = HashMap::new();
+        let mut period = |reminder: &Reminder| {
+            *periods
+                .entry(reminder.event.project.clone())
+                .or_insert_with(|| remind_ms(&reminder.event.project))
+        };
+        list.retain(|reminder| period(reminder) > 0);
         let (due, waiting): (Vec<Reminder>, Vec<Reminder>) = std::mem::take(list)
             .into_iter()
-            .partition(|reminder| reminder.due_ms <= now_ms);
+            .partition(|reminder| reminder.told_ms.saturating_add(period(reminder)) <= now_ms);
         *list = waiting;
         let mut by_manager: Vec<(String, Vec<Event<()>>)> = Vec::new();
         for reminder in due {

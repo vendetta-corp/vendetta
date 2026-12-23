@@ -201,6 +201,16 @@ fn a_manager_is_reminded_once_of_what_it_has_not_acted_on_unless_it_or_the_owner
     assert_eq!(lead.len(), 1);
     assert_eq!(lead[0].1.len(), 1);
     assert_eq!(lead[0].1[0].text, "Second.");
+    // A changed period counts for what waits already.
+    arm(
+        "remind-lead",
+        &[member("remind-a", Kind::Error, "Failed.")],
+        4_000,
+    );
+    REMIND_AFTER_MS.store(10_000, Ordering::Relaxed);
+    assert_eq!(mine(take_due(13_999)), vec![]);
+    assert_eq!(mine(take_due(14_000)).len(), 1);
+    REMIND_AFTER_MS.store(60_000, Ordering::Relaxed);
     // Off: nothing is set, and what waited is dropped.
     arm(
         "remind-lead",
