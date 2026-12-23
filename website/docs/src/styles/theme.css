@@ -949,3 +949,10 @@ site-search dialog::backdrop {
 site-search button[data-close-modal] {
   color: var(--ink-2);
 }
+@media print {
+  .vt-search,
+  .vt-mode,
+  .vt-install {
+    display: none;
+  }
+}

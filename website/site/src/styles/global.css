@@ -1486,3 +1486,9 @@ table.pairs tr:first-child td {
     }
   }
 }
+
+@media print {
+  .nav-in > :not(.logo) {
+    display: none;
+  }
+}

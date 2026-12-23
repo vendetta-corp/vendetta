@@ -128,3 +128,15 @@
   --tone: var(--bar-low);
   --tone-ink: light-dark(#4d5f76, #a9bbd2);
 }
+
+/* On paper everything is light, commands too, and cards lie flat. */
+@media print {
+  * {
+    color-scheme: light !important;
+  }
+  :root {
+    --lift: none;
+    --terminal: var(--well);
+    --terminal-ink: var(--ink);
+  }
+}

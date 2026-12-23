@@ -13,8 +13,8 @@ import ModeSigns from "./ModeSigns.astro";
     <a class="vt-docs" href="/">Docs</a>
     <span class="vt-version" aria-label={`Version ${DOCS_VERSION}`}>{DOCS_VERSION}</span>
   </span>
-  <div class="vt-search print:hidden"><Search /></div>
-  <button type="button" class="vt-mode print:hidden" data-mode-toggle aria-label="Switch between light and dark" title="Switch between light and dark">
+  <div class="vt-search"><Search /></div>
+  <button type="button" class="vt-mode" data-mode-toggle aria-label="Switch between light and dark" title="Switch between light and dark">
     <ModeSigns />
   </button>
   <a class="vt-install" href={INSTALL_URL}>Install</a>
