@@ -25,8 +25,9 @@ Each says what it is, why, and what was turned down.
    one message of the owner's, counted for the whole group and saved, so neither a loop, a fan-out nor a restart gets
    past it; nobody else's message starts the count again. Asks beyond that are **held**, with one line and one button
    for the owner, **Let it answer**, which starts those, checked again like any other, and no more. Held too: an
-   agent's ask of an exited agent, which it would start. The owner's next message drops the held asks of agents.
-   **Stop** drops what waits and ends what runs; a reply that comes after it asks nobody. One message that waits can be cancelled alone, and one member's turn stopped alone. A message nobody took before that stays as an
+   agent's ask of an exited agent, which it would start. The owner's next message to an agent drops the held asks of agents.
+   **Stop** drops what waits and ends what runs; what a turn begun before it still says asks nobody, one begun after it may ask within the same 6.
+   What the owner lets through or sends again is their own word: outside the 6, and no new count. One message that waits can be cancelled alone, and one member's turn stopped alone. A message nobody took before that stays as an
    entry, marked stopped or cancelled, with its text while an app or device has it, and is given to no agent, also not as context.
 4. **Storage.** Ids, order, states and references, never text. A reply is kept as its `FinalReference`, a message as the
    same reference to the prompt record of a turn that carried it: conversation, record and digest, so
@@ -105,32 +106,40 @@ place only.
 
 ## Model
 
-The keeper's `groups/ID.json` (0600, whole, atomic, synced before a turn is sent):
+The keeper's `groups/ID.json` (0600, whole, atomic, synced before a turn is sent). It is read back with every rule here checked; a damaged one, or a newer
+build's, stays as it is, and only that group is out of use.
 
-- group: random `id`, `place`, `title`, `created_ms`, `round {start, agent_asks, person_asks {no: n}, stopped}`;
-- members: `{no, address, name, conversation, cursor, read_to, left?}`; `no` never reused, by people neither; `cursor`, up to where its transcript is
-  read, from when it joined; `read_to`, the entry up to which its current conversation has read, starts anew after a clear;
-- entries, newest 500 and every older one with an open ask: `{id, at_ms, from, kind, to, send?, re?, ref?, files?, cut?: [no]}`, in order, `id` random,
-  `at_ms` always rising; `send` the sender's ID for it; `re` the entry it replies to, never a copy of its text; `kind` `message`,
-  `note`, `reply`, `elsewhere` (answered in its own chat), `joined`, `left`, `renamed`, `cleared`, `stopped`;
-- asks: `{entry, member, state, turn?, why?, released_ms?}`, `state` `waiting`, `held`, `in_turn`, `dropped`. An ask is in one turn at a time.
-  **Resend** makes a new ask of the same entry;
-- turns: random 16-hex `id`, `member`, `state`, `prompt_ref?`, `stopping`, `why?`.
+- group: random `id`, `place`, `title`, `created_ms`, `owner` (their name), `last_no`, `agent_asks`, those that started turns since the owner last wrote;
+- members and people share one row of numbers, never reused; the owner is 0. A member: `{no, address, name, was?, conversation, cursor?, read_ms, stopped_ms, left?}`;
+  `cursor`, up to where its transcript is read, from when it joined; `read_ms`, the time up to which its current conversation has read the group, 0
+  after a clear; `stopped_ms`, its last Stop; `was`, its earlier names, each until when. A person, at most 32: `{no, address, name, from_ms, asks, sent_ms, left?}`,
+  their own count and when they sent in the last minute;
+- entries, newest 500 and every older one with an open ask: `{id, at_ms, from, kind, to, send?, re?, size?, files?, asks?, tell?}`, in order, `id` random,
+  `at_ms` always rising; `send` the sender's ID for it; `re` the entry it replies to, never a copy of its text; `size` in bytes, quoted; `tell`, whom it
+  still has to alert, over a restart too; `kind` `message`, `note`, `reply` and `elsewhere` (answered in its own chat) with their reference, `joined`, `left`, `renamed`, `cleared`,
+  `stopped`;
+- asks, with their entry: `{member, state, released_ms?, cut?}`; `released_ms`, when the owner let it through or sent it again; `cut`, only the start of the reply went
+  to this member. **Resend** adds a new ask of the same entry, and a member's last one holds;
+- turns: random 16-hex `id`, `member`, `at_ms`, `state`, `replied`, `prompt?`, the reference of its prompt.
 
 An **address** is a worker and the agent's own key there; the keeper's own are kept as "here" and named as the reader needs them on the way
 out. Addresses and references travel in fields the coordinator's key wrapping leaves alone, and references go only to the worker
-they name; clients get text. `why` is one of a fixed list of reasons, with the host or sandbox where one is meant; a dropped ask keeps its own: stopped,
-cancelled, left, removed. The clients have the words.
+they name; clients get text. The reasons are fixed lists. The clients have the words.
 
 ```
-ask:  waiting ─▶ in_turn     waiting, held ─Stop, cancelled, removed─▶ dropped     held ─button─▶ waiting
-      on the owner's next message: held, an agent's ─▶ dropped     held for a person's count ─▶ waiting
-turn: sending ─taken─▶ running ─at rest─▶ done            running ─exited, stopped, cleared, gone─▶ ended (why)
-         ├─ rejected: nothing was sent and never will be under this id; its asks wait again, saying why
+ask:  waiting ─▶ in_turn (turn, its place there)     waiting, held ─Stop, cancelled, left, removed, its text gone─▶ dropped (why)
+      held (agents' count, a person's count, exited) ─Let it answer─▶ waiting
+      on the owner's next message to an agent: held, an agent's ─▶ dropped (newer)     held, a person's ─▶ waiting, up to their new count
+turn: sending ─taken─▶ running ─at rest; exited, stopped, cleared, gone, left─▶ over (why)
+         ├─ rejected: nothing was sent and never will be under this id; it is forgotten, its asks wait again, after a Stop they are dropped
          └─ not confirmed: its asks say so, with Resend; running after all if its line shows up
 ```
 
-A turn's id stands for one exact text: trying again is a new turn. A call that gets no answer is asked again under the same id.
+What an ask waits for is how its member stands now, and is not saved. A message's text is read from the prompt of a turn that took it, by its place among the
+messages that one asks. A message no agent took has its text only in the keeper's memory and with the app or device that sent it; a note, where notes are kept.
+
+A turn's id stands for one exact text: trying again is a new turn. A start is sent once; without an answer it is asked about under the same id, without its text.
+Nothing is asked of a member before its worker said how it stands, also after a restart or a lost call.
 
 Memory: 4 MiB of text a group, 32 MiB in all, oldest first out and read again by reference; never text not yet delivered, which is
 bounded on the way in and with the handover's own limit. Attachments are files on the keeper's disk (`group-files/`, 0600, 1 GiB, oldest first
@@ -208,8 +217,8 @@ Fix the server side first.
 A member's name in the group is its title when it joined, shown and editable in the sheets that add and list it; creating and adding take a name
 for each member, those already in too. Where names start alike or equal a person's, the sheet suggests shorter ones. It does not follow the
 agent's title, which its harness changes as it works: that tells others of private work and moves names under the reader. `@` and a
-name, ignoring case, longest first, outside code, never the writer itself. Equal names take a number, everywhere. A name as it was when
-the turn started still counts.
+name, also in quotes, ignoring case, longest first, outside code, not inside a word or behind a backslash, never the writer itself. Equal names take a number, everywhere,
+an agent before a person; "owner" and "Vendetta" are taken. A name as it was when the turn started still counts.
 
 ## The apps
 
@@ -249,7 +258,7 @@ One row, one test. "Once": the member's transcript holds the turn once and the t
 | 13 | It ends with background work running, a private prompt or the next ask comes, then the result; a private job ends while it answers the group; a job started for a private prompt that joined the group's turn; a job of unknown origin | The next ask need not wait; the result lands in the turn that started the job; the answer is the group's; the last two's stay in its own chat | engine |
 | 14 | A usage limit mid-turn; Vendetta's own continuation; an API error that recovers | The same turn; the reply after it counts | engine |
 | 15 | It exits during the turn; the turn ends with no reply | Ended, says so; Resend starts it again | engine |
-| 16 | It is exited when asked | Owner's ask: started once, however slow; agent's: held | engine |
+| 16 | It is exited when asked | Owner's or a person's ask: started once, however slow; agent's: held | engine |
 | 17 | `/clear`, `/new`, also while idle, with a reply not read yet, and between writing the prompt and sending it | Follows the process, the old conversation read to its end first; that prompt is not sent but written anew; reads the last 20 anew; no old message is asked again | engine |
 | 18 | Compact, model change, resume, a restart of the agent, update, reboot | Same member, not an exit; an open turn is read on or ended, once; old entries still read | engine |
 | 19 | Vendetta resends the turn's prompt itself | Still the turn's; each reply once | engine |

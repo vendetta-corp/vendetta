@@ -1,0 +1,17 @@
+[package]
+name = "vendetta-groups"
+version = "0.1.0"
+edition = "2024"
+description = "What a group chat's keeper decides: who is asked what, when, and once"
+license = "AGPL-3.0-only"
+
+[dependencies]
+vendetta-protocol = { path = "../protocol" }
+pulldown-cmark.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# Orders of events, lost and doubled answers and restarts at random, cut down
+# to the shortest one that breaks a rule.
+proptest = { version = "1.12", default-features = false, features = ["std"] }

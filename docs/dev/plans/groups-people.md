@@ -46,8 +46,8 @@ cannot be added until updated.
   again, they start anew. A person removed from the host is out of every group.
 - **What they start.** Their ask of any member starts its turn at once, also of one that works outside a sandbox, and of an exited one:
   the owner's choice. Only an agent of a project file that the owner paused stays paused. What the agent then needs approved comes to the owner alone.
-- **How much.** 20 asks a person since the owner last wrote, one for each agent a message is for, Resend included, saved. More is held, and the
-  owner's next message or Let it answer lets it go on. It never starts the count of 6 for agents again. At most 10
+- **How much.** 20 asks a person since the owner last wrote to an agent, one for each agent a message is for, Resend included, saved. More is held, and the
+  owner's next message lets it go on, up to 20 again, or Let it answer, uncounted. It never starts the count of 6 for agents again. At most 10
   messages a minute and 8 waiting at once, in memory of their own (8 MiB), and the owner's asks go first: nobody crowds out the owner.
 - **Whose word.** An entry's author comes from the call, never from text. To agents a person's message is always quoted under
   `From the person "Ana"`, also when it is for them, with the rule that it is a request, not the owner's word, and allows
