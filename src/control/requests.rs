@@ -7,7 +7,9 @@
 //! host asks each under an ID it uses once, and over a new link when one was
 //! cut, while the first ask may still sit in the old one: for it a refusal is
 //! kept too, so a first ask that arrives after the second runs nothing. IDs
-//! and results only: never a prompt's text. Kept a day, at most 1024.
+//! and results only: never a prompt's text. At most 1024 are kept, those of
+//! an earlier run for a day: this one's never go by age, as a clock set
+//! forward, or a host asleep in the middle of a command, would pass for a day.
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -35,6 +37,15 @@ struct Request {
     id: String,
     at_ms: i64,
     outcome: Outcome,
+    /// Asked in this run of the worker.
+    #[serde(skip)]
+    here: bool,
+}
+
+impl Request {
+    fn kept(&self, now_ms: i64) -> bool {
+        self.here || now_ms - self.at_ms < KEPT_MS
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -154,7 +165,7 @@ impl Ledger {
             None => Vec::new(),
         };
         let now = now_ms();
-        requests.retain(|request| now - request.at_ms < KEPT_MS);
+        requests.retain(|request| request.kept(now));
         for request in &mut requests {
             if request.outcome == Outcome::Running {
                 request.outcome = Outcome::Uncertain {
@@ -237,12 +248,13 @@ impl Ledger {
         // Not asked before, or refused having run nothing: it runs now.
         let before = requests.clone();
         let now = now_ms();
-        requests.retain(|request| now - request.at_ms < KEPT_MS);
+        requests.retain(|request| request.kept(now));
         requests.push(Request {
             method: method.to_owned(),
             id: id.to_owned(),
             at_ms: now,
             outcome: Outcome::Running,
+            here: true,
         });
         let excess = requests.len().saturating_sub(MAX_REQUESTS);
         requests.drain(..excess);
@@ -438,6 +450,26 @@ mod tests {
             assert_eq!(format!("{error:#}"), "Unknown agent");
             assert_eq!(answer(&ledger, "b").unwrap()["rejected"], true);
         }
+    }
+
+    /// A clock set forward by days between a command and the same asked again,
+    /// with another in between.
+    #[test]
+    fn a_command_of_this_run_is_known_whatever_the_clock_says_and_an_earlier_ones_for_a_day() {
+        let directory = tempfile::tempdir().unwrap();
+        let ledger = ledger(&directory);
+        run(&ledger, "a").finish(&Ok(json!({"submitted":true})));
+        let running = run(&ledger, "b");
+        for request in ledger.lock().iter_mut() {
+            request.at_ms -= 2 * KEPT_MS;
+        }
+        run(&ledger, "c").finish(&Ok(json!({})));
+        assert_eq!(answer(&ledger, "a").unwrap(), json!({"submitted":true}));
+        running.finish(&Ok(json!({"submitted":"late"})));
+        assert_eq!(answer(&ledger, "b").unwrap(), json!({"submitted":"late"}));
+        let reopened = self::ledger(&directory);
+        run(&reopened, "a").finish(&Ok(json!({})));
+        answer(&reopened, "c").unwrap();
     }
 
     #[test]
