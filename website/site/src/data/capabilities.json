@@ -1130,7 +1130,7 @@
    "capabilities": [
     {
      "name": "Replies as they stream",
-     "summary": "See the agent's responses live, the final reply outlined.",
+     "summary": "See the agent's responses live.",
      "clients": {
       "ios": {
        "level": "full",
@@ -1138,7 +1138,7 @@
       },
       "web": {
        "level": "full",
-       "how": "Replies stream; final replies outlined"
+       "how": "Replies stream, plain on the page"
       },
       "tui": {
        "level": "full",
@@ -2814,36 +2814,6 @@
       "web": {
        "level": "full",
        "how": "Pinned pages above the messages"
-      },
-      "tui": {
-       "level": "no",
-       "how": "Not offered here."
-      },
-      "chat": {
-       "level": "no",
-       "how": "Not offered here."
-      },
-      "desktop": {
-       "level": "no",
-       "how": "Not offered here."
-      },
-      "cli": {
-       "level": "no",
-       "how": "Not offered here."
-      }
-     }
-    },
-    {
-     "name": "Home Screen pins",
-     "summary": "Put a page or app on the Home Screen, same on every device.",
-     "clients": {
-      "ios": {
-       "level": "no",
-       "how": "Not offered here."
-      },
-      "web": {
-       "level": "no",
-       "how": "Not offered here."
       },
       "tui": {
        "level": "no",
