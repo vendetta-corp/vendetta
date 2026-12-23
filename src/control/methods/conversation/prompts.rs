@@ -585,13 +585,14 @@ pub(super) fn set_agent_choice(
                             Some((held, vendetta_agents::agents::prompts::Delivery::Waiting)) => {
                                 if queued {
                                     if first && choice.model.is_some() {
-                                        held_switch = Some((current.clone(), held));
+                                        held_switch = Some((current.clone(), held.clone()));
                                     }
-                                    None
                                 } else {
                                     unfinished = true;
-                                    Some(held)
                                 }
+                                // Queued too, should its effort be refused:
+                                // the switch still runs then.
+                                Some(held)
                             }
                             _ => {
                                 let running = inspection.as_ref().and_then(running_switch);
