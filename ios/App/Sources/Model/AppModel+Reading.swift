@@ -395,13 +395,13 @@ extension AppModel {
         openPush(PushTarget(topic: topic, fleetKey: nil))
     }
 
-    /// A voice link: talks to an agent in its chat, to the Master from wherever you are.
-    func openVoice(topic: String?) {
+    /// A voice link: talks to an agent in its chat, to the Master from wherever you are. `input` as `startVoiceMode` takes it.
+    func openVoice(topic: String?, input: (any VoiceInput)? = nil) {
         if let topic { openLink(.topic(topic)) } else { closeCovers() }
         whenReady { [weak self] in
             // Its chat did not open, or the owner left it meanwhile.
             guard let self, topic.map({ (self.wide || self.tab == .inbox) && self.current == .topic($0) }) ?? true else { return }
-            self.startVoiceMode(topic: topic ?? self.listing.tree().master?.id)
+            self.startVoiceMode(topic: topic ?? self.listing.tree().master?.id, input: input)
         }
     }
 

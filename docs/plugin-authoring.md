@@ -390,7 +390,7 @@ live_keys = false
 harness = false
 # lease = "forges"
 services = []                       # services it serves
-slots = []                          # nav, chat_menu, settings, connections, new_project, people
+slots = []                          # nav, chat_menu, connections, new_project, people
 secrets = []                        # in words: "A Forgejo token with repo access"
 shared = []                         # keys a coordinator may share: "theme", "sync.every"
 
@@ -422,7 +422,11 @@ as it is. Unknown keys are refused, as is a `config` key the core reads.
 List preferences only. Never shareable, whatever it lists: `command` and the core's keys,
 any key whose name holds `path`, `file`, `dir`, `device`, `monitor`, or `socket`,
 `executable`, `binary`, and `vault`; such a manifest is refused. A credential is shared only
-as a `pass://` reference. A worker keeps the shared keys of a plugin installed there.
+as a `pass://` reference. A worker keeps the shared keys of a plugin installed there, and
+checks no value: Vendetta doesn't know your plugin's rules. A Rust plugin that reads its table
+with `vendetta_plugin_rt::checked_table`, giving it those rules, runs without a shared value
+they refuse and logs it. Any other should fall back to its default for a value it can't take,
+since one shared value reaches every worker.
 
 [examples/plugins/alert-log](../examples/plugins/alert-log) is a small one: the plugin of
 [Write one](#write-one) with its manifest.
@@ -457,7 +461,9 @@ add an entry to
 - Mark each setting a coordinator may share `#[schemars(extend("x-shared" = true))]`:
   preferences, never what names this host's programs, files, devices, or sockets (the
   never-list above fails its `settings_schema_is_current`). `python3 tests/config_docs.py --write`
-  regenerates its schema and `crates/protocol/src/plugin_shared_keys.rs`.
+  regenerates its schema and `crates/protocol/src/plugin_shared_keys.rs`. Read the table with
+  the plugin's own rules in the loader (`checked_table`, `load_config`'s `check`, or the chat
+  router's `validate`), so a shared value that breaks one is left out instead of stopping it.
 - Test it on owned state, and add it to this page and `config.example.toml`.
 
 ## Writing a harness
