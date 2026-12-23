@@ -1,9 +1,12 @@
 //! Unit tests for transcript scanning, progress quotes, and image limits.
 
+use super::finals::read_finals_by;
 use super::*;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::fs;
-use vendetta_protocol::{Declaration, MAX_PROGRESS_TEXT_BYTES};
+use std::{io::BufRead, time::Instant};
+use vendetta_protocol::{Declaration, FinalReference, MAX_PROGRESS_TEXT_BYTES, NoFinal};
 
 /// A harness whose tool calls are `{"call": {"id", "input"}}` and whose
 /// results are `{"result": id}`.
@@ -20,6 +23,20 @@ impl crate::Plugin for Calls {
             "capabilities": ["transcripts"], "detect": {"names": ["calls"]},
         }))
         .unwrap()
+    }
+    /// `{"session": id}` begins its transcripts.
+    fn session_header(&self, reader: &mut dyn BufRead, id: &str) -> Option<(String, String)> {
+        let mut line = String::new();
+        reader.read_line(&mut line).ok()?;
+        let header: Value = serde_json::from_str(&line).ok()?;
+        (header["session"] == id).then(|| (id.to_owned(), "/".to_owned()))
+    }
+    fn final_text_blocks<'v>(&self, value: &'v Value) -> (&'v Value, &'static str) {
+        (&value["final"], "")
+    }
+    /// `{"sent_back": true}` sends the final before it back for its links.
+    fn is_links_continuation(&self, value: &Value) -> bool {
+        value["sent_back"] == true
     }
     fn result_ids<'v>(&self, value: &'v Value) -> Vec<&'v str> {
         value["result"].as_str().into_iter().collect()
@@ -412,6 +429,122 @@ fn a_digest_tells_its_record_alone_and_whose_it_is_apart() {
     assert_ne!(digest[32..], other[32..]);
 }
 
+/// The reference to the final reply `line` records in `path`, said to be at
+/// `offset`.
+fn reference_to(path: &Path, line: &str, offset: usize) -> FinalReference {
+    let mut reference = FinalReference {
+        provider: kit().id.to_string(),
+        session_id: "s".into(),
+        conversation: "c".into(),
+        path: path.to_owned(),
+        record_id: "r".into(),
+        digest: String::new(),
+        offset: offset as u64,
+        sandbox: None,
+        peer: None,
+        worker: None,
+    };
+    reference.digest = record_digest(&reference, line.as_bytes());
+    reference
+}
+
+#[test]
+fn a_list_of_finals_is_read_each_on_its_own_in_one_pass_of_each_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, other) = (dir.path().join("t.jsonl"), dir.path().join("o.jsonl"));
+    let header = format!("{}\n", json!({"session": "s"}));
+    let reply = |text: &str| {
+        let content = format!("{text} vendetta://x");
+        format!(
+            "{}\n",
+            json!({"id": text, "final": text, "content": content})
+        )
+    };
+    let many: Vec<String> = (0..20).map(|n| reply(&format!("reply {n}"))).collect();
+    let (here, back, last) = (reply("here"), reply("back"), reply("last"));
+    let sent_back = format!("{}\n", json!({"sent_back": true}));
+    let user = format!("{}\n", json!({"type": "user"}));
+    let replies = many.join(&user);
+    let text = [&header, &here, &back, &sent_back, &replies, &user, &last].map(String::as_str);
+    fs::write(&path, text.concat()).unwrap();
+    fs::write(&other, format!("{header}{here}")).unwrap();
+
+    // Read where it was, though it is there again.
+    let mut references = vec![reference_to(&path, &here, header.len())];
+    let mut expected = vec![Ok("here".to_owned())];
+    // Moved, the last asked for first.
+    for line in many.iter().rev().chain([&many[0], &last]) {
+        references.push(reference_to(&path, line, 3));
+        let value: Value = serde_json::from_str(line).unwrap();
+        expected.push(Ok(value["final"].as_str().unwrap().to_owned()));
+    }
+    let bare = reference_to(&path, &here, 3);
+    for (reference, why) in [
+        (reference_to(&path, &reply("never"), 3), NoFinal::Gone),
+        // Another's record under this one's name.
+        (
+            FinalReference {
+                record_id: "another".into(),
+                ..bare.clone()
+            },
+            NoFinal::Gone,
+        ),
+        // A history leaves it out: moved, and where it was.
+        (reference_to(&path, &back, 3), NoFinal::Refused),
+        (
+            reference_to(&path, &back, header.len() + here.len()),
+            NoFinal::Refused,
+        ),
+        (reference_to(&path, &user, 3), NoFinal::Refused),
+        (
+            FinalReference {
+                digest: "x".into(),
+                ..bare.clone()
+            },
+            NoFinal::Refused,
+        ),
+        (
+            FinalReference {
+                provider: "another".into(),
+                ..bare.clone()
+            },
+            NoFinal::Refused,
+        ),
+        (
+            reference_to(&dir.path().join("none"), &here, 0),
+            NoFinal::Gone,
+        ),
+    ] {
+        references.push(reference);
+        expected.push(Err(why));
+    }
+    references.push(reference_to(&other, &here, 3));
+    expected.push(Ok("here".to_owned()));
+
+    let made = back::MADE.get();
+    let read: Vec<Result<String, NoFinal>> = read_finals(&kit(), &references)
+        .into_iter()
+        .map(|read| read.map_err(|error| NoFinal::of(&error)))
+        .collect();
+    assert_eq!(read, expected);
+    assert_eq!(back::MADE.get() - made, 2, "one pass of each file");
+    for reference in &references[..3] {
+        let alone = read_finals(&kit(), std::slice::from_ref(reference));
+        assert!(alone.len() == 1 && alone[0].is_ok());
+    }
+    // Out of time, only what no time would change is said for good.
+    for (at, read) in read_finals_by(&kit(), &references, Instant::now())
+        .into_iter()
+        .enumerate()
+    {
+        let why = NoFinal::of(&read.unwrap_err());
+        let for_good = references[at].validate().is_err()
+            || references[at].provider == "another"
+            || !references[at].path.exists();
+        assert_eq!(why != NoFinal::NotNow, for_good, "{at}: {why:?}");
+    }
+}
+
 #[test]
 fn a_search_ends_well_before_its_callers_deadline() {
     use crate::rpc::Request;
@@ -421,7 +554,11 @@ fn a_search_ends_well_before_its_callers_deadline() {
         "record_id": "r", "digest": "", "offset": 0
     });
     for (method, params, time) in [
-        ("final_text", json!({"reference": reference}), RECORD_TIME),
+        (
+            "final_texts",
+            json!({"references": [reference]}),
+            RECORD_TIME,
+        ),
         ("messages", read.clone(), RECORD_TIME),
         (
             "progress",

@@ -203,6 +203,22 @@ pub(super) fn links_continued(
     }
 }
 
+/// Whether the conversation let the final `value`, whose record ends at
+/// `offset`, stand: it is no error the agent was continued past, and no reply
+/// sent back for its links. Only such a one is shown.
+pub(super) fn stands(
+    provider: &Kit,
+    value: &Value,
+    file: &File,
+    offset: u64,
+    end: u64,
+) -> Result<bool> {
+    Ok(!(provider.is_transient_error(value)
+        && continued(file, provider, offset, end)? == Some(true)
+        || sent_back_maybe(provider, value)
+            && links_continued(file, provider, offset, end)? == Some(true)))
+}
+
 pub(super) fn baseline(
     file: &mut File,
     len: u64,

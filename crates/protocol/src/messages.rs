@@ -26,8 +26,8 @@ impl std::fmt::Debug for MessageImage {
 /// the record: it covers all of it and every field above `digest`, `path` among them, so
 /// a transcript moved to another path reads as gone. Its first half is of the record
 /// alone, so one pass over a transcript can look for the records of many. `offset` is
-/// only where the record was. One is kept for as long as its reply may be read again, so
-/// a field another build gave it is ignored.
+/// only where the record was. One an earlier build kept loads, its other fields ignored,
+/// but its digest is of another form: its reply reads as gone.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct FinalReference {
     pub provider: String,
@@ -89,9 +89,10 @@ impl FinalReference {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoFinal {
     /// Its record is in its transcript no more, as far back as one is looked
-    /// for, or the transcript itself is removed or moved.
+    /// for, or the transcript itself is removed or moved, or the host it was on.
     Gone,
-    /// No reference to a reply that can be read, now or later.
+    /// No reference to a reply that can be read, now or later, or one of a
+    /// conversation that is not shared with who asks.
     Refused,
     /// It may still be there: its host or harness is out of reach, or the
     /// search ran out of time. Asking again later may give it.
@@ -421,7 +422,7 @@ mod tests {
                 "offset":1
             })
         );
-        // One kept by a build that said more of its file still names its reply.
+        // One kept by a build that said more of its file still loads.
         let mut kept = value;
         kept["device"] = serde_json::json!(2);
         kept["inode"] = serde_json::json!(3);

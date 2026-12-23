@@ -407,9 +407,11 @@ pub fn read_final(reference: &FinalReference) -> Result<String> {
         reference.peer.is_none(),
         "peer_unreachable: this reply is on another person's Vendetta, which cannot be reached right now"
     );
-    harness_link::link(&reference.provider)?
+    let mut read = harness_link::link(&reference.provider)?
         .get()
-        .final_text(reference)
+        .final_texts(std::slice::from_ref(reference))?;
+    anyhow::ensure!(read.len() == 1, "Invalid harness answer");
+    read.remove(0).map_err(anyhow::Error::msg)
 }
 
 #[cfg(test)]

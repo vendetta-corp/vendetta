@@ -6,22 +6,16 @@ use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
-    fs::{File, OpenOptions},
-    io::{BufRead, BufReader, Read, Seek, SeekFrom},
+    fs::File,
     ops::ControlFlow,
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{MetadataExt, OpenOptionsExt},
-    },
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 use super::{Kit, back};
-use crate::{MAX_IMAGE_BASE64_BYTES, MAX_IMAGES, ParseContext, TurnEvent, hash_bytes};
-use vendetta_protocol::{FinalReference, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, NoFinal};
+use crate::{MAX_IMAGE_BASE64_BYTES, MAX_IMAGES, TurnEvent, hash_bytes};
+use vendetta_protocol::{MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES};
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_MESSAGES: usize = 64;
 pub const MAX_TEXT_BYTES: usize = 256 * 1024;
@@ -67,154 +61,6 @@ pub(super) struct Cursor {
     pub(super) schedule_run: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) claude_final: Option<(String, u64)>,
-}
-
-pub const MAX_FINAL_TEXT_BYTES: usize = 1024 * 1024;
-
-/// What `reference` says its record is of, to hash with the record itself.
-fn identity_digest(reference: &FinalReference) -> Sha256 {
-    let mut digest = Sha256::new();
-    for part in [
-        reference.provider.as_bytes(),
-        reference.session_id.as_bytes(),
-        reference.conversation.as_bytes(),
-        reference.path.as_os_str().as_bytes(),
-        reference.record_id.as_bytes(),
-    ] {
-        digest.update((part.len() as u64).to_le_bytes());
-        digest.update(part);
-    }
-    digest
-}
-
-/// The digest of `line` as the record `reference` names, in two halves. The
-/// first is of the line alone: a pass over a transcript hashes each line once,
-/// however many references it looks for. The second binds the line's whole hash
-/// to what the reference says of it, and no other reference's second half fits.
-pub fn record_digest(reference: &FinalReference, line: &[u8]) -> String {
-    let line = Sha256::digest(line);
-    let bound = identity_digest(reference).chain_update(line).finalize();
-    format!("{:032x}{:032x}", half(&line), half(&bound))
-}
-
-/// The first half of a SHA-256.
-fn half(digest: &[u8]) -> u128 {
-    u128::from_be_bytes(digest[..16].try_into().expect("a SHA-256 has 32 bytes"))
-}
-
-/// How far back a record is looked for.
-const RECORD_BYTES: u64 = 512 * 1024 * 1024;
-/// How long the look may take, below its calls' deadlines.
-pub(crate) const RECORD_TIME: Duration = Duration::from_secs(6);
-
-/// The one record `reference` names, and where it is now. The session's header
-/// and the digest over the whole record prove it, so nothing else of the file
-/// has to have stayed: not its inode, nor its device's number, which a mount
-/// gives anew. It is read where it was, else looked for from the newest
-/// record back, as a harness that rewrites its transcript moves it. The
-/// digest covers the path too: a transcript moved elsewhere reads as gone.
-fn read_record(provider: &Kit, reference: &FinalReference) -> Result<(u64, Vec<u8>)> {
-    let opened = OpenOptions::new()
-        .read(true)
-        .custom_flags(NOFOLLOW | NONBLOCK)
-        .open(&reference.path);
-    let mut file = opened.map_err(|error| match error.raw_os_error() {
-        // A link in its place is never followed.
-        Some(libc::ENOENT | libc::ENOTDIR | libc::ELOOP) => {
-            NoFinal::gone("its transcript is removed or moved")
-        }
-        _ => anyhow::Error::new(error).context("Exact final transcript is unavailable"),
-    })?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file()
-        || provider
-            .session_metadata_file(&mut file, &reference.session_id)
-            .is_none()
-    {
-        return Err(NoFinal::gone("its transcript is another's now"));
-    }
-    let own = u128::from_str_radix(&reference.digest[..32], 16)?;
-    let named = |line: &[u8]| {
-        half(&Sha256::digest(line)) == own && record_digest(reference, line) == reference.digest
-    };
-    let mut line = Vec::new();
-    file.seek(SeekFrom::Start(reference.offset))?;
-    BufReader::new((&mut file).take(MAX_LINE_BYTES as u64)).read_until(b'\n', &mut line)?;
-    if line.ends_with(b"\n") && named(&line) {
-        return Ok((reference.offset, line));
-    }
-    let mut found = None;
-    back::search(
-        &file,
-        metadata.len(),
-        RECORD_BYTES,
-        RECORD_TIME,
-        |start, line| {
-            if !named(line) {
-                return ControlFlow::Continue(());
-            }
-            found = Some((start, line.to_vec()));
-            ControlFlow::Break(())
-        },
-    )?;
-    found.ok_or_else(|| NoFinal::gone("its record is no longer in its transcript"))
-}
-
-/// The full text of the final reply `reference` names, never of a record that
-/// changed or is not a final. [`NoFinal`] says why there is none.
-pub(crate) fn read_final(provider: &Kit, reference: &FinalReference) -> Result<String> {
-    reference.validate().map_err(NoFinal::refused)?;
-    if !provider.capabilities.transcripts || reference.provider != provider.id {
-        return Err(NoFinal::refused("Unsupported final provider"));
-    }
-    let (offset, line) = read_record(provider, reference)?;
-    final_text(provider, reference, offset, &line).map_err(NoFinal::refused)
-}
-
-/// The full text of the final reply `line` records.
-fn final_text(
-    provider: &Kit,
-    reference: &FinalReference,
-    offset: u64,
-    line: &[u8],
-) -> Result<String> {
-    let value: Value = serde_json::from_slice(line).context("Invalid final transcript record")?;
-    provider.validate_record(Some(&value), &reference.session_id)?;
-    let (content, text_type) = provider.final_text_blocks(&value);
-    // A harness whose final is plain text says so by its blocks' field.
-    let text_bytes: usize = match content {
-        Value::String(text) => text.len(),
-        content => content
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|block| block["type"] == text_type)
-            .filter_map(|block| block["text"].as_str())
-            .map(str::len)
-            .sum(),
-    };
-    ensure!(
-        text_bytes > 0 && text_bytes <= MAX_FINAL_TEXT_BYTES,
-        "Full final text exceeds the speech reference limit or is empty"
-    );
-    // A zero text end suppresses image/blob resolution. Only the
-    // existing final-only parsers can supply speech text.
-    let message = provider
-        .parse_final(
-            &value,
-            &ParseContext {
-                line_start: offset,
-                line_hash: hash_bytes(line),
-                blob_root: None,
-                text_end: 0,
-            },
-        )?
-        .context("Referenced record is not a final answer")?;
-    ensure!(
-        !message.text.trim().is_empty() && message.text.len() <= MAX_FINAL_TEXT_BYTES,
-        "Full final text exceeds the speech reference limit or is empty"
-    );
-    Ok(message.text)
 }
 
 /// The place a cursor keeps once it has passed the record `value` with the hash
@@ -268,7 +114,8 @@ fn in_place(
 fn recover_offset(file: &File, len: u64, within: u64, place: u64) -> Result<Option<u64>> {
     let mut found = None;
     let mut twice = false;
-    back::search(file, len, within, RECORD_TIME, |start, line| {
+    let search = back::For::Chat;
+    back::search(search, file, len, within, RECORD_TIME, |start, line| {
         if hash_bytes(line) == place {
             twice = found.replace(start + line.len() as u64).is_some();
         }
@@ -281,16 +128,16 @@ fn recover_offset(file: &File, len: u64, within: u64, place: u64) -> Result<Opti
     Ok(found.filter(|_| !twice))
 }
 
-/// Reserve a reply baseline before input when OMP/Claude has no transcript yet.
-/// A later file must contain a new real user record before any replies are exported.
-/// How far back recent history looks, from the transcript's last complete line:
-/// the first window usually suffices; long tool-heavy turns need the second.
+mod finals;
 mod history;
 mod progress;
 mod scan;
 #[cfg(test)]
 mod tests;
 
+use finals::RECORD_BYTES;
+pub use finals::{MAX_FINAL_TEXT_BYTES, record_digest};
+pub(crate) use finals::{RECORD_TIME, read_finals};
 pub(crate) use history::{history_of, peek};
 pub(crate) use progress::read_progress;
 #[cfg(test)]
@@ -299,6 +146,8 @@ use progress::{append_progress_reasoning, append_progress_suffix};
 use scan::{attach_images, reads_owner_upload};
 use scan::{baseline, scan};
 
+/// Reserve a reply baseline before input when OMP/Claude has no transcript yet.
+/// A later file must contain a new real user record before any replies are exported.
 pub(crate) fn prepare_input(
     provider: &Kit,
     session_id: &str,

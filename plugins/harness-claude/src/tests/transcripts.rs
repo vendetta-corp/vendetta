@@ -1317,7 +1317,7 @@ both! {
         )
         .unwrap();
         assert!(!same.reset && same.messages.is_empty());
-        assert_eq!(read_final(&kept_reference(reference)).unwrap(), "answer");
+        assert_eq!(read_final(reference).unwrap(), "answer");
         // Claude removed an earlier message: what follows it moved back.
         let whole = fs::read_to_string(&path).unwrap();
         let (_, kept) = whole.split_once('\n').unwrap();

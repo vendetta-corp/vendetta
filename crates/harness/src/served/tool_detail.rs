@@ -53,7 +53,8 @@ pub(crate) fn read_tool_detail(
     );
     let mut found = Found::default();
     // A call's result comes after it, so it is met first.
-    back::search(&file, metadata.len(), SCAN_BYTES, SCAN_TIME, |_, line| {
+    let (search, len) = (back::For::Chat, metadata.len());
+    back::search(search, &file, len, SCAN_BYTES, SCAN_TIME, |_, line| {
         if let Ok(value) = serde_json::from_slice::<Value>(line) {
             found.take(provider, &value, key);
         }

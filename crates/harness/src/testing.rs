@@ -242,7 +242,8 @@ pub fn prepare_input(
 }
 
 pub fn read_final(harness: &dyn Harness, reference: &FinalReference) -> Result<String> {
-    harness.final_text(reference)
+    let mut read = harness.final_texts(std::slice::from_ref(reference))?;
+    read.remove(0).map_err(anyhow::Error::msg)
 }
 
 pub fn usage(harness: &dyn Harness, session_id: &str, hint: Option<&Path>) -> Result<Usage> {
@@ -277,12 +278,14 @@ pub fn kept_cursor(cursor: &str) -> String {
     URL_SAFE_NO_PAD.encode(fields.to_string())
 }
 
-/// `reference` with fields another build gave it, its file's device and inode,
-/// read back.
+/// `reference` as an earlier build kept it: with its file's device and inode,
+/// and a digest of another form, which no record fits any more. It loads, and
+/// reads as gone.
 pub fn kept_reference(reference: &FinalReference) -> FinalReference {
     let mut fields = serde_json::to_value(reference).unwrap();
     fields["device"] = serde_json::json!(u64::MAX);
     fields["inode"] = serde_json::json!(u64::MAX);
+    fields["digest"] = serde_json::json!("0".repeat(64));
     serde_json::from_value(fields).unwrap()
 }
 

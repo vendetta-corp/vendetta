@@ -18,55 +18,101 @@ use crate::rpc::{Unavailable, caller_left};
 const WINDOW: u64 = 2 * 1024 * 1024;
 /// How many searches run at once; another waits its turn, within its time.
 const AT_ONCE: usize = 4;
+/// How many of them look for final replies: however many of those are asked
+/// for, the chats' own searches find a turn.
+const FINALS_AT_ONCE: usize = 2;
+
+/// What a search is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum For {
+    /// A chat's place in its transcript, or a call of its tools.
+    Chat,
+    /// The records of final replies.
+    Finals,
+}
+
+/// The searches that run now.
+struct Running {
+    chat: usize,
+    finals: usize,
+}
+
+impl Running {
+    fn of(&mut self, what: For) -> &mut usize {
+        match what {
+            For::Chat => &mut self.chat,
+            For::Finals => &mut self.finals,
+        }
+    }
+
+    fn full(&self, what: For) -> bool {
+        self.chat + self.finals >= AT_ONCE || (what == For::Finals && self.finals >= FINALS_AT_ONCE)
+    }
+}
 
 vendetta_instance::instance_local! {
-    static SEARCHES: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+    static SEARCHES: (Mutex<Running>, Condvar) =
+        (Mutex::new(Running { chat: 0, finals: 0 }), Condvar::new());
 }
 
 /// One of the [`AT_ONCE`] searches, until dropped.
-struct Turn;
+struct Turn(For);
 
 impl Turn {
-    fn by(until: Instant) -> Option<Self> {
+    fn by(what: For, until: Instant) -> Option<Self> {
         let (running, ended) = &*SEARCHES;
         let running = running.lock().unwrap_or_else(|error| error.into_inner());
         let wait = until.saturating_duration_since(Instant::now());
         let (mut running, _) = ended
-            .wait_timeout_while(running, wait, |running| *running >= AT_ONCE)
+            .wait_timeout_while(running, wait, |running| running.full(what))
             .unwrap_or_else(|error| error.into_inner());
-        if *running >= AT_ONCE {
+        if running.full(what) {
             return None;
         }
-        *running += 1;
-        Some(Self)
+        *running.of(what) += 1;
+        Some(Self(what))
     }
 }
 
 impl Drop for Turn {
     fn drop(&mut self) {
         let (running, ended) = &*SEARCHES;
-        *running.lock().unwrap_or_else(|error| error.into_inner()) -= 1;
-        ended.notify_one();
+        let mut running = running.lock().unwrap_or_else(|error| error.into_inner());
+        *running.of(self.0) -= 1;
+        // Not every one that waits may take it.
+        ended.notify_all();
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many searches this thread made.
+    pub(super) static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The error of what a search did not reach in its time: never "not there".
+pub(super) fn out_of_time() -> anyhow::Error {
+    Unavailable("the transcript could not be searched in the time it has".into()).into()
 }
 
 /// [`lines`], for a search that may go far: one of a few at once, and ended
 /// after `time`, its wait included, or once its caller has left. What it
-/// did not reach by then it does not know: [`Unavailable`], never "not there".
+/// did not reach by then it does not know ([`out_of_time`]).
 pub(super) fn search(
+    what: For,
     file: &File,
     len: u64,
     within: u64,
     time: Duration,
     each: impl FnMut(u64, &[u8]) -> ControlFlow<()>,
 ) -> Result<()> {
+    #[cfg(test)]
+    MADE.set(MADE.get() + 1);
     let until = Instant::now() + time;
-    let turn = Turn::by(until);
+    let turn = Turn::by(what, until);
     let over = || Instant::now() >= until || caller_left();
     if turn.is_none() || !read_back(file, len, within, (WINDOW, MAX_LINE_BYTES), over, each)? {
-        return Err(
-            Unavailable("the transcript could not be searched in the time it has".into()).into(),
-        );
+        return Err(out_of_time());
     }
     Ok(())
 }
@@ -284,23 +330,47 @@ mod tests {
         );
         assert!(!whole.unwrap());
         assert!(seen > 0 && seen < 1000);
-        let none = search(&file, len, len, Duration::ZERO, |_, _| unreachable!());
+        let none = search(
+            For::Chat,
+            &file,
+            len,
+            len,
+            Duration::ZERO,
+            |_, _| unreachable!(),
+        );
         assert!(unavailable(&none.unwrap_err()));
     }
 
     #[test]
     fn a_search_past_the_most_at_once_waits_its_turn_within_its_time() {
         let (file, len) = file_of("line\n");
-        let far = Instant::now() + Duration::from_secs(60);
-        let mut running: Vec<Turn> = (0..AT_ONCE).map(|_| Turn::by(far).unwrap()).collect();
-        let search = |time| search(&file, len, len, time, |_, _| ControlFlow::Break(()));
-        assert!(unavailable(&search(Duration::from_millis(20)).unwrap_err()));
+        let (soon, long) = (Duration::from_millis(20), Duration::from_secs(60));
+        let turns = |what, count| -> Vec<Turn> {
+            (0..count)
+                .map(|_| Turn::by(what, Instant::now() + long).unwrap())
+                .collect()
+        };
+        let search =
+            |what, time| search(what, &file, len, len, time, |_, _| ControlFlow::Break(()));
+        let mut running = turns(For::Chat, AT_ONCE);
+        assert!(unavailable(&search(For::Chat, soon).unwrap_err()));
         std::thread::scope(|scope| {
-            let waiting = scope.spawn(|| search(Duration::from_secs(60)));
+            let search = &search;
+            let waiting =
+                [For::Finals, For::Chat].map(|what| scope.spawn(move || search(what, long)));
             running.pop();
-            waiting.join().unwrap().unwrap();
+            for one in waiting {
+                one.join().unwrap().unwrap();
+            }
         });
+        drop(running);
+        // However many finals are looked for, a chat's search finds a turn.
+        let finals = turns(For::Finals, FINALS_AT_ONCE);
+        assert!(unavailable(&search(For::Finals, soon).unwrap_err()));
+        let chats = turns(For::Chat, AT_ONCE - FINALS_AT_ONCE);
+        drop((finals, chats));
         // Each gave its turn back.
-        assert_eq!(*SEARCHES.0.lock().unwrap(), AT_ONCE - 1);
+        let running = SEARCHES.0.lock().unwrap();
+        assert_eq!((running.chat, running.finals), (0, 0));
     }
 }

@@ -10,11 +10,13 @@ use std::{
 
 use super::super::{Kit, back::complete_end};
 use super::progress::agent_text;
-use super::scan::{continued, links_continued, sent_back_maybe};
+use super::scan::stands;
 use super::stamp;
 use crate::wire::{HistoryContent, HistoryEntry};
 use crate::{ParseContext, ProgressItem, hash_bytes};
 
+/// How far back recent history looks, from the transcript's last complete line:
+/// the first window usually suffices; long tool-heavy turns need the second.
 const HISTORY_SCAN_BYTES: [u64; 2] = [4 * 1024 * 1024, 32 * 1024 * 1024];
 pub(crate) const MAX_HISTORY_ENTRIES: usize = 60;
 const MAX_HISTORY_TEXT_BYTES: usize = 32 * 1024;
@@ -237,11 +239,7 @@ fn scan_history(
                 }),
             }
         } else if provider.is_final_record(&value)
-            && !(provider.is_transient_error(&value)
-                && continued(reader.get_ref().get_ref(), provider, offset, end)? == Some(true))
-            && !(sent_back_maybe(provider, &value)
-                && links_continued(reader.get_ref().get_ref(), provider, offset, end)?
-                    == Some(true))
+            && stands(provider, &value, reader.get_ref().get_ref(), offset, end)?
         {
             let context = ParseContext {
                 line_start,

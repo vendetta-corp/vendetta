@@ -269,8 +269,8 @@ impl Harness for Served {
         )
     }
 
-    fn final_text(&self, reference: &FinalReference) -> Result<String> {
-        transcripts::read_final(self.transcripts()?, reference)
+    fn final_texts(&self, references: &[FinalReference]) -> Result<Vec<Result<String, String>>> {
+        Ok(transcripts::read_finals(self.transcripts()?, references))
     }
 
     fn user_input_since(&self, watch: &InputWatch) -> Result<InputSeen> {

@@ -647,11 +647,11 @@ vendetta_harness::both_ways! {
     }
 
 
-    fn a_kept_reference_reads_when_the_device_number_changed() {
+    fn a_reference_an_earlier_build_kept_loads_and_reads_as_gone() {
         let kept = Kept::new();
         let next = kept.read(&kept.messages).unwrap();
         let reference = next.messages[0].final_reference.as_ref().unwrap();
-        assert_eq!(read_final(&kept_reference(reference)).unwrap(), "Done");
+        assert_eq!(no_final(&kept_reference(reference)), NoFinal::Gone);
     }
 
 
