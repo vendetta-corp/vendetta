@@ -59,7 +59,7 @@ const thumb = (p: (typeof plugins)[number]) => {
                       <img src={t.src} srcset={t.srcset} sizes="(max-width: 760px) 92vw, 380px" alt="" loading="lazy" decoding="async" />
                     </picture>
                   ) : (
-                    <span class="mark" aria-hidden="true">{p.group?.mode === "always" ? <><span class="dim"># in every install</span></> : <><span class="dim">$</span> {p.group ? `vendetta plugin install ${p.group.name}` : `open "Vendetta Dictation.app"`}<span class="cur" /></>}</span>
+                    <span class="mark" aria-hidden="true">{p.group?.mode === "always" ? <><span class="dim"># in every install</span></> : <><span class="dim">$</span> {p.group ? `vendetta plugin install ${p.group.name}` : `open "Vendetta Dictation.app"`}<span class="cur">&nbsp;</span></>}</span>
                   )}
                 </span>
                 <span class="text">

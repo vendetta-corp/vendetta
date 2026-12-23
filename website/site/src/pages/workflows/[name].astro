@@ -70,7 +70,7 @@ const others = workflows.filter((o) => o !== w).sort((a, b) => a.title.localeCom
     ) : (
       <>
         <p>It prints the whole workflow and installs at that commit once you confirm{w.installFlags && <>; name the projects it applies in</>}.</p>
-        <Code lang={w.installFlags ? "text" : "sh"} code={install} />
+        <Code lang="sh" code={install} />
         <h2>Update or remove it</h2>
         <p><code>update</code> shows what changed and moves to the new commit once you confirm; your params and text stay.</p>
         <Code lang="sh" code={`vendetta workflow update ${w.name}\nvendetta workflow remove ${w.name}`} />

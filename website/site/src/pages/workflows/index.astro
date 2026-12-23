@@ -28,7 +28,7 @@ const starts = (w: (typeof workflows)[number]) =>
           <a class="tile" href={`/workflows/${w.slug}`}>
             <span class="shot">
               <span class="mark" aria-hidden="true">
-                {w.builtIn ? <span class="dim"># in every install</span> : <><span class="dim">$</span> vendetta workflow install {sourceOf(w.name)}<span class="cur" /></>}
+                {w.builtIn ? <span class="dim"># in every install</span> : <><span class="dim">$</span> vendetta workflow install {sourceOf(w.name)}<span class="cur">&nbsp;</span></>}
               </span>
             </span>
             <span class="text">

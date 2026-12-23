@@ -21,6 +21,7 @@
   --s-section: clamp(80px, 10vw, 144px);
   --s-block: 28px;
   --s-nav: 64px;
+  --s-zoom: 1;
 
   /* Footage is shot in the dark theme and keeps that chrome on a light page. */
   --s-film: #191b1e;
@@ -52,29 +53,32 @@ html {
 }
 /* On a very wide screen the page is set larger, so it isn't a thin column in the middle.
    The enlarged view is left alone: it measures the screen itself. */
+body > :not(dialog) {
+  zoom: var(--s-zoom);
+}
 @media (min-width: 2200px) {
-  body > :not(dialog) {
-    zoom: 1.15;
+  :root {
+    --s-zoom: 1.15;
   }
 }
 @media (min-width: 2560px) {
-  body > :not(dialog) {
-    zoom: 1.35;
+  :root {
+    --s-zoom: 1.35;
   }
 }
 @media (min-width: 2880px) {
-  body > :not(dialog) {
-    zoom: 1.5;
+  :root {
+    --s-zoom: 1.5;
   }
 }
 @media (min-width: 3840px) {
-  body > :not(dialog) {
-    zoom: 2;
+  :root {
+    --s-zoom: 2;
   }
 }
 @media (min-width: 4800px) {
-  body > :not(dialog) {
-    zoom: 2.5;
+  :root {
+    --s-zoom: 2.5;
   }
 }
 body {
@@ -135,9 +139,9 @@ h4 {
   line-height: 1.35;
   letter-spacing: -0.01em;
 }
-/* A heading in two parts opens quieter, in a shade of its part's colour. */
+/* A heading in two parts opens in its part's colour. */
 :is(h1, h2) > span:first-child:not(.ic):not(:only-child) {
-  color: color-mix(in oklab, var(--ink-3) 58%, var(--tone-ink));
+  color: light-dark(var(--tone-ink), color-mix(in oklab, var(--ink-3) 18%, var(--tone-ink)));
 }
 p {
   text-wrap: pretty;
@@ -168,10 +172,6 @@ pre,
 :is(p, li, td, dd) code:not(pre code) {
   color: var(--code-ink);
   overflow-wrap: anywhere;
-}
-:focus-visible {
-  outline: 2px solid var(--tone-ready);
-  outline-offset: 2px;
 }
 ::selection {
   background: color-mix(in oklab, var(--mine) 26%, transparent);
@@ -229,7 +229,7 @@ main {
   z-index: -1;
   left: 50%;
   top: calc(-0.7 * var(--s-section));
-  width: 100vw;
+  width: calc(100vw / var(--s-zoom));
   height: calc(100% + 1.4 * var(--s-section));
   max-height: 1100px;
   transform: translateX(-50%);
@@ -256,7 +256,7 @@ main {
   z-index: -1;
   left: 50%;
   top: calc(-1 * var(--s-nav));
-  width: 100vw;
+  width: calc(100vw / var(--s-zoom));
   height: 620px;
   transform: translateX(-50%);
   background:
@@ -529,10 +529,11 @@ main {
   position: absolute;
   z-index: -1;
   inset: 0 0 -18px;
-  background: color-mix(in oklab, var(--page) 94%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-mask: linear-gradient(#000 70%, transparent);
-  mask: linear-gradient(#000 70%, transparent);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  -webkit-mask: linear-gradient(#000 calc(100% - 26px), transparent);
+  mask: linear-gradient(#000 calc(100% - 26px), transparent);
   pointer-events: none;
 }
 .nav-in {
@@ -570,6 +571,7 @@ main {
   border: 1px solid var(--edge);
   border-radius: var(--r-btn);
   background: color-mix(in oklab, var(--card) 86%, transparent);
+  -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
   box-shadow: var(--lift);
   color: var(--ink-2);
@@ -975,7 +977,8 @@ html.zoom-open body {
   background: var(--code);
 }
 .code pre {
-  padding: 20px 96px 20px 22px;
+  margin-right: 88px;
+  padding: 20px 0 20px 22px;
   overflow-x: auto;
   font: 400 var(--s-small) / 1.7 var(--font-mono);
   color: var(--ink);
@@ -985,6 +988,7 @@ html.zoom-open body {
   font-size: inherit;
 }
 .code.has-file pre {
+  margin-right: 0;
   padding-right: 22px;
 }
 .code.sh {
@@ -1047,6 +1051,7 @@ html.zoom-open body {
 @media (max-width: 700px) {
   .code pre,
   .code.has-file pre {
+    margin-right: 0;
     padding: 18px;
     font-size: 0.8125rem;
     white-space: pre-wrap;
@@ -1406,13 +1411,10 @@ table.pairs tr:first-child td {
   margin-right: 8px;
   color: #3ecf8e;
 }
+/* A space that can't break, so the cursor stays with the last word. */
 .tile .mark .cur {
-  display: inline-block;
-  width: 0.55em;
-  height: 1.1em;
   margin-left: 4px;
-  background: var(--cursor);
-  vertical-align: -0.2em;
+  background: linear-gradient(var(--cursor), var(--cursor)) center / 100% 1.1em no-repeat;
 }
 .tile .text {
   display: flex;

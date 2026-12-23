@@ -45,6 +45,9 @@
   --lift: 0 1px 2px light-dark(rgb(24 32 56 / 0.05), rgb(0 0 0 / 0.3)), 0 24px 48px -26px light-dark(rgb(24 32 56 / 0.24), rgb(0 0 0 / 0.85));
   /* Long reading: between the ink and the second ink. */
   --read: light-dark(#383d46, #c3c7ce);
+  /* What scrolls under a bar is blurred away and leaves its colour. */
+  --glass: color-mix(in oklab, var(--page) 74%, transparent);
+  --glass-blur: blur(20px) saturate(1.3);
   --r-card: 28px;
   --r-in: 16px;
   --r-btn: 999px;
@@ -55,17 +58,24 @@
   /* The logo's cursor. */
   --cursor: light-dark(#d6293e, #ff4d5e);
 }
+:focus-visible {
+  outline: 2px solid var(--tone-ready);
+  outline-offset: 2px;
+}
+:where(a, summary):focus-visible {
+  border-radius: 6px;
+}
 /* What is mixed from a part's colour. A group of docs pages sets its own the same way. */
 :root,
 [data-tone],
 [data-group] {
   --tint: color-mix(in oklab, var(--tone) 11%, var(--card));
   --tint-edge: color-mix(in oklab, var(--tone) 34%, transparent);
-  /* The ground a capture stands on, lit from two corners. */
+  /* The ground a capture stands on, lit from two corners. The dark takes more of the colour to show as much. */
   --lit:
-    radial-gradient(90% 80% at 0% 0%, color-mix(in oklab, var(--tone) 34%, var(--card)), transparent 75%),
-    radial-gradient(90% 90% at 100% 100%, color-mix(in oklab, var(--tone) 14%, var(--card)), transparent 80%),
-    var(--tint);
+    radial-gradient(90% 80% at 0% 0%, light-dark(color-mix(in oklab, var(--tone) 34%, var(--card)), color-mix(in oklab, var(--tone) 48%, var(--card))), transparent 75%),
+    radial-gradient(90% 90% at 100% 100%, light-dark(color-mix(in oklab, var(--tone) 14%, var(--card)), color-mix(in oklab, var(--tone) 26%, var(--card))), transparent 80%),
+    light-dark(color-mix(in oklab, var(--tone) 11%, var(--card)), color-mix(in oklab, var(--tone) 19%, var(--card)));
   /* The ground of a part's sign. */
   --sign-ground: linear-gradient(
     light-dark(var(--tone), color-mix(in oklab, var(--tone) 76%, #fff)),

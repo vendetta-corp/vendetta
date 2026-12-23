@@ -189,7 +189,7 @@ export const ordered =<G extends { name: string; capabilities: { name: string }[
     })
     .concat(groups.filter((g) => !priority.some(([n]) => n === g.name)));
 
-export interface Shot { slug: string; alt: string; frame: string; surface?: string; dark?: string; light?: string }
+export interface Shot { slug: string; alt: string; frame: string; surface?: string; width: number; dark?: string; light?: string }
 
 const manifestDir = path.resolve(process.cwd(), "../media/manifest");
 const cache = new Map<string, Shot | undefined>();
@@ -205,7 +205,7 @@ export function shot(capability: string, app: string): Shot | undefined {
     const dark = m && srcset(m.kind === "still" ? m.src : m.poster);
     if (!dark) console.warn(`capability shots: ${m ? "no sized copies of" : "no manifest"} ${slug}`);
     if (!dark) return undefined;
-    cache.set(slug, { slug, alt: m.alt, frame: m.frame, surface: m.surface, dark, light: m.srcLight ? srcset(m.srcLight) : undefined });
+    cache.set(slug, { slug, alt: m.alt, frame: m.frame, surface: m.surface, width: m.width, dark, light: m.srcLight ? srcset(m.srcLight) : undefined });
   }
   return cache.get(slug);
 }

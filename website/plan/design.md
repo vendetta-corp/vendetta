@@ -57,7 +57,7 @@ What each colour stands for, on every page and in every film:
   the light of the opening.
 - Any other page opens in a wash of its own colour, a docs page in its group's.
 - A card that names a group is lit from the corner its sign stands in. A capture stands on
-  its part's `--lit` ground.
+  its part's `--lit` ground, which takes more of the colour in the dark.
 - A phone shows fewer and wider washes; the desktop's would read as stripes.
 - Light never lies over words that are read, and never carries meaning alone.
 
@@ -77,8 +77,8 @@ Both self-hosted from `shared/fonts` in Latin and Cyrillic.
 | Words | 17 px, 16 on a phone and in the docs | 400 |
 | Small | 14 px; 13 for what stands beside | 400 |
 
-- A large heading has two parts, set as two `<span>`s: the first is quieter, in a shade of
-  the part's colour, the second is ink.
+- A large heading has two parts, set as two `<span>`s: the first in the part's colour, the
+  second in ink.
 - Large type is set tighter the larger it is; small type is not tracked. Sentence case
   everywhere, no uppercase labels, no italics.
 - Lines of words end at 40 em. Numbers in columns are tabular.
@@ -95,13 +95,13 @@ Both self-hosted from `shared/fonts` in Latin and Cyrillic.
 
 | Component | Spec |
 | --- | --- |
-| Bar | 64 tall (docs 68, phones 56 and 64), with no ground of its own at the top; what scrolls under it blurs and fades. The links stand in a round tray in the middle. On a phone: logo, theme, Install, Menu. |
+| Bar | 64 tall (docs 68, phones 56 and 64), with no ground of its own at the top; later it is frosted glass (`--glass`): what scrolls under it blurs, leaves its colour, and fades out at the edge. The links stand in a round tray in the middle. On a phone: logo, theme, Install, Menu. |
 | Button | 48 tall, round, ink. Beside it a text link with an arrow. |
 | Sign | A Lucide line icon on its tone's gradient, 36 to 56 px, with a shadow in that colour. One per card or page head. |
 | Map | The home page's desk: every app around the computer the agents run on. It keeps its own light and dark pictures (`site/hero`). |
-| Group card | A sign, the group's name and sentence, and what it does as a list. The stage beside the cards follows the group being read and stands in its colour. |
-| Capture | In the frame of what it was taken on: browser bar, terminal title, or a phone's bezel following the screen's own corners. A clip plays in view and pauses out of it; with reduced motion it waits behind Play. |
-| Code | A command is a dark terminal in both themes, a file is a light page with its path in a bar. Copy at the top right; on a phone the first line runs beside it. |
+| Group card | A sign, the group's name and sentence, and what it does as a list. The stage beside the cards follows the group being read and stands in its colour: a phone whole, a window at four fifths of its size, running out of the stage on the right rather than getting smaller. |
+| Capture | In the frame of what it was taken on: browser bar, terminal title, or a phone's bezel following the screen's own corners. A clip plays in view and pauses out of it; with reduced motion it waits behind Play. Clips are dark in both themes, so the stills beside one in a path are dark too. |
+| Code | A command is a dark terminal in both themes, a file is a light page with its path in a bar. Copy at the top right; on a phone a long line wraps and the first runs beside it. |
 | Path | A line with a ring at every stage, in the part's colour. No numerals. |
 | Table | Hairlines between rows. In a narrow box a row is a block: the first cell names it, the others carry their column's name. A table of settings puts the sentence under the key. |
 | Note | On its kind's colour, with its sign: tip, note, careful, danger. No edge. |
@@ -109,7 +109,7 @@ Both self-hosted from `shared/fonts` in Latin and Cyrillic.
 | Search | A panel over the page; `/` opens it. |
 | On this page | A column on the right; under 1160 px a bar that opens a card. |
 
-Focus is visible on everything, a 2 px blue ring. Hover changes a colour and never moves
+Focus is visible on everything, the same 2 px blue ring everywhere, round at its corners. Hover changes a colour and never moves
 anything. On a phone every control is 44 px or has that much around it to press.
 
 ## Motion
@@ -125,7 +125,8 @@ anything. On a phone every control is 44 px or has that much around it to press.
 - Nothing scrolls sideways, in the page or in any box, at 360 to 430 wide.
 - Under 760 every capture is one made at phone size: the iPhone app, the web client at 390
   wide, or the chooser's compact layout, named by the desktop capture's manifest (`phone`).
-  A desktop capture is never scaled down to fit. Text inside a capture reads at 11 px or more.
+  A desktop capture is never scaled down to fit; where a capability has only that one, its
+  left side shows at a readable size. Text inside a capture reads at 11 px or more.
 - Under each such capture, "Desktop view" opens the desktop take in a dialog the size of the
   screen: fitted first, then pinch, double tap, or the wheel to zoom and a drag to pan.
   Close, Esc, and Back close it. A phone fetches no desktop media before that.

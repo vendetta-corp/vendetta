@@ -136,11 +136,6 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-:focus-visible {
-  outline: 2px solid var(--tone-ready);
-  outline-offset: 2px;
-}
-
 ::selection {
   background: color-mix(in oklab, var(--mine) 26%, transparent);
 }
@@ -174,22 +169,34 @@ body {
 
 /* ── Nav bar ───────────────────────────────────────────────────────────────── */
 
-/* What scrolls under the bar blurs and fades rather than ending at a line. */
+/* At the top the page's light runs up behind the bar; later what scrolls under it blurs and fades. */
 .page > .header {
   border: 0;
   padding-inline-start: calc(var(--vt-side) + var(--sl-nav-pad-x));
   background: none;
 }
-.page > .header::before {
+.page > .header::before,
+mobile-starlight-toc nav::before {
   content: "";
   position: absolute;
   z-index: -1;
   inset: 0 0 -18px;
-  background: color-mix(in oklab, var(--page) 90%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-mask: linear-gradient(#000 70%, transparent);
-  mask: linear-gradient(#000 70%, transparent);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  -webkit-mask: linear-gradient(#000 calc(100% - 26px), transparent);
+  mask: linear-gradient(#000 calc(100% - 26px), transparent);
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+:root[data-scrolled] :is(.page > .header, mobile-starlight-toc nav)::before {
+  opacity: 1;
+}
+@media (scripting: none) {
+  :is(.page > .header, mobile-starlight-toc nav)::before {
+    opacity: 1;
+  }
 }
 /* With "On this page" in a bar under it, the two are one ground. */
 @media (max-width: 1159px) {
@@ -489,6 +496,8 @@ site-search button[data-open-modal] svg {
   .sidebar-pane {
     inset-inline-start: var(--vt-side);
     background: none;
+    -webkit-mask: linear-gradient(transparent, #000 20px);
+    mask: linear-gradient(transparent, #000 20px);
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
   }
@@ -693,6 +702,7 @@ site-search button[data-open-modal] svg {
 }
 starlight-toc a {
   border-inline-start: 2px solid var(--line);
+  border-radius: 0;
   padding-block: 5px;
   padding-inline-start: calc(12px + 14px * var(--depth, 0));
   font-size: 14px;
@@ -718,8 +728,7 @@ mobile-starlight-toc summary {
   height: var(--sl-mobile-toc-height);
   border: 0;
   padding-inline: 16px;
-  background: color-mix(in oklab, var(--page) 90%, transparent);
-  backdrop-filter: blur(10px);
+  background: none;
   font-size: 14px;
 }
 mobile-starlight-toc .toggle {
@@ -833,6 +842,7 @@ site-search dialog {
 }
 site-search dialog::backdrop {
   background: var(--scrim);
+  -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 @media (min-width: 50rem) {

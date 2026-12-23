@@ -47,6 +47,8 @@ const look = (name: string) => {
   return found;
 };
 const topPics = new Map<string, Shot>(top.flatMap((g) => g.items.map((x) => [x.s.slug, x.s] as const)));
+// How wide a screenshot is drawn on the stage: a phone whole, a window at four fifths of its size.
+const drawn = (s: Shot) => (s.frame === "phone" ? "400px" : `${Math.round(s.width * 0.4)}px`);
 const on = (c: Capability) => apps.filter((a) => has(c, a.key)).map((a) => a.name).join(" · ");
 const where: Record<string, string> = {
   ios: "On the iPhone", web: "On the web", tui: "In the terminal", chat: "In Telegram and Discord", desktop: "On the desktop", cli: "From the CLI",
@@ -88,9 +90,9 @@ const where: Record<string, string> = {
     </div>
     <figure class="pv" data-tone={look(top[0]!.name)[0]}>
       {[...topPics.values()].map((s, n) => (
-        <picture data-pic={s.slug} class:list={[s.frame, s.surface === "iphone" && "iphone"]} hidden={n !== 0}>
-          {s.light && <source media="(prefers-color-scheme: light)" srcset={s.light} sizes="400px" />}
-          <img srcset={s.dark} sizes="400px" alt={s.alt} loading="lazy" decoding="async" />
+        <picture data-pic={s.slug} class:list={[s.frame, s.surface === "iphone" && "iphone"]} style={`--w:${s.width}`} hidden={n !== 0}>
+          {s.light && <source media="(prefers-color-scheme: light)" srcset={s.light} sizes={drawn(s)} />}
+          <img srcset={s.dark} sizes={drawn(s)} alt={s.alt} loading="lazy" decoding="async" />
         </picture>
       ))}
       <figcaption></figcaption>
@@ -146,9 +148,9 @@ const where: Record<string, string> = {
         {pics.size > 0 && (
           <figure class="pv">
             {[...pics.values()].map((s, n) => (
-              <picture data-pic={s.slug} class:list={[s.frame, s.surface === "iphone" && "iphone"]} hidden={n !== 0}>
-                {s.light && <source media="(prefers-color-scheme: light)" srcset={s.light} sizes="400px" />}
-                <img srcset={s.dark} sizes="400px" alt={s.alt} loading="lazy" decoding="async" />
+              <picture data-pic={s.slug} class:list={[s.frame, s.surface === "iphone" && "iphone"]} style={`--w:${s.width}`} hidden={n !== 0}>
+                {s.light && <source media="(prefers-color-scheme: light)" srcset={s.light} sizes={drawn(s)} />}
+                <img srcset={s.dark} sizes={drawn(s)} alt={s.alt} loading="lazy" decoding="async" />
               </picture>
             ))}
             <figcaption></figcaption>
@@ -362,7 +364,6 @@ const where: Record<string, string> = {
     box-shadow: inset 0 0 0 1px var(--tint-edge);
   }
   li:focus-visible {
-    outline: 2px solid var(--tone);
     outline-offset: -2px;
   }
   li b {
@@ -485,6 +486,9 @@ const where: Record<string, string> = {
     padding: 24px;
     border-radius: var(--r-card);
     background: var(--lit);
+    /* It is as wide as its place, not as the window that runs out of it. */
+    contain: inline-size;
+    overflow: clip;
   }
   .pv.empty {
     visibility: hidden;
@@ -515,23 +519,24 @@ const where: Record<string, string> = {
   .pv picture.phone.iphone {
     border-radius: 15.42% / 7.09%;
   }
-  .pv picture.terminal,
-  .pv picture.browser,
-  .pv picture.none {
-    width: 100%;
+  /* A window keeps one readable size, whatever its own, and runs out of the stage on the right. */
+  .pv picture:not(.phone) {
+    align-self: flex-start;
+    align-self: safe center;
+    width: calc(var(--w) * 0.4px);
+    max-height: min(560px, 100% - 44px);
     border-radius: var(--r-in);
   }
   .pv img {
     display: block;
     width: 100%;
+    max-width: none;
     height: auto;
-    max-height: 520px;
-    object-fit: cover;
-    object-position: top;
   }
   .pv picture.phone img {
     height: 100%;
-    max-height: none;
+    object-fit: cover;
+    object-position: top;
   }
   .pv figcaption {
     font-size: var(--s-small);

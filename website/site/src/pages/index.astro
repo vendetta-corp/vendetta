@@ -8,7 +8,15 @@ import CapsApps from "../components/CapsApps.astro";
 import Arrow from "../components/Arrow.astro";
 import { ShieldCheck } from "@lucide/astro";
 import AgentsStrip from "../components/AgentsStrip.astro";
+import { getMedia } from "../lib/media";
 import { TESTFLIGHT_URL, SOURCE_URL, DOCS_URL, docs } from "../lib/site";
+
+// The two terminals side by side, each as wide as its shape asks, so both are as tall.
+const terminals = ["still-agent-terminal", "chooser-jump"];
+const ratio = (slug: string) => {
+  const m = getMedia(slug, Astro.url.pathname);
+  return m ? (m.width / m.height).toFixed(3) : 1;
+};
 
 // From the security page's outbound connections.
 const outbound = [
@@ -61,14 +69,14 @@ const outbound = [
           <p class="sec-more"><a class="more" href={docs("running/requirements") + "#providers"}>What each provider reports<Arrow /></a></p>
         </div>
       </div>
-      <div class="stage ba">
+      <div class="stage ba" style={terminals.map((slug, i) => `--ar-${i}:${ratio(slug)}fr`).join(";")}>
         <figure>
-          <Media slug="still-agent-terminal" sizes="(max-width: 899px) 100vw, 560px" />
+          <Media slug={terminals[0]!} sizes="(max-width: 899px) 100vw, 560px" />
           <figcaption>Your terminal, as you left it</figcaption>
         </figure>
         <span class="ba-line" aria-hidden="true"></span>
         <figure>
-          <Media slug="chooser-jump" sizes="(max-width: 899px) 100vw, 560px" />
+          <Media slug={terminals[1]!} sizes="(max-width: 899px) 100vw, 560px" />
           <figcaption>One key opens the chooser over it and jumps to the agent that asks</figcaption>
         </figure>
       </div>
@@ -156,7 +164,7 @@ const outbound = [
   /* Before → after: the terminal as you left it, a line, the chooser over it. */
   .ba {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr);
+    grid-template-columns: minmax(0, var(--ar-0)) 56px minmax(0, var(--ar-1));
     align-items: start;
     margin-top: 32px;
   }

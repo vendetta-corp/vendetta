@@ -55,6 +55,13 @@
 .sl-markdown-content .sl-anchor-link {
   color: var(--ink-3);
 }
+/* Without a pointer the link beside a heading always shows, so it stands back. */
+@media (hover: none) {
+  .sl-markdown-content .sl-anchor-link {
+    font-size: 0.8em;
+    opacity: 0.45;
+  }
+}
 .sl-markdown-content .sl-anchor-link:hover {
   color: var(--tone-ink);
 }
@@ -276,6 +283,25 @@
 @media (hover: none) {
   .vt-copy {
     opacity: 1;
+  }
+}
+/* On a phone a long line wraps inside its box, the first beside Copy. */
+@media (max-width: 760px) {
+  .vt-code pre {
+    padding: 16px 18px;
+    font-size: 13px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow-x: visible;
+  }
+  .vt-code > pre:first-child::before {
+    content: "";
+    float: inline-end;
+    width: 58px;
+    height: 20px;
+  }
+  .vt-code-title {
+    padding-inline: 18px 82px;
   }
 }
 .vt-prompt {
@@ -635,24 +661,27 @@
   width: fit-content;
   max-width: 100%;
   border: 1px solid var(--line);
-  border-radius: var(--r-btn);
+  border-radius: min(var(--r-btn), 22px);
   padding: 3px;
   background: var(--well);
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 .vt-tablist [role="tab"] {
   margin: 0;
   border: 0;
-  border-radius: var(--r-btn);
+  border-radius: min(var(--r-btn), 18px);
   padding: 6px 14px;
   background: none;
   color: var(--ink-2);
   font: 550 14px/1.5 var(--font-body);
   letter-spacing: inherit;
-  white-space: nowrap;
+  text-wrap: balance;
   cursor: pointer;
   transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+@media (max-width: 760px) {
+  .vt-tablist [role="tab"] {
+    min-height: 44px;
+  }
 }
 .vt-tablist [role="tab"]:hover {
   color: var(--ink);
@@ -684,6 +713,7 @@
     radial-gradient(520px 240px at 0% 0%, color-mix(in oklab, var(--tone) 22%, transparent), transparent 76%),
     radial-gradient(420px 180px at 100% 0%, color-mix(in oklab, var(--tone) 9%, transparent), transparent 76%),
     var(--card);
+  background-origin: border-box;
   box-shadow: var(--lift);
 }
 .vt-index section > * {
@@ -702,7 +732,7 @@
 .vt-index section::after {
   content: "";
   grid-column: 1;
-  grid-row: 1;
+  grid-row: 1 / span 2;
   width: 26px;
   height: 26px;
   margin: 13px;
