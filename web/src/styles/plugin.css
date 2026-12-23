@@ -8,19 +8,8 @@
   gap: 10px;
   min-width: 0;
 }
-.page-head h1 {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .page-head .screen__sub {
-  flex: 0 1000 auto;
   margin: 0;
-}
-.page-head > .btn {
-  flex: none;
 }
 /* In a chat's side panel: the title whole, what it is about beneath, a link at that line's end. */
 .page-head.is-panel {

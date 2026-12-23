@@ -43,6 +43,12 @@ extension AppModel {
         return agent.topic.flatMap { feed($0).asking }
     }
 
+    /// What is left of its approvals only its terminal answers.
+    private func waitsInTerminal(_ agent: WireOverviewAgent) -> Bool {
+        guard agent.state == .approval, let feed = agent.topic.map(feed) else { return false }
+        return feed.asking == nil && feed.asksText != nil
+    }
+
     /// Answers a needs-you card in place with the chat's own button. Once the
     /// press is sent the card collapses out of Needs you until the overview
     /// moves it; a press that cannot go leaves it, with why.
@@ -84,7 +90,7 @@ extension AppModel {
             }
             let waited = now.timeIntervalSince(answer.at)
             let open = self.asking(agent)
-            if let open, open != answer.message {
+            if open.map({ $0 != answer.message }) ?? waitsInTerminal(agent) {
                 // It asks something new.
                 next[key] = nil
             } else if open != nil, waited >= Self.answerPatience {

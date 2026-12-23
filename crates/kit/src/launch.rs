@@ -242,9 +242,12 @@ pub struct LaunchProject {
     /// Its chats run in a sandbox: read only where it lists no place.
     #[serde(default)]
     pub sandbox: bool,
-    /// Picked, and no longer listed since.
+    /// Picked, and no longer listed since; a shared one's sharer may only be away.
     #[serde(default)]
     pub gone: bool,
+    /// Its sharer shares it no more.
+    #[serde(default)]
+    pub unshared: bool,
 }
 
 impl LaunchProject {

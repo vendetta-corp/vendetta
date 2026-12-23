@@ -27,9 +27,11 @@ LINE = 'tests/slot: the compile cache (sccache) does not answer; building withou
 # PORT is the server's; HANG, a file: the number of clients the server leaves without an answer.
 # ASKED gets a line per answer. The client reports with no server too, as sccache's does.
 SCCACHE = f'''#!{sys.executable}
-import os, socket, sys
+import os, signal, socket, sys
 port, hang = int(os.environ['PORT']), os.environ['HANG']
 if os.environ.get('SCCACHE_START_SERVER'):
+    # The clean-up after a check spares what is called so: it ends itself if the test cannot.
+    signal.alarm(120)
     if os.path.exists('/proc/self/comm'):
         with open('/proc/self/comm', 'w') as comm:
             comm.write('sccache')

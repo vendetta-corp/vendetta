@@ -4,20 +4,22 @@
 import { Camera, ChevronDown, Crown, ImagePlus, Mic, Paperclip, Plus, Search, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readPaste } from "../kit/clipboard";
-import { type LaunchProject, defaultProject, idleWords, launchKey, launchProjects, rankProjects, sharedProjects } from "../kit/launch";
+import { type LaunchProject, defaultProject, idleWords, launchKey, launchProjects, launchTitle, rankProjects, sharedProjects } from "../kit/launch";
+import { agentToast } from "../kit/agentToasts";
 import { NEW_AGENT_WORDS, type ProjectRow } from "../kit/newAgent";
 import { withDraft } from "../kit/forward";
 import { duration } from "../kit/media";
 import { Recorder, type VoiceNote } from "../model/recorder";
 import { readLocal, writeLocal } from "../model/storage";
 import { type Outgoing, store, useApp } from "../model/store";
+import { pageCovered } from "../model/store/types";
 import { Button, Menu, Spinner, Switch, useMenu } from "./common";
 import { AttachmentTray, RecordingBar, VoiceButton, attachAll, prepareFiles } from "./Composer";
 import { PhotoEditor } from "./PhotoEditor";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 import { PlacePicker } from "./Places";
 import { CHATS } from "../kit/constants";
-import { heldProject, useNewAgent, useProjectRows } from "./newAgentForm";
+import { type NewAgentPicks, useChosenProject, useNewAgent, useProjectRows } from "./newAgentForm";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
 import { HostPick, LoginMenu, MenuButton, ProjectOption, ProjectSquare, ProviderMenu } from "./picks";
 import { finePointer } from "./viewport";
@@ -27,11 +29,34 @@ const DRAFT = "newChatDraft";
 const PANEL = 420;
 const GAP = 8;
 
+/** What a form held that closed while it started and was refused. */
+interface Held {
+  text: string;
+  attachments: Outgoing[];
+  note?: VoiceNote;
+  kind: "agent" | "manager";
+  ephemeral: boolean;
+  /** Where it was opened, and what it was to start. */
+  opened: string;
+  project: LaunchProject;
+  picks: NewAgentPicks;
+  /** The manager whose team it joins. */
+  inTeam?: string;
+}
+/** Those, the oldest first: each next form opens with one. */
+let refusedForms: Held[] = [];
+
+/** A form's opening text: a refused one's, then what else was left typed. */
+const leftTyped = (back?: Held) => {
+  const kept = readLocal(DRAFT, "");
+  return !back?.text || back.text === kept ? kept : [back.text, kept].filter((words) => words.trim()).join("\n");
+};
+
 /**
  * `draft`, from a page's New agent, leads the first message, before what was
  * left typed here; `project` is picked when it is one of the list's.
  */
-export function NewChat({ project: from, place: startOn, draft, inTeam, onClose }: { project?: string; /** The place picked to begin with, where the project has it. */ place?: string; draft?: string; inTeam?: string; onClose: () => void }) {
+export function NewChat({ project: from, place: startOn, draft, inTeam: joins, onClose }: { project?: string; /** The place picked to begin with, where the project has it. */ place?: string; draft?: string; inTeam?: string; onClose: () => void }) {
   const listed = useApp((s) => s.projects);
   const groups = useApp((s) => s.state.groups);
   const shared = useMemo(() => sharedProjects(groups), [groups]);
@@ -42,18 +67,27 @@ export function NewChat({ project: from, place: startOn, draft, inTeam, onClose 
   // The Master's chat as the list shows it: the most recently active of them, as an
   // owner with older, exited Master chats has several.
   const master = useApp((s) => s.masterTopic);
-  // The manager whose team it joins.
-  const lead = useApp((s) => (inTeam ? s.state.topics[inTeam]?.title : undefined));
 
-  const [text, setText] = useState(() => withDraft(readLocal(DRAFT, ""), draft));
-  const [attachments, setAttachments] = useState<Outgoing[]>([]);
+  const [back] = useState<Held | undefined>(refusedForms[0]);
+  const [text, setText] = useState(() => withDraft(leftTyped(back), draft));
+  const [attachments, setAttachments] = useState<Outgoing[]>(back?.attachments ?? []);
+  /** How many picks are being made ready to attach. */
+  const [preparing, setPreparing] = useState(0);
+  const closed = useRef(false);
   /** The attached photo open in the editor, by its place. */
   const [editing, setEditing] = useState<number>();
-  const [picked, setPicked] = useState<LaunchProject>();
+  const opened = JSON.stringify([from, startOn, joins]);
+  // Opened with a page's words, or from a project of its own, it starts as that says.
+  const [resumed] = useState(back && draft === undefined && (back.opened === opened || (from === undefined && joins === undefined)) ? back : undefined);
+  // The manager whose team it joins; a kept request's, while there is one: with it gone, the agent starts on its own.
+  const [kept] = useState(() => (resumed?.inTeam && (store.state.topics[resumed.inTeam]?.state ?? "exited") !== "exited" ? resumed.inTeam : undefined));
+  const inTeam = joins ?? kept;
+  const lead = useApp((s) => (inTeam ? s.state.topics[inTeam]?.title : undefined));
+  const [picked, setPicked] = useState<LaunchProject | undefined>(resumed?.project);
   /** A voice note whose start was refused, kept to be sent once one can. */
-  const [note, setNote] = useState<VoiceNote>();
-  const [ephemeral, setEphemeral] = useState(false);
-  const [kind, setKind] = useState<"agent" | "manager">("agent");
+  const [note, setNote] = useState<VoiceNote | undefined>(back?.note);
+  const [ephemeral, setEphemeral] = useState((draft === undefined && back?.ephemeral) || false);
+  const [kind, setKind] = useState<"agent" | "manager">((draft === undefined && back?.kind) || "agent");
   const [pickingPlace, setPickingPlace] = useState(false);
   const [busy, setBusy] = useState<"start" | "master" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,36 +107,39 @@ export function NewChat({ project: from, place: startOn, draft, inTeam, onClose 
   const recording = useApp(() => recorder.active);
 
   useEffect(() => {
-    store.refreshProjects();
     dialog.current?.showModal();
     // The keyboard comes up with the field, as on iOS.
     field.current?.focus();
-    return () => void recorder.finish(true);
-  }, [recorder]);
-  // Asked on every opening, as on iOS: a new model may have come since.
+    closed.current = false;
+    refusedForms = refusedForms.filter((held) => held !== back);
+    return () => {
+      closed.current = true;
+      void recorder.finish(true);
+    };
+  }, [recorder, back]);
+  // Asked on every opening, as on iOS: a project or a new model may have come since. Again once
+  // connected: a form opened before that has neither.
   useEffect(() => {
+    if (online || !store.projects) void store.refreshProjects();
     if (online) void store.refreshLaunchOptions();
   }, [online]);
   useEffect(() => writeLocal(DRAFT, text), [text]);
 
-  const project = heldProject(projects, picked) ?? (projects ? defaultProject(projects, from) : undefined);
+  const project = useChosenProject(projects, picked, projects && defaultProject(projects, from), from !== undefined);
   const managing = kind === "manager";
   const [startsAt] = useState(() => (startOn ? { project: from ?? CHATS, place: startOn } : undefined));
-  const { form, provider, choices, choice, team, lostPlace, pickPlace, pickProvider, pickLogin, setChoice, setTeam } = useNewAgent({ project, manager: managing, place: startsAt });
-  const rowOf = useProjectRows(projects, provider, form.provider);
+  const { form, provider, choices, choice, team, picked: picks, lostPlace, pickPlace, pickProvider, pickLogin, setChoice, setTeam } = useNewAgent({ project, manager: managing, place: startsAt, back: resumed?.picks });
+  const rowOf = useProjectRows(projects, provider, form.provider, managing);
   const after = idleWords(options?.ephemeral_after_ms ?? 30 * 60_000);
   const filled = !!text.trim() || attachments.length > 0;
-  // Photos and files go with a new agent's first message, never a manager's request; voice goes with both.
   const uploading = useApp((s) => s.creatingUpload);
-  const takesFiles = !managing;
-  const filesRefused = attachments.length > 0 && !takesFiles;
 
   /** Why nothing starts there as picked, typed or spoken. */
   const refused = form.refused ?? undefined;
   /** The place or project itself is why, said under the choices. */
   const blocked = !!refused && refused === form.note;
   const both = !!note && filled;
-  const canStart = (filled || !!note) && !both && !refused && busy === null && !filesRefused;
+  const canStart = (filled || !!note) && !both && !refused && busy === null && preparing === 0;
   // What a start was refused for may be past once it starts elsewhere, or what refuses it changes.
   const where = JSON.stringify(form.create);
   useEffect(() => setError(null), [where, form.refused]);
@@ -113,7 +150,7 @@ export function NewChat({ project: from, place: startOn, draft, inTeam, onClose 
   };
 
   const start = async (voice = note) => {
-    if (!project || busy !== null || (!voice && !filled)) return;
+    if (!project || busy !== null || preparing || (!voice && !filled)) return;
     if (refused) return setError(refused);
     if (voice && filled) return;
     setBusy("start");
@@ -121,20 +158,23 @@ export function NewChat({ project: from, place: startOn, draft, inTeam, onClose 
     const typed = text.trim();
     // Sent: the draft goes, and comes back only if the start is refused.
     writeLocal(DRAFT, "");
-    const launch = { ...form.create, ...(ephemeral ? { ephemeral: true } : {}), ...(inTeam ? { inTeam } : {}), voice };
-    const outcome = managing
-      ? await store.createAgent({ ...launch, manager: true, members: [], task: typed })
-      : await store.createAgent({ ...launch, prompt: typed || undefined, attachments: attachments.length ? attachments : undefined });
+    // Closed meanwhile, its chat opens unless something else is open by then.
+    const opens = () => !closed.current || !pageCovered();
+    const launch = { ...form.create, opens, ...(ephemeral ? { ephemeral: true } : {}), ...(inTeam ? { inTeam } : {}), voice, attachments: attachments.length ? attachments : undefined };
+    const outcome = await store.createAgent({ ...launch, ...(managing ? { manager: true, members: [], task: typed } : { prompt: typed || undefined }) });
     setBusy(null);
-    if (outcome.kind === "failed") {
-      writeLocal(DRAFT, text);
-      return setError(outcome.message);
+    if (outcome.kind !== "done") {
+      if (closed.current) refusedForms.push({ text, attachments, note: voice, kind, ephemeral, opened, project, picks, inTeam });
+      // Where a later form holds words of its own, they stay the draft.
+      if (!closed.current || !readLocal(DRAFT, "")) writeLocal(DRAFT, text);
+      return setError(outcome.kind === "failed" ? outcome.message : (agentToast("create", "uncertain", outcome.message)?.text ?? outcome.message));
     }
-    finish();
+    // Closed meanwhile, the draft and the screen are a later form's.
+    if (!closed.current) finish();
   };
 
   const toMaster = () => {
-    if (!master || busy !== null || both) return;
+    if (!master || busy !== null || preparing || both) return;
     if (note) store.sendVoice(master, note);
     else {
       if (!filled) return;
@@ -154,8 +194,15 @@ export function NewChat({ project: from, place: startOn, draft, inTeam, onClose 
   );
 
   const attach = async (list: File[]) => {
-    const prepared = await prepareFiles(list, attachments.length);
-    setAttachments((a) => attachAll(a, prepared));
+    // What is being sent takes nothing more.
+    if (busy !== null) return;
+    setPreparing((n) => n + 1);
+    try {
+      const prepared = await prepareFiles(list, attachments.length);
+      setAttachments((a) => attachAll(a, prepared));
+    } finally {
+      setPreparing((n) => n - 1);
+    }
   };
 
   const toMessage = () => field.current?.focus();
@@ -281,7 +328,7 @@ export function NewChat({ project: from, place: startOn, draft, inTeam, onClose 
               <span className="new-chat__whose" aria-hidden>
                 Its team runs on
               </span>
-              <ChoicePicker key={`team-${choices.provider}`} quiet provider={choices} choice={team} onChange={setTeam} onModelEnter={toMessage} names={{ model: "Team model", effort: "Team effort" }} defaults={teamDefaults(choices, options, project?.name)} />
+              <ChoicePicker key={`team-${choices.provider}`} quiet provider={choices} choice={team} onChange={setTeam} onModelEnter={toMessage} names={{ model: "Team model", effort: "Team effort" }} defaults={teamDefaults(choices, options, project?.group ? undefined : project?.name)} />
             </div>
           )}
         </div>
@@ -299,9 +346,8 @@ export function NewChat({ project: from, place: startOn, draft, inTeam, onClose 
             </div>
           )}
           {busy === "start" && uploading !== undefined && <p role="status">Uploading {Math.floor(uploading * 100)}%</p>}
-          {busy === "start" && uploading === undefined && text.trim() && !managing && <p>It gets your message once it is ready.</p>}
+          {busy === "start" && uploading === undefined && text.trim() && <p>It gets your message once it is ready.</p>}
           {both && <p className="new-chat__refused">A voice note goes alone: clear the message, or remove the note.</p>}
-          {filesRefused && <p className="new-chat__refused">A manager's request is text or a voice note: remove the attachments, or start an Agent.</p>}
           {error && error !== form.note && (
             <p className="new-chat__error" role="alert">
               {error}
@@ -309,13 +355,12 @@ export function NewChat({ project: from, place: startOn, draft, inTeam, onClose 
           )}
         </div>
         <footer className="new-chat__foot">
-          {/* A manager's request is text or a voice note, as on iOS. */}
-          {takesFiles && <Button variant="ghost" label="Attach" icon={<Plus size={18} />} onClick={attachMenu.fromButton} disabled={recording} />}
+          <Button variant="ghost" label="Attach" icon={<Plus size={18} />} onClick={attachMenu.fromButton} disabled={recording || busy !== null} />
           <FormatBar field={field} className="new-chat__format" />
           <span className="new-chat__spacer" />
           {/* Always there for an agent, waiting for something to send. */}
           {master && !managing && !inTeam && (
-            <Button variant="ghost" className="new-chat__master" icon={<Crown size={15} />} onClick={toMaster} disabled={!(filled || note) || both || busy !== null || recording} label={NEW_AGENT_WORDS.to_master_said} title="Send this to the Master's chat instead">
+            <Button variant="ghost" className="new-chat__master" icon={<Crown size={15} />} onClick={toMaster} disabled={!(filled || note) || both || busy !== null || preparing > 0 || recording} label={NEW_AGENT_WORDS.to_master_said} title="Send this to the Master's chat instead">
               {NEW_AGENT_WORDS.to_master}
             </Button>
           )}
@@ -390,7 +435,7 @@ function ProjectPicker({ projects, chosen, rowOf, onPick }: { projects?: LaunchP
   return (
     <div className="project-menu">
       <button ref={button} type="button" className="pick pick--project" aria-haspopup="listbox" aria-expanded={open} aria-label={`Project: ${chosen?.name ?? "none"}`} onClick={() => setOpen(!open)}>
-        {chosen && <ProjectSquare project={chosen.name} />}
+        {chosen && <ProjectSquare project={launchTitle(chosen)} />}
         <span className="pick__value">{chosen?.name ?? (!projects ? "Projects…" : projects.length ? "Choose a project" : "No projects yet")}</span>
         <ChevronDown size={12} className="pick__chevron" aria-hidden />
       </button>

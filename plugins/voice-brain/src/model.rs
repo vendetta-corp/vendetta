@@ -7,9 +7,10 @@ use serde_json::json;
 use std::{
     io::{BufRead, BufReader, Read, Write},
     path::Path,
-    process::{Child, Stdio},
+    process::Stdio,
     sync::mpsc::{self, Sender},
 };
+use vendetta_protocol_rt::child::OwnedChild;
 
 /// The longest line the process writes.
 const MAX_LINE: u64 = 256 * 1024;
@@ -28,9 +29,9 @@ pub(crate) trait Turns: Send {
     fn turn(&self, id: u64, text: &str);
 }
 
-/// The running process. Dropping it ends it.
+/// The running process. Dropping it ends it, and the harness it runs.
 pub(crate) struct Process {
-    child: Child,
+    _child: OwnedChild,
     input: Sender<String>,
 }
 
@@ -43,7 +44,8 @@ impl Process {
         each: impl Fn(Line) + Send + Sync + 'static,
     ) -> Result<Self> {
         std::fs::create_dir_all(folder)?;
-        let mut child = std::process::Command::new(&argv[0])
+        let mut command = std::process::Command::new(&argv[0]);
+        command
             .args(&argv[1..])
             .current_dir(folder)
             // Never an agent: discovery skips processes carrying this marker.
@@ -51,8 +53,8 @@ impl Process {
             .envs(env.iter().cloned())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
+            .stderr(Stdio::null());
+        let mut child = OwnedChild::spawn(&mut command)
             .map_err(|_| anyhow!("the model process could not start"))?;
         let mut stdin = child.stdin.take().context("the model's input")?;
         let stdout = child.stdout.take().context("the model's output")?;
@@ -74,7 +76,10 @@ impl Process {
             read(stdout, &*each);
             each(Line::Gone);
         });
-        Ok(Self { child, input })
+        Ok(Self {
+            _child: child,
+            input,
+        })
     }
 }
 
@@ -83,13 +88,6 @@ impl Turns for Process {
         let _ = self
             .input
             .send(json!({"type": "turn", "id": id, "text": text}).to_string());
-    }
-}
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 

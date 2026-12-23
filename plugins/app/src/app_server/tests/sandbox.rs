@@ -182,7 +182,7 @@ impl Sandbox {
             "read_agent_question" => {
                 ok(json!({"id": params["id"], "question": null, "images_supported": false}))
             }
-            "read_agent_approval" => ok(json!({"id": params["id"], "approval": null})),
+            "read_agent_approval" => ok(json!({"id": params["id"], "approvals": []})),
             "read_agent" => ok(
                 json!({"id": params["id"], "untrusted": true, "input_ready": true,
                                       "input_blocked_reason": null, "text": ""}),

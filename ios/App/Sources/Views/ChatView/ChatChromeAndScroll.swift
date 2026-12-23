@@ -176,9 +176,9 @@ extension AppModel {
     /// Where a chat's agent runs: its project, its place (`arch · sandbox home`), and
     /// its provider, those the app knows. A worker out of reach says so apart, by name.
     func runsIn(_ info: Topic) -> [String?] {
-        let provider = history.first { $0.topic == info.id }?.provider
+        let provider = historyProvider(for: info.id)
         let at = unreachableWorker(info) == nil ? place(of: info)?.full : nil
-        return [info.group == nil ? nil : state.projectName(info), at, provider.map(harnessName)]
+        return [info.group == nil ? nil : listing.projectName(info), at, provider.map(harnessName)]
     }
 }
 

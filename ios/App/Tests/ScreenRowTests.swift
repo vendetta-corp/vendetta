@@ -393,12 +393,35 @@ final class ScreenRowTests: XCTestCase {
         XCTAssertNil(AskFold().cut, "unknown until measured")
     }
 
-    @Observable final class Fold { var now = AskFold() }
+    /// Another approval that comes to wait changes the words of the one being read, not the request: it stays open.
+    func testAnOpenedAskStaysOpenUntilAnotherRequestTakesItsPlace() {
+        let fold = Fold()
+        let ask = Array(repeating: "git push origin release", count: 40).joined(separator: " ")
+        fold.request = "one"
+        _ = show(AskHost(text: ask, fold: fold))
+        draw { fold.now.cut == true }
+        fold.now.open = true
+        draw { fold.now.cut == false }
+        let whole = fold.now.whole
+        fold.before = String(repeating: "2 approvals · ", count: 12)
+        draw { fold.now.whole > whole }
+        XCTAssertGreaterThan(fold.now.whole, whole)
+        XCTAssertTrue(fold.now.open)
+        fold.request = "two"
+        draw { !fold.now.open }
+        XCTAssertFalse(fold.now.open)
+    }
+
+    @Observable final class Fold {
+        var now = AskFold()
+        var before = ""
+        var request: String?
+    }
 
     private struct AskHost: View {
         var text: String
         @Bindable var fold: Fold
-        var body: some View { AskLine(text: text, fold: $fold.now) }
+        var body: some View { AskLine(text: fold.before + text, request: fold.request, fold: $fold.now) }
     }
 
     func testAnArgumentsNameAndValueAreToldApart() {
@@ -997,9 +1020,10 @@ final class ScreenRowTests: XCTestCase {
 
     /// An approval that doesn't say what it is for names its tool once: waiting, answered, opened and to VoiceOver.
     func testAnApprovalWithoutATitleNamesItsToolOnce() throws {
-        func card(_ title: String?) throws -> ApprovalCard {
+        func card(_ title: String?, agent: String? = nil) throws -> ApprovalCard {
             var fields: [String: JSON] = ["tool": "Deploy", "decision": "allowed"]
             if let title { fields["title"] = .string(title) }
+            if let agent { fields["agent"] = .string(agent) }
             let approval = try JSONDecoder().decode(WireApproval.self, from: JSONEncoder().encode(JSON.object(fields)))
             return try XCTUnwrap(Approvals.card(approval))
         }
@@ -1010,6 +1034,10 @@ final class ScreenRowTests: XCTestCase {
         let titled = try card("Ship the shop")
         XCTAssertEqual([titled.settled(opened: false), titled.settled(opened: true)], ["Deploy · Ship the shop", "Deploy"])
         XCTAssertTrue(titled.spoken.hasSuffix("Deploy, Ship the shop"))
+        // A subagent's says whose it was at the end.
+        let subagents = try card("Ship the shop", agent: "Link check")
+        XCTAssertEqual([subagents.settled(opened: false), subagents.settled(opened: true)], ["Deploy · Ship the shop · Link check", "Deploy"])
+        XCTAssertTrue(subagents.spoken.hasSuffix("Deploy, Ship the shop, subagent Link check"))
     }
 
     /// In the largest letters what an answered approval says is whole, however long the tool's name.

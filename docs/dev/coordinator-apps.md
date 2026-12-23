@@ -75,6 +75,8 @@ worker (the Master's first) and is served there, in the worker's process, as plu
   key's subscriptions. A linked worker's otherwise quiet app still pushes to its own key's
   subscriptions when the coordinator's app holds another key. APNs needs no key: the coordinator
   pushes to every iPhone.
+- Only the owner's own workers take part: a host a worker made is sent no devices, only the
+  revoked list, none are adopted from it, and the registry keeps no `app_url` for it.
 - Never drop: devices are merged both ways, never replaced; of a device both hold, the one seen
   later wins (ties: the worker's on the coordinator, the worker's own on the worker). Registering
   a push token, web push subscription, or Live Activity counts as seen.
