@@ -134,7 +134,7 @@ pub(super) fn take_held(link: &Arc<Link>, links: &Arc<Links>) {
 /// that are cut: the longest one waits in its sandbox. One that ended sooner
 /// says so at the first ask that reaches it.
 const HELD: Duration = Duration::from_millis(vendetta_protocol::secrets::MAX_WAIT_MS)
-    .saturating_add(crate::people::sandboxes::host_calls::WAIT);
+    .saturating_add(crate::people::sandboxes::secrets::SLACK);
 
 /// Serves one of a sandbox's calls: not one served already, as its announcement
 /// and a new link's look at the held ones both name it, nor past the most a

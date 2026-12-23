@@ -41,7 +41,7 @@ const MAX_PAYLOAD: usize = 1024 * 1024;
 /// among the host's calls.
 const MAX_WAITING: usize = 16;
 /// Room beyond the owner's wait for the host's own work and the link.
-const SLACK: Duration = Duration::from_secs(40);
+pub(super) const SLACK: Duration = Duration::from_secs(40);
 
 vendetta_instance::instance_local! {
     static WAITING: AtomicUsize = AtomicUsize::new(0);
