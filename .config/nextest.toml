@@ -1,5 +1,5 @@
 # Written by scripts/build-speed/gate_slow_tests.py: the gate (tests/rust-tests --gate)
-# leaves these 95 slow tests to nightly, which runs every test.
+# leaves these 97 slow tests to nightly, which runs every test.
 # A test is marked slow by its line here, in the change that makes it slow (docs/dev/gate.md).
 [profile.gate]
 default-filter = """not (
@@ -48,6 +48,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::fleet_projects::a_project_has_checkouts_on_each_worker_and_its_file_places_an_agent_on_b)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::group_members::a_host_vendetta_made_is_a_place_of_its_own_and_keeps_no_groups)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::group_members::a_keeper_on_another_worker_asks_its_member_by_the_coordinators_word_alone)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::group_members::a_member_the_owner_paused_is_started_by_their_own_ask_alone)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::group_members::an_exited_member_is_started_again_once_for_two_groups_turns)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::held_replies::a_held_reply_of_a_sandboxs_agent_shows_on_its_host)) |
   (binary_id(=vendetta::bin/vendetta) & test(=fleet_tests::held_replies::a_held_reply_shows_on_another_worker_of_the_fleet)) |
@@ -65,6 +66,7 @@ default-filter = """not (
   (binary_id(=vendetta::bin/vendetta) & test(=world::group_members::a_manager_hears_nothing_of_a_groups_turn_and_the_owner_only_what_waits_for_them)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::group_sandbox::a_sandbox_is_a_place_whose_agents_take_turns_inside_until_it_is_made_again)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::project_file::a_declared_agent_is_resumed_in_its_conversation_whatever_the_file)) |
+  (binary_id(=vendetta::bin/vendetta) & test(=world::project_file::a_groups_ask_starts_a_paused_agent_by_the_owners_word_alone)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::project_file::closing_pauses_a_declared_agent_and_deleting_its_conversation_starts_it_fresh)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::project_file::crash_loops_and_uncertain_starts_fail_and_an_unmatched_place_waits)) |
   (binary_id(=vendetta::bin/vendetta) & test(=world::project_file::trusting_starts_the_declared_team_whose_schedules_follow_the_file)) |
