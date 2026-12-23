@@ -26,12 +26,11 @@ Notes for `people::sandboxes`, `crates/provision`, `plugins/provision-*`, `crate
 
 ## Attached sandboxes
 
-A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sandboxes, through its provisioner. Here an attached sandbox serves no sockets, copies nothing in, skips ownership labels, and never reaps (the host renames `VENDETTA_ATTACH` to `VENDETTA_ATTACHED` inside so its reaper leaves ours alone). Proxies, sharing, project files, and `update-all` leave it out; the CLI refuses what only its host does.
+A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sandboxes, through its provisioner. Here an attached sandbox serves no sockets, copies nothing in, skips ownership labels, and never reaps. Proxies, sharing, project files, and `update-all` leave it out; the CLI refuses what only its host does.
 
 ## Attach pane
 
 - Never ends on its own, so a session it alone fills, and the owner's client, survive a stop. Its argv keeps the attach's arguments; `route.rs` finds it by them.
-- Every 2 s it execs a replaced installed binary in place (same pid, pty, argv, child); a failed exec keeps the old image.
 
 ## Updates
 
@@ -46,4 +45,3 @@ A host running its own Vendetta (`vendetta = true`): only that Vendetta's own sa
 - Each proxied connection is a pipe joined on the host to the socket of that name only, never a path the sandbox names.
 - Any change to the lines or to channel/pipe numbering bumps `LINK_PROTOCOL`.
 - Only a message or a launch waits for the next link (`link/command.rs`'s `WAITS`): twice does harm, or nobody would see it was lost. Its callers give it a connection of its own; the chat router's thread waits for it, 60 s at most. A loop with a heartbeat calls inside `Heartbeat::step`.
-- Nothing spins on a refused pipe: the reporter takes 256 connections/s per socket at most; `vendetta mcp-bridge` drops a refused connection's token and backs off.
