@@ -210,21 +210,25 @@ fn an_answer_or_a_resume_the_worker_holds_keeps_nothing_else_waiting() {
             Ok(reply.clone())
         });
     }
-    let peek = |flow: &Flow, app: &mut App, pane: usize| {
-        app.selected = app
-            .rows
-            .iter()
-            .position(|row| row.pane == Some(pane) && row.kind != Kind::Session)
-            .unwrap();
-        flow.key_with(app, KeyCode::Char('K'), KeyModifiers::SHIFT);
-        rendered(app, 100, 24);
-        flow.key(app, KeyCode::Char('1'));
-    };
-    for held in ["question", "approval", "resume"] {
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| row.pane == Some(0) && row.kind != Kind::Session)
+        .unwrap();
+    for held in ["approval", "resume", "question"] {
         match held {
-            "question" => peek(&flow, &mut app, 1),
-            "approval" => peek(&flow, &mut app, 0),
-            _ => app.resume(flow.terminals.socket(), &exited),
+            "approval" => {
+                flow.key_with(&mut app, KeyCode::Char('K'), KeyModifiers::SHIFT);
+            }
+            "resume" => app.resume(flow.terminals.socket(), &exited),
+            // By state, the approval leads.
+            _ => "Uj ".chars().for_each(|key| {
+                flow.key(&mut app, KeyCode::Char(key));
+            }),
+        }
+        if held != "resume" {
+            rendered(&mut app, 100, 24);
+            flow.key(&mut app, KeyCode::Char('1'));
         }
         let method = asks.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(method.contains(held), "{method}");
