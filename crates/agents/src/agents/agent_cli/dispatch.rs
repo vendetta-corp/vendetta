@@ -6,7 +6,8 @@ use super::format::{
 };
 use super::resolve::{
     RESUME_READY, Scope, Target, checkout_here, conversation, conversations, default_provider,
-    handle, live_or_exited, resolve, resolve_entry, resolve_id, resume_for_input,
+    handle, listed_key, listed_keys, live_or_exited, resolve, resolve_entry, resolve_id,
+    resume_for_input,
 };
 use super::{Command, CreateArgs, PlanAction, ServiceCommand};
 use anyhow::{Context, Result, bail, ensure};
@@ -94,8 +95,8 @@ fn finish(result: Result<Value>) -> Result<()> {
 fn find(client: &Client, text: &str, limit: Option<usize>) -> Result<Value> {
     let reference = reference::parse(text);
     let own = vendetta_base::enrollment::worker_id();
-    let needle = text.trim().to_lowercase();
-    ensure!(!needle.is_empty(), "Name something to find");
+    ensure!(!text.trim().is_empty(), "Name something to find");
+    let needle = listed_key(text.trim())?.to_lowercase();
     let matches = |entry: &Value| -> bool {
         let key = entry["conversation_key"].as_str().unwrap_or_default();
         if let Some(reference) = &reference {
@@ -414,6 +415,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     ("prompt", json!(prompt)),
                     ("ephemeral", json!(ephemeral.then_some(true))),
                     ("role", json!(role)),
+                    ("caller", json!(super::named_agent())),
                     (
                         "team",
                         json!(
@@ -550,24 +552,33 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             agents: conversations(client, &agents)?,
             muted: false,
         })?,
-        Command::Keep { agents } => typed(KeepAgents { agents, kept: true })?,
+        Command::Keep { agents } => typed(KeepAgents {
+            agents: listed_keys(&agents)?,
+            kept: true,
+        })?,
         Command::Unkeep { agents } => typed(KeepAgents {
-            agents,
+            agents: listed_keys(&agents)?,
             kept: false,
         })?,
         Command::Ephemeral { agents, off } => typed(EphemeralAgents {
-            agents,
+            agents: listed_keys(&agents)?,
             ephemeral: !off,
         })?,
         Command::AutoDelete { dry_run: _ } => typed(AutoDeletePlan {})?,
-        Command::Delete { agent } => typed(DeleteAgent {
-            agent: match conversation(client, &agent) {
-                Ok(conversation) => conversation,
-                // One no listing knows may still have chats: the worker looks.
-                Err(_) if vendetta_protocol::conversation_identity(&agent).is_some() => agent,
-                Err(error) => return Err(error),
-            },
-        })?,
+        Command::Delete { agent } => {
+            let agent = listed_key(&agent)?;
+            typed(DeleteAgent {
+                agent: match conversation(client, agent) {
+                    Ok(conversation) => conversation,
+                    // One no listing knows may still have chats: the worker looks.
+                    Err(_) if vendetta_protocol::conversation_identity(agent).is_some() => {
+                        agent.to_owned()
+                    }
+                    Err(error) => return Err(error),
+                },
+                caller: super::named_agent(),
+            })?
+        }
         Command::Options => typed(LaunchOptions {})?,
         Command::Resume { conversation } => typed(ResumeAgent {
             id: resolve_id(client, &conversation, Scope::Exited)?,
