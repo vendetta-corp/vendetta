@@ -1730,7 +1730,8 @@ final class ChatScrollTests: XCTestCase {
             phases: [WireProgressPhase(name: "Fix", items: [item])])
         let row = try XCTUnwrap(ChatBubble.Row(
             message: message, look: XCTUnwrap(kitLooks([message])[message.id]), day: nil, collapsed: false, active: false, hidesToolCalls: false, sender: nil))
-        guard case .kicker(let heading)? = ChatBubble.content(row).parts.first else { return XCTFail("a heading") }
+        guard case .kicker(let heading, let spoken)? = ChatBubble.content(row).parts.first else { return XCTFail("a heading") }
+        XCTAssertEqual(spoken, "Progress 0 of 5", "VoiceOver reads no gap")
         XCTAssertEqual(heading.string, "Progress\u{FFFC}0/5")
         for line in [heading, ChatBubble.moreTitle("Show more", expand: true)] {
             line.enumerateAttributes(in: NSRange(location: 0, length: line.length)) { attributes, _, _ in

@@ -109,7 +109,8 @@ enum ChatBubble {
 
     /// One part of a row's content, top to bottom.
     enum Part {
-        case kicker(NSAttributedString)
+        /// A small heading, and what VoiceOver says for it when not its text.
+        case kicker(NSAttributedString, spoken: String? = nil)
         case text(NSAttributedString, top: CGFloat)
         /// Text on at most so many lines.
         case lines(NSAttributedString, Int)
@@ -422,7 +423,7 @@ enum ChatBubble {
         let heading = NSMutableAttributedString(string: "Progress", attributes: [.font: kickerFont, .foregroundColor: Quiet.mutedUI])
         heading.append(gap(6))
         heading.append(NSAttributedString(string: "\(done)/\(total)", attributes: [.font: timeFont, .foregroundColor: Quiet.mutedUI]))
-        return .kicker(heading)
+        return .kicker(heading, spoken: "Progress \(done) of \(total)")
     }
 
     /// A plan's items as `ProgressItemRow` draws them, under their phases' names when there are several.
