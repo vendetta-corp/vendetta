@@ -339,7 +339,8 @@ progress_seconds = 15
                 answer(turn, ['Stopping it. <stop/>'])
                 assert spoken(stop['turn']) == 'Stopping it. ', calls('say')
                 turn = next_turn(3)
-                assert turn['text'].endswith('[floor] failed stop: unavailable'), turn
+                assert turn['text'].endswith(
+                    "[floor] failed stop: The agent didn't take the interrupt; its turn may have just ended."), turn
                 answer(turn, ['It could not be stopped.'])
                 print('PASS <stop/> reaches the worker for the focused agent; its refusal is a failed floor')
 
