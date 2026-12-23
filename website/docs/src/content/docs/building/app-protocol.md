@@ -255,8 +255,8 @@ Events (`type`):
   last state reported, and no input). A shared project is full access: the chat works as
   one's own, but stopping and deleting it stay with the sharer, as does resuming one
   the sharer's project file declares; its `declared` shows with `folder` empty. Clients
-  show "Shared by NAME" on its rows and header and offer no Stop or Delete. History entries and overview
-  agents carry the same `shared`. `shares` `[{id,name}]`, on a chat
+  show "Shared by NAME" on its rows and header and offer no Stop, Delete, Keep, or Make ephemeral. History
+  entries and overview agents carry the same `shared`, and clients offer none of these there either. `shares` `[{id,name}]`, on a chat
   of a project this person shares, lists who has it; clients show "Shared with …".
   `start` `{phase,reason?,since_ms,retry?,manager?}`, only on a new agent's chat until the
   agent is ready (see [A new agent's start](#a-new-agents-start)).
