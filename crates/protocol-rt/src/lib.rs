@@ -9,6 +9,7 @@ pub mod deadline;
 pub mod deletion;
 pub mod dirs;
 pub mod idle;
+mod lasting;
 mod open_files;
 pub mod poller;
 pub mod process;
@@ -43,6 +44,13 @@ pub use supervised::{
 };
 pub use terminal_tmux::{TERMINAL_TMUX, TerminalTmux, default_tmux_socket};
 pub use watchdog::{ARENAS, Heartbeat, WORKER_ARENAS, few_arenas};
+
+/// Programs run within bounds: [`child::OwnedChild`] ends with this process,
+/// [`child::LastingChild`] goes on.
+pub mod child {
+    pub use crate::lasting::LastingChild;
+    pub use vendetta_child::*;
+}
 
 /// A monotonic clock of a few milliseconds' resolution that costs no system
 /// call: on Linux `CLOCK_MONOTONIC_COARSE`, read from memory the kernel

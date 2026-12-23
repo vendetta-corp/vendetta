@@ -30,12 +30,12 @@ its tools (`vendetta-harness-NAME tools-home`): one that does not answer a folde
 `VENDETTA_TEST_HARNESS_HOME` (a build from before the hook) is refused, so no worker started on it
 registers in the user's files (tests/own_folders_stale.py).
 
-Processes are sampled from /proc; without it (macOS) from `ps` (procs.py).
+Processes are sampled from /proc; without it (macOS) from `ps` (procs.py), which
+shows no environment of macOS's own programs.
 """
 
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -44,6 +44,7 @@ from pathlib import Path
 
 import procs
 import real_harness
+import relay
 
 FOLDERS = ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME')
 MARK = 'VENDETTA_OWN_FOLDERS'
@@ -287,9 +288,8 @@ def main(argv):
             raise
     try:
         token = uuid.uuid4().hex
-        child = subprocess.Popen(command, env={**env, MARK: token})
-        for name in ('SIGINT', 'SIGTERM', 'SIGHUP'):
-            signal.signal(getattr(signal, name), lambda number, _: child.send_signal(number))
+        child = subprocess.Popen(command, env={**env, MARK: token}, start_new_session=True)
+        relay.listen(child)
         states, used = set(), set()
         while True:
             sample(token, real, states, used)
@@ -341,4 +341,7 @@ def main(argv):
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1:]))
+    code = main(sys.argv[1:])
+    if -code in relay.SIGNALS:
+        relay.end(-code)
+    sys.exit(code if code >= 0 else 128 - code)

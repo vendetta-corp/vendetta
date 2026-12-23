@@ -2,15 +2,15 @@
 
 use std::env;
 use std::io::{Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
+use vendetta_child::{OwnedChild, exited};
 use vendetta_dictation::frontend::Outcome;
 
 use crate::settings::Settings;
@@ -160,28 +160,23 @@ fn copy_to_clipboard(transcript: &str, config: &Settings) -> Result<()> {
         .args(["--type", "text/plain;charset=utf-8"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0);
-    let mut child = command.spawn().context("could not run wl-copy")?;
-    let Some(mut stdin) = child.stdin.take() else {
-        terminate_child_group(&mut child);
-        bail!("wl-copy did not expose standard input");
-    };
+        .stderr(Stdio::null());
+    let mut child = OwnedChild::spawn(&mut command).context("could not run wl-copy")?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .context("wl-copy did not expose standard input")?;
     let (write_result, written) = mpsc::sync_channel(1);
     let transcript_bytes = transcript.as_bytes().to_vec();
-    if let Err(error) = thread::Builder::new()
+    thread::Builder::new()
         .name("dictation-clipboard".into())
         .spawn(move || {
             let result = stdin.write_all(&transcript_bytes);
             let _ = write_result.send(result);
         })
-    {
-        terminate_child_group(&mut child);
-        return Err(error).context("could not start the wl-copy input worker");
-    }
-    let status = wait_for_child_until(&mut child, deadline, timeout, &config.wl_copy_command)?;
-    receive_before_deadline(written, deadline, &mut child, &config.wl_copy_command)
-        .context("wl-copy could not read the transcript")??;
+        .context("could not start the wl-copy input worker")?;
+    let (written, status) = finish(written, child, deadline, timeout, &config.wl_copy_command)?;
+    written.context("wl-copy could not read the transcript")?;
     if !status.success() {
         bail!("wl-copy could not set the clipboard");
     }
@@ -232,36 +227,20 @@ fn command_timeout(config: &Settings) -> Duration {
     Duration::from_millis(config.command_timeout_ms)
 }
 
-#[cfg(test)]
-fn run_for_status(command: &mut Command, timeout: Duration, name: &str) -> Result<ExitStatus> {
-    let deadline = Instant::now() + timeout;
-    command.process_group(0);
-    let mut child = command
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .with_context(|| format!("could not run {name}"))?;
-    wait_for_child_until(&mut child, deadline, timeout, name)
-}
-
 fn run_with_output(
     command: &mut Command,
     timeout: Duration,
     name: &str,
 ) -> Result<(ExitStatus, Vec<u8>)> {
     let deadline = Instant::now() + timeout;
-    command.process_group(0);
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .with_context(|| format!("could not run {name}"))?;
-    let Some(stdout) = child.stdout.take() else {
-        terminate_child_group(&mut child);
-        bail!("{name} did not expose standard output");
-    };
+    command.stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = OwnedChild::spawn(command).with_context(|| format!("could not run {name}"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .with_context(|| format!("{name} did not expose standard output"))?;
     let (output_result, output_receiver) = mpsc::sync_channel(1);
-    if let Err(error) = thread::Builder::new()
+    thread::Builder::new()
         .name("dictation-command-output".into())
         .spawn(move || {
             let mut output = Vec::new();
@@ -271,74 +250,44 @@ fn run_with_output(
                 .map(|_| output);
             let _ = output_result.send(result);
         })
-    {
-        terminate_child_group(&mut child);
-        return Err(error).with_context(|| format!("could not start the {name} output worker"));
-    }
-    let status = wait_for_child_until(&mut child, deadline, timeout, name)?;
-    let output = receive_before_deadline(output_receiver, deadline, &mut child, name)
-        .with_context(|| format!("{name} output was not available"))??;
+        .with_context(|| format!("could not start the {name} output worker"))?;
+    let (output, status) = finish(output_receiver, child, deadline, timeout, name)?;
+    let output = output.with_context(|| format!("{name} output was not available"))?;
     if output.len() as u64 > MAX_HYPRCTL_OUTPUT_BYTES {
         bail!("{name} returned unexpectedly large output");
     }
     Ok((status, output))
 }
 
-fn receive_before_deadline<T>(
-    receiver: Receiver<T>,
-    deadline: Instant,
-    child: &mut Child,
-    name: &str,
-) -> Result<T> {
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    match receiver.recv_timeout(remaining) {
-        Ok(value) => Ok(value),
-        Err(RecvTimeoutError::Timeout) => {
-            terminate_child_group(child);
-            bail!("{name} retained an I/O pipe beyond its deadline");
-        }
-        Err(RecvTimeoutError::Disconnected) => {
-            terminate_child_group(child);
-            bail!("{name} I/O worker stopped unexpectedly");
-        }
-    }
-}
-
-fn wait_for_child_until(
-    child: &mut Child,
+/// What the thread at `child`'s pipe gave, and then `child`'s exit, both by `deadline`:
+/// else `child` is ended, with what it left holding the pipe.
+fn finish<T>(
+    pipe: Receiver<T>,
+    mut child: OwnedChild,
     deadline: Instant,
     timeout: Duration,
     name: &str,
-) -> Result<ExitStatus> {
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status),
-            Ok(None) if Instant::now() < deadline => {
-                thread::sleep(Duration::from_millis(5));
-            }
-            Ok(None) => {
-                terminate_child_group(child);
-                bail!("{name} timed out after {} ms", timeout.as_millis());
-            }
-            Err(error) => {
-                terminate_child_group(child);
-                return Err(error).with_context(|| format!("could not wait for {name}"));
+) -> Result<(T, ExitStatus)> {
+    let late = || format!("{name} timed out after {} ms", timeout.as_millis());
+    match pipe.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(value) => {
+            let status = child
+                .wait_until(deadline)
+                .with_context(|| format!("could not wait for {name}"))?;
+            Ok((value, status.with_context(late)?))
+        }
+        Err(error) => {
+            let ended = matches!(exited(&child), Ok(Some(_)));
+            child.end(Duration::ZERO);
+            match error {
+                RecvTimeoutError::Disconnected => bail!("{name} I/O worker stopped unexpectedly"),
+                RecvTimeoutError::Timeout if ended => {
+                    bail!("{name} retained an I/O pipe beyond its deadline")
+                }
+                RecvTimeoutError::Timeout => bail!(late()),
             }
         }
     }
-}
-
-fn terminate_child_group(child: &mut Child) {
-    unsafe extern "C" {
-        fn kill(pid: i32, signal: i32) -> i32;
-    }
-    if let Ok(raw_pid) = i32::try_from(child.id()) {
-        // The child leads its own process group; take its descendants too.
-        // SAFETY: kill takes plain integers and reads no memory.
-        unsafe { kill(-raw_pid, 9) };
-    }
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 #[cfg(unix)]
@@ -554,7 +503,7 @@ esac
         let mut command = Command::new("sh");
         command.args(["-c", "sleep 1"]);
 
-        let error = run_for_status(&mut command, Duration::from_millis(10), "fixture")
+        let error = run_with_output(&mut command, Duration::from_millis(10), "fixture")
             .unwrap_err()
             .to_string();
 

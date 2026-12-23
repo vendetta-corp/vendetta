@@ -337,7 +337,7 @@ def main():
         return 'Shopping list' in line[:90] and '⇄' in line
 
     def project_row(line):
-        return 'groceries ⇄ Georgi' in line
+        return 'groceries · Georgi' in line
 
     try:
         # georgi, a person on this host; their worker stops, and the

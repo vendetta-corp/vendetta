@@ -12,6 +12,7 @@ import {
   agentLine,
   agentSetup,
   fileView,
+  placeholderId,
   awaitsApproval,
   canStart,
   canTrust,
@@ -26,6 +27,7 @@ import {
 import type { PendingItem } from "../kit/wire";
 import { store, useApp } from "../model/store";
 import { Button, ChatPicture, type Confirmation, Dialog, MutedMark, PlaceLine, RuledRow, RuledTable, SectionLabel, StateGlyph, cx, usePlace, useShown } from "./common";
+import { TeamFoldButton, type TeamProps } from "./TopicRow";
 
 /** Trusting starts every agent and adds every schedule the file declares, as the hash it carries names them. */
 export function trustConfirmation(file: ProjectFile): Confirmation {
@@ -244,7 +246,7 @@ const DeclaredId = ({ id }: { id: string }) => (
 /** What the project's page says already. */
 const SAID_ABOVE = ["project", "manager"] as const;
 
-export function DeclaredRow({ file, agent, depth, onConfirm }: { file: ProjectFile; agent: DeclaredAgent; depth: number; onConfirm: (c: Confirmation) => void }) {
+export function DeclaredRow({ file, agent, depth, team, folded = false, foldable = true, onConfirm }: { file: ProjectFile; agent: DeclaredAgent; depth: number; onConfirm: (c: Confirmation) => void } & TeamProps) {
   const topic = useApp((s) => Object.values(s.state.topics).find((t) => t.declared?.folder === file.folder && t.declared.id === agent.id));
   const place = usePlace(topic, SAID_ABOVE);
   const busy = useApp((s) => s.fileBusy.has(`${file.folder} agent:${agent.id}`));
@@ -283,6 +285,7 @@ export function DeclaredRow({ file, agent, depth, onConfirm }: { file: ProjectFi
       ) : (
         <span className="row__link declared-row__open">{body}</span>
       )}
+      {team !== undefined && <TeamFoldButton topic={placeholderId(file, agent)} count={team} folded={folded} foldable={foldable} />}
       {approve && (
         <Button size="sm" icon={<Check size={14} />} busy={busy} onClick={() => onConfirm(approveConfirmation(file, pending))}>
           Approve

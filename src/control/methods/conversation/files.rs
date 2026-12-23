@@ -315,6 +315,7 @@ fn matching_reply_text(
         hint,
         transcripts::MAX_HISTORY_ENTRIES,
         transcripts::HistoryContent::default(),
+        None,
     )? && let Some(found) = entries.into_iter().rev().find(|entry| {
         !entry.owner
             && !entry.response

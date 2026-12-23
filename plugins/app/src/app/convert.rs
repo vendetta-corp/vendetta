@@ -273,22 +273,11 @@ fn convert(hub: &Arc<Hub>, job: &Job) -> std::result::Result<wire::BlobRef, Stri
                 Ok(())
             });
         }
-        let mut child = command
-            .spawn()
+        let mut child = vendetta_protocol_rt::child::OwnedChild::spawn(&mut command)
             .map_err(|_| "ffmpeg did not start".to_owned())?;
         let deadline = Instant::now() + vendetta_protocol::deadline("CONVERT", LIMIT);
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(200))
-                }
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err("it took longer than 15 minutes".to_owned());
-                }
-            }
+        let Ok(Some(status)) = child.wait_until(deadline) else {
+            return Err("it took longer than 15 minutes".to_owned());
         };
         if !status.success() {
             return Err("ffmpeg could not read it as a video".into());

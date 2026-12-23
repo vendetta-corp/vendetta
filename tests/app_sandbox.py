@@ -152,7 +152,7 @@ class StandIn:
         if method == 'read_agent_question':
             return {'id': params['id'], 'question': None, 'images_supported': False}
         if method == 'read_agent_approval':
-            return {'id': params['id'], 'approval': None}
+            return {'id': params['id'], 'approvals': []}
         if method == 'read_agent':
             return {'id': params['id'], 'untrusted': True, 'input_ready': True,
                     'input_blocked_reason': None, 'text': ''}

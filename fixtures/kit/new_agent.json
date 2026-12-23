@@ -432,6 +432,28 @@
    }
   },
   {
+   "name": "a manager picked in a shared project",
+   "ask": {
+    "project": {
+     "name": "soup",
+     "cwd": "",
+     "group": "g1",
+     "by": "Ana"
+    },
+    "manager": true
+   },
+   "form": {
+    "refused": "A manager starts in your own projects only",
+    "note": "A manager starts in your own projects only"
+   },
+   "create": {
+    "project": "soup",
+    "cwd": "",
+    "group": "g1",
+    "provider": "claude"
+   }
+  },
+  {
    "name": "a shared project whose sharer went away",
    "ask": {
     "project": {
@@ -1550,6 +1572,20 @@
    "provider": "",
    "row": {
     "line": "Shared by Ana, in their sandbox"
+   }
+  },
+  {
+   "name": "shared, for a manager",
+   "project": {
+    "name": "soup",
+    "cwd": "",
+    "group": "g1",
+    "by": "Ana"
+   },
+   "manager": true,
+   "row": {
+    "no_pick": "A manager starts in your own projects only",
+    "no_start": "A manager starts in your own projects only"
    }
   },
   {

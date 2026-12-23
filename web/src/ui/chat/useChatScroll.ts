@@ -128,9 +128,10 @@ export function useChatScroll({
     // What changed above it, or how much shows, moves it from the foot of the screen; the chat scrolls by as much.
     const foot = kept.box.getBoundingClientRect().bottom - el.getBoundingClientRect().top + el.scrollTop;
     const moved = foot - kept.foot - (el.clientHeight - kept.height);
-    if (Math.abs(moved) >= 1) {
-      // From where it was kept: the browser may have scrolled for the same change already.
-      const to = kept.from + moved;
+    // From where it was kept: the browser may have scrolled for the same change already, also before a row that folds
+    // is as short as it will be, and what is measured doesn't say so yet.
+    const to = kept.from + moved;
+    if (Math.abs(moved) >= 1 || Math.abs(el.scrollTop - to) >= 1) {
       scrollOurselves(el, () => (el.scrollTop = to));
       followed.current = stood.current = el.scrollTop;
       Object.assign(kept, { foot, height: el.clientHeight });

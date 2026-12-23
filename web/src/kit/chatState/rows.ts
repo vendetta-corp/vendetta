@@ -25,6 +25,8 @@ export interface Asking {
   message: string | null;
   /** What it asks, in one line. */
   text: string | null;
+  /** The same as a list's row says it: a subagent goes unnamed. */
+  row: string | null;
   /** Whether `text` says all of it, so it can be allowed beside that line alone. */
   whole: boolean;
 }

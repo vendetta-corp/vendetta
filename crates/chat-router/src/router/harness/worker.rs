@@ -354,7 +354,14 @@ pub fn open_with(
                 "worker_id": harness.fleet_id,
             })),
             "process_gone" => {
-                Ok(json!({"gone": harness.gone.0, "project_removed": harness.gone.1}))
+                let mut gone = json!({"gone": harness.gone.0, "project_removed": harness.gone.1});
+                if let Some(ended) = args["process_key"]
+                    .as_str()
+                    .and_then(|key| harness.ended.get(key))
+                {
+                    gone["ended"] = json!(ended);
+                }
+                Ok(gone)
             }
             "plan_history_deletion" => {
                 ensure!(!harness.refuse_history_plan, "Refuses a live agent");
@@ -530,24 +537,25 @@ pub fn open_with(
                 Ok(json!({"id":id,"answered":true}))
             }
             "read_agent_approval" => {
-                Ok(json!({"id":args["id"],"approval":harness.approval.clone()}))
+                Ok(json!({"id":args["id"],"approvals":harness.approvals.clone()}))
             }
             "answer_agent_approval" => {
                 if let Some(receipt) = &harness.approval_receipt {
                     return Ok(receipt.clone());
                 }
                 let id = args["id"].as_str().unwrap();
-                if harness
-                    .approval
-                    .as_ref()
-                    .is_none_or(|open| open["id"] != args["approval_id"])
-                {
+                let open = harness.approvals.len();
+                harness
+                    .approvals
+                    .retain(|open| open["id"] != args["approval_id"]);
+                if harness.approvals.len() == open {
                     return Ok(json!({"id":id,"answered":false,"rejected":true}));
                 }
-                harness.approval = None;
-                for agent in &mut harness.agents {
-                    if agent["id"] == id {
-                        agent["state"] = json!("running");
+                if harness.approvals.is_empty() {
+                    for agent in &mut harness.agents {
+                        if agent["id"] == id {
+                            agent["state"] = json!("running");
+                        }
                     }
                 }
                 Ok(json!({"id":id,"answered":true,"allow":args["allow"]}))

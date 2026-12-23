@@ -62,6 +62,8 @@ export function attachAll(current: Outgoing[], added: Outgoing[]): Outgoing[] {
     return true;
   });
   if (kept.length < added.length) store.showToast("A message's videos and files over 20 MB take 1 GB together at most.", true);
+  // Picks made ready together may each have had room alone.
+  if (current.length + kept.length > MAX_ATTACHMENTS) store.showToast("Up to ten attachments at once.", true);
   return [...current, ...kept].slice(0, MAX_ATTACHMENTS);
 }
 

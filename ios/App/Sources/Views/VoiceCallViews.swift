@@ -255,8 +255,10 @@ func voiceCallName(_ model: AppModel) -> String {
 private struct VoiceCallFocusMenu: View {
     @Environment(AppModel.self) private var model
     let call: VoiceCall
+    @State private var worked = WorkedOut<Listing.Shown, [Topic]>()
 
     var body: some View {
+        let choices = worked(model.listing.shown) { Self.choices($0.listing) }
         Menu {
             ForEach(choices, id: \.id) { topic in
                 Button {
@@ -276,12 +278,12 @@ private struct VoiceCallFocusMenu: View {
         .accessibilityIdentifier("voice-call-focus")
     }
 
-    private var choices: [Topic] {
-        let topics = model.listing.topics.values.filter { $0.state != .exited }
+    private static func choices(_ listing: Listing) -> [Topic] {
+        let topics = listing.topics.values.filter { $0.state != .exited }
         let master = topics.filter(\.master)
         let rest = topics.filter { !$0.master }.sorted { a, b in
             let (ar, br) = (a.state == .running, b.state == .running)
-            return ar != br ? ar : model.listing.displayName(a.id) < model.listing.displayName(b.id)
+            return ar != br ? ar : listing.displayName(a.id) < listing.displayName(b.id)
         }
         return Array((master + rest).prefix(12))
     }

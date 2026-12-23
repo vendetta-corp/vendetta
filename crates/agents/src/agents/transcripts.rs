@@ -72,6 +72,18 @@ pub struct HistoryEntry {
     /// The owner's input history shows no prompt for: no text.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Hidden input that stopped the agent's turn.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) interrupted: bool,
+    /// The turn ended on an error here: no reply, whatever its text.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) error: bool,
+    /// A final reply's record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) record: Option<String>,
+    /// A prompt given while the agent was not done with what it was given before.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) joined: bool,
 }
 
 impl HistoryEntry {
@@ -87,6 +99,10 @@ impl HistoryEntry {
             anchor: self.anchor,
             origin: self.origin,
             hidden: self.hidden,
+            interrupted: self.interrupted,
+            error: self.error,
+            record: self.record,
+            joined: self.joined,
         }
     }
 }
@@ -106,6 +122,10 @@ impl From<wire::HistoryEntry> for HistoryEntry {
             anchor: entry.anchor,
             origin,
             hidden: entry.hidden,
+            interrupted: entry.interrupted,
+            error: entry.error,
+            record: entry.record,
+            joined: entry.joined,
         }
     }
 }
@@ -160,16 +180,18 @@ pub fn history(
             reasoning: false,
             hidden: false,
         },
+        None,
     )
 }
 
-/// [`history`] with the chosen content.
+/// [`history`] with the chosen content, of an agent whose process started at `started_ms`.
 pub fn history_of(
     provider: &str,
     session_id: &str,
     hint: Option<&Path>,
     limit: usize,
     content: HistoryContent,
+    started_ms: Option<i64>,
 ) -> Result<Option<Vec<HistoryEntry>>> {
     if !keeps_transcripts(provider) {
         return Ok(None);
@@ -178,6 +200,7 @@ pub fn history_of(
         session: session(session_id, hint),
         limit,
         content,
+        started_ms,
     })?;
     Ok(entries.map(|entries| entries.into_iter().map(HistoryEntry::from).collect()))
 }

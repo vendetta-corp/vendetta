@@ -8,7 +8,9 @@ import Foundation
 /// A share is written under `pending/<id>.partial` and renamed to
 /// `pending/<id>` once complete, so the app never reads half of one. The app
 /// takes a share by renaming it into `taken/`, which only one process can do,
-/// so a share opened by its link and found again on the next launch is sent once.
+/// so a share opened by its link and found again is sent once. A taken share keeps
+/// its files until its message is on its way (`finish`), and the next launch
+/// puts back what was not (`restore`).
 public struct ShareQueue: Sendable {
     /// At most this many files go in one share, as the composer takes.
     public static let maxFiles = 10
@@ -107,10 +109,28 @@ public struct ShareQueue: Sendable {
         return TakenShare(record: record, folder: to)
     }
 
-    /// Removes a taken share once the app has what it needs from its files.
+    /// Removes a taken share once its message is on its way, or its owner gave it up.
     public func finish(_ share: TakenShare) {
         try? FileManager.default.removeItem(at: share.folder)
     }
+
+    /// Puts back the shares an earlier run of the app took and never finished,
+    /// as iOS ended it meanwhile. One it could not finish three times stays
+    /// taken: it may be what ends the app.
+    public func restore() {
+        let fm = FileManager.default
+        for name in ((try? fm.contentsOfDirectory(atPath: taken.path)) ?? []).filter(Self.validID) {
+            let folder = taken.appendingPathComponent(name, isDirectory: true)
+            let tries = folder.appendingPathComponent(".tries")
+            let count = (try? Data(contentsOf: tries))?.count ?? 0
+            guard count < Self.maxTries, record(in: folder) != nil,
+                (try? Data(repeating: 0, count: count + 1).write(to: tries)) != nil
+            else { continue }
+            try? fm.moveItem(at: folder, to: pending.appendingPathComponent(name, isDirectory: true))
+        }
+    }
+
+    static let maxTries = 3
 
     /// Removes unfinished and abandoned shares older than `staleAfter`.
     public func prune(now: Date = Date()) {

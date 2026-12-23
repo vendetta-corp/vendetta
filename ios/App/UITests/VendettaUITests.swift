@@ -842,8 +842,8 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(kind.waitForExistence(timeout: 5))
         kind.tap()
         app.buttons["Manager"].tap()
-        // A manager takes no photos, files, or voice notes, nor goes to the Master.
-        XCTAssertFalse(app.buttons["attach"].exists)
+        // A manager takes files as an agent does, and never goes to the Master.
+        XCTAssertTrue(app.buttons["attach"].exists)
         XCTAssertFalse(app.buttons["send-to-master"].exists)
         newChatText(app).typeText("Ship the release")
         // Past ten projects, the project is chosen from a searchable list.
@@ -855,6 +855,71 @@ final class VendettaUITests: XCTestCase {
         screenshot(app, "new-manager")
         app.buttons["start-manager"].tap()
         XCTAssertTrue(app.staticTexts["Shop manager"].waitForExistence(timeout: 10))
+    }
+
+    /// A file shared from another app joins the manager's request being written, and goes with it;
+    /// shared with something else open, it opens a new agent's form.
+    func testASharedFileJoinsTheRequestBeingWritten() {
+        let app = launch()
+        func share(_ name: String) {
+            XCUIDevice.shared.system.open(URL(string: "vendetta://mock-share/\(name)")!)
+            let ask = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Open"]
+            if ask.waitForExistence(timeout: 2) { ask.tap() }
+        }
+        startNewAgent(app)
+        let kind = app.buttons["new-chat-kind"]
+        XCTAssertTrue(kind.waitForExistence(timeout: 5))
+        kind.tap()
+        app.buttons["Manager"].tap()
+        newChatText(app).typeText("Ship what the plan says")
+        share("plan.txt")
+        XCTAssertTrue(app.descendants(matching: .any)["attachment-0"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.textViews["full-composer"].value as? String, "Ship what the plan says")
+        screenshot(app, "manager-shared-file")
+        app.buttons["start-manager"].tap()
+        let title = app.buttons["chat-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["plan.txt"].firstMatch.waitForExistence(timeout: 10))
+        screenshot(app, "manager-started-with-file")
+        title.tap()
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        share("notes.txt")
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(kind.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["attachment-0"].firstMatch.waitForExistence(timeout: 5))
+        screenshot(app, "shared-file-new-agent")
+    }
+
+    /// Projects another person shares are listed after one's own, each under its owner; New agent on
+    /// such a project's screen starts in that one.
+    func testAProjectSomeoneSharedStartsAnAgentInTheirs() {
+        let app = launch("paired", ["-UITestSharing"])
+        startNewAgent(app)
+        let project = app.buttons["new-chat-project"]
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        project.tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("recipes")
+        let shared = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Shared by Ana'")).firstMatch
+        XCTAssertTrue(shared.waitForExistence(timeout: 5))
+        screenshot(app, "new-agent-shared-projects")
+        shared.tap()
+        XCTAssertEqual(project.value as? String, "recipes")
+        let host = app.descendants(matching: .any)["new-chat-place"].firstMatch
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        XCTAssertTrue((host.value as? String ?? "").contains("Ana"), "\(host.value ?? "")")
+        screenshot(app, "new-agent-shared-project")
+        app.buttons["new-chat-cancel"].tap()
+        app.open(URL(string: "vendetta://project/recipes%20%C2%B7%20Ana")!)
+        let new = app.buttons["project-new-agent"]
+        XCTAssertTrue(new.waitForExistence(timeout: 10))
+        screenshot(app, "shared-project")
+        new.tap()
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        XCTAssertTrue((host.value as? String ?? "").contains("Ana"), "\(host.value ?? "")")
     }
 
     func testANewAgentInAProjectStartsThere() {
@@ -1074,6 +1139,25 @@ final class VendettaUITests: XCTestCase {
         let project = app.buttons["new-chat-project"]
         XCTAssertTrue(project.waitForExistence(timeout: 5))
         XCTAssertEqual(project.value as? String, "peak-coach")
+    }
+
+    /// A search on a project's screen shows a match inside a folded team, which folds again once the search clears.
+    func testAProjectsSearchOpensAFoldedTeam() {
+        let app = launch("paired", ["-foldedTeams", "t-lead"])
+        XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
+        app.staticTexts["project-vendetta"].tap()
+        XCTAssertTrue(app.buttons["project-new-agent"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["topic-t-lead"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["topic-t-running"].exists)
+        let search = app.searchFields.firstMatch
+        if !search.waitForExistence(timeout: 2) { app.swipeDown() }
+        search.tap()
+        search.typeText("flaky")
+        XCTAssertTrue(app.buttons["topic-t-running"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["topic-t-lead"].exists)
+        screenshot(app, "project-search-folded")
+        search.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["topic-t-running"].waitForNonExistence(timeout: 5))
     }
 
     func testAManagersTeamModelAndEffortChangeFromItsChat() {

@@ -530,15 +530,37 @@ pub fn people_rename(name: &str, display_name: &str) -> Result<()> {
         )
         .unwrap_or_else(|e| refused(&e));
     println!(
-        "{name} is now shown as {}",
-        said["display_name"].as_str().unwrap_or(display_name)
+        "{}",
+        renamed(name, display_name, said["display_name"].as_str())
     );
     Ok(())
+}
+
+/// What a rename says: `shown` is what lists call them now.
+fn renamed(name: &str, asked: &str, shown: Option<&str>) -> String {
+    match shown {
+        Some(shown) if shown != asked => {
+            format!("{name} is shown as {shown}: someone else is called {asked} too")
+        }
+        _ => format!("{name} is now shown as {asked}"),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rename_to_a_name_in_use_says_what_lists_show() {
+        assert_eq!(
+            renamed("ana2", "Bea", Some("Bea")),
+            "ana2 is now shown as Bea"
+        );
+        assert_eq!(
+            renamed("ana2", "Ana", Some("ana2")),
+            "ana2 is shown as ana2: someone else is called Ana too"
+        );
+    }
 
     fn fixture() -> Value {
         let text = include_str!("../../../../../fixtures/kit/people_overview.json");

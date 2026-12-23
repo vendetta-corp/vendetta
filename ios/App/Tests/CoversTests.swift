@@ -9,26 +9,53 @@ import XCTest
 @MainActor
 final class CoversTests: XCTestCase {
     private var window: UIWindow?
+    private var models: [AppModel] = []
 
     override func tearDown() async throws {
+        // What they still close or open would be the next test's.
+        for model in models {
+            model.coverings += 1
+            model.shared = nil
+        }
+        models = []
         window?.rootViewController?.dismiss(animated: false, completion: nil)
         window?.isHidden = true
         window = nil
     }
 
     private func synced() async -> AppModel {
+        let model = unconnected()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        return model
+    }
+
+    private func unconnected() -> AppModel {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("covers-\(UUID().uuidString)")
         let model = AppModel(
             factory: MockServer(),
             keychain: MemoryCredentialStore(StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "mock-device")),
             persistence: StatePersistence(url: base.appendingPathComponent("state.json")),
             blobs: BlobCache(directory: base.appendingPathComponent("blobs"), kept: base.appendingPathComponent("kept")))
-        model.start()
-        _ = await wait { model.isOnline && model.synced }
+        models.append(model)
         return model
     }
 
-    private func wait(_ seconds: Double = 8, _ done: () -> Bool) async -> Bool {
+    #if targetEnvironment(simulator) && arch(x86_64)
+        private static let isim = true
+    #else
+        private static let isim = false
+    #endif
+
+    /// `done` in time; where isim cannot say it, the test is skipped there alone.
+    private func wait(orSkipOnIsim why: String, _ done: () -> Bool) async throws {
+        if await wait(Self.isim ? 3 : 30, done) { return }
+        if Self.isim { throw XCTSkip(why) }
+        XCTFail("Not within 30 s")
+        throw CancellationError()
+    }
+
+    private func wait(_ seconds: Double = 30, _ done: () -> Bool) async -> Bool {
         let end = Date().addingTimeInterval(seconds)
         while !done() {
             guard Date() < end else { return false }
@@ -84,9 +111,9 @@ final class CoversTests: XCTestCase {
     /// A sheet's state goes back to closed as UIKit closes it, which isim does not do: there it comes up again.
     private func needsStateReset(_ nest: Nest) async throws {
         nest.first = true
-        _ = await wait { self.cover != nil && self.cover?.isBeingPresented == false }
+        _ = await wait(Self.isim ? 3 : 30) { self.cover != nil && self.cover?.isBeingPresented == false }
         window?.rootViewController?.dismiss(animated: true, completion: nil)
-        guard await wait(3, { !nest.first }) else { throw XCTSkip("isim leaves the state of a sheet UIKit closed") }
+        try await wait(orSkipOnIsim: "isim leaves the state of a sheet UIKit closed") { !nest.first }
         _ = await wait { self.cover == nil }
     }
 
@@ -289,8 +316,7 @@ final class CoversTests: XCTestCase {
         screen.present(UIViewController(), animated: true, completion: nil)
         model.closeCovers { opened.append("first") }
         model.closeCovers { opened.append("second") }
-        let done = await wait { !opened.isEmpty }
-        XCTAssertTrue(done)
+        try await wait(orSkipOnIsim: "isim does not say a sheet stands") { !opened.isEmpty }
         try? await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(opened, ["second"])
     }
@@ -304,7 +330,7 @@ final class CoversTests: XCTestCase {
         nest.first = true
         try await type("x1")
         nest.first = false
-        guard await wait(3, { self.cover?.isBeingDismissed == true }) else { throw XCTSkip("isim does not say a sheet is closing") }
+        try await wait(orSkipOnIsim: "isim does not say a sheet is closing") { self.cover?.isBeingDismissed == true }
         model.show(.topic("t-coach"))
         let closed = await wait { self.cover == nil }
         XCTAssertTrue(closed)
@@ -354,6 +380,153 @@ final class CoversTests: XCTestCase {
         XCTAssertEqual(forms.take("task"), "Buy milk")
     }
 
+    /// A form its owner closed while it was sent has it all again when that is refused, once.
+    func testAFormClosedWhileItIsSentIsBackAfterARefusal() {
+        for link in [false, true] {
+            let forms = FormDrafts()
+            let first = UUID()
+            var closing = false
+            forms.opened(first, "new agent", closing: { closing }) { "one" }
+            let going = forms.send("new agent")
+            if link { forms.keep() }
+            closing = true
+            XCTAssertFalse(forms.stands(going))
+            forms.closed(first)
+            forms.giveBack("one", of: going, for: "new agent")
+            forms.settle(going, taken: false)
+            XCTAssertEqual(forms.take("new agent"), "one")
+            XCTAssertNil(forms.take("new agent", as: String.self))
+        }
+    }
+
+    /// What another app shared opens its form though a link came while one was closing.
+    func testWhatWasSharedOpensAfterALinkThatCameMeanwhile() async throws {
+        let model = await synced()
+        try show(RootView(), model)
+        model.openSearch()
+        _ = await wait(Self.isim ? 3 : 30) { self.cover?.isBeingPresented == false }
+        XCTAssertNotNil(cover)
+        model.shared = [Self.file("plan.txt")]
+        model.openShared()
+        model.show(.topic("t-coach"))
+        let taken = await wait { model.newAgentAsk != nil && model.shared == nil }
+        XCTAssertTrue(taken)
+        XCTAssertEqual(model.path, [.topic("t-coach")])
+    }
+
+    /// What was shared waits while a link's own screen stands, and opens its form once that closes.
+    func testWhatWasSharedOpensOnceALinksScreenCloses() async throws {
+        let model = await synced()
+        try show(RootView(), model)
+        model.openSearch()
+        try await wait(orSkipOnIsim: "isim does not say a sheet stands") { self.cover?.isBeingPresented == false }
+        model.shared = [Self.file("plan.txt")]
+        model.openShared()
+        // The link's turn, as the search closes for the form.
+        model.closeCovers { model.openSearch() }
+        let stood = await wait { !model.forms.moving && model.searchOpen && self.cover?.isBeingPresented == false }
+        XCTAssertTrue(stood)
+        XCTAssertTrue(model.searchOpen)
+        XCTAssertNotNil(model.shared)
+        model.searchOpen = false
+        let taken = await wait { model.newAgentAsk != nil && model.shared == nil }
+        XCTAssertTrue(taken)
+    }
+
+    /// However slowly a sheet closes, and whether the form for what was shared is asked for before or after a link:
+    /// the link's screen stands once it is gone, and then the form with its files.
+    func testALinksScreenOutlastsASheetThatClosesSlowly() async throws {
+        for formFirst in [true, false] {
+            let model = await synced()
+            try show(RootView(), model)
+            model.openSearch()
+            try await wait(orSkipOnIsim: "isim does not say a sheet stands") { self.cover?.isBeingPresented == false }
+            let closing = try XCTUnwrap(cover)
+            window?.layer.speed = 0.08
+            if formFirst { model.shared = [Self.file("plan.txt")] }
+            model.closeCovers { model.openSearch() }
+            if !formFirst { model.shared = [Self.file("plan.txt")] }
+            let gone = await wait { closing.presentingViewController == nil }
+            XCTAssertTrue(gone)
+            window?.layer.speed = 1
+            let stood = await wait { model.searchOpen && self.cover?.isBeingPresented == false && self.cover !== closing }
+            XCTAssertTrue(stood)
+            XCTAssertNotNil(model.shared)
+            model.searchOpen = false
+            let taken = await wait { model.shared == nil && self.cover?.isBeingPresented == false }
+            XCTAssertTrue(taken)
+            XCTAssertNotNil(model.newAgentAsk)
+            XCTAssertTrue(model.forms.takes(FormDrafts.newAgent))
+            try await tearDown()
+        }
+    }
+
+    /// A link that comes while the form for what was shared comes up closes it, and its files are kept.
+    func testALinkKeepsTheFilesOfAFormStillComingUp() async throws {
+        let model = await synced()
+        try show(RootView(), model)
+        model.shared = [Self.file("plan.txt")]
+        model.openShared()
+        let coming = await wait { self.cover != nil }
+        XCTAssertTrue(coming)
+        model.show(.topic("t-coach"))
+        let settled = await wait { !model.forms.moving && (self.cover == nil || model.newAgentAsk != nil) }
+        XCTAssertTrue(settled)
+        XCTAssertEqual(model.path, [.topic("t-coach")])
+        if model.newAgentAsk == nil { XCTAssertTrue(model.shared != nil || model.forms.take(FormDrafts.newAgent, as: Any.self) != nil) }
+    }
+
+    /// A full form leaves what is shared next whole, its words and project with it.
+    func testAFullFormLeavesASharesWordsAndProjectWithItsFiles() async throws {
+        let model = await synced()
+        try show(NewChatScreen(), model)
+        model.shared = (0..<10).map { Self.file("\($0).txt") }
+        let full = await wait { model.shared == nil }
+        XCTAssertTrue(full)
+        (model.sharedCaption, model.sharedProject) = ("Read this", "shop")
+        model.shared = [Self.file("plan.txt")]
+        let said = await wait { model.toast != nil }
+        XCTAssertTrue(said)
+        XCTAssertEqual(model.shared?.count, 1)
+        XCTAssertEqual(model.sharedCaption, "Read this")
+        XCTAssertEqual(model.sharedProject, "shop")
+    }
+
+    /// A form opened as the app starts, by a share say, has its projects once connected.
+    func testAFormOpenedBeforeTheConnectionReadsItsProjects() async throws {
+        let model = unconnected()
+        try show(NewChatScreen(), model)
+        let refused = await wait { model.projectsError != nil }
+        XCTAssertTrue(refused)
+        model.start()
+        let read = await wait { model.projectsLoaded }
+        XCTAssertTrue(read)
+    }
+
+    private static func file(_ name: String) -> OutgoingAttachment {
+        OutgoingAttachment(kind: .document, mime: "text/plain", data: Data("Plan".utf8), fileName: name)
+    }
+
+    /// A request written for a project stays with it in a form that names no other, and with its team.
+    func testAKeptRequestGoesToItsProject() {
+        XCTAssertTrue(NewChatScreen.resumes(["shop", nil, nil], in: ["shop", nil, nil], paged: true))
+        XCTAssertTrue(NewChatScreen.resumes(["shop", nil, "lead"], in: [nil, nil, nil], paged: false))
+        XCTAssertFalse(NewChatScreen.resumes(["shop", nil, nil], in: ["shop", nil, "lead"], paged: false))
+        XCTAssertFalse(NewChatScreen.resumes(["shop", nil, nil], in: [nil, nil, nil], paged: true))
+    }
+
+    /// A kept request joins its manager's team only while the manager is there.
+    func testAKeptRequestLeavesATeamWhoseManagerIsGone() async throws {
+        let model = await synced()
+        let topics = model.listing.topics.values
+        let running = try XCTUnwrap(topics.first { $0.state != .exited }).id
+        let exited = try XCTUnwrap(topics.first { $0.state == .exited }).id
+        XCTAssertEqual(NewChatScreen.standing(running, in: model.listing), running)
+        XCTAssertNil(NewChatScreen.standing(exited, in: model.listing))
+        XCTAssertNil(NewChatScreen.standing("gone", in: model.listing))
+        XCTAssertNil(NewChatScreen.standing(nil, in: model.listing))
+    }
+
     /// A form opened anew while the first is still being sent is a form of its own.
     func testAFormOpenedWhileAnotherIsSentKeepsItsOwn() {
         let forms = FormDrafts()
@@ -395,11 +568,14 @@ final class CoversTests: XCTestCase {
         VoiceRecorder.scripted = true
         defer { VoiceRecorder.scripted = false }
         let model = await synced()
+        // Whatever plays pauses as the recorder starts.
+        let playing = NSObject()
+        var recording = false
+        SoundFocus.claim(playing) { recording = true }
+        defer { SoundFocus.release(playing) }
         try show(Text("Screen").sheet(isPresented: .constant(true)) { QuickVoiceNote(topic: "t-coach", title: "Coach").environment(model) }, model)
-        let up = await wait { self.cover != nil }
-        XCTAssertTrue(up)
-        // It records once the sheet stands.
-        try? await Task.sleep(for: .seconds(1))
+        let started = await wait { self.cover != nil && recording }
+        XCTAssertTrue(started)
         model.show(.topic("t-lead"))
         let note = model.state.messages["t-coach"]?.last
         XCTAssertEqual(note?.kind, .voice)

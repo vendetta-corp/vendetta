@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import declaredFixture from "../../../fixtures/kit/declared.json";
 import { setKnownHarnesses } from "./harnesses";
 import { startable } from "./models";
-import { type ProjectFile, agentLine, agentSetup, canTrust, changedRefusal, placeDeclared, fileStateLine, filesOf, parseProjectFiles, pendingLine, reasonText, scheduleLine, scheduleTarget, scheduleWhen } from "./projectFiles";
+import { type ProjectFile, agentLine, agentSetup, canTrust, changedRefusal, placeDeclared, fileStateLine, filesOf, parseProjectFiles, pendingLine, reasonText, scheduleLine, scheduleTarget, scheduleWhen, searchPlaced } from "./projectFiles";
 import { parseStatus, targetProviders } from "./schedules";
 
 const harness = (id: string, name: string) => ({ id, name, capabilities: ["launch", "transcripts"], efforts: [], launchable: true, running: true });
@@ -144,6 +144,19 @@ describe("declared agents among the project's agents", () => {
       expect(placed.map((p) => (p.kind === "chat" ? `${p.row.topic.id}@${p.row.depth}` : `+${p.agent.id}@${p.depth}`))).toEqual(c.placed.map((s) => s.replace(/[<!].*$/, "")));
     });
   }
+});
+
+describe("a project's search", () => {
+  const row = (id: string, depth: number) => ({ topic: { id, title: id }, depth });
+  const rows = [row("boss", 0), row("lead", 1), row("fix", 2), row("deploy", 2), row("other", 1), row("solo", 0)];
+  const found = (query: string) => searchPlaced(placeDeclared(rows, []), query).map((p) => (p.kind === "chat" ? p.row.topic.id : p.agent.id));
+
+  it("keeps the managers above a match, without their other members", () => expect(found("fix")).toEqual(["boss", "lead", "fix"]));
+  it("keeps the team beneath a match, without what stands beside it", () => expect(found("lead")).toEqual(["boss", "lead", "fix", "deploy"]));
+  it("keeps everything for spaces, and nothing for what no row holds", () => {
+    expect(found(" ")).toHaveLength(6);
+    expect(found("cart")).toEqual([]);
+  });
 });
 
 describe("schedule targets", () => {

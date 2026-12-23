@@ -995,6 +995,64 @@ fn agent_info_reads_an_exact_listed_conversation() {
 }
 
 #[test]
+fn an_exited_agents_process_start_is_known_within_its_boot() {
+    let (dir, mut control) = plugin_control(false);
+    let mut entry = crate::test_support::exited_entry(dir.path());
+    entry.boot = vendetta_ui_common::process::boot_id().into();
+    entry.process_start = vendetta_agents::agents::discovery::process_start(std::process::id());
+    let start = vendetta_protocol_rt::process::started_ms(&entry.process_start);
+    assert!(start.is_some());
+    let mut earlier = entry.clone();
+    earlier.boot = "earlier".into();
+    control.archives.insert("now".into(), Arc::new(entry));
+    control.archives.insert("earlier".into(), Arc::new(earlier));
+    assert_eq!(control.process_started_ms("now"), start);
+    assert_eq!(control.process_started_ms("earlier"), None);
+    assert_eq!(control.process_started_ms("unknown"), None);
+}
+
+#[test]
+fn an_exited_agents_relative_images_are_read_in_its_folder() {
+    vendetta_layers_testing::serve();
+    let (dir, mut control) = plugin_control(false);
+    let id = "01a10c46-bcad-7172-95c1-f8d8e2f28d70";
+    let folder = dir.path().join("sessions/-project");
+    fs::create_dir_all(&folder).unwrap();
+    let transcript = folder.join(format!("2026-10-30T01-00-00-000Z_{id}.jsonl"));
+    let header = json!({"type":"session","version":3,"id":id,"cwd":dir.path()});
+    fs::write(&transcript, format!("{header}\n")).unwrap();
+    let mut entry = crate::test_support::exited_entry(dir.path());
+    entry.provider = "fixture".into();
+    entry.session_id = id.into();
+    entry.session_file = transcript.to_string_lossy().into_owned();
+    entry.cwd = dir.path().to_string_lossy().into_owned();
+    vendetta_agents::agents::history::save_before_idle_stop(&entry).unwrap();
+    control.archives.insert("history-1".into(), Arc::new(entry));
+    let start = control
+        .call("read_agent_messages", json!({"id":"history-1"}))
+        .unwrap();
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+    use base64::Engine;
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(PNG)
+        .unwrap();
+    fs::write(dir.path().join("chart.png"), png).unwrap();
+    let reply = json!({"type":"message","id":"m","timestamp":"2026-10-30T01:00:00Z","message":{
+        "role":"assistant","stopReason":"stop",
+        "content":[{"type":"text","text":"![chart](chart.png)"}]}});
+    fs::write(&transcript, format!("{header}\n{reply}\n")).unwrap();
+    let read = control
+        .call(
+            "read_agent_messages",
+            json!({"id":"history-1","cursor":start["cursor"],"load_images":true}),
+        )
+        .unwrap();
+    let message = &read["messages"][0];
+    assert!(message["images_error"].is_null(), "{read}");
+    assert_eq!(message["images"][0]["mime_type"], "image/png", "{read}");
+}
+
+#[test]
 fn agent_commands_lists_a_recorded_conversations_provider_commands() {
     vendetta_layers_testing::serve();
     let (dir, mut control) = plugin_control(false);
@@ -1641,6 +1699,8 @@ fn the_list_order_holds_live_agents_and_past_conversations_in_the_owners_order()
         json!({"conversation_key": "b", "project": "kit", "created_ms": 20}),
         json!({"conversation_key": "member", "project": "kit", "created_ms": 30, "managers": ["a"]}),
         json!({"conversation_key": "", "process_key": "loose", "project": "", "created_ms": 5}),
+        // Another person's project of the same name is a section of its own.
+        json!({"conversation_key": "theirs", "project": "kit", "created_ms": 8, "shared": {"by": "Ana"}}),
     ];
     let history = [
         // Held by a live agent: listed once, live.
@@ -1680,6 +1740,7 @@ fn the_list_order_holds_live_agents_and_past_conversations_in_the_owners_order()
                 "kit",
                 vec![("b", 0, "live"), ("a", 0, "live"), ("member", 1, "live")]
             ),
+            ("kit · Ana", vec![("theirs", 0, "live")]),
             ("", vec![("loose", 0, "live")]),
         ],
         "{shown}"

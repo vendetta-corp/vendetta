@@ -3,6 +3,7 @@ import { CHATS } from "../constants";
 import { type Message, type ProjectGroup, type Topic, topicPlace } from "../models";
 import * as kit from "../rust";
 import { foldText } from "../rust";
+import { groupTitle } from "../sharing";
 import type * as Wire from "../wire";
 import { type ChatState, engineReading, sectionTitle, viewing } from "./engine";
 import { find } from "./messages";
@@ -141,7 +142,7 @@ export function tree(state: ChatState, filter = "", exited = true, options: { st
     topic: t.id,
     title: t.title,
     place: topicPlace(t)?.full ?? "",
-    project: (t.group && state.groups[t.group]?.name) || "Other",
+    project: t.group && state.groups[t.group] ? groupTitle(state.groups[t.group]) : "Other",
     group: t.group ?? null,
     exited: t.state === "exited",
     starting: startingSet.has(t.id) || !!t.start,

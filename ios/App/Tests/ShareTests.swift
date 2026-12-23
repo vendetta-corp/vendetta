@@ -31,7 +31,7 @@ final class ShareTests: XCTestCase {
         defer { Staging.remove(staged) }
         XCTAssertEqual(staged.lastPathComponent, "Report.pdf")
         XCTAssertTrue(Staging.contains(staged))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "moved, never copied")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "the share keeps it until its message goes")
     }
 
     func testTypeGivesTheNameAnExtension() throws {

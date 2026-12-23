@@ -849,7 +849,7 @@ const permission = async (harness, { id, agent, tool = 'Bash', input = { command
     async () => (decision ? { decision } : {}));
 };
 
-test('a background subagent\'s permission dialog reads as an approval until its call ends', { timeout: 2000 }, async () => {
+test('a background subagent\'s permission dialog reads as an approval until its call runs or ends', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   harness.$.agent = { list: async () => [{ id: 'child', status: 'running', description: 'Render\u2026\u0007the sheets' }] };
   const local = deferred();
@@ -863,8 +863,8 @@ test('a background subagent\'s permission dialog reads as an approval until its 
     await permission(harness, { id: 'child-bash', agent: 'child' });
     const asking = await harness.stateWhere(state => state.state === 'approval');
     assert.equal(asking.can_submit, false);
-    assert.equal(asking.approval.agent, 'Render\u2026 the sheets');
-    assert.equal(asking.approval.terminal, true);
+    assert.equal(asking.approvals[0].agent, 'Render\u2026 the sheets');
+    assert.equal(asking.approvals[0].terminal, undefined);
     harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'next', require_idle: false });
     assert.equal((await harness.settled.promise).status, 'rejected');
     local.resolve({ result: 'done' });
@@ -888,11 +888,12 @@ test('a root permission dialog reads as an approval; a loop\'s end clears its ow
     call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'root-bash', command: 'make' }, () => local.promise);
     await permission(harness, { id: 'root-bash', input: { command: 'make' } });
     assert.equal((await harness.stateWhere(state => state.state === 'approval')).can_submit, false);
-    assert.equal(harness.states.at(-1).approval.terminal, undefined);
-    // A subagent's dialog outlives the main loop's call, until its own turn ends.
+    assert.equal(harness.states.at(-1).approvals[0].terminal, undefined);
+    // A subagent's dialog outlives the main loop's call, until its own turn
+    // ends; one whose call the Mod can't end is the terminal's.
     await permission(harness, { id: 'child-bash', agent: 'child' });
-    const both = await harness.stateWhere(state => state.approval?.terminal);
-    assert.equal(both.approval.input.command, 'make', 'the one open longest shows, for the terminal');
+    const both = await harness.stateWhere(state => state.approvals?.length === 2);
+    assert.deepEqual(both.approvals.map(open => [open.input.command, open.terminal]), [['make', undefined], ['rm -f sheets/*', true]]);
     local.resolve({ result: 'built' });
     await call;
     assert.equal(harness.states.at(-1).state, 'approval');
@@ -931,15 +932,15 @@ test('with Claude\'s removal prompts off the Mod leaves its dialog event alone, 
     assert.equal(harness.states.some(sent => sent.state === 'approval'), false);
     await waiting();
     const root = await harness.stateWhere(sent => sent.state === 'approval');
-    assert.equal(root.approval.input.command, 'make');
-    assert.equal(root.approval.terminal, undefined);
+    assert.equal(root.approvals[0].input.command, 'make');
+    assert.equal(root.approvals[0].terminal, undefined);
     // Another asked while Claude waits has its dialog behind this one.
     await ask('child-bash', 'child', 'ls');
-    assert.equal((await harness.stateWhere(sent => sent.approval?.terminal)).approval.input.command, 'make');
+    assert.deepEqual((await harness.stateWhere(sent => sent.approvals?.length === 2)).approvals.map(open => open.input.command), ['make', 'ls']);
     local.resolve({ result: 'built' });
     await call;
-    const child = await harness.stateWhere(sent => sent.approval?.agent);
-    assert.equal(child.approval.agent, 'Render the sheets');
+    const child = await harness.stateWhere(sent => sent.approvals?.[0].agent);
+    assert.equal(child.approvals[0].agent, 'Render the sheets');
   } finally {
     local.resolve({ result: 'built' });
     if (call) await call.catch(() => {});
@@ -968,9 +969,8 @@ test('with dialogs read from Claude\'s state, a call nobody is asked about never
     await waiting();
     await harness.stateWhere(sent => sent.state === 'approval');
     await runs('child-test', 'child');
-    const alone = await harness.stateWhere(sent => sent.approval && !sent.approval.agent);
-    assert.equal(alone.approval.input.command, 'rm x');
-    assert.equal(alone.approval.terminal, undefined, 'the one dialog is answered from the apps');
+    const alone = await harness.stateWhere(sent => sent.approvals?.length === 1 && !sent.approvals[0].agent);
+    assert.equal(alone.approvals[0].input.command, 'rm x');
     // Answered in the terminal, while one more is under review.
     await ask('child-lint', 'child', 'make lint');
     await runs('root-rm');
@@ -978,7 +978,7 @@ test('with dialogs read from Claude\'s state, a call nobody is asked about never
     await harness.stateWhere(sent => sent.state === 'running' && sent.can_submit);
     // Its review ends in a dialog after all.
     await waiting();
-    assert.equal((await harness.stateWhere(sent => sent.approval?.agent)).approval.input.command, 'make lint');
+    assert.equal((await harness.stateWhere(sent => sent.approvals?.[0].agent)).approvals[0].input.command, 'make lint');
   } finally {
     local.resolve({ result: '' });
     if (call) await call.catch(() => {});
@@ -994,10 +994,10 @@ test('a question open beside a subagent\'s dialog shows alone, then the dialog',
   bridge.tools.set('ask', { tool: 'AskUserQuestion', wire: { id: 'question' }, visible: true, race: { winner: null } });
   const both = bridge.snapshot();
   assert.equal(both.state, 'input');
-  assert.equal(both.approval, undefined, 'the helper refuses an approval outside one');
+  assert.equal(both.approvals, undefined, 'the helper refuses an approval outside one');
   bridge.tools.delete('ask');
   assert.equal(bridge.snapshot().state, 'approval');
-  assert.equal(bridge.snapshot().approval.terminal, true);
+  assert.equal(bridge.snapshot().approvals[0].terminal, true);
 });
 
 test('asks no dialog follows read no approval: a settings hook decided, or no person is asked', { timeout: 2000 }, async () => {
@@ -2675,27 +2675,27 @@ test('the owner declines the main loop\'s permission dialog from Vendetta: the c
       await permission(harness, { id: 'root-bash', input: { command: 'rm -f /tmp/scratch/archive.zip' } });
       return local.promise;
     });
-    const asking = await harness.stateWhere(state => state.state === 'approval' && state.approval);
-    assert.match(asking.approval.id, /^[a-f0-9]{32}$/);
-    assert.equal(asking.approval.tool, 'Bash');
-    assert.deepEqual(asking.approval.input, { command: 'rm -f /tmp/scratch/archive.zip' });
-    assert.deepEqual(asking.approval.full, { command: 'rm -f /tmp/scratch/archive.zip' });
-    assert.equal(asking.approval.whole, true);
+    const asking = await harness.stateWhere(state => state.state === 'approval' && state.approvals);
+    assert.match(asking.approvals[0].id, /^[a-f0-9]{32}$/);
+    assert.equal(asking.approvals[0].tool, 'Bash');
+    assert.deepEqual(asking.approvals[0].input, { command: 'rm -f /tmp/scratch/archive.zip' });
+    assert.deepEqual(asking.approvals[0].full, { command: 'rm -f /tmp/scratch/archive.zip' });
+    assert.equal(asking.approvals[0].whole, true);
     // A stale or malformed answer changes nothing.
     harness.poll(approve('f'.repeat(32), false));
     assert.equal((await settledWhere(harness, 1)).status, 'rejected');
-    harness.poll(approve(asking.approval.id, 'yes'));
+    harness.poll(approve(asking.approvals[0].id, 'yes'));
     assert.equal((await settledWhere(harness, 2)).status, 'rejected');
-    harness.poll(approve(asking.approval.id, false));
+    harness.poll(approve(asking.approvals[0].id, false));
     const result = await call;
     assert.match(result.deny, /declined/);
     assert.equal((await settledWhere(harness, 3)).status, 'accepted');
     const after = await harness.stateWhere(state => state.state !== 'approval');
-    assert.equal(after.approval, undefined);
+    assert.equal(after.approvals, undefined);
     // The turn goes on with the refusal: running, never unknown.
     assert.equal(after.state, 'running');
     // The dialog's call is over: a second answer has nothing to answer.
-    harness.poll(approve(asking.approval.id, true));
+    harness.poll(approve(asking.approvals[0].id, true));
     assert.equal((await settledWhere(harness, 4)).status, 'rejected');
   } finally {
     local.resolve({ result: 'never' });
@@ -2727,8 +2727,8 @@ test('an approved call ends unrun, and the same call made again soon runs once, 
       await permission(harness, { id: 'root-bash', input: { command } });
       return local.promise;
     });
-    const asking = await harness.stateWhere(state => state.approval);
-    harness.poll(approve(asking.approval.id, true));
+    const asking = await harness.stateWhere(state => state.approvals);
+    harness.poll(approve(asking.approvals[0].id, true));
     const result = await call;
     assert.match(result.deny, /approved this call from Vendetta, but it has not run/);
     assert.equal((await settledWhere(harness, 1)).status, 'accepted');
@@ -2747,7 +2747,7 @@ test('an approved call ends unrun, and the same call made again soon runs once, 
   }
 });
 
-test('an approval waits two minutes from Claude\'s next answer; a subagent\'s dialog or a person-only tool is never answerable remotely', { timeout: 2000 }, async () => {
+test('an approval waits two minutes from Claude\'s next answer; a person-only tool or a ceiling is never answerable remotely', { timeout: 2000 }, async () => {
   globalThis.crypto ??= webcrypto;
   const harness = await nativeHookHarness();
   const local = deferred();
@@ -2757,8 +2757,8 @@ test('an approval waits two minutes from Claude\'s next answer; a subagent\'s di
     await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
     call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'root-bash', command }, () => local.promise);
     await permission(harness, { id: 'root-bash', input: { command } });
-    const asking = await harness.stateWhere(state => state.approval);
-    harness.poll(approve(asking.approval.id, true));
+    const asking = await harness.stateWhere(state => state.approvals);
+    harness.poll(approve(asking.approvals[0].id, true));
     await call;
     await step(harness, { stopReason: 'tool_use' }, { index: 1 });
     harness.clockNow.value += 120_001;
@@ -2769,15 +2769,15 @@ test('an approval waits two minutes from Claude\'s next answer; a subagent\'s di
       return { result: 'ran' };
     });
     assert.equal(verdict.decision, 'ask', 'an expired approval allows nothing');
-    // A subagent's dialog reads as an approval but offers no remote answer.
-    await harness.invoke('turn.start', { turnId: 'child-turn', text: 'sheets', agentId: 'child' }, async () => ({ turnId: 'child-turn' }));
+    // What only a person in the terminal settles offers no remote answer, in either loop.
     const child = deferred();
     const childCall = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'child-bash', agentId: 'child', command }, () => child.promise);
-    await permission(harness, { id: 'child-bash', agent: 'child', input: { command } });
+    await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: 'child-bash', agentId: 'child', input: { command }, approver: 'person', ceiling: 'plan' }, async () => ({ decision: 'ask' }));
+    await harness.invoke('classic.PermissionRequest', { tool_name: 'Bash', tool_input: { command }, agent_id: 'child' }, async () => ({}));
     const shown = await harness.stateWhere(state => state.state === 'approval');
-    assert.deepEqual({ ...shown.approval, id: '' }, { id: '', tool: 'Bash', input: { command }, full: { command },
-      whole: true, reason: null, agent: 'Subagent', terminal: true });
-    harness.poll(approve(shown.approval.id, true));
+    assert.deepEqual({ ...shown.approvals[0], id: '' }, { id: '', tool: 'Bash', input: { command }, full: { command },
+      whole: true, reason: null, agent: 'unnamed', terminal: true });
+    harness.poll(approve(shown.approvals[0].id, true));
     assert.equal((await settledWhere(harness, harness.settles.length + 1)).status, 'rejected');
     assert.equal(harness.states.at(-1).state, 'approval', 'its call goes on waiting');
     child.resolve({ result: 'done' });
@@ -2786,6 +2786,133 @@ test('an approval waits two minutes from Claude\'s next answer; a subagent\'s di
     local.resolve({ result: 'never' });
     if (call) await call.catch(() => {});
     await harness.close();
+  }
+});
+
+test('dialogs of two subagents and the main loop are open at once, each answered on its own', { timeout: 2000 }, async () => {
+  globalThis.crypto ??= webcrypto;
+  const harness = await nativeHookHarness();
+  harness.$.agent = { list: async () => ['one', 'two'].map(id => ({ id, status: 'running', description: `Sheets ${id}` })) };
+  const own = agent => (agent ? { agentId: agent } : {});
+  const command = 'cd sheets && rm -rf *';
+  const locals = [];
+  const open = agent => {
+    const local = deferred();
+    locals.push(local);
+    const id = `asks-${agent ?? 'root'}`;
+    return harness.invoke('tool.call', { tool: 'Bash', tool_use_id: id, command, ...own(agent) }, async () => {
+      await permission(harness, { id, agent, input: { command } });
+      return local.promise;
+    });
+  };
+  let tries = 0;
+  const repeat = async agent => {
+    const id = `again-${++tries}`;
+    let verdict;
+    await harness.invoke('tool.call', { tool: 'Bash', tool_use_id: id, command, ...own(agent) }, async () => {
+      verdict = await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: id, input: { command }, approver: 'person', ...own(agent) }, async () => ({ decision: 'ask' }));
+      return { result: 'ran' };
+    });
+    return verdict.decision;
+  };
+  try {
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
+    const calls = { one: open('one'), two: open('two'), root: open() };
+    const asking = await harness.stateWhere(state => state.approvals?.length === 3 && state.approvals[1].agent === 'Sheets two');
+    assert.deepEqual(asking.approvals.map(({ agent, terminal }) => [agent, terminal]),
+      [['Sheets one', undefined], ['Sheets two', undefined], [undefined, undefined]]);
+    const [one, two, root] = asking.approvals;
+    // Not the one the terminal shows first: the second, then the others.
+    harness.poll(approve(two.id, true));
+    assert.match((await calls.two).deny, /approved this call/);
+    assert.equal((await settledWhere(harness, 1)).status, 'accepted');
+    assert.deepEqual((await harness.stateWhere(state => state.approvals?.length === 2)).approvals.map(left => left.id), [one.id, root.id]);
+    // The same call of another loop still asks; its own runs once.
+    assert.equal(await repeat('one'), 'ask');
+    assert.equal(await repeat(), 'ask');
+    assert.equal(await repeat('two'), 'allow');
+    assert.equal(await repeat('two'), 'ask');
+    harness.poll(approve(two.id, true));
+    assert.equal((await settledWhere(harness, 2)).status, 'rejected', 'answered once');
+    harness.poll(approve(one.id, false));
+    assert.match((await calls.one).deny, /declined/);
+    assert.equal((await settledWhere(harness, 3)).status, 'accepted');
+    harness.poll(approve(root.id, true));
+    assert.match((await calls.root).deny, /approved this call/);
+    assert.equal((await settledWhere(harness, 4)).status, 'accepted');
+    assert.equal((await harness.stateWhere(state => state.state !== 'approval')).state, 'running');
+    assert.equal(await repeat(), 'allow');
+  } finally {
+    for (const local of locals) local.resolve({ result: 'never' });
+    await harness.close();
+  }
+});
+
+test('what the owner approved for a subagent waits two minutes from its own next answer, and ends with its turn', { timeout: 2000 }, async () => {
+  const turn = await approvedTurn();
+  const { harness } = turn;
+  const child = { agentId: 'child' };
+  try {
+    await turn.asks('first', 'make release', child);
+    // The main loop's steps are not its own.
+    await turn.step();
+    turn.minutes(5);
+    await turn.step(child);
+    turn.minutes(1);
+    assert.equal(await turn.repeat('again', 'make release', child), 'allow');
+    await turn.asks('second', 'make release', child);
+    await turn.step(child);
+    turn.minutes(3);
+    await turn.step(child);
+    assert.equal(await turn.repeat('late', 'make release', child), 'ask');
+    await turn.asks('third', 'make release', child);
+    await harness.invoke('turn.complete', { turnId: 'child-turn', reason: 'error', isAborted: false, ...child }, async () => ({ text: '' }));
+    assert.equal(await turn.repeat('after', 'make release', child), 'ask');
+    // One stopped with no end told, and started again: its new turn has none.
+    await turn.asks('fourth', 'make release', child);
+    await harness.invoke('turn.start', { turnId: 'child-again', text: 'go on', ...child }, async () => ({ turnId: 'child-again' }));
+    assert.equal(await turn.repeat('resumed', 'make release', child), 'ask');
+  } finally { await harness.close(); }
+});
+
+test('an approved call made again under a ceiling asks in the terminal', { timeout: 2000 }, async () => {
+  const turn = await approvedTurn();
+  try {
+    for (const child of [{}, { agentId: 'child' }]) {
+      const id = child.agentId ?? 'root';
+      await turn.asks(`first-${id}`, `make ${id}`, child);
+      assert.equal(await turn.repeat(`asked-${id}`, `make ${id}`, { ...child, asked: { ceiling: 'plan' } }), 'ask');
+      assert.equal(await turn.repeat(`decided-${id}`, `make ${id}`, { ...child, decided: { ceiling: 'plan' } }), 'ask');
+      assert.equal(await turn.repeat(`again-${id}`, `make ${id}`, child), 'allow');
+    }
+  } finally { await turn.harness.close(); }
+});
+
+test('a call allowed in the terminal has no dialog left once it runs: a late answer never ends it', { timeout: 2000 }, async () => {
+  globalThis.crypto ??= webcrypto;
+  for (const agent of [undefined, 'child']) {
+    const harness = await nativeHookHarness();
+    const own = agent ? { agentId: agent } : {};
+    const local = deferred();
+    try {
+      await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
+      const call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'deploy', command: './deploy.sh', ...own }, async () => {
+        await permission(harness, { id: 'deploy', agent, input: { command: './deploy.sh' } });
+        return local.promise;
+      });
+      const asking = await harness.stateWhere(state => state.approvals?.length === 1);
+      await harness.invoke('tool.run', { tool: 'Bash', tool_use_id: 'deploy', command: './deploy.sh', ...own }, async () => ({ text: '' }));
+      const running = await harness.stateWhere(state => state.state !== 'approval' && state.seq > asking.seq);
+      assert.equal(running.state, 'running');
+      assert.equal(running.approvals, undefined);
+      harness.poll(approve(asking.approvals[0].id, true));
+      assert.equal((await settledWhere(harness, 1)).status, 'rejected');
+      local.resolve({ result: 'deployed' });
+      assert.deepEqual(await call, { result: 'deployed' });
+    } finally {
+      local.resolve({ result: 'deployed' });
+      await harness.close();
+    }
   }
 });
 
@@ -2811,13 +2938,13 @@ async function approvedTurn() {
       answer.resolve({ stopReason, cut });
       assert.deepEqual(await stepping, { stopReason }, 'the response passes on as it came');
     },
-    async asks(id, command) {
-      const call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: id, command }, async () => {
-        await permission(harness, { id, input: { command } });
+    async asks(id, command, { agentId } = {}) {
+      const call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: id, command, ...own(agentId) }, async () => {
+        await permission(harness, { id, agent: agentId, input: { command } });
         return never.promise;
       });
-      const asking = await harness.stateWhere(state => state.approval?.input.command === command);
-      harness.poll(approve(asking.approval.id, true));
+      const asking = await harness.stateWhere(state => state.approvals?.some(open => open.input.command === command));
+      harness.poll(approve(asking.approvals[0].id, true));
       assert.match((await call).deny, /approved this call/);
       assert.equal((await settledWhere(harness, ++answers)).status, 'accepted');
     },
@@ -2827,10 +2954,10 @@ async function approvedTurn() {
       const call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: id, command: 'make slow' }, () => done.promise);
       return async () => { done.resolve({ result: 'done' }); await call; };
     },
-    async repeat(id, command, { agentId, runs = async () => {} } = {}) {
+    async repeat(id, command, { agentId, runs = async () => {}, asked = {}, decided = {} } = {}) {
       let verdict;
       await harness.invoke('tool.call', { tool: 'Bash', tool_use_id: id, command, ...own(agentId) }, async () => {
-        verdict = await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: id, input: { command }, approver: 'person', ...own(agentId) }, async () => ({ decision: 'ask' }));
+        verdict = await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: id, input: { command }, approver: 'person', ...own(agentId), ...asked }, async () => ({ decision: 'ask', ...decided }));
         await runs();
         return { result: 'ran' };
       });
@@ -3082,7 +3209,7 @@ test('an approval ends with its turn, or as the owner interrupts it', { timeout:
   $.turn = { abort: async () => {} };
   bridge.currentTurn = 'turn';
   bridge.state = 'running';
-  bridge.approved.push({ session: 'session', tool: 'Bash', input: '{"command":"make release"}', told: false, until: null, bound: 10 });
+  bridge.approved.add('session', 'Bash', '{"command":"make release"}', 1);
   await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'interrupt' }, bridge.socket);
   assert.equal(bridge.takeApproval({ tool: 'Bash', input: { command: 'make release' } }, 1), false);
 });

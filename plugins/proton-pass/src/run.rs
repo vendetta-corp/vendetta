@@ -7,12 +7,12 @@
 use std::{
     ffi::OsString,
     io::{ErrorKind, Read, Write},
-    os::fd::AsRawFd,
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol_rt::child::{OwnedChild, nonblocking};
 use zeroize::{Zeroize, Zeroizing};
 
 /// What stderr is kept to, for telling failures apart; the rest is read and dropped.
@@ -80,45 +80,15 @@ pub fn run(spec: Run<'_>) -> Result<Output, Failure> {
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::process::CommandExt;
-        let parent = std::process::id() as i32;
-        // SAFETY: prctl and getppid are async-signal-safe.
-        unsafe {
-            command.pre_exec(move || {
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0
-                    || libc::getppid() != parent
-                {
-                    return Err(std::io::Error::other("The plugin exited"));
-                }
-                Ok(())
-            });
-        }
-    }
     if expired(&spec) {
         return Err(Failure::TimedOut);
     }
-    let mut child = command.spawn().map_err(|_| Failure::Start)?;
-    let result = collect(&mut child, &spec);
-    if result.is_err() {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
-    result
+    let mut child = OwnedChild::spawn(&mut command).map_err(|_| Failure::Start)?;
+    collect(&mut child, &spec)
 }
 
 fn expired(spec: &Run<'_>) -> bool {
     Instant::now() >= spec.deadline
-}
-
-fn nonblocking(fd: i32) -> Result<(), Failure> {
-    // SAFETY: fcntl on a pipe this process owns.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Err(Failure::Io);
-    }
-    Ok(())
 }
 
 /// Reads what is there now: `Ok(true)` at end of file.
@@ -150,7 +120,7 @@ fn drain(
     }
 }
 
-fn collect(child: &mut Child, spec: &Run<'_>) -> Result<Output, Failure> {
+fn collect(child: &mut OwnedChild, spec: &Run<'_>) -> Result<Output, Failure> {
     // The payload goes in on its own thread, so a program that prints before
     // reading all of it cannot stall both sides; it ends with the pipe.
     let writer = match (child.stdin.take(), spec.stdin) {
@@ -169,8 +139,8 @@ fn collect(child: &mut Child, spec: &Run<'_>) -> Result<Output, Failure> {
     };
     let mut stdout = child.stdout.take().ok_or(Failure::Io)?;
     let mut stderr = child.stderr.take().ok_or(Failure::Io)?;
-    nonblocking(stdout.as_raw_fd())?;
-    nonblocking(stderr.as_raw_fd())?;
+    nonblocking(&stdout, "").map_err(|_| Failure::Io)?;
+    nonblocking(&stderr, "").map_err(|_| Failure::Io)?;
     let mut output = Output {
         success: false,
         code: None,

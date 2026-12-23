@@ -2,16 +2,13 @@
 """The test tooling's paths for hosts without /proc, systemd and util-linux (macOS), forced on Linux:
 VENDETTA_PORTABLE=1 and a PATH without flock, nproc, md5sum, bwrap, systemd-run and systemctl.
 
-tests/fixtures/portable/flock stands in for flock(1): exclusive and shared locks on a file around a
-command, -n with -E's exit code, the command's exit code passed on, and a lock on an open file
-descriptor its holder keeps. tests/slot finds the cores without nproc, runs bare with that flock,
-and lets a new integration test in on the load average. The reaper (tests/fixtures/reaper.py)
-finds a check's leftovers and an orphaned fixture tmux server through ps.
+tests/slot finds the cores without nproc, runs bare, and lets a new integration test in on the load
+average. The reaper (tests/fixtures/reaper.py) finds a check's leftovers and an orphaned fixture tmux
+server through ps.
 
 Run: python3 tests/portable_tools.py
 """
 
-import fcntl
 import os
 import shutil
 import subprocess
@@ -21,7 +18,6 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FLOCK = ROOT / 'tests/fixtures/portable/flock'
 MISSING = {'flock', 'nproc', 'md5sum', 'bwrap', 'systemd-run', 'systemctl'}
 
 
@@ -49,46 +45,14 @@ def portable_env(path, locks):
     return env
 
 
-def flock(*args, **more):
-    return subprocess.run([str(FLOCK), *args], capture_output=True, text=True, timeout=30, **more)
-
-
-def check_flock(temp):
-    lock = temp / 'lock'
-    with open(lock, 'a') as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
-        assert flock('-n', '-E', '200', str(lock), 'true').returncode == 200
-        assert flock('-n', '-s', str(lock), 'true').returncode == 1
-        fcntl.flock(held, fcntl.LOCK_SH)
-        assert flock('-n', '-s', '-E', '200', str(lock), 'true').returncode == 0
-        assert flock('-n', '-E', '200', str(lock), 'true').returncode == 200
-    assert flock('-n', '-E', '200', str(lock), 'sh', '-c', 'exit 7').returncode == 7
-    fresh = temp / 'made-by-flock'
-    assert flock(str(fresh), 'true').returncode == 0 and fresh.exists()
-    # The FD form: the shell keeps the lock its flock took after that flock exits.
-    holder = subprocess.Popen(['bash', '-c', f'exec 7>"$1"; {FLOCK} 7 && echo locked; read _', '-', str(lock)],
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    assert holder.stdout.readline().strip() == 'locked'
-    with open(lock, 'a') as other:
-        try:
-            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            raise AssertionError('the FD lock went with its flock')
-        except BlockingIOError:
-            pass
-    holder.communicate('\n', timeout=30)
-    print('PASS the flock stand-in: shared and exclusive, -n and -E, exit codes, a held FD')
-
-
 def check_slot(temp, path):
     env = portable_env(path, temp / 'locks')
     cores = subprocess.run(['getconf', '_NPROCESSORS_ONLN'], capture_output=True, text=True).stdout.strip()
-    done = subprocess.run([str(ROOT / 'tests/slot'), 'sh', '-c', 'echo "$VENDETTA_CORES $CARGO_BUILD_JOBS"; command -v flock'],
+    done = subprocess.run([str(ROOT / 'tests/slot'), 'sh', '-c', 'echo "$VENDETTA_CORES $CARGO_BUILD_JOBS"'],
                           cwd=temp, env=env, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
-    counted, jobs, found = done.stdout.split()
+    counted, jobs = done.stdout.split()
     assert counted == cores and int(jobs) == max(int(cores) // 8, 1), done.stdout
-    assert found == str(FLOCK), found
-    # The build slots are the stand-in's locks: with both held, a third waits for one.
     assert {path.name for path in (temp / 'locks').iterdir()} >= {'slot1'}, list((temp / 'locks').iterdir())
     done = subprocess.run([str(ROOT / 'tests/slot'), '--integration', sys.executable, '-c',
                            'import os; print(os.environ["XDG_RUNTIME_DIR"])'],
@@ -104,10 +68,29 @@ import os, subprocess, sys
 sys.path.insert(0, sys.argv[1])
 from fixtures import procs, reaper
 assert not procs.PROCFS
-child = subprocess.Popen(["sleep", "60"], env={**os.environ, reaper.RUN: sys.argv[2]})
+# Not `sleep`: macOS shows no mark of its own programs.
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env={**os.environ, reaper.RUN: sys.argv[2]})
 left = reaper.kill_marked(reaper.RUN, sys.argv[2])
-assert left == {child.pid: "sleep"}, left
+assert set(left) == {child.pid}, left
+assert not procs.alive(child.pid), 'ended, though not waited for yet'
 assert child.wait(timeout=10) < 0
+# One without the mark keeps starting marked ones: they are named and left after a while.
+# Some are there whenever `ps` looks: they ignore SIGTERM, as the loop does, and start four at a time.
+loop = """import os, signal, subprocess, sys, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+while True:
+    for _ in range(4):
+        subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env={**os.environ, sys.argv[1]: sys.argv[2]},
+                         stdout=subprocess.DEVNULL)
+    print("started", flush=True)
+    time.sleep(0.05)"""
+spring = subprocess.Popen([sys.executable, "-c", loop, reaper.RUN, sys.argv[2]], stdout=subprocess.PIPE)
+spring.stdout.readline()
+reaper.kill_marked(reaper.RUN, sys.argv[2], grace=0.1)
+assert spring.poll() is None
+spring.kill()
+spring.wait()
+reaper.kill_marked(reaper.RUN, sys.argv[2], grace=0.1)
 if sys.argv[3]:
     found = reaper.sweep()
     # Through ps every tmux naming the socket is swept: a server mid-fork shows twice.
@@ -130,7 +113,7 @@ def check_reaper(temp, path):
         env = {**portable_env(path, temp / 'locks'), 'PYTHONPATH': ''}
         done = subprocess.run([sys.executable, '-c', REAP, str(ROOT / 'tests'), uuid.uuid4().hex, socket], env=env,
                               capture_output=True, text=True, timeout=60)
-        assert done.returncode == 0 and done.stdout.strip() == 'ok', done
+        assert done.returncode == 0 and done.stdout.strip() == 'ok' and 'keep coming' in done.stderr, done
     finally:
         if socket:
             subprocess.run([tmux, '-S', socket, 'kill-server'], capture_output=True, timeout=30)
@@ -145,7 +128,6 @@ def main():
     with tempfile.TemporaryDirectory(prefix='vt-port-') as temp:
         temp = Path(temp)
         path = stub_path(temp / 'bin')
-        check_flock(temp)
         check_slot(temp, path)
         check_reaper(temp, path)
     return 0

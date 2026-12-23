@@ -97,6 +97,8 @@ pub(super) struct Signal {
     pub(super) detail: String,
     pub(super) updated_ms: i64,
     pub(super) limit_resets_ms: Option<i64>,
+    /// When the newest of its open approvals opened, where its harness says.
+    pub(super) approval_ms: Option<i64>,
     pub(super) auth_failed: Option<vendetta_protocol::AuthFailed>,
     pub(super) background: Option<vendetta_protocol::agent::BackgroundWork>,
     pub(super) permission_mode: Option<String>,
@@ -757,6 +759,7 @@ impl Monitor {
                 signal.limit_resets_ms = hook.limit_resets_ms;
                 signal.permission_mode = hook.permission_mode.clone();
                 signal.turn = hook.turn.clone().filter(|id| turns::token(id));
+                signal.approval_ms = hook.approval_ms;
                 signal.auth_failed = hook.auth_failed;
                 signal.background = hook.background_since_ms.map(|since_ms| {
                     vendetta_protocol::agent::BackgroundWork {
@@ -797,6 +800,7 @@ impl Monitor {
             let turn_started_ms =
                 turns::started((pid, start.clone(), session_id.clone()), &signal, now);
             turns::note_failed(pid, &start, &signal);
+            turns::note_approval(pid, &start, &signal);
             // Its Mod's records went stale: shown, and its last known state
             // may let an idle stop through (`idle_target`).
             let bridge_stale_ms = hook
@@ -943,7 +947,7 @@ pub use shared::{
     Ended, Looks, Runs, above_server, conversation_unknown, end_turn, look_through, prompt,
     still_shows, switching,
 };
-pub use turns::failed as failed_turn;
+pub use turns::{approval_opened, failed as failed_turn};
 
 /// Whether open file `path` is a live transcript named by `prefix`: the
 /// start of its name, or with a `/`, of its folder's name and its own

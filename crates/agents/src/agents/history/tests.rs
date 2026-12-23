@@ -1182,10 +1182,24 @@ fn deleted_conversations_are_known_by_provider_and_session() {
     let deleted = |provider: &str, session: &str| {
         conversation_deleted_in(dir.path(), provider, session).unwrap()
     };
+    let process = exited.agent_key();
     assert!(!deleted(&exited.provider, &exited.session_id));
+    assert!(!process_deleted_in(dir.path(), &process).unwrap());
     let archived = refresh_from(dir.path(), &[], &[], 10, exited.updated_ms);
     delete_from(dir.path(), &archived[0]).unwrap();
     assert!(deleted(&exited.provider, &exited.session_id));
+    assert!(process_deleted_in(dir.path(), &process).unwrap());
+    let mut other = process.clone();
+    other.3.push('1');
+    assert!(!process_deleted_in(dir.path(), &other).unwrap());
+    // A week later the deletion is still on disk, and forgotten.
+    let path = dir.path().join("deleted.json");
+    let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let long_ago = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS - 1;
+    saved[0]["deleted_ms"] = long_ago.into();
+    fs::write(&path, saved.to_string()).unwrap();
+    assert!(!process_deleted_in(dir.path(), &process).unwrap());
+    assert!(!deleted(&exited.provider, &exited.session_id));
     assert!(!deleted("other-provider", &exited.session_id));
     assert!(!deleted(&exited.provider, "another-session"));
     assert!(!deleted(&exited.provider, ""));
@@ -1308,6 +1322,7 @@ fn a_restarted_worker_journals_no_hook_record_the_history_already_holds() {
         turn: None,
         unseen: None,
         model_moved: None,
+        approval_ms: None,
     };
     let entries = || -> usize {
         let raw = fs::read(dir.join(format!("hook-agy-{}-8.json", u32::MAX - 1))).unwrap();
@@ -1366,6 +1381,7 @@ fn an_exited_agents_hook_record_is_placed_where_its_hook_ran() {
         turn: None,
         unseen: None,
         model_moved: None,
+        approval_ms: None,
     };
     record_hook_in(&dir, &record).unwrap();
     let raw = fs::read(dir.join(format!("hook-agy-{}-9.json", u32::MAX - 2))).unwrap();

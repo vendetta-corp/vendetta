@@ -114,7 +114,7 @@ Discord layout and behavior:
 | `/read` | Read-only terminal snapshot (untrusted) |
 | `/progress` | The agent's Progress in full (omp and Claude natively, any agent through `vendetta agent plan`); your personal tasks in the Master's topic |
 | `/queue <prompt>`, `/q` | omp's native queue: a follow-up without steering |
-| `/stop` | Telegram and app: SIGTERM the agent once; its conversation and topic stay restorable. Discord: interrupt the turn; with the agent idle, drop what waits on its terminal. |
+| `/stop` | Telegram and app: SIGTERM the agent once; its conversation and topic stay restorable. Discord: interrupt the turn; with the agent idle, drop what waits on its terminal or is being transcribed. |
 | `/delete` | Delete the agent and its topic: after Yes/No confirmation on Telegram and in the app, at once on Discord |
 | `/photo <path>` | Send an image file from the agent's host or sandbox; a relative path starts at its directory |
 | `/new` | Reset an idle omp conversation in the same topic, on Telegram and in the app. While its last answer is still on its way, nothing is reset and the chat asks to send it again. For Claude, use `/clear` locally. |
@@ -277,6 +277,12 @@ max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
   at once is said to be still stopping: what you send meanwhile waits, and restores the
   conversation once the agent has exited, or up to 15 minutes later when its last answer
   may not have arrived. `/queue`, and messages in the root chat, are refused until then.
+  An agent that still runs after 15 minutes gets what waited, and the chat says so;
+  `/stop` then tells it again.
+- `/stop`, and Stop in the apps, drop what still waits for the agent, a voice note being
+  transcribed included, and the chat says how many messages that was. A restart keeps
+  them for the restarted agent, or restores the conversation with them if the agent
+  did not come back. If the agent exits by itself, the chat says what did not go.
 - An agent that waits on an approval or a question is not ended by `/stop` or `/delete` in
   Telegram and the app: the chat says so, and you answer it first.
 - `/delete` (after **Yes, delete** on Telegram) SIGTERMs the exact agent once; its topic
@@ -352,7 +358,7 @@ title = "^backend-.*"                # regex matched against the agent's title
   Turn the bot's privacy mode off in BotFather (`/setprivacy` → Disable), then remove and
   re-add it to the group: with privacy on, Telegram may withhold `@bot` mentions. The
   plugin still acts only on mentions and replies from listed users. Only replies to turns started from the group are posted back to the
-  group (a prompt you send while a group turn is still running may be answered there too).
+  group.
 - **Waiting and failures.** While the agent is working, waiting on you or a usage limit's
   reset, or on another group turn, a message waits, marked 👀, and goes once the agent is
   free, oldest first, one turn at a time; up to 20 wait per group, in memory only, so a
@@ -360,7 +366,13 @@ title = "^backend-.*"                # regex matched against the agent's title
   to its agent gets a short reply asking to send it again; a crash, or Telegram not answering,
   leaves out that reply. The group never sees why a message waits or fails: a message no agent
   took gets 👎 (🤷 when delivery is uncertain), and the reason (delivery failed, binding
-  conflicting, ambiguous, or matching no agent) comes to you as an alert. Questions and
+  conflicting, ambiguous, or matching no agent) comes to you as an alert. You also get one when an
+  answer may not have reached the group: it also answered a prompt of yours, the agent stopped at a
+  usage limit or an error, it exited, it or its transcript could not be reached, or Telegram may
+  not have posted it. That is decided ten minutes after the agent stops, or after 30 seconds when
+  only this keeps another message waiting; an answer that comes before then is posted, after a
+  restart of the agent too. A message you ended yourself, by interrupting its turn, or by
+  clearing or deleting its conversation, brings no alert. Questions and
   approvals reach you as usual and are not announced in the group.
 - **Fleet lease.** On a fleet with a [coordinator](coordinator.md#jobs-that-run-once),
   `vendetta-telegram-group` runs under a single-worker lease (`telegram-group`) so only
@@ -379,10 +391,12 @@ title = "^backend-.*"                # regex matched against the agent's title
   document while mentioning `@bot`) can include photos, image documents, documents
   (PDF, DOCX, XLSX, etc.), videos, audio, voice notes, and multi-item albums
   (`media_group_id`), downloaded through `getFile` into the private 24-hour expiring media
-  store and handed to the agent by private local path. When the agent's final reply links
-  local images, videos, audio, or files in Markdown, they are sent back to the group
+  store and handed to the agent by private local path. The images in the agent's final reply,
+  and the local images, videos, audio, or files it links in Markdown, are sent back to the group
   (`sendPhoto`, `sendMediaGroup`, `sendVideo`, `sendAudio`, or `sendDocument`) in the same
-  forum topic, replying to the asker's message.
+  forum topic, replying to the asker's message. A tool's screenshots are not. An agent on another
+  computer sends its images only, and a sandboxed one no images or files: a note in the group
+  says what was left out.
 - **Sandboxing.** Because whitelisted group members can prompt the bound agent, run
   shared agents inside a [sandbox](sandboxes.md) project whenever other people are
   listed in `allowed_user_ids`.

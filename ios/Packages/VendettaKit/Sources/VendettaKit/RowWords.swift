@@ -64,6 +64,9 @@ public struct PlacePart: Decodable, Hashable, Sendable {
 }
 
 extension HistoryEntry {
+    /// Its project as lists title it (`ProjectGroup.title`).
+    public var projectTitle: String { ProjectGroup.title(project, sharedBy: shared?.by) }
+
     @MainActor public var place: [PlacePart] { PlacePart.of(sandbox: sandbox, project: project, shared: shared) }
 }
 
