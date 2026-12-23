@@ -852,8 +852,8 @@ fn a_launch_goes_on_without_its_dialog_and_says_how_it_ended() {
         for _ in 0..3 {
             assert!(!dialog.key(plain(KeyCode::Enter), &Keys::default(), &terminals));
         }
-        let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
-        assert!(text.contains("the launch goes on"), "{text}");
+        let text = rendered(|frame| dialog.draw(frame, &Keys::default())).replace('\u{a0}', " ");
+        assert!(text.contains("close; the launch goes on"), "{text}");
         assert!(dialog.key(key, &Keys::default(), &terminals));
         let closed = dialog.closed.clone();
         drop(dialog);

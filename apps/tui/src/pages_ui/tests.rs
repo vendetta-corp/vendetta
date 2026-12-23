@@ -536,7 +536,7 @@ fn send_and_close(screen: &mut Screen, log: &Log, meanwhile: impl FnOnce(&mut Sc
     // The worker's next call waits for this.
     let held = log.lock().unwrap();
     press(screen, KeyCode::Enter);
-    let drawn = draw(screen, 120, 50);
+    let drawn = draw(screen, 120, 50).replace('\u{a0}', " ");
     assert!(drawn.contains("close; sending goes on"), "{drawn}");
     press(screen, KeyCode::Char('x'));
     press(screen, KeyCode::Esc);
