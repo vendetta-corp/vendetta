@@ -27,7 +27,7 @@ try {
   page.on("websocket", (ws) => {
     const keep = (dir) => ({ payload }) => {
       const text = String(payload);
-      if (/"agents(_result)?"|"error"/.test(text) && text.length < 4000) frames.push(`${dir} ${text}`);
+      if (/"action":"create"|"type":"error"/.test(text)) frames.push(`${dir} ${text.slice(0, 600)}`);
     };
     ws.on("framesent", keep(">"));
     ws.on("framereceived", keep("<"));
