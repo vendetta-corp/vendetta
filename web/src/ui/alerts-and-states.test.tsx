@@ -243,11 +243,11 @@ test("a kept, an ephemeral and a declared chat each say so by a mark on the row 
   expect(marks(chatHead("Billing lead"))).toEqual(["Declared in vendetta.toml"]);
   await waitFor(() => expect(marks(top("Billing lead"))).toEqual(["Declared in vendetta.toml"]));
   expect(tooltip("Billing lead")).toEqual(["Declared in the project's vendetta.toml: never deleted automatically"]);
-  // Why it is stopped is in the header's mark, as its row says it itself; a failed start is left to its warning.
+  // Why it is stopped is in the mark's name, in both; a failed start is left to its warning.
   go("#/topic/t17");
   await screen.findByRole("main", { name: "Invoice API" });
   expect(marks(chatHead("Invoice API"))).toEqual(["Declared in vendetta.toml, Paused"]);
-  await waitFor(() => expect(marks(top("Invoice API"))).toEqual(["Declared in vendetta.toml"]));
+  await waitFor(() => expect(marks(top("Invoice API"))).toEqual(["Declared in vendetta.toml, Paused"]));
   expect(tooltip("Invoice API")).toHaveLength(2);
   go("#/topic/t18");
   await screen.findByRole("main", { name: "Ledger tests" });

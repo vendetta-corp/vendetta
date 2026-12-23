@@ -295,7 +295,7 @@ struct DeclaredAgentRow: View {
             VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                 HStack(spacing: 6) {
                     Text(topic.title).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(1)
-                    DeclaredMark(declared: topic.declared)
+                    DeclaredMark(declared: topic.declared, state: false)
                 }
                 Text(agent?.detail ?? topic.state.label)
                     .secondLine(agent?.state == .failed ? Quiet.alarmInk : Quiet.ink2)
