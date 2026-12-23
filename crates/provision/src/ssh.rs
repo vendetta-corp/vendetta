@@ -3,12 +3,17 @@
 //! key is refused, and one master connection per host is kept under the
 //! runtime folder, so each call costs a round trip, not a handshake.
 
-use anyhow::{Result, ensure};
+use crate::{Call, Ran, Request};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{
+    fs::File,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
 };
+use vendetta_protocol_rt::child::LastingChild;
 
 /// A host's `[hosts.NAME]`, as the core passes it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -58,6 +63,86 @@ impl Ssh {
         })
     }
 
+    /// The host of `settings`, its master connection open if `call` asks the host
+    /// anything.
+    pub fn open(settings: &Settings, call: &Call) -> Result<Self> {
+        let ssh = Self::new(settings)?;
+        let here = matches!(
+            call.request,
+            Request::Setup { .. }
+                | Request::ImageUser
+                | Request::Endpoint
+                | Request::BuildCommand { .. }
+        );
+        if !here {
+            ssh.connect(call.deadline())?;
+        }
+        Ok(ssh)
+    }
+
+    /// Opens the master connection unless it is open. It is no client's, as with
+    /// `ControlMaster=auto` it is the first one's: ending that one, by its limit
+    /// or with its pane, would end the process it reaches the host through (a
+    /// `ProxyCommand`, a jump host), and so every other client. It has a session
+    /// of its own, and lasts, as nothing here is its owner. Without it a client
+    /// still reaches the host, by a connection of its own.
+    fn connect(&self, deadline: Duration) -> Result<()> {
+        let Some(control) = &self.control else {
+            return Ok(());
+        };
+        // Held while another call opens one, for as long as its host may not answer.
+        let Ok(lock) = File::open(control) else {
+            return Ok(());
+        };
+        if lock.try_lock().is_err() {
+            return Ok(());
+        }
+        let ends = Instant::now() + deadline;
+        let check = crate::bounded(self.ssh(&["-O", "check"]), deadline).context("ssh")?;
+        if check.success() {
+            return Ok(());
+        }
+        // A file, not a pipe: a `ProxyCommand` may hold it open for as long as it runs.
+        let said = control.join("opening");
+        let _ = std::fs::remove_file(&said);
+        let mut open = self.ssh(&["-N", "-o", "ControlMaster=auto", "-o", "ControlPersist=120"]);
+        open.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(File::create_new(&said).context("The SSH connection's folder")?);
+        // SAFETY: setsid is async-signal-safe.
+        unsafe {
+            open.pre_exec(|| match libc::setsid() {
+                -1 => Err(std::io::Error::last_os_error()),
+                _ => Ok(()),
+            });
+        }
+        // It goes to the background once it is connected.
+        let mut open = LastingChild::spawn(&mut open).context("Run ssh")?;
+        let Some(status) = open.wait_until(ends)? else {
+            bail!(
+                "The host {} did not answer over SSH in time",
+                self.destination
+            );
+        };
+        reached(
+            self,
+            &Ran {
+                code: crate::code(status),
+                stdout: String::new(),
+                stderr: std::fs::read_to_string(&said).unwrap_or_default(),
+            },
+        )
+    }
+
+    /// `ssh` itself with `arguments`, which go before the options they override,
+    /// and no command for the host.
+    fn ssh(&self, arguments: &[&str]) -> Command {
+        let mut command = vendetta_instance::command("ssh");
+        command.args(arguments).args(self.options());
+        command.args(["--", &self.destination]);
+        command
+    }
+
     fn options(&self) -> Vec<String> {
         let mut options = Vec::new();
         if let Some(config) = &self.config {
@@ -70,17 +155,14 @@ impl Ssh {
             "ServerAliveInterval=15",
             "ServerAliveCountMax=4",
             "ConnectTimeout=10",
+            "ControlMaster=no",
         ] {
             options.extend(["-o".to_owned(), option.to_owned()]);
         }
         if let Some(control) = &self.control {
             options.extend([
                 "-o".to_owned(),
-                "ControlMaster=auto".to_owned(),
-                "-o".to_owned(),
                 format!("ControlPath={}/%C", control.display()),
-                "-o".to_owned(),
-                "ControlPersist=120".to_owned(),
             ]);
         }
         options
@@ -179,6 +261,7 @@ mod tests {
             "StrictHostKeyChecking=yes",
             "UpdateHostKeys=no",
             "BatchMode=yes",
+            "ControlMaster=no",
         ] {
             assert!(argv.contains(&option.to_owned()), "{option}");
         }
@@ -197,6 +280,69 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    /// With `ssh` a stand-in, which notes each run and stays in the background once
+    /// it "connected", as a `ProxyCommand` does.
+    #[test]
+    fn the_master_connection_is_nobodys_and_opened_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().display();
+        let script = format!(
+            r#"#!/bin/sh
+echo "$*" >>{folder}/runs
+case " $* " in
+*" -O check "*) [ -e {folder}/open ] ;;
+*" down "*) echo "ssh: connect to host down port 22: Connection refused" >&2; exit 255 ;;
+*" -N "*)
+    ps -o pgid= -p $$ >{folder}/group
+    echo $$ >{folder}/pid
+    : >{folder}/open
+    while [ -e {folder}/open ]; do sleep 0.05; done & ;;
+esac
+"#
+        );
+        // Written by another process: one started here meanwhile would hold it open, and it busy.
+        let program = temp.path().join("ssh");
+        let written = vendetta_instance::command("/bin/sh")
+            .args(["-c", "printf %s \"$1\" >\"$2\" && chmod 755 \"$2\"", "sh"])
+            .arg(&script)
+            .arg(&program)
+            .status();
+        assert!(written.unwrap().success());
+        let control = temp.path().join("control");
+        std::fs::create_dir(&control).unwrap();
+        let ssh = |destination: &str| Ssh {
+            destination: destination.into(),
+            config: None,
+            control: Some(control.clone()),
+        };
+        let read = |name: &str| std::fs::read_to_string(temp.path().join(name)).unwrap();
+        let limit = Duration::from_secs(20);
+        let instance = vendetta_instance::Instance::new("ssh");
+        instance.set_var("PATH", format!("{folder}:/usr/bin:/bin"));
+        instance.run(|| {
+            // While another call opens one, this one goes without.
+            let held = File::open(&control).unwrap();
+            held.lock().unwrap();
+            ssh("lab").connect(limit).unwrap();
+            assert!(!temp.path().join("runs").exists());
+            drop(held);
+
+            let error = ssh("down").connect(limit).unwrap_err().to_string();
+            assert!(error.contains("The host down cannot be reached"), "{error}");
+
+            // It comes back though what stays holds its stderr.
+            ssh("lab").connect(limit).unwrap();
+            assert_eq!(read("group").trim(), read("pid").trim());
+            ssh("lab").connect(limit).unwrap();
+        });
+        let runs = read("runs");
+        let opened: Vec<_> = runs.lines().filter(|run| run.contains("-N")).collect();
+        assert_eq!(opened.len(), 2, "{runs}");
+        // ssh takes an option's first value.
+        let first = |run: &str| run.find("ControlMaster=auto") < run.find("ControlMaster=no");
+        assert!(opened.iter().all(|run| first(run)), "{runs}");
     }
 
     fn ran(code: i32, stderr: &str) -> crate::Ran {

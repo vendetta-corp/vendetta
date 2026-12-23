@@ -156,10 +156,14 @@ def _tmux_socket(argv):
     return None
 
 
-def _ssh_master_socket(title):
-    """The control socket an SSH master's title (`ssh: PATH [mux]`) names, or None."""
+def _ssh_master_socket(words):
+    """The control socket an SSH master's title (`ssh: PATH [mux]`) names, or, for one started
+    on its own (`ssh -N -o ControlMaster=auto …`), its ControlPath, `%C` in it; else None."""
+    title = ' '.join(words).rstrip()
     if title.startswith('ssh: ') and title.endswith(' [mux]'):
         return title[len('ssh: '):-len(' [mux]')]
+    if '-N' in words and 'ControlMaster=auto' in words:
+        return next((word.split('=', 1)[1] for word in words if word.startswith('ControlPath=')), None)
     return None
 
 
@@ -185,7 +189,7 @@ def _sockets():
             continue
         if comm == 'ssh':
             # The title is one string, padded with NULs over what was the environment.
-            socket = _ssh_master_socket(argv[0])
+            socket = _ssh_master_socket([word for word in argv if word])
         else:
             socket = _tmux_socket(argv[:-1])
         if socket and socket.startswith('/'):
@@ -196,7 +200,7 @@ def _ps_sockets():
     """`_sockets` from ps: a tmux server is any tmux of ours naming a socket (its client
     there too, as orphaned as it); an SSH master's title is its arguments."""
     for pid, words in procs.listed():
-        socket, comm = _ssh_master_socket(' '.join(words)), 'ssh'
+        socket, comm = _ssh_master_socket(words), 'ssh'
         if socket is None and procs.comm(words) == 'tmux':
             socket, comm = _tmux_socket(words), 'tmux: server'
         if socket and socket.startswith('/'):
@@ -232,7 +236,10 @@ def end_ssh_masters(folder, grace=5.0):
     `ssh -O exit` on each socket, then a signal to any still running after `grace` seconds.
     Returns (ended, stopped): the masters found, and those that needed the signal."""
     found = ssh_masters(folder)
-    for _, socket in found:
+    sockets = {path for _, socket in found
+               for path in (Path(socket).parent.glob('*') if socket.endswith('/%C') else [Path(socket)])
+               if path.is_socket()}
+    for socket in sockets:
         subprocess.run(['ssh', '-F', '/dev/null', '-o', f'ControlPath={socket}', '-O', 'exit', 'fixture'],
                        stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False)
     deadline = time.monotonic() + grace
