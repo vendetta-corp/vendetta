@@ -234,12 +234,27 @@ pub fn publish_with(publisher: Publisher) {
     let _ = PUBLISH.set(publisher);
 }
 
-/// The worker's own one-line note for an agent's chat, published at once.
+/// The worker's own one-line note for an agent's chat, published at once. What
+/// it quotes, such as a plugin's error, may be of many lines or long: on one
+/// line and cut short, as readers drop any other.
 pub fn worker_note(conversation_key: &str, text: &str) {
-    note(None, conversation_key, text);
+    note(None, conversation_key, &on_one_line(text));
     if let Some(publish) = PUBLISH.get() {
         publish(&vendetta_protocol::Event::Notes);
     }
+}
+
+/// `text` as [`one_line`] takes it, unless it is empty.
+fn on_one_line(text: &str) -> String {
+    let spaced: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let line = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= NOTE {
+        return line;
+    }
+    line.chars().take(NOTE - 1).chain(['…']).collect()
 }
 
 /// Writes a one-line note for an agent's chat; `plugin` is absent for the
@@ -509,6 +524,21 @@ mod tests {
         assert_eq!(all.len(), NOTES);
         assert_eq!(all.last().unwrap()["text"], format!("note {}", NOTES + 4));
         assert!(all.last().unwrap().get("plugin").is_none());
+    }
+
+    #[test]
+    fn a_workers_note_of_a_long_error_is_one_short_line() {
+        let said = |text: &str| {
+            worker_note("c-long", text);
+            notes().notes.last().unwrap().text.clone()
+        };
+        assert_eq!(said("Not sent: no server"), "Not sent: no server");
+        let error = "Not sent: tmux:\n\tcan't find pane\u{1b}[0m\r\n";
+        assert_eq!(said(error), "Not sent: tmux: can't find pane [0m");
+        let exact = "é".repeat(NOTE);
+        assert_eq!(said(&exact), exact);
+        let cut = said(&format!("Not sent: {exact}"));
+        assert!(one_line(&cut) && cut.starts_with("Not sent: é") && cut.ends_with("é…"));
     }
 
     #[test]

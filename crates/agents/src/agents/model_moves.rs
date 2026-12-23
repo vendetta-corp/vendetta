@@ -41,7 +41,7 @@ pub(crate) fn tell(conversation_key: &str, moved: &ModelMoved, now_ms: i64) {
 }
 
 /// `None` when a model is not named as `provider/id`, in plain characters. Long
-/// names give a shorter text: a sandbox's note over the limit is dropped.
+/// names give a shorter text: a note over the limit is cut.
 fn text(moved: &ModelMoved) -> Option<String> {
     let named = |model: &str| {
         model.len() <= 100
