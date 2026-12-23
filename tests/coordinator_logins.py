@@ -304,6 +304,9 @@ overrides = [args[i + 1] for i, arg in enumerate(args[:-1]) if arg == "-c"]
 (temp / ("launch-" + str(pid))).write_text(json.dumps({{"env": {{n: os.environ.get(n) for n in names}},
                                                       "overrides": overrides}}))
 if os.environ.get("CODEX_ACCESS_TOKEN"):
+    # A home of its own: Codex writes its built-in skills into the one it starts in.
+    os.environ["CODEX_HOME"] = str(temp / "codex-home")
+    os.makedirs(os.environ["CODEX_HOME"], exist_ok=True)
     run("out", [fake["codex"], "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
                 # Codex's own anonymous metrics, which go to ab.chatgpt.com whatever the login.
                 "-c", 'otel.metrics_exporter="none"',
