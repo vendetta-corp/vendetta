@@ -281,8 +281,10 @@ pub struct SandboxProject {
     /// Its provisioner: `docker`, `podman`, `vm`, or `microvm`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub runtime: String,
-    /// Its branches not yet fetched into `repo`.
-    pub unfetched: Vec<String>,
+    /// Its branches not yet fetched into `repo`; absent when they were not
+    /// read (a clone on another host or in a VM), which is not "none".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unfetched: Option<Vec<String>>,
     pub shares: Vec<ProjectShare>,
     /// A person's Chats sandbox: listed as Chats, never a project of its own.
     #[serde(skip_serializing_if = "std::ops::Not::not")]

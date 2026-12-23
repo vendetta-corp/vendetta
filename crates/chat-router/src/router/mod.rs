@@ -108,6 +108,8 @@ mod fence_expiry;
 mod idle_timeout;
 #[path = "../input/mod.rs"]
 mod input;
+#[path = "../late_exit.rs"]
+mod late_exit;
 #[path = "../progress.rs"]
 pub mod progress;
 #[path = "../recovery.rs"]
@@ -133,11 +135,13 @@ pub mod status;
 #[path = "../targets.rs"]
 mod targets;
 #[path = "../topics.rs"]
-mod topics;
+pub(crate) mod topics;
 #[path = "../usage.rs"]
 mod usage;
 #[path = "../voice.rs"]
 mod voice;
+#[path = "../waiting.rs"]
+mod waiting;
 
 mod personal;
 mod reply_media;
@@ -285,12 +289,28 @@ pub struct Router {
     unread_held: HashMap<String, Option<std::time::Instant>>,
     /// How long that lasts before the chat is told.
     pub(crate) unread_wait: std::time::Duration,
+    /// How long held input waits for an agent nothing lists or proves gone.
+    pub(crate) lost_wait: std::time::Duration,
+    /// Processes that outlived a stop, listed as such lately (`waiting.rs`).
+    outlived: HashSet<String>,
+    /// The conversation of the Master listed last.
+    last_master: Option<String>,
+    /// Since when the new process of each restarted one is missed; none once it
+    /// was waited for in vain.
+    restarts: HashMap<String, Option<Instant>>,
     /// Dialogs no card can show yet, by conversation: their id and when
     /// first seen, looked at each tick until drawn or told.
     young_dialogs: HashMap<String, (String, std::time::Instant)>,
     /// How long a dialog in a tmux pane may take to be drawn before the chat
     /// is told of it as one only the terminal answers.
     pub(crate) dialog_drawn_wait: std::time::Duration,
+    /// Unlisted agents elsewhere of which neither a handle nor the history has
+    /// anything, by conversation: since when.
+    absent: HashMap<String, std::time::Instant>,
+    /// How long that lasts before their chat ends: a share's listings are read
+    /// one after another, and as the worker starts it has yet to reach its
+    /// sandboxes and shares, so the history may name the agent a little later.
+    pub(crate) absent_wait: std::time::Duration,
     /// The owner message this step just refused, where the transport shows
     /// why on the message itself: notices to its chat become that reason.
     refused: Option<(Destination, String)>,
@@ -429,22 +449,32 @@ impl Router {
         });
         let state = state.repaired(transport.as_ref())?;
         let mut state = state;
-        // An open question whose card the transport no longer shows, as the
-        // app's after a restart, is shown again: its menus are forgotten, so the
-        // next look at it finds it new. Its answer, if any came, stands.
+        // What an agent waits on whose card or notice the transport no longer
+        // shows, as the app's after a restart, is shown again: its message is
+        // forgotten, so the next look at it finds it new. Its answer, if any
+        // came, stands.
         for topic in &mut state.topics {
             let Some(destination) = &topic.destination else {
                 continue;
             };
+            let lost = |id: &String| transport.shows_message(destination, id) == Some(false);
             if topic.question_id.is_some()
                 && !topic.question_menus.is_empty()
-                && topic
-                    .question_menus
-                    .iter()
-                    .all(|id| transport.shows_message(destination, id) == Some(false))
+                && topic.question_menus.iter().all(lost)
             {
                 topic.question_id = None;
                 topic.question_menus.clear();
+            }
+            topic.approvals.retain(|menu| !lost(&menu.message));
+            topic
+                .dialog
+                .take_if(|told| told.message.as_ref().is_some_and(lost));
+            // An approval no card shows is told as the state it is.
+            if topic.state == Some(AgentState::Approval)
+                && topic.approvals.is_empty()
+                && transport.shows_any(destination) == Some(false)
+            {
+                topic.state = None;
             }
         }
         let mut transport = transport;
@@ -492,8 +522,14 @@ impl Router {
             screen_held: HashSet::new(),
             unread_held: HashMap::new(),
             unread_wait: std::time::Duration::from_secs(15),
+            lost_wait: waiting::LOST_WAIT,
+            outlived: HashSet::new(),
+            last_master: None,
+            restarts: HashMap::new(),
             young_dialogs: HashMap::new(),
             dialog_drawn_wait: std::time::Duration::from_secs(3),
+            absent: HashMap::new(),
+            absent_wait: std::time::Duration::from_secs(60),
             answered: HashSet::new(),
             unannounced: HashSet::new(),
             refused: None,

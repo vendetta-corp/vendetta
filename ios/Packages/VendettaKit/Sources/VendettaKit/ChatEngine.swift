@@ -229,7 +229,8 @@ extension ChatState {
     public func savedChat(_ key: String) -> String { engine.engine.saveChat(key: key) }
 
     /// A state saved as `savedMeta` and `savedChat` give it; nil when it cannot
-    /// be read or was saved in another format. A chat that cannot be read is left out.
+    /// be read or was saved in another format. A chat that cannot be read is one with older messages, which
+    /// it asks for once it opens.
     public init?(meta: String, chats: [String: String]) {
         self.init()
         guard engine.engine.loadMeta(json: meta) else { return nil }

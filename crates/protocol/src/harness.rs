@@ -5,7 +5,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::{borrow::Borrow, fmt, str::FromStr, sync::Arc};
+use std::{borrow::Borrow, collections::BTreeMap, fmt, str::FromStr, sync::Arc};
 
 /// A harness's id: `[a-z0-9-]{1,32}`. Cheap to clone; serde as a plain
 /// string, refusing an invalid one.
@@ -266,6 +266,10 @@ pub struct Declaration {
     /// The efforts a launch takes, lowest first; empty for none.
     #[serde(default)]
     pub efforts: Vec<String>,
+    /// The one-letter names of the flags a launch gives a model or an effort
+    /// with, each by its long one: `{"--model": "-m"}`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub short_flags: BTreeMap<String, String>,
     /// The tools a session profile may name, when it checks them; empty
     /// takes any.
     #[serde(default)]

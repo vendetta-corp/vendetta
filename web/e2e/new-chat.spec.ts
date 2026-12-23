@@ -124,7 +124,7 @@ test("a manager takes a voice note as its request, shown in its chat", async ({ 
   await expect(page.locator(".message--owner .audio")).toBeVisible({ timeout: 15_000 });
 });
 
-test("photos and files go with an agent's first message, an admin's project too; a manager's request is text alone", async ({ page }) => {
+for (const kind of ["agent", "manager"]) test(`photos and files go with a new ${kind}'s first message, an admin's project too`, async ({ page }) => {
   // The admin's own projects open their agents in the project's Agents window.
   await open(page, "", ["/features?admin=true"]);
   await newChat(page);
@@ -142,26 +142,21 @@ test("photos and files go with an agent's first message, an admin's project too;
     document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
   });
   await expect(screen(page).locator(".tray__item")).toHaveCount(2);
-  // A manager takes no attachments: no Attach, and Start waits with what to do instead.
-  await screen(page).getByRole("button", { name: "Type: Agent" }).click();
-  await page.getByRole("menuitemradio", { name: /^Manager/ }).click();
-  await expect(screen(page).getByRole("button", { name: "Attach" })).toHaveCount(0);
-  await expect(screen(page).getByRole("button", { name: "Start the manager in Chats" })).toBeDisabled();
-  await expect(screen(page).locator(".new-chat__refused")).toHaveText("A manager's request is text or a voice note: remove the attachments, or start an Agent.");
-  await shot(page, "new-chat-manager-attachments");
-  // An agent takes them, in the one create request.
-  await screen(page).getByRole("button", { name: "Type: Manager" }).click();
-  await page.getByRole("menuitemradio", { name: /^Agent/ }).click();
+  if (kind === "manager") {
+    await screen(page).getByRole("button", { name: "Type: Agent" }).click();
+    await page.getByRole("menuitemradio", { name: /^Manager/ }).click();
+    await expect(screen(page).locator(".tray__item")).toHaveCount(2);
+    await shot(page, "new-chat-manager-attachments");
+  }
   await expect(screen(page).getByRole("button", { name: "Attach" })).toBeVisible();
-  await expect(screen(page).locator(".new-chat__refused")).toHaveCount(0);
-  await screen(page).getByRole("button", { name: "Start the agent in Chats" }).click();
+  await screen(page).getByRole("button", { name: `Start the ${kind} in Chats` }).click();
   await expect(screen(page)).toHaveCount(0, { timeout: 10_000 });
   const [launch] = await launches();
   // In Chats: no project and no folder, so the worker makes the chat's folder there.
   expect(launch).not.toHaveProperty("project");
   expect(launch).not.toHaveProperty("cwd");
   expect(launch).toMatchObject({
-    prompt: "Crop these",
+    ...(kind === "manager" ? { manager: true, task: "Crop these" } : { prompt: "Crop these" }),
     attachments: [expect.objectContaining({ kind: "photo", file_name: "shot.png" }), expect.objectContaining({ kind: "document", file_name: "notes.md" })],
   });
   await expect.poll(sentPhotos).toEqual([expect.objectContaining({ text: "Crop these" })]);

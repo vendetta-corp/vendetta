@@ -133,9 +133,26 @@ impl Capabilities {
 pub enum HiddenInput {
     /// The owner's, such as a slash command logged as markup.
     Owner,
-    /// The harness's own, opening a turn to follow up a tool call: the call's ID where it
-    /// names one. A finished background task's notification is one.
-    FollowUp(Option<String>),
+    /// The owner's, carried out by the harness itself: the agent has nothing to do for it.
+    Command,
+    /// The harness's own, following up tool calls, as a finished background task's notification
+    /// does: the IDs of the calls it names, or of their [jobs](Plugin::jobs).
+    FollowUp(Vec<String>),
+    /// Any other, such as another agent's message or context for a prompt: it opened a turn if,
+    /// the last one over, the agent works on it with no prompt between.
+    Wake,
+    /// The owner's, stopping the agent's turn, unless the agent works on after it.
+    Interrupt,
+    /// The stopping of one step, by the owner or the agent itself: of the turn too, if a prompt
+    /// or nothing comes next.
+    StepStop,
+}
+
+impl HiddenInput {
+    /// Whether it may have stopped the turn.
+    pub fn stops(&self) -> bool {
+        matches!(self, Self::Interrupt | Self::StepStop)
+    }
 }
 
 pub trait Plugin: Send + Sync {
@@ -566,11 +583,25 @@ pub trait Plugin: Send + Sync {
         None
     }
 
-    /// Input in a record history shows no prompt for. Shown as an entry with no text when
-    /// history asks, except a follow-up of a call made since the last prompt shown: that
-    /// continues the same turn.
+    /// Input in a record history shows no prompt for, an interrupted turn's end too. Shown as an
+    /// entry with no text when history asks, in place of any prompt the record shows, except what
+    /// the agent takes in while at work, and a follow-up of a call made since the last prompt
+    /// shown: these continue the same turn.
     fn hidden_input(&self, _value: &Value) -> Option<HiddenInput> {
         None
+    }
+
+    /// Input the agent works on by itself, even past its reply: a stop hook's block, another
+    /// agent's message, a continuation. Not context for a prompt, nor a
+    /// [follow-up](HiddenInput::FollowUp), which always is such input.
+    fn goes_on(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// The background jobs a record says its calls started, as a later
+    /// [follow-up](HiddenInput::FollowUp) names them.
+    fn jobs(&self, _value: &Value) -> Vec<String> {
+        Vec::new()
     }
 
     /// The record of a prompt it logs, when it logs each in several.
@@ -588,7 +619,13 @@ pub trait Plugin: Send + Sync {
         false
     }
 
-    /// An API error the agent's turn may be continued past.
+    /// A record that ends a turn on an error of the harness or its provider, a
+    /// usage limit too: never the agent's reply, though it may read as one.
+    fn is_error(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// An [error](Self::is_error) the agent's turn may be continued past.
     fn is_transient_error(&self, _value: &Value) -> bool {
         false
     }
@@ -631,6 +668,12 @@ pub trait Plugin: Send + Sync {
 
     /// An assistant record that completes the turn.
     fn is_final_record(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// A record it writes as its process ends, whatever it was at: a later one goes on with
+    /// nothing by itself. A stop it writes after that is its own, not the owner's.
+    fn is_exit(&self, _value: &Value) -> bool {
         false
     }
 
@@ -820,6 +863,7 @@ mod tests {
                 capabilities: Vec::new(),
                 detect: Default::default(),
                 efforts: Vec::new(),
+                short_flags: Default::default(),
                 profile_tools: Vec::new(),
                 refusals: Default::default(),
                 status_source: "hook".into(),

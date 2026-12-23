@@ -44,6 +44,8 @@ const SLASH_TIME: Duration = Duration::from_secs(8);
 const INTERRUPT_TIME: Duration = Duration::from_secs(5);
 const BODY_LIMIT: usize = 256 * 1024;
 const EXTERNAL_LIMIT: usize = 128 * 1024;
+/// What the open approvals an inspection names take of that together.
+const MAX_APPROVALS_BYTES: usize = 96 * 1024;
 /// A command list is larger than any other reply.
 const COMMANDS_LIMIT: usize = 512 * 1024;
 const IO_TIME: Duration = Duration::from_millis(250);
@@ -128,6 +130,10 @@ pub(super) struct Observed {
     /// The id of the dialog open in Claude's terminal; `None` when unknown,
     /// as an earlier helper's record does not say.
     pub(super) dialog: Option<Option<String>>,
+    /// The open approvals' ids; `None` when unknown, as `dialog`.
+    pub(super) approvals: Option<Vec<String>>,
+    /// When the newest of them opened.
+    pub(super) approval_ms: Option<i64>,
     /// The turn it was in, where the Mod named one.
     pub(super) turn: Option<String>,
     /// The permission mode last reported, kept while a snapshot omits it.
@@ -164,6 +170,8 @@ pub(super) fn carried(records: &[(PathBuf, bool)], root: u32, start: &str) -> Op
                 question: known.question,
                 session: record.hook.session_id,
                 dialog: None,
+                approvals: None,
+                approval_ms: record.hook.approval_ms,
                 turn: record.hook.turn.clone(),
                 permission_mode: record.hook.permission_mode.clone(),
                 at: record.hook.updated_ms,

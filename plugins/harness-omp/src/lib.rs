@@ -17,8 +17,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_harness::{
-    Command, Extension, ExtensionFile, Message, ParseContext, Plugin, ProgressBlocks, Reported,
-    ResumeTarget, SessionLayout, TurnEvent, Unattended, owned, resume_from_file,
+    Command, Extension, ExtensionFile, HiddenInput, Message, ParseContext, Plugin, ProgressBlocks,
+    Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended, owned, resume_from_file,
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, PaneTitle, ProviderId, Services, TitleStep,
@@ -90,6 +90,7 @@ impl Plugin for Omp {
                 ..Detect::default()
             },
             efforts: owned(EFFORTS),
+            short_flags: Default::default(),
             profile_tools: Vec::new(),
             refusals: Default::default(),
             status_source: "extension".into(),
@@ -318,6 +319,60 @@ impl Plugin for Omp {
     fn final_text_blocks<'v>(&self, value: &'v Value) -> (&'v Value, &'static str) {
         (&value["message"]["content"], "text")
     }
+    fn hidden_input(&self, value: &Value) -> Option<HiddenInput> {
+        let message = &value["message"];
+        if value["type"] == "message" {
+            return (message["role"] == "assistant" && message["stopReason"] == "aborted")
+                .then_some(HiddenInput::Interrupt);
+        }
+        if value["type"] != "custom_message" {
+            return None;
+        }
+        match value["customType"].as_str()? {
+            "skill-prompt" => Some(HiddenInput::Owner),
+            // A `session_stop` handler's block: the turn goes on.
+            "session-stop-continuation" => None,
+            "async-result" => {
+                let jobs = value["details"]["jobs"].as_array().into_iter().flatten();
+                let ids = jobs.map(|job| job["jobId"].as_str().unwrap_or_default().to_owned());
+                Some(HiddenInput::FollowUp(ids.collect()))
+            }
+            _ => Some(HiddenInput::Wake),
+        }
+    }
+
+    /// Any message but the context omp puts beside a prompt, so an extension's too.
+    fn goes_on(&self, value: &Value) -> bool {
+        const CONTEXT: [&str; 10] = [
+            "attachment",
+            "context",
+            "notice",
+            "prelude",
+            "reference",
+            "reminder",
+            "background-tan-dispatch",
+            "interrupted-thinking",
+            "irc:autoreply",
+            "irc:relay",
+        ];
+        value["type"] == "custom_message"
+            && value["customType"]
+                .as_str()
+                .is_some_and(|kind| !CONTEXT.iter().any(|word| kind.contains(word)))
+    }
+
+    fn jobs(&self, value: &Value) -> Vec<String> {
+        let job = &value["message"]["details"]["async"]["jobId"];
+        job.as_str().map(str::to_owned).into_iter().collect()
+    }
+
+    fn is_error(&self, value: &Value) -> bool {
+        let message = &value["message"];
+        value["type"] == "message"
+            && message["role"] == "assistant"
+            && message["stopReason"] == "error"
+    }
+
     fn is_user_input(&self, value: &Value) -> bool {
         records::user(value)
     }
@@ -326,6 +381,9 @@ impl Plugin for Omp {
     }
     fn is_final_record(&self, value: &Value) -> bool {
         records::is_final(value)
+    }
+    fn is_exit(&self, value: &Value) -> bool {
+        value["type"] == "custom" && value["customType"] == "session_exit"
     }
     fn checks_links(&self) -> bool {
         true

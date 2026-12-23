@@ -645,14 +645,16 @@ describe("managers and their teams", () => {
     expect(sent[0].args).toEqual({ project: "vendetta", cwd: "/p/mux", manager: true });
   });
 
-  it("sends a manager's voice note as its request, and no photos", async () => {
+  it("sends a manager's request with its photos, or its voice note alone", async () => {
     const { store, sent } = synced();
-    const photo = { kind: "photo" as const, mime: "image/png", data: new Blob(["p"]) };
-    void store.createAgent({ project: "vendetta", cwd: "/p/mux", manager: true, members: [], attachments: [photo], voice: { kind: "voice", mime: "audio/mp4", data: new Blob(["voice"]), fileName: "note.m4a", duration: 2 } });
+    const manager = { project: "vendetta", cwd: "/p/mux", manager: true, members: [] };
+    void store.createAgent({ ...manager, task: "Crop it", attachments: [{ kind: "photo", mime: "image/png", data: new Blob(["p"]) }] });
     await vi.waitFor(() => expect(sent.length).toBe(1));
-    expect(sent[0].args).toMatchObject({ manager: true, attachments: [{ kind: "voice", mime: "audio/mp4", duration: 2 }] });
-    expect((sent[0].args as { attachments: unknown[] }).attachments).toHaveLength(1);
-    expect(sent[0].args).not.toHaveProperty("task");
+    expect(sent[0].args).toMatchObject({ manager: true, task: "Crop it", attachments: [{ kind: "photo", mime: "image/png" }] });
+    void store.createAgent({ ...manager, voice: { kind: "voice", mime: "audio/mp4", data: new Blob(["voice"]), fileName: "note.m4a", duration: 2 } });
+    await vi.waitFor(() => expect(sent.length).toBe(2));
+    expect(sent[1].args).toMatchObject({ manager: true, attachments: [{ kind: "voice", mime: "audio/mp4", duration: 2 }] });
+    expect(sent[1].args).not.toHaveProperty("task");
   });
 
   it("opens nothing for a refused create, and says why", async () => {

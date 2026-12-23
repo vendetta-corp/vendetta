@@ -159,9 +159,23 @@ vendetta_instance::instance_local! {
         std::sync::Mutex::new(None);
 }
 
+vendetta_instance::instance_local! {
+    static UNREAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+}
+
+/// How many times a journal, or all of them, could not be read: a caller that
+/// must know a conversation is gone compares it before and after its read.
+pub fn unread() -> u64 {
+    UNREAD.load(std::sync::atomic::Ordering::Acquire)
+}
+
+fn count_unread() {
+    UNREAD.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
 impl Journals {
     /// Each journal's entries, parsed again only when its file changed. A
-    /// journal that cannot be read or parsed is left out, as before.
+    /// journal that cannot be read or parsed is left out, and [`unread`] counts it.
     fn read(files: impl Iterator<Item = (PathBuf, Stamp)>) -> Vec<Journal> {
         let wanted: Vec<(PathBuf, Stamp)> = files.collect();
         let mut hits: Vec<Option<Journal>> = Vec::with_capacity(wanted.len());
@@ -183,6 +197,8 @@ impl Journals {
         for (idx, path, stamp) in misses {
             if let Some(entries) = read_journal(&path) {
                 loaded.push((idx, path, stamp, std::sync::Arc::new(entries)));
+            } else {
+                count_unread();
             }
         }
         let mut cache = JOURNALS.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -484,32 +500,67 @@ pub fn conversation_deleted(provider: &str, session_id: &str) -> Result<bool> {
     conversation_deleted_in(&directory(), provider, session_id)
 }
 
+/// Whether the conversation this exact process ran was deleted in the last week.
+pub fn process_deleted(boot: &str, provider: &str, pid: u32, start: &str) -> Result<bool> {
+    let agent = (boot.to_owned(), provider.to_owned(), pid, start.to_owned());
+    process_deleted_in(&directory(), &agent)
+}
+
 /// The transcript the history last recorded for this conversation, if any.
 pub fn session_file_of(provider: &str, session_id: &str) -> Option<String> {
     session_file_in(&directory(), provider, session_id)
 }
 
 fn session_file_in(dir: &Path, provider: &str, session_id: &str) -> Option<String> {
+    newest_of(dir, provider, session_id, |entry| {
+        !entry.session_file.is_empty()
+    })
+    .map(|entry| entry.session_file)
+}
+
+/// The folder the history last recorded for this conversation, if any.
+pub fn cwd_of(provider: &str, session_id: &str) -> Option<String> {
+    newest_of(&directory(), provider, session_id, |entry| {
+        !entry.cwd.is_empty()
+    })
+    .map(|entry| entry.cwd)
+}
+
+fn newest_of(
+    dir: &Path,
+    provider: &str,
+    session_id: &str,
+    has: impl Fn(&Entry) -> bool,
+) -> Option<Entry> {
     load(dir, chrono::Utc::now().timestamp_millis())
         .into_iter()
         .filter(|entry| {
             entry.provider == provider
                 && entry.session_id == session_id
                 && !session_id.is_empty()
-                && !entry.session_file.is_empty()
+                && has(entry)
         })
         .max_by_key(|entry| entry.updated_ms)
-        .map(|entry| entry.session_file)
 }
 
 fn conversation_deleted_in(dir: &Path, provider: &str, session_id: &str) -> Result<bool> {
-    let cutoff = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS;
     Ok(!session_id.is_empty()
-        && deleted(dir)?.iter().any(|removed| {
-            removed.deleted_ms >= cutoff
-                && removed.agent.1 == provider
-                && removed.session_id == session_id
-        }))
+        && deleted_lately(dir, |removed| {
+            removed.agent.1 == provider && removed.session_id == session_id
+        })?)
+}
+
+fn process_deleted_in(dir: &Path, agent: &(String, String, u32, String)) -> Result<bool> {
+    deleted_lately(dir, |removed| removed.agent == *agent)
+}
+
+/// Whether a deletion of the last week matches; older ones may still be on disk.
+fn deleted_lately(dir: &Path, matches: impl Fn(&Deleted) -> bool) -> Result<bool> {
+    let cutoff = chrono::Utc::now().timestamp_millis() - MAX_AGE_MS;
+    let deleted = deleted(dir)?;
+    Ok(deleted
+        .iter()
+        .any(|removed| removed.deleted_ms >= cutoff && matches(removed)))
 }
 
 fn deleted(dir: &Path) -> Result<Vec<Deleted>> {
@@ -896,6 +947,22 @@ pub fn recorded(key: &str) -> Vec<Entry> {
     recorded_in(&directory(), key, chrono::Utc::now().timestamp_millis())
 }
 
+/// Those of `keys` that a journal records, at any age, though a listing may
+/// give another conversation of its process, as after `/clear`.
+pub fn recorded_of(keys: &[&str]) -> Vec<String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut found: Vec<String> =
+        load_newest_where(&directory(), now, usize::MAX, Window::Any, |entry| {
+            keys.iter().any(|key| entry.is_conversation(key))
+        })
+        .iter()
+        .map(Entry::conversation)
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
 fn recorded_in(dir: &Path, key: &str, now: i64) -> Vec<Entry> {
     load_newest_where(dir, now, usize::MAX, Window::Any, |entry| {
         entry.is_conversation(key)
@@ -930,6 +997,10 @@ fn load_newest_where(
     mut keep: impl FnMut(&Entry) -> bool,
 ) -> Vec<Entry> {
     let Some(files) = journal_files(dir) else {
+        // No folder yet: nothing was ever recorded.
+        if !matches!(dir.try_exists(), Ok(false)) {
+            count_unread();
+        }
         return vec![];
     };
     let cleanup_lock = fs::File::open(dir)
@@ -939,6 +1010,7 @@ fn load_newest_where(
     // Read tombstones independently of the bounded journal list, and compact
     // them under the cleanup lock so seven-day retention also bounds metadata.
     let Ok(mut removed) = deleted(dir) else {
+        count_unread();
         return vec![];
     };
     let before = removed.len();

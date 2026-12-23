@@ -104,6 +104,7 @@ fn messages_read(
         conversation: conversation.into(),
         cursor: cursor.map(|cursor| Cursor(cursor.into())),
         since_ms: None,
+        ended: false,
     }
 }
 
@@ -203,10 +204,23 @@ pub fn history_of(
     limit: usize,
     content: HistoryContent,
 ) -> Result<Option<Vec<HistoryEntry>>> {
+    history_since(harness, session_id, hint, limit, content, None)
+}
+
+/// [`history_of`] an agent whose process started then.
+pub fn history_since(
+    harness: &dyn Harness,
+    session_id: &str,
+    hint: Option<&Path>,
+    limit: usize,
+    content: HistoryContent,
+    started_ms: Option<i64>,
+) -> Result<Option<Vec<HistoryEntry>>> {
     harness.history(&HistoryRead {
         session: session(session_id, hint),
         limit,
         content,
+        started_ms,
     })
 }
 

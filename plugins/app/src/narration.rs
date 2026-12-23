@@ -8,7 +8,7 @@ use std::{
     collections::VecDeque,
     io::{BufRead, BufReader, Read},
     path::PathBuf,
-    process::{Child, ChildStdout},
+    process::ChildStdout,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -17,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Capability, services::SPEECH};
+use vendetta_protocol_rt::child::OwnedChild;
 
 /// The most text one request may narrate.
 pub(crate) const MAX_TEXT_CHARS: usize = 20_000;
@@ -246,8 +247,7 @@ impl Rewrite {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let mut child = command
-            .spawn()
+        let mut child = OwnedChild::spawn(&mut command)
             .map_err(|_| anyhow!("The rewrite command could not start"))?;
         let mut stdin = child.stdin.take().expect("piped");
         std::thread::spawn(move || {
@@ -301,7 +301,7 @@ fn read_rewrite(stdout: ChildStdout, sender: &mpsc::Sender<Output>) {
 
 /// A rewrite being written; dropping it ends the command.
 struct Stream {
-    child: Child,
+    child: OwnedChild,
     receiver: mpsc::Receiver<Output>,
     deadline: Instant,
 }
@@ -342,21 +342,10 @@ impl Stream {
                 }
             }
         }
-        loop {
-            if let Some(status) = self.child.try_wait()? {
-                ensure!(status.success(), "The rewrite command failed");
-                return Ok(Written::End);
-            }
-            ensure!(Instant::now() < self.deadline, "The rewrite took too long");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-}
-
-impl Drop for Stream {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let status = self.child.wait_until(self.deadline)?;
+        let status = status.ok_or_else(|| anyhow!("The rewrite took too long"))?;
+        ensure!(status.success(), "The rewrite command failed");
+        Ok(Written::End)
     }
 }
 

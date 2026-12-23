@@ -134,6 +134,8 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
     // A launch naming a project just added is routed though no link exists
     // yet: `create` polls for it rather than wait for the supervisor's pass.
     // A reply of the last project, now removed, is gone, which `read_final` says.
+    // A sandbox's conversation named by key is never answered as unknown only
+    // because its project's list cannot be read.
     if links.all().is_empty()
         && !matches!(
             name,
@@ -143,6 +145,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
                 | "start_master"
                 | "read_final"
         )
+        && !(name == "list_history" && listings::names_a_sandbox(args))
     {
         return Ok(None);
     }

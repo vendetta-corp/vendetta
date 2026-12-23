@@ -11,7 +11,7 @@ The Chats view (Ctrl+g, `--chats`, `[tui] start = "chats"`) is a client of the a
 - With nothing to connect to, Chats retries every 5 s and on Ctrl+r, and says why in plain words, never a refusal's codes.
 - A send shows at once and goes again once after a dropped link; still unanswered, it fails. Only stop and interrupt are asked again; other requests settle as uncertain. A send to a starting agent goes to its queue. Attachments cannot be queued.
 - A failed history read shows "Couldn't load this chat's history" with Ctrl+R Retry (`retry_history`) above any messages, never an empty chat.
-- Opening a chat reads it. Long chats draw the newest window; older messages are asked for only past the top.
+- Opening a chat reads it. Long chats draw the newest window; older messages are asked for only past the top, or as a chat holding none of its own opens (`ask_newest`).
 
 ### Drafts (privacy)
 

@@ -2,7 +2,7 @@
 //! references, progress, and history.
 
 use super::support::*;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{fs, io::Write, path::Path};
 use vendetta_harness::MAX_SCAN_BYTES;
 use vendetta_harness::wire::{HistoryContent, HistoryEntry, ToolCall};
@@ -988,4 +988,153 @@ both! {
     append(&[final_("after")]);
     assert_eq!(texts(&at(Some(&rewritten.cursor))), ["Reply after"]);
 }
+}
+
+both! {
+    fn an_interrupted_or_failed_turn_is_marked_where_hidden_input_is_asked_for() {
+        let dir = tempdir();
+        let mut codex = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(codex, "{}", codex_header("codex-stopped", dir.path())).unwrap();
+        for payload in [
+            json!({"type":"user_message","message":"Fix it"}),
+            json!({"type":"turn_aborted","reason":"replaced"}),
+            json!({"type":"turn_aborted","reason":"interrupted"}),
+        ] {
+            writeln!(codex, "{}", json!({"type":"event_msg","payload":payload})).unwrap();
+        }
+        let path = codex.path().to_owned();
+        let shown = |hidden| {
+            let content = HistoryContent {
+                responses: false,
+                reasoning: false,
+                hidden,
+            };
+            let entries = history_of("codex", "codex-stopped", Some(&path), 10, content);
+            entries
+                .unwrap()
+                .unwrap()
+                .iter()
+                .map(|entry| (entry.text.clone(), entry.interrupted, entry.error))
+                .collect::<Vec<_>>()
+        };
+        let prompt = |text: &str| (text.to_owned(), false, false);
+        assert_eq!(shown(false), [prompt("Fix it")]);
+        let stopped = (String::new(), true, false);
+        assert_eq!(shown(true), [prompt("Fix it"), stopped.clone()]);
+        for payload in [
+            json!({"type":"user_message","message":"Go on"}),
+            json!({"type":"error","message":"PRIVATE_LIMIT","codex_error_info":"usage_limit_exceeded"}),
+        ] {
+            writeln!(codex, "{}", json!({"type":"event_msg","payload":payload})).unwrap();
+        }
+        assert_eq!(shown(false), [prompt("Fix it"), prompt("Go on")]);
+        let failed = (String::new(), false, true);
+        assert_eq!(shown(true), [prompt("Fix it"), stopped, prompt("Go on"), failed]);
+    }
+}
+
+both! {
+    fn a_goals_turn_is_its_own_after_a_reply_and_after_an_error() {
+        let event = |payload: Value| json!({"type":"event_msg","payload":payload});
+        let reply = |text: &str| {
+            json!({"type":"response_item","payload":{"type":"message","role":"assistant",
+                "phase":"final_answer","id":text,"content":[{"type":"output_text","text":text}]}})
+        };
+        let goal = "<codex_internal_context source=\"goal\">PRIVATE</codex_internal_context>";
+        let failed = event(json!({"type":"error","message":"PRIVATE"}));
+        for (ends, shown) in [(reply("Fixed"), "Fixed"), (failed, "")] {
+            let dir = tempdir();
+            let mut codex = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            write!(codex, "{}", codex_header("codex-goal", dir.path())).unwrap();
+            for record in [
+                event(json!({"type":"task_started","turn_id":"t1"})),
+                event(json!({"type":"user_message","message":"Fix it"})),
+                ends,
+                event(json!({"type":"task_complete","turn_id":"t1"})),
+                event(json!({"type":"task_started","turn_id":"t2"})),
+                json!({"type":"response_item","payload":{"type":"message","role":"user",
+                    "content":[{"type":"input_text","text":goal}]}}),
+                json!({"type":"response_item","payload":{"type":"function_call","name":"shell",
+                    "arguments":"{}","call_id":"c"}}),
+                reply("PRIVATE_GOAL"),
+            ] {
+                writeln!(codex, "{record}").unwrap();
+            }
+            let content = HistoryContent { responses: false, reasoning: false, hidden: true };
+            let entries = history_of("codex", "codex-goal", Some(codex.path()), 10, content);
+            let entries = entries.unwrap().unwrap();
+            let texts: Vec<_> = entries.iter().map(|entry| entry.text.as_str()).collect();
+            assert_eq!(texts, ["Fix it", shown, "", "PRIVATE_GOAL"]);
+            assert_eq!(entries[1].error, shown.is_empty());
+            assert!(entries[2].owner && entries[2].hidden && !entries[2].error);
+        }
+    }
+}
+
+both! {
+    fn a_turn_without_a_prompt_is_hidden_input() {
+        let dir = tempdir();
+        let mut codex = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        write!(codex, "{}", codex_header("codex-turns", dir.path())).unwrap();
+        let event = |payload: Value| json!({"type":"event_msg","payload":payload});
+        let opens = |id: &str| event(json!({"type":"task_started","turn_id":id}));
+        let reply = |text: &str| {
+            json!({"type":"response_item","payload":{"type":"message","role":"assistant",
+                "phase":"final_answer","id":text,"content":[{"type":"output_text","text":text}]}})
+        };
+        let told = |text: &str| {
+            json!({"type":"response_item","payload":{"type":"message","role":"user",
+                "content":[{"type":"input_text","text":text}]}})
+        };
+        for record in [
+            opens("t1"),
+            event(json!({"type":"user_message","message":"Fix it"})),
+            reply("Fixed"),
+            event(json!({"type":"task_complete","turn_id":"t1"})),
+            // A review, or a goal it goes on with.
+            opens("t2"),
+            reply("PRIVATE_REVIEW"),
+            event(json!({"type":"task_complete","turn_id":"t2"})),
+            opens("t3"),
+            event(json!({"type":"user_message","message":"Go on"})),
+            event(json!({"type":"user_message","message":"And this"})),
+            event(json!({"type":"task_complete","turn_id":"t3"})),
+            opens("t4"),
+            told("<environment_context>PRIVATE</environment_context>"),
+            event(json!({"type":"user_message","message":"Next"})),
+            reply("Done"),
+            // A Stop hook's block, a subagent's end, and a goal: it goes on by itself.
+            told("<hook_prompt hook_run_id=\"h\">PRIVATE</hook_prompt>"),
+            event(json!({"type":"user_message","message":"after a block"})),
+            reply("Done"),
+            told("<subagent_notification>PRIVATE</subagent_notification>"),
+            event(json!({"type":"user_message","message":"after a subagent"})),
+            reply("Done"),
+            told("<codex_internal_context source=\"goal\">PRIVATE</codex_internal_context>"),
+            event(json!({"type":"user_message","message":"after a goal"})),
+            reply("Done"),
+            told("<hook_prompt hook_run_id=\"h\">PRIVATE</hook_prompt>"),
+            event(json!({"type":"task_complete","turn_id":"t4"})),
+            event(json!({"type":"user_message","message":"after its end"})),
+        ] {
+            writeln!(codex, "{record}").unwrap();
+        }
+        let content = HistoryContent {
+            responses: false,
+            reasoning: false,
+            hidden: true,
+        };
+        let entries = history_of("codex", "codex-turns", Some(codex.path()), 30, content)
+            .unwrap()
+            .unwrap();
+        let texts: Vec<_> = entries.iter().map(|entry| entry.text.as_str()).collect();
+        let after = ["Go on", "And this", "Next"];
+        assert_eq!(texts[..4], ["Fix it", "Fixed", "", "PRIVATE_REVIEW"]);
+        assert_eq!(texts[4..7], after);
+        // The turn it came into ended without a word.
+        let joined = entries.iter().filter(|entry| entry.joined);
+        let joined: Vec<_> = joined.map(|entry| entry.text.as_str()).collect();
+        let on = ["And this", "after a block", "after a subagent", "after a goal"];
+        assert_eq!(joined, on);
+    }
 }

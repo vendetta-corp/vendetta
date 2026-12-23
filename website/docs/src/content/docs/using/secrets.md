@@ -1,7 +1,7 @@
 ---
 title: "Secrets"
 description: "Agents and Vendetta's own plugins can use passwords and tokens from your password manager."
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-23
 lead: false
 ---
 
@@ -220,7 +220,9 @@ keeps the value in the worker's memory for 10 minutes, or until it restarts, and
 disk. It prints a request: the same command with `--request ID` saves the value, to
 another `--vault` or `--field` if need be, without making a new token. A value piped in on
 stdin is kept the same way when its vault is missing, locked or read-only. A note, username
-or URL too long to keep is named: give it again with `--request ID`.
+or URL too long to keep is named: give it again with `--request ID`. An item can be saved
+without its note when the password manager then fails to add it: the command says so, and
+the note is added there.
 
 ## Filling a page in a browser
 

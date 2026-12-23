@@ -14,6 +14,7 @@ serde_json.workspace = true
 schemars.workspace = true
 sha2.workspace = true
 typeshare.workspace = true
+unicode-segmentation.workspace = true
 
 [dev-dependencies]
 typeshare-core.workspace = true

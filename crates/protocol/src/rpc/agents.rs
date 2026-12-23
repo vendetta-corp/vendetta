@@ -236,6 +236,33 @@ pub struct Gone {
     pub gone: bool,
     /// Its sandbox's project was removed.
     pub project_removed: bool,
+    /// Its conversation was deleted here, once it exited.
+    #[serde(default, skip_serializing_if = "off")]
+    pub deleted: bool,
+    /// How the worker ended it, or is ending it now; none for an exit of its
+    /// own, a deletion, and one from before the worker's last start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<EndedBy>,
+}
+
+/// How a worker ends an agent's process, for what still waits for that agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EndedBy {
+    /// A Stop: what was sent to it before goes to no other.
+    Stopped,
+    /// A restart: its conversation goes on in a new process.
+    Restarted,
+    /// A restart that did not bring its conversation back: what was sent to it
+    /// may restore that.
+    Unresumed,
+}
+
+impl EndedBy {
+    /// Whether a restart did, so what was sent to it is still for its conversation.
+    pub fn restart(self) -> bool {
+        matches!(self, Self::Restarted | Self::Unresumed)
+    }
 }
 
 /// Whether `previous` exited and `current` replaced it.
@@ -684,10 +711,24 @@ pub struct ListHistory {
 
 request!(ListHistory = "list_history" => HistoryList);
 
+/// A conversation a journal records, which its listing gives no entry of.
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct RecordedConversation {
+    pub conversation_key: String,
+}
+
 /// The history's conversations, newest first.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HistoryList {
     pub entries: Vec<HistoryListing>,
+    /// Of conversations named by key, those not among `entries` that a journal
+    /// still records: one its process left, as after `/clear`, may come back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recorded: Vec<RecordedConversation>,
+    /// Of conversations named by key: one left out may still be there, as a
+    /// record could not be read or its sandbox does not run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
 }
 
 /// One conversation of the history, as its journal keeps it and the worker

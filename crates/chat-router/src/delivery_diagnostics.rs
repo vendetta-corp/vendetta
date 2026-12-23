@@ -32,6 +32,8 @@ pub enum Refusal {
     /// The chat is not ready yet.
     NotReady,
     Deleting,
+    /// The agent was told to stop and has not exited yet.
+    Stopping,
     Quarantined,
     /// An uncertain operation or a superseded identity blocks the chat.
     Blocked,
@@ -197,6 +199,7 @@ impl Cause {
                 ("not_found:", Self::NotFound),
                 ("unknown_agent:", Self::UnknownAgent),
                 ("Unknown agent", Self::UnknownAgent),
+                ("Agent closed", Self::UnknownAgent),
             ] {
                 if text.starts_with(prefix) {
                     return cause;
@@ -253,6 +256,11 @@ impl fmt::Display for ControlFailure {
 }
 
 impl std::error::Error for ControlFailure {}
+
+/// Whether the worker answered that it knows no such agent.
+pub(crate) fn unknown_agent(error: &anyhow::Error) -> bool {
+    matches!(Cause::from_error(error), Cause::UnknownAgent)
+}
 
 #[derive(Serialize)]
 struct Record<'a> {

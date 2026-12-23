@@ -383,6 +383,15 @@ impl Pinned {
         self.0.kill()
     }
 
+    /// Stop the pinned process where it is, until [`Pinned::resume`].
+    pub(crate) fn stop(&self) -> std::io::Result<()> {
+        self.0.signal(libc::SIGSTOP)
+    }
+
+    pub(crate) fn resume(&self) -> std::io::Result<()> {
+        self.0.signal(libc::SIGCONT)
+    }
+
     /// Wait up to `timeout` for the pinned process to exit: `true` once it
     /// has.
     pub fn wait(&self, timeout: std::time::Duration) -> std::io::Result<bool> {
@@ -446,6 +455,28 @@ pub fn descendant(mut pid: u32, ancestor: u32) -> bool {
 mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn a_processs_start_is_known_to_a_clock_tick() {
+        let now = || {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            now.unwrap().as_millis() as i64
+        };
+        let before = now();
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let after = now();
+        let started = started_ms(&process_start(child.id())).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        // Both the tick and the clocks read for the boot time are cut, not rounded.
+        assert!(
+            (before - 20..=after + 2).contains(&started),
+            "{before} {started} {after}"
+        );
+    }
 
     #[test]
     fn a_pinned_process_stays_ended_however_often_it_is_asked() {

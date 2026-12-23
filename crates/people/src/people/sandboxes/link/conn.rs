@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
-    process::Child,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -18,7 +17,7 @@ use std::{
 };
 use vendetta_link::{Channels, Pipe, Pipes, SILENCE, Side, WRITE_DEADLINE, Writer};
 use vendetta_protocol::Frame;
-use vendetta_protocol_rt::Uncertain;
+use vendetta_protocol_rt::{Uncertain, child::LastingChild};
 
 /// A call's answer: a result, the sandbox's error (certain), or an end of
 /// the link or channel after the call was written (uncertain).
@@ -31,7 +30,7 @@ pub(super) enum Reply {
 /// What carries a link: the runtime's exec stream, or a process whose
 /// stdio is the pipe.
 pub(super) enum Carrier {
-    Process(Child),
+    Process(LastingChild),
     Stream(std::os::unix::net::UnixStream),
 }
 

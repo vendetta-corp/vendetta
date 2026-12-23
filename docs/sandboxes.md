@@ -8,7 +8,9 @@ apps. Projects stay local unless you list them. A sandbox is a container or a [V
 project's [places](projects.md#where-agents-run).
 
 Inside, Claude Code, omp, Codex, and agy run without asking for approval, whatever your
-`[harnesses]` say for agents on this host: the container is the boundary. Claude and omp use
+`[harnesses]` say for agents on this host: the container is the boundary. Claude still asks
+before a [removal it finds dangerous](agents.md#launch-arguments), such as `rm -rf "$DIR"/*`;
+your setting for that stays on this host too. Claude and omp use
 your Claude login through the [Claude proxy](#your-claude-login); Codex and agy use your Codex
 and Google logins the same way once the project is granted them, else their own. git to your
 git hosts uses your [git login](#your-git-login): no token is ever inside the sandbox.
@@ -49,7 +51,7 @@ state directory, changed only through `vendetta sandbox project` and the apps:
 | `vendetta sandbox project add --existing DIR` | DIR's git repository. A folder that is not one is refused unless `--make-git`, which runs `git init` and commits what is there. |
 | `vendetta sandbox project add --new NAME` | An empty repository with one commit in `[sandboxes] checkouts`/NAME. |
 | `vendetta sandbox project add --clone URL [NAME]` | `git clone URL` there, with your git credentials. |
-| `vendetta sandbox project remove NAME [--delete-folder]` | Lists what goes, then removes the container, its volumes, and its clone, and the project's folder when Vendetta made it (`--new` or `--clone`); a folder you brought (`--existing`) stays unless `--delete-folder`. Before you confirm it warns, plainly, of work that would be lost: uncommitted changes and commits on no remote in a folder that goes, and the sandbox's uncommitted changes and unfetched branches. Shares of it end first. From the apps, its conversations, each listed, go too, with their chats and topics. |
+| `vendetta sandbox project remove NAME [--delete-folder]` | Lists what goes, then removes the container, its volumes, and its clone, and the project's folder when Vendetta made it (`--new` or `--clone`); a folder you brought (`--existing`) stays unless `--delete-folder`. Before you confirm it warns, plainly, of [work that would be lost](#what-a-removal-would-lose). A running sandbox is stopped, then read again: work that came meanwhile ends the removal, and nothing is deleted. Shares of it end first. From the apps, its conversations, each listed, go too, with their chats and topics. |
 | `vendetta sandbox project add … --runtime NAME [--cpus N] [--memory 4g] [--disk 30G]` | Runs it in `NAME`'s sandbox, kept for good: `docker`, `podman`, or a [VM](#in-a-vm); `[sandboxes] runtime` when omitted. `--cpus` and `--disk` size a VM. |
 | `vendetta sandbox project set NAME --tags a,b` | Its sandbox's tags, replacing what it had (`""` for none). |
 | `vendetta sandbox project set NAME [--memory 4g] [--cpus N] [--disk 30G]` | Its size, applied when its sandbox is next recreated; `""` (or `--cpus 0`) goes back to the default. |
@@ -59,7 +61,9 @@ The admin adds `--person PERSON` to these and to `start`, `stop`, `recreate`, `f
 `update`: that person's Vendetta does it as them, and the steps show here.
 
 Each step checks before it acts (`config`, `image`, `clone`, `claude`, `create`,
-`restart`, `ready`), so running a command that failed again finishes it. `claude` makes
+`restart`, `ready`), so running a command that failed again finishes it, with the sizes
+given then; another `--host` or `--runtime` is taken while nothing of it is made yet.
+`claude` makes
 the sandbox's [Claude proxy](#your-claude-login) folder, in a person's by asking the
 admin's proxy; it fails `claude_unavailable` with the proxy's reason. With Podman, `add` enables
 `podman-restart.service` for you, so sandboxes come back after a reboot (Podman 5 and later).
@@ -109,10 +113,11 @@ Everything else works as for a sandbox on this host: agents, the chooser (Enter 
 - Nothing of this host is mounted. The image is copied from your runtime to the SSH host's
   when it is missing there (built here, never there), with only the layers it
   does not already have. The clone is a volume on the
-  SSH host, made inside from a bundle of your branches. Your instructions and the proxies'
-  gitconfigs and shared files are copied in as root, read-only to agents, again whenever
-  they change. Claude, git, and your providers' sockets reach it over its link, as on
-  this host: no token or key is ever on the SSH host.
+  SSH host, made inside from a bundle of your branches, once: a clone already there is
+  never made again. A shallow repository needs `git fetch --unshallow` first. Your
+  instructions and the proxies' gitconfigs and shared files are copied in as root,
+  read-only to agents, again whenever they change. Claude, git, and your providers' sockets
+  reach it over its link, as on this host: no token or key is ever on the SSH host.
 - `fetch` and `update` move branches as bundles over SSH; `fetch` needs the sandbox
   running.
 - On the SSH host, install its runtime and enable its restart yourself if sandboxes should
@@ -188,13 +193,13 @@ project already has it, which the refusal names.
 | `vendetta sandbox image build --local [--claude VERSION]` | Builds it here with this install's Vendetta. |
 | `vendetta sandbox update-all [--wait]` | [Moves every sandbox onto this install's image](#updates): what the worker does by itself after an install. |
 | `vendetta sandbox image refresh` | Gets it again when this install's differs from the last one (keeping a pinned Claude), and recreates stopped sandboxes onto it, counting one whose runtime calls it running as stopped when this host proves its process gone (never for a runtime on another host or in a VM); running ones are named, never stopped. On a person's worker, it waits up to 15 minutes for that worker to move its running sandboxes itself as their agents finish, and fails, so `people update` does, only for one still on an old image then. |
-| `vendetta sandbox create NAME` | For a listed project: clones the repo, creates the volumes, and starts the container. |
+| `vendetta sandbox create NAME` | For a listed project: clones the repo, creates the volumes, and starts the container, or whichever of these is missing after one that failed. |
 | `vendetta sandbox start NAME` / `stop NAME` | Stopping ends every agent; they show as exited and resume later. |
-| `vendetta sandbox recreate NAME [--stop]` | Moves a stopped sandbox onto the current image, keeping its login, history, and clone. With `--stop`, a running one is stopped first, and every conversation that was running in it resumes after, on the same conversation; an agent that had no turn yet has nothing to resume and is named as not restored. A person's Master that ran starts again, turn or not. |
-| `vendetta sandbox remove NAME [--purge [--force]]` | Removes the container. `--purge` also deletes its volumes (login, transcripts, history) and the clone; branches not yet fetched need `--force`. |
-| `vendetta sandbox status [NAME] [--json]` | State (as your worker reads it while it runs, with why a sandbox cannot be reached), image (current only when it is what this install builds), memory, link, agents, and unfetched branches. |
+| `vendetta sandbox recreate NAME [--stop]` | Moves a stopped sandbox onto the current image, keeping its login, history, and clone. The image, the volumes, and room for the new container are there before the old one goes; if the new one then fails, `create` makes it. With `--stop`, a running one is stopped first, and every conversation that was running in it resumes after, on the same conversation; an agent that had no turn yet has nothing to resume and is named as not restored. A person's Master that ran starts again, turn or not. |
+| `vendetta sandbox remove NAME [--purge [--force]]` | Removes the container. `--purge` also deletes its volumes (login, transcripts, history) and the clone. [Work that is nowhere else](#what-a-removal-would-lose) needs `--force`. A running sandbox is read before it stops, and goes on running when refused; and again after, for work that came meanwhile. |
+| `vendetta sandbox status [NAME] [--json]` | State (as your worker reads it while it runs, with why a sandbox cannot be reached), image (current only when it is what this install builds), memory, link, agents, and unfetched branches, or why they could not be read (`unfetched` is `null` then). |
 | `vendetta sandbox login NAME` | Runs `claude` inside, for `/login`: only for a project that does not have your Claude ([sharing](people.md#sharing)). |
-| `vendetta sandbox fetch NAME` | Brings the sandbox's branches into your repo as `refs/remotes/sandbox/*`. |
+| `vendetta sandbox fetch NAME` | Brings the sandbox's branches into your repo as `refs/remotes/sandbox/*`. One the sandbox no longer has goes from there too, unless nothing else has its commits: then it stays, and `fetch` names it. For one rewritten there, `fetch` says how to keep the commits it had, when nothing else has them. When a sandbox gets a new clone, what only the last one's fetches brought moves to `refs/remotes/sandbox-kept/NAME-COMMIT` first, and a line says so. |
 | `vendetta sandbox update NAME [REF]` | Sends your `REF` (default: your current branch) into the sandbox, as `refs/remotes/owner/*`. |
 | `vendetta sandbox shell NAME` | A shell in the clone. |
 | `vendetta sandbox runtimes` | What a new project can run on here: the container runtime, `vm`, and `microvm`, each available or why not, VMs' default sizes, and the disk budget. |
@@ -342,6 +347,24 @@ Agents commit on the clone, at
 `~/.local/state/vendetta/sandboxes/NAME/NAME`. `fetch` copies its branches into your
 repo under `refs/remotes/sandbox/`, without tags. `update` hands the sandbox a bundle of
 your branch, and the sandbox fetches it from there.
+
+### What a removal would lose
+
+`remove --purge` and `project remove` name the work in the sandbox that is nowhere else:
+
+- branches not fetched, and commits only a tag or a detached worktree has;
+- uncommitted changes and stashes, in every worktree and submodule;
+- a rebase or merge not finished;
+- a submodule's commits that no remote of it has;
+- and whatever could not be read, with why.
+
+For a project's folder that goes too, it is every commit that no remote has. Of the commits that
+only a tag has, in that folder or a submodule, it names those made there in the last 90 days:
+the others came with the tag.
+
+Ignored files go unsaid: a `.env` or a build folder in the clone is deleted with it. So do other
+repositories that agents cloned into `~/projects`, which a purge deletes too. A file only the
+agent's own `~/.gitconfig` ignores counts as a change.
 
 **The clone belongs to the container.** Anything that runs git in it, or reads its
 config, can run what the container put there (`core.fsmonitor`, hooks). Vendetta only

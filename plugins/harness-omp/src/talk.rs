@@ -13,13 +13,15 @@ use std::{
     process::{Command, Stdio},
     sync::mpsc,
 };
+use vendetta_protocol_rt::child::OwnedChild;
 
 /// The longest line read, from the caller or from omp.
 const MAX_LINE: u64 = 4 * 1024 * 1024;
 
 pub(crate) fn run(arguments: &[String]) -> Result<()> {
     let program = program(std::env::var(vendetta_harness::install::PROGRAM_ENV).ok())?;
-    let mut child = Command::new(&program[0])
+    let mut command = Command::new(&program[0]);
+    command
         .args(&program[1..])
         .args(omp_arguments(arguments)?)
         .env_remove(vendetta_harness::install::PROGRAM_ENV)
@@ -27,9 +29,8 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
         .env_remove("TMUX_PANE")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("omp could not start")?;
+        .stderr(Stdio::null());
+    let mut child = OwnedChild::spawn(&mut command).context("omp could not start")?;
     let mut omp = child.stdin.take().context("omp's input")?;
     let events = child.stdout.take().context("omp's output")?;
     let (send, received) = mpsc::channel();
@@ -46,7 +47,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
     });
     let mut talk = Talk::default();
     let mut out = std::io::stdout().lock();
-    let ended = loop {
+    loop {
         let sends = match received.recv() {
             Ok(Input::Caller(line)) => talk.caller(&line)?,
             Ok(Input::Omp(line)) => talk.omp(&line),
@@ -70,11 +71,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
                 }
             }
         }
-    };
-    drop(omp);
-    let _ = child.kill();
-    let _ = child.wait();
-    ended
+    }
 }
 
 /// The program the worker's config runs omp through, else omp.

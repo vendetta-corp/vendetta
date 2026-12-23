@@ -293,7 +293,10 @@ impl View {
             return 2 + 1 + more + 1;
         }
         let request = look.request.filter(|_| self.focused(key));
-        let detail = u16::from(request.is_some() || !detail_of(agent).is_empty());
+        // What an approval asks takes one row, and whose it is and what else waits one above.
+        let said = request.is_some_and(|request| request.under.is_some());
+        let over = request.is_some_and(|request| request.over().is_some());
+        let detail = u16::from(said || !detail_of(agent).is_empty()) + u16::from(over);
         let answers = u16::from(self.focused(key) && look.answers.is_some());
         let team = u16::from(self.has_tree(key, look));
         // Its title, its project and provider, what it does, its team, and a gap.
@@ -355,6 +358,7 @@ impl View {
             "person": agent["shared"]["person"],
         });
         if let Some((name, color)) = look.project(&project) {
+            let name = vendetta_app_wire::project_title(&name, agent["shared"]["by"].as_str());
             second.push(Span::styled("▍", Style::default().fg(color)));
             second.push(Span::styled(
                 format!("{} ", dialog::head(&name, width / 2)),
@@ -377,7 +381,19 @@ impl View {
         }
         let mut lines = vec![Line::from(first), Line::from(second)];
         let request = look.request.filter(|_| focused);
-        let detail = request.map_or_else(|| detail_of(agent), str::to_owned);
+        let said = request.and_then(|request| request.under.as_deref());
+        let detail = said.map_or_else(|| detail_of(agent), str::to_owned);
+        let asking = !look.asks.contains_key(text(&agent["conversation_key"]));
+        if let Some(over) = request
+            .and_then(|request| request.over())
+            .filter(|_| asking)
+        {
+            let over = dialog::one_line(&over);
+            lines.push(Line::styled(
+                format!(" {}", dialog::head(&over, width.saturating_sub(1))),
+                Style::default().fg(MUTED),
+            ));
+        }
         if focused {
             self.said.set(false);
         }
@@ -386,9 +402,10 @@ impl View {
         } else if !detail.is_empty() {
             let detail = dialog::one_line(&detail);
             let room = width.saturating_sub(1);
-            if request.is_some() {
+            if said.is_some() {
+                let above = lines.len() as u16;
                 self.said
-                    .set(area.height > 3 && dialog::width(&detail) <= room);
+                    .set(area.height > above + 1 && dialog::width(&detail) <= room);
             }
             lines.push(Line::styled(
                 format!(" {}", dialog::head(&detail, room)),
@@ -408,7 +425,7 @@ impl View {
         {
             let mut spans = vec![Span::raw(" ")];
             // An approval cut here is read in full before it is allowed.
-            let cut = request.is_some() && !self.said.get();
+            let cut = said.is_some() && !self.said.get();
             for (index, answer) in answers.iter().enumerate() {
                 let more = if cut && index == 0 { "…" } else { "" };
                 spans.push(Span::styled(

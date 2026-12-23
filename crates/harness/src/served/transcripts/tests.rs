@@ -72,6 +72,7 @@ impl crate::Plugin for Calls {
             image_refs: Vec::new(),
             final_reference: None,
             schedule_run: None,
+            error: false,
         }))
     }
 }
@@ -97,9 +98,14 @@ fn cursor_at(scan: Option<&Scan>) -> Cursor {
 
 /// One scan of `records` from `cursor`, as `read` makes it.
 fn scan_records(path: &Path, cursor: &Cursor) -> Scan {
+    scan_records_of(path, cursor, false)
+}
+
+/// The scan of an agent whose process has `ended`, or not.
+fn scan_records_of(path: &Path, cursor: &Cursor, ended: bool) -> Scan {
     let mut file = File::open(path).unwrap();
     let len = file.metadata().unwrap().len();
-    scan(&mut file, cursor, &kit(), len, None, path)
+    scan(&mut file, cursor, &kit(), len, None, path, ended)
         .unwrap()
         .unwrap()
 }
@@ -154,6 +160,9 @@ fn a_reply_held_back_says_when_a_read_gives_it() {
         let scan = scan_records(&path, &cursor_at(None));
         let until = scan.held_until_ms;
         assert_eq!(scan.messages.is_empty(), until.is_some(), "{reply}");
+        // Once its agent has exited, a read gives it at once.
+        let last = scan_records_of(&path, &cursor_at(None), true);
+        assert_eq!((last.messages.len(), last.held_until_ms), (1, None));
         assert_eq!(scan.offset == 0, until.is_some(), "{reply}");
         until.map(|until| until - written.timestamp_millis())
     };

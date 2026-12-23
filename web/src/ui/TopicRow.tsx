@@ -50,7 +50,7 @@ export function teamProps(fold: TeamFold | undefined, foldable: boolean): TeamPr
 }
 
 /** A manager's fold button, beneath its state: its members are listed under it, or hidden. */
-function TeamFoldButton({ topic, count, folded, foldable }: { topic: string; count: number; folded: boolean; foldable: boolean }) {
+export function TeamFoldButton({ topic, count, folded, foldable }: { topic: string; count: number; folded: boolean; foldable: boolean }) {
   const label = `${folded ? "Show" : "Hide"} ${count} ${count === 1 ? "agent" : "agents"}`;
   return (
     <button type="button" className={cx("team-fold", folded && "is-collapsed")} aria-expanded={!folded} aria-label={label} title={foldable ? label : "A search shows every match"} disabled={!foldable} onClick={() => store.toggleTeam(topic)}>
@@ -151,7 +151,7 @@ export const TopicRow = memo(function TopicRow({
   const waited = useApp((s) => chat.activity(s.state, topic));
   // How long it has waited; its changes or pull request.
   const minute = useMinute();
-  const right = useMemo(() => rowRight(waited || undefined, Date.now(), topic.git), [waited, topic.git, minute]);
+  const right = useMemo(() => rowRight(waited, Date.now(), topic.git), [waited, topic.git, minute]);
   const project = useApp((s) => (topic.group && s.state.groups[topic.group] ? groupTitle(s.state.groups[topic.group]) : undefined));
   const place = usePlace(topic, heading !== undefined && heading === project ? UNDER_HEADING : ELSEWHERE);
   const words = useRowWords(topic, look.state, look.unread);

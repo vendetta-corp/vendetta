@@ -248,6 +248,7 @@ pub(super) fn scan(
     len: u64,
     blob_root: Option<&Path>,
     path: &Path,
+    ended: bool,
 ) -> Result<Option<Scan>> {
     file.seek(SeekFrom::Start(cursor.offset))?;
     // Snapshot the length so an active writer cannot make one call unbounded.
@@ -364,14 +365,14 @@ pub(super) fn scan(
                     continue;
                 }
                 // Wait for the continuation; an error nothing retries is shown.
-                None => {
+                None if !ended => {
                     let wait = deadline("CONTINUATION_WAIT", CONTINUATION_WAIT);
                     result.held_until_ms = held_until(value, wait);
                     if result.held_until_ms.is_some() {
                         break;
                     }
                 }
-                Some(false) => {}
+                Some(false) | None => {}
             }
         }
         // A final its integration may send back for broken links waits to hear.
@@ -385,13 +386,13 @@ pub(super) fn scan(
                     result.pass(count, place);
                     continue;
                 }
-                None => {
+                None if !ended => {
                     result.held_until_ms = held_until(value, deadline("LINKS_WAIT", LINKS_WAIT));
                     if result.held_until_ms.is_some() {
                         break;
                     }
                 }
-                Some(false) => {}
+                Some(false) | None => {}
             }
         }
         if let Some(value) = &value
@@ -512,6 +513,7 @@ pub(super) fn scan(
                 image_refs: message.image_refs,
                 final_reference,
                 schedule_run: result.schedule_run.clone(),
+                error: value.as_ref().is_some_and(|value| provider.is_error(value)),
             });
             if end < message_len {
                 result.text_offset = end;
@@ -646,6 +648,7 @@ fn unreadable_record(offset: u64, what: &str, schedule_run: Option<String>) -> M
         image_refs: Vec::new(),
         final_reference: None,
         schedule_run,
+        error: false,
     }
 }
 

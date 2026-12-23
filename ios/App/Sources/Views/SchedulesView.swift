@@ -304,6 +304,13 @@ struct ScheduleDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let id: String
     @State private var runs: [ScheduleRun]?
+    /// The conversation a reusing schedule's runs prompt, as history lists it.
+    @State private var conversation = WorkedOut<Conversation, HistoryEntry?>()
+
+    private struct Conversation: Equatable {
+        var key: String, history: [HistoryEntry]
+    }
+
     @State private var historyError: String?
     @State private var editing = false
     @State private var busy: String?
@@ -548,7 +555,9 @@ struct ScheduleDetailView: View {
     @ViewBuilder
     private func reused(_ schedule: Schedule) -> some View {
         if let agent = schedule.conversation {
-            let entry = model.history.first { $0.conversationKey == agent.conversationKey }
+            let entry = conversation(Conversation(key: agent.conversationKey, history: model.history)) { asked in
+                asked.history.first { $0.conversationKey == asked.key }
+            }
             if let topic = entry?.topic, model.listing.topics[topic] != nil {
                 Button { model.push(.topic(topic)) } label: {
                     RuledRow(label: "Agent") {
@@ -687,6 +696,8 @@ struct ScheduleEditor: View {
     @State private var filled = false
     @State private var prompt = ""
     @State private var saving = false
+    /// The projects to run it in, by name.
+    @State private var projects = WorkedOut<[String], [String]>()
     /// The scheduler's reading of the draft's cron and zone.
     @State private var preview: Result<TimingPreview, AppModel.PreviewProblem>?
 
@@ -863,7 +874,7 @@ struct ScheduleEditor: View {
                 TextField("Project (tmux session)", text: $tmuxSession)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                let projects = Set(model.listing.groups.values.map(\.name) + model.projects.map(\.name)).sorted()
+                let projects = projects(ownProjects + model.projects.map(\.name)) { Set($0).sorted() }
                 if !projects.isEmpty && !pinned {
                     Menu {
                         ForEach(projects, id: \.self) { name in Button(name) { tmuxSession = name } }
@@ -1001,6 +1012,9 @@ struct ScheduleEditor: View {
         return nil
     }
 
+    /// Another person's shared projects run no schedules of this one's.
+    private var ownProjects: [String] { model.listing.roll.own }
+
     /// The chosen project's folder, while the folder is one the form filled in.
     private func fillFolder() {
         let name = tmuxSession.trimmingCharacters(in: .whitespaces)
@@ -1011,7 +1025,7 @@ struct ScheduleEditor: View {
     private func load() {
         guard let original else {
             filled = true
-            if tmuxSession.isEmpty, let first = project ?? model.listing.groups.values.map(\.name).sorted().first {
+            if tmuxSession.isEmpty, let first = project ?? ownProjects.first {
                 tmuxSession = first
             }
             if model.projects.isEmpty {

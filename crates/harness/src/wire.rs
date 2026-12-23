@@ -57,6 +57,10 @@ pub struct MessagesRead {
     /// first owner input at or after it, read from nothing yet. Others ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since_ms: Option<i64>,
+    /// The agent's process has ended, so nothing follows what it wrote: no
+    /// reply is held back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ended: bool,
 }
 
 /// The completed replies past a cursor.
@@ -131,6 +135,9 @@ pub struct HistoryRead {
     pub session: SessionRef,
     pub limit: usize,
     pub content: HistoryContent,
+    /// When the agent's process started: what one before it was at is over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<i64>,
 }
 
 /// What history includes besides prompts and final replies.
@@ -141,7 +148,8 @@ pub struct HistoryContent {
     pub responses: bool,
     /// Readable thinking and reasoning summaries.
     pub reasoning: bool,
-    /// The owner's input it shows no prompt for, as entries with no text.
+    /// What starts a turn without a prompt, and where one was stopped or failed, as entries with
+    /// no text; and which prompts joined a turn.
     #[serde(default)]
     pub hidden: bool,
 }

@@ -153,7 +153,7 @@ pub struct CreateAgent {
     /// The new conversation goes once idle for `[auto_delete] ephemeral_after`.
     #[serde(default, skip_serializing_if = "off")]
     pub ephemeral: bool,
-    /// The first message names files on this host, which a project
+    /// The first message, or a manager's request, names files on this host, which a project
     /// sandbox's agent cannot read: refused there.
     #[serde(default, skip_serializing_if = "off")]
     pub files: bool,
@@ -162,13 +162,17 @@ pub struct CreateAgent {
     pub images: Vec<crate::MessageImage>,
     /// Check the first message, start the agent, and answer at once with its
     /// `process_key`, sending nothing: the caller delivers the message with
-    /// [`DeliverFirst`].
+    /// [`DeliverFirst`]. A manager's brief waits for that call too.
     #[serde(default, skip_serializing_if = "off")]
     pub defer_prompt: bool,
     /// Check everything a launch would, start nothing, and answer
     /// `{checked: true}`.
     #[serde(default, skip_serializing_if = "off")]
     pub check_only: bool,
+    /// The agent that creates it, by conversation or process key, for a caller
+    /// no agent runs: `VENDETTA_AGENT`. The agent that runs the caller wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
 }
 
 request!(CreateAgent = "create_agent" => Created);
@@ -320,6 +324,10 @@ pub struct DeliverFirst {
     pub prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<crate::MessageImage>,
+    /// It is a manager, whose brief `create_agent {defer_prompt}` left to
+    /// this call: the message goes in it as the request.
+    #[serde(default, skip_serializing_if = "off")]
+    pub brief: bool,
     /// How long this call waits, at most 15000.
     pub wait_ms: u64,
 }

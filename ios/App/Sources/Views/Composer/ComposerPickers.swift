@@ -195,10 +195,20 @@ struct MentionPicker: View {
     /// The message's photos, listed first.
     var photos: [(number: Int, preview: UIImage?)] = []
     var pick: (Mention) -> Void
+    @State private var worked = WorkedOut<Asked, [Mention]>()
+
+    /// What the matches come from.
+    private struct Asked: Equatable {
+        var chats: Listing.Shown, history: [HistoryEntry], tasks: TaskList?, people: [WireNotePerson]
+        var topic: String?, term: String
+    }
 
     var body: some View {
         let pictures = photos.filter { Mention.photo($0.number).matches(term) }
-        let matches = model.mentionChoices(topic: topic, term: term)
+        let asked = Asked(
+            chats: model.listing.shown, history: model.history, tasks: model.tasks, people: model.people(of: topic),
+            topic: topic, term: term)
+        let matches = worked(asked) { model.mentionChoices(topic: $0.topic, term: $0.term) }
         let none = matches.isEmpty && pictures.isEmpty
         VStack(spacing: 0) {
             if none {

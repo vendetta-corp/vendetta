@@ -145,6 +145,37 @@ fn worker_reset_keeps_destination_and_followup_uses_new_session_after_restart() 
     assert!(resume_calls(&harness).is_empty());
 }
 
+/// The reset topic reads the new conversation: an answer of the old one still
+/// held back would never show.
+#[test]
+fn a_reset_waits_for_the_last_answer() {
+    let (_directory, harness, mut router) = reset_fixture();
+    let next = reset_agent(&harness);
+    let cursor = router.state.topics[0].cursor.clone();
+    {
+        let mut h = harness.lock();
+        h.after_reset = Some(vec![next]);
+        // It checks the state a first request leaves.
+        h.reset_state_path = None;
+        let mut held = batch(cursor.as_deref().unwrap(), &[], false);
+        held["held_until_ms"] = json!(i64::MAX);
+        h.batches.insert(cursor.clone(), held);
+    }
+    update(&mut router, &harness, 1, "/new", false);
+    router.tick().unwrap();
+    assert!(mutations(&harness).is_empty());
+    assert!(router.state.topics[0].pending.is_none());
+    assert_eq!(harness.lock().acknowledgments[0].2, InputOutcome::Rejected);
+    harness
+        .lock()
+        .batches
+        .insert(cursor, batch("end", &[("last", "LAST")], false));
+    update(&mut router, &harness, 2, "/new", false);
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["LAST"]);
+    assert_eq!(mutations(&harness).len(), 1);
+}
+
 #[test]
 fn worker_reset_uncertainty_blocks_replay_not_other_workers_in_the_project() {
     let (directory, harness, mut router) = reset_fixture();
@@ -407,6 +438,12 @@ fn master_reset_explicit_rejection_unblocks_without_changing_identity() {
             "owner-message-1".into(),
             InputOutcome::Rejected,
         )]
+    );
+    let why = vendetta_protocol::InputBlockReason::Unavailable.message();
+    assert!(
+        sent_texts(&harness).contains(&format!("The conversation was not reset. {why}")),
+        "{:?}",
+        sent_texts(&harness)
     );
     assert!(router.state.topics[0].pending.is_none());
     assert_eq!(router.state.topics[0].conversation_key, "conversation-a");

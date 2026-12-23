@@ -205,13 +205,16 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
             require_admin(name)?;
             let person = person_name(&args.name)?;
             crate::people::members::rename_here(person, &args.display_name)?;
-            if let Some(peers) = crate::people::peers::peers() {
+            // What everyone's lists call them now: their login name beside a namesake.
+            let shown = crate::people::peers::peers().and_then(|peers| {
                 peers.reload();
-            }
+                let directory = peers.directory();
+                Some(directory.by_name(person)?.display_name.clone())
+            });
             publish(Event::Sharing);
             answer(wire::Renamed {
+                display_name: shown.unwrap_or(args.display_name),
                 name: args.name,
-                display_name: args.display_name,
             })
         }
         "sandbox_projects" => {
@@ -545,8 +548,7 @@ fn unfinished(name: &str) -> Result<()> {
 /// Finishes each create a restart cut off, once, as its own job; a create
 /// that failed on its own waits for the person's Retry.
 fn resume_cut_off() {
-    let config = vendetta_base::config::running().map(ToOwned::to_owned);
-    for name in crate::people::sandboxes::container::cut_off(config) {
+    for name in crate::people::sandboxes::container::cut_off() {
         // A create still running, outside the worker that started it, is not cut off.
         if create_running(&name) {
             continue;

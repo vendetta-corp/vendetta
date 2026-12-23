@@ -121,6 +121,11 @@ pub(crate) enum Outcome {
         project: String,
         cwd: String,
     },
+    /// New agent in this project of the sharer's, by their display name.
+    NewSharedAgent {
+        project: String,
+        by: String,
+    },
     /// The open chat's agent's terminal pane, and the worker it runs on when
     /// another's.
     Terminal {
