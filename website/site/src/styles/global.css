@@ -481,6 +481,7 @@ main {
   flex: none;
   display: inline-block;
   overflow: visible;
+  fill: var(--tone-alarm);
 }
 
 /* Keycap */

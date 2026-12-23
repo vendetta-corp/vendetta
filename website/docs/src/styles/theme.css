@@ -214,6 +214,7 @@ mobile-starlight-toc nav::before {
   }
   mobile-starlight-toc nav::before {
     top: calc(-1 * var(--sl-nav-height));
+    left: calc(-1 * var(--sl-content-inline-start, 0px));
   }
 }
 

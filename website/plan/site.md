@@ -58,7 +58,7 @@ apps' meaning, round cards lit in them, Inter, light and dark. These rules hold 
 | What it does, and on which app | The capabilities people reach for first, then all of them by app | A group's list beside the stage with its captures |
 | Works with | The agents it follows | A card per agent, with what it reports |
 | Your agents stay where you started them | "Doesn't get in the way", proven | The agent's own terminal, then the chooser over it |
-| Sharing | Share a project, each from your own phone | Two phones, one shared chat, each message signed |
+| Sharing | Share a project, each from your own phone | What can be shared, beside the commands that share it |
 | What leaves your computer | Self-hosted, every connection named | A list, each entry off until you turn it on |
 | Close | The commands | Code block with a Copy button |
 
@@ -80,7 +80,8 @@ post-launch project, and launch with films.
 
 - Lighthouse performance and accessibility 95+ on mobile for every marketing page.
 - No layout shift from films: every video has fixed dimensions and a poster.
-- Reads with JavaScript off: only the map, the stage, the theme button, and search need it.
+- Reads with JavaScript off. The map, the stage, the full list by app, search, the theme
+  button, and the switches inside a page need it.
 - Films under 2.5 MB each for clips, hero under 4 MB, lazy-loaded below the fold.
 - Every page passes the unslop checklist and the copy checks in
   [positioning.md](positioning.md).

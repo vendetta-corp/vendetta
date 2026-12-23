@@ -212,12 +212,20 @@ const where: Record<string, string> = {
         if (narrow.matches) li.after(fig);
         else if (fig.parentElement !== home) home!.append(fig);
       };
+      const shut = () => {
+        fig?.remove();
+        fig?.classList.remove("empty");
+        panel.querySelector("li.on")?.classList.remove("on");
+      };
       const group = (k: number) => {
         groups.forEach((g, j) => g.setAttribute("aria-current", String(j === k)));
         lists.forEach((l, j) => (l.hidden = j !== k));
-        const first = lists[k].querySelector<HTMLElement>("li[data-shot]");
+        if (narrow.matches) {
+          if (lists.some((l) => l.hidden && l.contains(fig))) shut();
+          return;
+        }
         // A group with no screenshot shows none, rather than the last group's.
-        if (narrow.matches) return;
+        const first = lists[k].querySelector<HTMLElement>("li[data-shot]");
         fig?.classList.toggle("empty", !first);
         show(first);
       };
@@ -237,7 +245,6 @@ const where: Record<string, string> = {
           if (e.key === "Enter" || e.key === " ") e.preventDefault(), li.click();
         });
       }
-      const shut = () => { fig?.remove(); panel.querySelector("li.on")?.classList.remove("on"); };
       // On a phone the main list's groups fold; the first starts open. Elsewhere their headings are no buttons.
       const folds = [...panel.querySelectorAll<HTMLElement>("[data-tg]")].map((tg) => ({ tg, head: tg.querySelector<HTMLButtonElement>("[data-tg-h]")! }));
       for (const { tg, head } of folds) {
