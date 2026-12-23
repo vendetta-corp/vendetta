@@ -65,9 +65,11 @@ struct InfoOpens: View {
     }
 }
 
-/// What can be picked where it shows: its words in a control's edge, a finger's height around it.
+/// What can be picked where it shows: its words in a control's edge, a finger's height around it, and
+/// the same gap around more than one line.
 struct InfoPick<Words: View>: View {
     @ViewBuilder var words: Words
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous)
@@ -81,6 +83,7 @@ struct InfoPick<Words: View>: View {
         .padding(.horizontal, 10)
         .frame(minHeight: 32)
         .overlay(shape.strokeBorder(Quiet.rule2, lineWidth: 1))
+        .padding(.vertical, typeSize.isAccessibilitySize ? 0 : 6)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
     }

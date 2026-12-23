@@ -211,12 +211,20 @@ struct AgentInfoSheet: View {
                 if let host { FactRow(label: "Host", control: true) { self.host(host, info) } }
                 if let sandbox {
                     FactRow(label: "Sandbox") {
+                        let word = Text(sandbox.word ?? "running").foregroundStyle(sandbox.down ? Quiet.alarmInk : Quiet.muted)
                         VStack(alignment: .leading, spacing: 2) {
                             // Whole, on as many lines as it takes: here is where a name cut elsewhere is read.
-                            (Text(verbatim: "\(sandbox.name) ")
-                                + Text(sandbox.word ?? "running").foregroundStyle(sandbox.down ? Quiet.alarmInk : Quiet.muted)
-                                + Text(verbatim: sandbox.on.map { " on \($0)" } ?? ""))
-                                .fixedSize(horizontal: false, vertical: true)
+                            Group {
+                                if let on = sandbox.on {
+                                    Text(verbatim: "\(sandbox.name) ") + word + Text(verbatim: " on \(on)")
+                                } else {
+                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                        Text(sandbox.name)
+                                        word
+                                    }
+                                }
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
                             if let reason = info.sandbox?.reason {
                                 Text(reason).foregroundStyle(Quiet.ink2).fixedSize(horizontal: false, vertical: true)
                             }
@@ -253,17 +261,25 @@ struct AgentInfoSheet: View {
     @ViewBuilder private func host(_ host: PlacePart, _ info: Topic) -> some View {
         InfoPick {
             if let icon = model.hostIcon(info) { WorkerGlyph(icon: icon, size: 13).accessibilityHidden(true) }
-            Text(host.text)
+            // Whole too: on more lines where one is too short for it.
+            ViewThatFits(in: .horizontal) {
+                Text(host.text)
+                Text(host.text).lineLimit(nil).fixedSize(horizontal: false, vertical: true).padding(.vertical, 5)
+            }
         }
         .accessibilityHidden(true)
         .overlay {
             MenuAsOpened(label: host.text, hint: "Shows what runs there", identifier: "agent-info-host") { there(host, info) }
         }
-        if host.down {
-            Text("Unreachable").foregroundStyle(Quiet.alarmInk)
-        } else if let system = model.hostSystem(info) {
-            Text(system).foregroundStyle(Quiet.muted)
+        // One word, beside which the name takes the rest; it gives way too where both are large.
+        Group {
+            if host.down {
+                Text("Unreachable").foregroundStyle(Quiet.alarmInk)
+            } else if let system = model.hostSystem(info) {
+                Text(system).foregroundStyle(Quiet.muted)
+            }
         }
+        .fixedSize(horizontal: !type.isAccessibilitySize, vertical: false)
     }
 
     /// What its host's menu holds as it opens.
